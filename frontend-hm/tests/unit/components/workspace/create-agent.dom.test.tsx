@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 
 const state = rs.hoisted(() => ({
   push: rs.fn(),
@@ -142,8 +148,10 @@ test("choosing colleagues puts the suggested sentence into an empty brief, with 
   expect(brief().value).toBe("");
   expect(screen.queryByText(copy.briefSuggestionHelp)).toBeNull();
 });
-test("the sentence is in the language of the screen", () => {
-  show("zh-CN");
+test("the sentence is in the language of the screen", async () => {
+  await act(async () => {
+    show("zh-CN");
+  });
   fireEvent.click(
     screen.getByRole("radio", {
       name: new RegExp(`^${zhCN.synths.create.sharing.shared.label}`),

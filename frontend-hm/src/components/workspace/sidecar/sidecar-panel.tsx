@@ -60,6 +60,7 @@ import {
   isArtifactRewriteClarification,
   type ArtifactSelectionEdit,
 } from "@/core/artifacts/selection";
+import { useAuth } from "@/core/auth/AuthProvider";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
 import {
@@ -145,6 +146,7 @@ function promptMessageFiles(message: PromptInputMessage) {
 
 export function SidecarPanel({ className }: { className?: string }) {
   const { t } = useI18n();
+  const { user } = useAuth();
   const sidecar = useSidecar();
   const currentSidecar = useRef(sidecar);
   useLayoutEffect(() => {
@@ -218,6 +220,7 @@ export function SidecarPanel({ className }: { className?: string }) {
     hasMoreHistory,
     loadMoreHistory,
   } = useThreadStream({
+    firstReplyAccount: user?.id,
     threadId: sidecar.sidecarThreadId ?? undefined,
     displayThreadId: sidecar.sidecarThreadId ?? undefined,
     context: sidecar.context,

@@ -104,6 +104,7 @@ export default function AgentChatPage() {
     activeRunId,
     activeRunStartedAt,
   } = useThreadStream({
+    firstReplyAccount: user?.id,
     inlineSendFailures: true,
     conversationView: true,
     threadId: isNewThread ? undefined : threadId,

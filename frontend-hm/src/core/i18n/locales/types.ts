@@ -1793,6 +1793,17 @@ export interface Translations {
     shared: string;
     saved: string;
   };
+  newChat: {
+    heading: string;
+    gettingReady: (product: string) => string;
+    waitingToSend: (product: string) => string;
+    attach: string;
+    attachDetail: string;
+    voice: string;
+    voiceDetail: string;
+    type: string;
+    typeDetail: string;
+  };
   composer: {
     message: string;
     placeholder: string;

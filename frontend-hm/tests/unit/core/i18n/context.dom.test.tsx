@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it } from "@rstest/core";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 
 import {
   I18nProvider,
@@ -30,18 +36,22 @@ describe("I18nProvider", () => {
     );
 
     expect(screen.getByText("en-US:English")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "switch" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "switch" }));
+    });
 
     expect(await screen.findByText("zh-CN:中文")).toBeTruthy();
     expect(document.documentElement.lang).toBe("zh-CN");
   });
 
-  it("selects the initial dictionary inside the client boundary", () => {
-    render(
-      <I18nProvider initialLocale="zh-CN">
-        <Consumer />
-      </I18nProvider>,
-    );
+  it("selects the initial dictionary inside the client boundary", async () => {
+    await act(async () => {
+      render(
+        <I18nProvider initialLocale="zh-CN">
+          <Consumer />
+        </I18nProvider>,
+      );
+    });
 
     expect(screen.getByText("zh-CN:中文")).toBeTruthy();
   });
@@ -65,7 +75,9 @@ describe("I18nProvider", () => {
     );
 
     expect(screen.getByText("Acme Assist|About Acme Assist")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "switch" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "switch" }));
+    });
     expect(
       await screen.findByText("Acme Assist|关于 Acme Assist"),
     ).toBeTruthy();

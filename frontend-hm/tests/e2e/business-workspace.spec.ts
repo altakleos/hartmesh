@@ -82,15 +82,18 @@ test.describe("workspace home", () => {
     await expect(composer).toHaveValue("Help me plan the month.");
   });
 
-  test("keeps the developer blurb without a row of suggested prompts", async ({
+  test("offers the first-chat actions without suggested prompts in the developer profile", async ({
     page,
   }) => {
     await mockWorkspace(page, { profile: "developer", starters: [] });
     await page.goto("/workspace/chats/new");
 
     await expect(
-      page.getByText("Welcome to HartMesh.", { exact: false }),
+      page.getByRole("heading", { name: "New chat", exact: true }),
     ).toBeVisible({ timeout: 15_000 });
+    await expect(
+      page.getByRole("button", { name: /^Type a question/ }),
+    ).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Surprise", exact: true }),
     ).toHaveCount(0);

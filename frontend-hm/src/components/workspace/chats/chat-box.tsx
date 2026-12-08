@@ -81,7 +81,13 @@ const ChatBox: React.FC<{
   children: React.ReactNode;
   threadId: string;
   browserEnabled?: boolean;
-}> = ({ children, threadId, browserEnabled = true }) => {
+  initialNewChat?: boolean;
+}> = ({
+  children,
+  threadId,
+  browserEnabled = true,
+  initialNewChat = false,
+}) => {
   const { thread } = useThread();
   const conversation = useConversationFiles();
   const artifactsEnabled = !conversation.agent && !conversation.locked;
@@ -442,7 +448,7 @@ const ChatBox: React.FC<{
     </Sheet>
   );
 
-  if (isMobile) {
+  if (isMobile && !initialNewChat) {
     return (
       <>
         <div className="relative size-full min-w-0">{children}</div>
@@ -497,6 +503,9 @@ const ChatBox: React.FC<{
         onLayoutChanged={handlePanelGroupLayoutChanged}
         className={cn(
           "[container-type:inline-size] size-full min-h-0",
+          // The panel library assigns widths on mount. Keep New chat full-width
+          // until that layout is ready.
+          initialNewChat && "[&>[data-panel]:last-child]:hidden!",
           // Embedded previews cannot take pointer events away from a divider drag.
           "[&:has(>[data-separator=active])>[data-panel]]:pointer-events-none",
           // The sized flex item is the library's own `[data-panel]` element, not

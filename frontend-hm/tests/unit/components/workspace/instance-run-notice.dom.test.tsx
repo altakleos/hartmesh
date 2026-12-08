@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 
 const state = rs.hoisted(() => ({
   role: "user",
@@ -85,16 +85,18 @@ test.each([
   ["zh-CN", "请先检查已保存的文件或命令使用的服务，再决定是否重新运行。"],
 ] as const)(
   "explains how to verify an uncertain command in %s",
-  (locale, guidance) => {
-    show(
-      {
-        name: "ExecutionUnavailable",
-        reason: "execution-unavailable",
-        executionReason: "workspace-outcome-unverified",
-      },
-      {},
-      locale,
-    );
+  async (locale, guidance) => {
+    await act(async () => {
+      show(
+        {
+          name: "ExecutionUnavailable",
+          reason: "execution-unavailable",
+          executionReason: "workspace-outcome-unverified",
+        },
+        {},
+        locale,
+      );
+    });
     expect(screen.getByRole("alert").textContent).toContain(guidance);
     expect(screen.queryByRole("link")).toBeNull();
   },
@@ -147,12 +149,14 @@ test.each([
   ["zh-CN", "这次回复期间，Researcher 的工作区已关闭。请先检查文件，再继续。"],
 ] as const)(
   "reports the observed workspace closure in %s",
-  (locale, message) => {
-    show(
-      { name: "ResidentInterrupted", reason: "storage-recovery" },
-      {},
-      locale,
-    );
+  async (locale, message) => {
+    await act(async () => {
+      show(
+        { name: "ResidentInterrupted", reason: "storage-recovery" },
+        {},
+        locale,
+      );
+    });
     expect(screen.getByRole("alert").textContent).toBe(message);
   },
 );

@@ -164,12 +164,14 @@ test("the layout error presents generic recovery without an identity context", (
   expect(retry).toHaveBeenCalledTimes(1);
 });
 
-test("provider attribution uses the selected locale", () => {
-  render(
-    <RuntimeProductProvider snapshot={profile("One")} initialLocale="zh-CN">
-      <ProviderIdentity />
-    </RuntimeProductProvider>,
-  );
+test("provider attribution uses the selected locale", async () => {
+  await act(async () => {
+    render(
+      <RuntimeProductProvider snapshot={profile("One")} initialLocale="zh-CN">
+        <ProviderIdentity />
+      </RuntimeProductProvider>,
+    );
+  });
   const link = screen.getByRole("link", { name: "Example Provider One 支持" });
   expect(link.textContent).toBe("服务与支持：Example Provider One");
 });

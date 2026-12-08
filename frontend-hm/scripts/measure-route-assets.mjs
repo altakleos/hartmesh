@@ -7,10 +7,12 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
+const NEW_CHAT_ROUTE = "/workspace/chats/new";
 const DEMO_THREAD_ID = "7cfa5f8f-a2f8-47ad-acbd-da7137baf990";
 export const ROUTES = [
   "/login",
   "/workspace/chats",
+  NEW_CHAT_ROUTE,
   `/workspace/chats/${DEMO_THREAD_ID}`,
 ];
 
@@ -136,6 +138,10 @@ async function waitForServer(baseUrl, child) {
   throw new Error("Timed out waiting for the Next.js production server");
 }
 
+export function containsChineseDictionary(source) {
+  return /localName:\s*["']中文["']/.test(source);
+}
+
 async function measureRoute(baseUrl, route) {
   const response = await fetch(`${baseUrl}${route}`, { redirect: "manual" });
   if (!response.ok) {
@@ -148,6 +154,15 @@ async function measureRoute(baseUrl, route) {
     for (const relativePath of assets[kind]) {
       const assetPath = path.join(frontendDir, ".next", "static", relativePath);
       totals[kind] += (await stat(assetPath)).size;
+      if (
+        route === NEW_CHAT_ROUTE &&
+        kind === "js" &&
+        containsChineseDictionary(await readFile(assetPath, "utf8"))
+      ) {
+        throw new Error(
+          `${route}: English document links the Chinese dictionary in ${relativePath}`,
+        );
+      }
     }
   }
   return { ...totals, assets, html: Buffer.byteLength(html) };
@@ -155,10 +170,15 @@ async function measureRoute(baseUrl, route) {
 
 async function measureBuild(routes, staticWebsiteOnly) {
   const env = createBuildEnvironment(staticWebsiteOnly);
-  await run("pnpm", ["exec", "next", "build"], {
+  await run("pnpm", ["exec", "next", "build"], { env });
+  return measureServer(
+    routes,
     env,
-  });
+    staticWebsiteOnly ? "static-demo" : "normal",
+  );
+}
 
+async function measureServer(routes, env, buildMode) {
   const port = await getFreePort();
   const server = spawn(
     "pnpm",
@@ -185,7 +205,7 @@ async function measureBuild(routes, staticWebsiteOnly) {
     for (const route of routes) {
       measurements[route] = {
         ...(await measureRoute(baseUrl, route)),
-        buildMode: staticWebsiteOnly ? "static-demo" : "normal",
+        buildMode,
       };
     }
     return measurements;
@@ -203,12 +223,41 @@ async function measureBuild(routes, staticWebsiteOnly) {
   }
 }
 
+async function measureSignedInNewChat() {
+  const gatewayPort = await getFreePort();
+  const gatewayUrl = `http://127.0.0.1:${gatewayPort}`;
+  const gateway = spawn(
+    process.execPath,
+    ["tests/fixtures/product-gateway.mjs"],
+    {
+      cwd: frontendDir,
+      env: { ...process.env, E2E_PRODUCT_GATEWAY_PORT: String(gatewayPort) },
+      stdio: ["ignore", "inherit", "inherit"],
+    },
+  );
+  try {
+    await waitForServer(`${gatewayUrl}/api/v1/auth/product-identity`, gateway);
+    return await measureServer(
+      [NEW_CHAT_ROUTE],
+      {
+        ...createBuildEnvironment(false),
+        DEER_FLOW_AUTH_DISABLED: "1",
+        DEER_FLOW_INTERNAL_GATEWAY_BASE_URL: gatewayUrl,
+      },
+      "normal",
+    );
+  } finally {
+    if (gateway.exitCode === null) gateway.kill("SIGTERM");
+  }
+}
+
 async function main() {
   const check = process.argv.includes("--check");
   const measurements = {
     ...(await measureBuild(["/login"], false)),
+    ...(await measureSignedInNewChat()),
     ...(await measureBuild(
-      ROUTES.filter((route) => route !== "/login"),
+      ROUTES.filter((route) => route !== "/login" && route !== NEW_CHAT_ROUTE),
       true,
     )),
   };

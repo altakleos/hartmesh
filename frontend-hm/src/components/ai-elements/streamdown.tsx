@@ -1,5 +1,7 @@
 "use client";
 
+import "streamdown/styles.css";
+
 import { Component, type ComponentProps, type ReactNode } from "react";
 import { Streamdown } from "streamdown";
 

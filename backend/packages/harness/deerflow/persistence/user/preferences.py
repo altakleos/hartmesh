@@ -1,9 +1,10 @@
 """Durable per-user preferences; updates touch only explicitly supplied keys."""
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.user.model import UserPreferenceRow
 
 
@@ -15,6 +16,23 @@ class UserPreferencesRepository:
         async with self.sessions() as session:
             rows = (await session.execute(select(UserPreferenceRow).where(UserPreferenceRow.user_id == user_id))).scalars()
             return {row.key: row.value for row in rows}
+
+    async def has_finished_reply(self, user_id: str) -> bool:
+        """Recognize completed replies that predate the browser preference."""
+        statement = (
+            select(RunRow.run_id)
+            .where(
+                RunRow.user_id == user_id,
+                RunRow.operation_kind == "run",
+                RunRow.status == "success",
+                RunRow.stop_reason.is_(None),
+                func.length(func.trim(RunRow.first_human_message)) > 0,
+                func.length(func.trim(RunRow.last_ai_message)) > 0,
+            )
+            .limit(1)
+        )
+        async with self.sessions() as session:
+            return await session.scalar(statement) is not None
 
     async def patch(self, user_id: str, values: dict) -> None:
         async with self.sessions() as session, session.begin():

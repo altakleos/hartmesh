@@ -105,11 +105,15 @@ test.describe("Sidebar navigation", () => {
       await page.setViewportSize({ width: 390, height: 664 });
       mockLangGraphAPI(page);
 
+      await page.context().addCookies([
+        {
+          name: "locale",
+          value: "zh-CN",
+          url: test.info().project.use.baseURL!,
+        },
+      ]);
       await page.goto("/workspace/chats/new");
-      await page.evaluate(() => {
-        document.cookie = "locale=zh-CN; path=/; SameSite=Lax";
-      });
-      await page.reload();
+      await expect(page.getByTestId("add-attachments-button")).toBeVisible();
 
       const viewportWidth = page.viewportSize()?.width ?? 390;
       const expectInsideViewport = async (
@@ -122,7 +126,9 @@ test.describe("Sidebar navigation", () => {
         expect(box!.x + box!.width).toBeLessThanOrEqual(viewportWidth + 1);
       };
 
-      await expectInsideViewport(page.getByText(/欢迎使用 HartMesh/).first());
+      await expectInsideViewport(
+        page.getByRole("heading", { name: "新对话", exact: true }),
+      );
       await expectInsideViewport(page.getByRole("textbox").first());
       await expect(page.locator("[data-slot='suggestions-list']")).toHaveCount(
         0,

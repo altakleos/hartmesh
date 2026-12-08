@@ -2257,6 +2257,18 @@ export function createEnUS(product: string): Translations {
       shared: "Shared with everyone",
       saved: "In My files",
     },
+    newChat: {
+      heading: "New chat",
+      gettingReady: (product: string) => `Getting ${product} ready…`,
+      waitingToSend: (product: string) =>
+        `You can start typing. Your message is sent when ${product} is ready and you press Send.`,
+      attach: "Attach a file and ask about it",
+      attachDetail: "A spreadsheet, a PDF, a document or a photo",
+      voice: "Say it out loud",
+      voiceDetail: "Your words are typed into the box for you to check",
+      type: "Type a question",
+      typeDetail: "Ask in your own words",
+    },
     composer: {
       message: "Message",
       placeholder: "Type your message",

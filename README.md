@@ -36,6 +36,10 @@ unsent message stays in the box with its next step. When a reply is underway,
 supported sessions can send another message after it or use text in the
 current reply.
 
+New chat lets you start typing as soon as the page appears. Before your first
+finished reply, it also offers shortcuts to attach a file, speak where the
+browser supports voice input, or focus the message box.
+
 The workspace starts in light mode. Settings → Appearance also offers dark mode
 and a theme that follows your device.
 

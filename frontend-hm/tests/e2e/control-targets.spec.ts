@@ -196,14 +196,15 @@ for (const { width, touch, minimum } of [
         expect(
           await page.evaluate(() => matchMedia("(pointer: coarse)").matches),
         ).toBe(touch);
-        const composer = page.getByRole("textbox").first();
-        await composer.fill(
-          "A first line\nA second line\nA third line\nA fourth line",
-        );
         const attach = page.getByRole("button", {
           name: "Attach",
           exact: true,
         });
+        await expect(attach).toBeEnabled();
+        const composer = page.getByRole("textbox").first();
+        await composer.fill(
+          "A first line\nA second line\nA third line\nA fourth line",
+        );
         const send = page.getByRole("button", { name: "Send", exact: true });
         for (const control of [attach, send]) {
           await expect(control).toBeInViewport({ ratio: 1 });

@@ -156,16 +156,11 @@ describe("the welcome card", () => {
     expect(screen.queryByTestId("telegram-welcome-card")).toBeNull();
   });
 
-  it("disables Connect with its sentence while Telegram cannot run", async () => {
+  it("hides the welcome card when Telegram is unavailable", async () => {
     serve(MISSING);
     renderWithClient(<TelegramWelcomeCard />);
-    const connect = await screen.findByRole("button", {
-      name: "Connect Telegram",
-    });
-    expect((connect as HTMLButtonElement).disabled).toBe(true);
-    screen.getByText(
-      /the setting that encrypts their tokens is missing\. Ask an administrator\./,
-    );
+    await settle();
+    expect(screen.queryByTestId("telegram-welcome-card")).toBeNull();
   });
 
   it.each([undefined, { company_name: "Example Services Co." }])(

@@ -334,11 +334,13 @@ test.each([
   ["zh-CN", "这项任务期间，Researcher 的工作区已关闭。请先检查文件，再继续。"],
 ] as const)(
   "shows the observed workspace closure for an interrupted assignment in %s",
-  (locale, message) => {
+  async (locale, message) => {
     const props = options();
     props.record.attempt!.status = "failed";
     props.record.attempt!.contained = { reason: "storage-recovery", at: "now" };
-    show(props, locale);
+    await act(async () => {
+      show(props, locale);
+    });
     expect(screen.getByText(message)).toBeDefined();
   },
 );

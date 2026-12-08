@@ -9,6 +9,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from deerflow.persistence.base import Base
+from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.persistence.user.preferences import UserPreferencesRepository
 
@@ -78,14 +79,14 @@ async def test_preferences_api_partial_patch_reset_and_owner_isolation(api):
     path = "/api/v1/auth/preferences"
     assert (await client.patch(path, json={"notification_enabled": False, "mode": "pro"})).status_code == 204
     assert (await client.patch(path, json={"model_name": "model-a"})).status_code == 204
-    assert (await client.get(path)).json() == {"notification_enabled": False, "model_name": "model-a", "mode": "pro", "reasoning_effort": None, "locale": None}
+    assert (await client.get(path)).json() == {"notification_enabled": False, "model_name": "model-a", "mode": "pro", "reasoning_effort": None, "locale": None, "first_reply_completed": None}
     assert (await client.patch(path, json={"mode": None})).status_code == 204
     identity.id = "bob"
     # A stale tab with Alice's expected identity must not write using Bob's cookie.
     assert (await client.patch(path, json={"mode": "ultra"})).status_code == 409
     assert (await client.get(path)).status_code == 409
     client.headers["X-Expected-User-Id"] = "bob"
-    assert (await client.get(path)).json() == {"notification_enabled": None, "model_name": None, "mode": None, "reasoning_effort": None, "locale": None}
+    assert (await client.get(path)).json() == {"notification_enabled": None, "model_name": None, "mode": None, "reasoning_effort": None, "locale": None, "first_reply_completed": None}
     identity.id = "alice"
     client.headers["X-Expected-User-Id"] = "alice"
     assert (await client.get(path)).json()["notification_enabled"] is False
@@ -140,7 +141,7 @@ async def test_preferences_api_stores_the_ui_locale(api, preference_repo, locale
     assert (await client.patch(path, json={"locale": locale})).status_code == 204
     assert (await client.get(path)).json()["locale"] == locale
     assert (await preference_repo.get("alice"))["locale"] == locale
-    assert (await client.patch(path, json={"locale": None})).status_code == 204
+    assert (await client.patch(path, json={"locale": None, "first_reply_completed": None})).status_code == 204
     assert (await client.get(path)).json()["locale"] is None
 
 
@@ -148,7 +149,7 @@ async def test_preferences_api_stores_the_ui_locale(api, preference_repo, locale
 async def test_preferences_read_discards_only_malformed_fields(api, preference_repo):
     client, _ = api
     await preference_repo.patch("alice", {"notification_enabled": False, "mode": "invalid", "locale": "fr-FR", "unknown": "ignored"})
-    assert (await client.get("/api/v1/auth/preferences")).json() == {"notification_enabled": False, "model_name": None, "mode": None, "reasoning_effort": None, "locale": None}
+    assert (await client.get("/api/v1/auth/preferences")).json() == {"notification_enabled": False, "model_name": None, "mode": None, "reasoning_effort": None, "locale": None, "first_reply_completed": None}
 
 
 def test_preferences_migration_preserves_existing_users_and_downgrades(tmp_path):
@@ -174,3 +175,37 @@ def test_preferences_migration_preserves_existing_users_and_downgrades(tmp_path)
         assert "user_preferences" not in inspect(connection).get_table_names()
         assert connection.execute(text("SELECT email FROM users WHERE id = 'alice'")).scalar() == "alice@example.com"
     engine.dispose()
+
+
+@pytest.mark.anyio
+async def test_first_reply_preference_is_saved_for_only_the_current_account(api):
+    client, identity = api
+    path = "/api/v1/auth/preferences"
+    assert (await client.patch(path, json={"first_reply_completed": "true"})).status_code == 422
+    assert (await client.patch(path, json={"first_reply_completed": True})).status_code == 204
+    assert (await client.get(path)).json()["first_reply_completed"] is True
+
+    identity.id = "bob"
+    client.headers["X-Expected-User-Id"] = "bob"
+    assert (await client.get(path)).json()["first_reply_completed"] is None
+
+
+@pytest.mark.anyio
+async def test_first_reply_preference_recognizes_existing_completed_replies(api, preference_repo):
+    client, _ = api
+    path = "/api/v1/auth/preferences"
+    async with preference_repo.sessions() as session:
+        session.add_all(
+            [
+                RunRow(run_id="other-account", thread_id="other-thread", user_id="bob", status="success", first_human_message="Hello", last_ai_message="Finished"),
+                RunRow(run_id="partial", thread_id="this-thread", user_id="alice", status="interrupted", first_human_message="Hello", last_ai_message="Partial"),
+                RunRow(run_id="no-reply", thread_id="this-thread", user_id="alice", status="success", first_human_message="Hello", last_ai_message=None),
+            ]
+        )
+        await session.commit()
+    assert (await client.get(path)).json()["first_reply_completed"] is None
+    async with preference_repo.sessions() as session:
+        session.add(RunRow(run_id="completed", thread_id="this-thread", user_id="alice", status="success", first_human_message="Hello", last_ai_message="Finished"))
+        await session.commit()
+    assert (await client.get(path)).json()["first_reply_completed"] is True
+    assert (await preference_repo.get("alice"))["first_reply_completed"] is True

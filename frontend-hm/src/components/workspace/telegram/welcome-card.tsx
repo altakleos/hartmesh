@@ -26,6 +26,7 @@ export function TelegramWelcomeCard() {
   if (
     !feature.known ||
     !feature.enabled ||
+    feature.bots !== "ready" ||
     data === undefined ||
     hasChatBot ||
     settings.telegram.offerDismissed ||

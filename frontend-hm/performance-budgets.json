@@ -1,11 +1,15 @@
 {
   "/login": {
-    "css": 170000,
-    "js": 850000
+    "css": 180000,
+    "js": 985000
+  },
+  "/workspace/chats/new": {
+    "css": 180000,
+    "js": 2440000
   },
   "/workspace/chats": {
     "css": 190000,
-    "js": 1750000
+    "js": 2080000
   },
   "/workspace/chats/7cfa5f8f-a2f8-47ad-acbd-da7137baf990": {
     "css": 190000,

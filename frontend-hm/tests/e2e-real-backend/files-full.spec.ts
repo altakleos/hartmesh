@@ -66,6 +66,9 @@ test("first-message thread creation refusal restores the draft without a new sid
   await page.goto("/workspace/chats/new");
   const input = page.getByPlaceholder("Type your message");
   await input.fill("Do not lose this first draft");
+  await expect(
+    page.getByRole("button", { name: "Send", exact: true }),
+  ).toBeEnabled();
   await input.press("Enter");
   await expect(page.getByText(enUS.chat.filesFull("Acme"))).toBeVisible();
   await expect(input).toHaveValue("Do not lose this first draft");
@@ -116,6 +119,9 @@ test("a person whose files are full reads the full sentences and no size", async
   await page.goto("/workspace/chats/new");
   const input = page.getByPlaceholder("Type your message");
   await input.fill("Please keep this draft");
+  await expect(
+    page.getByRole("button", { name: "Send", exact: true }),
+  ).toBeEnabled();
   await input.press("Enter");
   await expect(page.getByText(enUS.chat.filesFull("Acme"))).toBeVisible({
     timeout: 15_000,
@@ -135,6 +141,7 @@ test("a person whose files are full reads the full sentences and no size", async
     });
   });
   await page.reload();
+  await expect(page.getByTestId("add-attachments-button")).toBeEnabled();
   await input.fill("Continue without this attachment");
   await page.getByLabel("Upload files").setInputFiles({
     name: "statement.txt",
@@ -373,6 +380,9 @@ test("a preparing send refusal retires when the personal files become ready", as
   await page.goto("/workspace/chats/new");
   const input = page.getByPlaceholder("Type your message");
   await input.fill("Keep this text while preparing files");
+  await expect(
+    page.getByRole("button", { name: "Send", exact: true }),
+  ).toBeEnabled();
   await input.press("Enter");
   await expect(page.getByText(enUS.chat.filesPreparing("Acme"))).toBeVisible();
   await expect(input).toHaveValue("Keep this text while preparing files");

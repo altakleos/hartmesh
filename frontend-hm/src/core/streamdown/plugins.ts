@@ -1,3 +1,5 @@
+import "katex/dist/katex.min.css";
+
 import { code } from "@streamdown/code";
 import { mermaid } from "@streamdown/mermaid";
 import GithubSlugger from "github-slugger";
