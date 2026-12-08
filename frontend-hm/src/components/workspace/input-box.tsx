@@ -1104,8 +1104,8 @@ export function InputBox({
     if (
       !earlyDraft?.focused ||
       restoredEarlyFocus.current === earlyDraft ||
-      hydratedDraftKey !== draftKey ||
-      (earlyDraft.text && textInput.value !== earlyDraft.text)
+      (earlyDraft.text &&
+        (hydratedDraftKey !== draftKey || textInput.value !== earlyDraft.text))
     )
       return;
     const textarea = textareaRef.current;
