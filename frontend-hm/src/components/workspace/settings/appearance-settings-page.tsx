@@ -12,8 +12,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
-import { isLocale, type Locale } from "@/core/i18n/locale";
 import { useI18n } from "@/core/i18n/hooks";
+import { isLocale, type Locale } from "@/core/i18n/locale";
 import { cn } from "@/lib/utils";
 
 import { SettingsSection } from "./settings-section";
