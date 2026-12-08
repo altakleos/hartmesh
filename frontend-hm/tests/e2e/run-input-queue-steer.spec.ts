@@ -160,13 +160,19 @@ for (const mode of ["queue", "steer"] as const) {
       await expect(
         page.getByTestId("run-inputs").getByText(INPUT_TEXT),
       ).toBeVisible();
-      const row = page.getByTestId("run-input-item").filter({ hasText: INPUT_TEXT });
-      await expect(row).toContainText(mode === "queue"
-        ? "Waiting. It is sent when this reply is finished."
-        : "Waiting to be used in this reply.");
+      const row = page
+        .getByTestId("run-input-item")
+        .filter({ hasText: INPUT_TEXT });
+      await expect(row).toContainText(
+        mode === "queue"
+          ? "Waiting. It is sent when this reply is finished."
+          : "Waiting to be used in this reply.",
+      );
       if (mode === "steer" && acceptedInput) {
         acceptedInput = { ...acceptedInput, status: "applied" };
-        await expect(row).toContainText("Used in the reply above.", { timeout: 7000 });
+        await expect(row).toContainText("Used in the reply above.", {
+          timeout: 7000,
+        });
       }
     } finally {
       await Promise.all([...streams.keys()].map(finishStream));

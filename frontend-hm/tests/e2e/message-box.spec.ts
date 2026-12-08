@@ -255,3 +255,26 @@ test("@phone the shared synth privacy line remains clear of the composer", async
     ).toBe(15);
   }
 });
+
+test("@phone reaching 80 percent of context offers a new chat", async ({
+  page,
+}) => {
+  seed(page);
+  await page.route(`**/api/threads/${MOCK_THREAD_ID}/token-usage`, (route) =>
+    route.fulfill({
+      json: {
+        thread_id: MOCK_THREAD_ID,
+        context_usage: {
+          token_count: 800,
+          max_context_tokens: 1000,
+          percentage: 80,
+        },
+      },
+    }),
+  );
+  await page.goto(route);
+  const slot = status(page);
+  await expect(slot).toContainText("This conversation is getting long.");
+  await slot.getByRole("link", { name: "New chat" }).click();
+  await expect(page).toHaveURL("/workspace/chats/new");
+});

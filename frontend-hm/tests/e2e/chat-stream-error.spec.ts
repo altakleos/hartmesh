@@ -6,8 +6,7 @@ for (const { status, body, message } of [
   {
     status: 502,
     body: '{"detail":"upstream failed"}',
-    message:
-      "cannot reach its server.",
+    message: "cannot reach its server.",
   },
   {
     status: 409,

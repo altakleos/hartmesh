@@ -201,7 +201,9 @@ test("records from the composer, uploads real audio once, then polishes the tran
     .getByRole("button", { name: "Send", exact: true })
     .boundingBox())!;
   expect(micBox.x + micBox.width).toBeLessThanOrEqual(sendBox.x);
-  expect(Math.abs(sendBox.y - micBox.y)).toBeLessThanOrEqual(2);
+  expect(
+    Math.abs(sendBox.y + sendBox.height / 2 - (micBox.y + micBox.height / 2)),
+  ).toBeLessThanOrEqual(2);
 });
 
 test("cancel releases the microphone and preserves the draft without upload", async ({
