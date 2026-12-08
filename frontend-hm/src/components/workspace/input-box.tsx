@@ -2966,7 +2966,7 @@ export function InputBox({
             return (
               <span
                 key={reference.id}
-                className="bg-muted inline-flex max-w-full cursor-auto items-center gap-1 rounded-md px-2 text-sm"
+                className="bg-muted inline-flex max-w-full items-center gap-1 rounded-md px-2 text-sm"
                 data-composer-chip
               >
                 <span className="truncate">
@@ -3013,7 +3013,7 @@ export function InputBox({
           {imports.chips.map((chip) => (
             <div
               key={chip.file.path}
-              className="flex max-w-72 cursor-auto items-center gap-2 rounded border px-2 py-1 text-sm"
+              className="flex max-w-72 items-center gap-2 rounded border px-2 py-1 text-sm"
               data-composer-chip
             >
               <div className="min-w-0">
@@ -3034,7 +3034,7 @@ export function InputBox({
             </div>
           ))}
           {agentFiles?.content && (
-            <div className="contents cursor-auto" data-composer-chip>
+            <div className="contents" data-composer-chip>
               {agentFiles.content}
             </div>
           )}
@@ -3045,7 +3045,6 @@ export function InputBox({
                 <div className="max-w-60">
                   <PromptInputAttachment
                     data={attachment}
-                    className="cursor-auto"
                     data-composer-chip
                     removeLabel={t.composer.remove(
                       attachment.filename ?? t.composer.attach,
@@ -3090,7 +3089,7 @@ export function InputBox({
             </div>
           )}
           {sidecar && sidecar.conversationQuotes.length > 0 && (
-            <div className="contents cursor-auto" data-composer-chip>
+            <div className="contents" data-composer-chip>
               <ReferenceAttachmentSummary
                 references={sidecar.conversationQuotes}
                 testId="conversation-quote-attachment"
