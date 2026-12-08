@@ -452,7 +452,7 @@ for (const mode of [
     page,
   }) => {
     seed(page);
-    const reads = [];
+    const reads: string[] = [];
     if (mode === "all-fail" || mode === "metadata-hang")
       reads.push(`**/api/langgraph/threads/${MOCK_THREAD_ID}`);
     if (
