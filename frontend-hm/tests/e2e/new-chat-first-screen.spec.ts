@@ -14,12 +14,17 @@ test(
     await page.addInitScript(() => {
       class Recognition {
         onstart?: () => void;
+        onend?: () => void;
         start() {
           document.body.dataset.didStartVoice = "true";
           this.onstart?.();
         }
-        abort() {}
-        stop() {}
+        abort() {
+          this.stop();
+        }
+        stop() {
+          this.onend?.();
+        }
       }
       Object.defineProperty(window, "SpeechRecognition", {
         value: Recognition,
