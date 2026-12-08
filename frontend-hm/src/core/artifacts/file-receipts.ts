@@ -2,7 +2,14 @@ import { useQuery, type QueryClient } from "@tanstack/react-query";
 
 import { useAuth } from "@/core/auth/AuthProvider";
 
-type Receipt = { kept?: string; published?: string };
+import type { SharedFileInfo } from "@/core/shared/api";
+
+type Receipt = {
+  kept?: string;
+  published?: string;
+  publication?: SharedFileInfo;
+};
+type Destination = "kept" | "published";
 type Receipts = Record<string, Receipt>;
 
 const emptyReceipts: Receipts = {};
@@ -37,7 +44,7 @@ export function recordArtifactFileReceipt(
 export function clearArtifactFileReceipt(
   client: QueryClient,
   account: string | undefined,
-  destination: keyof Receipt,
+  destination: Destination,
   copiedPath: string,
 ) {
   if (!account) return;
@@ -49,7 +56,11 @@ export function clearArtifactFileReceipt(
       if (receipt[destination] !== copiedPath) continue;
       client.setQueryData<Receipts>(queryKey, (current) => ({
         ...current,
-        [path]: { ...current?.[path], [destination]: undefined },
+        [path]: {
+          ...current?.[path],
+          [destination]: undefined,
+          ...(destination === "published" && { publication: undefined }),
+        },
       }));
     }
   }

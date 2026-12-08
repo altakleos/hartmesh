@@ -119,7 +119,7 @@ test(
     if (isMobile) {
       await page.keyboard.press("Escape");
       await expect(
-        page.getByRole("dialog", { name: "Artifacts" }),
+        page.getByRole("dialog", { name: "File preview" }),
       ).toBeHidden();
     }
     const label = page

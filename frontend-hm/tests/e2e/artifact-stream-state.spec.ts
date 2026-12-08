@@ -146,5 +146,7 @@ test("keeps artifact trigger after stream values omit artifacts", async ({
   await expect(artifactsPanel.getByText("report.md")).toBeVisible();
   await artifactsPanel.getByText("report.md").click();
 
-  await expect(artifactsPanel.getByRole("combobox")).toContainText("report.md");
+  await expect(
+    artifactsPanel.getByRole("heading", { name: "report.md" }),
+  ).toBeVisible();
 });

@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 
 const myFilesSave = rs.hoisted(() =>
@@ -42,10 +43,16 @@ rs.mock("@/core/auth/AuthProvider", () => ({
 // The hooks are stood in for; the filing rules stay real, so what the panel
 // passes is what the product would pass.
 rs.mock("@/core/files/hooks", () => ({
-  useSaveToMyFiles: () => ({ save: myFilesSave, isPending: false }),
+  useSaveToMyFiles: () => ({
+    save: myFilesSave,
+    isPending: false,
+    available: true,
+  }),
 }));
 rs.mock("@/core/shared/hooks", () => ({
+  useRemoveSharedFile: () => ({ enabled: false }),
   useShareWithEveryone: () => ({
+    available: true,
     share: shareWithEveryone,
     isPending: false,
     openShared: rs.fn(),
@@ -93,6 +100,7 @@ rs.mock("@/components/workspace/messages/context", () => ({
 
 import { ArtifactFileDetail } from "@/components/workspace/artifacts/artifact-file-detail";
 import { PreviewBusyError } from "@/core/artifacts/loader";
+import { FileActionLifetimeProvider } from "@/core/file-areas/file-action-lifetime";
 import type { LoadedContribution } from "@/core/extensions/registry";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
@@ -115,7 +123,9 @@ function renderPanel(filepath: string) {
       <I18nContext.Provider
         value={{ locale: "en-US", setLocale: () => undefined, t: enUS }}
       >
-        <ArtifactFileDetail filepath={filepath} threadId="thread-1" />
+        <FileActionLifetimeProvider>
+          <ArtifactFileDetail filepath={filepath} threadId="thread-1" />
+        </FileActionLifetimeProvider>
       </I18nContext.Provider>
     </QueryClientProvider>,
   );
@@ -152,7 +162,9 @@ describe("ArtifactFileDetail filing", () => {
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(extensionState.retry).toHaveBeenCalledTimes(1);
-    const download = screen.getByRole("link", { name: "Download" });
+    const download = within(
+      screen.getByTestId("returned-file-actions"),
+    ).getByRole("link", { name: "Download" });
     expect(download.getAttribute("href")).toContain("download=true");
   });
 
@@ -167,7 +179,10 @@ describe("ArtifactFileDetail filing", () => {
     expect(myFilesSave).toHaveBeenCalledWith([RENDER], "Reports");
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Share with everyone" }),
+      screen.getByRole("button", { name: enUS.returnedFile.more }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Share with everyone/ }),
     );
     expect(shareWithEveryone).toHaveBeenCalledWith([RENDER], "Reports");
   });
@@ -178,7 +193,10 @@ describe("ArtifactFileDetail filing", () => {
     renderPanel(notes);
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Share with everyone" }),
+      screen.getByRole("button", { name: enUS.returnedFile.more }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Share with everyone/ }),
     );
     expect(shareWithEveryone).toHaveBeenCalledWith([notes], undefined);
   });
@@ -242,7 +260,9 @@ describe("ArtifactFileDetail filing", () => {
         await screen.findByText(enUS.artifactPreview.previewFailed);
         expect(container.querySelector("iframe")).toBeNull();
         expect(
-          screen.getByRole("link", { name: "Download" }).getAttribute("href"),
+          within(screen.getByTestId("returned-file-actions"))
+            .getByRole("link", { name: "Download" })
+            .getAttribute("href"),
         ).toContain("download=true");
         return;
       }
@@ -252,11 +272,7 @@ describe("ArtifactFileDetail filing", () => {
       ).toBe("Projected binary summary");
       expect(container.querySelectorAll("iframe")).toHaveLength(0);
       expect(screen.queryAllByRole("radio")).toHaveLength(0);
-      expect(
-        screen.queryByText(
-          "This file type cannot be previewed in the browser.",
-        ),
-      ).toBeNull();
+      expect(screen.queryByText(enUS.returnedFile.unshowableFile)).toBeNull();
     },
   );
   it("opens a unique recorded sibling view from the source and preserves canonical source controls", async () => {
@@ -284,6 +300,19 @@ describe("ArtifactFileDetail filing", () => {
         screen.getByRole("heading", { name: "Preferred result" }),
       ).toBeDefined(),
     );
+    const actions = within(screen.getByTestId("returned-file-actions"));
+    expect(
+      actions.getByRole("link", { name: "Download" }).getAttribute("href"),
+    ).toContain(`${viewPath}?download=true`);
+    fireEvent.click(actions.getByRole("button", { name: "Save to My files" }));
+    expect(myFilesSave).toHaveBeenCalledWith([viewPath], undefined);
+    fireEvent.click(
+      actions.getByRole("button", { name: enUS.returnedFile.more }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Share with everyone/ }),
+    );
+    expect(shareWithEveryone).toHaveBeenCalledWith([viewPath], undefined);
     fireEvent.click(
       screen.getByRole("button", { name: enUS.artifactPreview.viewSource }),
     );

@@ -12,16 +12,13 @@ import {
 } from "@/core/artifacts/preview";
 import { rehypeArtifactSourceRanges } from "@/core/artifacts/selection-dom";
 import { urlOfArtifact } from "@/core/artifacts/utils";
+import { useI18n } from "@/core/i18n/hooks";
 import { extractCitationSources } from "@/core/citations/sources";
 import {
   SafeStreamdown,
   toStreamdownComponents,
 } from "@/core/streamdown/components";
-import {
-  getFileExtensionDisplayName,
-  getFileIcon,
-  getFileName,
-} from "@/core/utils/files";
+import { getFileExtensionDisplayName } from "@/core/utils/files";
 
 import { ArtifactLink } from "../citations/artifact-link";
 import { CitationSourcesPanel } from "../citations/citation-sources-panel";
@@ -92,44 +89,35 @@ export function ArtifactDownloadFallback({
   threadId: string;
   isMock?: boolean;
 }) {
-  const filename = getFileName(filepath);
+  const { t } = useI18n();
+  const copy = t.returnedFile;
   const fileType = getFileExtensionDisplayName(filepath);
+  const [title, detail] =
+    fileType === "Excel"
+      ? [copy.unshowableSpreadsheet, copy.downloadSpreadsheet]
+      : fileType === "Word"
+        ? [copy.unshowableDocument, copy.downloadDocument]
+        : fileType === "PowerPoint"
+          ? [copy.unshowableSlides, copy.downloadSlides]
+          : [copy.unshowableFile, copy.downloadFile];
 
   return (
-    <div className="flex size-full items-center justify-center p-6">
-      <div className="flex max-w-sm flex-col items-center gap-4 text-center">
-        <div className="text-muted-foreground">
-          {getFileIcon(filepath, "size-12")}
-        </div>
-        <div className="space-y-1">
-          <div className="font-medium break-all">{filename}</div>
-          <div className="text-muted-foreground text-sm">{fileType} file</div>
-        </div>
-        <p className="text-muted-foreground text-sm">
-          This file type cannot be previewed in the browser.
-        </p>
-        <Button asChild>
-          <a
-            href={urlOfArtifact({
-              filepath,
-              threadId,
-              download: true,
-              isMock,
-            })}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <DownloadIcon className="size-4" />
-            Download
-          </a>
-        </Button>
-      </div>
+    <div className="border-control mx-4 my-4 grid justify-items-start gap-3 rounded-[var(--card-radius)] border border-dashed p-5">
+      <p className="font-semibold">{title}</p>
+      <p>{detail}</p>
+      <Button asChild>
+        <a href={urlOfArtifact({ filepath, threadId, download: true, isMock })}>
+          <DownloadIcon />
+          {t.common.download}
+        </a>
+      </Button>
     </div>
   );
 }
 
 export function ArtifactFilePreview({
   svgImageUrl,
+  inPanel = false,
   content,
   language,
   scrollKey,
@@ -138,6 +126,7 @@ export function ArtifactFilePreview({
 }: {
   content: string;
   svgImageUrl?: string;
+  inPanel?: boolean;
   language: string;
   scrollKey: string;
   url?: string;
@@ -248,7 +237,11 @@ export function ArtifactFilePreview({
         data-testid="artifact-markdown-preview"
       >
         <SafeStreamdown
-          className="min-w-0"
+          className={
+            inPanel
+              ? "bg-surface min-w-0 rounded-[var(--card-radius)] border p-4"
+              : "min-w-0"
+          }
           {...artifactMarkdownPlugins}
           mode={onTextSelection ? "static" : undefined}
           rehypePlugins={

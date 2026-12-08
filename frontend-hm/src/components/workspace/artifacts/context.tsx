@@ -35,6 +35,7 @@ export interface ArtifactsContextType {
   autoOpen: boolean;
   setOpen: (open: boolean) => void;
   openPreviewFrom: (artifact: string, trigger: HTMLElement) => void;
+  restorePreviewFocus: () => void;
 
   drafts: ArtifactDrafts;
   setDrafts: Dispatch<SetStateAction<ArtifactDrafts>>;
@@ -178,7 +179,11 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
   const select = useCallback(
     (artifact: string, autoSelect = false) => {
       setSelectedArtifact(artifact);
-      if (env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true") {
+      if (
+        env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
+        (artifact.startsWith("write-file:") ||
+          window.matchMedia("(width < 1280px)").matches)
+      ) {
         setSidebarOpen(false);
       }
       if (!autoSelect) {
@@ -198,12 +203,19 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
     [select],
   );
 
-  useEffect(() => {
-    if (open) return;
+  const restorePreviewFocus = useCallback(() => {
     const trigger = previewTrigger.current;
-    previewTrigger.current = null;
-    if (trigger?.isConnected) trigger.focus();
-  }, [open]);
+    if (!trigger?.isConnected) {
+      previewTrigger.current = null;
+      return;
+    }
+    if (trigger.closest('[aria-hidden="true"], [inert]')) return;
+    trigger.focus();
+    if (document.activeElement === trigger) previewTrigger.current = null;
+  }, []);
+  useEffect(() => {
+    if (!open) restorePreviewFocus();
+  }, [open, restorePreviewFocus]);
 
   const deselect = useCallback(() => {
     setSelectedArtifact(null);
@@ -219,6 +231,7 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
     autoOpen,
     autoSelect,
     openPreviewFrom,
+    restorePreviewFocus,
     setOpen: (isOpen: boolean) => {
       if (!isOpen && autoOpen) {
         setAutoOpen(false);

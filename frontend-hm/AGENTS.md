@@ -465,3 +465,10 @@ Wrap a visibly labeled choice in a native label so its entire row is pressable.
 The input itself supplies the target when it only has an accessible name.
 Keep recent chats as direct list items in both layouts of `VirtualThreadList`;
 place pagination after the list.
+
+
+An opened returned file fills the viewport below 1280 px and uses a 440 px
+dock otherwise. The dock stays in the existing resizable group; work-in-progress
+file previews keep their draggable divider. The footer uses the displayed
+stored view's path for download, save and publication. Only a confirmed receipt
+for a publication created by this account can offer the guarded removal action.

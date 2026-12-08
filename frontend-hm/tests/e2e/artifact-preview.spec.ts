@@ -397,7 +397,12 @@ test.describe("Artifact preview stability", () => {
     await expect(artifactsPanel.getByText("presented-report.md")).toBeVisible();
     await expect(artifactsPanel.getByText("Presented Report")).toBeVisible();
 
-    const artifactSelect = artifactsPanel.getByRole("combobox");
+    await artifactsPanel
+      .getByRole("button", { name: "More for this file" })
+      .click();
+    const artifactSelect = page.getByRole("combobox", {
+      name: "Select a file",
+    });
     await artifactSelect.click();
     await page.getByRole("option", { name: "report.md", exact: true }).click();
     await expect(artifactsPanel.getByText("Thread Report")).toBeVisible();

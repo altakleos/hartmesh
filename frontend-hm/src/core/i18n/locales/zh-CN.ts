@@ -1245,6 +1245,33 @@ export function createZhCN(product: string): Translations {
       saveFailed: "保存文件失败",
     },
 
+    returnedFile: {
+      preview: "文件预览",
+      back: "返回对话",
+      contents: "文件内容",
+      more: "此文件的更多操作",
+      selectFile: "选择文件",
+      shared: "已与公司所有人共享。",
+      sharedDetail: "他们可以打开文件在共享时的副本。",
+      shareDetail: "公司所有人都可以打开副本。你可以撤销共享。",
+      shareDetailWithoutUndo: "公司所有人都可以打开副本。",
+      stopSharing: "停止与所有人共享",
+      copyText: "复制文本",
+      saved: "已保存",
+      savedNotice: "已保存到我的文件。",
+      fileKind: (kind: string) => `${kind} 文件`,
+      document: "文本文档",
+      spreadsheet: (kind: string) => `${kind} 电子表格`,
+      slides: "演示文稿",
+      unshowableSpreadsheet: "此电子表格无法在这里显示。",
+      downloadSpreadsheet: "请下载后使用电子表格程序打开。",
+      unshowableDocument: "此文档无法在这里显示。",
+      downloadDocument: "请下载后使用文档程序打开。",
+      unshowableSlides: "此演示文稿无法在这里显示。",
+      downloadSlides: "请下载后使用演示文稿程序打开。",
+      unshowableFile: "此文件无法在这里显示。",
+      downloadFile: "请下载后使用兼容的程序打开。",
+    },
     artifactPreview: {
       limited: (previewSize, totalSize) =>
         totalSize
