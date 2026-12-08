@@ -776,13 +776,13 @@ test.describe("Telegram bots", () => {
     await mockTelegram(page, {
       telegram: { enabled: true, bots: "unavailable", reason: "host-changed" },
     });
+    const availability = page.waitForResponse("**/api/features");
     await page.goto("/workspace/chats/new");
+    await availability;
+    await expect(page.getByTestId("add-attachments-button")).toBeVisible();
     const card = page.getByTestId("telegram-welcome-card");
+    await expect(card).toHaveCount(0);
     const connect = card.getByRole("button", { name: strings.action.connect });
-    await expect(connect).toBeDisabled();
-    await expect(card).toContainText(
-      /confirms which server should connect to Telegram/,
-    );
 
     await page.unrouteAll({ behavior: "ignoreErrors" });
     await mockTelegram(page);

@@ -252,7 +252,7 @@ test(
       }),
     );
     await page.goto("/workspace/chats/new");
-    await expect(page.getByRole("textbox").first()).toBeVisible();
+    await expect(page.getByTestId("add-attachments-button")).toBeVisible();
     await refreshAccount(page);
     await page.getByRole("button", { name: "Open the menu" }).click();
     await page

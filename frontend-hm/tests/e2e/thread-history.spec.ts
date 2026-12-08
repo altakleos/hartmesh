@@ -794,6 +794,10 @@ test.describe("Thread history", () => {
   test("new chat does not show previous optimistic user message after client-side navigation", async ({
     page,
   }) => {
+    let releaseAdmission!: () => void;
+    const heldAdmission = new Promise<void>((resolve) => {
+      releaseAdmission = resolve;
+    });
     mockLangGraphAPI(page, {
       threads: [
         {
@@ -802,39 +806,26 @@ test.describe("Thread history", () => {
           updated_at: "2025-06-04T12:00:00Z",
         },
       ],
-    });
-
-    const metadataOnlyStream = async (route: Route) => {
-      const threadId = runStreamThreadId(route);
-      const runId = "00000000-0000-0000-0000-000000000778";
-      const body = [
-        {
-          event: "metadata",
-          data: {
-            run_id: runId,
-            thread_id: threadId,
+      async runStreamHandler(route) {
+        await heldAdmission;
+        const threadId = runStreamThreadId(route);
+        const runId = "00000000-0000-0000-0000-000000000778";
+        const body = [
+          { event: "metadata", data: { run_id: runId, thread_id: threadId } },
+          { event: "end", data: {} },
+        ]
+          .map((e) => `event: ${e.event}\ndata: ${JSON.stringify(e.data)}\n\n`)
+          .join("");
+        await route.fulfill({
+          status: 200,
+          contentType: "text/event-stream",
+          headers: {
+            "Content-Location": `/api/threads/${threadId}/runs/${runId}`,
           },
-        },
-        { event: "end", data: {} },
-      ]
-        .map((e) => `event: ${e.event}\ndata: ${JSON.stringify(e.data)}\n\n`)
-        .join("");
-
-      await route.fulfill({
-        status: 200,
-        contentType: "text/event-stream",
-        headers: {
-          "Content-Location": `/api/threads/${threadId}/runs/${runId}`,
-        },
-        body,
-      });
-    };
-
-    await page.route("**/api/langgraph/runs/stream", metadataOnlyStream);
-    await page.route(
-      "**/api/langgraph/threads/*/runs/stream",
-      metadataOnlyStream,
-    );
+          body,
+        });
+      },
+    });
 
     await page.goto("/workspace/chats/new");
     const textarea = page.getByPlaceholder("Type your message");
@@ -842,11 +833,19 @@ test.describe("Thread history", () => {
     await textarea.fill(
       `请严格执行：使用 write_file 创建 shared.svg，内容包含 ${OPTIMISTIC_PROMPT_MARKER}。`,
     );
-    await textarea.press("Enter");
-
     await expect(
-      page.getByTestId("main-message-list").getByText(OPTIMISTIC_PROMPT_MARKER),
-    ).toBeVisible();
+      page.getByRole("button", { name: "Send", exact: true }),
+    ).toBeEnabled();
+    try {
+      await textarea.press("Enter");
+      await expect(
+        page
+          .getByTestId("main-message-list")
+          .getByText(OPTIMISTIC_PROMPT_MARKER),
+      ).toBeVisible();
+    } finally {
+      releaseAdmission();
+    }
     await expect(textarea).toHaveValue("");
 
     await page.getByText("Destination conversation").click();
