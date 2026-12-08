@@ -442,13 +442,13 @@ function MessageGroupComponent({
             type="button"
             variant="ghost"
             aria-expanded={showAbove}
-            className="text-muted-foreground min-h-11 max-w-full justify-start gap-2 px-1 text-left text-xs whitespace-normal"
+            className="text-muted-foreground h-auto min-h-11 max-w-full justify-start gap-1.5 px-1 text-left text-xs whitespace-normal has-[>svg]:px-1"
             onClick={() => setShowAbove((shown) => !shown)}
           >
             <ChevronUp
               className={cn("size-4", showAbove ? "" : "rotate-180")}
             />
-            {stepSummary} · {showAbove ? copy.hideSteps : copy.showSteps}
+            <span>{`${stepSummary} · ${showAbove ? copy.hideSteps : copy.showSteps}`}</span>
           </Button>
           <ul hidden={!showAbove} className="space-y-1 pb-2 pl-4">
             {toolSteps.map((step, index) => (

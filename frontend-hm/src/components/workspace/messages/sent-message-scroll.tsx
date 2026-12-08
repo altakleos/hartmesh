@@ -49,6 +49,7 @@ export function SentMessageScroll({
   footer,
   control,
   label,
+  belowContent,
   onRelease,
 }: {
   turn: SentTurn;
@@ -58,6 +59,7 @@ export function SentMessageScroll({
   footer: RefObject<HTMLDivElement | null>;
   control: RefObject<SentScrollControl>;
   label: string;
+  belowContent?: boolean;
   onRelease?: (optimisticId: string) => void;
 }) {
   const { scrollRef, contentRef, stopScroll } = useStickToBottomContext();
@@ -232,6 +234,7 @@ export function SentMessageScroll({
     <ConversationScrollButton
       aria-label={label}
       className="z-10"
+      belowContent={belowContent}
       visible={showJump}
       onBeforeScroll={() => control.current.clear?.()}
     />

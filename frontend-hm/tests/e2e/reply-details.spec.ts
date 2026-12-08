@@ -185,6 +185,60 @@ test("@phone a six-column table keeps its first column and tells keyboard users 
   ).toBeLessThanOrEqual(1);
 });
 
+test("@phone the steps fit on one line and the jump button clears a wide table", async ({
+  page,
+}) => {
+  const calls = [
+    { name: "read_file", id: "read", args: { path: "/inventory.csv" } },
+    { name: "write_file", id: "write-csv", args: { path: "/restock.csv" } },
+    { name: "write_file", id: "write-note", args: { path: "/note.md" } },
+  ];
+  const tallTable = [
+    table,
+    ...Array.from(
+      { length: 12 },
+      (_, index) =>
+        `| Stock item ${index + 3} | Hardware | A12 | 3 | 12 | Wednesday |`,
+    ),
+  ].join("\n");
+  seed(page, [
+    question,
+    { type: "ai", id: "work", content: "", tool_calls: calls },
+    ...calls.map(({ name, id }) => ({
+      type: "tool",
+      name,
+      id: `${id}-result`,
+      tool_call_id: id,
+      content: "Done",
+    })),
+    { ...answer, content: tallTable },
+  ]);
+  await page.goto(chat);
+  const transcript = page.getByRole("region", {
+    name: "Conversation",
+    exact: true,
+  });
+  const steps = transcript.getByRole("button", {
+    name: "Read 1 file and made 2 · Show the steps",
+  });
+  await steps.scrollIntoViewIfNeeded();
+  await expect(steps).toBeInViewport();
+  const lines = await steps.locator("span").evaluate((label) => {
+    const text = document.createRange();
+    text.selectNodeContents(label);
+    return text.getClientRects().length;
+  });
+  expect(lines).toBe(1);
+  const jump = page.getByRole("button", { name: "Scroll to bottom" });
+  await expect(jump).toBeVisible();
+  const scroller = await transcript.evaluate(
+    (element) => element.parentElement!.getBoundingClientRect().bottom,
+  );
+  expect((await jump.boundingBox())!.y).toBeGreaterThanOrEqual(scroller - 1);
+  await jump.click();
+  await expect(jump).toHaveCount(0);
+});
+
 test("@phone two returned files have named keyboard stops and download together", async ({
   page,
 }) => {
@@ -301,7 +355,7 @@ function currentRun(status: string) {
 }
 
 async function startActiveReply(page: Page, state: () => string) {
-  seed(page, [question, answer], true);
+  seed(page, [question, { ...answer, run_id: runId }], true);
   await page.route(`**/api/threads/${MOCK_THREAD_ID}/inputs`, (route) =>
     route.fulfill({
       json: { items: [], active_run_id: state() === "running" ? runId : null },
@@ -403,6 +457,10 @@ for (const recovers of [true, false]) {
   }) => {
     let status = "running";
     let attempt = 0;
+    let disconnect!: () => void;
+    const connected = new Promise<void>((resolve) => {
+      disconnect = resolve;
+    });
     let release!: () => void;
     const resumed = new Promise<void>((resolve) => {
       release = resolve;
@@ -412,7 +470,10 @@ for (const recovers of [true, false]) {
       `**/api/langgraph/threads/${MOCK_THREAD_ID}/runs/${runId}/stream**`,
       async (route) => {
         attempt += 1;
-        if (attempt === 1) return route.abort("connectionreset");
+        if (attempt === 1) {
+          await connected;
+          return route.abort("connectionreset");
+        }
         await resumed;
         if (!recovers) return route.abort("connectionreset");
         status = "success";
@@ -423,6 +484,11 @@ for (const recovers of [true, false]) {
       },
     );
     await page.goto(chat);
+    await expect(page.getByText(answer.content, { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Stop", exact: true }),
+    ).toBeVisible();
+    disconnect();
     const waiting = page
       .getByRole("status")
       .filter({ hasText: "This reply is not complete yet." });

@@ -1412,7 +1412,7 @@ export function MessageList({
     if (
       !content &&
       !links &&
-      displays.length === 0 &&
+      (showReplyDetails || displays.length === 0) &&
       !additions &&
       !replyIssue &&
       !latestReply
@@ -1473,6 +1473,7 @@ export function MessageList({
         }
       >
         <ConversationContent
+          scrollClassName={showReplyDetails ? "min-h-0 flex-1" : undefined}
           className={cn(
             "mx-auto w-full",
             showReplyDetails
@@ -1742,29 +1743,33 @@ export function MessageList({
                     )
                   : null;
               } else if (group.type === "assistant:present-files") {
+                const message = group.messages[0];
+                const prose =
+                  message?.type === "ai" && hasContent(message)
+                    ? extractContentFromMessage(message)
+                    : undefined;
+                const moved = deferredFileGroups.moved.has(groupIndex);
+                const usage = renderTokenUsage({
+                  messages: group.messages,
+                  turnUsageMessages,
+                });
                 return withRunDuration(
                   group,
                   groupIndex,
-                  <div className="w-full">
-                    {/* A tool result that presented files carries command
-                        output, not prose: only the model's own message is
-                        drawn above the files. */}
-                    {group.messages[0]?.type === "ai" &&
-                      hasContent(group.messages[0]) && (
+                  moved && !prose && !usage ? null : (
+                    <div className="w-full">
+                      {prose && (
                         <MarkdownContent
-                          content={extractContentFromMessage(group.messages[0])}
+                          content={prose}
                           replyTables={showReplyDetails}
                           isLoading={thread.isLoading}
                           className="mb-4"
                         />
                       )}
-                    {!deferredFileGroups.moved.has(groupIndex) &&
-                      renderPresentedFiles(group, groupIndex)}
-                    {renderTokenUsage({
-                      messages: group.messages,
-                      turnUsageMessages,
-                    })}
-                  </div>,
+                      {!moved && renderPresentedFiles(group, groupIndex)}
+                      {usage}
+                    </div>
+                  ),
                 );
               } else if (group.type === "assistant:subagent") {
                 const tasks = new Set<Subtask>();
@@ -1929,14 +1934,13 @@ export function MessageList({
             footer={footer}
             control={sentScroll}
             label={t.common.scrollToBottom}
+            belowContent={showReplyDetails}
           />
         ) : (
           <ConversationScrollButton
             aria-label={t.common.scrollToBottom}
-            className={cn(
-              "z-10",
-              showReplyDetails && "right-3 left-auto translate-x-0",
-            )}
+            className="z-10"
+            belowContent={showReplyDetails}
           />
         )}
       </Conversation>

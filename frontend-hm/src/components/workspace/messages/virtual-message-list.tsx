@@ -328,7 +328,11 @@ export const VirtualMessageList = forwardRef<
         className={cn("flex flex-col", compact ? "gap-3" : "gap-8")}
       >
         {groups.map((group, index) => (
-          <div key={getItemKey(index)} data-message-group-index={index}>
+          <div
+            key={getItemKey(index)}
+            data-message-group-index={index}
+            className={compact ? "empty:hidden" : undefined}
+          >
             {renderGroup(group, index)}
           </div>
         ))}
@@ -353,7 +357,7 @@ export const VirtualMessageList = forwardRef<
             data-message-group-index={virtualRow.index}
             className={cn(
               "absolute top-0 left-0 w-full",
-              compact ? "pb-3" : "pb-8",
+              compact ? "pb-3 empty:pb-0" : "pb-8",
             )}
             style={{ transform: `translateY(${virtualRow.start}px)` }}
           >

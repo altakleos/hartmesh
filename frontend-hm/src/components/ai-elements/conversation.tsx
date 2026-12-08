@@ -80,12 +80,14 @@ export const ConversationEmptyState = ({
 
 export type ConversationScrollButtonProps = ComponentProps<typeof Button> & {
   visible?: boolean;
+  belowContent?: boolean;
   onBeforeScroll?: () => void;
 };
 
 export const ConversationScrollButton = ({
   className,
   visible,
+  belowContent,
   onBeforeScroll,
   ...props
 }: ConversationScrollButtonProps) => {
@@ -100,7 +102,10 @@ export const ConversationScrollButton = ({
     (visible ?? !isAtBottom) && (
       <Button
         className={cn(
-          "absolute bottom-4 left-[50%] translate-x-[-50%] rounded-full",
+          "rounded-full",
+          belowContent
+            ? "mr-3 mb-1 self-end"
+            : "absolute bottom-4 left-[50%] translate-x-[-50%]",
           className,
         )}
         onClick={handleScrollToBottom}
