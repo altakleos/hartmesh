@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 
+import { openConversationMenu } from "./utils/conversation-menu";
 import { MOCK_THREAD_ID, mockLangGraphAPI } from "./utils/mock-api";
 
 test.describe.configure({ mode: "serial" });
@@ -69,9 +70,9 @@ test("thread page links to filtered scheduled tasks", async ({ page }) => {
   });
 
   await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+  await openConversationMenu(page);
   await page
-    .locator("header")
-    .getByRole("link", { name: /scheduled tasks/i })
+    .getByRole("button", { name: "Scheduled tasks from this conversation" })
     .click();
   await page.waitForURL(new RegExp(`thread_id=${MOCK_THREAD_ID}`));
 });

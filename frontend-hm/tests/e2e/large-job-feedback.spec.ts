@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 import { workInstance } from "../fixtures/agent-work";
 
+import { openConversationMenu } from "./utils/conversation-menu";
 import { mockLangGraphAPI, MOCK_THREAD_ID } from "./utils/mock-api";
 
 test("a conversation shows a busy job, then its saved deadline and the owner's stop", async ({
@@ -100,7 +101,8 @@ test("a conversation shows a busy job, then its saved deadline and the owner's s
     "This conversation is busy until the large job ends.",
   );
   await expect(busy).toBeVisible();
-  await page.getByRole("button", { name: "Batches" }).click();
+  await openConversationMenu(page);
+  await page.getByTestId("subagent-batches-trigger").click();
   const drawer = page.getByRole("dialog", { name: "Subagent batches" });
   await expect(drawer).toContainText("Working in this conversation.");
   stopped = true;
