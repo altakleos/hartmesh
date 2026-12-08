@@ -100,8 +100,8 @@ rs.mock("@/components/workspace/messages/context", () => ({
 
 import { ArtifactFileDetail } from "@/components/workspace/artifacts/artifact-file-detail";
 import { PreviewBusyError } from "@/core/artifacts/loader";
-import { FileActionLifetimeProvider } from "@/core/file-areas/file-action-lifetime";
 import type { LoadedContribution } from "@/core/extensions/registry";
+import { FileActionLifetimeProvider } from "@/core/file-areas/file-action-lifetime";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
 

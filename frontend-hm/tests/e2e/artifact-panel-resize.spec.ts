@@ -165,6 +165,7 @@ test.describe("Artifacts panel resize", () => {
   test("drag-collapse closes the panel and it can be reopened", async ({
     page,
   }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await openArtifact(page);
 
     const artifactsPanel = page.locator("#artifacts");
@@ -172,7 +173,12 @@ test.describe("Artifacts panel resize", () => {
     const handle = page.locator('[data-slot="resizable-handle"]');
     await expect(artifactsPanel).toBeVisible();
 
-    await narrowPanel(handle, 500);
+    // Let the sidebar finish changing the width of the panel group.
+    await expect
+      .poll(() => panelWidth(artifactsPanel))
+      .toBeGreaterThan(page.viewportSize()!.width / 3);
+    // End inside the viewport so releasing the drag reaches the group.
+    await narrowPanel(handle, (await panelWidth(artifactsPanel)) - 4);
 
     await expect(artifactsPanel).toBeHidden();
     await expect(handle).toHaveAttribute("data-separator", "disabled");

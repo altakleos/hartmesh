@@ -407,6 +407,9 @@ test.describe("Artifact preview stability", () => {
     await page.getByRole("option", { name: "report.md", exact: true }).click();
     await expect(artifactsPanel.getByText("Thread Report")).toBeVisible();
 
+    await artifactsPanel
+      .getByRole("button", { name: "More for this file" })
+      .click();
     await artifactSelect.click();
     const presentedOption = page.getByRole("option", {
       name: "presented-report.md",

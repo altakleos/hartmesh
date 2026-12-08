@@ -1,7 +1,6 @@
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 
 import { useAuth } from "@/core/auth/AuthProvider";
-
 import type { SharedFileInfo } from "@/core/shared/api";
 
 type Receipt = {

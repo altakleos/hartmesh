@@ -177,6 +177,7 @@ export function ArtifactFileList({
                 <div className="flex min-w-0 flex-wrap items-center gap-1">
                   <Button
                     data-slot="artifact-preview-trigger"
+                    data-artifact-path={file}
                     type="button"
                     variant="ghost"
                     aria-label={t.reply.openFile(name, kind)}

@@ -133,7 +133,10 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
   const pathname = usePathname();
   const key = user && pathname ? storageKey(user.id, pathname) : null;
   const hydratedKeyRef = useRef<string | null>(null);
-  const previewTrigger = useRef<HTMLElement | null>(null);
+  const previewTrigger = useRef<{
+    artifact: string;
+    element: HTMLElement;
+  } | null>(null);
 
   useEffect(() => {
     previewTrigger.current = null;
@@ -195,7 +198,7 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
 
   const openPreviewFrom = useCallback(
     (artifact: string, trigger: HTMLElement) => {
-      previewTrigger.current = trigger;
+      previewTrigger.current = { artifact, element: trigger };
       trigger.focus({ preventScroll: true });
       select(artifact);
       setOpen(true);
@@ -204,12 +207,17 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
   );
 
   const restorePreviewFocus = useCallback(() => {
-    const trigger = previewTrigger.current;
-    if (!trigger?.isConnected) {
-      previewTrigger.current = null;
-      return;
-    }
-    if (trigger.closest('[aria-hidden="true"], [inert]')) return;
+    const opener = previewTrigger.current;
+    if (!opener) return;
+    // A responsive layout can replace the opener while the file is open.
+    const trigger = opener.element.isConnected
+      ? opener.element
+      : Array.from(
+          document.querySelectorAll<HTMLButtonElement>(
+            '[data-slot="artifact-preview-trigger"]',
+          ),
+        ).find((button) => button.dataset.artifactPath === opener.artifact);
+    if (!trigger || trigger.closest('[aria-hidden="true"], [inert]')) return;
     trigger.focus();
     if (document.activeElement === trigger) previewTrigger.current = null;
   }, []);

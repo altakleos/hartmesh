@@ -12,8 +12,8 @@ import {
 } from "@/core/artifacts/preview";
 import { rehypeArtifactSourceRanges } from "@/core/artifacts/selection-dom";
 import { urlOfArtifact } from "@/core/artifacts/utils";
-import { useI18n } from "@/core/i18n/hooks";
 import { extractCitationSources } from "@/core/citations/sources";
+import { useI18n } from "@/core/i18n/hooks";
 import {
   SafeStreamdown,
   toStreamdownComponents,
