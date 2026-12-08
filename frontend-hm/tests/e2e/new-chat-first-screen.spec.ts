@@ -9,7 +9,7 @@ const voiceName = /^Say it out loud/;
 test(
   "the first chat offers actions using the person's own material",
   { tag: "@phone" },
-  async ({ page }) => {
+  async ({ page, hasTouch }) => {
     mockLangGraphAPI(page);
     await page.addInitScript(() => {
       class Recognition {
@@ -34,7 +34,8 @@ test(
     const voice = page.getByRole("button", { name: voiceName });
     const type = page.getByRole("button", { name: typeName });
 
-    await attach.tap();
+    if (hasTouch) await attach.tap();
+    else await attach.click();
     await expect(
       page.getByRole("dialog", { name: "Attach a file" }),
     ).toBeVisible();
