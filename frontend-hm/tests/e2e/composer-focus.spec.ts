@@ -314,13 +314,9 @@ async function checkCaret(page: Page, field: Locator, touch: boolean) {
 }
 
 const tags = ["@workspace-smoke", "@phone"];
-test.beforeEach(async ({ page, browserName, hasTouch }) => {
+test.beforeEach(async ({ page, hasTouch }) => {
   await page.setViewportSize(
-    hasTouch
-      ? browserName === "webkit"
-        ? devices["iPhone SE"].viewport
-        : { width: 360, height: 640 }
-      : { width: 1280, height: 800 },
+    hasTouch ? { width: 360, height: 640 } : { width: 1280, height: 800 },
   );
 });
 
@@ -329,8 +325,11 @@ for (const path of [chatPath, newChatPath]) {
   test(
     `every unobstructed point focuses the message field in ${title}`,
     { tag: tags },
-    async ({ page, hasTouch }) => {
+    async ({ page, browserName, hasTouch }) => {
       test.setTimeout(240_000);
+      if (hasTouch && browserName === "webkit") {
+        await page.setViewportSize(devices["iPhone SE"].viewport);
+      }
       await checkBlankGrid(page, await fieldOn(page, path), hasTouch);
     },
   );
