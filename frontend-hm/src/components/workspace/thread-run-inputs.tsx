@@ -1,5 +1,6 @@
 "use client";
 
+import type { Message } from "@langchain/langgraph-sdk";
 import { useQueryClient } from "@tanstack/react-query";
 import { Clock3Icon, PaperclipIcon, RotateCcwIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -7,6 +8,8 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/core/i18n/hooks";
+import { getMessageRunId } from "@/core/messages/run-duration";
+import { isHiddenFromUIMessage } from "@/core/messages/utils";
 import {
   changeRunInput,
   runInputsKey,
@@ -23,12 +26,14 @@ export function ThreadRunInputs({
   threadId,
   isRunning,
   inputs,
+  messages = [],
 }: {
   /** The signed-in account; a switch retires any change still in flight. */
   account?: string | null;
   threadId?: string;
   isRunning: boolean;
   inputs: readonly RunInput[];
+  messages?: readonly Message[];
 }) {
   const { t } = useI18n();
   const client = useQueryClient();
@@ -38,9 +43,20 @@ export function ThreadRunInputs({
     setBusy(null);
     return () => action.current?.abort();
   }, [account, threadId]);
-  const items = inputs.filter(
-    (input) => input.status !== "applied" && input.status !== "cancelled",
-  );
+  const items = inputs.filter((input) => {
+    if (input.status === "cancelled") return false;
+    if (input.status !== "applied") return true;
+    return (
+      input.mode === "steer" &&
+      !messages.some(
+        (message) =>
+          message.type === "human" &&
+          !isHiddenFromUIMessage(message) &&
+          message.additional_kwargs?.run_input_id === input.id &&
+          getMessageRunId(message) === input.target_run_id,
+      )
+    );
+  });
 
   async function change(input: RunInput, operation: "cancel" | "retry") {
     if (!threadId || busy) return;
@@ -79,17 +95,6 @@ export function ThreadRunInputs({
             className="text-muted-foreground size-3.5 shrink-0"
             aria-hidden
           />
-          <span className="text-muted-foreground shrink-0 text-xs">
-            {input.status === "not_applied"
-              ? input.files?.length
-                ? t.inputBox.runInputFilesUnapplied
-                : t.inputBox.runInputUnapplied
-              : input.status === "dispatching"
-                ? t.inputBox.runInputDispatching
-                : input.mode === "queue"
-                  ? t.inputBox.runInputQueued
-                  : t.inputBox.runInputSteering}
-          </span>
           <div className="min-w-0 flex-1">
             {input.text && (
               <p className="truncate" title={input.text}>
@@ -110,8 +115,21 @@ export function ThreadRunInputs({
                 ))}
               </ul>
             )}
+            <p className="text-muted-foreground text-xs">
+              {input.status === "applied"
+                ? t.composer.applied
+                : input.status === "not_applied"
+                  ? input.mode === "steer"
+                    ? t.composer.unapplied
+                    : input.files?.length
+                      ? t.inputBox.runInputFilesUnapplied
+                      : t.inputBox.runInputUnapplied
+                  : input.mode === "steer"
+                    ? t.composer.steering
+                    : t.composer.queued}
+            </p>
           </div>
-          {!isRunning && (
+          {!isRunning && input.status !== "applied" && (
             <Button
               size="icon-sm"
               variant="ghost"
@@ -123,18 +141,20 @@ export function ThreadRunInputs({
               <RotateCcwIcon className="size-3.5" />
             </Button>
           )}
-          {input.status !== "dispatching" && input.status !== "applying" && (
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label={t.inputBox.runInputCancel}
-              title={t.inputBox.runInputCancel}
-              disabled={busy !== null}
-              onClick={() => void change(input, "cancel")}
-            >
-              <XIcon className="size-3.5" />
-            </Button>
-          )}
+          {input.status !== "dispatching" &&
+            input.status !== "applying" &&
+            input.status !== "applied" && (
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label={t.inputBox.runInputCancel}
+                title={t.inputBox.runInputCancel}
+                disabled={busy !== null}
+                onClick={() => void change(input, "cancel")}
+              >
+                <XIcon className="size-3.5" />
+              </Button>
+            )}
         </div>
       ))}
     </div>

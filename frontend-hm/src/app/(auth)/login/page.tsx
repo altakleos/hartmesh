@@ -209,8 +209,9 @@ export default function LoginPage() {
 
       saveRememberLoginPreference({ email, rememberMe });
 
-      // Both login and register set a cookie — redirect to workspace
-      router.push(redirectPath);
+      // Load the destination with the new session so cached route segments
+      // from before sign-in cannot restore the unauthenticated page.
+      window.location.replace(redirectPath);
     } catch {
       setError(t.login.networkError);
     } finally {

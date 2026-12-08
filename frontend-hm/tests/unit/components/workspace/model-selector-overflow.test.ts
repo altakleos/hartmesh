@@ -18,11 +18,10 @@ function selectedModelWrapperClasses(relativePath: string) {
 }
 
 describe("selected model name truncation", () => {
-  it.each([
-    "src/components/workspace/input-box.tsx",
-    "src/components/workspace/sidecar/sidecar-panel.tsx",
-  ])("lets ModelSelectorName stretch in %s", (relativePath) => {
-    const classes = selectedModelWrapperClasses(relativePath);
+  it("lets ModelSelectorName stretch in the side chat composer", () => {
+    const classes = selectedModelWrapperClasses(
+      "src/components/workspace/sidecar/sidecar-panel.tsx",
+    );
 
     expect(classes).toEqual(
       expect.arrayContaining(["flex", "min-w-0", "flex-col"]),

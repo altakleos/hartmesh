@@ -202,7 +202,7 @@ test.describe("Thread history", () => {
     legacy = false;
     await page.reload();
     await expect(page.getByText(partial.content)).toBeVisible();
-    await page.getByRole("button", { name: "Stop current task" }).click();
+    await page.getByRole("button", { name: "Stop", exact: true }).click();
     await expect.poll(() => cancellations).toBeGreaterThan(0);
 
     requests.length = 0;
@@ -779,7 +779,7 @@ test.describe("Thread history", () => {
     await page.waitForURL("**/workspace/chats/new");
 
     await expect(page.getByText(SVG_PROMPT_MARKER)).toBeHidden();
-    await expect(page.getByPlaceholder(/how can i assist you/i)).toBeVisible();
+    await expect(page.getByPlaceholder("Type your message")).toBeVisible();
   });
 
   test("new chat does not show previous optimistic user message after client-side navigation", async ({
@@ -828,7 +828,7 @@ test.describe("Thread history", () => {
     );
 
     await page.goto("/workspace/chats/new");
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
     await textarea.fill(
       `请严格执行：使用 write_file 创建 shared.svg，内容包含 ${OPTIMISTIC_PROMPT_MARKER}。`,
@@ -850,7 +850,7 @@ test.describe("Thread history", () => {
     await page.waitForURL("**/workspace/chats/new");
 
     await expect(page.getByText(OPTIMISTIC_PROMPT_MARKER)).toHaveCount(0);
-    await expect(page.getByPlaceholder(/how can i assist you/i)).toBeVisible();
+    await expect(page.getByPlaceholder("Type your message")).toBeVisible();
   });
 
   test("new chat resets immediately after a history-only thread URL update", async ({
@@ -859,7 +859,7 @@ test.describe("Thread history", () => {
     mockLangGraphAPI(page);
 
     await page.goto("/workspace/chats/new");
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
     await textarea.fill("Message that must disappear in the next new chat");
     await textarea.press("Enter");
@@ -906,7 +906,7 @@ test.describe("Thread history", () => {
     });
 
     await page.goto("/workspace/chats/new");
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
     await textarea.fill("What should disappear after deletion?");
     await textarea.press("Enter");
@@ -938,12 +938,12 @@ test.describe("Thread history", () => {
     await expect(page.getByRole("alert")).toHaveText("Local cleanup failed");
     await expect(page.getByText("Previous question")).toHaveCount(0);
     await expect(page.getByText("Hello from DeerFlow!")).toHaveCount(0);
-    await expect(page.getByPlaceholder(/how can i assist you/i)).toBeVisible();
+    await expect(page.getByPlaceholder("Type your message")).toBeVisible();
 
     await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
     await page.waitForURL("**/workspace/chats/new");
     await expect(page.getByText("Hello from DeerFlow!")).toHaveCount(0);
-    await expect(page.getByPlaceholder(/how can i assist you/i)).toBeVisible();
+    await expect(page.getByPlaceholder("Type your message")).toBeVisible();
   });
 
   test("mock thread does not load real backend run history", async ({

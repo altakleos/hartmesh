@@ -122,6 +122,7 @@ export type ThreadStreamOptions = {
   context: LocalSettings["context"];
   isMock?: boolean;
   onSend?: (threadId: string) => void;
+  inlineSendFailures?: boolean;
   onStart?: (threadId: string, runId: string) => void;
   /** Every admitted run; onStart retains its once-per-conversation behavior. */
   onAdmitted?: (threadId: string, runId: string) => void;
@@ -1849,6 +1850,32 @@ function getHttpStatus(error: unknown): number | undefined {
   return undefined;
 }
 
+export type ComposerSendFailure = "busy" | "signed-out" | "offline" | "other";
+
+export function classifyComposerSendFailure(
+  error: unknown,
+): ComposerSendFailure {
+  const status = getHttpStatus(error);
+  if (status === 401) return "signed-out";
+  if (
+    status === 409 &&
+    /another run is active|run already active|run in progress/i.test(
+      getStreamErrorMessage(error),
+    )
+  )
+    return "busy";
+  if (
+    (status !== undefined && status >= 500) ||
+    (status === undefined &&
+      /Unable to connect|Failed to fetch|NetworkError|network error|Load failed/i.test(
+        getStreamErrorMessage(error),
+      ))
+  ) {
+    return "offline";
+  }
+  return "other";
+}
+
 export function getStreamErrorToastMessage(
   error: unknown,
   t: Translations,
@@ -1883,6 +1910,7 @@ export function useThreadStream({
   context,
   isMock,
   onSend,
+  inlineSendFailures = false,
   onStart,
   onAdmitted,
   onFinish,
@@ -1898,6 +1926,26 @@ export function useThreadStream({
   const currentViewThreadId = displayThreadId ?? threadId ?? null;
   const currentViewThreadIdRef = useRef(currentViewThreadId);
   currentViewThreadIdRef.current = currentViewThreadId;
+  const [composerFailure, setComposerFailure] = useState<{
+    threadId: string | null;
+    kind: ComposerSendFailure;
+  } | null>(null);
+  const clearComposerSendFailure = useCallback(
+    () => setComposerFailure(null),
+    [],
+  );
+  const reportAdmissionFailure = useCallback(
+    (error: unknown, target: string | null) => {
+      if (!inlineSendFailures || target !== currentViewThreadIdRef.current)
+        return false;
+      setComposerFailure({
+        threadId: target,
+        kind: classifyComposerSendFailure(error),
+      });
+      return true;
+    },
+    [inlineSendFailures],
+  );
   const viewOwner = useRef({
     threadId: currentViewThreadId,
     agent: agentInstanceId,
@@ -2442,7 +2490,13 @@ export function useThreadStream({
         !reporting?.reported
       ) {
         if (reporting) reporting.reported = true;
-        toast.error(getStreamErrorToastMessage(error, t));
+        if (
+          !reporting ||
+          reporting.accepted ||
+          !reportAdmissionFailure(error, reporting.threadId)
+        ) {
+          toast.error(getStreamErrorToastMessage(error, t));
+        }
       }
       pendingUsageBaselineMessageIdsRef.current = new Set(
         messagesRef.current
@@ -3348,7 +3402,13 @@ export function useThreadStream({
           pending.threadId === currentViewThreadIdRef.current
         ) {
           pending.reported = true;
-          toast.error(getStreamErrorToastMessage(pending.failure ?? error, t));
+          const failure = pending.failure ?? error;
+          if (
+            pending.accepted ||
+            !reportAdmissionFailure(failure, pending.threadId)
+          ) {
+            toast.error(getStreamErrorToastMessage(failure, t));
+          }
         }
         setOptimisticMessages([]);
         setOptimisticThreadId(null);
@@ -3381,6 +3441,7 @@ export function useThreadStream({
       persistedMessages,
       recordStorageRefusal,
       recordAgentRefusal,
+      reportAdmissionFailure,
       onStreamThreadId,
     ],
   );
@@ -3741,6 +3802,11 @@ export function useThreadStream({
 
   return {
     thread: mergedThread,
+    composerSendFailure:
+      composerFailure?.threadId === currentViewThreadId
+        ? composerFailure.kind
+        : null,
+    clearComposerSendFailure,
     sentTurn,
     pendingUsageMessages,
     sendMessage,

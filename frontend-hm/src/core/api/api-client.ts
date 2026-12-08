@@ -338,6 +338,11 @@ async function fetchWithThreadReadRetry(
     const path = new URL(input instanceof Request ? input.url : input).pathname;
     const method =
       init?.method ?? (input instanceof Request ? input.method : "GET");
+    if (method === "POST" && path.endsWith("/runs/stream")) {
+      // The write may have reached the Gateway. Use the SDK's terminal
+      // network-error path on browsers that report transport errors differently.
+      throw new TypeError("Failed to fetch run admission", { cause: error });
+    }
     if (
       (method === "GET" && /\/threads\/[^/]+$/.test(path)) ||
       (method === "POST" && /\/threads\/[^/]+\/history$/.test(path))

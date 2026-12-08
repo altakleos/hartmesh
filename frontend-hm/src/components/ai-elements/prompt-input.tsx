@@ -288,11 +288,13 @@ export const usePromptInputAttachments = () => {
 
 export type PromptInputAttachmentProps = HTMLAttributes<HTMLDivElement> & {
   data: PromptInputFilePart & { id: string };
+  removeLabel?: string;
   className?: string;
 };
 
 export function PromptInputAttachment({
   data,
+  removeLabel = "Remove attachment",
   className,
   ...props
 }: PromptInputAttachmentProps) {
@@ -337,7 +339,7 @@ export function PromptInputAttachment({
 
           <span className="flex-1 truncate">{attachmentLabel}</span>
           <Button
-            aria-label="Remove attachment"
+            aria-label={removeLabel}
             className="size-(--control-target-size) cursor-pointer rounded p-0 [&>svg]:size-3"
             onClick={(e) => {
               e.stopPropagation();

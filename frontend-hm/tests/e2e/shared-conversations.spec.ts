@@ -404,6 +404,9 @@ for (const hasUndo of [true, false]) {
       }
       const send = page.getByRole("button", { name: "Send", exact: true });
       const composer = page.locator("form").filter({ has: send });
+      await composer
+        .getByRole("textbox", { name: "Message" })
+        .fill("Check the inventory before sending.");
       await expect
         .poll(async () => {
           const [form, toast] = await Promise.all([
@@ -498,7 +501,7 @@ test("Continue retries the same operation, preserves returned leaf and shows a s
       r.method() === "POST" &&
       new URL(r.url()).pathname.endsWith("/runs/stream"),
   );
-  const composer = page.getByPlaceholder(/how can i assist you/i);
+  const composer = page.getByPlaceholder("Type your message");
   await composer.fill("Please check the saved report.");
   await composer.press("Enter");
   const body = (await firstRun).postDataJSON();
@@ -885,7 +888,7 @@ test("same-agent Continue replays one request and sends the returned Home filena
   const request = page.waitForRequest(
     (r) => r.method() === "POST" && r.url().endsWith("/runs/stream"),
   );
-  const input = page.getByPlaceholder(/how can i assist you/i);
+  const input = page.getByPlaceholder("Type your message");
   await input.fill("Read the copied report.");
   await input.press("Enter");
   const body = (await request).postDataJSON();

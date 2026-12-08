@@ -71,7 +71,7 @@ test.describe("Streaming message actions", () => {
 
     try {
       await page.goto("/workspace/chats/new");
-      const textarea = page.getByPlaceholder(/how can i assist you/i);
+      const textarea = page.getByPlaceholder("Type your message");
       await expect(textarea).toBeVisible({ timeout: 15_000 });
 
       await textarea.fill("First question");
@@ -106,7 +106,7 @@ test.describe("Chat workspace", () => {
   test("new chat page loads with input box", async ({ page }) => {
     await page.goto("/workspace/chats/new");
 
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole("button", { name: /load more/i })).toBeHidden();
   });
@@ -118,7 +118,7 @@ test.describe("Chat workspace", () => {
     });
     await page.reload();
 
-    await expect(page.getByPlaceholder("今天我能为你做些什么？")).toBeVisible({
+    await expect(page.getByPlaceholder("输入消息")).toBeVisible({
       timeout: 15_000,
     });
     await expect(
@@ -129,7 +129,7 @@ test.describe("Chat workspace", () => {
   test("can type a message in the input box", async ({ page }) => {
     await page.goto("/workspace/chats/new");
 
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
 
     await textarea.fill("Hello, DeerFlow!");
@@ -141,13 +141,13 @@ test.describe("Chat workspace", () => {
   }) => {
     await page.goto("/workspace/chats/new");
 
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
     await textarea.fill("Keep this unfinished draft");
 
     await page.reload();
 
-    const restoredTextarea = page.getByPlaceholder(/how can i assist you/i);
+    const restoredTextarea = page.getByPlaceholder("Type your message");
     await expect(restoredTextarea).toHaveValue("Keep this unfinished draft");
     await restoredTextarea.press("Enter");
     await expect(page.getByText("Hello from DeerFlow!")).toBeVisible({
@@ -155,9 +155,7 @@ test.describe("Chat workspace", () => {
     });
 
     await page.reload();
-    await expect(page.getByPlaceholder(/how can i assist you/i)).toHaveValue(
-      "",
-    );
+    await expect(page.getByPlaceholder("Type your message")).toHaveValue("");
   });
 
   test("restores a repeated draft that matches the last sent prompt", async ({
@@ -165,7 +163,7 @@ test.describe("Chat workspace", () => {
   }) => {
     await page.goto("/workspace/chats/new");
 
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
     await textarea.fill("Repeat this request");
     await textarea.press("Enter");
@@ -182,7 +180,7 @@ test.describe("Chat workspace", () => {
       .toContain("Repeat this request");
 
     await page.reload();
-    await expect(page.getByPlaceholder(/how can i assist you/i)).toHaveValue(
+    await expect(page.getByPlaceholder("Type your message")).toHaveValue(
       "Repeat this request",
     );
   });
@@ -192,14 +190,14 @@ test.describe("Chat workspace", () => {
   }) => {
     await page.goto("/workspace/chats/new");
 
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
     await textarea.fill("/dat");
     await textarea.press("Enter");
 
     await expect(page.getByText("/data-analysis")).toBeVisible();
     const skillInput = page.getByRole("textbox", {
-      name: /how can i assist you/i,
+      name: "Message",
     });
     await skillInput.fill("Analyze the latest results");
     await expect
@@ -213,7 +211,7 @@ test.describe("Chat workspace", () => {
     await expect(page.getByText("/data-analysis")).toBeVisible();
     await expect(
       page.getByRole("textbox", {
-        name: /how can i assist you/i,
+        name: "Message",
       }),
     ).toHaveText("Analyze the latest results");
   });
@@ -246,7 +244,7 @@ test.describe("Chat workspace", () => {
 
     await page.goto("/workspace/chats/new");
 
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
     await page.evaluate(() => {
       Reflect.set(window, "__blockComposerDraftStorage", true);
@@ -305,7 +303,7 @@ test.describe("Chat workspace", () => {
 
     await page.goto("/workspace/chats/new");
 
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
     await page.getByLabel("Upload files").setInputFiles({
       name: "notes.txt",
@@ -347,9 +345,7 @@ test.describe("Chat workspace", () => {
     ).not.toContain("Send this immediately");
 
     await page.reload();
-    await expect(page.getByPlaceholder(/how can i assist you/i)).toHaveValue(
-      "",
-    );
+    await expect(page.getByPlaceholder("Type your message")).toHaveValue("");
   });
 
   test("polishes draft input before sending", async ({ page }) => {
@@ -399,10 +395,11 @@ test.describe("Chat workspace", () => {
 
     await page.goto("/workspace/chats/new");
 
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
 
     await textarea.fill("summarize report");
+    await page.getByTestId("composer-options").click();
     await page.getByTestId("polish-input-button").click();
 
     await expect
@@ -418,9 +415,11 @@ test.describe("Chat workspace", () => {
       "Please summarize the uploaded report clearly.",
     );
     await expect(textarea).toBeEnabled();
+    await page.getByTestId("composer-options").click();
     await expect(page.getByTestId("polish-input-button")).toHaveAccessibleName(
       "Undo polish",
     );
+    await page.keyboard.press("Escape");
 
     await textarea.press("Enter");
 
@@ -443,22 +442,27 @@ test.describe("Chat workspace", () => {
 
     await page.goto("/workspace/chats/new");
 
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
 
     await textarea.fill("summarize report");
+    await page.getByTestId("composer-options").click();
     await page.getByTestId("polish-input-button").click();
 
     await expect(textarea).toHaveValue(
       "Please summarize the uploaded report clearly.",
     );
 
+    await page.getByTestId("composer-options").click();
     const polishButton = page.getByTestId("polish-input-button");
     await expect(polishButton).toHaveAccessibleName("Undo polish");
     await polishButton.click();
 
     await expect(textarea).toHaveValue("summarize report");
-    await expect(polishButton).toHaveAccessibleName("Polish input");
+    await page.getByTestId("composer-options").click();
+    await expect(polishButton).toHaveAccessibleName(
+      "Improve the wording of my message",
+    );
   });
 
   test("cancels an in-flight polish request", async ({ page }) => {
@@ -482,10 +486,11 @@ test.describe("Chat workspace", () => {
 
     await page.goto("/workspace/chats/new");
 
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
 
     await textarea.fill("summarize report");
+    await page.getByTestId("composer-options").click();
     await page.getByTestId("polish-input-button").click();
 
     await expect(page.getByText("Polishing input...")).toBeVisible();
@@ -498,8 +503,9 @@ test.describe("Chat workspace", () => {
     await expect(page.getByText("Polishing input...")).toBeHidden();
     await expect(textarea).toBeEnabled();
     await expect(textarea).toHaveValue("summarize report");
+    await page.getByTestId("composer-options").click();
     await expect(page.getByTestId("polish-input-button")).toHaveAccessibleName(
-      "Polish input",
+      "Improve the wording of my message",
     );
 
     releasePolish();
@@ -531,7 +537,7 @@ test.describe("Chat workspace", () => {
 
     await page.goto("/workspace/chats/new");
 
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
 
     await textarea.fill("/dat");
@@ -546,7 +552,7 @@ test.describe("Chat workspace", () => {
 
     await expect(page.getByText("/data-analysis")).toBeVisible();
     const skillInput = page.getByRole("textbox", {
-      name: /how can i assist you/i,
+      name: "Message",
     });
     await expect(skillInput).toBeVisible();
 
@@ -574,7 +580,7 @@ test.describe("Chat workspace", () => {
 
     await page.goto("/workspace/chats/new");
 
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
 
     await textarea.fill("/dat");
@@ -585,7 +591,7 @@ test.describe("Chat workspace", () => {
     await expect(page.getByText("/data-analysis")).toBeVisible();
 
     const skillInput = page.getByRole("textbox", {
-      name: /how can i assist you/i,
+      name: "Message",
     });
     await expect(skillInput).toBeVisible();
 
@@ -658,7 +664,7 @@ test.describe("Chat workspace", () => {
 
     await page.goto("/workspace/chats/new");
 
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
 
     await textarea.fill("/comp");
@@ -681,7 +687,7 @@ test.describe("Chat workspace", () => {
     await expect(page.getByText("/data-analysis")).toBeVisible();
 
     const skillInput = page.getByRole("textbox", {
-      name: /how can i assist you/i,
+      name: "Message",
     });
     await skillInput.pressSequentially("/comp");
 
@@ -702,7 +708,7 @@ test.describe("Chat workspace", () => {
       return route.fallback();
     });
 
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
 
     await textarea.fill("/go");
@@ -723,7 +729,7 @@ test.describe("Chat workspace", () => {
   }) => {
     await page.goto("/workspace/chats/new");
 
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
 
     await textarea.fill(
@@ -766,7 +772,7 @@ test.describe("Chat workspace", () => {
   }) => {
     await page.goto("/workspace/chats/new");
 
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
 
     await textarea.fill("/");
@@ -797,9 +803,7 @@ test.describe("Chat workspace", () => {
     await textarea.press("Enter");
 
     await expect(page.getByText("/frontend-design")).toBeVisible();
-    await expect(
-      page.getByRole("textbox", { name: /how can i assist you/i }),
-    ).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
   });
 
   test("keeps Shift+Enter as newline while skill suggestions are visible", async ({
@@ -807,7 +811,7 @@ test.describe("Chat workspace", () => {
   }) => {
     await page.goto("/workspace/chats/new");
 
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
 
     await textarea.fill("/dat");
@@ -828,7 +832,7 @@ test.describe("Chat workspace", () => {
   }) => {
     await page.goto("/workspace/chats/new");
 
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
 
     await textarea.fill("please /dat");
@@ -849,7 +853,7 @@ test.describe("Chat workspace", () => {
 
     await page.goto("/workspace/chats/new");
 
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
 
     await textarea.fill("Hello");
@@ -893,7 +897,7 @@ test.describe("Chat workspace", () => {
 
     await page.goto("/workspace/chats/new");
 
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
 
     await textarea.fill(
@@ -962,7 +966,7 @@ test.describe("Chat workspace", () => {
 
     await page.goto("/workspace/chats/new");
 
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
 
     await textarea.fill(slashCommand);
@@ -1045,7 +1049,7 @@ test.describe("Chat workspace", () => {
 
     await page.goto("/workspace/chats/new");
 
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
 
     await page.getByLabel("Upload files").setInputFiles({
@@ -1084,10 +1088,11 @@ test.describe("Chat workspace", () => {
 
     const addAttachments = page.getByTestId("add-attachments-button");
     await expect(addAttachments).toBeVisible({ timeout: 15_000 });
-    await addAttachments.hover();
+    await addAttachments.click();
 
-    await expect(page.getByRole("tooltip")).toContainText("50 MiB");
-    await expect(page.getByRole("tooltip")).toContainText("100 MiB");
+    const sheet = page.getByRole("dialog", { name: "Attach a file" });
+    await expect(sheet).toContainText("50 MB");
+    await expect(sheet).toContainText("100 MB");
   });
 
   test("shows structured upload errors as readable messages", async ({
@@ -1111,7 +1116,7 @@ test.describe("Chat workspace", () => {
     );
 
     await page.goto("/workspace/chats/new");
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
 
     await page.getByLabel("Upload files").setInputFiles({
@@ -1151,8 +1156,11 @@ test.describe("Chat workspace", () => {
 
     await page.goto("/workspace/chats/new");
     const addAttachments = page.getByTestId("add-attachments-button");
-    await addAttachments.hover();
-    await expect(page.getByRole("tooltip")).toContainText("5 B");
+    await addAttachments.click();
+    await expect(
+      page.getByRole("dialog", { name: "Attach a file" }),
+    ).toContainText("5 byte");
+    await page.keyboard.press("Escape");
 
     await page.getByLabel("Upload files").setInputFiles({
       name: "too-large.txt",
@@ -1161,7 +1169,10 @@ test.describe("Chat workspace", () => {
     });
 
     await expect(
-      page.locator("[data-sonner-toast]").filter({ hasText: "too-large.txt" }),
+      page
+        .getByTestId("composer-status")
+        .getByRole("alert")
+        .filter({ hasText: "too-large.txt" }),
     ).toBeVisible();
     await expect(page.locator("form").getByText("too-large.txt")).toBeHidden();
 
@@ -1191,8 +1202,11 @@ test.describe("Chat workspace", () => {
 
     await page.goto("/workspace/chats/new");
     const addAttachments = page.getByTestId("add-attachments-button");
-    await addAttachments.hover();
-    await expect(page.getByRole("tooltip")).toContainText("5 B");
+    await addAttachments.click();
+    await expect(
+      page.getByRole("dialog", { name: "Attach a file" }),
+    ).toContainText("5 byte");
+    await page.keyboard.press("Escape");
 
     await page.getByLabel("Upload files").setInputFiles([
       {
@@ -1219,7 +1233,10 @@ test.describe("Chat workspace", () => {
     await expect(promptForm.getByText("second.txt")).toBeVisible();
     await expect(promptForm.getByText("over-total.txt")).toBeHidden();
     await expect(
-      page.locator("[data-sonner-toast]").filter({ hasText: "5 B" }),
+      page
+        .getByTestId("composer-status")
+        .getByRole("alert")
+        .filter({ hasText: "5 byte" }),
     ).toBeVisible();
   });
 
@@ -1260,7 +1277,7 @@ test.describe("Chat workspace", () => {
 
     await page.goto("/workspace/chats/new");
 
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
     const promptForm = page.locator("form").filter({ has: textarea });
 
@@ -1336,7 +1353,7 @@ test.describe("Chat workspace", () => {
 
     await page.goto("/workspace/chats/new");
 
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
 
     await textarea.fill("Hello");

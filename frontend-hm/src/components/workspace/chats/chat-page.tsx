@@ -159,6 +159,8 @@ export default function ChatPage() {
     thread,
     sentTurn,
     sendMessage,
+    composerSendFailure,
+    clearComposerSendFailure,
     regenerateMessage,
     editAndRegenerateMessage,
     isUploading,
@@ -177,6 +179,7 @@ export default function ChatPage() {
     activeRunId,
     activeRunStartedAt,
   } = useThreadStream({
+    inlineSendFailures: true,
     threadId: isNewThread ? undefined : threadId,
     displayThreadId: threadId,
     agentInstanceId: binding?.id,
@@ -672,19 +675,10 @@ export default function ChatPage() {
                 <div
                   className={cn(
                     "right-0 bottom-0 left-0 z-30 flex justify-center px-3 sm:px-4",
-                    isWelcomeMode ? "absolute" : "relative shrink-0 pb-4",
+                    "relative shrink-0 pb-4",
                   )}
                 >
-                  <div
-                    className={cn(
-                      "relative w-full",
-                      isWelcomeMode &&
-                        "-translate-y-[calc(50vh-48px)] sm:-translate-y-[calc(50vh-96px)]",
-                      isWelcomeMode
-                        ? "max-w-(--container-width-sm)"
-                        : "max-w-(--container-width-md)",
-                    )}
-                  >
+                  <div className="relative w-full max-w-[720px]">
                     {(hasGoal || hasTodos) && (
                       <div
                         className={cn(
@@ -766,12 +760,15 @@ export default function ChatPage() {
                         <ThreadRunInputs
                           account={user?.id}
                           inputs={runInputs}
+                          messages={thread.messages}
                           threadId={
                             isNewThread || isMock ? undefined : threadId
                           }
                           isRunning={thread.isLoading}
                         />
                         <InputBox
+                          sendFailure={composerSendFailure}
+                          clearSendFailure={clearComposerSendFailure}
                           allowTranscription={legacyCapabilities}
                           allowStop={stop.allowed}
                           stopDisabled={stop.busy}
@@ -812,10 +809,7 @@ export default function ChatPage() {
                                 }
                               : undefined
                           }
-                          className={cn(
-                            "bg-background/5 w-full",
-                            isWelcomeMode && "-translate-y-2 sm:-translate-y-4",
-                          )}
+                          className={cn("bg-background/5 w-full")}
                           isWelcomeMode={isWelcomeMode}
                           threadId={threadId}
                           draftThreadId={isNewThread ? "new" : threadId}
@@ -867,7 +861,6 @@ export default function ChatPage() {
                         aria-hidden="true"
                         className={cn(
                           "bg-background/5 h-32 w-full rounded-2xl",
-                          isWelcomeMode && "-translate-y-2 sm:-translate-y-4",
                         )}
                       />
                     )}

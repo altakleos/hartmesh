@@ -1,3 +1,10 @@
+import { once } from "node:events";
+import {
+  createServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
+
 import { expect, test, type Route } from "@playwright/test";
 
 import { synthDetail, SYNTH_ID } from "../fixtures/synth";
@@ -20,7 +27,7 @@ type SubmittedInput = {
  * targets the run then active, under a new request ID.
  */
 for (const mode of ["queue", "steer"] as const) {
-  test(`${mode} keeps a rejected draft and sends it to the next active run`, async ({
+  test(`@phone ${mode} keeps a rejected draft and sends it to the next active run`, async ({
     page,
   }) => {
     let activeRunId = RUN_A;
@@ -120,15 +127,16 @@ for (const mode of ["queue", "steer"] as const) {
     try {
       await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
       await expect.poll(() => streams.has(RUN_A)).toBe(true);
-      const textarea = page.getByPlaceholder(/how can i assist you/i);
-      const send = page.getByRole("button", { name: "Send update" });
+      const textarea = page.getByPlaceholder("Type your message");
+      const send = page.getByRole("button", { name: "Send", exact: true });
       await expect(
-        page.getByRole("button", { name: "Stop current task" }),
+        page.getByRole("button", { name: "Stop", exact: true }),
       ).toBeVisible();
       await textarea.fill(INPUT_TEXT);
       if (mode === "steer") {
-        await page.getByRole("button", { name: "Send while working" }).click();
-        await page.getByRole("menuitem", { name: /^Steer/ }).click();
+        await page
+          .getByRole("radio", { name: /^Use it in this reply/ })
+          .check();
       }
       await send.click();
       await expect(
@@ -159,6 +167,20 @@ for (const mode of ["queue", "steer"] as const) {
       await expect(
         page.getByTestId("run-inputs").getByText(INPUT_TEXT),
       ).toBeVisible();
+      const row = page
+        .getByTestId("run-input-item")
+        .filter({ hasText: INPUT_TEXT });
+      await expect(row).toContainText(
+        mode === "queue"
+          ? "Waiting. It is sent when this reply is finished."
+          : "Waiting to be used in this reply.",
+      );
+      if (mode === "steer" && acceptedInput) {
+        acceptedInput = { ...acceptedInput, status: "applied" };
+        await expect(row).toContainText("Used in the reply above.", {
+          timeout: 7000,
+        });
+      }
     } finally {
       await Promise.all([...streams.keys()].map(finishStream));
     }
@@ -166,7 +188,7 @@ for (const mode of ["queue", "steer"] as const) {
 }
 
 for (const kind of ["ordinary", "synth"] as const) {
-  test(`${kind} composer queues two same-named files with their own messages`, async ({
+  test(`@phone ${kind} composer queues two same-named files with their own messages`, async ({
     page,
   }) => {
     const synth = kind === "synth";
@@ -243,14 +265,36 @@ for (const kind of ["ordinary", "synth"] as const) {
         stream = route;
       },
     );
-    await page.route(
-      `**/api/threads/${MOCK_THREAD_ID}/runs/${RUN_A}/inputs`,
-      async (route) => {
-        const request = route.request();
-        const form = await new Request(request.url(), {
-          method: "POST",
-          headers: { "Content-Type": request.headers()["content-type"]! },
-          body: new Uint8Array(request.postDataBuffer()!),
+    // WebKit's request inspector omits multipart file bytes. Receive the
+    // browser's real upload on loopback and keep testing both file contents.
+    async function handleUpload(
+      request: IncomingMessage,
+      response: ServerResponse,
+    ) {
+      response.setHeader("Content-Type", "application/json");
+      if (request.headers.origin) {
+        response.setHeader(
+          "Access-Control-Allow-Origin",
+          request.headers.origin,
+        );
+        response.setHeader("Access-Control-Allow-Credentials", "true");
+        response.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+        response.setHeader(
+          "Access-Control-Allow-Headers",
+          "content-type, x-csrf-token",
+        );
+      }
+      if (request.method === "OPTIONS") {
+        response.writeHead(204).end();
+        return;
+      }
+      const chunks: Buffer[] = [];
+      try {
+        for await (const chunk of request) {
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        }
+        const form = await new Response(new Uint8Array(Buffer.concat(chunks)), {
+          headers: { "Content-Type": request.headers["content-type"]! },
         }).formData();
         const inputPart = form.get("input");
         if (typeof inputPart !== "string")
@@ -267,10 +311,11 @@ for (const kind of ["ordinary", "synth"] as const) {
         );
         submissions.push({ input, files });
         if (submissions.length === 1) {
-          return route.fulfill({
-            status: 507,
-            json: { detail: { code: "storage-quota-exceeded" } },
-          });
+          response.statusCode = 507;
+          response.end(
+            JSON.stringify({ detail: { code: "storage-quota-exceeded" } }),
+          );
+          return;
         }
         const receipt = {
           id: input.request_id,
@@ -286,9 +331,29 @@ for (const kind of ["ordinary", "synth"] as const) {
           created_at: "2026-01-01T00:00:00Z",
         };
         receipts.push(receipt);
-        return route.fulfill({ json: receipt });
-      },
+        response.end(JSON.stringify(receipt));
+      } catch (error) {
+        response.statusCode = 500;
+        response.end(JSON.stringify({ detail: String(error) }));
+      }
+    }
+    const uploads = createServer((request, response) => {
+      void handleUpload(request, response);
+    });
+    const listening = once(uploads, "listening");
+    uploads.listen(0, "127.0.0.1");
+    await listening;
+    const address = uploads.address();
+    if (!address || typeof address === "string")
+      throw new Error("The upload fixture did not get a loopback port");
+    await page.route(
+      `**/api/threads/${MOCK_THREAD_ID}/runs/${RUN_A}/inputs`,
+      (route) =>
+        route.continue({
+          url: `http://127.0.0.1:${address.port}/inputs`,
+        }),
     );
+
     // Browser files belong to Queue as soon as they are attached in this mode.
     page.on("request", (request) => {
       if (request.method() !== "POST") return;
@@ -303,15 +368,18 @@ for (const kind of ["ordinary", "synth"] as const) {
     try {
       await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
       await expect.poll(() => stream !== undefined).toBe(true);
-      const textarea = page.getByPlaceholder(/how can i assist you/i);
-      const send = page.getByRole("button", { name: "Send update" });
-      const mode = page.getByRole("button", { name: "Send while working" });
+      const textarea = page.getByPlaceholder("Type your message");
+      const send = page.getByRole("button", { name: "Send", exact: true });
+      const mode = page.getByRole("radio", { name: /^Use it in this reply/ });
       const attach = page.getByTestId("add-attachments-button");
       const draft = page.locator("form").getByText(name, { exact: true });
       const pick = async (content: string) => {
         await expect(attach).toBeEnabled();
         const chooser = page.waitForEvent("filechooser");
         await attach.click();
+        await page
+          .getByRole("button", { name: /^Choose a file or take a photo/ })
+          .click();
         await (
           await chooser
         ).setFiles({
@@ -327,11 +395,10 @@ for (const kind of ["ordinary", "synth"] as const) {
       if (synth) {
         await expect(mode).toHaveCount(0);
         await expect(
-          page.locator("form").getByText("Queue", { exact: true }),
+          page.getByRole("radio", { name: /^Send after this reply/ }),
         ).toBeVisible();
       } else {
-        await mode.click();
-        await page.getByRole("menuitem", { name: /^Steer/ }).click();
+        await mode.check();
         await expect(attach).toBeDisabled();
         await expect(send).toBeDisabled();
         await expect(
@@ -340,8 +407,9 @@ for (const kind of ["ordinary", "synth"] as const) {
             .getByText("Steer accepts text only. Use Queue to send files."),
         ).toBeVisible();
         await expect(draft).toHaveCount(1);
-        await mode.click();
-        await page.getByRole("menuitem", { name: /^Queue/ }).click();
+        await page
+          .getByRole("radio", { name: /^Send after this reply/ })
+          .check();
       }
 
       await send.click();
@@ -387,6 +455,8 @@ for (const kind of ["ordinary", "synth"] as const) {
       );
       expect(ordinaryUploads).toBe(0);
     } finally {
+      uploads.close();
+      uploads.closeAllConnections();
       await stream
         ?.fulfill({
           contentType: "text/event-stream",
@@ -454,7 +524,7 @@ test("Stop current task cancels a run the chat followed", async ({ page }) => {
   try {
     await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
     await expect.poll(() => streams.has(RUN_A)).toBe(true);
-    await page.getByRole("button", { name: "Stop current task" }).click();
+    await page.getByRole("button", { name: "Stop", exact: true }).click();
     await expect.poll(() => cancelled).toContain(RUN_A);
   } finally {
     for (const route of streams.values())
@@ -490,22 +560,19 @@ test("without run_inputs the composer keeps waiting while a run streams", async 
   });
   try {
     await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await textarea.fill("First question");
     await textarea.press("Enter");
     await expect.poll(() => held !== undefined).toBe(true);
 
     await textarea.fill("A follow-up while it runs");
     await textarea.press("Enter");
-    await expect(
-      page.getByText("Please wait for the current response to finish."),
-    ).toBeVisible();
     await expect(textarea).toHaveValue("A follow-up while it runs");
-    await expect(page.getByRole("button", { name: "Send update" })).toHaveCount(
-      0,
-    );
     await expect(
-      page.getByRole("button", { name: "Send while working" }),
+      page.getByRole("button", { name: "Send", exact: true }),
+    ).toBeDisabled();
+    await expect(
+      page.getByRole("group", { name: "When to send your next message" }),
     ).toHaveCount(0);
     expect(inputReads).toBe(0);
   } finally {

@@ -2180,6 +2180,65 @@ export function createEnUS(product: string): Translations {
     },
 
     // Conversation
+    composer: {
+      message: "Message",
+      placeholder: "Type your message",
+      attach: "Attach",
+      attachTitle: "Attach a file",
+      device: "Choose a file or take a photo",
+      speak: "Speak your message",
+      options: "Options for this message",
+      care: "How carefully to answer",
+      quick: "Quick",
+      quickHelp:
+        "Answers at once. Good for simple questions; it can miss things on harder ones.",
+      careful: "Careful",
+      carefulHelp: "Thinks the task through before it answers. Slower.",
+      thorough: "Thorough",
+      thoroughHelp:
+        "Makes a plan you can see and divides the work. Slowest. For large tasks with many steps.",
+      advanced: "More settings",
+      polish: "Improve the wording of my message",
+      polishHelp: "You see the new wording before you send, and can undo it.",
+      stop: "Stop",
+      timing: "When to send your next message",
+      queue: "Send after this reply",
+      queueHelp:
+        "Your message waits until the reply is finished. Files can go with it.",
+      steer: "Use it in this reply",
+      steerHelp: "Changes what is being written now. Text only.",
+      queued: "Waiting. It is sent when this reply is finished.",
+      steering: "Waiting to be used in this reply.",
+      applied: "Used in the reply above.",
+      unapplied: "Not used: the reply finished first.",
+      notSent: "Not sent.",
+      signedOut:
+        "You have been signed out. Sign in again, then send it. Your message is kept here.",
+      signIn: "Sign in",
+      retry: "Send again",
+      longTitle: "This conversation is getting long.",
+      longDetail: "For a new subject, a new chat will answer better.",
+      model: "Model",
+      failed: "Your message is kept here. Try again.",
+      answering: (setting) => `Options for this message. Answering: ${setting}`,
+      attachFor: (name) => `Attach a file for ${name}`,
+      limits: (count, single, total) =>
+        `Up to ${count} files, ${single} each, ${total} together`,
+      remove: (name) => `Remove ${name}`,
+      stillWriting: (product) =>
+        `${product} is still writing a reply in this conversation. Wait for it or stop it, then send again.`,
+      offline: (product) =>
+        `${product} cannot reach its server. Your message is kept here.`,
+      notAdded: (name) => `${name} was not added.`,
+      notAddedCount: (count) =>
+        `${count} ${count === 1 ? "file was" : "files were"} not added.`,
+      oneLimit: (size) =>
+        `It is larger than ${size}, the most one file can be.`,
+      countLimit: (count) =>
+        `You can attach up to ${count} files to one message.`,
+      totalLimit: (size) => `The files of one message can be ${size} together.`,
+    },
+
     chatHeader: {
       downloadFile: (name) => `Download ${name}`,
       closeBrowser: "Close browser panel",

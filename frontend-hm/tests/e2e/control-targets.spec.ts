@@ -179,15 +179,18 @@ for (const { width, touch, minimum } of [
         await composer.fill(
           "A first line\nA second line\nA third line\nA fourth line",
         );
-        const attach = page.getByRole("button", { name: "Add attachments" });
+        const attach = page.getByRole("button", {
+          name: "Attach",
+          exact: true,
+        });
         const send = page.getByRole("button", { name: "Send", exact: true });
         for (const control of [attach, send]) {
           await expect(control).toBeInViewport({ ratio: 1 });
           await expectPressableTarget(control, minimum);
         }
         await attach.click();
-        const file = page.getByRole("menuitem", {
-          name: "Upload from device",
+        const file = page.getByRole("button", {
+          name: /^Choose a file or take a photo/,
         });
         await expectPressableTarget(file, minimum);
         const picker = page.waitForEvent("filechooser");
@@ -200,15 +203,16 @@ for (const { width, touch, minimum } of [
           buffer: Buffer.from("Example notes"),
         });
         await expect(file).toBeHidden();
-        const remove = page.getByRole("button", { name: "Remove attachment" });
+        const remove = page.getByRole("button", { name: "Remove notes.txt" });
         await expectPressableTarget(remove, minimum);
         await remove.click();
-        const model = page.getByRole("button", { name: "Synthetic model" });
+        const model = page.getByTestId("composer-options");
         await expectPressableTarget(model, minimum);
         await model.click();
-        const option = page.locator('[data-slot="command-item"]').first();
-        await expectPressableTarget(option, minimum);
-        await option.click();
+        const option = page.getByRole("radio", { name: /^Quick/ });
+        await expect(option).toBeVisible();
+        await option.check();
+        await page.keyboard.press("Escape");
 
         const trigger = page
           .locator('[data-sidebar="trigger"]:visible')
@@ -282,6 +286,7 @@ for (const { width, touch, minimum } of [
         });
         try {
           await page.getByRole("textbox").first().fill("Prepare notes");
+          await page.getByTestId("composer-options").click();
           await page.getByTestId("polish-input-button").click();
           const cancel = page.getByTestId("cancel-polish-input-button");
           await expectPressableTarget(cancel, minimum);

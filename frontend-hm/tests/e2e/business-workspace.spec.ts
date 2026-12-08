@@ -57,7 +57,7 @@ test.describe("workspace home", () => {
       page.goto("/workspace/chats/new"),
     ]);
 
-    const composer = page.getByPlaceholder(/how can i assist you/i);
+    const composer = page.getByPlaceholder("Type your message");
     await expect(composer).toBeVisible({ timeout: 15_000 });
     for (const starter of STARTERS) {
       await expect(

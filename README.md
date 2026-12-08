@@ -31,6 +31,11 @@ the transcript, rename, pin, share, or delete a conversation. Optional tools
 appear there when available. On wide screens, Files also opens the file panel
 directly.
 
+The message box offers Attach, answer settings and Send in one row. An
+unsent message stays in the box with its next step. When a reply is underway,
+supported sessions can send another message after it or use text in the
+current reply.
+
 The workspace starts in light mode. Settings → Appearance also offers dark mode
 and a theme that follows your device.
 
