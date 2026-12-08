@@ -384,6 +384,14 @@ async function fetchWithThreadReadRetry(
       throw new TypeError("Failed to fetch run admission", { cause: error });
     }
     if (
+      method === "GET" &&
+      /\/threads\/[^/]+\/runs\/[^/]+\/stream$/.test(path)
+    ) {
+      // The run wrapper owns rejoining and reports it at the affected reply.
+      // Safari's transport text would otherwise leave the SDK retrying silently.
+      throw new TypeError("Failed to fetch run stream", { cause: error });
+    }
+    if (
       (method === "GET" && /\/threads\/[^/]+$/.test(path)) ||
       (method === "POST" && /\/threads\/[^/]+\/history$/.test(path))
     ) {
