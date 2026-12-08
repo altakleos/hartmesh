@@ -39,17 +39,23 @@ async function measureScreen(page: Page) {
         (control.matches("a") && control.closest("p"))
       )
         continue;
-      const rect = control.getBoundingClientRect();
+      const label =
+        control instanceof HTMLInputElement &&
+        control.matches('[type="checkbox"], [type="radio"]')
+          ? control.labels?.[0]
+          : null;
+      const target = label ?? control;
+      const rect = target.getBoundingClientRect();
       if (!rect.width || !rect.height) continue;
       const center = document.elementFromPoint(
         rect.left + rect.width / 2,
         rect.top + rect.height / 2,
       );
-      if (!control.contains(center)) continue;
+      if (!target.contains(center)) continue;
       const size = 23;
       const hits = [-size / 2, size / 2].every((x) =>
         [-size / 2, size / 2].every((y) =>
-          control.contains(
+          target.contains(
             document.elementFromPoint(
               rect.left + rect.width / 2 + x,
               rect.top + rect.height / 2 + y,
@@ -62,19 +68,20 @@ async function measureScreen(page: Page) {
         control.getAttribute("title") ??
         control.getAttribute("placeholder") ??
         control.textContent?.trim().slice(0, 70);
-      const label = `${control.dataset.slot ?? control.tagName} · ${name?.trim() ?? ""}`;
+      const description = `${control.dataset.slot ?? control.tagName} · ${name?.trim() ?? ""}`;
       if (!hits) {
         small.push(
-          `${label} (${Math.round(rect.width)} × ${Math.round(rect.height)})`,
+          `${description} (${Math.round(rect.width)} × ${Math.round(rect.height)})`,
         );
       }
       if (
+        !label &&
         control.matches(
           '.control-target,input[type="checkbox"],input[type="radio"]',
         )
       ) {
         centers.push({
-          label,
+          label: description,
           x: rect.left + rect.width / 2,
           y: rect.top + rect.height / 2,
         });
@@ -134,7 +141,21 @@ for (const { width, touch, minimum } of [
         ).toBe(touch);
         const controls = page.locator(targetControls);
         for (const control of await controls.all()) {
-          await expectPressableTarget(control, minimum);
+          const shape = await control.evaluate((element) =>
+            element instanceof HTMLInputElement &&
+            /^(checkbox|radio)$/.test(element.type)
+              ? element.type
+              : null,
+          );
+          if (shape) {
+            const label = control.locator("..");
+            await expectPressableTarget(label, minimum);
+            const visibleSize = shape === "checkbox" ? "24px" : "20px";
+            await expect(control).toHaveCSS("width", visibleSize);
+            await expect(control).toHaveCSS("height", visibleSize);
+          } else {
+            await expectPressableTarget(control, minimum);
+          }
         }
         if (!touch) {
           for (const [name, height] of [

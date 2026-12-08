@@ -526,7 +526,7 @@ export function RequestDetail({
                 synth={synth.data}
                 reader={reader}
               />
-              <label>
+              <label className="flex items-center gap-2">
                 <input
                   type="checkbox"
                   checked={ack === r.revision}

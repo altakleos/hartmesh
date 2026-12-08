@@ -263,13 +263,13 @@ export function SettingsDialog(props: SettingsDialogProps) {
                       type="button"
                       onClick={() => setActiveSection(id as SettingsSectionId)}
                       className={cn(
-                        "flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium",
+                        "control-target flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium whitespace-nowrap",
                         active
                           ? "bg-primary text-primary-foreground shadow-sm"
                           : "text-muted-foreground hover:bg-muted hover:text-foreground",
                       )}
                     >
-                      <Icon className="size-4" />
+                      <Icon className="size-4 shrink-0" />
                       <span>{label}</span>
                       {id === "connections" && <ConnectionAttention />}
                     </button>

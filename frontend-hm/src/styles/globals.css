@@ -511,9 +511,114 @@ body:has(
   }
 }
 
-/* Preserve native inputs and their labels throughout the application. */
+/* The native input handles focus and selection. Its mark is centered in
+   the input, and a wrapping label supplies the full target when present. */
 input:is([type="checkbox"], [type="radio"]):not([aria-hidden="true"]) {
-  @apply control-target shrink-0;
+  --mark-size: 24px;
+  --mark-radius: 6px;
+  --mark-border: var(--control);
+  --mark-fill: var(--action);
+  --mark-glyph: var(--on-action);
+
+  appearance: none;
+  position: relative;
+  flex: none;
+  inline-size: var(--control-target-size);
+  block-size: var(--control-target-size);
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="radio"]:not([aria-hidden="true"]) {
+  --mark-size: 20px;
+  --mark-radius: 50%;
+}
+
+label:has(
+  > input:is([type="checkbox"], [type="radio"]):not([aria-hidden="true"])
+) {
+  min-block-size: var(--control-target-size);
+  min-inline-size: var(--control-target-size);
+  position: relative;
+  isolation: isolate;
+
+  /* The label remains pressable in the corners of a rounded row. */
+  &::before {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    content: "";
+  }
+}
+
+label > input:is([type="checkbox"], [type="radio"]):not([aria-hidden="true"]) {
+  inline-size: var(--mark-size);
+  block-size: var(--mark-size);
+}
+
+input:is([type="checkbox"], [type="radio"]):not([aria-hidden="true"])::before,
+input:is([type="checkbox"], [type="radio"]):not([aria-hidden="true"])::after {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  content: "";
+}
+
+input:is([type="checkbox"], [type="radio"]):not([aria-hidden="true"])::before {
+  width: var(--mark-size);
+  height: var(--mark-size);
+  border: 2px solid var(--mark-border);
+  border-radius: var(--mark-radius);
+}
+
+input:is([type="checkbox"], [type="radio"]):not(
+    [aria-hidden="true"]
+  ):checked::before {
+  border-color: var(--mark-fill);
+}
+
+input[type="checkbox"]:not([aria-hidden="true"]):checked::before {
+  background-color: var(--mark-fill);
+}
+
+input[type="checkbox"]:not([aria-hidden="true"]):checked::after {
+  width: 6px;
+  height: 11px;
+  margin-top: -1px;
+  border: solid var(--mark-glyph);
+  border-width: 0 2px 2px 0;
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+
+input[type="radio"]:not([aria-hidden="true"]):checked::after {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background-color: var(--mark-fill);
+}
+
+input:is([type="checkbox"], [type="radio"]):not([aria-hidden="true"]):disabled {
+  --mark-fill: var(--muted-foreground);
+  --mark-glyph: var(--surface);
+  cursor: default;
+}
+
+@media (forced-colors: active) {
+  input:is([type="checkbox"], [type="radio"]):not([aria-hidden="true"]) {
+    forced-color-adjust: none;
+    --mark-border: ButtonText;
+    --mark-fill: Highlight;
+    --mark-glyph: HighlightText;
+  }
+
+  input:is([type="checkbox"], [type="radio"]):not(
+      [aria-hidden="true"]
+    ):disabled {
+    --mark-border: GrayText;
+    --mark-fill: GrayText;
+    --mark-glyph: Canvas;
+  }
 }
 
 /* Reserve adjacent space for the action instead of extending it over the link. */
@@ -547,8 +652,9 @@ input:is([type="checkbox"], [type="radio"]):not([aria-hidden="true"]) {
   padding-inline-end: calc(var(--control-target-size) + 0.5rem);
 }
 
-/* Keep the same visible focus indicator on native and composed controls. */
-:focus-visible {
+/* Browsers differ on focus-visible after native radio arrow navigation. */
+:focus-visible,
+input:is([type="checkbox"], [type="radio"]):not([aria-hidden="true"]):focus {
   outline: 2px solid var(--action);
   outline-offset: 2px;
 }

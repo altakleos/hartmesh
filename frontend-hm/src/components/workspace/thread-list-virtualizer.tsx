@@ -6,6 +6,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -25,6 +26,7 @@ export function VirtualThreadList<T extends { thread_id: string }>({
   gap = 0,
   itemKey,
   items,
+  listLabel,
   precedingSection,
   renderItem,
   scrollParentSelector,
@@ -33,11 +35,20 @@ export function VirtualThreadList<T extends { thread_id: string }>({
   gap?: number;
   itemKey?: (item: T) => string;
   items: readonly T[];
+  listLabel?: string;
   precedingSection?: RefObject<HTMLElement | null>;
-  renderItem: (thread: T, index: number) => ReactNode;
+  renderItem: (
+    thread: T,
+    index: number,
+    layout?: ComponentProps<"li">,
+  ) => ReactNode;
   scrollParentSelector: string;
 }) {
-  const rootRef = useRef<HTMLDivElement | null>(null);
+  const rootRef = useRef<HTMLElement | null>(null);
+  const setRoot = useCallback((root: HTMLElement | null) => {
+    rootRef.current = root;
+  }, []);
+  const Root = listLabel ? "ul" : "div";
   const getScrollElement = useCallback(
     () => rootRef.current?.closest<HTMLElement>(scrollParentSelector) ?? null,
     [scrollParentSelector],
@@ -76,40 +87,46 @@ export function VirtualThreadList<T extends { thread_id: string }>({
 
   if (items.length < VIRTUALIZATION_THRESHOLD) {
     return (
-      <div
-        ref={rootRef}
+      <Root
+        ref={setRoot}
+        role={listLabel ? "list" : undefined}
+        aria-label={listLabel}
         className="flex w-full flex-col"
         style={{ gap: `${gap}px` }}
       >
-        {items.map(renderItem)}
-      </div>
+        {items.map((item, index) => renderItem(item, index))}
+      </Root>
     );
   }
 
   return (
-    <div
-      ref={rootRef}
+    <Root
+      ref={setRoot}
+      role={listLabel ? "list" : undefined}
+      aria-label={listLabel}
       className="relative w-full"
       style={{ height: `${virtualizer.getTotalSize()}px` }}
     >
       {virtualizer.getVirtualItems().map((virtualRow) => {
         const thread = items[virtualRow.index];
         if (!thread) return null;
-        return (
-          <div
-            key={virtualRow.key}
-            ref={virtualizer.measureElement}
-            data-index={virtualRow.index}
-            className="absolute top-0 left-0 w-full"
-            style={{
-              paddingBottom: `${gap}px`,
-              transform: `translateY(${virtualRow.start - scrollMargin}px)`,
-            }}
-          >
+        const layout = {
+          ref: virtualizer.measureElement,
+          "data-index": virtualRow.index,
+          className: "absolute top-0 left-0 w-full",
+          style: {
+            paddingBottom: `${gap}px`,
+            transform: `translateY(${virtualRow.start - scrollMargin}px)`,
+          },
+        };
+        return listLabel ? (
+          renderItem(thread, virtualRow.index, layout)
+        ) : (
+          <div key={virtualRow.key} {...layout}>
             {renderItem(thread, virtualRow.index)}
           </div>
         );
       })}
-    </div>
+    </Root>
   );
 }

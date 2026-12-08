@@ -86,10 +86,10 @@ export function ComposerOptions({
           {choices.map(({ value, name, help }) => (
             <label
               key={value}
-              className="hover:bg-muted flex min-h-11 cursor-pointer items-start gap-3 rounded-lg px-2 py-1"
+              className="hover:bg-muted flex cursor-pointer items-start gap-3 rounded-lg px-2 py-2"
             >
               <input
-                className="accent-primary mt-1 size-4 shrink-0"
+                className="mt-0.5"
                 type="radio"
                 name={group}
                 checked={
@@ -152,7 +152,7 @@ export function ComposerOptions({
           <div className="grid gap-2 border-t pt-2">
             <h3 className="font-semibold">{copy.advanced}</h3>
             {canReason && (
-              <label className="flex min-h-11 items-center gap-3 px-2">
+              <label className="flex items-center gap-3 px-2">
                 <input
                   type="radio"
                   name={group}

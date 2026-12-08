@@ -39,7 +39,6 @@ import {
   SidebarGroup,
   SidebarGroupContent,
   SidebarGroupLabel,
-  SidebarMenu,
   SidebarMenuAction,
   SidebarMenuButton,
   SidebarMenuItem,
@@ -72,6 +71,7 @@ import {
 } from "@/core/threads/utils";
 import { env } from "@/env";
 import { isIMEComposing } from "@/lib/ime";
+import { cn } from "@/lib/utils";
 
 import { ConversationExtensionActions } from "./conversation-extension-actions";
 import { ThreadChannelIcon } from "./thread-channel-source";
@@ -258,14 +258,15 @@ export function RecentChatList() {
     [t],
   );
 
+  const listLabel =
+    env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true"
+      ? t.sidebar.recentChats
+      : t.sidebar.demoChats;
+
   return (
     <>
       <SidebarGroup>
-        <SidebarGroupLabel>
-          {env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true"
-            ? t.sidebar.recentChats
-            : t.sidebar.demoChats}
-        </SidebarGroupLabel>
+        <SidebarGroupLabel>{listLabel}</SidebarGroupLabel>
         <SidebarGroupContent className="group-data-[collapsible=icon]:pointer-events-none group-data-[collapsible=icon]:-mt-8 group-data-[collapsible=icon]:opacity-0">
           {isPending && (
             <p role="status" className="p-2 text-sm">
@@ -287,7 +288,7 @@ export function RecentChatList() {
               {t.sidebar.recentEmpty}
             </p>
           )}
-          <SidebarMenu>
+          <div className="w-full min-w-0">
             {/* Keep pagination at the old list boundary when this switches to virtual rows. */}
             <div
               className="flex w-full flex-col gap-1"
@@ -297,8 +298,9 @@ export function RecentChatList() {
                 estimateSize={isMobile ? 44 : 36}
                 gap={4}
                 items={branchList.threads}
+                listLabel={listLabel}
                 scrollParentSelector='[data-sidebar="content"]'
-                renderItem={(thread) => {
+                renderItem={(thread, _index, layout) => {
                   const isActive = pathOfThread(thread) === pathname;
                   const channelSource = channelSourceOfThread(thread);
                   const pinned = isThreadPinned(thread);
@@ -315,7 +317,8 @@ export function RecentChatList() {
                   return (
                     <SidebarMenuItem
                       key={thread.thread_id}
-                      className="group/side-menu-item"
+                      {...layout}
+                      className={cn("group/side-menu-item", layout?.className)}
                     >
                       <SidebarMenuButton isActive={isActive} asChild>
                         <Link
@@ -495,8 +498,10 @@ export function RecentChatList() {
                     variant="ghost"
                     size="sm"
                     className="mx-2 my-1 w-[calc(100%-1rem)] justify-center text-xs"
-                    onClick={() => void fetchNextPage()}
-                    disabled={isFetchingNextPage}
+                    onClick={() => {
+                      if (!isFetchingNextPage) void fetchNextPage();
+                    }}
+                    aria-disabled={isFetchingNextPage}
                     data-testid="recent-chat-list-load-more"
                   >
                     {isFetchingNextPage
@@ -512,7 +517,7 @@ export function RecentChatList() {
                 </>
               )}
             </div>
-          </SidebarMenu>
+          </div>
         </SidebarGroupContent>
       </SidebarGroup>
 

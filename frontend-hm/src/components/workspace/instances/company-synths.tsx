@@ -316,40 +316,42 @@ function OwnerlessRow({
   const id = useId();
   const previous = usePersonName(row.previous_owner_id ?? "", true) ?? "…";
   return (
-    <li className="flex items-start gap-3 rounded border p-3">
-      <input
-        id={id}
-        type="checkbox"
-        checked={checked}
-        disabled={disabled}
-        onChange={(event) => toggle(event.target.checked)}
-      />
-      <div className="min-w-0">
-        <label htmlFor={id} className="font-medium break-words">
-          {row.name}
-        </label>
-        {row.status === "suspended" && (
-          <Badge variant="outline" className="ml-2">
-            {t.synths.card.paused}
-          </Badge>
-        )}
-        <p className="text-muted-foreground flex flex-wrap gap-x-3 text-sm">
-          <span>
-            {row.shared_count === 0
-              ? copy.sharedWithNobody
-              : t.synths.card.sharedWith(row.shared_count)}
+    <li className="rounded border">
+      <label className="flex items-start gap-3 p-3">
+        <input
+          aria-labelledby={id}
+          type="checkbox"
+          checked={checked}
+          disabled={disabled}
+          onChange={(event) => toggle(event.target.checked)}
+        />
+        <div className="min-w-0">
+          <span id={id} className="font-medium break-words">
+            {row.name}
           </span>
-          <span>{copy.previous(previous)}</span>
-          <span>{copy.since(dateText(row.ownerless_since, locale))}</span>
-          {row.ownerless_reason && (
-            <span>
-              {row.ownerless_reason === "account-off"
-                ? copy.reasonOff
-                : copy.reasonLeft}
-            </span>
+          {row.status === "suspended" && (
+            <Badge variant="outline" className="ml-2">
+              {t.synths.card.paused}
+            </Badge>
           )}
-        </p>
-      </div>
+          <p className="text-muted-foreground flex flex-wrap gap-x-3 text-sm">
+            <span>
+              {row.shared_count === 0
+                ? copy.sharedWithNobody
+                : t.synths.card.sharedWith(row.shared_count)}
+            </span>
+            <span>{copy.previous(previous)}</span>
+            <span>{copy.since(dateText(row.ownerless_since, locale))}</span>
+            {row.ownerless_reason && (
+              <span>
+                {row.ownerless_reason === "account-off"
+                  ? copy.reasonOff
+                  : copy.reasonLeft}
+              </span>
+            )}
+          </p>
+        </div>
+      </label>
     </li>
   );
 }
@@ -364,22 +366,24 @@ function SharedRow({
   const id = useId();
   const owner = usePersonName(row.owner_id, true) ?? "…";
   return (
-    <li className="flex items-start gap-3 rounded border p-3">
-      <input
-        id={id}
-        type="checkbox"
-        checked={checked}
-        disabled={disabled}
-        onChange={(event) => toggle(event.target.checked)}
-      />
-      <div className="min-w-0">
-        <label htmlFor={id} className="font-medium break-words">
-          {row.name}
-        </label>
-        <p className="text-muted-foreground text-sm">
-          {t.synths.card.owner(owner)}
-        </p>
-      </div>
+    <li className="rounded border">
+      <label className="flex items-start gap-3 p-3">
+        <input
+          aria-labelledby={id}
+          type="checkbox"
+          checked={checked}
+          disabled={disabled}
+          onChange={(event) => toggle(event.target.checked)}
+        />
+        <div className="min-w-0">
+          <span id={id} className="font-medium break-words">
+            {row.name}
+          </span>
+          <p className="text-muted-foreground text-sm">
+            {t.synths.card.owner(owner)}
+          </p>
+        </div>
+      </label>
     </li>
   );
 }
