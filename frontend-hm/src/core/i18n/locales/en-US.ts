@@ -1325,6 +1325,35 @@ export function createEnUS(product: string): Translations {
       saveFailed: "Failed to save artifact",
     },
 
+    returnedFile: {
+      preview: "File preview",
+      back: "Back to the conversation",
+      contents: "Contents of the file",
+      more: "More for this file",
+      selectFile: "Select a file",
+      shared: "Shared with everyone at the company.",
+      sharedDetail:
+        "They can open a copy of the file as it was when you shared it.",
+      shareDetail: "Everyone at the company can open a copy. You can undo it.",
+      shareDetailWithoutUndo: "Everyone at the company can open a copy.",
+      stopSharing: "Stop sharing with everyone",
+      copyText: "Copy the text",
+      saved: "Saved",
+      savedNotice: "Saved to My files.",
+      fileKind: (kind: string) => `${kind} file`,
+      document: "Text document",
+      spreadsheet: (kind: string) => `${kind} spreadsheet`,
+      slides: "Presentation",
+      unshowableSpreadsheet: "This spreadsheet cannot be shown here.",
+      downloadSpreadsheet:
+        "Download it to open it in your spreadsheet program.",
+      unshowableDocument: "This document cannot be shown here.",
+      downloadDocument: "Download it to open it in your document program.",
+      unshowableSlides: "This presentation cannot be shown here.",
+      downloadSlides: "Download it to open it in your presentation program.",
+      unshowableFile: "This file cannot be shown here.",
+      downloadFile: "Download it to open it in a compatible program.",
+    },
     artifactPreview: {
       limited: (previewSize, totalSize) =>
         totalSize

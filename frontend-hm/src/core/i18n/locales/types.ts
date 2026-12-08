@@ -1058,6 +1058,33 @@ export interface Translations {
     saveFailed: string;
   };
 
+  returnedFile: {
+    preview: string;
+    back: string;
+    contents: string;
+    more: string;
+    selectFile: string;
+    shared: string;
+    sharedDetail: string;
+    shareDetail: string;
+    shareDetailWithoutUndo: string;
+    stopSharing: string;
+    copyText: string;
+    saved: string;
+    savedNotice: string;
+    fileKind: (kind: string) => string;
+    document: string;
+    spreadsheet: (kind: string) => string;
+    slides: string;
+    unshowableSpreadsheet: string;
+    downloadSpreadsheet: string;
+    unshowableDocument: string;
+    downloadDocument: string;
+    unshowableSlides: string;
+    downloadSlides: string;
+    unshowableFile: string;
+    downloadFile: string;
+  };
   artifactPreview: {
     limited: (previewSize: string, totalSize?: string) => string;
     loadFullFile: string;

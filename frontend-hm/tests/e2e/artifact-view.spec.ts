@@ -304,7 +304,7 @@ for (const width of [360, 1280]) {
             publicationRevision: PUBLICATION_REVISION,
             producerHandover: true,
           });
-          const sheet = page.getByRole("dialog", { name: "Artifacts" });
+          const sheet = page.getByRole("dialog", { name: "File preview" });
           if (width === 360) await expect(sheet).toBeVisible();
           await card
             .getByRole("checkbox", { name: "Editable summary" })
@@ -433,10 +433,8 @@ test("actual skill output uses one passive presentation and explicit report expo
   await expect
     .poll(() => shared)
     .toEqual([{ path: PDF, thread_id: THREAD, folder: "Reports" }]);
-  await page
-    .getByRole("combobox")
-    .filter({ hasText: "summary.view.json" })
-    .click();
+  await page.getByRole("button", { name: "More for this file" }).click();
+  await page.getByRole("combobox", { name: "Select a file" }).click();
   await page.getByRole("option", { name: "source.json", exact: true }).click();
   await expect(page.locator(".cm-content")).toContainText(
     sourceReport.meta.title,
@@ -491,7 +489,9 @@ test("keeps ordinary access when insecure hashing and the Gateway provide no str
     ),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Download", exact: true }).first(),
+    page
+      .getByTestId("returned-file-actions")
+      .getByRole("link", { name: "Download", exact: true }),
   ).toBeVisible();
 });
 
@@ -671,6 +671,8 @@ for (const body of [
       ),
     ).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "Download", exact: true }).first(),
+      page
+        .getByTestId("returned-file-actions")
+        .getByRole("link", { name: "Download", exact: true }),
     ).toBeVisible();
   });

@@ -138,7 +138,11 @@ export function usePublishToShared() {
         user?.id,
         request.thread_id,
         request.path,
-        { published: outcome.file.path },
+        {
+          published: outcome.file.path,
+          // Deduplicating against someone else's publication does not grant Undo.
+          ...(!outcome.alreadyShared && { publication: outcome.file }),
+        },
       );
       void queryClient.invalidateQueries({ queryKey: SHARED_FILES_QUERY_KEY });
       void queryClient.invalidateQueries({ queryKey: ["file-browser"] });
@@ -159,7 +163,10 @@ export function usePublishToShared() {
  * nothing. Nothing here is disabled on that account, because a page's memory
  * of its own clicks is exactly what a tab switch loses.
  */
-export function useShareWithEveryone(threadId?: string) {
+export function useShareWithEveryone(
+  threadId?: string,
+  successPlacement: "toast" | "inline" = "toast",
+) {
   const { t } = useI18n();
   const router = useRouter();
   const publish = usePublishToShared();
@@ -242,6 +249,7 @@ export function useShareWithEveryone(threadId?: string) {
         );
         return published;
       }
+      if (successPlacement === "inline") return published;
       // The folder is derived from the file, so the person never chose it:
       // the toast is where they find out which one it was.
       const undo =
@@ -320,6 +328,7 @@ export function useShareWithEveryone(threadId?: string) {
       openShared,
       publish,
       remove,
+      successPlacement,
       t.shared,
       threadId,
     ],

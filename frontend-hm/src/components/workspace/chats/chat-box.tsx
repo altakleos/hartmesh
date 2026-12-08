@@ -23,6 +23,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { useI18n } from "@/core/i18n/hooks";
 import { env } from "@/env";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
@@ -91,11 +92,14 @@ const ChatBox: React.FC<{
   const conversation = useConversationFiles();
   const artifactsEnabled = !conversation.agent && !conversation.locked;
   const isMobile = useIsMobile();
+  const isNarrowFileViewport = useIsMobile(1280);
+  const { t } = useI18n();
   const pathname = usePathname();
   const threadIdRef = useRef(threadId);
 
   const {
     artifacts,
+    restorePreviewFocus,
     open: artifactsOpen,
     setOpen: setArtifactsOpen,
     setArtifacts,
@@ -164,11 +168,17 @@ const ChatBox: React.FC<{
     return artifactsOpen;
   }, [artifactsEnabled, artifactsOpen, artifacts, sidecarOpen]);
 
+  const returnedFileSelected =
+    !!selectedArtifact && !selectedArtifact.startsWith("write-file:");
+  const modalFileOpen =
+    artifactPanelOpen && returnedFileSelected && isNarrowFileViewport;
+  const dockedFile =
+    artifactPanelOpen && returnedFileSelected && !isNarrowFileViewport;
   const activeRightPanel: RightPanelKind | null = sidecarOpen
     ? "sidecar"
     : browserViewOpen
       ? "browser"
-      : artifactPanelOpen
+      : artifactPanelOpen && !modalFileOpen
         ? "artifacts"
         : null;
   const rightPanelOpen = activeRightPanel !== null;
@@ -180,6 +190,7 @@ const ChatBox: React.FC<{
   }, [pathname]);
 
   const sidePanelRef = usePanelRef();
+  const groupElement = useRef<HTMLDivElement>(null);
   // Width the panel reopens at: the last size the user dragged it to.
   const openSizeRef = useRef(RIGHT_PANEL_DEFAULT_SIZE);
   // While the panel width animates, the content is held at its final width and
@@ -198,19 +209,23 @@ const ChatBox: React.FC<{
   // Read once: `defaultSize` only applies on mount, the effect below owns every
   // later open/close.
   const [initialRightPanelSize] = useState(() =>
-    rightPanelOpen ? RIGHT_PANEL_DEFAULT_SIZE : "0%",
+    rightPanelOpen ? (dockedFile ? "440px" : RIGHT_PANEL_DEFAULT_SIZE) : "0%",
   );
 
-  const handleSidePanelResize = useCallback((size: PanelSize) => {
-    if (!rightPanelOpenRef.current || size.asPercentage <= 0) {
-      return;
-    }
-    openSizeRef.current = `${size.asPercentage}%`;
-  }, []);
+  const handleSidePanelResize = useCallback(
+    (size: PanelSize) => {
+      if (!rightPanelOpenRef.current || dockedFile || size.asPercentage <= 0) {
+        return;
+      }
+      openSizeRef.current = `${size.asPercentage}%`;
+    },
+    [dockedFile],
+  );
 
   const handlePanelGroupLayoutChanged = useCallback(
     (layout: Layout) => {
       if (
+        dockedFile ||
         !rightPanelOpenRef.current ||
         layout[`${resizableIdBase}-side`] !== 0
       ) {
@@ -228,17 +243,27 @@ const ChatBox: React.FC<{
         setArtifactsOpen(false);
       }
     },
-    [activeRightPanel, browserView, resizableIdBase, setArtifactsOpen, sidecar],
+    [
+      activeRightPanel,
+      browserView,
+      dockedFile,
+      resizableIdBase,
+      setArtifactsOpen,
+      sidecar,
+    ],
   );
 
+  const dockedFileRef = useRef(dockedFile);
   useEffect(() => {
-    if (rightPanelOpenRef.current === rightPanelOpen) {
+    const dockedChanged = dockedFileRef.current !== dockedFile;
+    dockedFileRef.current = dockedFile;
+    if (rightPanelOpenRef.current === rightPanelOpen && !dockedChanged) {
       return;
     }
     rightPanelOpenRef.current = rightPanelOpen;
 
     setAnimatingRightPanel(true);
-    if (!rightPanelOpen) {
+    if (!rightPanelOpen && !dockedChanged) {
       // Remember the width now: the closing animation reports shrinking sizes,
       // so sampling those would reopen the panel a few pixels wide.
       const size = sidePanelRef.current?.getSize().asPercentage ?? 0;
@@ -249,13 +274,17 @@ const ChatBox: React.FC<{
 
     const openPercentage = Number.parseFloat(openSizeRef.current);
     setPinnedContentWidth(
-      Number.isFinite(openPercentage) ? `${openPercentage}cqw` : null,
+      dockedFile || (dockedChanged && !rightPanelOpen)
+        ? "440px"
+        : Number.isFinite(openPercentage)
+          ? `${openPercentage}cqw`
+          : null,
     );
 
     // resize() rather than expand(): the library expands to `minSize` until it
     // has recorded a size of its own, which would reopen narrower than before.
     if (rightPanelOpen) {
-      sidePanelRef.current?.resize(openSizeRef.current);
+      sidePanelRef.current?.resize(dockedFile ? 440 : openSizeRef.current);
     } else {
       sidePanelRef.current?.collapse();
     }
@@ -268,7 +297,16 @@ const ChatBox: React.FC<{
     return () => {
       window.clearTimeout(timeout);
     };
-  }, [rightPanelOpen, sidePanelRef]);
+  }, [dockedFile, rightPanelOpen, sidePanelRef]);
+
+  useEffect(() => {
+    if (!dockedFile || !groupElement.current) return;
+    const observer = new ResizeObserver(() => {
+      sidePanelRef.current?.resize(440);
+    });
+    observer.observe(groupElement.current);
+    return () => observer.disconnect();
+  }, [dockedFile, sidePanelRef]);
 
   useEffect(() => {
     if (activeRightPanel) {
@@ -320,7 +358,11 @@ const ChatBox: React.FC<{
     if (renderedRightPanel === "sidecar" && sidecar) {
       return <SidecarPanel />;
     }
-    if (renderedRightPanel === "artifacts" && selectedArtifact) {
+    if (
+      renderedRightPanel === "artifacts" &&
+      selectedArtifact &&
+      !modalFileOpen
+    ) {
       return (
         <ArtifactFileDetail
           className="size-full"
@@ -369,6 +411,7 @@ const ChatBox: React.FC<{
     return null;
   }, [
     artifactsEnabled,
+    modalFileOpen,
     renderedRightPanel,
     sidecar,
     selectedArtifact,
@@ -377,10 +420,39 @@ const ChatBox: React.FC<{
     setArtifactsOpen,
   ]);
 
+  const fileSheet = (
+    <Sheet open={modalFileOpen} onOpenChange={setArtifactsOpen}>
+      <SheetContent
+        className="w-full max-w-none gap-0 border-l-0 p-0 sm:max-w-none [&>button]:hidden"
+        aria-describedby={undefined}
+        side="right"
+        onInteractOutside={(event) => event.preventDefault()}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          // The modal removes background inertness as its focus scope unmounts.
+          window.requestAnimationFrame(restorePreviewFocus);
+        }}
+      >
+        <SheetHeader className="sr-only">
+          <SheetTitle>{t.returnedFile.preview}</SheetTitle>
+        </SheetHeader>
+        {modalFileOpen && selectedArtifact && (
+          <ArtifactFileDetail
+            className="size-full"
+            filepath={selectedArtifact}
+            threadId={threadId}
+            overlay
+          />
+        )}
+      </SheetContent>
+    </Sheet>
+  );
+
   if (isMobile) {
     return (
       <>
         <div className="relative size-full min-w-0">{children}</div>
+        {fileSheet}
         <Sheet
           open={rightPanelOpen}
           onOpenChange={(open) => {
@@ -422,74 +494,83 @@ const ChatBox: React.FC<{
   }
 
   return (
-    <ResizablePanelGroup
-      id={`${resizableIdBase}-group`}
-      orientation="horizontal"
-      onLayoutChanged={handlePanelGroupLayoutChanged}
-      className={cn(
-        "[container-type:inline-size] size-full min-h-0",
-        // The panel library assigns widths on mount. Keep New chat full-width
-        // until that layout is ready.
-        initialNewChat && "[&>[data-panel]:last-child]:hidden",
-        // The sized flex item is the library's own `[data-panel]` element, not
-        // the child `className` lands on, so the open/close transition has to be
-        // addressed from here.
-        animatingRightPanel &&
-          "[&>[data-panel]]:transition-[flex-grow] [&>[data-panel]]:duration-[280ms] [&>[data-panel]]:ease-out motion-reduce:[&>[data-panel]]:transition-none",
-      )}
-    >
-      <ResizablePanel
-        id={`${resizableIdBase}-chat`}
-        minSize="30%"
-        className="relative min-h-0 min-w-0"
-      >
-        <div className="relative size-full min-h-0 min-w-0" id="chat">
-          {children}
-        </div>
-      </ResizablePanel>
-      <ResizableHandle
-        id={`${resizableIdBase}-separator`}
-        withHandle
-        disabled={!rightPanelOpen}
+    <>
+      {fileSheet}
+      <ResizablePanelGroup
+        id={`${resizableIdBase}-group`}
+        elementRef={groupElement}
+        orientation="horizontal"
+        onLayoutChanged={handlePanelGroupLayoutChanged}
         className={cn(
-          "opacity-33 transition-opacity duration-200 ease-out hover:opacity-100 motion-reduce:transition-none",
-          !rightPanelOpen && "pointer-events-none opacity-0",
+          "[container-type:inline-size] size-full min-h-0",
+          // The panel library assigns widths on mount. Keep New chat full-width
+          // until that layout is ready.
+          initialNewChat && "[&>[data-panel]:last-child]:hidden!",
+          // Embedded previews cannot take pointer events away from a divider drag.
+          "[&:has(>[data-separator=active])>[data-panel]]:pointer-events-none",
+          // The sized flex item is the library's own `[data-panel]` element, not
+          // the child `className` lands on, so the open/close transition has to be
+          // addressed from here.
+          animatingRightPanel &&
+            "[&>[data-panel]]:transition-[flex-grow] [&>[data-panel]]:duration-[280ms] [&>[data-panel]]:ease-out motion-reduce:[&>[data-panel]]:transition-none",
         )}
-      />
-      <ResizablePanel
-        id={`${resizableIdBase}-side`}
-        panelRef={sidePanelRef}
-        collapsible
-        collapsedSize="0%"
-        defaultSize={initialRightPanelSize}
-        minSize="20%"
-        onResize={handleSidePanelResize}
-        className="min-h-0 min-w-0"
       >
-        <aside
-          aria-hidden={!rightPanelOpen}
-          className={cn(
-            "size-full min-h-0 min-w-0 overflow-hidden transition-opacity duration-[280ms] ease-out motion-reduce:transition-none",
-            rightPanelOpen ? "opacity-100" : "pointer-events-none opacity-0",
-          )}
-          id="artifacts"
+        <ResizablePanel
+          id={`${resizableIdBase}-chat`}
+          minSize="30%"
+          className="relative min-h-0 min-w-0"
         >
-          <div
-            className={cn(
-              "ml-auto h-full",
-              renderedRightPanel === "artifacts" ? "p-4" : "p-0",
-            )}
-            style={
-              pinnedContentWidth === null
-                ? undefined
-                : { width: pinnedContentWidth }
-            }
-          >
-            {rightPanelContent}
+          <div className="relative size-full min-h-0 min-w-0" id="chat">
+            {children}
           </div>
-        </aside>
-      </ResizablePanel>
-    </ResizablePanelGroup>
+        </ResizablePanel>
+        <ResizableHandle
+          id={`${resizableIdBase}-separator`}
+          withHandle
+          disabled={!rightPanelOpen || dockedFile}
+          className={cn(
+            dockedFile && "w-px after:hidden [&>div]:hidden",
+            "opacity-33 transition-opacity duration-200 ease-out hover:opacity-100 motion-reduce:transition-none",
+            !rightPanelOpen && "pointer-events-none opacity-0",
+          )}
+        />
+        <ResizablePanel
+          id={`${resizableIdBase}-side`}
+          panelRef={sidePanelRef}
+          collapsible
+          collapsedSize="0%"
+          defaultSize={initialRightPanelSize}
+          minSize={returnedFileSelected ? "0px" : "20%"}
+          onResize={handleSidePanelResize}
+          className="min-h-0 min-w-0"
+        >
+          <aside
+            aria-hidden={!rightPanelOpen}
+            className={cn(
+              "size-full min-h-0 min-w-0 overflow-hidden transition-opacity duration-[280ms] ease-out motion-reduce:transition-none",
+              rightPanelOpen ? "opacity-100" : "pointer-events-none opacity-0",
+            )}
+            id="artifacts"
+          >
+            <div
+              className={cn(
+                "ml-auto h-full",
+                renderedRightPanel === "artifacts" && !selectedArtifact
+                  ? "p-4"
+                  : "p-0",
+              )}
+              style={
+                pinnedContentWidth === null
+                  ? undefined
+                  : { width: pinnedContentWidth }
+              }
+            >
+              {rightPanelContent}
+            </div>
+          </aside>
+        </ResizablePanel>
+      </ResizablePanelGroup>
+    </>
   );
 };
 

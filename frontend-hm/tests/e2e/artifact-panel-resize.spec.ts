@@ -51,7 +51,10 @@ async function panelWidth(panel: Locator): Promise<number> {
   return box?.width ?? 0;
 }
 
-async function dragPanel(handle: Locator, ...deltas: number[]): Promise<void> {
+async function dragPanel(
+  handle: Locator,
+  ...deltas: (number | "right-edge")[]
+): Promise<void> {
   // hover() waits for a stable bounding box: the open animation moves the
   // 1px-wide divider, so coordinates read any earlier miss it entirely.
   await handle.hover();
@@ -67,7 +70,10 @@ async function dragPanel(handle: Locator, ...deltas: number[]): Promise<void> {
   await expect(handle).toHaveAttribute("data-separator", "active");
   let currentX = x;
   for (const delta of deltas) {
-    currentX += delta;
+    currentX =
+      delta === "right-edge"
+        ? handle.page().viewportSize()!.width - 2
+        : currentX + delta;
     await mouse.move(currentX, y, { steps: 10 });
   }
   await mouse.up();
@@ -165,6 +171,7 @@ test.describe("Artifacts panel resize", () => {
   test("drag-collapse closes the panel and it can be reopened", async ({
     page,
   }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await openArtifact(page);
 
     const artifactsPanel = page.locator("#artifacts");
@@ -172,7 +179,7 @@ test.describe("Artifacts panel resize", () => {
     const handle = page.locator('[data-slot="resizable-handle"]');
     await expect(artifactsPanel).toBeVisible();
 
-    await narrowPanel(handle, 500);
+    await dragPanel(handle, "right-edge");
 
     await expect(artifactsPanel).toBeHidden();
     await expect(handle).toHaveAttribute("data-separator", "disabled");
@@ -365,9 +372,10 @@ test(
   { tag: "@phone" },
   async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 800 });
-    const panel = page.getByRole("dialog", { name: "Artifacts" });
+    const panel = page.getByRole("dialog", { name: "File preview" });
     await openSavedReport(page, panel, WEEKLY_REPORT_NAME);
-    const trigger = panel.getByRole("combobox");
+    await panel.getByRole("button", { name: "More for this file" }).click();
+    const trigger = page.getByRole("combobox", { name: "Select a file" });
     await trigger.press("Enter");
 
     const menu = page.getByRole("listbox");
@@ -400,50 +408,40 @@ test(
       )
       .toEqual({ wrapped: true, visible: true });
     await menu.getByRole("option", { name: REPORT_NAME, exact: true }).click();
-    await expect(trigger).toHaveText(REPORT_NAME);
+    await expect(
+      panel.getByRole("heading", { name: REPORT_NAME, exact: true }),
+    ).toBeVisible();
   },
 );
 
-for (const resize of ["divider", "browser"] as const) {
-  test(`long Markdown filenames stay clear of the controls when resizing the ${resize}`, async ({
-    page,
-  }) => {
-    const wide = { width: 1680, height: 850 };
-    await page.setViewportSize(wide);
-    const panel = page.locator("#artifacts");
-    await openSavedReport(page, panel, REPORT_NAME);
-    const heading = panel.getByRole("heading", { name: "AI 新闻简报" });
-    await expect(heading).toBeVisible();
-    const filename = panel.getByRole("combobox");
-    await expect(filename).toHaveText(REPORT_NAME);
-
-    const handle = page.locator('[data-slot="resizable-handle"]');
-    await handle.hover();
-    const originalWidth = await panelWidth(panel);
-    if (resize === "divider") {
-      await narrowPanel(handle, 180);
-    } else {
-      await page.setViewportSize({ ...wide, width: 1000 });
-    }
-    await expect
-      .poll(() => panelWidth(panel))
-      .toBeLessThan(originalWidth - 100);
-    await expectFilenameClearOfControls(panel, filename);
-    await panel.getByRole("radio", { name: "View source" }).click();
-    await expect(heading).toBeHidden();
-    await panel.getByRole("radio", { name: "Preview" }).click();
-    await expect(heading).toBeVisible();
-
-    if (resize === "divider") {
-      await widenPanel(handle, 180);
-    } else {
-      await page.setViewportSize(wide);
-    }
-    await expect
-      .poll(() => panelWidth(panel))
-      .toBeGreaterThan(originalWidth - 5);
-    await expectFilenameClearOfControls(panel, filename);
-    await panel.getByRole("button", { name: "Close", exact: true }).click();
-    await expect(panel).toBeHidden();
+test("long Markdown filenames stay clear of controls when a returned file docks or fills the window", async ({
+  page,
+}) => {
+  const wide = { width: 1680, height: 850 };
+  await page.setViewportSize(wide);
+  const panel = page.getByTestId("returned-file-view");
+  await openSavedReport(page, page.locator("#artifacts"), REPORT_NAME);
+  const heading = panel.getByRole("heading", { name: "AI 新闻简报" });
+  const filename = panel.getByRole("heading", {
+    name: REPORT_NAME,
+    exact: true,
   });
-}
+  await expect(heading).toBeVisible();
+  await expect.poll(() => panelWidth(panel)).toBeCloseTo(440, 0);
+  await expectFilenameClearOfControls(panel, filename);
+
+  await page.setViewportSize({ ...wide, width: 1000 });
+  await expect.poll(() => panelWidth(panel)).toBeCloseTo(1000, 0);
+  await expectFilenameClearOfControls(panel, filename);
+  for (const mode of ["View source", "Preview"]) {
+    await panel.getByRole("button", { name: "More for this file" }).click();
+    await page.getByRole("button", { name: mode, exact: true }).click();
+    if (mode === "Preview") await expect(heading).toBeVisible();
+    else await expect(heading).toBeHidden();
+  }
+  await page.setViewportSize(wide);
+  await expect.poll(() => panelWidth(panel)).toBeCloseTo(440, 0);
+  await expectFilenameClearOfControls(panel, filename);
+  await panel.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(panel).toBeHidden();
+});

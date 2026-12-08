@@ -235,7 +235,8 @@ test("source editor selections carry exact offsets and line ranges", async ({
   page,
 }) => {
   await setup(page);
-  await page.locator("#artifacts").getByLabel("View source").click();
+  await page.getByRole("button", { name: "More for this file" }).click();
+  await page.getByRole("button", { name: "View source", exact: true }).click();
   const editor = page.locator("#artifacts .cm-content");
   await editor.click();
   await editor.press("x");
@@ -288,7 +289,8 @@ test("the source editor quotes the exact text after a CRLF", async ({
     submitted = route.request().postDataJSON();
     return handleRunStream(route);
   });
-  await page.locator("#artifacts").getByLabel("View source").click();
+  await page.getByRole("button", { name: "More for this file" }).click();
+  await page.getByRole("button", { name: "View source", exact: true }).click();
   const editor = page.locator("#artifacts .cm-content");
   await editor.getByText("Target paragraph", { exact: true }).dblclick({
     position: { x: 12, y: 8 },

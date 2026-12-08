@@ -45,6 +45,7 @@ rs.mock("@/components/workspace/artifacts/context", () => ({
     deselect: state.deselect,
     setArtifacts: rs.fn(),
     select: rs.fn(),
+    restorePreviewFocus: rs.fn(),
   }),
 }));
 rs.mock("@/components/workspace/browser-view/context", () => ({
@@ -58,6 +59,7 @@ rs.mock("@/components/workspace/messages/context", () => ({
 }));
 
 import { ChatBox } from "@/components/workspace/chats/chat-box";
+import { I18nProvider } from "@/core/i18n/context";
 import {
   ConversationFilesContext,
   type ConversationFilesState,
@@ -82,9 +84,11 @@ const unknown: ConversationFilesState = {
 };
 function view(value: ConversationFilesState) {
   return (
-    <ConversationFilesContext.Provider value={value}>
-      <ChatBox threadId="thread">Conversation</ChatBox>
-    </ConversationFilesContext.Provider>
+    <I18nProvider initialLocale="en-US">
+      <ConversationFilesContext.Provider value={value}>
+        <ChatBox threadId="thread">Conversation</ChatBox>
+      </ConversationFilesContext.Provider>
+    </I18nProvider>
   );
 }
 test("unknown binding hides file content without erasing the owned restored panel", () => {

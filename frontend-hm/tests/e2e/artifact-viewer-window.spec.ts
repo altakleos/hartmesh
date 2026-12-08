@@ -89,8 +89,9 @@ test.describe("Artifact viewer window", () => {
 
     const viewerPromise = page.context().waitForEvent("page");
     await artifactsPanel
-      .getByRole("button", { name: "Open in new window" })
+      .getByRole("button", { name: "More for this file" })
       .click();
+    await page.getByRole("button", { name: "Open in new window" }).click();
     const viewer = await viewerPromise;
     await viewer.waitForLoadState("domcontentloaded");
 
@@ -149,8 +150,9 @@ test.describe("Artifact viewer window", () => {
 
     const openedPromise = page.context().waitForEvent("page");
     await artifactsPanel
-      .getByRole("button", { name: "Open in new window" })
+      .getByRole("button", { name: "More for this file" })
       .click();
+    await page.getByRole("button", { name: "Open in new window" }).click();
     const opened = await openedPromise;
 
     await expect
@@ -223,8 +225,9 @@ test.describe("Artifact viewer window", () => {
 
     const viewerPromise = page.context().waitForEvent("page");
     await artifactsPanel
-      .getByRole("button", { name: "Open in new window" })
+      .getByRole("button", { name: "More for this file" })
       .click();
+    await page.getByRole("button", { name: "Open in new window" }).click();
     const viewer = await viewerPromise;
 
     // `about:blank` can appear here and `new URL` throws on an empty string,

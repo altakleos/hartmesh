@@ -465,3 +465,5 @@ Wrap a visibly labeled choice in a native label so its entire row is pressable.
 The input itself supplies the target when it only has an accessible name.
 Keep recent chats as direct list items in both layouts of `VirtualThreadList`;
 place pagination after the list.
+
+Returned files dock at 1280 px. Keep transient file previews resizable.
