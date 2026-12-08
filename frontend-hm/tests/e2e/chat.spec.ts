@@ -1,10 +1,15 @@
-import { expect, test, type Route } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 
 import {
   handleRunStream,
   isSkillsCollection,
   mockLangGraphAPI,
 } from "./utils/mock-api";
+
+async function openLiveComposer(page: Page) {
+  await page.goto("/workspace/chats/new");
+  await expect(page.getByTestId("add-attachments-button")).toBeVisible();
+}
 
 function textFromMessageContent(content: unknown) {
   if (typeof content === "string") {
@@ -70,7 +75,7 @@ test.describe("Streaming message actions", () => {
     });
 
     try {
-      await page.goto("/workspace/chats/new");
+      await openLiveComposer(page);
       const textarea = page.getByPlaceholder("Type your message");
       await expect(textarea).toBeVisible({ timeout: 15_000 });
 
@@ -104,7 +109,7 @@ test.describe("Chat workspace", () => {
   });
 
   test("new chat page loads with input box", async ({ page }) => {
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
 
     const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
@@ -112,7 +117,7 @@ test.describe("Chat workspace", () => {
   });
 
   test("omits the composer footer in the Chinese locale", async ({ page }) => {
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
     await page.evaluate(() => {
       document.cookie = "locale=zh-CN; path=/; SameSite=Lax";
     });
@@ -127,7 +132,7 @@ test.describe("Chat workspace", () => {
   });
 
   test("can type a message in the input box", async ({ page }) => {
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
 
     const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
@@ -139,7 +144,7 @@ test.describe("Chat workspace", () => {
   test("restores a draft after reload and clears it after sending", async ({
     page,
   }) => {
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
 
     const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
@@ -161,7 +166,7 @@ test.describe("Chat workspace", () => {
   test("restores a repeated draft that matches the last sent prompt", async ({
     page,
   }) => {
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
 
     const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
@@ -188,7 +193,7 @@ test.describe("Chat workspace", () => {
   test("restores a selected slash skill draft after reload", async ({
     page,
   }) => {
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
 
     const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
@@ -242,7 +247,7 @@ test.describe("Chat workspace", () => {
       return handleRunStream(route);
     });
 
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
 
     const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
@@ -301,7 +306,7 @@ test.describe("Chat workspace", () => {
       return handleRunStream(route);
     });
 
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
 
     const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
@@ -393,7 +398,7 @@ test.describe("Chat workspace", () => {
       return handleRunStream(route);
     });
 
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
 
     const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
@@ -440,7 +445,7 @@ test.describe("Chat workspace", () => {
       }),
     );
 
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
 
     const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
@@ -484,7 +489,7 @@ test.describe("Chat workspace", () => {
       });
     });
 
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
 
     const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
@@ -535,7 +540,7 @@ test.describe("Chat workspace", () => {
       return handleRunStream(route);
     });
 
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
 
     const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
@@ -578,7 +583,7 @@ test.describe("Chat workspace", () => {
       return handleRunStream(route);
     });
 
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
 
     const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
@@ -662,7 +667,7 @@ test.describe("Chat workspace", () => {
       }),
     );
 
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
 
     const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
@@ -702,7 +707,7 @@ test.describe("Chat workspace", () => {
 
   test("goal command sets a goal and starts an agent run", async ({ page }) => {
     let streamCalls = 0;
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
     await page.route("**/runs/stream", (route) => {
       streamCalls += 1;
       return route.fallback();
@@ -727,7 +732,7 @@ test.describe("Chat workspace", () => {
   test("goal command keeps the welcome header clear of the goal status", async ({
     page,
   }) => {
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
 
     const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
@@ -770,7 +775,7 @@ test.describe("Chat workspace", () => {
   test("uses arrow keys to navigate skill suggestions before prompt history", async ({
     page,
   }) => {
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
 
     const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
@@ -809,7 +814,7 @@ test.describe("Chat workspace", () => {
   test("keeps Shift+Enter as newline while skill suggestions are visible", async ({
     page,
   }) => {
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
 
     const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
@@ -830,7 +835,7 @@ test.describe("Chat workspace", () => {
   test("does not suggest skills for slash text away from the prompt start", async ({
     page,
   }) => {
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
 
     const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
@@ -851,7 +856,7 @@ test.describe("Chat workspace", () => {
       return handleRunStream(route);
     });
 
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
 
     const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
@@ -895,7 +900,7 @@ test.describe("Chat workspace", () => {
       return handleRunStream(route);
     });
 
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
 
     const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
@@ -964,7 +969,7 @@ test.describe("Chat workspace", () => {
       return handleRunStream(route);
     });
 
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
 
     const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
@@ -1047,7 +1052,7 @@ test.describe("Chat workspace", () => {
       return handleRunStream(route);
     });
 
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
 
     const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
@@ -1084,7 +1089,7 @@ test.describe("Chat workspace", () => {
   test("shows gateway upload limits on the attachment entry point", async ({
     page,
   }) => {
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
 
     const addAttachments = page.getByTestId("add-attachments-button");
     await expect(addAttachments).toBeVisible({ timeout: 15_000 });
@@ -1115,7 +1120,7 @@ test.describe("Chat workspace", () => {
       }),
     );
 
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
     const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
 
@@ -1154,7 +1159,7 @@ test.describe("Chat workspace", () => {
       }),
     );
 
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
     const addAttachments = page.getByTestId("add-attachments-button");
     await addAttachments.click();
     await expect(
@@ -1200,7 +1205,7 @@ test.describe("Chat workspace", () => {
       }),
     );
 
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
     const addAttachments = page.getByTestId("add-attachments-button");
     await addAttachments.click();
     await expect(
@@ -1275,7 +1280,7 @@ test.describe("Chat workspace", () => {
       });
     });
 
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
 
     const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
@@ -1314,7 +1319,7 @@ test.describe("Chat workspace", () => {
         route.fulfill({ json: { enabled: true, max_suggestions: 3 } }),
       );
       const configLoaded = page.waitForResponse("**/api/suggestions/config");
-      await page.goto("/workspace/chats/new");
+      await openLiveComposer(page);
       await configLoaded;
       const textarea = page.locator('textarea[name="message"]');
       await textarea.fill("test");
@@ -1351,7 +1356,7 @@ test.describe("Chat workspace", () => {
       return handleRunStream(route);
     });
 
-    await page.goto("/workspace/chats/new");
+    await openLiveComposer(page);
 
     const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });

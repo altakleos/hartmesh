@@ -50,6 +50,7 @@ test("new chat meets the cold mobile typing and send budgets", async ({
       await page.goto("/workspace/chats/new", { waitUntil: "commit" });
       const field = page.getByRole("textbox", { name: "Message" });
       await expect(field).toBeVisible({ timeout: 45_000 });
+      const initialField = await field.elementHandle();
       await field.pressSequentially("R");
       await expect(field).toHaveValue("R");
       const draft = performance.now() - start;
@@ -72,6 +73,9 @@ test("new chat meets the cold mobile typing and send budgets", async ({
       await expect(send).toBeEnabled({ timeout: 45_000 });
       const enabled = performance.now() - start;
       runs.push({ draft, send: enabled, scriptBytes });
+      expect(
+        await field.evaluate((live, early) => live === early, initialField),
+      ).toBe(true);
       await expect(field).toHaveValue(text);
       expect(
         await field.evaluate(

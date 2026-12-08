@@ -879,12 +879,15 @@ export const PromptInputBody = ({
 
 export type PromptInputTextareaProps = ComponentProps<
   typeof InputGroupTextarea
->;
+> & {
+  preserveNativeText?: boolean;
+};
 
 export const PromptInputTextarea = ({
   onChange,
   onKeyDown,
   className,
+  preserveNativeText = false,
   placeholder = "What would you like to know?",
   ...props
 }: PromptInputTextareaProps) => {
@@ -951,7 +954,7 @@ export const PromptInputTextarea = ({
 
   const controlledProps = controller
     ? {
-        value: controller.textInput.value,
+        ...(preserveNativeText ? {} : { value: controller.textInput.value }),
         onChange: (e: ChangeEvent<HTMLTextAreaElement>) => {
           controller.textInput.setInput(e.currentTarget.value);
           onChange?.(e);

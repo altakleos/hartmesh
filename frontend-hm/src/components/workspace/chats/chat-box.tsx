@@ -448,7 +448,7 @@ const ChatBox: React.FC<{
     </Sheet>
   );
 
-  if (isMobile) {
+  if (isMobile && !initialNewChat) {
     return (
       <>
         <div className="relative size-full min-w-0">{children}</div>

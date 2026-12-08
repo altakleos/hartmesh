@@ -61,7 +61,6 @@ import {
   useBranding,
 } from "@/core/features";
 import { fileAreaNotice } from "@/core/file-areas/storage-state";
-import { useProductName } from "@/core/i18n/context";
 import { useI18n } from "@/core/i18n/hooks";
 import {
   buildHumanInputResponseText,
@@ -93,7 +92,6 @@ import { ConversationFileDropHint } from "./conversation-file-drop-hint";
 import { ConversationFilesContext } from "./conversation-files";
 import { ConversationHeader } from "./conversation-header";
 import { ConversationPrivacy } from "./conversation-privacy";
-import { EarlyChatComposer, type EarlyDraft } from "./early-chat-composer";
 import { FilesStateNotice } from "./files-state-notice";
 import { InstanceRunNotice } from "./instance-run-notice";
 import { useSpecificChatMode } from "./use-chat-mode";
@@ -111,7 +109,6 @@ const MessageList = lazy(() =>
 
 export default function ChatPage() {
   const { t } = useI18n();
-  const product = useProductName();
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const runInputsEnabled = useRunInputsEnabled(!!user);
@@ -157,21 +154,9 @@ export default function ChatPage() {
   const legacyCapabilities = identity.legacyCapabilities;
   const branchThread = useBranchThread();
   const [composerMounted, setComposerMounted] = useState(false);
-  const initialInput = useRef<HTMLTextAreaElement>(null);
-  const initialDraft = useRef<EarlyDraft>(null);
   useSpecificChatMode();
 
   useLayoutEffect(() => {
-    const input = initialInput.current;
-    if (input) {
-      initialDraft.current = {
-        text: input.value,
-        start: input.selectionStart,
-        end: input.selectionEnd,
-        direction: input.selectionDirection,
-        focused: document.activeElement === input,
-      };
-    }
     setComposerMounted(true);
   }, []);
 
@@ -577,7 +562,7 @@ export default function ChatPage() {
           <ChatBox
             threadId={threadId}
             browserEnabled={browserEnabled}
-            initialNewChat={isWelcomeMode && !composerMounted}
+            initialNewChat={isNewThread}
           >
             <div className="relative flex size-full min-h-0 flex-col">
               {binding && (
@@ -799,7 +784,7 @@ export default function ChatPage() {
                             </div>
                           </div>
                         )}
-                        {composerMounted ? (
+                        {composerMounted || isWelcomeMode ? (
                           <>
                             {binding && <div ref={setBatchNoticeContainer} />}
                             {sendNotice && <div role="alert">{sendNotice}</div>}
@@ -835,7 +820,7 @@ export default function ChatPage() {
                                   refusal={newestRun.notice.refusal}
                                 />
                               ))}
-                            {fileNotice && (
+                            {composerMounted && fileNotice && (
                               <FilesStateNotice
                                 refusal={fileNotice}
                                 area="chat"
@@ -913,9 +898,7 @@ export default function ChatPage() {
                               newChatHeading={
                                 isWelcomeMode ? t.newChat.heading : undefined
                               }
-                              earlyDraft={
-                                isNewThread ? initialDraft.current : null
-                              }
+                              earlyComposer={!composerMounted}
                               extraFooter={
                                 isWelcomeMode &&
                                 !hasGoal &&
@@ -948,21 +931,6 @@ export default function ChatPage() {
                                 kind={people.kind}
                               />
                             )}
-                          </>
-                        ) : isWelcomeMode ? (
-                          <>
-                            <div className="flex grow flex-col justify-end px-2 pb-5 md:justify-center md:px-5">
-                              <h1 className="text-[22px] font-semibold">
-                                {t.newChat.heading}
-                              </h1>
-                              <p
-                                className="text-muted-foreground mt-3"
-                                role="status"
-                              >
-                                {t.newChat.gettingReady(product)}
-                              </p>
-                            </div>
-                            <EarlyChatComposer input={initialInput} />
                           </>
                         ) : (
                           <div

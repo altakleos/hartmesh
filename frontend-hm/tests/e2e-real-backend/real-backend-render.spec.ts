@@ -109,6 +109,9 @@ test.describe("real backend render (replay, no API key)", () => {
     const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 30_000 });
     await textarea.fill(PROMPT);
+    await expect(
+      page.getByRole("button", { name: "Send", exact: true }),
+    ).toBeEnabled();
     await textarea.press("Enter");
 
     // The title is the default local fallback, while the suggestion is a

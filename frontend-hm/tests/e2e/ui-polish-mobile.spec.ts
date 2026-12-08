@@ -12,7 +12,9 @@ test.describe("UI polish mobile regressions", () => {
       mockLangGraphAPI(page);
 
       await page.goto("/workspace/chats/new");
-      await expect(page.getByText(/Welcome to HartMesh/)).toBeVisible();
+      await expect(
+        page.getByRole("heading", { name: "New chat", exact: true }),
+      ).toBeVisible();
       await page.getByRole("button", { name: "Open the menu" }).click();
 
       await expect(page.getByRole("link", { name: /new chat/i })).toBeVisible();

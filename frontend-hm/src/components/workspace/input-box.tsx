@@ -151,7 +151,6 @@ import { ComposerOptions } from "./chats/composer-options";
 import { ComposerStatus, composerUploadSize } from "./chats/composer-status";
 import { ConversationActionRow } from "./chats/conversation-action-row";
 import { ConversationFilePicker } from "./chats/conversation-file-picker";
-import type { EarlyDraft } from "./chats/early-chat-composer";
 import { FilesStateNotice } from "./chats/files-state-notice";
 import {
   abortGoalRequest,
@@ -315,7 +314,7 @@ export function InputBox({
   initialValue,
   firstVisit,
   newChatHeading,
-  earlyDraft,
+  earlyComposer = false,
   onContextChange,
   onFollowupsVisibilityChange,
   onGoalChange,
@@ -388,7 +387,7 @@ export function InputBox({
   initialValue?: string;
   firstVisit?: boolean;
   newChatHeading?: string;
-  earlyDraft?: EarlyDraft | null;
+  earlyComposer?: boolean;
   onContextChange?: (
     context: Omit<
       AgentThreadContext,
@@ -579,7 +578,8 @@ export function InputBox({
   );
   const promptRootRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const restoredEarlyFocus = useRef<EarlyDraft>(null);
+  // Keep the server-rendered textarea mounted while its handlers become ready.
+  const preserveNativeText = useRef(earlyComposer).current;
   const newChatAttachmentStarter = useRef<HTMLElement>(null);
   const [attachmentsOpen, setAttachmentsOpen] = useState(false);
   const inlineSkillTextRef = useRef<HTMLSpanElement | null>(null);
@@ -697,7 +697,7 @@ export function InputBox({
   const [dismissedSkillSuggestionValue, setDismissedSkillSuggestionValue] =
     useState<string | null>(null);
   const lastGeneratedForAiIdRef = useRef<string | null>(null);
-  const wasStreamingRef = useRef(false);
+  const awaitingFollowups = useRef(false);
   // Set when the user stops a streaming turn. Such a turn ends on a
   // half-finished response, so we must NOT generate follow-up suggestions for it.
   const stoppedByUserRef = useRef(false);
@@ -1030,7 +1030,8 @@ export function InputBox({
     }
     promptHistoryIndexRef.current = null;
     promptHistoryDraftRef.current = "";
-    const initialText = previous ? "" : earlyDraft?.text;
+    const initialText =
+      !previous && preserveNativeText ? textareaRef.current?.value : "";
     setTextInput(initialText ?? "");
     setSelectedSlashSkill(null);
     setInputPolishUndo(null);
@@ -1043,7 +1044,7 @@ export function InputBox({
     draftKey,
     draftThreadId,
     threadId,
-    earlyDraft,
+    preserveNativeText,
     flushLatestDraft,
     invalidateDraftSaveTimer,
     setTextInput,
@@ -1056,7 +1057,17 @@ export function InputBox({
   }, [flushLatestDraft]);
 
   useEffect(() => {
-    if (skillsLoading || hydratedDraftKey === draftKey) {
+    if (earlyComposer || skillsLoading || hydratedDraftKey === draftKey) {
+      return;
+    }
+
+    const nativeText =
+      preserveNativeText && draftThreadId === "new"
+        ? textareaRef.current?.value
+        : undefined;
+    if (nativeText && nativeText !== textInput.value) {
+      setTextInput(nativeText);
+      setHydratedDraftKey(draftKey);
       return;
     }
 
@@ -1091,9 +1102,12 @@ export function InputBox({
     setHydratedDraftKey(draftKey);
   }, [
     draftKey,
+    draftThreadId,
+    earlyComposer,
     enabledSkillNames,
     hydratedDraftKey,
     initialValue,
+    preserveNativeText,
     setTextInput,
     skills,
     skillsLoading,
@@ -1101,23 +1115,23 @@ export function InputBox({
   ]);
 
   useLayoutEffect(() => {
+    const field = textareaRef.current;
     if (
-      !earlyDraft?.focused ||
-      restoredEarlyFocus.current === earlyDraft ||
-      (earlyDraft.text &&
-        (hydratedDraftKey !== draftKey || textInput.value !== earlyDraft.text))
-    )
-      return;
-    const textarea = textareaRef.current;
-    if (!textarea || textarea.disabled) return;
-    restoredEarlyFocus.current = earlyDraft;
-    textarea.focus({ preventScroll: true });
-    textarea.setSelectionRange(
-      earlyDraft.start,
-      earlyDraft.end,
-      earlyDraft.direction,
-    );
-  }, [draftKey, earlyDraft, textInput.value, disabled, hydratedDraftKey]);
+      preserveNativeText &&
+      !earlyComposer &&
+      hydratedDraftKey === draftKey &&
+      field &&
+      field.value !== textInput.value
+    ) {
+      field.value = textInput.value;
+    }
+  }, [
+    draftKey,
+    earlyComposer,
+    hydratedDraftKey,
+    preserveNativeText,
+    textInput.value,
+  ]);
 
   useEffect(() => {
     if (hydratedDraftKey !== draftKey) {
@@ -2502,36 +2516,33 @@ export function InputBox({
     messagesRef.current = thread.messages;
   }, [thread.messages]);
 
+  const followupAnswerId = useMemo(
+    () =>
+      [...thread.messages].reverse().find((message) => message.type === "ai")
+        ?.id,
+    [thread.messages],
+  );
+
   useEffect(() => {
-    const streaming = status === "streaming";
-    const wasStreaming = wasStreamingRef.current;
-    wasStreamingRef.current = streaming;
-    if (!wasStreaming || streaming) {
+    if (status === "streaming") {
+      awaitingFollowups.current = true;
       return;
     }
+    if (!awaitingFollowups.current) return;
 
-    // The turn was interrupted by the user, so skip generating follow-ups for
-    // this half-finished response.
-    if (stoppedByUserRef.current) {
+    // A stopped reply or a failed turn is not a basis for follow-ups.
+    if (stoppedByUserRef.current || status === "error" || isMock) {
+      awaitingFollowups.current = false;
       stoppedByUserRef.current = false;
       return;
     }
 
-    if (disabled || isMock) {
-      return;
-    }
-
-    const lastAi = [...messagesRef.current]
-      .reverse()
-      .find((m) => m.type === "ai");
-    const lastAiId = lastAi?.id ?? null;
-    if (!lastAiId || lastAiId === lastGeneratedForAiIdRef.current) {
-      return;
-    }
-    if (!suggestionsConfigLoaded) {
-      return;
-    }
-    lastGeneratedForAiIdRef.current = lastAiId;
+    // A newly admitted conversation can finish while its metadata is still
+    // loading. Wait for the settled reply and composer before using the turn.
+    if (disabled || !suggestionsConfigLoaded || !followupAnswerId) return;
+    awaitingFollowups.current = false;
+    if (followupAnswerId === lastGeneratedForAiIdRef.current) return;
+    lastGeneratedForAiIdRef.current = followupAnswerId;
 
     const recent = messagesRef.current
       .filter((m) => m.type === "human" || m.type === "ai")
@@ -2593,6 +2604,7 @@ export function InputBox({
   }, [
     context.model_name,
     disabled,
+    followupAnswerId,
     isMock,
     locale,
     maxFollowupSuggestions,
@@ -2607,7 +2619,7 @@ export function InputBox({
       ref={promptRootRef}
       className={cn(
         "relative flex min-w-0 flex-col",
-        isWelcomeMode ? "gap-4" : "gap-2",
+        isWelcomeMode && !earlyComposer ? "gap-4" : "gap-2",
         newChatHeading && "min-h-0 grow",
       )}
     >
@@ -2692,7 +2704,12 @@ export function InputBox({
       {newChatHeading && (
         <div className="flex grow flex-col justify-end px-2 md:justify-center md:px-5">
           <h1 className="text-[22px] font-semibold">{newChatHeading}</h1>
-          {firstVisit && (
+          {earlyComposer && (
+            <p className="text-muted-foreground mt-3 pb-4" role="status">
+              {t.newChat.gettingReady(t.pages.appName)}
+            </p>
+          )}
+          {!earlyComposer && firstVisit && (
             <div className="mt-3 grid gap-2" data-testid="new-chat-starters">
               <ConversationActionRow
                 className="bg-surface border-input [&>svg]:text-primary [&>svg]:bg-primary/10 rounded-[var(--card-radius)] border px-3 py-3 font-semibold [&_span>span]:font-normal [&>svg]:size-9 [&>svg]:rounded-lg [&>svg]:p-2"
@@ -2730,7 +2747,9 @@ export function InputBox({
           )}
         </div>
       )}
-      {extraHeader && <div className="flex justify-center">{extraHeader}</div>}
+      {!earlyComposer && extraHeader && (
+        <div className="flex justify-center">{extraHeader}</div>
+      )}
       <ComposerStatus
         failure={sendFailure}
         violations={uploadViolations}
@@ -2792,8 +2811,8 @@ export function InputBox({
             "shadow-primary/10 ring-primary/25 shadow-lg ring-1",
           className,
         )}
-        disabled={composerLocked}
-        globalDrop={canAddAttachments}
+        disabled={earlyComposer || composerLocked}
+        globalDrop={!earlyComposer && canAddAttachments}
         onDropCapture={
           canAddAttachments
             ? undefined
@@ -2913,7 +2932,7 @@ export function InputBox({
               </span>
             );
           })}
-          {modelSubmitError && (
+          {!earlyComposer && modelSubmitError && (
             <div
               role="status"
               className="text-muted-foreground flex w-full items-center gap-2 text-sm"
@@ -3071,7 +3090,8 @@ export function InputBox({
             <PromptInputTextarea
               data-message-box
               className="min-h-6! w-full min-w-0 p-0! leading-6!"
-              disabled={composerLocked}
+              disabled={!earlyComposer && composerLocked}
+              preserveNativeText={preserveNativeText}
               aria-label={t.composer.message}
               placeholder={t.composer.placeholder}
               autoFocus={autoFocus}
@@ -3085,110 +3105,118 @@ export function InputBox({
           )}
         </div>
         <PromptInputFooter className="min-w-0 flex-nowrap gap-0.5 px-2 sm:gap-1">
-          <PromptInputTools className="flex min-w-0 flex-1 flex-nowrap gap-0.5 sm:gap-1">
-            {allowAttachments && (
-              <AddAttachmentsButton
-                open={attachmentsOpen}
-                onOpenChange={setAttachmentsOpen}
-                returnFocus={newChatAttachmentStarter}
-                className="px-2!"
-                disabled={!canAddAttachments}
-                unavailable={attachmentsUnavailable}
-                disabledReason={
-                  steering ? t.inputBox.runInputSteerTextOnly : undefined
-                }
-                uploadLimits={configuredUploadLimits}
-                agentName={agentFiles?.name}
-                agentPrivate={agentFiles?.private}
-                openPicker={
-                  !busyComposer &&
-                  conversationFilePicker &&
-                  user?.id &&
-                  !isMockThread
-                    ? () =>
-                        setOpenPicker((previous) => ({
-                          owner: imports.owner,
-                          request: (previous?.request ?? 0) + 1,
-                        }))
-                    : undefined
-                }
-                pickerFull={
-                  configuredUploadLimits !== undefined &&
-                  restoredFileCount + attachmentParts.length >=
-                    configuredUploadLimits.max_files
-                }
-              />
-            )}
-            {!busyComposer &&
-              conversationFilePicker &&
-              user?.id &&
-              !isMockThread &&
-              openPicker?.owner === imports.owner &&
-              (!!agentFiles ||
-                (!composerLocked && !attachmentsUnavailable)) && (
-                <ConversationFilePicker
-                  key={pickerScope}
-                  account={user.id}
-                  agentReadAllowed={hasCeiling(user.permissions, "agents:read")}
-                  openRequest={openPicker.request}
-                  destination={destination}
-                  maxBytes={
-                    !agentFiles && uploadLimits
-                      ? Math.min(
-                          uploadLimits.max_file_size,
-                          Math.max(
-                            0,
-                            uploadLimits.max_total_size -
-                              attachmentParts.reduce(
-                                (total, part) => total + (part.file?.size ?? 0),
-                                0,
-                              ),
-                          ),
-                        )
+          {earlyComposer ? (
+            <div className="grow" />
+          ) : (
+            <PromptInputTools className="flex min-w-0 flex-1 flex-nowrap gap-0.5 sm:gap-1">
+              {allowAttachments && (
+                <AddAttachmentsButton
+                  open={attachmentsOpen}
+                  onOpenChange={setAttachmentsOpen}
+                  returnFocus={newChatAttachmentStarter}
+                  className="px-2!"
+                  disabled={!canAddAttachments}
+                  unavailable={attachmentsUnavailable}
+                  disabledReason={
+                    steering ? t.inputBox.runInputSteerTextOnly : undefined
+                  }
+                  uploadLimits={configuredUploadLimits}
+                  agentName={agentFiles?.name}
+                  agentPrivate={agentFiles?.private}
+                  openPicker={
+                    !busyComposer &&
+                    conversationFilePicker &&
+                    user?.id &&
+                    !isMockThread
+                      ? () =>
+                          setOpenPicker((previous) => ({
+                            owner: imports.owner,
+                            request: (previous?.request ?? 0) + 1,
+                          }))
                       : undefined
                   }
-                  close={() => setOpenPicker(null)}
-                  onSaved={(file, sourceTitle) => {
-                    if (agentFiles) {
-                      agentFiles.restoreFiles([file]);
-                    } else if (sourceTitle !== undefined) {
-                      imports.add(file, sourceTitle);
-                    }
-                  }}
+                  pickerFull={
+                    configuredUploadLimits !== undefined &&
+                    restoredFileCount + attachmentParts.length >=
+                      configuredUploadLimits.max_files
+                  }
                 />
               )}
-            {showRecording && (
-              <RecordingButton
-                disabled={composerLocked}
-                phase={recordingPhase}
-                supported={recordingSupported}
-                onToggle={toggleRecording}
-              />
-            )}
-            {!showRecording && voiceInputSupported && (
-              <VoiceInputButton
-                disabled={composerLocked}
-                listening={voiceListening}
-                supported={voiceInputSupported}
-                onToggle={toggleVoiceInput}
-              />
-            )}
-            {goalObjectiveCounter && (
-              <span
-                className={cn(
-                  "shrink-0 text-xs tabular-nums",
-                  goalObjectiveCounter.overLimit
-                    ? "text-destructive font-medium"
-                    : "text-muted-foreground",
+              {!busyComposer &&
+                conversationFilePicker &&
+                user?.id &&
+                !isMockThread &&
+                openPicker?.owner === imports.owner &&
+                (!!agentFiles ||
+                  (!composerLocked && !attachmentsUnavailable)) && (
+                  <ConversationFilePicker
+                    key={pickerScope}
+                    account={user.id}
+                    agentReadAllowed={hasCeiling(
+                      user.permissions,
+                      "agents:read",
+                    )}
+                    openRequest={openPicker.request}
+                    destination={destination}
+                    maxBytes={
+                      !agentFiles && uploadLimits
+                        ? Math.min(
+                            uploadLimits.max_file_size,
+                            Math.max(
+                              0,
+                              uploadLimits.max_total_size -
+                                attachmentParts.reduce(
+                                  (total, part) =>
+                                    total + (part.file?.size ?? 0),
+                                  0,
+                                ),
+                            ),
+                          )
+                        : undefined
+                    }
+                    close={() => setOpenPicker(null)}
+                    onSaved={(file, sourceTitle) => {
+                      if (agentFiles) {
+                        agentFiles.restoreFiles([file]);
+                      } else if (sourceTitle !== undefined) {
+                        imports.add(file, sourceTitle);
+                      }
+                    }}
+                  />
                 )}
-                data-testid="goal-length-counter"
-              >
-                {goalObjectiveCounter.length}/{goalObjectiveCounter.max}
-              </span>
-            )}
-          </PromptInputTools>
+              {showRecording && (
+                <RecordingButton
+                  disabled={composerLocked}
+                  phase={recordingPhase}
+                  supported={recordingSupported}
+                  onToggle={toggleRecording}
+                />
+              )}
+              {!showRecording && voiceInputSupported && (
+                <VoiceInputButton
+                  disabled={composerLocked}
+                  listening={voiceListening}
+                  supported={voiceInputSupported}
+                  onToggle={toggleVoiceInput}
+                />
+              )}
+              {goalObjectiveCounter && (
+                <span
+                  className={cn(
+                    "shrink-0 text-xs tabular-nums",
+                    goalObjectiveCounter.overLimit
+                      ? "text-destructive font-medium"
+                      : "text-muted-foreground",
+                  )}
+                  data-testid="goal-length-counter"
+                >
+                  {goalObjectiveCounter.length}/{goalObjectiveCounter.max}
+                </span>
+              )}
+            </PromptInputTools>
+          )}
           <PromptInputTools className="flex shrink-0 flex-nowrap justify-end gap-0.5 sm:gap-1">
-            {status === "streaming" && allowStop && (
+            {!earlyComposer && status === "streaming" && allowStop && (
               <Button
                 type="button"
                 variant="outline"
@@ -3199,7 +3227,7 @@ export function InputBox({
                 <SquareIcon /> {t.composer.stop}
               </Button>
             )}
-            {status !== "streaming" && (
+            {!earlyComposer && status !== "streaming" && (
               <ComposerOptions
                 selectedMode={context.mode ?? "flash"}
                 selectedModel={selectedModel?.name}
@@ -3226,8 +3254,12 @@ export function InputBox({
               className="size-11 rounded-full"
               status={runInputSending ? "submitted" : "ready"}
               aria-label={t.inputBox.send}
+              aria-describedby={
+                earlyComposer ? "early-composer-explanation" : undefined
+              }
               title={t.inputBox.send}
               disabled={
+                earlyComposer ||
                 recording ||
                 composerLocked ||
                 agentFiles?.uploading === true ||
@@ -3249,7 +3281,16 @@ export function InputBox({
         <div className="bg-background absolute right-0 -bottom-[17px] left-0 z-0 h-4"></div>
       )}
 
-      {extraFooter && (
+      {earlyComposer && (
+        <p
+          id="early-composer-explanation"
+          className="text-muted-foreground text-center text-sm"
+        >
+          {t.newChat.waitingToSend(t.pages.appName)}
+        </p>
+      )}
+
+      {!earlyComposer && extraFooter && (
         <div className="flex justify-center [@media(max-height:515px)]:hidden">
           {extraFooter}
         </div>

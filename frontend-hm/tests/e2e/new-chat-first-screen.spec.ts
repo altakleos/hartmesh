@@ -134,6 +134,10 @@ test.describe("without scripts", () => {
         page.getByRole("heading", { name: "New chat", exact: true }),
       ).toBeVisible();
       await expect(page.getByText("Getting HartMesh ready…")).toBeVisible();
+      await expect(page.getByTestId("model-availability")).toHaveCount(0);
+      await expect(
+        page.getByText("Files are not available right now.", { exact: false }),
+      ).toHaveCount(0);
       const box = page.getByRole("textbox", { name: "Message" });
       expect((await box.boundingBox())!.width).toBeGreaterThan(280);
       await box.fill("Draft on a slow connection");
