@@ -1,6 +1,6 @@
 import { afterEach, expect, rs, test } from "@rstest/core";
-import { useState } from "react";
 import { fireEvent, screen } from "@testing-library/react";
+import { useState } from "react";
 
 import { ComposerOptions } from "@/components/workspace/chats/composer-options";
 import { ComposerStatus } from "@/components/workspace/chats/composer-status";
@@ -14,13 +14,30 @@ afterEach(cleanSynth);
 test("staff choose the existing three levels of effort without advanced settings", () => {
   const choose = rs.fn();
   function Harness() {
-    const [mode, setMode] = useState<"flash" | "pro" | "ultra" | "thinking">("pro");
-    return <ComposerOptions selectedMode={mode} selectedModel="one"
-      models={[{ name: "one", display_name: "General model" }]}
-      onMode={(next) => { setMode(next); choose(next, reasoningEffortForMode(next)); }}
-      onModel={() => undefined} admin={false} canReason currentEffort="minimal" minimumEffort
-      onEffort={() => undefined} polishDisabled={false} canUndoPolish={false}
-      onPolish={() => undefined} onUndoPolish={() => undefined} />;
+    const [mode, setMode] = useState<"flash" | "pro" | "ultra" | "thinking">(
+      "pro",
+    );
+    return (
+      <ComposerOptions
+        selectedMode={mode}
+        selectedModel="one"
+        models={[{ name: "one", display_name: "General model" }]}
+        onMode={(next) => {
+          setMode(next);
+          choose(next, reasoningEffortForMode(next));
+        }}
+        onModel={() => undefined}
+        admin={false}
+        canReason
+        currentEffort="minimal"
+        minimumEffort
+        onEffort={() => undefined}
+        polishDisabled={false}
+        canUndoPolish={false}
+        onPolish={() => undefined}
+        onUndoPolish={() => undefined}
+      />
+    );
   }
   renderSynth(<Harness />);
   fireEvent.click(

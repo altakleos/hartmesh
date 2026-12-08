@@ -418,7 +418,6 @@ export function InputBox({
   const runInputInFlight = useRef(false);
   const busyComposer = status === "streaming" && !!onBusySubmit;
   const steering = busyComposer && runInputMode === "steer";
-  const queueing = busyComposer && runInputMode === "queue";
   useEffect(() => setRunInputMode("queue"), [threadId]);
   const queryClient = useQueryClient();
   const [uploadViolations, setUploadViolations] = useState<
@@ -2656,6 +2655,7 @@ export function InputBox({
           </div>
         </div>
       )}
+      {extraHeader && <div className="flex justify-center">{extraHeader}</div>}
       <ComposerStatus
         failure={sendFailure}
         violations={uploadViolations}
@@ -2813,13 +2813,6 @@ export function InputBox({
             aria-hidden="true"
             className="border-primary/30 bg-primary/5 pointer-events-auto absolute inset-0 z-20 animate-pulse cursor-wait rounded-2xl border opacity-80"
           />
-        )}
-        {extraHeader && (
-          <div className="absolute top-0 right-0 left-0 z-10">
-            <div className="absolute right-0 bottom-0 left-0 flex items-center justify-center">
-              {extraHeader}
-            </div>
-          </div>
         )}
         <PromptInputHeader className="flex-wrap px-3 pt-3 pb-0 empty:hidden">
           <VoiceInputStatus phase={recordingPhase} onCancel={abortRecording} />
