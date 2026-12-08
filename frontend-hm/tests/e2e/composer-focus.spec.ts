@@ -37,17 +37,20 @@ async function press(page: Page, touch: boolean, { x, y }: Point) {
 
 async function expectOwnHitArea(control: Locator) {
   await expect(control).toBeVisible();
-  const covered = await control.evaluate((element) => {
-    const { x, y, width, height } = element.getBoundingClientRect();
-    return [0.2, 0.5, 0.8].every((column) =>
-      [0.2, 0.5, 0.8].every((row) =>
-        element.contains(
-          document.elementFromPoint(x + width * column, y + height * row),
-        ),
-      ),
-    );
-  });
-  expect(covered).toBe(true);
+  await expect
+    .poll(() =>
+      control.evaluate((element) => {
+        const { x, y, width, height } = element.getBoundingClientRect();
+        return [0.2, 0.5, 0.8].every((column) =>
+          [0.2, 0.5, 0.8].every((row) =>
+            element.contains(
+              document.elementFromPoint(x + width * column, y + height * row),
+            ),
+          ),
+        );
+      }),
+    )
+    .toBe(true);
 }
 
 async function fieldOn(page: Page, route: string, writing = false) {
@@ -512,7 +515,10 @@ test(
         mimeType: "text/plain",
         buffer: Buffer.from("Check the delivery window"),
       });
-    await page.getByText("delivery-note.txt", { exact: true }).click();
+    const file = page.getByText("delivery-note.txt", { exact: true });
+    if (!hasTouch) await expect(file).toHaveCSS("cursor", "text");
+    await expectOwnHitArea(file);
+    await file.click();
     await expect(field).not.toBeFocused();
     const remove = page.getByRole("button", {
       name: "Remove delivery-note.txt",
