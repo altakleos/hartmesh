@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+
 import { expect, test, type Page, type Route } from "@playwright/test";
 
 import {
@@ -199,7 +201,7 @@ test("@phone two returned files have named keyboard stops and download together"
   ]);
   for (const path of files) {
     const name = path.split("/").at(-1)!;
-    await page.route(`**/artifacts${path}**`, (route) =>
+    await page.context().route(`**/artifacts${path}?download=true`, (route) =>
       route.fulfill({
         body: name,
         headers: { "Content-Disposition": `attachment; filename="${name}"` },
@@ -224,14 +226,16 @@ test("@phone two returned files have named keyboard stops and download together"
   await expect(
     page.getByRole("button", { name: "Download notes.md" }),
   ).toBeFocused();
-  const downloaded: string[] = [];
-  page.on("download", (download) =>
-    downloaded.push(download.suggestedFilename()),
-  );
+  const downloaded: Promise<string>[] = [];
+  page.on("download", (download) => {
+    downloaded.push(download.path().then((path) => readFile(path, "utf8")));
+  });
   await page.getByRole("button", { name: "Download both files" }).click();
-  await expect
-    .poll(() => downloaded.sort())
-    .toEqual(["notes.md", "stock.xlsx"]);
+  await expect.poll(() => downloaded.length).toBe(2);
+  expect((await Promise.all(downloaded)).sort()).toEqual([
+    "notes.md",
+    "stock.xlsx",
+  ]);
 });
 
 test("@phone step details keep commands and internal paths behind each step", async ({

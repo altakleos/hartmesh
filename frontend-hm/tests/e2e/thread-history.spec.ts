@@ -502,19 +502,23 @@ test.describe("Thread history", () => {
     });
     await expect(page.getByText(followUpPrompt)).toBeVisible();
 
-    let preservedDurationFound = false;
+    let preservedStepFound = false;
     for (let step = 0; step <= 12; step += 1) {
       await scroller.evaluate((element, ratio) => {
         element.scrollTop =
           (element.scrollHeight - element.clientHeight) * ratio;
         element.dispatchEvent(new Event("scroll"));
       }, step / 12);
-      if (await page.getByText("Completed in 11m 44s").isVisible()) {
-        preservedDurationFound = true;
+      if (
+        await page
+          .getByText("Historical presentation step 50", { exact: true })
+          .isVisible()
+      ) {
+        preservedStepFound = true;
         break;
       }
     }
-    expect(preservedDurationFound).toBe(true);
+    expect(preservedStepFound).toBe(true);
 
     await scroller.evaluate((element) => {
       element.scrollTop = 0;

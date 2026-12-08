@@ -140,7 +140,6 @@ export function ArtifactFileList({
   function downloadFile(path: string) {
     const link = document.createElement("a");
     link.href = urlOfArtifact({ filepath: path, threadId, download: true });
-    link.download = getFileName(path);
     link.target = "_blank";
     link.rel = "noopener noreferrer";
     document.body.append(link);
