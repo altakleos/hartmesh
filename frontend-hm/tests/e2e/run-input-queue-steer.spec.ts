@@ -1,3 +1,6 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
+
 import { expect, test, type Route } from "@playwright/test";
 
 import { synthDetail, SYNTH_ID } from "../fixtures/synth";
@@ -258,14 +261,33 @@ for (const kind of ["ordinary", "synth"] as const) {
         stream = route;
       },
     );
-    await page.route(
-      `**/api/threads/${MOCK_THREAD_ID}/runs/${RUN_A}/inputs`,
-      async (route) => {
-        const request = route.request();
-        const form = await new Request(request.url(), {
-          method: "POST",
-          headers: { "Content-Type": request.headers()["content-type"]! },
-          body: new Uint8Array(request.postDataBuffer()!),
+    // WebKit's request inspector omits multipart file bytes. Receive the
+    // browser's real upload on loopback and keep testing both file contents.
+    const uploads = createServer(async (request, response) => {
+      response.setHeader("Content-Type", "application/json");
+      if (request.headers.origin) {
+        response.setHeader(
+          "Access-Control-Allow-Origin",
+          request.headers.origin,
+        );
+        response.setHeader("Access-Control-Allow-Credentials", "true");
+        response.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+        response.setHeader(
+          "Access-Control-Allow-Headers",
+          "content-type, x-csrf-token",
+        );
+      }
+      if (request.method === "OPTIONS") {
+        response.writeHead(204).end();
+        return;
+      }
+      const chunks: Buffer[] = [];
+      try {
+        for await (const chunk of request) {
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        }
+        const form = await new Response(new Uint8Array(Buffer.concat(chunks)), {
+          headers: { "Content-Type": request.headers["content-type"]! },
         }).formData();
         const inputPart = form.get("input");
         if (typeof inputPart !== "string")
@@ -282,10 +304,11 @@ for (const kind of ["ordinary", "synth"] as const) {
         );
         submissions.push({ input, files });
         if (submissions.length === 1) {
-          return route.fulfill({
-            status: 507,
-            json: { detail: { code: "storage-quota-exceeded" } },
-          });
+          response.statusCode = 507;
+          response.end(
+            JSON.stringify({ detail: { code: "storage-quota-exceeded" } }),
+          );
+          return;
         }
         const receipt = {
           id: input.request_id,
@@ -301,9 +324,26 @@ for (const kind of ["ordinary", "synth"] as const) {
           created_at: "2026-01-01T00:00:00Z",
         };
         receipts.push(receipt);
-        return route.fulfill({ json: receipt });
-      },
+        response.end(JSON.stringify(receipt));
+      } catch (error) {
+        response.statusCode = 500;
+        response.end(JSON.stringify({ detail: String(error) }));
+      }
+    });
+    const listening = once(uploads, "listening");
+    uploads.listen(0, "127.0.0.1");
+    await listening;
+    const address = uploads.address();
+    if (!address || typeof address === "string")
+      throw new Error("The upload fixture did not get a loopback port");
+    await page.route(
+      `**/api/threads/${MOCK_THREAD_ID}/runs/${RUN_A}/inputs`,
+      (route) =>
+        route.continue({
+          url: `http://127.0.0.1:${address.port}/inputs`,
+        }),
     );
+
     // Browser files belong to Queue as soon as they are attached in this mode.
     page.on("request", (request) => {
       if (request.method() !== "POST") return;
@@ -405,6 +445,8 @@ for (const kind of ["ordinary", "synth"] as const) {
       );
       expect(ordinaryUploads).toBe(0);
     } finally {
+      uploads.close();
+      uploads.closeAllConnections();
       await stream
         ?.fulfill({
           contentType: "text/event-stream",
