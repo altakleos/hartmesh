@@ -1,12 +1,15 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useRouter } from "next/navigation";
+import { notFound, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { type PromptInputMessage } from "@/components/ai-elements/prompt-input";
-import { Button } from "@/components/ui/button";
+import {
+  ConversationLoadNotice,
+  useConversationLoad,
+} from "@/components/workspace/chats/conversation-load";
 import { GoalStatus } from "@/components/workspace/goal-status";
 import {
   InputBox,
@@ -165,6 +168,8 @@ export default function ChatPage() {
     editAndRegenerateMessage,
     isUploading,
     isHistoryLoading,
+    historyLoadFailed,
+    replyIssues,
     messageTimes,
     hasMoreHistory,
     loadMoreHistory,
@@ -180,6 +185,7 @@ export default function ChatPage() {
     activeRunStartedAt,
   } = useThreadStream({
     inlineSendFailures: true,
+    conversationView: true,
     threadId: isNewThread ? undefined : threadId,
     displayThreadId: threadId,
     agentInstanceId: binding?.id,
@@ -354,31 +360,17 @@ export default function ChatPage() {
       : null;
   const filesUnavailable = fileNotice?.code === "storage-unavailable";
 
-  useEffect(() => {
-    if (
-      !isNewThread &&
-      !isMock &&
-      threadMetadata.data === null &&
-      !threadMetadata.isLoading &&
-      !threadMetadata.isFetching &&
-      !isHistoryLoading &&
-      !hasMoreHistory &&
-      !hasThreadMessages
-    ) {
-      router.replace("/workspace/chats/new");
-    }
-  }, [
-    hasMoreHistory,
-    hasThreadMessages,
-    isHistoryLoading,
-    isMock,
-    isNewThread,
-    router,
-    threadMetadata.data,
-    threadMetadata.isFetching,
-    threadMetadata.isLoading,
-  ]);
-
+  const conversationLoad = useConversationLoad(
+    isNewThread || isMock ? null : threadId,
+    {
+      failed:
+        threadMetadata.isError ||
+        historyLoadFailed ||
+        (!!thread.error && !thread.history?.length && !thread.messages.length),
+      pending:
+        threadMetadata.isLoading || thread.isThreadLoading || isHistoryLoading,
+    },
+  );
   const handleSubmit = useCallback(
     (message: PromptInputMessage, options?: InputBoxSubmitOptions) => {
       if (binding) {
@@ -521,6 +513,8 @@ export default function ChatPage() {
     [thread.messages],
   );
 
+  if (!isNewThread && !isMock && threadMetadata.data === null) notFound();
+
   return (
     <ConversationFilesContext.Provider
       value={{
@@ -584,293 +578,301 @@ export default function ChatPage() {
                 }
               />
               <main className="flex min-h-0 max-w-full grow flex-col">
-                <div className="flex min-h-0 flex-1 justify-center">
-                  {binding && !hasThreadMessages && !isHistoryLoading ? (
-                    <AgentWelcome
-                      key={`${user?.id}:${threadId}:${binding.id}`}
-                      binding={binding}
-                      detail={instance}
-                      threadId={threadId}
-                    />
-                  ) : (
-                    <SharedHistoryBoundary
-                      thread={threadId}
-                      messages={thread.messages}
-                      agent={binding}
-                    >
-                      <MessageList
-                        sentTurn={sentTurn}
-                        activeRunId={activeRunId}
-                        activeRunStartedAt={activeRunStartedAt}
-                        agentTarget={agentTarget}
-                        synth={synthConversation ? instance : null}
-                        givesAssignments={
-                          people.kind === "conversation" && !withdrawn
-                        }
-                        showPackageOrigins={
-                          !isMock && agentTarget?.kind === "agent"
-                        }
-                        archiveDownloadsEnabled={
-                          legacyCapabilities &&
-                          (isNewThread || isMock || threadMetadata.data != null)
-                        }
-                        className="size-full"
-                        testId="main-message-list"
-                        threadId={threadId}
-                        thread={thread}
-                        enableConversationOutline
-                        paddingBottom={MESSAGE_LIST_DEFAULT_PADDING_BOTTOM}
-                        hasMoreHistory={hasMoreHistory}
-                        loadMoreHistory={loadMoreHistory}
-                        isHistoryLoading={isHistoryLoading}
-                        tokenUsageInlineMode={tokenUsageInlineMode}
-                        canRegenerate={
-                          !isNewThread &&
-                          !isMock &&
-                          env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
-                          !isUploading &&
-                          !thread.isLoading
-                        }
-                        onRegenerateMessage={handleRegenerate}
-                        canEdit={
-                          !isNewThread &&
-                          !isMock &&
-                          env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
-                          !isUploading &&
-                          !thread.isLoading &&
-                          !branchThread.isPending &&
-                          !hasGoal &&
-                          !hasOpenHumanInputCard
-                        }
-                        onEditAndRegenerateMessage={handleEditAndRegenerate}
-                        onSubmitHumanInput={
-                          isMock ||
-                          agentDisabled ||
-                          env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true"
-                            ? undefined
-                            : handleSubmitHumanInput
-                        }
-                        synthReader={
-                          synthConversation ? (user?.id ?? "") : undefined
-                        }
-                        notices={notices}
-                        messageTimes={messageTimes}
-                        canBranch={
-                          !isNewThread &&
-                          !isMock &&
-                          env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
-                          !isUploading &&
-                          !thread.isLoading &&
-                          !branchThread.isPending
-                        }
-                        onBranchTurn={
-                          conversationBranches(binding, people.kind, sendBlock)
-                            ? handleBranchTurn
-                            : undefined
-                        }
-                      />
-                    </SharedHistoryBoundary>
-                  )}
-                </div>
-                <div
-                  className={cn(
-                    "right-0 bottom-0 left-0 z-30 flex justify-center px-3 sm:px-4",
-                    "relative shrink-0 pb-4",
-                  )}
-                >
-                  <div className="relative w-full max-w-[720px]">
-                    {(hasGoal || hasTodos) && (
-                      <div
-                        className={cn(
-                          "right-0 left-0 z-0",
-                          isWelcomeMode ? "absolute -top-4" : "relative",
-                        )}
-                      >
-                        <div
-                          className={cn(
-                            "right-0 bottom-0 left-0 flex flex-col",
-                            isWelcomeMode ? "absolute" : "relative",
-                          )}
-                        >
-                          {activeGoal && <GoalStatus goal={activeGoal} />}
-                          {hasTodos && (
-                            <TodoList
-                              className="bg-background/5"
-                              todos={thread.values.todos ?? []}
-                              hidden={false}
-                            />
-                          )}
-                        </div>
-                      </div>
-                    )}
-                    {mountedRef.current ? (
-                      <>
-                        {threadMetadata.isError &&
-                          !legacyCapabilities &&
-                          !binding && (
-                            <div
-                              role="alert"
-                              className="flex items-center gap-2"
-                            >
-                              {t.chat.conversationLoadFailed}
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => window.location.reload()}
-                              >
-                                {t.chat.reloadConversation}
-                              </Button>
-                            </div>
-                          )}
-                        {binding && <div ref={setBatchNoticeContainer} />}
-                        {sendNotice && <div role="alert">{sendNotice}</div>}
-                        {stop.message && <div role="alert">{stop.message}</div>}
-                        {binding &&
-                          agentRunRefusal &&
-                          agentRunRefusal.refusal.reason !== "files-full" &&
-                          sendBlock !== "files-full" && (
-                            <InstanceRunNotice
-                              binding={binding}
-                              detail={instance}
-                              refusal={agentRunRefusal.refusal}
-                            />
-                          )}
-                        {binding &&
-                          !agentRunRefusal &&
-                          newestRun.notice &&
-                          (newestRun.notice.kind !== "refusal" ||
-                            newestRun.notice.refusal.reason !== "files-full" ||
-                            (sendBlock !== "files-full" &&
-                              instance?.home?.files_full === undefined)) &&
-                          (newestRun.notice.kind === "service" ? (
-                            <p role="alert">
-                              {t.agentInstances.interruptedByService}
-                            </p>
-                          ) : (
-                            <InstanceRunNotice
-                              binding={binding}
-                              detail={instance}
-                              refusal={newestRun.notice.refusal}
-                            />
-                          ))}
-                        {fileNotice && (
-                          <FilesStateNotice refusal={fileNotice} area="chat" />
-                        )}
-                        <ThreadRunInputs
-                          account={user?.id}
-                          inputs={runInputs}
-                          messages={thread.messages}
-                          threadId={
-                            isNewThread || isMock ? undefined : threadId
-                          }
-                          isRunning={thread.isLoading}
-                        />
-                        <InputBox
-                          sendFailure={composerSendFailure}
-                          clearSendFailure={clearComposerSendFailure}
-                          allowTranscription={legacyCapabilities}
-                          allowStop={stop.allowed}
-                          stopDisabled={stop.busy}
-                          allowAttachments={
-                            legacyCapabilities || mayAttachToSynth
-                          }
-                          conversationFilePicker={
-                            legacyCapabilities ||
-                            (mayAttachToSynth && !!instance && !agentDisabled)
-                          }
-                          attachmentsUnavailable={filesUnavailable}
-                          storageRefusal={runRefusal}
-                          agentRefusal={agentRunRefusal}
-                          agentFiles={
-                            binding
-                              ? {
-                                  name: binding.name,
-                                  id: binding.id,
-                                  private: instance?.sharing === "private",
-                                  people: participantIds,
-                                  homeScope: JSON.stringify([
-                                    instance?.home_id,
-                                    instance?.home_generation ??
-                                      instance?.generation,
-                                    instance?.access,
-                                  ]),
-                                  uploading: attachedFiles.uploading,
-                                  restoredCount: attachedFiles.restored.length,
-                                  pendingPartIds: attachedFiles.pendingPartIds,
-                                  restoreFiles: attachedFiles.restoreFiles,
-                                  content: (
-                                    <ConversationAttachmentChips
-                                      reader={reader}
-                                      files={attachedFiles}
-                                      disabled={agentDisabled}
-                                    />
-                                  ),
-                                }
-                              : undefined
-                          }
-                          className={cn("bg-background/5 w-full")}
-                          isWelcomeMode={isWelcomeMode}
+                {conversationLoad === "failed" ? (
+                  <ConversationLoadNotice />
+                ) : (
+                  <>
+                    <div className="flex min-h-0 flex-1 justify-center">
+                      {binding && !hasThreadMessages && !isHistoryLoading ? (
+                        <AgentWelcome
+                          key={`${user?.id}:${threadId}:${binding.id}`}
+                          binding={binding}
+                          detail={instance}
                           threadId={threadId}
-                          draftThreadId={isNewThread ? "new" : threadId}
-                          status={
-                            thread.isLoading
-                              ? "streaming"
-                              : thread.error
-                                ? "error"
-                                : "ready"
-                          }
-                          context={settings.context}
-                          extraHeader={
-                            isWelcomeMode &&
-                            !hasGoal &&
-                            !hasTodos && <Welcome />
-                          }
-                          extraFooter={
-                            isWelcomeMode &&
-                            !hasGoal &&
-                            !hasTodos && <TelegramWelcomeCard />
-                          }
-                          disabled={
-                            isMock ||
-                            env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" ||
-                            isUploading ||
-                            firstConversationFull ||
-                            agentDisabled ||
-                            (stop.busy && !thread.isLoading) ||
-                            (!isNewThread && isHistoryLoading)
-                          }
-                          onContextChange={(context) =>
-                            setSettings("context", context)
-                          }
-                          onGoalChange={setLocalGoal}
-                          onSubmit={handleSubmit}
-                          onStop={stop.stop}
-                          allowBusySteer={!binding && canSteerInput}
-                          onBusySubmit={canSendInput ? sendInput : undefined}
                         />
-                        {binding && instance && (
-                          <ConversationPrivacy
-                            synth={instance}
-                            kind={people.kind}
+                      ) : (
+                        <SharedHistoryBoundary
+                          thread={threadId}
+                          messages={thread.messages}
+                          agent={binding}
+                        >
+                          <MessageList
+                            sentTurn={sentTurn}
+                            activeRunId={activeRunId}
+                            activeRunStartedAt={activeRunStartedAt}
+                            agentTarget={agentTarget}
+                            synth={synthConversation ? instance : null}
+                            givesAssignments={
+                              people.kind === "conversation" && !withdrawn
+                            }
+                            showPackageOrigins={
+                              !isMock && agentTarget?.kind === "agent"
+                            }
+                            archiveDownloadsEnabled={
+                              legacyCapabilities &&
+                              (isNewThread ||
+                                isMock ||
+                                threadMetadata.data != null)
+                            }
+                            className="size-full"
+                            testId="main-message-list"
+                            threadId={threadId}
+                            thread={thread}
+                            enableConversationOutline
+                            replyIssues={replyIssues}
+                            paddingBottom={MESSAGE_LIST_DEFAULT_PADDING_BOTTOM}
+                            hasMoreHistory={hasMoreHistory}
+                            loadMoreHistory={loadMoreHistory}
+                            isHistoryLoading={isHistoryLoading}
+                            tokenUsageInlineMode={tokenUsageInlineMode}
+                            canRegenerate={
+                              !isNewThread &&
+                              !isMock &&
+                              env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
+                              !isUploading &&
+                              !thread.isLoading
+                            }
+                            onRegenerateMessage={handleRegenerate}
+                            canEdit={
+                              !isNewThread &&
+                              !isMock &&
+                              env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
+                              !isUploading &&
+                              !thread.isLoading &&
+                              !branchThread.isPending &&
+                              !hasGoal &&
+                              !hasOpenHumanInputCard
+                            }
+                            onEditAndRegenerateMessage={handleEditAndRegenerate}
+                            onSubmitHumanInput={
+                              isMock ||
+                              agentDisabled ||
+                              env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true"
+                                ? undefined
+                                : handleSubmitHumanInput
+                            }
+                            synthReader={
+                              synthConversation ? (user?.id ?? "") : undefined
+                            }
+                            notices={notices}
+                            messageTimes={messageTimes}
+                            canBranch={
+                              !isNewThread &&
+                              !isMock &&
+                              env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
+                              !isUploading &&
+                              !thread.isLoading &&
+                              !branchThread.isPending
+                            }
+                            onBranchTurn={
+                              conversationBranches(
+                                binding,
+                                people.kind,
+                                sendBlock,
+                              )
+                                ? handleBranchTurn
+                                : undefined
+                            }
+                          />
+                        </SharedHistoryBoundary>
+                      )}
+                    </div>
+                    <div
+                      className={cn(
+                        "right-0 bottom-0 left-0 z-30 flex justify-center px-3 sm:px-4",
+                        "relative shrink-0 pb-4",
+                      )}
+                    >
+                      <div className="relative w-full max-w-[720px]">
+                        {(hasGoal || hasTodos) && (
+                          <div
+                            className={cn(
+                              "right-0 left-0 z-0",
+                              isWelcomeMode ? "absolute -top-4" : "relative",
+                            )}
+                          >
+                            <div
+                              className={cn(
+                                "right-0 bottom-0 left-0 flex flex-col",
+                                isWelcomeMode ? "absolute" : "relative",
+                              )}
+                            >
+                              {activeGoal && <GoalStatus goal={activeGoal} />}
+                              {hasTodos && (
+                                <TodoList
+                                  className="bg-background/5"
+                                  todos={thread.values.todos ?? []}
+                                  hidden={false}
+                                />
+                              )}
+                            </div>
+                          </div>
+                        )}
+                        {mountedRef.current ? (
+                          <>
+                            {binding && <div ref={setBatchNoticeContainer} />}
+                            {sendNotice && <div role="alert">{sendNotice}</div>}
+                            {stop.message && (
+                              <div role="alert">{stop.message}</div>
+                            )}
+                            {binding &&
+                              agentRunRefusal &&
+                              agentRunRefusal.refusal.reason !== "files-full" &&
+                              sendBlock !== "files-full" && (
+                                <InstanceRunNotice
+                                  binding={binding}
+                                  detail={instance}
+                                  refusal={agentRunRefusal.refusal}
+                                />
+                              )}
+                            {binding &&
+                              !agentRunRefusal &&
+                              newestRun.notice &&
+                              (newestRun.notice.kind !== "refusal" ||
+                                newestRun.notice.refusal.reason !==
+                                  "files-full" ||
+                                (sendBlock !== "files-full" &&
+                                  instance?.home?.files_full === undefined)) &&
+                              (newestRun.notice.kind === "service" ? (
+                                <p role="alert">
+                                  {t.agentInstances.interruptedByService}
+                                </p>
+                              ) : (
+                                <InstanceRunNotice
+                                  binding={binding}
+                                  detail={instance}
+                                  refusal={newestRun.notice.refusal}
+                                />
+                              ))}
+                            {fileNotice && (
+                              <FilesStateNotice
+                                refusal={fileNotice}
+                                area="chat"
+                              />
+                            )}
+                            <ThreadRunInputs
+                              account={user?.id}
+                              inputs={runInputs}
+                              messages={thread.messages}
+                              threadId={
+                                isNewThread || isMock ? undefined : threadId
+                              }
+                              isRunning={thread.isLoading}
+                            />
+                            <InputBox
+                              sendFailure={composerSendFailure}
+                              clearSendFailure={clearComposerSendFailure}
+                              allowTranscription={legacyCapabilities}
+                              allowStop={stop.allowed}
+                              stopDisabled={stop.busy}
+                              allowAttachments={
+                                legacyCapabilities || mayAttachToSynth
+                              }
+                              conversationFilePicker={
+                                legacyCapabilities ||
+                                (mayAttachToSynth &&
+                                  !!instance &&
+                                  !agentDisabled)
+                              }
+                              attachmentsUnavailable={filesUnavailable}
+                              storageRefusal={runRefusal}
+                              agentRefusal={agentRunRefusal}
+                              agentFiles={
+                                binding
+                                  ? {
+                                      name: binding.name,
+                                      id: binding.id,
+                                      private: instance?.sharing === "private",
+                                      people: participantIds,
+                                      homeScope: JSON.stringify([
+                                        instance?.home_id,
+                                        instance?.home_generation ??
+                                          instance?.generation,
+                                        instance?.access,
+                                      ]),
+                                      uploading: attachedFiles.uploading,
+                                      restoredCount:
+                                        attachedFiles.restored.length,
+                                      pendingPartIds:
+                                        attachedFiles.pendingPartIds,
+                                      restoreFiles: attachedFiles.restoreFiles,
+                                      content: (
+                                        <ConversationAttachmentChips
+                                          reader={reader}
+                                          files={attachedFiles}
+                                          disabled={agentDisabled}
+                                        />
+                                      ),
+                                    }
+                                  : undefined
+                              }
+                              className={cn("bg-background/5 w-full")}
+                              isWelcomeMode={isWelcomeMode}
+                              threadId={threadId}
+                              draftThreadId={isNewThread ? "new" : threadId}
+                              status={
+                                thread.isLoading
+                                  ? "streaming"
+                                  : thread.error
+                                    ? "error"
+                                    : "ready"
+                              }
+                              context={settings.context}
+                              extraHeader={
+                                isWelcomeMode &&
+                                !hasGoal &&
+                                !hasTodos && <Welcome />
+                              }
+                              extraFooter={
+                                isWelcomeMode &&
+                                !hasGoal &&
+                                !hasTodos && <TelegramWelcomeCard />
+                              }
+                              disabled={
+                                isMock ||
+                                env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY ===
+                                  "true" ||
+                                isUploading ||
+                                firstConversationFull ||
+                                agentDisabled ||
+                                (stop.busy && !thread.isLoading) ||
+                                conversationLoad === "loading"
+                              }
+                              onContextChange={(context) =>
+                                setSettings("context", context)
+                              }
+                              onGoalChange={setLocalGoal}
+                              onSubmit={handleSubmit}
+                              onStop={stop.stop}
+                              allowBusySteer={!binding && canSteerInput}
+                              onBusySubmit={
+                                canSendInput ? sendInput : undefined
+                              }
+                            />
+                            {binding && instance && (
+                              <ConversationPrivacy
+                                synth={instance}
+                                kind={people.kind}
+                              />
+                            )}
+                          </>
+                        ) : (
+                          <div
+                            aria-hidden="true"
+                            className={cn(
+                              "bg-background/5 h-32 w-full rounded-2xl",
+                            )}
                           />
                         )}
-                      </>
-                    ) : (
-                      <div
-                        aria-hidden="true"
-                        className={cn(
-                          "bg-background/5 h-32 w-full rounded-2xl",
+                        {env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" && (
+                          <div className="text-muted-foreground/67 w-full translate-y-12 text-center text-xs">
+                            {t.common.notAvailableInDemoMode}
+                          </div>
                         )}
-                      />
-                    )}
-                    {env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" && (
-                      <div className="text-muted-foreground/67 w-full translate-y-12 text-center text-xs">
-                        {t.common.notAvailableInDemoMode}
                       </div>
-                    )}
-                  </div>
-                </div>
+                    </div>
+                  </>
+                )}
               </main>
             </div>
           </ChatBox>

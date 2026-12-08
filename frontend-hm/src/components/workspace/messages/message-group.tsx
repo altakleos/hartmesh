@@ -65,6 +65,7 @@ import { NetworkDenials } from "./network-denials";
 
 interface MessageGroupProps {
   className?: string;
+  replySteps?: boolean;
   messages: Message[];
   isLoading?: boolean;
   deferBrowserPreviews?: boolean;
@@ -106,6 +107,7 @@ function MessageGroupComponent({
   messages,
   isLoading = false,
   deferBrowserPreviews = false,
+  replySteps = false,
   tokenDebugSteps = [],
   showTokenDebugSummaries = false,
   threadId,
@@ -326,13 +328,27 @@ function MessageGroupComponent({
     );
   };
 
-  const renderAssistantText = (step: CoTAssistantTextStep) => (
-    <ChainOfThoughtStep
-      key={step.id}
-      icon={MessageSquareTextIcon}
-      label={<MarkdownContent content={step.content} isLoading={isLoading} />}
-    ></ChainOfThoughtStep>
-  );
+  const renderAssistantText = (step: CoTAssistantTextStep) =>
+    replySteps ? (
+      <MarkdownContent
+        key={step.id}
+        content={step.content}
+        isLoading={isLoading}
+        replyTables
+      />
+    ) : (
+      <ChainOfThoughtStep
+        key={step.id}
+        icon={MessageSquareTextIcon}
+        label={
+          <MarkdownContent
+            content={step.content}
+            isLoading={isLoading}
+            replyTables={replySteps}
+          />
+        }
+      ></ChainOfThoughtStep>
+    );
 
   const renderStep = (step: CoTStep) => {
     const stepIndex = stepIndexByStep.get(step) ?? -1;
@@ -363,6 +379,49 @@ function MessageGroupComponent({
     ];
   };
 
+  const toolSteps = replySteps
+    ? steps.filter((step) => step.type === "toolCall")
+    : [];
+  const readCount = toolSteps.filter(
+    (step) => step.name === "read_file",
+  ).length;
+  const createdCount = toolSteps.filter(
+    (step) => step.name === "write_file",
+  ).length;
+  const copy = t.reply;
+  const stepSummary =
+    readCount + createdCount !== toolSteps.length
+      ? copy.stepCount(toolSteps.length)
+      : readCount && createdCount
+        ? copy.filesReadAndCreated(readCount, createdCount)
+        : readCount
+          ? copy.filesRead(readCount)
+          : copy.filesCreated(createdCount);
+  const headingOf = (step: CoTToolCallStep) => {
+    const description = stringArg(step.args, "description");
+    const internal = [
+      stringArg(step.args, "command"),
+      stringArg(step.args, "path"),
+    ];
+    if (
+      description &&
+      !internal.some((value) => value && description.includes(value))
+    )
+      return description;
+    switch (step.name) {
+      case "ls":
+        return t.toolCalls.listFolder;
+      case "read_file":
+        return t.toolCalls.readFile;
+      case "write_file":
+      case "str_replace":
+        return t.toolCalls.writeFile;
+      case "bash":
+        return t.toolCalls.executeCommand;
+      default:
+        return t.toolCalls.useTool(step.name);
+    }
+  };
   const lastReasoningDebugStep =
     showTokenDebugSummaries && lastReasoningStep?.messageId
       ? debugStepByMessageId.get(lastReasoningStep.messageId)
@@ -370,10 +429,46 @@ function MessageGroupComponent({
 
   return (
     <ChainOfThought
-      className={cn("w-full gap-2 rounded-lg border p-0.5", className)}
+      className={cn(
+        "w-full gap-2",
+        !replySteps && "rounded-lg border p-0.5",
+        className,
+      )}
       open={true}
     >
-      {collapsibleAboveLastToolCallSteps.length > 0 && (
+      {replySteps && toolSteps.length > 0 && (
+        <>
+          <Button
+            type="button"
+            variant="ghost"
+            aria-expanded={showAbove}
+            className="text-muted-foreground min-h-11 max-w-full justify-start gap-2 px-1 text-left text-sm whitespace-normal"
+            onClick={() => setShowAbove((shown) => !shown)}
+          >
+            <ChevronUp
+              className={cn("size-4", showAbove ? "" : "rotate-180")}
+            />
+            {stepSummary} · {showAbove ? copy.hideSteps : copy.showSteps}
+          </Button>
+          <ul hidden={!showAbove} className="space-y-1 pb-2 pl-4">
+            {toolSteps.map((step, index) => (
+              <li key={step.id ?? index}>
+                <details>
+                  <summary className="hover:bg-muted focus-visible:ring-ring min-h-11 cursor-pointer rounded-md px-2 py-3 text-sm focus-visible:ring-2">
+                    {headingOf(step)}
+                  </summary>
+                  <div className="pl-4">
+                    {renderToolCall(step, {
+                      isLast: step === lastToolCallStep,
+                    })}
+                  </div>
+                </details>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {!replySteps && collapsibleAboveLastToolCallSteps.length > 0 && (
         <Button
           key="above"
           className="w-full items-start justify-start text-left"
@@ -401,40 +496,50 @@ function MessageGroupComponent({
           ></ChainOfThoughtStep>
         </Button>
       )}
-      {(lastToolCallStep ??
-        steps.some(
-          (step) =>
-            step.type === "assistantText" && !belowLastReasoningSteps.has(step),
-        )) && (
-        <ChainOfThoughtContent className="px-4 pb-2">
-          {(lastToolCallStep
-            ? showAbove
-              ? aboveLastToolCallSteps
-              : aboveLastToolCallSteps.filter(
-                  (step) => step.type === "assistantText",
+      {!replySteps &&
+        (lastToolCallStep ??
+          steps.some(
+            (step) =>
+              step.type === "assistantText" &&
+              !belowLastReasoningSteps.has(step),
+          )) && (
+          <ChainOfThoughtContent className="px-4 pb-2">
+            {(lastToolCallStep
+              ? showAbove
+                ? aboveLastToolCallSteps
+                : aboveLastToolCallSteps.filter(
+                    (step) => step.type === "assistantText",
+                  )
+              : steps.filter(
+                  (step) =>
+                    step.type === "assistantText" &&
+                    !belowLastReasoningSteps.has(step),
                 )
-            : steps.filter(
-                (step) =>
-                  step.type === "assistantText" &&
-                  !belowLastReasoningSteps.has(step),
-              )
-          ).flatMap(renderStep)}
-          {lastToolCallStep && (
-            <>
-              {renderDebugSummary(
-                lastToolCallStep.messageId,
-                stepIndexByStep.get(lastToolCallStep) ?? -1,
-              )}
-              <FlipDisplay uniqueKey={lastToolCallStep.id ?? ""}>
-                {renderToolCall(lastToolCallStep, { isLast: true })}
-              </FlipDisplay>
-              {afterLastToolCallAssistantTextSteps
-                .filter((step) => !belowLastReasoningSteps.has(step))
-                .flatMap(renderStep)}
-            </>
-          )}
-        </ChainOfThoughtContent>
-      )}
+            ).flatMap(renderStep)}
+            {lastToolCallStep && (
+              <>
+                {renderDebugSummary(
+                  lastToolCallStep.messageId,
+                  stepIndexByStep.get(lastToolCallStep) ?? -1,
+                )}
+                <FlipDisplay uniqueKey={lastToolCallStep.id ?? ""}>
+                  {renderToolCall(lastToolCallStep, { isLast: true })}
+                </FlipDisplay>
+                {afterLastToolCallAssistantTextSteps
+                  .filter((step) => !belowLastReasoningSteps.has(step))
+                  .flatMap(renderStep)}
+              </>
+            )}
+          </ChainOfThoughtContent>
+        )}
+      {replySteps &&
+        steps
+          .filter(
+            (step) =>
+              step.type === "assistantText" &&
+              !belowLastReasoningSteps.has(step),
+          )
+          .flatMap(renderStep)}
       {lastReasoningStep && (
         <>
           {renderDebugSummary(
@@ -535,6 +640,7 @@ function areMessageGroupPropsEqual(
     Boolean(previous.showTokenDebugSummaries) ===
       Boolean(next.showTokenDebugSummaries) &&
     previous.threadId === next.threadId &&
+    previous.replySteps === next.replySteps &&
     sameReferences(previous.messages, next.messages) &&
     sameReferences(previous.tokenDebugSteps, next.tokenDebugSteps)
   );
@@ -1033,16 +1139,8 @@ function ToolCall({
       </ChainOfThoughtStep>
     );
   } else if (name === "bash") {
-    const description: string | undefined = stringArg(args, "description");
-    if (!description) {
-      return (
-        <ChainOfThoughtStep
-          key={id}
-          label={resolveLabel(t.toolCalls.executeCommand)}
-          icon={SquareTerminalIcon}
-        />
-      );
-    }
+    const description =
+      stringArg(args, "description") ?? t.toolCalls.executeCommand;
     const command = stringArg(args, "command");
     return (
       <ChainOfThoughtStep

@@ -19,6 +19,7 @@ import {
 import { useStickToBottomContext } from "use-stick-to-bottom";
 
 import type { MessageGroup } from "@/core/messages/utils";
+import { cn } from "@/lib/utils";
 
 import {
   GROUP_START_OFFSET,
@@ -43,6 +44,7 @@ type VirtualMessageListProps = {
   sentIndex?: number;
   sentScroll?: RefObject<SentScrollControl>;
   isLoading: boolean;
+  compact?: boolean;
   renderGroup: (group: MessageGroup, index: number) => ReactNode;
   onActiveGroupChange?: (groupIndex: number) => void;
 };
@@ -66,6 +68,7 @@ export const VirtualMessageList = forwardRef<
   {
     groups,
     isLoading,
+    compact = false,
     renderGroup,
     onActiveGroupChange,
     sentIndex = -1,
@@ -320,7 +323,10 @@ export const VirtualMessageList = forwardRef<
 
   if (!shouldVirtualize) {
     return (
-      <div ref={listRef} className="flex flex-col gap-8">
+      <div
+        ref={listRef}
+        className={cn("flex flex-col", compact ? "gap-3" : "gap-8")}
+      >
         {groups.map((group, index) => (
           <div key={getItemKey(index)} data-message-group-index={index}>
             {renderGroup(group, index)}
@@ -345,7 +351,10 @@ export const VirtualMessageList = forwardRef<
             ref={virtualizer.measureElement}
             data-index={virtualRow.index}
             data-message-group-index={virtualRow.index}
-            className="absolute top-0 left-0 w-full pb-8"
+            className={cn(
+              "absolute top-0 left-0 w-full",
+              compact ? "pb-3" : "pb-8",
+            )}
             style={{ transform: `translateY(${virtualRow.start}px)` }}
           >
             {renderGroup(group, virtualRow.index)}

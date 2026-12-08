@@ -100,6 +100,7 @@ import {
 } from "@/core/tasks/subtask-result";
 import type { AgentTarget } from "@/core/telegram-bots/web-pages";
 import type { AgentThreadState } from "@/core/threads";
+import type { ReplyIssue } from "@/core/threads/types";
 import { stringArg } from "@/core/tools/utils";
 import {
   runActivityLabel,
@@ -129,6 +130,8 @@ import {
   MessageTokenUsageDebugList,
   MessageTokenUsageList,
 } from "./message-token-usage";
+import { ReplyActions } from "./reply-actions";
+import { ReplyStatus } from "./reply-status";
 import { RunActivity, RunDuration } from "./run-duration";
 import {
   SentMessageScroll,
@@ -346,6 +349,7 @@ export function MessageList({
   messageTimes = NO_TIMES,
   enableSidecarActions = true,
   enableConversationOutline = false,
+  replyIssues,
   sidecarSurface = false,
   initialScroll = "smooth",
   resizeScroll = "smooth",
@@ -400,6 +404,7 @@ export function MessageList({
   messageTimes?: ReadonlyMap<string, number>;
   enableSidecarActions?: boolean;
   enableConversationOutline?: boolean;
+  replyIssues?: readonly ReplyIssue[];
   sidecarSurface?: boolean;
   initialScroll?: ConversationProps["initial"];
   resizeScroll?: ConversationProps["resize"];
@@ -410,6 +415,11 @@ export function MessageList({
     useState<SelectionToolbarState | null>(null);
   const copiedTurns = useCopiedTurns();
   const messages = thread.messages;
+  const showReplyDetails = replyIssues !== undefined;
+  const [editRequest, setEditRequest] = useState<{
+    id: string;
+    number: number;
+  } | null>(null);
   const groupedMessages = useStableMessageGroups(messages, thread.isLoading);
   // What the activity row says while the turn runs: the stage this thread's
   // run reported (preparing, starting a workspace, thinking) until the model
@@ -863,6 +873,66 @@ export function MessageList({
     }
     return null;
   }, [groupedMessages, thread.isLoading]);
+  const latestReplyGroup = groupedMessages.find(
+    (group) => group.id !== undefined && group.id === latestAssistantGroupId,
+  );
+  const latestReplyIndex = latestReplyGroup
+    ? groupedMessages.indexOf(latestReplyGroup)
+    : -1;
+  let latestActionIndex = latestReplyIndex;
+  if (latestActionIndex !== -1) {
+    while (
+      groupedMessages[latestActionIndex + 1]?.type === "assistant:present-files"
+    ) {
+      latestActionIndex += 1;
+    }
+  }
+  const deferredFileGroups = useMemo(() => {
+    const placements = new Map<number, number[]>();
+    const moved = new Set<number>();
+    if (!showReplyDetails) return { placements, moved };
+    let lastAnswer = -1;
+    let fileGroups: number[] = [];
+    const collect = () => {
+      for (const index of fileGroups) {
+        if (index >= lastAnswer) continue;
+        const entries = placements.get(lastAnswer) ?? [];
+        entries.push(index);
+        placements.set(lastAnswer, entries);
+        moved.add(index);
+      }
+      lastAnswer = -1;
+      fileGroups = [];
+    };
+    groupedMessages.forEach((group, index) => {
+      if (group.type === "human") collect();
+      if (group.type === "assistant") lastAnswer = index;
+      if (group.type === "assistant:present-files") fileGroups.push(index);
+    });
+    collect();
+    return { placements, moved };
+  }, [groupedMessages, showReplyDetails]);
+  const replyIssueByIndex = useMemo(() => {
+    const lastGroupByRun = new Map<string, number>();
+    const lastGroupByPrompt = new Map<string, number>();
+    let promptId: string | undefined;
+    groupedMessages.forEach((group, index) => {
+      for (const message of group.messages) {
+        const run = getMessageRunId(message);
+        if (run) lastGroupByRun.set(run, index);
+        if (message.type === "human") promptId = message.id;
+      }
+      if (promptId) lastGroupByPrompt.set(promptId, index);
+    });
+    const anchored = new Map<number, ReplyIssue["kind"]>();
+    for (const issue of replyIssues ?? []) {
+      const index =
+        lastGroupByRun.get(issue.runId) ??
+        (issue.anchorId ? lastGroupByPrompt.get(issue.anchorId) : undefined);
+      if (index !== undefined) anchored.set(index, issue.kind);
+    }
+    return anchored;
+  }, [groupedMessages, replyIssues]);
   const branchableAssistantGroupIds = useMemo(
     () => getBranchableAssistantGroupIds(groupedMessages, thread.isLoading),
     [groupedMessages, thread.isLoading],
@@ -1158,6 +1228,64 @@ export function MessageList({
     ],
   );
 
+  const latestAssistantMessages = latestReplyGroup?.messages ?? [];
+  const latestAssistantTarget = [...latestAssistantMessages]
+    .reverse()
+    .find((message) => message.type === "ai" && message.id);
+  const latestAssistantIds = latestAssistantMessages.flatMap((message) =>
+    message.type === "ai" && message.id ? [message.id] : [],
+  );
+  const latestReplyEditable =
+    !thread.isLoading &&
+    !replayActionBusy &&
+    latestReplyIndex >= 0 &&
+    !someoneElsesGroups.has(latestReplyIndex);
+  const replyAgain =
+    latestReplyEditable &&
+    canRegenerate &&
+    onRegenerateMessage &&
+    latestAssistantTarget?.id &&
+    !isSteeredRun(latestAssistantTarget) &&
+    !latestAssistantIds.some((id) => copiedTurns.frozen.has(id))
+      ? () => {
+          const id = latestAssistantTarget.id!;
+          setRegeneratingMessageId(id);
+          void Promise.resolve(
+            onRegenerateMessage(id, latestAssistantIds),
+          ).finally(() => setRegeneratingMessageId(null));
+        }
+      : undefined;
+  const replyEdit =
+    latestReplyEditable &&
+    canEdit &&
+    onEditAndRegenerateMessage &&
+    latestEditableHumanMessageId &&
+    !copiedTurns.frozen.has(latestEditableHumanMessageId) &&
+    latestEditableTurn &&
+    !isSteeredRun(latestEditableTurn.humanMessage)
+      ? () =>
+          setEditRequest((previous) => ({
+            id: latestEditableHumanMessageId,
+            number: (previous?.number ?? 0) + 1,
+          }))
+      : undefined;
+  const replyBranch =
+    !thread.isLoading &&
+    !replayActionBusy &&
+    canBranch &&
+    onBranchTurn &&
+    latestAssistantTarget?.id &&
+    latestReplyGroup?.id &&
+    branchableAssistantGroupIds.has(latestReplyGroup.id)
+      ? () => {
+          const id = latestAssistantTarget.id!;
+          setBranchingMessageId(id);
+          void Promise.resolve(onBranchTurn(id, latestAssistantIds)).finally(
+            () => setBranchingMessageId(null),
+          );
+        }
+      : undefined;
+
   const renderTokenUsage = useCallback(
     ({
       messages,
@@ -1272,7 +1400,23 @@ export function MessageList({
       ) : null;
 
     const additions = placed.before.get(groupIndex);
-    if (!content && !links && displays.length === 0 && !additions) {
+    const replyIssue =
+      showReplyDetails &&
+      !persistedResults.some((result) => result.outcome === "finished")
+        ? (replyIssueByIndex.get(groupIndex) ??
+          (persistedResults.some((result) => result.outcome === "stopped")
+            ? "stopped"
+            : undefined))
+        : undefined;
+    const latestReply = showReplyDetails && groupIndex === latestActionIndex;
+    if (
+      !content &&
+      !links &&
+      displays.length === 0 &&
+      !additions &&
+      !replyIssue &&
+      !latestReply
+    ) {
       return null;
     }
 
@@ -1283,15 +1427,37 @@ export function MessageList({
       >
         {additions && <ConversationNotices notices={additions} />}
         {content}
+        {deferredFileGroups.placements.get(groupIndex)?.map((index) => (
+          <div key={groupedMessages[index]?.id ?? index}>
+            {renderPresentedFiles(groupedMessages[index]!, index)}
+          </div>
+        ))}
         {links}
-        {displays.map((display) =>
-          display.durationSeconds === undefined ? null : (
-            <RunDuration
-              key={display.runId}
-              durationSeconds={display.durationSeconds}
-            />
-          ),
+        {replyIssue && (
+          <ReplyStatus
+            issue={replyIssue}
+            again={latestReply ? replyAgain : undefined}
+          />
         )}
+        {latestReply && !replyIssue && (
+          <ReplyActions
+            text={getAssistantTurnCopyData(latestAssistantMessages, {
+              isStreaming: false,
+            })}
+            again={replyAgain}
+            edit={replyEdit}
+            branch={replyBranch}
+          />
+        )}
+        {!showReplyDetails &&
+          displays.map((display) =>
+            display.durationSeconds === undefined ? null : (
+              <RunDuration
+                key={display.runId}
+                durationSeconds={display.durationSeconds}
+              />
+            ),
+          )}
       </div>
     );
   };
@@ -1306,7 +1472,14 @@ export function MessageList({
           sentScroll.current.holding ? scrollElement.scrollTop : bottom
         }
       >
-        <ConversationContent className="mx-auto w-full max-w-(--container-width-md) gap-8 pt-8">
+        <ConversationContent
+          className={cn(
+            "mx-auto w-full",
+            showReplyDetails
+              ? "max-w-[720px] gap-3 pt-5"
+              : "max-w-(--container-width-md) gap-8 pt-8",
+          )}
+        >
           <LoadMoreHistoryIndicator
             isLoading={isHistoryLoading}
             hasMore={hasMoreHistory}
@@ -1315,6 +1488,7 @@ export function MessageList({
           <VirtualMessageList
             ref={virtualMessageListRef}
             groups={groupedMessages}
+            compact={showReplyDetails}
             sentIndex={sentIndex}
             sentScroll={sentScroll}
             isLoading={thread.isLoading}
@@ -1344,6 +1518,7 @@ export function MessageList({
                         <>
                           <MessageListItem
                             message={msg}
+                            replyTables={showReplyDetails}
                             employeeConversation={showPackageOrigins}
                             synthReader={synthReader}
                             isLoading={
@@ -1375,6 +1550,11 @@ export function MessageList({
                               Boolean(onEditAndRegenerateMessage)
                             }
                             isEditPending={editingMessageId === msg.id}
+                            editRequest={
+                              editRequest?.id === msg.id
+                                ? editRequest?.number
+                                : undefined
+                            }
                             onEditAndRegenerate={
                               group.type === "human" &&
                               msg.id &&
@@ -1443,6 +1623,8 @@ export function MessageList({
                       turnUsageMessages,
                     })}
                     {group.type === "assistant" &&
+                      (!showReplyDetails ||
+                        group.id !== latestAssistantGroupId) &&
                       renderAssistantActions(
                         group.messages,
                         isAssistantMessageGroupStreaming(
@@ -1571,11 +1753,13 @@ export function MessageList({
                       hasContent(group.messages[0]) && (
                         <MarkdownContent
                           content={extractContentFromMessage(group.messages[0])}
+                          replyTables={showReplyDetails}
                           isLoading={thread.isLoading}
                           className="mb-4"
                         />
                       )}
-                    {renderPresentedFiles(group, groupIndex)}
+                    {!deferredFileGroups.moved.has(groupIndex) &&
+                      renderPresentedFiles(group, groupIndex)}
                     {renderTokenUsage({
                       messages: group.messages,
                       turnUsageMessages,
@@ -1700,6 +1884,7 @@ export function MessageList({
                 <div className="w-full">
                   <MessageGroup
                     messages={group.messages}
+                    replySteps={showReplyDetails}
                     isLoading={groupIsLoading}
                     deferBrowserPreviews={thread.isLoading}
                     threadId={threadId}
@@ -1720,11 +1905,18 @@ export function MessageList({
           {placed.after.length > 0 && (
             <ConversationNotices notices={placed.after} />
           )}
-          {thread.isLoading && !hasActiveAssistantText && (
-            <div className="w-full">
-              <RunActivity startTime={turnStartTime} label={activityLabel} />
-            </div>
-          )}
+          {thread.isLoading &&
+            (showReplyDetails
+              ? !replyIssues.some((issue) => issue.kind === "reconnecting")
+              : !hasActiveAssistantText) && (
+              <div className="w-full">
+                <RunActivity
+                  startTime={turnStartTime}
+                  label={showReplyDetails ? undefined : activityLabel}
+                  plain={showReplyDetails}
+                />
+              </div>
+            )}
           <div ref={footer} style={{ height: `${paddingBottom}px` }} />
         </ConversationContent>
         {sentTurn ? (
@@ -1741,7 +1933,10 @@ export function MessageList({
         ) : (
           <ConversationScrollButton
             aria-label={t.common.scrollToBottom}
-            className="z-10"
+            className={cn(
+              "z-10",
+              showReplyDetails && "right-3 left-auto translate-x-0",
+            )}
           />
         )}
       </Conversation>

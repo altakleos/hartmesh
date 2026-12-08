@@ -1,6 +1,6 @@
 "use client";
 
-import { useParams, useRouter } from "next/navigation";
+import { notFound, useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { PromptInputMessage } from "@/components/ai-elements/prompt-input";
@@ -11,6 +11,10 @@ import {
   useThreadChat,
 } from "@/components/workspace/chats";
 import { ConversationHeader } from "@/components/workspace/chats/conversation-header";
+import {
+  ConversationLoadNotice,
+  useConversationLoad,
+} from "@/components/workspace/chats/conversation-load";
 import { GoalStatus } from "@/components/workspace/goal-status";
 import {
   InputBox,
@@ -46,7 +50,6 @@ import { cn } from "@/lib/utils";
 
 export default function AgentChatPage() {
   const { t } = useI18n();
-  const router = useRouter();
 
   const { agent_name } = useParams<{
     agent_name: string;
@@ -90,6 +93,8 @@ export default function AgentChatPage() {
     editAndRegenerateMessage,
     isUploading,
     isHistoryLoading,
+    historyLoadFailed,
+    replyIssues,
     hasMoreHistory,
     loadMoreHistory,
     sendInput,
@@ -100,6 +105,7 @@ export default function AgentChatPage() {
     activeRunStartedAt,
   } = useThreadStream({
     inlineSendFailures: true,
+    conversationView: true,
     threadId: isNewThread ? undefined : threadId,
     displayThreadId: threadId,
     context: { ...settings.context, agent_name: agent_name },
@@ -136,34 +142,17 @@ export default function AgentChatPage() {
     },
   });
 
-  const hasThreadMessages = thread.messages.length > 0;
-
-  useEffect(() => {
-    if (
-      !isNewThread &&
-      !isMock &&
-      threadMetadata.data === null &&
-      !threadMetadata.isLoading &&
-      !threadMetadata.isFetching &&
-      !isHistoryLoading &&
-      !hasMoreHistory &&
-      !hasThreadMessages
-    ) {
-      router.replace(`/workspace/agents/${agent_name}/chats/new`);
-    }
-  }, [
-    agent_name,
-    hasMoreHistory,
-    hasThreadMessages,
-    isHistoryLoading,
-    isMock,
-    isNewThread,
-    router,
-    threadMetadata.data,
-    threadMetadata.isFetching,
-    threadMetadata.isLoading,
-  ]);
-
+  const conversationLoad = useConversationLoad(
+    isNewThread || isMock ? null : threadId,
+    {
+      failed:
+        threadMetadata.isError ||
+        historyLoadFailed ||
+        (!!thread.error && !thread.history?.length && !thread.messages.length),
+      pending:
+        threadMetadata.isLoading || thread.isThreadLoading || isHistoryLoading,
+    },
+  );
   const handleSubmit = useCallback(
     (message: PromptInputMessage, options?: InputBoxSubmitOptions) => {
       const sendPromise = sendMessage(
@@ -245,6 +234,8 @@ export default function AgentChatPage() {
     [thread.messages],
   );
 
+  if (!isNewThread && !isMock && threadMetadata.data === null) notFound();
+
   return (
     <ThreadContext.Provider value={{ thread, isMock }}>
       <SidecarProvider
@@ -265,148 +256,158 @@ export default function AgentChatPage() {
               newHref={pathOfThread("new", { agent_name })}
             />
             <main className="flex min-h-0 max-w-full grow flex-col">
-              <div className="flex min-h-0 flex-1 justify-center">
-                <MessageList
-                  sentTurn={sentTurn}
-                  activeRunId={activeRunId}
-                  activeRunStartedAt={activeRunStartedAt}
-                  agentTarget={{ kind: "custom_agent", name: agent_name }}
-                  archiveDownloadsEnabled={
-                    isNewThread || isMock || threadMetadata.data != null
-                  }
-                  className="size-full"
-                  testId="main-message-list"
-                  threadId={threadId}
-                  thread={thread}
-                  enableConversationOutline
-                  paddingBottom={MESSAGE_LIST_DEFAULT_PADDING_BOTTOM}
-                  hasMoreHistory={hasMoreHistory}
-                  loadMoreHistory={loadMoreHistory}
-                  isHistoryLoading={isHistoryLoading}
-                  tokenUsageInlineMode={tokenUsageInlineMode}
-                  canRegenerate={
-                    !isNewThread &&
-                    !isMock &&
-                    env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
-                    !isUploading &&
-                    !thread.isLoading
-                  }
-                  onRegenerateMessage={handleRegenerate}
-                  canEdit={
-                    !isNewThread &&
-                    !isMock &&
-                    env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
-                    !isUploading &&
-                    !thread.isLoading &&
-                    !hasGoal &&
-                    !hasOpenHumanInputCard
-                  }
-                  onEditAndRegenerateMessage={handleEditAndRegenerate}
-                  onSubmitHumanInput={
-                    isMock || env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true"
-                      ? undefined
-                      : handleSubmitHumanInput
-                  }
-                />
-              </div>
+              {conversationLoad === "failed" ? (
+                <ConversationLoadNotice />
+              ) : (
+                <>
+                  <div className="flex min-h-0 flex-1 justify-center">
+                    <MessageList
+                      sentTurn={sentTurn}
+                      activeRunId={activeRunId}
+                      activeRunStartedAt={activeRunStartedAt}
+                      agentTarget={{ kind: "custom_agent", name: agent_name }}
+                      archiveDownloadsEnabled={
+                        isNewThread || isMock || threadMetadata.data != null
+                      }
+                      className="size-full"
+                      testId="main-message-list"
+                      threadId={threadId}
+                      thread={thread}
+                      enableConversationOutline
+                      replyIssues={replyIssues}
+                      paddingBottom={MESSAGE_LIST_DEFAULT_PADDING_BOTTOM}
+                      hasMoreHistory={hasMoreHistory}
+                      loadMoreHistory={loadMoreHistory}
+                      isHistoryLoading={isHistoryLoading}
+                      tokenUsageInlineMode={tokenUsageInlineMode}
+                      canRegenerate={
+                        !isNewThread &&
+                        !isMock &&
+                        env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
+                        !isUploading &&
+                        !thread.isLoading
+                      }
+                      onRegenerateMessage={handleRegenerate}
+                      canEdit={
+                        !isNewThread &&
+                        !isMock &&
+                        env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
+                        !isUploading &&
+                        !thread.isLoading &&
+                        !hasGoal &&
+                        !hasOpenHumanInputCard
+                      }
+                      onEditAndRegenerateMessage={handleEditAndRegenerate}
+                      onSubmitHumanInput={
+                        isMock || env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true"
+                          ? undefined
+                          : handleSubmitHumanInput
+                      }
+                    />
+                  </div>
 
-              <div
-                className={cn(
-                  "right-0 bottom-0 left-0 z-30 flex justify-center px-3 sm:px-4",
-                  "relative shrink-0 pb-4",
-                )}
-              >
-                <div className="relative w-full max-w-[720px]">
-                  {(hasGoal || hasTodos) && (
-                    <div
-                      className={cn(
-                        "right-0 left-0 z-0",
-                        isWelcomeMode ? "absolute -top-4" : "relative",
+                  <div
+                    className={cn(
+                      "right-0 bottom-0 left-0 z-30 flex justify-center px-3 sm:px-4",
+                      "relative shrink-0 pb-4",
+                    )}
+                  >
+                    <div className="relative w-full max-w-[720px]">
+                      {(hasGoal || hasTodos) && (
+                        <div
+                          className={cn(
+                            "right-0 left-0 z-0",
+                            isWelcomeMode ? "absolute -top-4" : "relative",
+                          )}
+                        >
+                          <div
+                            className={cn(
+                              "right-0 bottom-0 left-0 flex flex-col",
+                              isWelcomeMode ? "absolute" : "relative",
+                            )}
+                          >
+                            {activeGoal && <GoalStatus goal={activeGoal} />}
+                            {hasTodos && (
+                              <TodoList
+                                className="bg-background/5"
+                                todos={thread.values.todos ?? []}
+                                hidden={false}
+                              />
+                            )}
+                          </div>
+                        </div>
                       )}
-                    >
-                      <div
-                        className={cn(
-                          "right-0 bottom-0 left-0 flex flex-col",
-                          isWelcomeMode ? "absolute" : "relative",
-                        )}
-                      >
-                        {activeGoal && <GoalStatus goal={activeGoal} />}
-                        {hasTodos && (
-                          <TodoList
-                            className="bg-background/5"
-                            todos={thread.values.todos ?? []}
-                            hidden={false}
-                          />
-                        )}
-                      </div>
-                    </div>
-                  )}
 
-                  <ThreadRunInputs
-                    account={user?.id}
-                    inputs={runInputs}
-                    messages={thread.messages}
-                    threadId={isNewThread || isMock ? undefined : threadId}
-                    isRunning={thread.isLoading}
-                  />
-                  <InputBox
-                    sendFailure={composerSendFailure}
-                    clearSendFailure={clearComposerSendFailure}
-                    newChatHref={pathOfThread("new", { agent_name })}
-                    allowTranscription={
-                      isNewThread ||
-                      threadMetadata.data?.agent_instance === null
-                    }
-                    conversationFilePicker
-                    className={cn("bg-background/5 w-full")}
-                    isWelcomeMode={isWelcomeMode}
-                    threadId={threadId}
-                    draftThreadId={isNewThread ? "new" : threadId}
-                    draftAgentName={agent_name}
-                    agentReasoning={
-                      isNewThread ||
-                      threadMetadata.data?.agent_instance === null
-                        ? agent
-                        : undefined
-                    }
-                    defaultModelName={agent?.model}
-                    defaultModelLoading={isAgentLoading}
-                    status={
-                      thread.error
-                        ? "error"
-                        : thread.isLoading
-                          ? "streaming"
-                          : "ready"
-                    }
-                    context={settings.context}
-                    extraHeader={
-                      isWelcomeMode &&
-                      !hasGoal &&
-                      !hasTodos && (
-                        <AgentWelcome agent={agent} agentName={agent_name} />
-                      )
-                    }
-                    disabled={
-                      env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" ||
-                      isUploading ||
-                      (!isNewThread && isHistoryLoading)
-                    }
-                    onContextChange={(context) =>
-                      setSettings("context", context)
-                    }
-                    onGoalChange={setLocalGoal}
-                    onSubmit={handleSubmit}
-                    onStop={handleStop}
-                    allowBusySteer={canSteerInput}
-                    onBusySubmit={canSendInput ? sendInput : undefined}
-                  />
-                  {env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" && (
-                    <div className="text-muted-foreground/67 w-full translate-y-12 text-center text-xs">
-                      {t.common.notAvailableInDemoMode}
+                      <ThreadRunInputs
+                        account={user?.id}
+                        inputs={runInputs}
+                        messages={thread.messages}
+                        threadId={isNewThread || isMock ? undefined : threadId}
+                        isRunning={thread.isLoading}
+                      />
+                      <InputBox
+                        sendFailure={composerSendFailure}
+                        clearSendFailure={clearComposerSendFailure}
+                        newChatHref={pathOfThread("new", { agent_name })}
+                        allowTranscription={
+                          isNewThread ||
+                          threadMetadata.data?.agent_instance === null
+                        }
+                        conversationFilePicker
+                        className={cn("bg-background/5 w-full")}
+                        isWelcomeMode={isWelcomeMode}
+                        threadId={threadId}
+                        draftThreadId={isNewThread ? "new" : threadId}
+                        draftAgentName={agent_name}
+                        agentReasoning={
+                          isNewThread ||
+                          threadMetadata.data?.agent_instance === null
+                            ? agent
+                            : undefined
+                        }
+                        defaultModelName={agent?.model}
+                        defaultModelLoading={isAgentLoading}
+                        status={
+                          thread.error
+                            ? "error"
+                            : thread.isLoading
+                              ? "streaming"
+                              : "ready"
+                        }
+                        context={settings.context}
+                        extraHeader={
+                          isWelcomeMode &&
+                          !hasGoal &&
+                          !hasTodos && (
+                            <AgentWelcome
+                              agent={agent}
+                              agentName={agent_name}
+                            />
+                          )
+                        }
+                        disabled={
+                          env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" ||
+                          isUploading ||
+                          conversationLoad === "loading"
+                        }
+                        onContextChange={(context) =>
+                          setSettings("context", context)
+                        }
+                        onGoalChange={setLocalGoal}
+                        onSubmit={handleSubmit}
+                        onStop={handleStop}
+                        allowBusySteer={canSteerInput}
+                        onBusySubmit={canSendInput ? sendInput : undefined}
+                      />
+                      {env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" && (
+                        <div className="text-muted-foreground/67 w-full translate-y-12 text-center text-xs">
+                          {t.common.notAvailableInDemoMode}
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
-              </div>
+                  </div>
+                </>
+              )}
             </main>
           </div>
         </ChatBox>

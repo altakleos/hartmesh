@@ -184,6 +184,8 @@ test("assembles streamed write-file argument deltas in the artifact preview", as
     await textarea.fill("Continue the report");
     await textarea.press("Enter");
 
+    await page.getByRole("button", { name: /Show the steps/ }).click();
+    await page.locator("summary").first().click();
     await expect(page.getByText(ARTIFACT_PATH)).toBeVisible({
       timeout: 10_000,
     });
@@ -227,7 +229,10 @@ test("does not open an artifact for a file tool call without a path", async ({
 
   await page.goto(`/workspace/chats/${MISSING_PATH_THREAD_ID}`);
 
-  const writeFileStep = page.getByText("Write file", { exact: true });
+  await page.getByRole("button", { name: /Show the steps/ }).click();
+  const writeFileStep = page
+    .locator("summary")
+    .filter({ hasText: "Write file" });
   await expect(writeFileStep).toBeVisible({ timeout: 15_000 });
   await writeFileStep.click();
   await expect(page.locator("#artifacts")).toBeHidden();

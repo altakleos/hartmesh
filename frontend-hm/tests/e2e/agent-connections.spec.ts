@@ -293,7 +293,7 @@ for (const [scenario, failures, cached] of [
     if (failures === 2) {
       const reload = page.getByRole("button", { name: "Reload conversation" });
       await expect(reload).toBeVisible();
-      await expect(editor).toBeDisabled();
+      await expect(editor).toHaveCount(0);
       await expect.poll(() => reads.history).toBe(2);
       await reload.click();
     }

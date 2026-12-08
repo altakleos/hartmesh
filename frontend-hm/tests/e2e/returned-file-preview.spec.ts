@@ -83,7 +83,10 @@ test("Tab opens returned files, Download stays separate, and closing restores fo
   await openConversation(page);
   const reply = page.getByRole("log");
   for (const [index, name] of filenames.entries()) {
-    const opener = reply.getByRole("button", { name, exact: true });
+    const opener = reply.getByRole("button", {
+      name: `Open ${name}, Text document`,
+      exact: true,
+    });
     await tabTo(page, opener);
     await expect(opener).toBeFocused();
     await expect(opener).toHaveCSS("box-shadow", /.+rgb/);
@@ -102,10 +105,10 @@ test("Tab opens returned files, Download stays separate, and closing restores fo
       preview.getByText(`Preview of ${name}.`, { exact: true }),
     ).toBeHidden();
     await page.keyboard.press("Tab");
-    const download = reply
-      .locator('[data-slot="card"]')
-      .filter({ has: page.getByRole("button", { name, exact: true }) })
-      .getByRole("link", { name: "Download" });
+    const download = reply.getByRole("button", {
+      name: `Download ${name}`,
+      exact: true,
+    });
     await expect(download).toBeFocused();
     const downloaded = page.waitForEvent("download");
     await page.keyboard.press("Enter");
@@ -136,7 +139,7 @@ for (const width of [360, 1280]) {
           .getByRole("log")
           .locator('[data-slot="card"]')
           .filter({ hasText: filenames[0]! });
-        const description = card.locator('[data-slot="card-description"]');
+        const description = card.getByText("Text document", { exact: true });
         if (width === 360) await description.tap();
         else await description.click();
         await expect(

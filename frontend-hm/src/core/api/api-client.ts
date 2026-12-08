@@ -237,28 +237,68 @@ async function* recoverStreamReplayGaps({
   expectedRunId,
   initialStream,
   resume,
+  signal,
 }: {
   client: LangGraphClient;
   threadId: string | null | undefined;
   expectedRunId: () => string | undefined;
   initialStream: AsyncIterable<StreamPart>;
   resume: (runId: string, lastEventId?: string) => AsyncIterable<StreamPart>;
+  signal?: AbortSignal;
 }): AsyncGenerator<StreamPart> {
   let stream = initialStream;
   let recoveryAttempts = 0;
+  let transportAttempts = 0;
+  let cursor: string | undefined;
+  const recoveryStatus = (
+    runId: string,
+    kind: "reconnecting" | "interrupted",
+  ) => ({
+    event: "custom",
+    data: { type: "client_reply_recovery", run_id: runId, kind },
+  });
 
   while (true) {
     let gap: StreamReplayGapData | undefined;
-    for await (const entry of stream) {
-      if (threadId && entry.event === "error") {
-        const refusal = readRefusal(entry.data);
-        if (refusal) rememberRefusal(threadId, refusal);
+    try {
+      for await (const entry of stream) {
+        if (threadId && entry.event === "error") {
+          const refusal = readRefusal(entry.data);
+          if (refusal) rememberRefusal(threadId, refusal);
+        }
+        if (entry.event === "gap") {
+          gap = parseStreamReplayGap(entry.data);
+          break;
+        }
+        cursor = entry.id ?? cursor;
+        yield entry;
       }
-      if (entry.event === "gap") {
-        gap = parseStreamReplayGap(entry.data);
-        break;
+    } catch (error) {
+      const runId = expectedRunId();
+      if (
+        !threadId ||
+        !runId ||
+        signal?.aborted ||
+        !(error instanceof Error) ||
+        !(
+          /Unable to connect|Failed to fetch|Load failed|NetworkError|network error|terminated/i.test(
+            error.message,
+          ) || transportAttempts > 0
+        )
+      )
+        throw error;
+      if (transportAttempts >= 3) {
+        yield recoveryStatus(runId, "interrupted");
+        throw error;
       }
-      yield entry;
+      yield recoveryStatus(runId, "reconnecting");
+      transportAttempts += 1;
+      await new Promise((resolve) =>
+        setTimeout(resolve, 250 * transportAttempts),
+      );
+      if (signal?.aborted) throw error;
+      stream = resume(runId, cursor);
+      continue;
     }
 
     if (!gap) {
@@ -426,6 +466,7 @@ function createCompatibleClient(isMock?: boolean): LangGraphClient {
       threadId,
       expectedRunId: () => runId,
       initialStream,
+      signal: sanitizedPayload?.signal,
       resume: (resolvedRunId, lastEventId) => {
         // Keep the recovery run id available to the shared inactive-stream
         // handler even if the SDK omitted its onRunCreated callback.
@@ -486,6 +527,10 @@ function createCompatibleClient(isMock?: boolean): LangGraphClient {
         threadId,
         expectedRunId: () => runId,
         initialStream: originalJoinStream(threadId, runId, sanitizedOptions),
+        signal:
+          sanitizedOptions instanceof AbortSignal
+            ? sanitizedOptions
+            : sanitizedOptions?.signal,
         resume: (resolvedRunId, lastEventId) =>
           originalJoinStream(threadId, resolvedRunId, {
             ...sanitizedOptions,

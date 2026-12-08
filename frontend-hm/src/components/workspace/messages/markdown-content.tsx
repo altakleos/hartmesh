@@ -28,6 +28,7 @@ import {
 import { cn } from "@/lib/utils";
 
 import { createMarkdownLinkComponent } from "./markdown-link";
+import { ReplyTable } from "./reply-table";
 
 export type MarkdownContentProps = {
   content: string;
@@ -36,6 +37,7 @@ export type MarkdownContentProps = {
   className?: string;
   remarkPlugins?: ClipboardSafeStreamdownProps["remarkPlugins"];
   components?: StreamdownComponentOverrides;
+  replyTables?: boolean;
 };
 
 type StreamingCodeProps = ComponentProps<"code"> & {
@@ -212,6 +214,7 @@ export function MarkdownContent({
   className,
   remarkPlugins = streamdownPluginsWithoutRawHtml.remarkPlugins,
   components: componentsFromProps,
+  replyTables = false,
 }: MarkdownContentProps) {
   const deferredContent = useDeferredValue(content);
   const targetContent = isLoading ? deferredContent : content;
@@ -237,6 +240,7 @@ export function MarkdownContent({
   const components = useMemo(() => {
     const baseComponents = {
       a: createMarkdownLinkComponent(),
+      ...(replyTables && { table: ReplyTable }),
       ...componentsFromProps,
     };
     if (!isStreamingRender) {
@@ -247,7 +251,7 @@ export function MarkdownContent({
       code: componentsFromProps?.code ?? StreamingCode,
       pre: componentsFromProps?.pre ?? StreamingPre,
     };
-  }, [componentsFromProps, isStreamingRender]);
+  }, [componentsFromProps, isStreamingRender, replyTables]);
 
   if (!displayContent) return null;
 

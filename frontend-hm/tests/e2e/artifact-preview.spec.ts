@@ -104,6 +104,11 @@ test.describe("Artifact preview stability", () => {
 
     await page.goto(`/workspace/chats/${IN_PROGRESS_THREAD_ID}`);
 
+    await page.getByRole("button", { name: /Show the steps/ }).click();
+    await page
+      .locator("summary")
+      .filter({ hasText: "Writing report artifact" })
+      .click();
     await expect(page.getByText(ARTIFACT_PATH)).toBeVisible({
       timeout: 15_000,
     });
@@ -134,6 +139,11 @@ test.describe("Artifact preview stability", () => {
 
     await page.goto(`/workspace/chats/${COMPLETE_THREAD_ID}`);
 
+    await page.getByRole("button", { name: /Show the steps/ }).click();
+    await page
+      .locator("summary")
+      .filter({ hasText: "Writing report artifact" })
+      .click();
     await expect(page.getByText(ARTIFACT_PATH)).toBeVisible({
       timeout: 15_000,
     });
@@ -164,6 +174,11 @@ test.describe("Artifact preview stability", () => {
 
     await page.goto(`/workspace/chats/${MARKDOWN_THREAD_ID}`);
 
+    await page.getByRole("button", { name: /Show the steps/ }).click();
+    await page
+      .locator("summary")
+      .filter({ hasText: "Writing report artifact" })
+      .click();
     await expect(page.getByText(MARKDOWN_ARTIFACT_PATH)).toBeVisible({
       timeout: 15_000,
     });
@@ -208,6 +223,11 @@ test.describe("Artifact preview stability", () => {
 
     await page.goto(`/workspace/chats/${MARKDOWN_ANCHOR_THREAD_ID}`);
 
+    await page.getByRole("button", { name: /Show the steps/ }).click();
+    await page
+      .locator("summary")
+      .filter({ hasText: "Writing report artifact" })
+      .click();
     await expect(page.getByText(MARKDOWN_ARTIFACT_PATH)).toBeVisible({
       timeout: 15_000,
     });
@@ -260,6 +280,11 @@ test.describe("Artifact preview stability", () => {
 
     await page.goto(`/workspace/chats/${JSON_THREAD_ID}`);
 
+    await page.getByRole("button", { name: /Show the steps/ }).click();
+    await page
+      .locator("summary")
+      .filter({ hasText: "Writing report artifact" })
+      .click();
     await expect(page.getByText(JSON_ARTIFACT_PATH)).toBeVisible({
       timeout: 15_000,
     });
@@ -453,6 +478,11 @@ test.describe("Artifact preview stability", () => {
 
     await page.goto(`/workspace/chats/${PDF_THREAD_ID}`);
 
+    await page.getByRole("button", { name: /Show the steps/ }).click();
+    await page
+      .locator("summary")
+      .filter({ hasText: "Writing report artifact" })
+      .click();
     await expect(page.getByText(PDF_ARTIFACT_PATH)).toBeVisible({
       timeout: 15_000,
     });

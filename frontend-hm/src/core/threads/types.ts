@@ -91,3 +91,9 @@ export interface ThreadTokenUsageResponse {
   };
   context_usage?: ThreadContextUsage | null;
 }
+
+export type ReplyIssue = {
+  runId: string;
+  anchorId?: string;
+  kind: "stopped" | "reconnecting" | "interrupted";
+};

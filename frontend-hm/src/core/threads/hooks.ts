@@ -109,6 +109,7 @@ import {
 import type {
   AgentThread,
   AgentThreadState,
+  ReplyIssue,
   RunMessage,
   ThreadTokenUsageResponse,
 } from "./types";
@@ -123,6 +124,7 @@ export type ThreadStreamOptions = {
   isMock?: boolean;
   onSend?: (threadId: string) => void;
   inlineSendFailures?: boolean;
+  conversationView?: boolean;
   onStart?: (threadId: string, runId: string) => void;
   /** Every admitted run; onStart retains its once-per-conversation behavior. */
   onAdmitted?: (threadId: string, runId: string) => void;
@@ -1898,7 +1900,7 @@ export function getStreamErrorToastMessage(
 function isThreadMissingError(error: unknown): boolean {
   const status = getHttpStatus(error);
   // Treat 403 like 404 here to avoid disclosing whether an inaccessible thread
-  // exists; callers redirect stale/inaccessible URLs back to a blank chat.
+  // exists.
   return status === 403 || status === 404;
 }
 
@@ -1911,6 +1913,7 @@ export function useThreadStream({
   isMock,
   onSend,
   inlineSendFailures = false,
+  conversationView = false,
   onStart,
   onAdmitted,
   onFinish,
@@ -2043,8 +2046,10 @@ export function useThreadStream({
     hasMore: hasMoreHistory,
     loadMore: loadMoreHistory,
     loading: isHistoryLoading,
+    initialFailure: historyLoadFailed,
   } = useThreadHistory(onStreamThreadId ?? "", {
     enabled: !isMock,
+    initialReadDeadline: conversationView,
     pendingSupersededRunIds,
   });
 
@@ -2258,6 +2263,35 @@ export function useThreadStream({
     runId: string;
     owner: typeof viewOwner.current;
   } | null>(null);
+  const [replyIssues, setReplyIssues] = useState<
+    Record<string, ReplyIssue & { threadId: string }>
+  >({});
+  const lastInterruptedRun = useRef<string | null>(null);
+  const recordReplyIssue = useCallback(
+    (threadId: string, runId: string, kind: ReplyIssue["kind"]) => {
+      if (
+        !conversationView ||
+        !viewOwner.current.active ||
+        currentViewThreadIdRef.current !== threadId
+      )
+        return;
+      const anchorId = renderedMessageSnapshotRef.current.lastVisibleHumanId;
+      setReplyIssues((current) =>
+        current[runId]?.kind === kind
+          ? current
+          : {
+              ...current,
+              [runId]: {
+                threadId,
+                runId,
+                kind,
+                anchorId: current[runId]?.anchorId ?? anchorId,
+              },
+            },
+      );
+    },
+    [conversationView],
+  );
   const streamedRunIdsRef = useRef(new Set<string>());
   const thread = useStream<AgentThreadState>({
     client: getAPIClient(isMock),
@@ -2372,6 +2406,19 @@ export function useThreadStream({
         typeof event === "object" && event !== null && "type" in event
           ? (event as { type: unknown }).type
           : undefined;
+
+      if (eventType === "client_reply_recovery") {
+        const { run_id, kind } = event as { run_id?: unknown; kind?: unknown };
+        if (
+          typeof run_id === "string" &&
+          (kind === "reconnecting" || kind === "interrupted") &&
+          threadIdRef.current
+        ) {
+          if (kind === "interrupted") lastInterruptedRun.current = run_id;
+          recordReplyIssue(threadIdRef.current, run_id, kind);
+        }
+        return;
+      }
 
       if (eventType === "stream_replay_gap") {
         if (threadIdRef.current) clearTurnProgress(threadIdRef.current);
@@ -2495,7 +2542,11 @@ export function useThreadStream({
           reporting.accepted ||
           !reportAdmissionFailure(error, reporting.threadId)
         ) {
-          toast.error(getStreamErrorToastMessage(error, t));
+          if (
+            !conversationView ||
+            lastInterruptedRun.current !== (meta?.run_id ?? recoveryRun?.runId)
+          )
+            toast.error(getStreamErrorToastMessage(error, t));
         }
       }
       pendingUsageBaselineMessageIdsRef.current = new Set(
@@ -2513,6 +2564,14 @@ export function useThreadStream({
       }
     },
     onFinish(state, meta) {
+      const finishedRunId = meta?.run_id ?? recoveryRun?.runId;
+      if (finishedRunId)
+        setReplyIssues((current) => {
+          if (current[finishedRunId]?.kind !== "reconnecting") return current;
+          const next = { ...current };
+          delete next[finishedRunId];
+          return next;
+        });
       if (meta)
         setRecoveryRun((run) => (run?.runId === meta.run_id ? null : run));
       if (meta) streamedRunIdsRef.current.add(meta.run_id);
@@ -2894,6 +2953,10 @@ export function useThreadStream({
         stoppedThreadId,
         isMock,
       );
+      const runId = stoppedRunId ?? unfollowedRunId ?? stoppedSubmission?.runId;
+      if (runId && stoppedThreadId && stoppedOwner === viewOwner.current) {
+        recordReplyIssue(stoppedThreadId, runId, "stopped");
+      }
       // The input list can report a cancelled run for a moment longer.
       if (stoppedRunId) streamedRunIdsRef.current.add(stoppedRunId);
       if (unfollowedRunId) streamedRunIdsRef.current.add(unfollowedRunId);
@@ -2922,6 +2985,7 @@ export function useThreadStream({
     clearPreparedReplayMasks,
     clearTurnProgress,
     recordAgentRefusal,
+    recordReplyIssue,
     displayThreadId,
     followRunId,
     isMock,
@@ -3814,6 +3878,10 @@ export function useThreadStream({
     editAndRegenerateMessage,
     isUploading,
     isHistoryLoading,
+    historyLoadFailed,
+    replyIssues: Object.values(replyIssues).filter(
+      (issue) => issue.threadId === currentViewThreadId,
+    ),
     messageTimes,
     hasMoreHistory,
     loadMoreHistory,
@@ -3848,6 +3916,7 @@ export function useThreadStream({
 
 type ThreadHistoryOptions = {
   enabled?: boolean;
+  initialReadDeadline?: boolean;
   pendingSupersededRunIds?: ReadonlySet<string>;
 };
 
@@ -3858,7 +3927,11 @@ export const THREAD_HISTORY_QUERY_POLICY = {
 
 export function useThreadHistory(
   threadId: string,
-  { enabled = true, pendingSupersededRunIds }: ThreadHistoryOptions = {},
+  {
+    enabled = true,
+    initialReadDeadline = false,
+    pendingSupersededRunIds,
+  }: ThreadHistoryOptions = {},
 ) {
   const historyQuery = useInfiniteQuery<
     ThreadMessagesPageResponse,
@@ -3871,6 +3944,7 @@ export function useThreadHistory(
     queryKey: threadHistoryQueryKey(threadId),
     enabled: enabled && Boolean(threadId),
     initialPageParam: null,
+    retry: initialReadDeadline ? false : undefined,
     queryFn: async ({ pageParam, signal }) => {
       const url = buildThreadMessagesPageUrl(
         getBackendBaseURL(),
@@ -3883,7 +3957,10 @@ export function useThreadHistory(
           "Content-Type": "application/json",
         },
         credentials: "include",
-        signal,
+        signal:
+          initialReadDeadline && pageParam === null
+            ? AbortSignal.any([signal, AbortSignal.timeout(7_500)])
+            : signal,
       });
       if (!response.ok) {
         throw new Error(
@@ -3947,16 +4024,17 @@ export function useThreadHistory(
   );
 
   useEffect(() => {
-    if (historyQuery.error) {
+    if (historyQuery.error && (!initialReadDeadline || historyQuery.data)) {
       console.error(historyQuery.error);
       toast.error("Failed to load thread history.");
     }
-  }, [historyQuery.error]);
+  }, [historyQuery.data, historyQuery.error, initialReadDeadline]);
 
   return {
     messages,
     messageTimes,
     loading: historyQuery.isLoading || historyQuery.isFetchingNextPage,
+    initialFailure: historyQuery.isError && !historyQuery.data,
     hasMore: Boolean(historyQuery.hasNextPage),
     loadMore: historyQuery.fetchNextPage,
   };

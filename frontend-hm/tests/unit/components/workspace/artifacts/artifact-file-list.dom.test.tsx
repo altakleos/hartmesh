@@ -109,21 +109,28 @@ afterEach(() => {
 describe("ArtifactFileList preview control", () => {
   it("offers a separately named native button for each file", () => {
     renderList();
-    const opener = screen.getByRole("button", { name: "report.md" });
+    const opener = screen.getByRole("button", {
+      name: "Open report.md, Text document",
+    });
     expect(opener.tagName).toBe("BUTTON");
-    expect(screen.getByRole("button", { name: "data.csv" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Open data.csv, CSV file" }),
+    ).toBeTruthy();
     fireEvent.click(opener);
     expect(artifactState.openPreviewFrom).toHaveBeenCalledExactlyOnceWith(
       files[0],
       opener,
     );
-    const download = screen.getAllByRole("link", { name: "Download" })[0]!;
-    download.addEventListener("click", (event) => event.preventDefault());
+    const clickDownload = rs
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+    const download = screen.getByRole("button", { name: "Download report.md" });
     fireEvent.click(download);
+    expect(clickDownload).toHaveBeenCalledTimes(1);
     expect(artifactState.openPreviewFrom).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps the file name as a separate link in synth conversations", () => {
+  it("opens a synth file in its existing separate viewer", () => {
     renderList(
       {},
       {
@@ -137,14 +144,15 @@ describe("ArtifactFileList preview control", () => {
         sentence: null,
       },
     );
-    const link = screen.getByRole("link", { name: "report.md" });
-    expect(link.getAttribute("href")).toContain(
-      "/artifacts/mnt/user-data/outputs/report.md",
+    const open = rs.spyOn(window, "open").mockReturnValue(null);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open report.md, Text document" }),
     );
-    expect(link.getAttribute("target")).toBe("_blank");
-    expect(screen.queryByRole("button", { name: "report.md" })).toBeNull();
-    link.addEventListener("click", (event) => event.preventDefault());
-    fireEvent.click(link);
+    expect(open).toHaveBeenCalledWith(
+      expect.stringContaining("/artifacts/mnt/user-data/outputs/report.md"),
+      "_blank",
+      "noopener,noreferrer",
+    );
     expect(artifactState.openPreviewFrom).not.toHaveBeenCalled();
   });
 
@@ -155,8 +163,14 @@ describe("ArtifactFileList preview control", () => {
     );
     const title = screen.getByText("report.md");
     expect(title.closest('[aria-disabled="true"]')).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "report.md" })).toBeNull();
-    expect(screen.queryByRole("link", { name: "Download" })).toBeNull();
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", {
+        name: "Open report.md, Text document",
+      }).disabled,
+    ).toBe(true);
+    expect(
+      screen.queryByRole("button", { name: "Download report.md" }),
+    ).toBeNull();
     fireEvent.click(title);
     expect(artifactState.openPreviewFrom).not.toHaveBeenCalled();
   });
@@ -169,7 +183,7 @@ describe("ArtifactFileList archive download", () => {
 
     expect(
       await screen.findByRole("button", {
-        name: "Download current versions (2 files)",
+        name: "Download both files",
       }),
     ).toBeTruthy();
     expect(archiveState.manifest).toHaveBeenCalledWith({
@@ -177,7 +191,7 @@ describe("ArtifactFileList archive download", () => {
       threadId: "branch-thread",
     });
     expect(
-      screen.getByText(
+      await screen.findByText(
         "The file list comes from this response. Contents are the current versions and may have changed.",
       ),
     ).toBeTruthy();
@@ -189,7 +203,7 @@ describe("ArtifactFileList archive download", () => {
 
     expect(
       await screen.findByRole("button", {
-        name: "Download current versions (3 files)",
+        name: "Download all 3 files",
       }),
     ).toBeTruthy();
   });
@@ -205,9 +219,9 @@ describe("ArtifactFileList archive download", () => {
       });
     });
     expect(
-      screen.queryByRole("button", {
-        name: /Download current versions/,
-      }),
+      screen.queryByText(
+        "The file list comes from this response. Contents are the current versions and may have changed.",
+      ),
     ).toBeNull();
   });
 
@@ -215,9 +229,9 @@ describe("ArtifactFileList archive download", () => {
     renderList();
 
     expect(
-      screen.queryByRole("button", {
-        name: /Download current versions/,
-      }),
+      screen.queryByText(
+        "The file list comes from this response. Contents are the current versions and may have changed.",
+      ),
     ).toBeNull();
   });
 
@@ -229,9 +243,9 @@ describe("ArtifactFileList archive download", () => {
       expect(archiveState.manifest).toHaveBeenCalled();
     });
     expect(
-      screen.queryByRole("button", {
-        name: /Download current versions/,
-      }),
+      screen.queryByText(
+        "The file list comes from this response. Contents are the current versions and may have changed.",
+      ),
     ).toBeNull();
   });
 
@@ -243,9 +257,9 @@ describe("ArtifactFileList archive download", () => {
       expect(archiveState.manifest).toHaveBeenCalled();
     });
     expect(
-      screen.queryByRole("button", {
-        name: /Download current versions/,
-      }),
+      screen.queryByText(
+        "The file list comes from this response. Contents are the current versions and may have changed.",
+      ),
     ).toBeNull();
   });
 
@@ -253,25 +267,25 @@ describe("ArtifactFileList archive download", () => {
     renderList({ archiveDownloadsEnabled: false, runId: "run-1" });
 
     expect(
-      screen.queryByRole("button", {
-        name: /Download current versions/,
-      }),
+      screen.queryByText(
+        "The file list comes from this response. Contents are the current versions and may have changed.",
+      ),
     ).toBeNull();
   });
 
   it("hides a cached archive while downloads are disabled", async () => {
     archiveState.manifest.mockResolvedValue({ fileCount: 2 });
     const { rerenderList } = renderList({ runId: "run-1" });
-    await screen.findByRole("button", {
-      name: "Download current versions (2 files)",
-    });
+    await screen.findByText(
+      "The file list comes from this response. Contents are the current versions and may have changed.",
+    );
 
     rerenderList({ archiveDownloadsEnabled: false });
 
     expect(
-      screen.queryByRole("button", {
-        name: /Download current versions/,
-      }),
+      screen.queryByText(
+        "The file list comes from this response. Contents are the current versions and may have changed.",
+      ),
     ).toBeNull();
   });
 
@@ -288,9 +302,9 @@ describe("ArtifactFileList archive download", () => {
       });
     });
     expect(
-      screen.queryByRole("button", {
-        name: /Download current versions/,
-      }),
+      screen.queryByText(
+        "The file list comes from this response. Contents are the current versions and may have changed.",
+      ),
     ).toBeNull();
   });
 
@@ -313,9 +327,12 @@ describe("ArtifactFileList archive download", () => {
     });
     renderList({ runId: "run-1" });
 
+    await screen.findByText(
+      "The file list comes from this response. Contents are the current versions and may have changed.",
+    );
     fireEvent.click(
       await screen.findByRole("button", {
-        name: "Download current versions (2 files)",
+        name: "Download both files",
       }),
     );
 
@@ -335,9 +352,12 @@ describe("ArtifactFileList archive download", () => {
     archiveState.download.mockRejectedValue(new Error("network down"));
     renderList({ runId: "run-1" });
 
+    await screen.findByText(
+      "The file list comes from this response. Contents are the current versions and may have changed.",
+    );
     fireEvent.click(
       await screen.findByRole("button", {
-        name: "Download current versions (2 files)",
+        name: "Download both files",
       }),
     );
 
@@ -358,9 +378,12 @@ describe("ArtifactFileList archive download", () => {
     );
     renderList({ runId: "run-1" });
 
+    await screen.findByText(
+      "The file list comes from this response. Contents are the current versions and may have changed.",
+    );
     fireEvent.click(
       await screen.findByRole("button", {
-        name: "Download current versions (2 files)",
+        name: "Download both files",
       }),
     );
 
@@ -375,7 +398,9 @@ describe("ArtifactFileList archive download", () => {
 it("does not offer attachment installation to an admin without effective delegation", () => {
   renderList({ files: ["/mnt/user-data/outputs/example.skill"] });
   expect(screen.queryByRole("button", { name: "Install" })).toBeNull();
-  expect(screen.getByRole("link", { name: "Download" })).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Download example.skill" }),
+  ).toBeTruthy();
 });
 
 it("offers attachment installation when the host admits private skill management", () => {

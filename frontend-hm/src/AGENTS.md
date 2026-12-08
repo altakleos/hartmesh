@@ -139,7 +139,12 @@ client preserves structured SkillScan findings on `SkillRequestError`, and the
 settings page renders a compact file/rule/line summary so security rejections
 remain actionable; a proxy-generated 413 is mapped to the localized size error.
 
-`core/messages/run-duration.ts` folds `turn_duration` and `turn_outcome` after the run's last visible group. Keep both through history/live merges. A stored unfinished outcome suppresses completion time, including the temporary client duration. Legacy duration-only replies still show wall-clock time.
+`core/messages/run-duration.ts` folds `turn_duration` and `turn_outcome` after the run's last visible group. Keep both through history/live merges. A stored unfinished outcome suppresses completion time, including the temporary client duration. The main conversation surfaces show elapsed time during a run and a persistent
+inline status for an incomplete reply. The stream hook ties live stop and
+reconnection state to the admitted run and visible prompt so a later message
+cannot relocate the notice. Other message-list surfaces can still show wall-clock
+duration. The initial conversation screen bounds metadata, checkpoint and
+message-history reads and replaces the composer with one reload notice on failure.
 
 The workspace-change card follows the same rule: it is resolved from `(threadId, runId)` alone, so every AI message of a run would render an identical copy. A run ends in more than one terminal assistant bubble whenever the model emits answer text that never gains a tool call, so `core/messages/workspace-change-anchor.ts` picks the run's last assistant bubble and `MessageListItem` renders the badge only for that anchor (#4555). Any future run-scoped display belongs in the same place — do not hang one off every message. The two anchor helpers deliberately differ in which group types they accept as a run's last position, because an anchor is only useful where the display is actually rendered: run duration is emitted by `MessageList` around every group, so it accepts any type, while the workspace-change card comes from `MessageListItem` and so restricts to `assistant`. Keep a new helper's candidate set matched to its own render site rather than unifying them.
 

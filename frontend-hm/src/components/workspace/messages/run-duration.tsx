@@ -10,10 +10,12 @@ import { formatRunDuration } from "@/core/messages/run-duration";
 export function RunActivity({
   startTime,
   label,
+  plain = false,
 }: {
   startTime: number | null;
   /** What the run is doing now, when the stream said; "Working…" otherwise. */
   label?: string | null;
+  plain?: boolean;
 }) {
   const { t } = useI18n();
   const [elapsed, setElapsed] = useState(0);
@@ -40,8 +42,14 @@ export function RunActivity({
       data-testid="run-activity"
     >
       <Clock3Icon className="size-4" />
-      <Shimmer duration={1}>{label ?? t.runDuration.working}</Shimmer>
-      {formatted && <span aria-hidden="true">({formatted})</span>}
+      {plain ? (
+        t.reply.working(elapsed)
+      ) : (
+        <>
+          <Shimmer duration={1}>{label ?? t.runDuration.working}</Shimmer>
+          {formatted && <span aria-hidden="true">({formatted})</span>}
+        </>
+      )}
     </div>
   );
 }

@@ -84,6 +84,15 @@ async function narrowPanel(handle: Locator, distance: number): Promise<void> {
 }
 
 async function openArtifact(page: Page): Promise<void> {
+  const steps = page.getByRole("button", { name: /Show the steps/ });
+  if (await steps.isVisible()) await steps.click();
+  const step = page.locator("summary").first();
+  if (
+    (await step.isVisible()) &&
+    (await step.locator("..").getAttribute("open")) === null
+  ) {
+    await step.click();
+  }
   await expect(page.getByText(ARTIFACT_PATH)).toBeVisible({ timeout: 15_000 });
   await page.getByText(ARTIFACT_PATH).click();
 }

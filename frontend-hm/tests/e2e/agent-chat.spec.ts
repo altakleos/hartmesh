@@ -336,7 +336,14 @@ test.describe("Agent chat", () => {
 
     const assistantTurn = page.locator("[data-assistant-turn]").last();
     await assistantTurn.hover();
-    await page.getByRole("button", { name: "Regenerate" }).click();
+    await page
+      .getByTestId("latest-reply-actions")
+      .getByRole("button", { name: "More", exact: true })
+      .click();
+    await page
+      .getByRole("dialog", { name: "This reply" })
+      .getByRole("button", { name: /^Ask again/ })
+      .click();
 
     await expect.poll(() => prepareMessageId).toBe(aiMessage.id);
     await expect.poll(() => streamBody).toBeDefined();

@@ -4,13 +4,7 @@ import { useCallback, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardAction,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { useConversationFiles } from "@/components/workspace/chats/conversation-files";
 import { filesBlocked } from "@/core/agent-instances/presentation";
 import {
@@ -19,16 +13,14 @@ import {
   getArtifactArchiveManifest,
   MAX_ARTIFACT_ARCHIVE_FILES,
 } from "@/core/artifacts/api";
+import { replyFileKind } from "@/core/artifacts/file-kind";
+import { useArtifactFileReceipts } from "@/core/artifacts/file-receipts";
 import { urlOfArtifact } from "@/core/artifacts/utils";
 import { useCustomerAdministration } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 import { installSkill, SkillRequestError } from "@/core/skills/api";
 import { isStaticWebsiteOnly } from "@/core/static-mode";
-import {
-  getFileExtensionDisplayName,
-  getFileIcon,
-  getFileName,
-} from "@/core/utils/files";
+import { getFileIcon, getFileName } from "@/core/utils/files";
 import { cn } from "@/lib/utils";
 
 import { useArtifacts } from "./context";
@@ -36,6 +28,7 @@ import { SynthFileActions } from "./synth-file-actions";
 
 export function ArtifactFileList({
   archiveDownloadsEnabled = true,
+  bulkDownloadEnabled = true,
   className,
   files,
   runId,
@@ -46,6 +39,7 @@ export function ArtifactFileList({
   threadId,
 }: {
   archiveDownloadsEnabled?: boolean;
+  bulkDownloadEnabled?: boolean;
   className?: string;
   files: string[];
   runId?: string;
@@ -53,6 +47,7 @@ export function ArtifactFileList({
   threadId: string;
 }) {
   const { t } = useI18n();
+  const receipts = useArtifactFileReceipts(threadId);
   const conversation = useConversationFiles();
   const archiveAllowed =
     archiveDownloadsEnabled && !conversation.agent && !conversation.locked;
@@ -142,131 +137,153 @@ export function ArtifactFileList({
     archiveCount <= MAX_ARTIFACT_ARCHIVE_FILES &&
     !staticWebsiteOnly;
 
+  function downloadFile(path: string) {
+    const link = document.createElement("a");
+    link.href = urlOfArtifact({ filepath: path, threadId, download: true });
+    link.download = getFileName(path);
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    document.body.append(link);
+    link.click();
+    link.remove();
+  }
+
+  const downloadCount = canDownloadArchive ? archiveCount : files.length;
+
   return (
-    <div className={cn("flex w-full flex-col gap-4", className)}>
-      {canDownloadArchive && (
-        <div className="flex flex-col items-start gap-1">
-          <Button
-            variant="outline"
-            disabled={downloadingArchive}
-            onClick={handleDownloadArchive}
-          >
-            {downloadingArchive ? (
-              <LoaderIcon className="size-4 animate-spin" />
-            ) : (
-              <DownloadIcon className="size-4" />
-            )}
-            {t.artifactArchive.downloadCurrent(archiveCount)}
-          </Button>
-          <p className="text-muted-foreground text-xs">
-            {t.artifactArchive.currentVersionNotice}
-          </p>
-        </div>
-      )}
-      <ul className="flex w-full flex-col gap-4">
-        {files.map((file) => (
-          <Card
-            key={file}
-            className={cn(
-              "@container relative p-3",
-              !conversation.locked && "cursor-pointer",
-            )}
-            aria-disabled={conversation.locked || undefined}
-            onClick={
-              canOpenPreview
-                ? (event) => {
-                    const trigger =
-                      event.currentTarget.querySelector<HTMLButtonElement>(
-                        '[data-slot="artifact-preview-trigger"]',
-                      );
-                    if (trigger) openPreviewFrom(file, trigger);
-                  }
-                : undefined
-            }
-          >
-            <CardHeader className="grid-cols-1 items-center gap-x-3 gap-y-1 pr-2 pl-1 @sm:grid-cols-[minmax(0,1fr)_auto]">
-              <CardTitle className="relative min-w-0 pl-8 leading-tight [overflow-wrap:anywhere] break-words">
-                <div className="min-w-0">
-                  {conversation.agent && !conversation.locked && !moving ? (
-                    <a
-                      href={urlOfArtifact({ filepath: file, threadId })}
-                      target="_blank"
-                      rel="noopener noreferrer"
+    <div className={cn("flex w-full flex-col gap-2", className)}>
+      <ul className="flex w-full flex-col gap-2">
+        {files.map((file) => {
+          const name = getFileName(file);
+          const kind = replyFileKind(name, t.reply);
+          const receipt = receipts[file];
+          const info = [
+            kind,
+            receipt?.published && t.reply.shared,
+            receipt?.kept && t.reply.saved,
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          return (
+            <li key={file} className="min-w-0">
+              <Card
+                className="flex flex-col gap-1 p-2"
+                aria-disabled={conversation.locked || undefined}
+              >
+                <div className="flex min-w-0 flex-wrap items-center gap-1">
+                  <Button
+                    data-slot="artifact-preview-trigger"
+                    type="button"
+                    variant="ghost"
+                    aria-label={t.reply.openFile(name, kind)}
+                    className="h-auto min-h-11 min-w-0 flex-1 justify-start gap-2 px-2 text-left whitespace-normal"
+                    disabled={conversation.locked || moving}
+                    onClick={(event) => {
+                      if (canOpenPreview)
+                        openPreviewFrom(file, event.currentTarget);
+                      else if (conversation.agent) {
+                        window.open(
+                          urlOfArtifact({ filepath: file, threadId }),
+                          "_blank",
+                          "noopener,noreferrer",
+                        );
+                      }
+                    }}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="bg-muted rounded-md p-2"
                     >
-                      {getFileName(file)}
-                    </a>
-                  ) : canOpenPreview ? (
-                    <button
-                      data-slot="artifact-preview-trigger"
-                      type="button"
-                      className="focus-visible:ring-ring/50 cursor-pointer rounded-sm text-left [overflow-wrap:anywhere] outline-none focus-visible:ring-[3px]"
-                    >
-                      {getFileName(file)}
-                    </button>
-                  ) : (
-                    getFileName(file)
-                  )}
-                </div>
-                <div className="absolute top-2 -left-0.5">
-                  {getFileIcon(file, "size-6")}
-                </div>
-              </CardTitle>
-              <CardDescription className="min-w-0 pl-8 text-xs">
-                {getFileExtensionDisplayName(file)} file
-              </CardDescription>
-              <CardAction className="col-start-1 row-start-3 self-center justify-self-start @sm:col-start-2 @sm:row-start-1 @sm:justify-self-end">
-                {!conversation.locked &&
-                  skillInstallEnabled &&
-                  file.endsWith(".skill") &&
-                  canInstallSkill && (
+                      {getFileIcon(file, "size-4")}
+                    </span>
+                    <span className="min-w-0 wrap-anywhere">
+                      <span className="block font-medium">{name}</span>
+                      <span className="text-muted-foreground block text-xs font-normal">
+                        {info}
+                      </span>
+                    </span>
+                  </Button>
+                  {!conversation.locked && !moving && (
                     <Button
+                      type="button"
                       variant="ghost"
-                      disabled={installingFile === file || staticWebsiteOnly}
-                      onClick={(e) => handleInstallSkill(e, file)}
+                      size="icon"
+                      aria-label={t.reply.downloadFile(name)}
+                      onClick={() => downloadFile(file)}
                     >
-                      {installingFile === file ? (
-                        <LoaderIcon className="size-4 animate-spin" />
-                      ) : (
-                        <PackageIcon className="size-4" />
-                      )}
-                      {t.common.install}
+                      <DownloadIcon />
                     </Button>
                   )}
-                {!conversation.locked && !moving && (
-                  <Button variant="ghost" asChild>
-                    <a
-                      href={urlOfArtifact({
-                        filepath: file,
-                        threadId: threadId,
-                        download: true,
-                      })}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <DownloadIcon className="size-4" />
-                      {t.common.download}
-                    </a>
-                  </Button>
-                )}
-              </CardAction>
-            </CardHeader>
-            {conversation.detail &&
-              !conversation.locked &&
-              (moving ? (
-                <p className="text-sm" role="status">
-                  {t.agentInstances.filesBusy(conversation.detail.name)}
-                </p>
-              ) : (
-                <SynthFileActions
-                  synth={conversation.detail}
-                  threadId={threadId}
-                  file={file}
-                />
-              ))}
-          </Card>
-        ))}
+                  {!conversation.locked &&
+                    skillInstallEnabled &&
+                    file.endsWith(".skill") &&
+                    canInstallSkill && (
+                      <Button
+                        variant="ghost"
+                        disabled={installingFile === file || staticWebsiteOnly}
+                        onClick={(event) => handleInstallSkill(event, file)}
+                      >
+                        {installingFile === file ? (
+                          <LoaderIcon className="animate-spin" />
+                        ) : (
+                          <PackageIcon />
+                        )}
+                        {t.common.install}
+                      </Button>
+                    )}
+                </div>
+                {conversation.detail &&
+                  !conversation.locked &&
+                  (moving ? (
+                    <p className="text-sm" role="status">
+                      {t.agentInstances.filesBusy(conversation.detail.name)}
+                    </p>
+                  ) : (
+                    <SynthFileActions
+                      synth={conversation.detail}
+                      threadId={threadId}
+                      file={file}
+                    />
+                  ))}
+              </Card>
+            </li>
+          );
+        })}
       </ul>
+      {bulkDownloadEnabled &&
+        downloadCount > 1 &&
+        !conversation.locked &&
+        !moving &&
+        !staticWebsiteOnly && (
+          <div className="flex flex-col items-start gap-1">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={downloadingArchive}
+              onClick={() => {
+                if (canDownloadArchive) {
+                  void handleDownloadArchive();
+                } else {
+                  files.forEach(downloadFile);
+                }
+              }}
+            >
+              {downloadingArchive ? (
+                <LoaderIcon className="animate-spin" />
+              ) : (
+                <DownloadIcon />
+              )}
+              {downloadCount === 2
+                ? t.reply.downloadBoth
+                : t.reply.downloadAll(downloadCount)}
+            </Button>
+            {canDownloadArchive && (
+              <p className="text-muted-foreground text-xs">
+                {t.artifactArchive.currentVersionNotice}
+              </p>
+            )}
+          </div>
+        )}
       {conversation.locked && conversation.sentence && (
         <p>{conversation.sentence}</p>
       )}
