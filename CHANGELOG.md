@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.111] - 2026-12-08
+
+### Workspace
+
+- Click or tap an empty part of the message box to focus the draft, with or
+  without a selected skill. New chat supports this above the toolbar while
+  its scripts load.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.110.
+
 ## [2.2.0+hartmesh.110] - 2026-12-08
 
 ### Workspace
