@@ -2,6 +2,9 @@
 
 import {
   createContext,
+  startTransition,
+  use,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -13,7 +16,13 @@ import type { Locale } from "@/core/i18n";
 import type { Translations } from "@/core/i18n/locales";
 import { DEFAULT_PRODUCT_NAME } from "@/core/product";
 
-import { clientTranslations } from "./client-translations";
+import { createEnUS } from "./locales/en-US";
+
+let chinese: Promise<typeof createEnUS> | undefined;
+function loadChinese() {
+  chinese ??= import("./locales/zh-CN").then(({ createZhCN }) => createZhCN);
+  return chinese;
+}
 
 export interface I18nContextType {
   locale: Locale;
@@ -33,11 +42,12 @@ export function I18nProvider({
   /** Read by the server layout from `GET /api/v1/auth/product`; a plain string, so it crosses the RSC boundary. */
   productName?: string;
 }) {
-  const [locale, setLocale] = useState<Locale>(initialLocale);
-  const t = useMemo(
-    () => clientTranslations[locale](productName),
-    [locale, productName],
-  );
+  const [locale, setCurrentLocale] = useState<Locale>(initialLocale);
+  const setLocale = useCallback((next: Locale) => {
+    startTransition(() => setCurrentLocale(next));
+  }, []);
+  const factory = locale === "zh-CN" ? use(loadChinese()) : createEnUS;
+  const t = useMemo(() => factory(productName), [factory, productName]);
 
   useEffect(() => {
     document.documentElement.lang = locale;

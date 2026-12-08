@@ -12,8 +12,6 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useI18n } from "@/core/i18n/hooks";
-import { enUS } from "@/core/i18n/locales/en-US";
-import { zhCN } from "@/core/i18n/locales/zh-CN";
 import {
   saveTelegramSettings,
   type Settings,
@@ -27,8 +25,8 @@ import {
 } from "./setup-dialog-store";
 
 const LANGUAGES = [
-  { value: "en-US", label: enUS.locale.localName },
-  { value: "zh-CN", label: zhCN.locale.localName },
+  { value: "en-US", label: "English" },
+  { value: "zh-CN", label: "中文" },
 ];
 
 /** Every zone the browser knows, and the stored one even if it knows no such zone. */

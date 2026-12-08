@@ -5,7 +5,7 @@ import { useEffect } from "react";
 import { useI18nContext } from "./context";
 import { getLocaleFromCookie, setLocaleInCookie } from "./cookies";
 
-import { detectLocale, normalizeLocale, type Locale } from "./index";
+import { detectLocale, normalizeLocale, type Locale } from "./locale";
 
 export function useI18n() {
   const { locale, setLocale, t } = useI18nContext();

@@ -16,6 +16,7 @@ import { toast } from "sonner";
 import type { PromptInputMessage } from "@/components/ai-elements/prompt-input";
 
 import { isAttachedPath } from "../agent-instances/attached-paths";
+import { hasFinalAgentAnswer } from "../agent-instances/newest-run";
 import {
   readRefusal,
   refusalSentence,
@@ -79,6 +80,7 @@ import {
   patchThread,
   type ThreadMetadataPatch,
 } from "./api";
+import { useFirstReply } from "./first-reply";
 import { runFlagsForThread } from "./run-context";
 import {
   fetchRunInputState,
@@ -125,6 +127,7 @@ export type ThreadStreamOptions = {
   onSend?: (threadId: string) => void;
   inlineSendFailures?: boolean;
   conversationView?: boolean;
+  firstReplyAccount?: string;
   onStart?: (threadId: string, runId: string) => void;
   /** Every admitted run; onStart retains its once-per-conversation behavior. */
   onAdmitted?: (threadId: string, runId: string) => void;
@@ -1914,12 +1917,17 @@ export function useThreadStream({
   onSend,
   inlineSendFailures = false,
   conversationView = false,
+  firstReplyAccount,
   onStart,
   onAdmitted,
   onFinish,
   runInputs: runInputOwner,
 }: ThreadStreamOptions) {
   const { t } = useI18n();
+  const { remember: rememberFirstReply } = useFirstReply(
+    isMock ? undefined : firstReplyAccount,
+    false,
+  );
   const agentBound = useRef(agentInstanceId);
   agentBound.current = agentInstanceId;
   const [agentRunRefusal, setAgentRunRefusal] =
@@ -2052,6 +2060,20 @@ export function useThreadStream({
     initialReadDeadline: conversationView,
     pendingSupersededRunIds,
   });
+
+  useEffect(() => {
+    if (
+      history.some(
+        (message) =>
+          message.type === "ai" &&
+          getTurnOutcome(message.additional_kwargs?.turn_outcome) ===
+            "finished" &&
+          hasFinalAgentAnswer([message]),
+      )
+    ) {
+      rememberFirstReply();
+    }
+  }, [history, rememberFirstReply]);
 
   // Keep listeners ref updated with latest callbacks
   useEffect(() => {
@@ -2586,6 +2608,12 @@ export function useThreadStream({
       )
         return;
       if (threadIdRef.current) clearTurnProgress(threadIdRef.current);
+      if (
+        !stoppingThreadIdRef.current &&
+        hasFinalAgentAnswer(state.values.messages)
+      ) {
+        rememberFirstReply();
+      }
       try {
         listeners.current.onFinish?.(state.values);
       } catch (error) {

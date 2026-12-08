@@ -25,8 +25,6 @@ import { useAuth } from "@/core/auth/AuthProvider";
 import type { ExecutionReason } from "@/core/features/api";
 import { useAgentInstances, useTelegram } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
-import { enUS } from "@/core/i18n/locales/en-US";
-import { zhCN } from "@/core/i18n/locales/zh-CN";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 import {
   addTelegramBot,
@@ -641,10 +639,7 @@ function DoneScreen({
           instances: discovery.instances,
         }).filter((row) => row.bot === null);
 
-  const language =
-    settings?.locale === "zh-CN"
-      ? zhCN.locale.localName
-      : enUS.locale.localName;
+  const language = settings?.locale === "zh-CN" ? "中文" : "English";
 
   return (
     <section className="space-y-3">

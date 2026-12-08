@@ -1,7 +1,7 @@
 import { formatDistanceToNow } from "date-fns";
 import { enUS as dateFnsEnUS, zhCN as dateFnsZhCN } from "date-fns/locale";
 
-import { detectLocale, normalizeLocale, type Locale } from "@/core/i18n";
+import { detectLocale, normalizeLocale, type Locale } from "@/core/i18n/locale";
 import { getLocaleFromCookie } from "@/core/i18n/cookies";
 
 function getDateFnsLocale(locale: Locale) {

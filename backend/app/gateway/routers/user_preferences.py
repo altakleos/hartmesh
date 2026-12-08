@@ -29,6 +29,7 @@ class Preferences(BaseModel):
     # are written in it; without it they use
     # ``channel_connections.notification_locale``.
     locale: NotificationLocale | None = None
+    first_reply_completed: bool | None = None
 
 
 async def _owner(request: Request, expected_user: str) -> str:

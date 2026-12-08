@@ -206,6 +206,20 @@ effect on existing connections, and tell users when new scopes require reconnect
 A package GHCR creates is private until its visibility is changed in the
 package's settings; do that once for each of the five images.
 
+### New chat performance
+
+When the release changes New chat or its startup path, run the production
+mobile performance check before publishing:
+
+```bash
+cd frontend-hm
+pnpm exec playwright test -c playwright.new-chat-performance.config.ts
+pnpm perf:check
+```
+
+The browser test verifies typing, the caret and successful submission across
+three cold loads. The asset check limits the scripts the initial document links.
+
 ### Docker acceptance
 
 With Docker, the frontend test dependencies, and Playwright Chromium already

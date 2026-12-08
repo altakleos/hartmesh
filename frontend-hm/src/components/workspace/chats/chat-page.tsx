@@ -2,7 +2,16 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { notFound, useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { toast } from "sonner";
 
 import { type PromptInputMessage } from "@/components/ai-elements/prompt-input";
@@ -17,19 +26,14 @@ import {
 } from "@/components/workspace/input-box";
 import { AgentAvailabilityNotice } from "@/components/workspace/instances/agent-header";
 import { ConnectionDisclosure } from "@/components/workspace/instances/instance-connections";
-import {
-  MessageList,
-  MESSAGE_LIST_DEFAULT_PADDING_BOTTOM,
-} from "@/components/workspace/messages";
 import { ThreadContext } from "@/components/workspace/messages/context";
 import { usePersonName } from "@/components/workspace/person-name";
 import { SharedHistoryBoundary } from "@/components/workspace/shared-conversations/history";
-import { SidecarProvider } from "@/components/workspace/sidecar";
+import { SidecarProvider } from "@/components/workspace/sidecar/context";
 import { TelegramWelcomeCard } from "@/components/workspace/telegram/welcome-card";
 import { ThreadRunInputs } from "@/components/workspace/thread-run-inputs";
 import { TodoList } from "@/components/workspace/todo-list";
 import { useActiveGoal } from "@/components/workspace/use-active-goal";
-import { Welcome } from "@/components/workspace/welcome";
 import { useConversationAttachments } from "@/core/agent-instances/conversation-attachments";
 import {
   useConversationDetails,
@@ -57,6 +61,7 @@ import {
   useBranding,
 } from "@/core/features";
 import { fileAreaNotice } from "@/core/file-areas/storage-state";
+import { useProductName } from "@/core/i18n/context";
 import { useI18n } from "@/core/i18n/hooks";
 import {
   buildHumanInputResponseText,
@@ -70,6 +75,7 @@ import { useNotification } from "@/core/notification/hooks";
 import { useLocalSettings, useThreadSettings } from "@/core/settings";
 import { subagentBatchesKey } from "@/core/subagent-batches";
 import type { AgentTarget } from "@/core/telegram-bots/web-pages";
+import { useFirstReply } from "@/core/threads/first-reply";
 import {
   useBranchThread,
   useThreadMetadata,
@@ -87,6 +93,7 @@ import { ConversationFileDropHint } from "./conversation-file-drop-hint";
 import { ConversationFilesContext } from "./conversation-files";
 import { ConversationHeader } from "./conversation-header";
 import { ConversationPrivacy } from "./conversation-privacy";
+import { EarlyChatComposer, type EarlyDraft } from "./early-chat-composer";
 import { FilesStateNotice } from "./files-state-notice";
 import { InstanceRunNotice } from "./instance-run-notice";
 import { useSpecificChatMode } from "./use-chat-mode";
@@ -94,8 +101,17 @@ import { useConversationStop } from "./use-conversation-stop";
 import { usePrewarmWorkspace } from "./use-prewarm-workspace";
 import { useThreadChat } from "./use-thread-chat";
 
+const MessageList = lazy(() =>
+  import("@/components/workspace/messages/message-list").then(
+    ({ MessageList }) => ({
+      default: MessageList,
+    }),
+  ),
+);
+
 export default function ChatPage() {
   const { t } = useI18n();
+  const product = useProductName();
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const runInputsEnabled = useRunInputsEnabled(!!user);
@@ -115,6 +131,10 @@ export default function ChatPage() {
   // the moment the user submits so the UI animates immediately, even though
   // `isNewThread` stays true until the backend actually creates the thread.
   const [isWelcomeMode, setIsWelcomeMode] = useState(isNewThread);
+  const { isFirstVisit } = useFirstReply(
+    isMock ? undefined : user?.id,
+    isWelcomeMode,
+  );
   const [settings, setSettings] = useThreadSettings(threadId);
   const [localSettings] = useLocalSettings();
   const { enabled: browserControlEnabled } = useBrowserControlEnabled();
@@ -136,11 +156,23 @@ export default function ChatPage() {
   const binding = identity.agent;
   const legacyCapabilities = identity.legacyCapabilities;
   const branchThread = useBranchThread();
-  const mountedRef = useRef(false);
+  const [composerMounted, setComposerMounted] = useState(false);
+  const initialInput = useRef<HTMLTextAreaElement>(null);
+  const initialDraft = useRef<EarlyDraft>(null);
   useSpecificChatMode();
 
-  useEffect(() => {
-    mountedRef.current = true;
+  useLayoutEffect(() => {
+    const input = initialInput.current;
+    if (input) {
+      initialDraft.current = {
+        text: input.value,
+        start: input.selectionStart,
+        end: input.selectionEnd,
+        direction: input.selectionDirection,
+        focused: document.activeElement === input,
+      };
+    }
+    setComposerMounted(true);
   }, []);
 
   // Keep welcome layout in sync when navigating between threads (sidebar
@@ -184,6 +216,7 @@ export default function ChatPage() {
     activeRunId,
     activeRunStartedAt,
   } = useThreadStream({
+    firstReplyAccount: user?.id,
     inlineSendFailures: true,
     conversationView: true,
     threadId: isNewThread ? undefined : threadId,
@@ -541,7 +574,11 @@ export default function ChatPage() {
           isMock={isMock}
           enabled={legacyCapabilities}
         >
-          <ChatBox threadId={threadId} browserEnabled={browserEnabled}>
+          <ChatBox
+            threadId={threadId}
+            browserEnabled={browserEnabled}
+            initialNewChat={isWelcomeMode && !composerMounted}
+          >
             <div className="relative flex size-full min-h-0 flex-col">
               {binding && (
                 <ConversationFileDropHint
@@ -589,108 +626,155 @@ export default function ChatPage() {
                   <ConversationLoadNotice />
                 ) : (
                   <>
-                    <div className="flex min-h-0 flex-1 justify-center">
-                      {binding && !hasThreadMessages && !isHistoryLoading ? (
-                        <AgentWelcome
-                          key={`${user?.id}:${threadId}:${binding.id}`}
-                          binding={binding}
-                          detail={instance}
-                          threadId={threadId}
-                        />
-                      ) : (
-                        <SharedHistoryBoundary
-                          thread={threadId}
-                          messages={thread.messages}
-                          agent={binding}
-                        >
-                          <MessageList
-                            sentTurn={sentTurn}
-                            activeRunId={activeRunId}
-                            activeRunStartedAt={activeRunStartedAt}
-                            agentTarget={agentTarget}
-                            synth={synthConversation ? instance : null}
-                            givesAssignments={
-                              people.kind === "conversation" && !withdrawn
-                            }
-                            showPackageOrigins={
-                              !isMock && agentTarget?.kind === "agent"
-                            }
-                            archiveDownloadsEnabled={
-                              legacyCapabilities &&
-                              (isNewThread ||
-                                isMock ||
-                                threadMetadata.data != null)
-                            }
-                            className="size-full"
-                            testId="main-message-list"
-                            threadId={threadId}
-                            thread={thread}
-                            enableConversationOutline
-                            replyIssues={replyIssues}
-                            paddingBottom={MESSAGE_LIST_DEFAULT_PADDING_BOTTOM}
-                            hasMoreHistory={hasMoreHistory}
-                            loadMoreHistory={loadMoreHistory}
-                            isHistoryLoading={isHistoryLoading}
-                            tokenUsageInlineMode={tokenUsageInlineMode}
-                            canRegenerate={
-                              !isNewThread &&
-                              !isMock &&
-                              env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
-                              !isUploading &&
-                              !thread.isLoading
-                            }
-                            onRegenerateMessage={handleRegenerate}
-                            canEdit={
-                              !isNewThread &&
-                              !isMock &&
-                              env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
-                              !isUploading &&
-                              !thread.isLoading &&
-                              !branchThread.isPending &&
-                              !hasGoal &&
-                              !hasOpenHumanInputCard
-                            }
-                            onEditAndRegenerateMessage={handleEditAndRegenerate}
-                            onSubmitHumanInput={
-                              isMock ||
-                              agentDisabled ||
-                              env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true"
-                                ? undefined
-                                : handleSubmitHumanInput
-                            }
-                            synthReader={
-                              synthConversation ? (user?.id ?? "") : undefined
-                            }
-                            notices={notices}
-                            messageTimes={messageTimes}
-                            canBranch={
-                              !isNewThread &&
-                              !isMock &&
-                              env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
-                              !isUploading &&
-                              !thread.isLoading &&
-                              !branchThread.isPending
-                            }
-                            onBranchTurn={
-                              conversationBranches(
-                                binding,
-                                people.kind,
-                                sendBlock,
-                              )
-                                ? handleBranchTurn
-                                : undefined
-                            }
-                          />
-                        </SharedHistoryBoundary>
+                    <div
+                      className={cn(
+                        "flex min-h-0 flex-1 justify-center",
+                        isWelcomeMode && "hidden",
                       )}
+                    >
+                      {!isWelcomeMode &&
+                        (binding && !hasThreadMessages && !isHistoryLoading ? (
+                          <AgentWelcome
+                            key={`${user?.id}:${threadId}:${binding.id}`}
+                            binding={binding}
+                            detail={instance}
+                            threadId={threadId}
+                          />
+                        ) : (
+                          <SharedHistoryBoundary
+                            thread={threadId}
+                            messages={thread.messages}
+                            agent={binding}
+                          >
+                            <Suspense
+                              fallback={
+                                <div
+                                  className="w-full max-w-[720px] overflow-auto px-4 py-3"
+                                  aria-label={t.common.conversation}
+                                >
+                                  {thread.messages.flatMap((message, index) => {
+                                    if (
+                                      (message.type !== "human" &&
+                                        message.type !== "ai") ||
+                                      isHiddenFromUIMessage(message)
+                                    )
+                                      return [];
+                                    const text = textOfMessage(message);
+                                    return text
+                                      ? [
+                                          <p
+                                            className="my-3 break-words whitespace-pre-wrap"
+                                            key={message.id ?? index}
+                                          >
+                                            {text}
+                                          </p>,
+                                        ]
+                                      : [];
+                                  })}
+                                </div>
+                              }
+                            >
+                              <MessageList
+                                sentTurn={sentTurn}
+                                activeRunId={activeRunId}
+                                activeRunStartedAt={activeRunStartedAt}
+                                agentTarget={agentTarget}
+                                synth={synthConversation ? instance : null}
+                                givesAssignments={
+                                  people.kind === "conversation" && !withdrawn
+                                }
+                                showPackageOrigins={
+                                  !isMock && agentTarget?.kind === "agent"
+                                }
+                                archiveDownloadsEnabled={
+                                  legacyCapabilities &&
+                                  (isNewThread ||
+                                    isMock ||
+                                    threadMetadata.data != null)
+                                }
+                                className="size-full"
+                                testId="main-message-list"
+                                threadId={threadId}
+                                thread={thread}
+                                enableConversationOutline
+                                replyIssues={replyIssues}
+                                hasMoreHistory={hasMoreHistory}
+                                loadMoreHistory={loadMoreHistory}
+                                isHistoryLoading={isHistoryLoading}
+                                tokenUsageInlineMode={tokenUsageInlineMode}
+                                canRegenerate={
+                                  !isNewThread &&
+                                  !isMock &&
+                                  env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !==
+                                    "true" &&
+                                  !isUploading &&
+                                  !thread.isLoading
+                                }
+                                onRegenerateMessage={handleRegenerate}
+                                canEdit={
+                                  !isNewThread &&
+                                  !isMock &&
+                                  env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !==
+                                    "true" &&
+                                  !isUploading &&
+                                  !thread.isLoading &&
+                                  !branchThread.isPending &&
+                                  !hasGoal &&
+                                  !hasOpenHumanInputCard
+                                }
+                                onEditAndRegenerateMessage={
+                                  handleEditAndRegenerate
+                                }
+                                onSubmitHumanInput={
+                                  isMock ||
+                                  agentDisabled ||
+                                  env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true"
+                                    ? undefined
+                                    : handleSubmitHumanInput
+                                }
+                                synthReader={
+                                  synthConversation
+                                    ? (user?.id ?? "")
+                                    : undefined
+                                }
+                                notices={notices}
+                                messageTimes={messageTimes}
+                                canBranch={
+                                  !isNewThread &&
+                                  !isMock &&
+                                  env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !==
+                                    "true" &&
+                                  !isUploading &&
+                                  !thread.isLoading &&
+                                  !branchThread.isPending
+                                }
+                                onBranchTurn={
+                                  conversationBranches(
+                                    binding,
+                                    people.kind,
+                                    sendBlock,
+                                  )
+                                    ? handleBranchTurn
+                                    : undefined
+                                }
+                              />
+                            </Suspense>
+                          </SharedHistoryBoundary>
+                        ))}
                     </div>
                     <div
                       className={cn(
                         "right-0 bottom-0 left-0 z-30 flex justify-center px-3 sm:px-4",
                         "relative shrink-0 pb-4",
+                        isWelcomeMode && "grow pb-2",
                       )}
                     >
-                      <div className="relative w-full max-w-[720px]">
+                      <div
+                        className={cn(
+                          "relative w-full max-w-[720px]",
+                          isWelcomeMode && "flex flex-col",
+                        )}
+                      >
                         {(hasGoal || hasTodos) && (
                           <div
                             className={cn(
@@ -715,7 +799,7 @@ export default function ChatPage() {
                             </div>
                           </div>
                         )}
-                        {mountedRef.current ? (
+                        {composerMounted ? (
                           <>
                             {binding && <div ref={setBatchNoticeContainer} />}
                             {sendNotice && <div role="alert">{sendNotice}</div>}
@@ -825,10 +909,12 @@ export default function ChatPage() {
                                     : "ready"
                               }
                               context={settings.context}
-                              extraHeader={
-                                isWelcomeMode &&
-                                !hasGoal &&
-                                !hasTodos && <Welcome />
+                              firstVisit={isWelcomeMode && isFirstVisit}
+                              newChatHeading={
+                                isWelcomeMode ? t.newChat.heading : undefined
+                              }
+                              earlyDraft={
+                                isNewThread ? initialDraft.current : null
                               }
                               extraFooter={
                                 isWelcomeMode &&
@@ -862,6 +948,21 @@ export default function ChatPage() {
                                 kind={people.kind}
                               />
                             )}
+                          </>
+                        ) : isWelcomeMode ? (
+                          <>
+                            <div className="flex grow flex-col justify-end px-2 pb-5 md:justify-center md:px-5">
+                              <h1 className="text-[22px] font-semibold">
+                                {t.newChat.heading}
+                              </h1>
+                              <p
+                                className="text-muted-foreground mt-3"
+                                role="status"
+                              >
+                                {t.newChat.gettingReady(product)}
+                              </p>
+                            </div>
+                            <EarlyChatComposer input={initialInput} />
                           </>
                         ) : (
                           <div

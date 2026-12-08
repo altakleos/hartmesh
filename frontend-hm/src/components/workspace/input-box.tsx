@@ -6,6 +6,7 @@ import type { ChatStatus } from "ai";
 import {
   Loader2Icon,
   MicIcon,
+  PencilIcon,
   PaperclipIcon,
   FolderOpenIcon,
   SparklesIcon,
@@ -150,6 +151,7 @@ import { ComposerOptions } from "./chats/composer-options";
 import { ComposerStatus, composerUploadSize } from "./chats/composer-status";
 import { ConversationActionRow } from "./chats/conversation-action-row";
 import { ConversationFilePicker } from "./chats/conversation-file-picker";
+import type { EarlyDraft } from "./chats/early-chat-composer";
 import { FilesStateNotice } from "./chats/files-state-notice";
 import {
   abortGoalRequest,
@@ -171,7 +173,8 @@ import {
   type SlashSuggestion,
 } from "./input-box-helpers";
 import { useThread } from "./messages/context";
-import { ReferenceAttachmentSummary, useMaybeSidecar } from "./sidecar";
+import { useMaybeSidecar } from "./sidecar/context";
+import { ReferenceAttachmentSummary } from "./sidecar/reference-attachments";
 import { SlashSkillChip } from "./slash-skill-chip";
 import { Tooltip } from "./tooltip";
 import {
@@ -310,6 +313,9 @@ export function InputBox({
   defaultModelName,
   defaultModelLoading = false,
   initialValue,
+  firstVisit,
+  newChatHeading,
+  earlyDraft,
   onContextChange,
   onFollowupsVisibilityChange,
   onGoalChange,
@@ -380,6 +386,9 @@ export function InputBox({
   /** Wait for the agent default before replacing an unavailable saved model. */
   defaultModelLoading?: boolean;
   initialValue?: string;
+  firstVisit?: boolean;
+  newChatHeading?: string;
+  earlyDraft?: EarlyDraft | null;
   onContextChange?: (
     context: Omit<
       AgentThreadContext,
@@ -570,6 +579,9 @@ export function InputBox({
   );
   const promptRootRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const restoredEarlyFocus = useRef<EarlyDraft>(null);
+  const newChatAttachmentStarter = useRef<HTMLElement>(null);
+  const [attachmentsOpen, setAttachmentsOpen] = useState(false);
   const inlineSkillTextRef = useRef<HTMLSpanElement | null>(null);
   const inlineSkillComposingRef = useRef(false);
   const goalRequestStateRef = useRef(createGoalRequestState());
@@ -1018,10 +1030,11 @@ export function InputBox({
     }
     promptHistoryIndexRef.current = null;
     promptHistoryDraftRef.current = "";
-    setTextInput("");
+    const initialText = previous ? "" : earlyDraft?.text;
+    setTextInput(initialText ?? "");
     setSelectedSlashSkill(null);
     setInputPolishUndo(null);
-    setHydratedDraftKey(null);
+    setHydratedDraftKey(initialText ? draftKey : null);
     pendingDraftSubmissionKeyRef.current = null;
     latestDraftRef.current = null;
     invalidateDraftSaveTimer();
@@ -1030,6 +1043,7 @@ export function InputBox({
     draftKey,
     draftThreadId,
     threadId,
+    earlyDraft,
     flushLatestDraft,
     invalidateDraftSaveTimer,
     setTextInput,
@@ -1085,6 +1099,25 @@ export function InputBox({
     skillsLoading,
     textInput.value,
   ]);
+
+  useLayoutEffect(() => {
+    if (
+      !earlyDraft?.focused ||
+      restoredEarlyFocus.current === earlyDraft ||
+      hydratedDraftKey !== draftKey ||
+      (earlyDraft.text && textInput.value !== earlyDraft.text)
+    )
+      return;
+    const textarea = textareaRef.current;
+    if (!textarea || textarea.disabled) return;
+    restoredEarlyFocus.current = earlyDraft;
+    textarea.focus({ preventScroll: true });
+    textarea.setSelectionRange(
+      earlyDraft.start,
+      earlyDraft.end,
+      earlyDraft.direction,
+    );
+  }, [draftKey, earlyDraft, textInput.value, disabled, hydratedDraftKey]);
 
   useEffect(() => {
     if (hydratedDraftKey !== draftKey) {
@@ -2575,6 +2608,7 @@ export function InputBox({
       className={cn(
         "relative flex min-w-0 flex-col",
         isWelcomeMode ? "gap-4" : "gap-2",
+        newChatHeading && "min-h-0 grow",
       )}
     >
       {showFollowups && (
@@ -2653,6 +2687,47 @@ export function InputBox({
               );
             })}
           </div>
+        </div>
+      )}
+      {newChatHeading && (
+        <div className="flex grow flex-col justify-end px-2 md:justify-center md:px-5">
+          <h1 className="text-[22px] font-semibold">{newChatHeading}</h1>
+          {firstVisit && (
+            <div className="mt-3 grid gap-2" data-testid="new-chat-starters">
+              <ConversationActionRow
+                className="bg-surface border-input [&>svg]:text-primary [&>svg]:bg-primary/10 rounded-[var(--card-radius)] border px-3 py-3 font-semibold [&_span>span]:font-normal [&>svg]:size-9 [&>svg]:rounded-lg [&>svg]:p-2"
+                icon={<PaperclipIcon />}
+                detail={t.newChat.attachDetail}
+                disabled={!canAddAttachments}
+                onClick={(event) => {
+                  newChatAttachmentStarter.current = event.currentTarget;
+                  setAttachmentsOpen(true);
+                }}
+              >
+                {t.newChat.attach}
+              </ConversationActionRow>
+              {(voiceInputSupported || showRecording) && (
+                <ConversationActionRow
+                  className="bg-surface border-input [&>svg]:text-primary [&>svg]:bg-primary/10 rounded-[var(--card-radius)] border px-3 py-3 font-semibold [&_span>span]:font-normal [&>svg]:size-9 [&>svg]:rounded-lg [&>svg]:p-2"
+                  icon={<MicIcon />}
+                  detail={t.newChat.voiceDetail}
+                  disabled={composerLocked}
+                  onClick={showRecording ? toggleRecording : toggleVoiceInput}
+                >
+                  {t.newChat.voice}
+                </ConversationActionRow>
+              )}
+              <ConversationActionRow
+                className="bg-surface border-input [&>svg]:text-primary [&>svg]:bg-primary/10 rounded-[var(--card-radius)] border px-3 py-3 font-semibold [&_span>span]:font-normal [&>svg]:size-9 [&>svg]:rounded-lg [&>svg]:p-2"
+                icon={<PencilIcon />}
+                detail={t.newChat.typeDetail}
+                disabled={composerLocked}
+                onClick={() => textareaRef.current?.focus()}
+              >
+                {t.newChat.type}
+              </ConversationActionRow>
+            </div>
+          )}
         </div>
       )}
       {extraHeader && <div className="flex justify-center">{extraHeader}</div>}
@@ -3013,6 +3088,9 @@ export function InputBox({
           <PromptInputTools className="flex min-w-0 flex-1 flex-nowrap gap-0.5 sm:gap-1">
             {allowAttachments && (
               <AddAttachmentsButton
+                open={attachmentsOpen}
+                onOpenChange={setAttachmentsOpen}
+                returnFocus={newChatAttachmentStarter}
                 className="px-2!"
                 disabled={!canAddAttachments}
                 unavailable={attachmentsUnavailable}
@@ -3245,6 +3323,9 @@ function VoiceInputButton({
 }
 
 function AddAttachmentsButton({
+  open,
+  onOpenChange: setOpen,
+  returnFocus,
   className,
   disabled,
   disabledReason,
@@ -3255,6 +3336,9 @@ function AddAttachmentsButton({
   openPicker,
   pickerFull,
 }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  returnFocus: React.RefObject<HTMLElement | null>;
   className?: string;
   disabled?: boolean;
   disabledReason?: string;
@@ -3267,7 +3351,6 @@ function AddAttachmentsButton({
 }) {
   const { t, locale } = useI18n();
   const attachments = usePromptInputAttachments();
-  const [open, setOpen] = useState(false);
   const label = agentName
     ? t.composer.attachFor(agentName)
     : t.composer.attachTitle;
@@ -3276,6 +3359,9 @@ function AddAttachmentsButton({
       <DialogTrigger asChild>
         <PromptInputButton
           type="button"
+          onClick={() => {
+            returnFocus.current = null;
+          }}
           aria-label={t.composer.attach}
           className={cn("min-h-11 gap-1 px-2!", className)}
           data-testid="add-attachments-button"
@@ -3289,7 +3375,7 @@ function AddAttachmentsButton({
           {t.composer.attach}
         </PromptInputButton>
       </DialogTrigger>
-      <DialogContent aria-describedby={undefined}>
+      <DialogContent aria-describedby={undefined} returnFocus={returnFocus}>
         <DialogHeader>
           <DialogTitle>{label}</DialogTitle>
         </DialogHeader>

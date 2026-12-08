@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@rstest/core";
 
 import {
+  containsChineseDictionary,
   createBuildEnvironment,
   evaluateBudgets,
   extractAssetPaths,
@@ -11,6 +12,16 @@ import {
 describe("route asset measurement", () => {
   it("covers every approved representative route", () => {
     expect(ROUTES).toContain("/login");
+    expect(ROUTES).toContain("/workspace/chats/new");
+  });
+
+  it("detects the compiled Chinese dictionary in linked scripts", () => {
+    expect(containsChineseDictionary('const locale={localName:"中文"}')).toBe(
+      true,
+    );
+    expect(
+      containsChineseDictionary('const locale={localName:"English"}'),
+    ).toBe(false);
   });
 
   it("removes an inherited static-mode flag from the normal build", () => {

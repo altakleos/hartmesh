@@ -21,6 +21,7 @@ import {
   Users,
   UserRound,
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type ReactNode } from "react";
@@ -75,13 +76,18 @@ import { cn } from "@/lib/utils";
 
 import { ConversationActionRow } from "./conversation-action-row";
 import { ConversationFileList } from "./conversation-file-list";
-import { ConversationFilesPanel } from "./conversation-files-panel";
 import { ConversationPeople } from "./conversation-people";
 import { ConversationRenameDialog } from "./conversation-rename-dialog";
 import {
   mayRemoveConversation,
   RemoveConversationDialog,
 } from "./remove-conversation";
+
+const ConversationFilesPanel = dynamic(() =>
+  import("./conversation-files-panel").then(
+    (module) => module.ConversationFilesPanel,
+  ),
+);
 
 type View =
   | "menu"
