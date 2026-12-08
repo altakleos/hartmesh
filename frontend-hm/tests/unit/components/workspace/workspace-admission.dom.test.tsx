@@ -26,11 +26,15 @@ rs.mock("next/headers", () => ({
 }));
 rs.mock("next/navigation", () => ({
   useRouter: () => ({ push: () => undefined }),
+  useParams: () => ({}),
   usePathname: () => routing.pathname,
   useSearchParams: () => routing.searchParams,
 }));
 rs.mock("@/core/static-mode", () => ({ isStaticWebsiteOnly: () => false }));
-rs.mock("@/core/config", () => ({ getBackendBaseURL: () => "" }));
+rs.mock("@/core/config", () => ({
+  getBackendBaseURL: () => "",
+  getLangGraphBaseURL: () => "http://localhost",
+}));
 rs.mock("@/core/auth/server", () => ({
   getServerSideUser: async () => server.result,
 }));

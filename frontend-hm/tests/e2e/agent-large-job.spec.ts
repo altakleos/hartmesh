@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 
+import { openConversationMenu } from "./utils/conversation-menu";
 import { MOCK_THREAD_ID, mockLangGraphAPI } from "./utils/mock-api";
 
 test("a startup cancellation opens retained checks above the composer and stays dismissed after reload", async ({
@@ -83,8 +84,7 @@ test("a startup cancellation opens retained checks above the composer and stays 
   await notice.getByRole("button", { name: "Dismiss" }).click();
   await expect(notice).toHaveCount(0);
   await page.reload();
-  await expect(
-    page.getByRole("button", { name: "Batches", exact: true }),
-  ).toBeVisible();
+  await openConversationMenu(page);
+  await expect(page.getByTestId("subagent-batches-trigger")).toBeVisible();
   await expect(notice).toHaveCount(0);
 });

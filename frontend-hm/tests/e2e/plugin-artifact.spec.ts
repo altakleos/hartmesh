@@ -132,9 +132,7 @@ test(
         const range = document.createRange();
         range.selectNodeContents(element);
         const lines = Array.from(range.getClientRects());
-        const visible = element
-          .closest(".overflow-hidden")
-          ?.getBoundingClientRect();
+        const visible = element.closest("button")?.getBoundingClientRect();
         return (
           lines.length === 1 &&
           !!visible &&
