@@ -161,7 +161,7 @@ test("runtime identity across public entry and authenticated product information
     await rail.click();
   }
   await page.getByRole("button", { name: /settings and more/i }).click();
-  await page.getByRole("menuitem", { name: /About/ }).click();
+  await page.getByRole("button", { name: /About/ }).click();
   if (provider) {
     await expect(
       page.getByRole("heading", { name: product, exact: true }),

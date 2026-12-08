@@ -108,7 +108,6 @@ function ChatList({ messageSearch }: { messageSearch: boolean }) {
               aria-label={searchLabel}
               placeholder={searchLabel}
               maxLength={256}
-              autoFocus
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value);

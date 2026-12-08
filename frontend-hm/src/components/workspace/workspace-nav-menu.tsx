@@ -1,23 +1,28 @@
 "use client";
 
 import {
-  ChevronsUpDown,
+  ChevronRightIcon,
   DownloadIcon,
   InfoIcon,
+  LogOutIcon,
   Settings2Icon,
-  SettingsIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
-
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+  createContext,
+  useContext,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   SidebarMenu,
   SidebarMenuButton,
@@ -25,131 +30,158 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { useAuth } from "@/core/auth/AuthProvider";
-import type { User } from "@/core/auth/types";
 import { useI18n } from "@/core/i18n/hooks";
 import { isStaticWebsiteOnly } from "@/core/static-mode";
 
 import { AccountExportDialog } from "./account-export-dialog";
 import { ConnectionAttention } from "./connections/attention";
-import { PersonIdentity } from "./person-identity";
 import { useSettingsDialog } from "./settings";
 
-function NavMenuButtonContent({
-  isSidebarOpen,
-  user,
-  t,
-}: {
-  isSidebarOpen: boolean;
-  user: User | null;
-  t: ReturnType<typeof useI18n>["t"];
-}) {
-  return isSidebarOpen ? (
-    <div className="text-muted-foreground flex w-full items-center gap-2 text-left text-sm">
-      <SettingsIcon className="size-4 shrink-0" />
-      {user ? (
-        <PersonIdentity person={user} className="flex-1" />
-      ) : (
-        <span>{t.workspace.settingsAndMore}</span>
-      )}
-      <ChevronsUpDown className="text-muted-foreground ml-auto size-4 shrink-0" />
-    </div>
-  ) : (
-    <div className="flex size-full items-center justify-center">
-      <SettingsIcon className="text-muted-foreground size-4" />
-    </div>
+const AccountMenuContext = createContext<
+  ((trigger: HTMLButtonElement) => void) | null
+>(null);
+
+function initials(value: string): string {
+  return value
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((word) => Array.from(word)[0]?.toUpperCase() ?? "")
+    .join("");
+}
+
+export function WorkspaceAccountMenu({ children }: { children: ReactNode }) {
+  const { openSettings } = useSettingsDialog();
+  const { opener, isMobile, setOpenMobile } = useSidebar();
+  const { user, logout } = useAuth();
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const triggerRef = useRef<HTMLElement | null>(null);
+  const row = "min-h-12 w-full justify-start px-3";
+
+  return (
+    <AccountMenuContext.Provider
+      value={(trigger) => {
+        triggerRef.current = isMobile ? opener.current : trigger;
+        if (isMobile) setOpenMobile(false);
+        setOpen(true);
+      }}
+    >
+      {children}
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent returnFocus={triggerRef} className="md:max-w-[520px]">
+          <DialogHeader className="border-b pb-3">
+            <DialogTitle>
+              {user?.name ?? user?.email ?? t.workspace.settingsAndMore}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-1">
+            <DialogDescription className="mb-2 text-sm [overflow-wrap:anywhere]">
+              {user
+                ? t.workspace.signedInAs(user.email)
+                : t.workspace.settingsAndMore}
+            </DialogDescription>
+            <Button
+              type="button"
+              variant="ghost"
+              className={row}
+              onClick={() => {
+                setOpen(false);
+                openSettings("appearance");
+              }}
+            >
+              <Settings2Icon />
+              {t.common.settings}
+              <ConnectionAttention />
+            </Button>
+            {!isStaticWebsiteOnly() && (
+              <Button
+                type="button"
+                variant="ghost"
+                className={row}
+                onClick={() => {
+                  setOpen(false);
+                  setExportOpen(true);
+                }}
+              >
+                <DownloadIcon />
+                {t.accountExport.menuItem}
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              className={row}
+              onClick={() => {
+                setOpen(false);
+                openSettings("about");
+              }}
+            >
+              <InfoIcon />
+              {t.workspace.about}
+            </Button>
+            {!isStaticWebsiteOnly() && user && (
+              <div className="mt-2 border-t pt-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className={row}
+                  onClick={() => void logout()}
+                >
+                  <LogOutIcon />
+                  {t.workspace.logout}
+                </Button>
+              </div>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+      {exportOpen && <AccountExportDialog open onOpenChange={setExportOpen} />}
+    </AccountMenuContext.Provider>
   );
 }
 
 export function WorkspaceNavMenu() {
-  const { openSettings } = useSettingsDialog();
+  const open = useContext(AccountMenuContext);
   const { user } = useAuth();
-  const [mounted, setMounted] = useState(false);
-  const [exportOpen, setExportOpen] = useState(false);
-  const { open, isMobile } = useSidebar();
-  const isSidebarOpen = open || isMobile;
   const { t } = useI18n();
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  const name = user?.name ?? user?.email;
 
   return (
-    <>
-      <SidebarMenu className="w-full">
-        <SidebarMenuItem>
-          {mounted ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <SidebarMenuButton
-                  size="lg"
-                  aria-label={t.workspace.settingsAndMore}
-                  className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground h-auto min-h-12 group-data-[collapsible=icon]:min-h-0"
-                >
-                  <NavMenuButtonContent
-                    isSidebarOpen={isSidebarOpen}
-                    user={user}
-                    t={t}
-                  />
-                </SidebarMenuButton>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                className="w-(--radix-dropdown-menu-trigger-width) max-w-(--radix-dropdown-menu-content-available-width) min-w-56 rounded-lg"
-                align="end"
-                sideOffset={4}
-              >
-                {user && (
-                  <>
-                    <DropdownMenuLabel>
-                      <PersonIdentity person={user} />
-                    </DropdownMenuLabel>
-                    <DropdownMenuSeparator />
-                  </>
-                )}
-                <DropdownMenuGroup>
-                  <DropdownMenuItem
-                    onClick={() => {
-                      openSettings("appearance");
-                    }}
-                  >
-                    <Settings2Icon />
-                    {t.common.settings}
-                    <ConnectionAttention />
-                  </DropdownMenuItem>
-                  {/* A static demo has no Gateway to prepare it. */}
-                  {!isStaticWebsiteOnly() && (
-                    <DropdownMenuItem onClick={() => setExportOpen(true)}>
-                      <DownloadIcon />
-                      {t.accountExport.menuItem}
-                    </DropdownMenuItem>
-                  )}
-                </DropdownMenuGroup>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onClick={() => {
-                    openSettings("about");
-                  }}
-                >
-                  <InfoIcon />
-                  {t.workspace.about}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : (
-            <SidebarMenuButton
-              size="lg"
-              className="pointer-events-none h-auto min-h-12 group-data-[collapsible=icon]:min-h-0"
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <SidebarMenuButton
+          size="lg"
+          aria-haspopup="dialog"
+          aria-label={
+            name
+              ? t.workspace.settingsSignedIn(name)
+              : t.workspace.settingsAndMore
+          }
+          className="h-auto min-h-14"
+          onClick={(event) => open?.(event.currentTarget)}
+        >
+          {name && (
+            <span
+              aria-hidden="true"
+              className="bg-primary text-primary-foreground grid size-8 shrink-0 place-items-center rounded-full text-xs font-semibold"
             >
-              <NavMenuButtonContent
-                isSidebarOpen={isSidebarOpen}
-                user={user}
-                t={t}
-              />
-            </SidebarMenuButton>
+              {initials(name)}
+            </span>
           )}
-        </SidebarMenuItem>
-      </SidebarMenu>
-      {/* Mounted only while open, so it never shows what an earlier opening saw. */}
-      {exportOpen && <AccountExportDialog open onOpenChange={setExportOpen} />}
-    </>
+          <span className="flex min-w-0 flex-1 flex-col">
+            {name && (
+              <span className="line-clamp-2 font-semibold [overflow-wrap:anywhere] whitespace-normal">
+                {name}
+              </span>
+            )}
+            <span className="text-muted-foreground text-xs">
+              {t.workspace.settingsAndMore}
+            </span>
+          </span>
+          <ChevronRightIcon />
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    </SidebarMenu>
   );
 }

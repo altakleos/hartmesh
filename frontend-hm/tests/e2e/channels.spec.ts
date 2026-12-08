@@ -94,7 +94,9 @@ function mockChannelsAPI(
 
 test.describe("IM channels", () => {
   test("sidebar and settings expose channel connections", async ({ page }) => {
-    mockLangGraphAPI(page);
+    mockLangGraphAPI(page, {
+      features: { telegram: { enabled: true, bots: "ready" } },
+    });
     mockChannelsAPI(page);
 
     await page.goto("/workspace/chats/new");
@@ -104,7 +106,9 @@ test.describe("IM channels", () => {
       timeout: 15_000,
     });
     await expect(sidebar.getByText("Buzz")).toBeVisible();
-    await expect(sidebar.getByText("Telegram")).toBeVisible();
+    await expect(
+      sidebar.getByText("Telegram", { exact: true }).first(),
+    ).toBeVisible();
     await expect(sidebar.getByText("Slack")).toBeVisible();
     await expect(sidebar.getByText("Discord")).toBeVisible();
     await expect(sidebar.getByText("Feishu")).toBeVisible();
@@ -116,7 +120,7 @@ test.describe("IM channels", () => {
     ).toHaveCount(8);
 
     await sidebar.getByRole("button", { name: /Settings and more/ }).click();
-    await page.getByRole("menuitem", { name: "Settings" }).click();
+    await page.getByRole("button", { name: "Settings" }).click();
     await page.getByRole("button", { name: "Channels" }).click();
 
     await expect(
@@ -137,7 +141,9 @@ test.describe("IM channels", () => {
   test("only enabled providers are shown and runtime setup stays editable", async ({
     page,
   }) => {
-    mockLangGraphAPI(page);
+    mockLangGraphAPI(page, {
+      features: { telegram: { enabled: true, bots: "ready" } },
+    });
     let slackConfigured = false;
     let submittedValues: Record<string, string> | undefined;
 
@@ -232,7 +238,10 @@ test.describe("IM channels", () => {
     const sidebar = page.locator("[data-sidebar='sidebar']");
     await expect(sidebar.getByText("Slack")).toBeVisible({ timeout: 15_000 });
     await expect(sidebar.getByText("Discord")).toBeHidden();
-    const connectButton = sidebar.getByRole("button", { name: "Connect" });
+    const connectButton = sidebar
+      .getByRole("listitem")
+      .filter({ hasText: "Slack" })
+      .getByRole("button", { name: "Connect", exact: true });
     await expect(connectButton).toBeEnabled();
 
     await connectButton.click();
@@ -268,7 +277,9 @@ test.describe("IM channels", () => {
   test("configured provider connects directly with a binding-code instruction", async ({
     page,
   }) => {
-    mockLangGraphAPI(page);
+    mockLangGraphAPI(page, {
+      features: { telegram: { enabled: true, bots: "ready" } },
+    });
     let slackConnectCalls = 0;
     mockChannelsAPI(
       page,
@@ -301,7 +312,11 @@ test.describe("IM channels", () => {
 
     const sidebar = page.locator("[data-sidebar='sidebar']");
     await expect(sidebar.getByText("Slack")).toBeVisible({ timeout: 15_000 });
-    await sidebar.getByRole("button", { name: "Connect" }).click();
+    await sidebar
+      .getByRole("listitem")
+      .filter({ hasText: "Slack" })
+      .getByRole("button", { name: "Connect", exact: true })
+      .click();
 
     await expect(
       page.getByText("Send /connect abc123 to this workspace's Slack bot."),
@@ -312,7 +327,9 @@ test.describe("IM channels", () => {
   test("runtime setup continues into the connect flow when a binding is still required", async ({
     page,
   }) => {
-    mockLangGraphAPI(page);
+    mockLangGraphAPI(page, {
+      features: { telegram: { enabled: true, bots: "ready" } },
+    });
     let slackConfigured = false;
     let slackConnectCalls = 0;
 
@@ -393,7 +410,11 @@ test.describe("IM channels", () => {
 
     const sidebar = page.locator("[data-sidebar='sidebar']");
     await expect(sidebar.getByText("Slack")).toBeVisible({ timeout: 15_000 });
-    await sidebar.getByRole("button", { name: "Connect" }).click();
+    await sidebar
+      .getByRole("listitem")
+      .filter({ hasText: "Slack" })
+      .getByRole("button", { name: "Connect", exact: true })
+      .click();
 
     const setupDialog = page.getByRole("dialog", { name: "Connect Slack" });
     await expect(setupDialog).toBeVisible();
@@ -410,7 +431,9 @@ test.describe("IM channels", () => {
   test("runtime setup dialog prefills editable credential values", async ({
     page,
   }) => {
-    mockLangGraphAPI(page);
+    mockLangGraphAPI(page, {
+      features: { telegram: { enabled: true, bots: "ready" } },
+    });
     mockChannelsAPI(page, [
       {
         provider: "feishu",

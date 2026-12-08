@@ -448,6 +448,7 @@ test.describe("Side chat", () => {
   test("creates a hidden sidecar thread from selected quoted text", async ({
     page,
   }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
     const parentMessages = [
       {
         type: "human",
@@ -862,15 +863,21 @@ test.describe("Side chat", () => {
       sidecarInputForm.getByRole("button", { name: /DeepSeek V4 Pro/i }),
     ).toBeVisible();
     await expectSidecarModelPinnedToSubmit(page);
-    const originalViewport = page.viewportSize();
-    await page.setViewportSize({
-      width: 820,
-      height: originalViewport?.height ?? 720,
-    });
+    const splitter = page.getByRole("separator");
+    const originalSplitter = (await splitter.boundingBox())!;
+    const moveSplitter = async (targetX: number) => {
+      const { x, y, width, height } = (await splitter.boundingBox())!;
+      await page.mouse.move(x + width / 2, y + height / 2);
+      await page.mouse.down();
+      await page.mouse.move(targetX, y + height / 2, { steps: 5 });
+      await page.mouse.up();
+    };
+    await moveSplitter(page.viewportSize()!.width - 220);
+    await expect(
+      sidecarInputForm.getByRole("button", { name: /DeepSeek V4 Pro/i }),
+    ).toBeHidden();
     await expectSidecarModelHiddenWhenCompact(page);
-    await page.setViewportSize(
-      originalViewport ?? { width: 1280, height: 720 },
-    );
+    await moveSplitter(originalSplitter.x + originalSplitter.width / 2);
     await expect(
       sidecarInputForm.getByRole("button", { name: /DeepSeek V4 Pro/i }),
     ).toBeVisible();

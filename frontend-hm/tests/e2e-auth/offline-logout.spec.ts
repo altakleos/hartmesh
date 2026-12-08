@@ -9,7 +9,7 @@ const cookieNames = [
 const gatewayLogout = "/api/v1/auth/logout";
 
 for (const mode of ["error", "no answer"] as const) {
-  test(`Log out clears the browser session when the Gateway gives ${mode}`, async ({
+  test(`Sign out clears the browser session when the Gateway gives ${mode}`, async ({
     page,
     context,
     baseURL,
@@ -27,11 +27,9 @@ for (const mode of ["error", "no answer"] as const) {
     );
     await page.goto(workspace);
     await expect(
-      page.getByText(/Gateway is temporarily unavailable/),
+      page.getByRole("heading", { name: /cannot reach its server/ }),
     ).toBeVisible();
-    await expect(
-      page.getByText("Loading workspace", { exact: true }),
-    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Try now" })).toBeVisible();
 
     const upstream = { requested: false, status: null as number | null };
     page.on("request", (request) => {
@@ -47,7 +45,7 @@ for (const mode of ["error", "no answer"] as const) {
         request.isNavigationRequest() &&
         new URL(request.url()).pathname === "/login",
     );
-    await page.getByRole("button", { name: "Log out", exact: true }).click();
+    await page.getByRole("button", { name: "Sign out", exact: true }).click();
     await expect
       .poll(
         async () => ({
@@ -119,3 +117,54 @@ test("local logout expires all session cookies behind HTTPS ingress", async ({
     expect(cookie).toContain("Secure");
   }
 });
+
+for (const theme of ["light", "dark"]) {
+  test(`the initial outage retries and restores the requested page in ${theme}`, async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await context.addCookies([
+      { name: "access_token", value: "offline-logout-session", url: baseURL! },
+    ]);
+    await page.addInitScript(
+      (choice) => localStorage.setItem("theme", choice),
+      theme,
+    );
+    let healthy = false;
+    await page.route("**/api/v1/auth/me", async (route) => {
+      return route.fulfill(
+        healthy
+          ? {
+              json: {
+                id: "reader",
+                email: "reader@example.com",
+                system_role: "user",
+                needs_setup: false,
+              },
+            }
+          : { status: 503, json: {} },
+      );
+    });
+    await page.goto(workspace);
+    await expect(
+      page.getByRole("heading", { name: "HartMesh cannot reach its server." }),
+    ).toBeVisible();
+    await expect(page.locator("html")).toHaveClass(
+      new RegExp(`\\b${theme}\\b`),
+    );
+    const countdown = page.getByText(/Last tried at .* Trying again in/);
+    await expect(countdown).toBeVisible();
+    await expect(countdown).not.toHaveText(await countdown.innerText());
+    await expect(page.getByRole("button", { name: "Try now" })).toBeEnabled();
+    healthy = true;
+    const retry = page.waitForRequest("**/api/v1/auth/me");
+    await page.getByRole("button", { name: "Try now" }).click();
+    await retry;
+    await expect(
+      page.getByRole("button", { name: "Open the menu" }),
+    ).toBeVisible();
+    await expect(page).toHaveURL(/\/workspace\/chats\/new/);
+  });
+}

@@ -37,7 +37,10 @@ export function PluginNavigation() {
                 isActive={pathname === href}
                 tooltip={title}
               >
-                <Link href={href}>
+                <Link
+                  href={href}
+                  aria-current={pathname === href ? "page" : undefined}
+                >
                   <Icon />
                   <span>{title}</span>
                 </Link>

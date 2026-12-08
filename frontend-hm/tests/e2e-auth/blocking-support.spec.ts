@@ -37,6 +37,7 @@ async function expectBrandingFits(page: Page) {
       )
         .filter((item) => {
           if (item.contains(element) || element.contains(item)) return false;
+          if (item.matches(".workspace-skip-link:not(:focus)")) return false;
           const style = getComputedStyle(item);
           if (style.display === "none" || style.visibility === "hidden")
             return false;
@@ -120,11 +121,9 @@ test("an unreadable session offers support immediately below the notice", async 
   );
   await page.goto("/workspace/chats/new");
   await expect(
-    page.getByText(/Gateway is temporarily unavailable/),
+    page.getByRole("heading", { name: /cannot reach its server/ }),
   ).toBeVisible();
-  await expect(
-    page.getByText("Loading workspace", { exact: true }),
-  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try now" })).toBeVisible();
   const support = await expectSupport(page);
   await expectBrandingFits(page);
   const [popup] = await Promise.all([
@@ -160,10 +159,11 @@ for (const path of ["/missing-page", "/workspace/missing-page"]) {
   }) => {
     await page.goto(path);
     await expect(page.getByRole("heading")).toHaveCount(1);
-    await expect(page.getByRole("heading", { name: "HartMesh" })).toBeVisible();
+    await expect(page.getByText("HartMesh", { exact: true })).toBeVisible();
     await expect(
-      page.getByText("This address does not open a page."),
+      page.getByRole("heading", { name: "This address does not open a page." }),
     ).toBeVisible();
+    await expect(page).toHaveTitle("Page not found");
     const support = await expectSupport(page);
     const home = page.getByRole("link", {
       name: "Go to the start",

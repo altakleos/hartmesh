@@ -56,7 +56,7 @@ test("keeps the tenant company name out of workspace pages and dialogs", async (
 
   const menu = page.getByRole("button", { name: "Settings and more" });
   await menu.click();
-  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await expect(
     settings.getByText("Adjust how HartMesh looks and behaves for you."),
@@ -65,7 +65,7 @@ test("keeps the tenant company name out of workspace pages and dialogs", async (
   await page.keyboard.press("Escape");
   await menu.click();
   await page
-    .getByRole("menuitem", { name: "About HartMesh", exact: true })
+    .getByRole("button", { name: "About HartMesh", exact: true })
     .click();
   const about = page.getByRole("dialog");
   await expect(
@@ -112,10 +112,10 @@ for (const width of [1280, 390]) {
       const sidebar = page.locator('[data-sidebar="sidebar"]');
       await expect(sidebar).not.toContainText("Customer Co.");
       await page.getByRole("button", { name: "Settings and more" }).click();
-      await expect(
-        page.getByRole("menuitem", { name: /support/i }),
-      ).toHaveCount(0);
-      await page.getByRole("menuitem", { name: "About HartMesh" }).click();
+      await expect(page.getByRole("button", { name: /support/i })).toHaveCount(
+        0,
+      );
+      await page.getByRole("button", { name: "About HartMesh" }).click();
       await expect(
         page
           .getByRole("dialog")

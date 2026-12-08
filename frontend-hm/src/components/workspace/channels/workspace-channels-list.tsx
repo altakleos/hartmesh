@@ -54,7 +54,8 @@ function getProviderUnavailableReason(
 }
 
 export function WorkspaceChannelsList() {
-  const { open: isSidebarOpen } = useSidebar();
+  const { open, openMobile, isMobile } = useSidebar();
+  const isSidebarOpen = isMobile ? openMobile : open;
   const { t } = useI18n();
   const { enabled, providers, isLoading, error } = useChannelProviders();
   const connectMutation = useConnectChannelProvider();
@@ -64,7 +65,8 @@ export function WorkspaceChannelsList() {
   );
   const visibleProviders = providers.filter((provider) => provider.enabled);
   const telegram = useTelegram();
-  const telegramShown = telegram.known && telegram.enabled;
+  const telegramShown =
+    telegram.known && telegram.enabled && telegram.bots === "ready";
 
   const startConnect = (
     provider: ChannelProvider,
@@ -94,7 +96,7 @@ export function WorkspaceChannelsList() {
       });
   };
 
-  if (!isSidebarOpen) {
+  if (!isSidebarOpen || !telegramShown) {
     return null;
   }
 
@@ -112,15 +114,11 @@ export function WorkspaceChannelsList() {
   }
 
   const shownProviders = error || !enabled ? [] : visibleProviders;
-  if (shownProviders.length === 0 && !telegramShown) {
-    return null;
-  }
-
   return (
     <SidebarGroup className="pt-0">
       <SidebarGroupLabel>{t.sidebar.channels}</SidebarGroupLabel>
       <SidebarMenu>
-        {telegramShown ? <TelegramSidebarRow /> : null}
+        <TelegramSidebarRow />
         {shownProviders.map((provider) => {
           const canEditRuntimeConfig = providerCanEditRuntimeConfig(provider);
           const isConnected =

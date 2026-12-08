@@ -350,7 +350,6 @@ export default function NewAgentPage() {
 
             <div className="space-y-3">
               <Input
-                autoFocus
                 placeholder={t.agents.nameStepPlaceholder}
                 value={nameInput}
                 onChange={(e) => {

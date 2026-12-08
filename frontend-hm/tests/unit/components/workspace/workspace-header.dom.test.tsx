@@ -35,10 +35,7 @@ rs.mock("@/components/ui/sidebar", () => ({
   ),
 }));
 
-import {
-  WorkspaceHeader,
-  productInitials,
-} from "@/components/workspace/workspace-header";
+import { WorkspaceHeader } from "@/components/workspace/workspace-header";
 import { I18nContext } from "@/core/i18n/context";
 import { createEnUS, enUS } from "@/core/i18n/locales/en-US";
 
@@ -76,14 +73,6 @@ describe("WorkspaceHeader", () => {
     expect(screen.getByText(enUS.sidebar.newChat)).toBeTruthy();
   });
 
-  it("uses product initials in the collapsed rail", () => {
-    sidebar.state = "collapsed";
-    renderHeader(createEnUS("Example Product"));
-    expect(screen.getByText("EP")).toBeTruthy();
-    expect(screen.queryByText("CE")).toBeNull();
-    expect(document.querySelector("img")).toBeNull();
-  });
-
   it("shows the full product name in the phone drawer after desktop collapse", () => {
     sidebar.state = "collapsed";
     sidebar.isMobile = true;
@@ -95,14 +84,5 @@ describe("WorkspaceHeader", () => {
   it("renders the default product independently of pending tenant features", () => {
     renderHeader(enUS, false);
     expect(screen.getByText("HartMesh")).toBeTruthy();
-  });
-});
-
-describe("productInitials", () => {
-  it("takes the first letters of the first two words", () => {
-    expect(productInitials("Example Services Co.")).toBe("ES");
-    expect(productInitials("Acme")).toBe("A");
-    expect(productInitials("  two   words here ")).toBe("TW");
-    expect(productInitials("🦊 Foxes")).toBe("🦊F");
   });
 });

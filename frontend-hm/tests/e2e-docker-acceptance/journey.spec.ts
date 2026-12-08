@@ -438,7 +438,7 @@ print("export verified")`,
   const sidebar = page.locator('[data-slot="sidebar"][data-state]');
   if ((await sidebar.getAttribute("data-state")) === "collapsed") {
     await page
-      .getByRole("button", { name: "Toggle Sidebar", exact: true })
+      .getByRole("button", { name: "Open the menu", exact: true })
       .click();
   }
   await expect(sidebar).toHaveAttribute("data-state", "expanded");

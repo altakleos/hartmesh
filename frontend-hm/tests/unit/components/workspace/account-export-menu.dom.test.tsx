@@ -43,7 +43,10 @@ rs.mock("@/components/workspace/account-export-dialog", () => ({
 
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { AboutSettingsPage } from "@/components/workspace/settings/about-settings-page";
-import { WorkspaceNavMenu } from "@/components/workspace/workspace-nav-menu";
+import {
+  WorkspaceAccountMenu,
+  WorkspaceNavMenu,
+} from "@/components/workspace/workspace-nav-menu";
 import { I18nProvider } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales";
 
@@ -65,12 +68,14 @@ function renderWithFeatures(children: ReactNode) {
 async function openMenu() {
   renderWithFeatures(
     <SidebarProvider>
-      <WorkspaceNavMenu />
+      <WorkspaceAccountMenu>
+        <WorkspaceNavMenu />
+      </WorkspaceAccountMenu>
     </SidebarProvider>,
   );
   const trigger = await screen.findByRole("button", { name: /settings/i });
-  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
-  await screen.findByRole("menu");
+  fireEvent.click(trigger);
+  await screen.findByRole("dialog");
   return trigger;
 }
 
@@ -90,25 +95,26 @@ it.each(["Sofia Park", null])(
     const email = "an-address-that-needs-to-wrap-for-this-person@example.test";
     account.user = { id: "reader", email, name };
     const trigger = await openMenu();
-    for (const container of [trigger, screen.getByRole("menu")]) {
-      const content = within(container);
-      expect(content.getAllByText(email, { exact: true })).toHaveLength(1);
-      if (name) expect(content.getByText(name, { exact: true })).toBeTruthy();
-    }
+    expect(
+      within(trigger).getByText(name ?? email, { exact: true }),
+    ).toBeTruthy();
+    const menu = within(screen.getByRole("dialog"));
+    expect(menu.getByText(`Signed in as ${email}`)).toBeTruthy();
+    expect(menu.getByRole("heading", { name: name ?? email })).toBeTruthy();
   },
 );
 
 describe("the menu's Download all my data", () => {
   it("opens the dialog", async () => {
     await openMenu();
-    fireEvent.click(screen.getByRole("menuitem", { name: t.menuItem }));
+    fireEvent.click(screen.getByRole("button", { name: t.menuItem }));
     expect(await screen.findByRole("dialog")).toBeTruthy();
   });
 
   it("is not offered by a static demo, which has no Gateway", async () => {
     staticMode.value = true;
     await openMenu();
-    expect(screen.queryByRole("menuitem", { name: t.menuItem })).toBeNull();
+    expect(screen.queryByRole("button", { name: t.menuItem })).toBeNull();
   });
 });
 
@@ -116,9 +122,9 @@ it("keeps About in the menu and provider support off the sidebar", async () => {
   features.branding.provider.display_name = "Hosting";
   features.branding.provider.support_url = "https://help.example.test/";
   await openMenu();
-  expect(screen.getByRole("menuitem", { name: "About HartMesh" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "About HartMesh" })).toBeTruthy();
   expect(
-    screen.queryByRole("menuitem", { name: /customer|support/i }),
+    screen.queryByRole("button", { name: /customer|support/i }),
   ).toBeNull();
 });
 

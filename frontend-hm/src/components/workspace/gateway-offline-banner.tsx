@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
+import { Button } from "@/components/ui/button";
 import { useAuth } from "@/core/auth/AuthProvider";
+import { AUTH_REQUEST_TIMEOUT_MS } from "@/core/auth/constants";
 import { userSchema, type User } from "@/core/auth/types";
 import { useI18n } from "@/core/i18n/hooks";
 import { ProviderIdentity } from "@/core/product/context";
@@ -22,13 +24,19 @@ interface GatewayOfflineBannerProps {
    */
   gatewayUnavailable: boolean;
   showSupport?: boolean;
+  wholePage?: boolean;
 }
 
 export function GatewayOfflineBanner({
   gatewayUnavailable,
   showSupport = false,
+  wholePage = false,
 }: GatewayOfflineBannerProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+
+  const manualProbe = useRef<(() => Promise<void>) | null>(null);
+  const [clock, setClock] = useState<{ last: number; remaining: number }>();
+  const [probing, setProbing] = useState(false);
   const { user, applyUser, refreshUser } = useAuth();
   // Count consecutive 401s so we can distinguish "transient warm-up 401"
   // from "session actually expired" and avoid lying with the banner.
@@ -44,10 +52,18 @@ export function GatewayOfflineBanner({
     let disposed = false;
     let inFlight = false;
     const controller = new AbortController();
+    let next = 0;
+    let last = 0;
 
     const probe = async () => {
       if (disposed || inFlight) return;
       inFlight = true;
+      last = Date.now();
+      next = last + OFFLINE_BANNER_RETRY_INTERVAL_MS;
+      if (wholePage) {
+        setProbing(true);
+        setClock({ last, remaining: OFFLINE_BANNER_RETRY_INTERVAL_MS / 1000 });
+      }
       let res: Response | null = null;
       let errored = false;
       let parsedUser: User | null = null;
@@ -55,7 +71,10 @@ export function GatewayOfflineBanner({
         res = await fetch("/api/v1/auth/me", {
           credentials: "include",
           cache: "no-store",
-          signal: controller.signal,
+          signal: AbortSignal.any([
+            controller.signal,
+            AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
+          ]),
         });
         // Reuse the probe's own response body instead of triggering a
         // second /auth/me request via refreshUser() — halves the recovery
@@ -78,6 +97,7 @@ export function GatewayOfflineBanner({
         errored = true;
       } finally {
         inFlight = false;
+        if (!disposed && wholePage) setProbing(false);
       }
       // AuthProvider may have retired this subtree after another probe or
       // logout. A response already in flight must not restore its identity.
@@ -102,19 +122,77 @@ export function GatewayOfflineBanner({
       authFailuresRef.current = action.nextFailureCount;
     };
 
+    manualProbe.current = probe;
     void probe();
     const handle = window.setInterval(() => {
-      void probe();
-    }, OFFLINE_BANNER_RETRY_INTERVAL_MS);
+      const remaining = Math.max(0, Math.ceil((next - Date.now()) / 1000));
+      if (remaining === 0) void probe();
+      else if (wholePage) setClock({ last, remaining });
+    }, 1000);
     return () => {
       disposed = true;
+      manualProbe.current = null;
       controller.abort();
       window.clearInterval(handle);
     };
-  }, [gatewayUnavailable, user, applyUser, refreshUser]);
+  }, [gatewayUnavailable, user, applyUser, refreshUser, wholePage]);
 
   if (!shouldShowOfflineBanner(user, gatewayUnavailable)) {
     return null;
+  }
+
+  if (wholePage) {
+    const triedAt = clock
+      ? new Intl.DateTimeFormat(locale, {
+          hour: "numeric",
+          minute: "2-digit",
+        }).format(clock.last)
+      : null;
+    return (
+      <>
+        <a className="workspace-skip-link" href="#outage-content">
+          {t.workspace.skipToContent}
+        </a>
+        <main
+          id="outage-content"
+          tabIndex={-1}
+          className="grid min-h-dvh place-items-center p-6"
+        >
+          <section className="w-full max-w-[472px] space-y-4">
+            <div className="font-serif text-lg font-semibold">
+              {t.pages.appName}
+            </div>
+            <h1 className="text-xl leading-tight font-semibold">
+              {t.workspace.offlineHeading}
+            </h1>
+            <p>{t.workspace.offlineBody}</p>
+            <div className="space-y-3">
+              <p className="text-muted-foreground text-sm">
+                {clock && triedAt
+                  ? t.workspace.offlineLastTried(triedAt, clock.remaining)
+                  : t.common.loading}
+              </p>
+              <Button
+                disabled={probing}
+                onClick={() => void manualProbe.current?.()}
+              >
+                {t.workspace.offlineTryNow}
+              </Button>
+            </div>
+            {showSupport && (
+              <div className="[&_a]:text-primary mt-8 border-t pt-3 empty:hidden [&_a]:bg-transparent [&_a]:p-0 [&_img]:hidden">
+                <ProviderIdentity />
+              </div>
+            )}
+            <form action="/auth/logout-local" method="post">
+              <Button type="submit" variant="ghost">
+                {t.workspace.logout}
+              </Button>
+            </form>
+          </section>
+        </main>
+      </>
+    );
   }
 
   return (

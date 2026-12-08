@@ -20,7 +20,7 @@ rs.mock("@/core/i18n/hooks", () => ({
     locale: "en-US",
     t: {
       workspace: {
-        logout: "Log out",
+        logout: "Sign out",
         gatewayUnavailable: "Gateway unavailable.",
         gatewayUnavailableRetrying: "Retrying…",
       },
@@ -90,7 +90,7 @@ describe("GatewayOfflineBanner logout recovery (#3001)", () => {
     );
     renderBanner();
 
-    const logout = await screen.findByRole("button", { name: /log out/i });
+    const logout = await screen.findByRole("button", { name: "Sign out" });
     expect(logout.getAttribute("type")).toBe("submit");
     const form = logout.closest("form");
     expect(form?.getAttribute("action")).toBe("/auth/logout-local");
