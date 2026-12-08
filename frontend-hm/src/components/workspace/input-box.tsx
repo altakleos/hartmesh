@@ -2676,11 +2676,11 @@ export function InputBox({
       {busyComposer && textInput.value.trim() && (
         <fieldset className="bg-surface mb-2 grid gap-1 rounded-[var(--composer-radius)] border p-2 text-sm">
           <legend className="sr-only">{t.composer.timing}</legend>
-          <label className="hover:bg-muted flex min-h-11 cursor-pointer items-start gap-2 rounded-lg p-1">
+          <label className="hover:bg-muted flex cursor-pointer items-start gap-3 rounded-lg px-1 py-2">
             <input
               type="radio"
               name="run-input-mode"
-              className="accent-primary mt-1 size-4 shrink-0"
+              className="mt-0.5"
               checked={runInputMode === "queue"}
               onChange={() => setRunInputMode("queue")}
             />
@@ -2692,11 +2692,11 @@ export function InputBox({
             </span>
           </label>
           {allowBusySteer && (
-            <label className="hover:bg-muted flex min-h-11 cursor-pointer items-start gap-2 rounded-lg p-1">
+            <label className="hover:bg-muted flex cursor-pointer items-start gap-3 rounded-lg px-1 py-2">
               <input
                 type="radio"
                 name="run-input-mode"
-                className="accent-primary mt-1 size-4 shrink-0"
+                className="mt-0.5"
                 checked={runInputMode === "steer"}
                 onChange={() => setRunInputMode("steer")}
               />

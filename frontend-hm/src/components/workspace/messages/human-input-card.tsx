@@ -478,13 +478,12 @@ export function HumanInputCard({
                   return (
                     <label
                       key={field.name}
-                      className="flex w-fit cursor-pointer items-center gap-2 text-sm leading-5"
+                      className="flex cursor-pointer items-center gap-2 text-sm leading-5"
                       htmlFor={controlId}
                     >
                       <input
                         id={controlId}
                         checked={checked}
-                        className="accent-primary size-4"
                         disabled={isDisabled}
                         type="checkbox"
                         aria-required={field.required || undefined}

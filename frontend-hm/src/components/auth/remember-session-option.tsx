@@ -19,7 +19,7 @@ export function RememberSessionOption({
         type="checkbox"
         checked={checked}
         onChange={(event) => onCheckedChange(event.currentTarget.checked)}
-        className="border-input mt-1 h-4 w-4 rounded"
+        className="mt-1"
       />
       <span>
         <span className="text-foreground block font-medium">

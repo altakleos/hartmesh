@@ -316,7 +316,7 @@ export function AgentSettingsDialog({
                   >
                     <input
                       type="checkbox"
-                      className="mt-0.5 size-4"
+                      className="mt-0.5"
                       checked={selectedSubagents.includes(item.name)}
                       onChange={(event) =>
                         setSelectedSubagents((current) =>
@@ -343,7 +343,7 @@ export function AgentSettingsDialog({
                   >
                     <input
                       type="checkbox"
-                      className="mt-0.5 size-4"
+                      className="mt-0.5"
                       checked
                       onChange={() =>
                         setSelectedSubagents((current) =>

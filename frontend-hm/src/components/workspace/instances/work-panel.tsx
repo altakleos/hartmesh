@@ -747,7 +747,7 @@ export function AssignmentForm({
           <summary>{copy.sources}</summary>
           <p className="text-sm">{copy.unchecked}</p>
           {record?.sources.some((source) => source.kind === "unavailable") && (
-            <label>
+            <label className="flex items-center gap-2">
               <input
                 type="checkbox"
                 checked={replaceUnavailable}

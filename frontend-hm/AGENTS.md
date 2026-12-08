@@ -459,3 +459,9 @@ PeoplePicker follows the discovery mode for its hint, keyboard and debounce.
 Directory reads stay scoped to the active browser account and its permissions.
 
 [Workspace UI](../docs/repository-guidance-details.md#workspace-ui).
+
+Native checkboxes and radios share the selection styles in `styles/globals.css`.
+Wrap a visibly labeled choice in a native label so its entire row is pressable.
+The input itself supplies the target when it only has an accessible name.
+Keep recent chats as direct list items in both layouts of `VirtualThreadList`;
+place pagination after the list.
