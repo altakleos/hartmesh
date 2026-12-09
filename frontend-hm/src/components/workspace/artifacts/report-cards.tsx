@@ -1,6 +1,6 @@
 "use client";
 
-import { DownloadIcon, FileChartColumnIcon } from "lucide-react";
+import { CheckIcon, DownloadIcon, FileChartColumnIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -47,10 +47,10 @@ export function ReportReplyFiles({
     return (
       <Card role="status" className="min-h-[74px] gap-2 p-2">
         <span>{t.report.loading}</span>
-        <span
-          aria-hidden="true"
-          className="bg-muted h-2 w-2/3 animate-pulse rounded-full"
-        />
+        <div aria-hidden="true" className="grid animate-pulse gap-1.5">
+          <span className="bg-muted h-2 w-2/3 rounded-full" />
+          <span className="bg-muted h-2 w-2/5 rounded-full" />
+        </div>
       </Card>
     );
   }
@@ -192,13 +192,29 @@ function ReportCard({
             </Button>
           )}
         </div>
-        {(saved || shared) && (
-          <div className="text-muted-foreground grid gap-0.5 px-2 text-xs wrap-anywhere">
-            {saved && <span>{t.report.savedKinds(saved)}</span>}
-            {shared && <span>{t.report.sharedKinds(shared)}</span>}
-          </div>
-        )}
       </Card>
+      {(saved || shared) && (
+        <div className="text-muted-foreground mt-1 grid gap-0.5 px-2 text-xs wrap-anywhere">
+          {saved && (
+            <span className="flex items-start gap-1.5">
+              <CheckIcon
+                className="text-ok mt-0.5 size-3 shrink-0"
+                aria-hidden="true"
+              />
+              {t.report.savedKinds(saved)}
+            </span>
+          )}
+          {shared && (
+            <span className="flex items-start gap-1.5">
+              <CheckIcon
+                className="text-ok mt-0.5 size-3 shrink-0"
+                aria-hidden="true"
+              />
+              {t.report.sharedKinds(shared)}
+            </span>
+          )}
+        </div>
+      )}
       <Dialog open={downloadOpen} onOpenChange={setDownloadOpen}>
         <DialogContent returnFocus={opener} aria-describedby={undefined}>
           <DialogHeader>
