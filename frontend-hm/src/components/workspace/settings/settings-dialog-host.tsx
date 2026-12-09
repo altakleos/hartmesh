@@ -29,13 +29,14 @@ const SettingsDialog = dynamic(
  * its own dialog.
  */
 export function SettingsDialogHost() {
-  const { open, section } = useSettingsDialog();
+  const { open, section, opener } = useSettingsDialog();
   if (!open) return null;
   return (
     <SettingsDialog
       open={open}
       onOpenChange={setSettingsDialogOpen}
       defaultSection={section}
+      opener={opener}
     />
   );
 }

@@ -71,7 +71,9 @@ async function openNotificationSettings(page: Page) {
   await page.getByRole("button", { name: "Settings" }).click();
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await expect(dialog).toBeVisible();
-  await dialog.getByRole("button", { name: "Notification" }).click();
+  await dialog
+    .getByRole("button", { name: "Notifications", exact: true })
+    .click();
   return dialog;
 }
 
@@ -88,7 +90,7 @@ test.describe("Notification settings", () => {
       .click();
 
     await expect(
-      dialog.getByRole("switch", { name: "Notification" }),
+      dialog.getByRole("switch", { name: "Notification", exact: true }),
     ).toBeChecked();
 
     await dialog

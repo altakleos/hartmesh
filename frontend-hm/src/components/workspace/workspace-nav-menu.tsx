@@ -87,7 +87,7 @@ export function WorkspaceAccountMenu({ children }: { children: ReactNode }) {
               className={row}
               onClick={() => {
                 setOpen(false);
-                openSettings("appearance");
+                openSettings(undefined, triggerRef.current);
               }}
             >
               <Settings2Icon />
@@ -114,7 +114,7 @@ export function WorkspaceAccountMenu({ children }: { children: ReactNode }) {
               className={row}
               onClick={() => {
                 setOpen(false);
-                openSettings("about");
+                openSettings("about", triggerRef.current);
               }}
             >
               <InfoIcon />

@@ -15,6 +15,8 @@ export async function signIn(
   scope: Scope,
   settings: boolean,
   signal: AbortSignal,
+  navigate: (target: string) => void = (target) =>
+    window.location.assign(target),
 ) {
   const return_to = signInReturnPath(
     window.location.pathname,
@@ -30,7 +32,7 @@ export async function signIn(
   const target = new URL(authorize_url);
   if (target.protocol !== "https:" || target.username || target.password)
     throw new Error("Invalid sign-in destination");
-  if (!signal.aborted) window.location.assign(target.href);
+  if (!signal.aborted) navigate(target.href);
 }
 export function checkConnection(id: string, scope: Scope, signal: AbortSignal) {
   return request<{

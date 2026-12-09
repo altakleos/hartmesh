@@ -12,7 +12,7 @@ rs.mock("@/core/auth/AuthProvider", () => ({
 rs.mock("@/core/i18n/hooks", () => ({ useI18n: () => ({ t: state.t }) }));
 rs.mock("@/core/config", () => ({ getBackendBaseURL: () => "" }));
 import {
-  openSettingsDialog,
+  syncSettingsLocation,
   setSettingsDialogOpen,
 } from "@/components/workspace/settings/settings-dialog-store";
 import { TelegramRemovedNotices } from "@/components/workspace/telegram/removed-notices";
@@ -38,7 +38,8 @@ const view = (events: RemovedBot[]) => (
 beforeEach(() => {
   state.t = createEnUS("HartMesh");
   state.user = { id: "alice", system_role: "user" };
-  openSettingsDialog("channels");
+  window.history.replaceState(null, "", "/?settings=channels");
+  syncSettingsLocation();
   rs.stubGlobal(
     "fetch",
     rs.fn().mockResolvedValue(new Response(null, { status: 204 })),

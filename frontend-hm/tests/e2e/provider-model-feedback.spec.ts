@@ -158,7 +158,7 @@ test("preserves an empty-catalog draft and sends it after a key save refreshes m
   await expect(input).toHaveValue("Keep this draft until a model is available");
   expect(runs).toHaveLength(0);
   // Settings and the restored draft share the mounted model observer.
-  await page.goto("/workspace/chats/new?settings=account");
+  await page.goto("/workspace/chats/new?settings=providerKeys");
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.getByRole("button", { name: "Add key", exact: true }).click();
   await dialog.getByLabel("OpenAI key").fill("SYNTHETIC-TEST-KEY");

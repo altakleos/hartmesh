@@ -24,7 +24,7 @@ describe("interaction-only bundle boundaries", () => {
       "src/components/workspace/settings/settings-dialog.tsx",
     );
     // Custom agents are reached from Settings, as one more lazily loaded page.
-    expect(dialog.match(/dynamic\(/g)).toHaveLength(11);
+    expect(dialog.match(/dynamic\(/g)).toHaveLength(13);
     expect(dialog).not.toMatch(
       /import \{ \w+SettingsPage \} from "@\/components\/workspace\/settings\//,
     );

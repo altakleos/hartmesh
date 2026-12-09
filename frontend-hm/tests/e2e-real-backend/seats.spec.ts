@@ -7,6 +7,20 @@ import { mockLangGraphAPI } from "../e2e/utils/mock-api";
 // intentionally disables authentication and SSR redirects away from Login.
 test("the seats line and the disabled Add person", async ({ page }) => {
   mockLangGraphAPI(page);
+  // The settings list reads connection counts. Match the other mock data in
+  // this fixture, which has no account cookie for authenticated Gateway routes.
+  await page.route("**/api/connections", (route) =>
+    route.fulfill({
+      json: {
+        administrator: true,
+        reason: null,
+        sign_in: false,
+        return_address: null,
+        returned: null,
+        services: [],
+      },
+    }),
+  );
   await page.route("**/api/features", (route) =>
     route.fulfill({
       json: {
@@ -29,7 +43,9 @@ test("the seats line and the disabled Add person", async ({ page }) => {
     .click();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Settings" });
-  await dialog.getByRole("button", { name: "Account", exact: true }).click();
+  await dialog
+    .getByRole("button", { name: "People and seats", exact: true })
+    .click();
   await expect(
     dialog.getByText(enUS.settings.account.seats(3, 3)),
   ).toBeVisible();

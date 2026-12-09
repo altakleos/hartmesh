@@ -65,7 +65,10 @@ rs.mock("@/components/ui/dropdown-menu", () => ({
 }));
 
 import { setSettingsDialogOpen } from "@/components/workspace/settings";
-import { getSettingsDialogSnapshot } from "@/components/workspace/settings/settings-dialog-store";
+import {
+  getSettingsDialogSnapshot,
+  syncSettingsLocation,
+} from "@/components/workspace/settings/settings-dialog-store";
 import { TelegramBotsSection } from "@/components/workspace/telegram/bots-section";
 import {
   discardTelegramConnects,
@@ -164,7 +167,8 @@ afterEach(() => {
   cleanup();
   clearClients();
   resetTelegramPageState();
-  setSettingsDialogOpen(false);
+  window.history.replaceState(null, "", "/");
+  syncSettingsLocation();
   rs.restoreAllMocks();
   rs.mocked(fetch).mockReset();
   toast.success.mockReset();
@@ -457,10 +461,13 @@ describe("the Telegram section", () => {
   });
 
   describe("with the link that opens Settings", () => {
-    const addressLands = () =>
+    const addressLands = () => {
+      window.history.replaceState(null, "", `/workspace?${navigation.query}`);
       navigation.replace.mockImplementation((href: string) => {
         navigation.query = href.split("?")[1] ?? "";
+        window.history.replaceState(null, "", href);
       });
+    };
 
     it("leaves a target on the address for a section that mounts late", async () => {
       navigation.query = "settings=channels&telegram=chat";
@@ -483,7 +490,7 @@ describe("the Telegram section", () => {
       render(<WorkspaceSettingsDeepLink />);
       await waitFor(() => expect(getSettingsDialogSnapshot().open).toBe(true));
       act(() => setSettingsDialogOpen(false));
-      await waitFor(() => expect(navigation.query).toBe(""));
+      await waitFor(() => expect(window.location.search).toBe(""));
     });
   });
 

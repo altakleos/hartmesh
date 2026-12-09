@@ -702,6 +702,18 @@ html:not([data-keyboard-focus])
   scroll-padding-block: 64px 72px;
 }
 
+[data-slot="dialog-content"].settings-navigation {
+  height: calc(100dvh - 24px - var(--notice-space, 0px));
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+
+@media (width >= 768px) {
+  [data-slot="dialog-content"].settings-navigation {
+    height: min(640px, calc(100dvh - 24px));
+  }
+}
+
 [data-slot="dialog-content"][data-state="open"] {
   animation: dialog-rise 160ms ease-out;
 }

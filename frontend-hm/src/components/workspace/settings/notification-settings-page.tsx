@@ -5,15 +5,19 @@ import { BellIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { useI18n } from "@/core/i18n/hooks";
-import { useNotification } from "@/core/notification/hooks";
+import { type useNotification } from "@/core/notification/hooks";
 import { useLocalSettings } from "@/core/settings";
 
 import { SettingsSection } from "./settings-section";
 
-export function NotificationSettingsPage() {
+export function NotificationSettingsPage({
+  notification,
+}: {
+  notification: ReturnType<typeof useNotification>;
+}) {
   const { t } = useI18n();
   const { permission, isSupported, requestPermission, showNotification } =
-    useNotification();
+    notification;
 
   const [settings, setSettings] = useLocalSettings();
 

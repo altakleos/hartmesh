@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { closeSettingsLayers } from "@/components/workspace/settings/settings-dialog-store";
 import { dateText } from "@/core/agent-instances/dates";
 import {
   checkConnection,
@@ -97,7 +98,12 @@ export function AccountRow({
     setError("");
   }
   function start() {
-    void run((signal) => signIn(row.service_id, scope, true, signal), close);
+    const navigate = (target: string) =>
+      closeSettingsLayers(() => window.location.assign(target));
+    void run(
+      (signal) => signIn(row.service_id, scope, true, signal, navigate),
+      close,
+    );
   }
   function connect() {
     setError("");

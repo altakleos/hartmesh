@@ -33,8 +33,14 @@ rs.mock("@/core/features", () => ({
   }),
 }));
 
-rs.mock("@/components/workspace/connections/attention", () => ({
-  ConnectionAttention: () => null,
+rs.mock("@/core/auth/AuthProvider", () => ({
+  useAuth: () => ({ user: null }),
+}));
+rs.mock("@/core/notification/hooks", () => ({
+  useNotification: () => ({}),
+}));
+rs.mock("@/components/workspace/settings/settings-row-values", () => ({
+  useSettingsRowValues: () => ({}),
 }));
 rs.mock("@/core/features/hooks", () => ({
   useCustomerAdministration: () => ({
@@ -80,12 +86,12 @@ afterEach(() => {
 });
 
 describe("SettingsDialog", () => {
-  it("offers Custom agents to everyone, after Notification, while agents are available", () => {
+  it("offers Custom agents to everyone, after the main section list, while agents are available", () => {
     presentation.developerSurfacesVisible = false;
     renderDialog();
     const names = tabNames();
     expect(names.indexOf(sections.customAgents)).toBe(
-      names.indexOf(sections.notification) + 1,
+      names.indexOf(sections.about) + 1,
     );
     cleanup();
     presentation.agentsKnown = false;

@@ -7,11 +7,13 @@ import { XIcon } from "lucide-react";
 import { I18nContext } from "@/core/i18n/context";
 import { cn } from "@/lib/utils";
 
+import { useDialogHistory } from "./dialog-history";
 import { isNoticeButton } from "./notice-button";
 
 function Dialog({
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Root>) {
+  useDialogHistory(props.open, props.onOpenChange);
   return <DialogPrimitive.Root data-slot="dialog" {...props} />;
 }
 

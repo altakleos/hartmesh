@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ProviderSupportLink } from "@/components/workspace/instances/execution-notice";
 import { fetch, getCsrfHeaders } from "@/core/api/fetcher";
+import { useAuth } from "@/core/auth/AuthProvider";
 import { fetchSetupStatus } from "@/core/auth/setup";
 import { parseAuthError } from "@/core/auth/types";
 import { useSeats } from "@/core/features";
@@ -27,6 +28,11 @@ type Added = { email: string; oneTimePassword: string };
  * else, so leaving the screen is the last time anyone sees it.
  */
 export function AddPersonSection() {
+  const { user } = useAuth();
+  return user?.system_role === "admin" ? <AddPersonControls /> : null;
+}
+
+function AddPersonControls() {
   const { t } = useI18n();
   const seats = useSeats();
   const copy = useStorageCopy("files");

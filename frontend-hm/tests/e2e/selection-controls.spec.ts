@@ -302,7 +302,7 @@ for (const width of [360, 1280]) {
           await expectPressableTarget(tab, targetSize);
           expect(
             await tab.evaluate((element, minimum) => {
-              const label = element.querySelector("span")!;
+              const label = element.querySelector("span > span")!;
               const text = document.createRange();
               text.selectNodeContents(label);
               return (

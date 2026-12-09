@@ -112,7 +112,7 @@ for (const width of [360, 1280]) {
             await expectReadable(page);
           });
         }
-        await page.goto("/workspace/chats/new?settings=appearance");
+        await page.goto("/workspace/chats/new?settings=list");
         const settings = page.getByRole("dialog", { name: "Settings" });
         await expect(settings).toBeVisible();
         const buttons = await settings
@@ -123,6 +123,10 @@ for (const width of [360, 1280]) {
         for (const button of buttons) {
           await button.click();
           await expectReadable(page);
+          if (width < 768)
+            await page
+              .getByRole("button", { name: "Back to Settings" })
+              .click();
         }
       },
     );

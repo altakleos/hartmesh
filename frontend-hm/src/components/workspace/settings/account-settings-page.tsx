@@ -11,8 +11,6 @@ import { useAuth } from "@/core/auth/AuthProvider";
 import { parseAuthError } from "@/core/auth/types";
 import { useI18n } from "@/core/i18n/hooks";
 
-import { AddPersonSection } from "./add-person-section";
-import { ProviderKeysSection } from "./provider-keys-section";
 import { SettingsSection } from "./settings-section";
 
 export function AccountSettingsPage() {
@@ -161,10 +159,6 @@ export function AccountSettingsPage() {
           </p>
         </SettingsSection>
       )}
-
-      {user?.system_role === "admin" && <AddPersonSection />}
-
-      {user?.system_role === "admin" && <ProviderKeysSection />}
 
       <SettingsSection title="" description="">
         <Button
