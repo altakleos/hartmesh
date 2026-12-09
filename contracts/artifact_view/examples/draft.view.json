@@ -1,0 +1,10 @@
+{
+  "format": "hartmesh.artifact-view",
+  "version": 2,
+  "title": "Warehouse stock summary",
+  "revision": { "series": "spring-inventory", "number": 2 },
+  "blocks": [
+    { "type": "facts", "items": [{ "label": "Stock items", "value": "340" }] }
+  ],
+  "exports": [{ "path": "stock-summary-2.pdf", "label": "Printable summary" }]
+}

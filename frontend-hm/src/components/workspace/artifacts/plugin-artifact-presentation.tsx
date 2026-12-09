@@ -4,7 +4,7 @@ import { useTheme } from "next-themes";
 import { useEffect, useRef, useState } from "react";
 
 import {
-  isArtifactViewRevision,
+  isArtifactViewContentHash,
   parseArtifactView,
   resolveViewReference,
   type ArtifactViewDocument,
@@ -90,7 +90,7 @@ function PresentationSession(props: Props) {
     setView(null);
     setFiles(null);
     if (
-      !isArtifactViewRevision(revision) ||
+      !isArtifactViewContentHash(revision) ||
       installation.contribution.viewer_id !== viewerId
     ) {
       fail();
@@ -240,7 +240,7 @@ function PresentationSession(props: Props) {
   const fileProps = {
     filepath,
     threadId,
-    revision,
+    contentHash: revision,
     viewerId,
     artifacts,
     isMock,

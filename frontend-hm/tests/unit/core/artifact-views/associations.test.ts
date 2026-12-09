@@ -48,7 +48,7 @@ test("candidate budget refuses a partial set instead of choosing a hidden winner
 
 test("a distinct unique sibling relation retains its own source-view identity", () => {
   const view = document()!;
-  const match = { filepath: VIEW, revision: "a".repeat(64), view };
+  const match = { filepath: VIEW, contentHash: "a".repeat(64), view };
   expect(chooseSourceView(SOURCE, [match])).toEqual(match);
   expect(
     chooseSourceView(SOURCE, [{ ...match, view: document("other.json")! }]),
@@ -61,21 +61,27 @@ test("a distinct unique sibling relation retains its own source-view identity", 
       },
     ]),
   ).toBeNull();
-  expect(chooseSourceView(SOURCE, [{ ...match, revision: "weak" }])).toBeNull();
+  expect(
+    chooseSourceView(SOURCE, [{ ...match, contentHash: "weak" }]),
+  ).toBeNull();
   expect(
     chooseSourceView(SOURCE, [
       match,
       {
         ...match,
         filepath: "/mnt/user-data/outputs/results/another.view.json",
-        revision: "weak",
+        contentHash: "weak",
       },
     ]),
   ).toBeNull();
 });
 
 test("duplicate sources and self/view/descendant relations never form a rich association", () => {
-  const match = { filepath: VIEW, revision: "a".repeat(64), view: document()! };
+  const match = {
+    filepath: VIEW,
+    contentHash: "a".repeat(64),
+    view: document()!,
+  };
   expect(
     chooseSourceView(SOURCE, [
       match,

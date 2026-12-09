@@ -18,32 +18,53 @@ import {
   recordedPresentedPaths,
 } from "@/core/artifact-views/contract";
 import {
+  earlierDraftCopy,
+  reportKindLine,
+} from "@/core/artifact-views/report-draft-labels";
+import type { indexReportDrafts } from "@/core/artifact-views/report-drafts";
+import {
   reportExportCandidates,
   reportKinds,
-  useReportDocuments,
   useReportExportFiles,
   type ReportDocument,
+  type ReturnedReport,
 } from "@/core/artifact-views/report-presentation";
+import { sharedEarlierDraft } from "@/core/artifact-views/report-sharing";
 import { useArtifactFileReceipts } from "@/core/artifacts/file-receipts";
 import { useI18n } from "@/core/i18n/hooks";
 
 import { ArtifactFileList } from "./artifact-file-list";
 import { useArtifacts } from "./context";
 import { ReportDownloadRows, useReportDownload } from "./report-download";
+import { EarlierDraftRow, WithheldReport } from "./report-draft-callouts";
 
 export function ReportReplyFiles({
   threadId,
   files,
   runtime,
+  documents: allDocuments,
+  pendingPaths,
+  drafts,
 }: {
   threadId: string;
   files: string[];
   runtime: string[];
+  documents: ReturnedReport[];
+  pendingPaths: ReadonlySet<string>;
+  drafts: ReturnType<typeof indexReportDrafts<ReturnedReport>>;
 }) {
   const { t } = useI18n();
-  const { isMock, thread } = useThread();
-  const { pending, documents } = useReportDocuments(threadId, files, isMock);
-  if (pending) {
+  const { thread } = useThread();
+  const conversation = useConversationFiles();
+  const { openPreviewFrom } = useArtifacts();
+  const documents = allDocuments.filter(({ filepath }) =>
+    files.includes(filepath),
+  );
+  if (
+    files.some((path) => pendingPaths.has(path)) ||
+    (pendingPaths.size > 0 &&
+      documents.some(({ view }) => view.revision && !view.outcome))
+  ) {
     return (
       <Card role="status" className="min-h-[74px] gap-2 p-2">
         <span>{t.report.loading}</span>
@@ -76,15 +97,54 @@ export function ReportReplyFiles({
           aria-label={t.report.fromReply}
           className="flex min-w-0 flex-col gap-2"
         >
-          {documents.map(({ filepath, ...report }) => (
-            <ReportCard
-              key={filepath}
-              report={report}
-              threadId={threadId}
-              filepath={filepath}
-              presented={presented}
-            />
-          ))}
+          {documents.map(({ filepath, ...report }) => {
+            const onOpen = (event: React.MouseEvent<HTMLButtonElement>) =>
+              openPreviewFrom(filepath, event.currentTarget);
+            if (report.view.outcome === "withheld") {
+              const reason = report.view.blocks.flatMap((block) =>
+                block.type === "notice" && block.tone === "negative"
+                  ? [block.text]
+                  : [],
+              )[0];
+              return (
+                <WithheldReport
+                  key={filepath}
+                  reason={reason}
+                  disabled={conversation.locked}
+                  onOpen={onOpen}
+                />
+              );
+            }
+            const group = drafts.get(filepath);
+            const number = report.view.revision?.number;
+            const newer = group?.laterCopy ?? group?.current;
+            const newerNumber = newer?.view.revision?.number;
+            if (number && newerNumber && group?.current.filepath !== filepath) {
+              return (
+                <EarlierDraftRow
+                  key={filepath}
+                  copy={earlierDraftCopy(
+                    number,
+                    newerNumber,
+                    report.view.title,
+                    t,
+                  )}
+                  disabled={conversation.locked}
+                  onOpen={onOpen}
+                />
+              );
+            }
+            return (
+              <ReportCard
+                key={filepath}
+                report={report}
+                threadId={threadId}
+                filepath={filepath}
+                presented={presented}
+                earlier={group?.earlier}
+              />
+            );
+          })}
         </ul>
       )}
       {!!ordinary.length && (
@@ -103,11 +163,13 @@ function ReportCard({
   threadId,
   filepath,
   presented,
+  earlier,
 }: {
   report: ReportDocument;
   threadId: string;
   filepath: string;
   presented: string[];
+  earlier?: ReturnedReport[];
 }) {
   const { t } = useI18n();
   const { thread, isMock } = useThread();
@@ -133,6 +195,13 @@ function ReportCard({
     t,
   );
   const title = report.view.title;
+  const number = report.view.revision?.number;
+  const earlierShared = sharedEarlierDraft(
+    earlier ?? [],
+    live.eligible,
+    presented,
+    receipts,
+  )?.number;
   const [downloadOpen, setDownloadOpen] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   const download = useReportDownload(threadId, isMock);
@@ -147,7 +216,11 @@ function ReportCard({
             variant="ghost"
             disabled={conversation.locked}
             className="h-auto min-h-12 min-w-0 flex-1 justify-start gap-2 px-2 text-left whitespace-normal"
-            aria-label={t.report.open(title, kinds)}
+            aria-label={
+              number
+                ? t.report.openDraftReport(title, number, kinds)
+                : t.report.open(title, kinds)
+            }
             data-slot="artifact-preview-trigger"
             onClick={(event) => openPreviewFrom(filepath, event.currentTarget)}
           >
@@ -160,7 +233,7 @@ function ReportCard({
             <span className="min-w-0 wrap-anywhere">
               <span className="block font-medium">{title}</span>
               <span className="text-muted-foreground block text-xs font-normal">
-                {t.report.kindLine(kinds)}
+                {reportKindLine(report.view, kinds, t)}
               </span>
             </span>
           </Button>
@@ -193,7 +266,7 @@ function ReportCard({
           )}
         </div>
       </Card>
-      {(saved || shared) && (
+      {(saved || shared || earlierShared) && (
         <div className="text-muted-foreground mt-1 grid gap-0.5 px-2 text-xs wrap-anywhere">
           {saved && (
             <span className="flex items-start gap-1.5">
@@ -213,6 +286,9 @@ function ReportCard({
               {t.report.sharedKinds(shared)}
             </span>
           )}
+          {earlierShared ? (
+            <span>{t.report.earlierShared(earlierShared)}</span>
+          ) : null}
         </div>
       )}
       <Dialog open={downloadOpen} onOpenChange={setDownloadOpen}>

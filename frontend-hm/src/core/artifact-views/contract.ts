@@ -8,8 +8,8 @@ export function isArtifactViewPath(path: string): boolean {
   return path.toLowerCase().endsWith(".view.json");
 }
 
-export function isArtifactViewRevision(revision: string | undefined): boolean {
-  return revision !== undefined && /^[0-9a-f]{64}$/i.test(revision);
+export function isArtifactViewContentHash(sha256: string | undefined): boolean {
+  return sha256 !== undefined && /^[0-9a-f]{64}$/i.test(sha256);
 }
 
 function isWellFormedUnicode(value: string): boolean {
@@ -114,10 +114,19 @@ const notice = z
   })
   .strict();
 
+const draftRevision = z
+  .object({
+    series: text(128, true),
+    number: z.number().min(1).refine(Number.isInteger),
+  })
+  .strict();
+
 const schema = z
   .object({
     format: z.literal("hartmesh.artifact-view"),
-    version: z.literal(1),
+    version: z.union([z.literal(1), z.literal(2)]),
+    revision: draftRevision.optional(),
+    outcome: z.literal("withheld").optional(),
     title: text(256, true),
     subtitle: text(512).optional(),
     accent: z
@@ -155,6 +164,21 @@ const schema = z
   })
   .strict()
   .superRefine((view, context) => {
+    if (
+      view.version === 1 &&
+      (view.revision !== undefined || view.outcome !== undefined)
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "Draft and outcome fields need version 2.",
+      });
+    }
+    if (view.outcome === "withheld" && view.exports.length > 0) {
+      context.addIssue({
+        code: "custom",
+        message: "A withheld result has no exports.",
+      });
+    }
     let cells = 0;
     let images = 0;
     for (const block of view.blocks) {
@@ -191,6 +215,7 @@ const schema = z
   });
 
 export type ArtifactViewDocument = z.infer<typeof schema>;
+export type ArtifactViewDraftRevision = z.infer<typeof draftRevision>;
 export type ArtifactViewBlock = ArtifactViewDocument["blocks"][number];
 export type ArtifactViewExport = { path: string; label: string };
 

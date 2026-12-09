@@ -5,9 +5,10 @@ import { toast } from "sonner";
 
 import { hasCeiling } from "../agent-instances/presentation";
 import {
-  clearArtifactFileReceipt,
-  recordArtifactFileReceipt,
-} from "../artifacts/file-receipts";
+  clearConversationPublication,
+  recordConversationPublication,
+  type ConversationPublication,
+} from "../artifacts/conversation-sharing";
 import { useAuth } from "../auth/AuthProvider";
 import { useStorage } from "../features";
 import { parentFolder } from "../file-areas/browser";
@@ -25,6 +26,7 @@ import {
   listSharedFiles,
   publishToShared,
   removeSelectedSharedFile,
+  removeSharedFile,
   type PublicationSelection,
   type SharedFileInfo,
   type PublishOutcome,
@@ -113,12 +115,11 @@ export function useRemoveSharedFile() {
       );
     },
     onError: refused,
-    onSuccess: (_result, action) => {
-      clearArtifactFileReceipt(
+    onSuccess: async (_result, action) => {
+      await clearConversationPublication(
         queryClient,
         user?.id,
-        "published",
-        action.selection.path,
+        action.selection,
       );
       void queryClient.invalidateQueries({ queryKey: SHARED_FILES_QUERY_KEY });
       void queryClient.invalidateQueries({ queryKey: ["file-browser"] });
@@ -127,22 +128,79 @@ export function useRemoveSharedFile() {
   return { ...mutation, enabled, refused };
 }
 
+export function useConversationShareRemoval() {
+  const selected = useRemoveSharedFile();
+  const storage = useStorage();
+  const { user } = useAuth();
+  const client = useQueryClient();
+  const lifetime = useFileActionLifetime();
+  const mayRemove = !!user && hasCeiling(user.permissions, "threads:delete");
+  const legacy = useMutation({
+    mutationFn: ({ path, publication_id }: ConversationPublication) => {
+      if (
+        !mayRemove ||
+        storage.state !== "off" ||
+        !publication_id ||
+        !lifetime.active
+      )
+        throw new Error("Publication removal is unavailable");
+      return removeSharedFile(path, publication_id);
+    },
+    onSuccess: async (_result, publication) => {
+      await clearConversationPublication(client, user?.id, publication);
+      void client.invalidateQueries({ queryKey: SHARED_FILES_QUERY_KEY });
+      void client.invalidateQueries({ queryKey: ["file-browser"] });
+    },
+  });
+
+  const canRemove = (publication: ConversationPublication | undefined) =>
+    !!publication?.can_remove &&
+    !!publication.publication_id &&
+    (publication.revision
+      ? selected.enabled
+      : storage.state === "off" && mayRemove);
+
+  const mutateAsync = async (
+    publication: ConversationPublication,
+    operationId: string,
+  ) => {
+    if (!canRemove(publication) || !publication.publication_id) {
+      throw new Error("Publication removal is unavailable");
+    }
+    if (!publication.revision) return legacy.mutateAsync(publication);
+    return selected.mutateAsync({
+      selection: {
+        path: publication.path,
+        name: publication.name,
+        can_remove: true,
+        publication_id: publication.publication_id,
+        revision: publication.revision,
+      },
+      operationId,
+    });
+  };
+
+  return {
+    canRemove,
+    mutateAsync,
+    isPending: selected.isPending || legacy.isPending,
+    canUndoInline: selected.enabled,
+  };
+}
+
 export function usePublishToShared() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
   return useMutation({
     mutationFn: (request: PublishToSharedRequest) => publishToShared(request),
-    onSuccess: (outcome, request) => {
-      recordArtifactFileReceipt(
+    onSuccess: async (outcome, request) => {
+      await recordConversationPublication(
         queryClient,
         user?.id,
         request.thread_id,
         request.path,
-        {
-          published: outcome.file.path,
-          // Deduplicating against someone else's publication does not grant Undo.
-          ...(!outcome.alreadyShared && { publication: outcome.file }),
-        },
+        outcome.file,
+        outcome.alreadyShared,
       );
       void queryClient.invalidateQueries({ queryKey: SHARED_FILES_QUERY_KEY });
       void queryClient.invalidateQueries({ queryKey: ["file-browser"] });
@@ -228,7 +286,7 @@ export function useShareWithEveryone(
         .filter(({ outcome }) => !outcome.alreadyShared)
         .map(({ outcome }) => outcome.file);
       if (fresh.length === 0) {
-        if (failed > 0) return published;
+        if (failed > 0) return successPlacement === "inline" ? [] : published;
         // Shared holds bytes, so the entry that was there may carry another
         // name than the one the person clicked; the sentence says both, or
         // it reads as the wrong file.
@@ -247,9 +305,9 @@ export function useShareWithEveryone(
             },
           ),
         );
-        return published;
+        return successPlacement === "inline" ? [] : published;
       }
-      if (successPlacement === "inline") return published;
+      if (successPlacement === "inline") return fresh;
       // The folder is derived from the file, so the person never chose it:
       // the toast is where they find out which one it was.
       const undo =

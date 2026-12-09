@@ -1,6 +1,6 @@
 import {
   isArtifactViewPath,
-  isArtifactViewRevision,
+  isArtifactViewContentHash,
   isSafeViewReference,
   resolveViewReference,
   type ArtifactViewDocument,
@@ -10,7 +10,7 @@ export const SOURCE_VIEW_MAX_CANDIDATES = 8;
 export const SOURCE_VIEW_MAX_READERS = 2;
 export type SourceView = {
   filepath: string;
-  revision: string;
+  contentHash: string;
   view: ArtifactViewDocument;
 };
 
@@ -73,7 +73,8 @@ export function chooseSourceView(
         candidate.view.primary_source.path,
       ) === source,
   );
-  return matches.length === 1 && isArtifactViewRevision(matches[0]!.revision)
+  return matches.length === 1 &&
+    isArtifactViewContentHash(matches[0]!.contentHash)
     ? matches[0]!
     : null;
 }

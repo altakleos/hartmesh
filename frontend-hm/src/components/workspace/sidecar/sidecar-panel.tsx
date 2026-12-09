@@ -56,6 +56,7 @@ import {
   DropdownMenuGroup,
   DropdownMenuLabel,
 } from "@/components/ui/dropdown-menu";
+import { useConversationSharing } from "@/core/artifacts/conversation-sharing";
 import {
   isArtifactRewriteClarification,
   type ArtifactSelectionEdit,
@@ -196,6 +197,10 @@ export function SidecarPanel({ className }: { className?: string }) {
     artifactEdit: ArtifactSelectionEdit | null;
     onSent: () => void;
   } | null>(null);
+  useConversationSharing(
+    sidecar.sidecarThreadId ?? "",
+    sidecar.open && !!sidecar.sidecarThreadId && !sidecar.isMock,
+  );
   const { data: uploadLimits } = useUploadLimits(
     sidecar.sidecarThreadId ?? sidecar.parentThreadId,
   );

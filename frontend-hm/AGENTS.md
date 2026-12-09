@@ -75,7 +75,7 @@ include viewer and byte budgets. A busy response offers Retry. On failure,
 offer Download for binary files or bounded text for recognized text formats.
 Permission/path failures remain terminal. See [plugin capability](../contracts/artifact_view/plugins.md).
 
-`core/artifact-views/` owns passive `*.view.json` v1 and `ArtifactView`: six flat
+`core/artifact-views/` owns `*.view.json` (v1/v2) and `ArtifactView`: six flat
 primitives, authored strings and explicit local exports. Returned views group
 under one card and keep their documents in working-file downloads. Decode UTF-8 fatally; bounded
 stream reads handle ignored Range. Validate metadata/body completeness and keep

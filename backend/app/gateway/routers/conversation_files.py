@@ -1,5 +1,6 @@
 """Pick presented files and attach an independent copy to a conversation."""
 
+from datetime import datetime
 from pathlib import PurePosixPath
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -8,6 +9,7 @@ from pydantic import BaseModel
 from app.gateway.authz import require_permission
 from app.gateway.conversation_file_import import FileSource, PresentedFileSelection, admit_presented_source, conversation_scope, read_presented, receipt_paths, require_scope
 from app.gateway.conversation_file_upload import import_into_chat
+from app.gateway.conversation_shared_files import conversation_shared_files
 from app.gateway.deps import get_config, get_run_manager
 from app.gateway.routers.thread_runs import _parse_run_page_created_at
 from deerflow.config.app_config import AppConfig
@@ -92,3 +94,28 @@ async def list_presented_files(
 @require_permission("runs", "read")
 async def import_presented_file(thread_id: ThreadId, body: FromConversationRequest, request: Request, config: AppConfig = Depends(get_config)):
     return await import_into_chat(request=request, thread_id=thread_id, source=body.as_source(), config=config, create_destination=body.create_destination)
+
+
+class ConversationPublication(BaseModel):
+    path: str
+    name: str
+    publication_id: str
+    published_at: datetime
+    can_remove: bool
+    revision: str | None = None
+
+
+class ConversationSharedFile(BaseModel):
+    path: str
+    publication: ConversationPublication
+
+
+class ConversationSharedFiles(BaseModel):
+    files: list[ConversationSharedFile]
+
+
+@router.get("/{thread_id}/shared-files", response_model=ConversationSharedFiles, response_model_exclude_none=True)
+@require_permission("threads", "read", owner_check=True, require_existing=True)
+async def list_conversation_shared_files(thread_id: ThreadId, request: Request, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"files": await conversation_shared_files(request, thread_id)}

@@ -13,6 +13,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import type { ConversationPublication } from "@/core/artifacts/conversation-sharing";
 import { useArtifactFileReceipts } from "@/core/artifacts/file-receipts";
 import { urlOfArtifact } from "@/core/artifacts/utils";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
@@ -21,7 +22,7 @@ import { canKeepInMyFiles, useSaveToMyFiles } from "@/core/files";
 import { useI18n } from "@/core/i18n/hooks";
 import {
   canPublishToShared,
-  useRemoveSharedFile,
+  useConversationShareRemoval,
   useShareWithEveryone,
 } from "@/core/shared";
 import { getFileName } from "@/core/utils/files";
@@ -49,44 +50,35 @@ export function ReturnedFileActions({
   const storageCopy = useStorageCopy("shared");
   const myFiles = useSaveToMyFiles(threadId, "inline");
   const everyone = useShareWithEveryone(threadId, "inline");
-  const remove = useRemoveSharedFile();
+  const remove = useConversationShareRemoval();
   const receipt = useArtifactFileReceipts(threadId)[path];
   const publication = receipt?.publication;
   const [menuOpen, setMenuOpen] = useState(false);
   const [savedPath, setSavedPath] = useState<string>();
-  const [sharedPath, setSharedPath] = useState<string>();
-  const operation = useRef<{ publicationId: string; id: string }>(null);
+  const [sharedHere, setSharedHere] = useState<ConversationPublication>();
+  const operation = useRef<{ selection: string; id: string }>(null);
+  const canStop = remove.canRemove(publication);
   const canUndo =
-    remove.enabled &&
-    publication?.can_remove &&
-    publication.publication_id &&
-    publication.revision &&
-    publication.path === receipt?.published;
+    remove.canUndoInline &&
+    sharedHere?.revision &&
+    remove.canRemove(sharedHere);
   const canKeep = !isMock && canKeepInMyFiles(path);
   const canShare = !isMock && canPublishToShared(path);
 
-  const finishSharing = async () => {
-    if (!canUndo || !publication?.publication_id || !publication.revision)
-      return;
-    const publicationId = publication.publication_id;
-    if (operation.current?.publicationId !== publicationId) {
+  const finishSharing = async (
+    publication: ConversationPublication | undefined,
+  ) => {
+    if (!remove.canRemove(publication) || !publication?.publication_id) return;
+    const selection = `${publication.publication_id}:${publication.revision ?? ""}`;
+    if (operation.current?.selection !== selection) {
       operation.current = {
-        publicationId,
+        selection,
         id: crypto.randomUUID().replaceAll("-", ""),
       };
     }
     try {
-      await remove.mutateAsync({
-        selection: {
-          path: publication.path,
-          name: publication.name,
-          can_remove: true,
-          publication_id: publicationId,
-          revision: publication.revision,
-        },
-        operationId: operation.current.id,
-      });
-      if (lifetime.active) setSharedPath(undefined);
+      await remove.mutateAsync(publication, operation.current.id);
+      if (lifetime.active) setSharedHere(undefined);
     } catch (error) {
       if (lifetime.active)
         lifetime.toasts.add(
@@ -103,11 +95,13 @@ export function ReturnedFileActions({
   const share = async () => {
     setMenuOpen(false);
     const [published] = await everyone.share([path], folders.shared);
-    if (lifetime.active && published) setSharedPath(published.path);
+    if (lifetime.active && published) setSharedHere(published);
   };
 
   const showsSharedNotice =
-    sharedPath !== undefined && sharedPath === receipt?.published;
+    sharedHere !== undefined &&
+    sharedHere.path === receipt?.published &&
+    sharedHere.publication_id === publication?.publication_id;
   const showsSavedNotice =
     savedPath !== undefined && savedPath === receipt?.kept;
   return (
@@ -129,7 +123,7 @@ export function ReturnedFileActions({
                     className="mt-2"
                     variant="outline"
                     disabled={remove.isPending}
-                    onClick={() => void finishSharing()}
+                    onClick={() => void finishSharing(sharedHere)}
                   >
                     {t.shared.undo}
                   </Button>
@@ -212,14 +206,14 @@ export function ReturnedFileActions({
                 variant="ghost"
                 className="h-auto w-full justify-start p-2 text-left whitespace-normal"
                 disabled={
-                  canUndo
+                  canStop
                     ? remove.isPending
                     : everyone.isPending || !everyone.available || !canFile
                 }
                 onClick={() => {
-                  if (canUndo) {
+                  if (canStop) {
                     setMenuOpen(false);
-                    void finishSharing();
+                    void finishSharing(publication);
                   } else {
                     void share();
                   }
@@ -228,11 +222,11 @@ export function ReturnedFileActions({
                 <UsersIcon aria-hidden="true" />
                 <span>
                   <span className="block">
-                    {canUndo ? copy.stopSharing : t.shared.shareWithEveryone}
+                    {canStop ? copy.stopSharing : t.shared.shareWithEveryone}
                   </span>
-                  {!canUndo && (
+                  {!canStop && (
                     <span className="text-muted-foreground block text-xs">
-                      {remove.enabled
+                      {remove.canUndoInline
                         ? copy.shareDetail
                         : copy.shareDetailWithoutUndo}
                     </span>

@@ -1097,6 +1097,32 @@ export interface Translations {
   };
 
   report: {
+    draftKind: (number: number, kinds: string) => string;
+    openDraftReport: (title: string, number: number, kinds: string) => string;
+    earlierDrafts: string;
+    draft: (number: number) => string;
+    earlierDraft: (number: number) => string;
+    earlierCopy: (number: number) => string;
+    draftFurtherDown: (number: number) => string;
+    copyFurtherDown: string;
+    openEarlierDraft: (number: number, title: string) => string;
+    openEarlierCopy: (number: number, title: string) => string;
+    earlierDraftIntro: (number: number) => string;
+    newestDraftSentence: (number: number) => string;
+    earlierDraftSheet: (number: number, newest: number) => string;
+    earlierCopyIntro: string;
+    earlierCopyDetail: string;
+    earlierCopySheet: string;
+    openNewestDraft: (number: number) => string;
+    openLaterCopy: string;
+    earlierShared: (number: number) => string;
+    earlierSharedIntro: (number: number) => string;
+    earlierSharedDetail: string;
+    shareThisDraft: string;
+    stopSharingDraft: (number: number) => string;
+    withheld: string;
+    withheldKind: string;
+    checkWithheld: string;
     fileActions: string;
     tryAgain: string;
     kind: string;

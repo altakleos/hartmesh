@@ -1,0 +1,16 @@
+{
+  "format": "hartmesh.artifact-view",
+  "version": 2,
+  "title": "Warehouse stock summary",
+  "outcome": "withheld",
+  "blocks": [
+    {
+      "type": "notice",
+      "heading": "Checks",
+      "tone": "negative",
+      "text": "The stock details and total do not agree."
+    },
+    { "type": "list", "heading": "Next step", "items": ["Export the current stock ledger again."] }
+  ],
+  "exports": []
+}

@@ -50,7 +50,10 @@ rs.mock("@/core/files/hooks", () => ({
   }),
 }));
 rs.mock("@/core/shared/hooks", () => ({
-  useRemoveSharedFile: () => ({ enabled: false }),
+  useConversationShareRemoval: () => ({
+    canRemove: () => false,
+    isPending: false,
+  }),
   useShareWithEveryone: () => ({
     available: true,
     share: shareWithEveryone,

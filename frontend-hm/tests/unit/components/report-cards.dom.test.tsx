@@ -6,7 +6,6 @@ import { createEnUS } from "@/core/i18n/locales/en-US";
 
 const documentPath = "/mnt/user-data/outputs/summary.view.json";
 const exportPath = "/mnt/user-data/outputs/summary.pdf";
-let pending = false;
 
 rs.mock("@/core/i18n/hooks", () => ({
   useI18n: () => ({ t: createEnUS("HartMesh") }),
@@ -14,8 +13,8 @@ rs.mock("@/core/i18n/hooks", () => ({
 rs.mock("@/components/workspace/messages/context", () => ({
   useThread: () => ({ isMock: false, thread: { messages: [] } }),
 }));
-rs.mock("@/core/artifact-views/report-presentation", () => ({
-  useReportDocuments: () => ({ pending, documents: [] }),
+rs.mock("@/components/workspace/artifacts/context", () => ({
+  useArtifacts: () => ({ openPreviewFrom: () => undefined }),
 }));
 rs.mock("@/components/workspace/artifacts/artifact-file-list", () => ({
   ArtifactFileList: ({ files }: { files: string[] }) => (
@@ -35,14 +34,16 @@ describe("files returned with a view document", () => {
       threadId: "thread-1",
       files: [documentPath, exportPath],
       runtime: [],
+      documents: [],
+      drafts: new Map(),
     };
-    pending = true;
-    const { rerender } = render(<ReportReplyFiles {...props} />);
+    const { rerender } = render(
+      <ReportReplyFiles {...props} pendingPaths={new Set([documentPath])} />,
+    );
     expect(screen.getByRole("status").textContent).toBe("Getting the report…");
     expect(screen.queryByText(exportPath)).toBeNull();
 
-    pending = false;
-    rerender(<ReportReplyFiles {...props} />);
+    rerender(<ReportReplyFiles {...props} pendingPaths={new Set()} />);
     expect(screen.getByRole("status").textContent).toContain(
       "This report cannot be shown on screen",
     );

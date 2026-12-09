@@ -139,7 +139,7 @@ export function ReportCard({
           view={view}
           filepath={filepath}
           threadId={threadId}
-          revision={reportRevision}
+          contentHash={reportRevision}
           artifacts={presented}
           presentedKnown={presentedKnown}
           runSettled={runSettled}

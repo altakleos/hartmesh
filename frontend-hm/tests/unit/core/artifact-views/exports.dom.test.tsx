@@ -29,7 +29,7 @@ describe("view export query ownership", () => {
     rs.restoreAllMocks();
   });
 
-  it("fences a late previous-revision result", async () => {
+  it("fences a late previous-contentHash result", async () => {
     let finish: ((response: Response) => void) | undefined;
     const fetch = rs
       .spyOn(globalThis, "fetch")
@@ -42,12 +42,12 @@ describe("view export query ownership", () => {
       .mockResolvedValue(new Response(null, { status: 404 }));
     const { wrapper } = context();
     const { result, rerender } = renderHook(
-      ({ revision }) => useLiveArtifactExports({ ...options, revision }),
-      { initialProps: { revision: "a".repeat(64) }, wrapper },
+      ({ contentHash }) => useLiveArtifactExports({ ...options, contentHash }),
+      { initialProps: { contentHash: "a".repeat(64) }, wrapper },
     );
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
     const oldSignal = fetch.mock.calls[0]![1]!.signal!;
-    rerender({ revision: "b".repeat(64) });
+    rerender({ contentHash: "b".repeat(64) });
     await waitFor(() => expect(result.current.settled).toBe(true));
     expect(oldSignal.aborted).toBe(true);
     finish!(new Response("x", { status: 206 }));
@@ -75,7 +75,7 @@ describe("view export query ownership", () => {
             path: `/mnt/user-data/outputs/${index}.pdf`,
             label: "PDF",
           })),
-          revision: "a".repeat(64),
+          contentHash: "a".repeat(64),
         }),
       { wrapper },
     );
@@ -95,7 +95,7 @@ describe("view export query ownership", () => {
     );
     const { client, wrapper } = context();
     const { result, unmount } = renderHook(
-      () => useLiveArtifactExports({ ...options, revision: "a".repeat(64) }),
+      () => useLiveArtifactExports({ ...options, contentHash: "a".repeat(64) }),
       { wrapper },
     );
     await waitFor(() => expect(result.current.files).toHaveLength(1));

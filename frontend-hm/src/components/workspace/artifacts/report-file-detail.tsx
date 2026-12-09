@@ -36,12 +36,24 @@ import {
   type ArtifactViewExport,
 } from "@/core/artifact-views/contract";
 import {
+  earlierDraftCopy,
+  reportKindLine,
+} from "@/core/artifact-views/report-draft-labels";
+import {
+  indexReportDrafts,
+  type ReportDraftPosition,
+} from "@/core/artifact-views/report-drafts";
+import {
   reportKinds,
   reportTurns,
   useReportDocument,
+  useReportDocuments,
+  type ReturnedReport,
   useReportExportFiles,
   type ReportDocument,
 } from "@/core/artifact-views/report-presentation";
+import { sharedEarlierDraft } from "@/core/artifact-views/report-sharing";
+import type { ConversationPublication } from "@/core/artifacts/conversation-sharing";
 import { useArtifactFileReceipts } from "@/core/artifacts/file-receipts";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useStorage } from "@/core/features";
@@ -50,7 +62,10 @@ import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useKeepInMyFiles } from "@/core/files/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 import { getMessageGroups } from "@/core/messages/utils";
-import { useRemoveSharedFile, useShareWithEveryone } from "@/core/shared";
+import {
+  useConversationShareRemoval,
+  useShareWithEveryone,
+} from "@/core/shared";
 import { isStaticWebsiteOnly } from "@/core/static-mode";
 import { cn } from "@/lib/utils";
 
@@ -62,6 +77,10 @@ import {
   ReportDownloadRows,
   useReportDownload,
 } from "./report-download";
+import {
+  EarlierDraftBanner,
+  ReportDraftWarning,
+} from "./report-draft-callouts";
 
 type ReportProps = {
   filepath: string;
@@ -85,8 +104,17 @@ export function ReportFileDetail({
 }: ReportProps) {
   const { t } = useI18n();
   const { thread, isMock } = useThread();
-  const { open, setOpen } = useArtifacts();
+  const { open, setOpen, select } = useArtifacts();
   const document = useReportDocument(threadId, filepath, isMock);
+  const turns = reportTurns(getMessageGroups(thread.messages)).turns;
+  const { documents } = useReportDocuments(
+    threadId,
+    document.data?.view.revision && !document.data.view.outcome
+      ? turns.flatMap(({ files }) => files)
+      : [],
+    isMock,
+  );
+  const draftGroup = indexReportDrafts(documents).get(filepath);
   const close = useCallback(() => setOpen(false), [setOpen]);
 
   useEffect(() => {
@@ -110,6 +138,8 @@ export function ReportFileDetail({
       <ReportPane
         key={JSON.stringify([threadId, filepath, document.data.sha256])}
         report={document.data}
+        draftGroup={draftGroup}
+        select={select}
         filepath={filepath}
         threadId={threadId}
         className={className}
@@ -119,9 +149,7 @@ export function ReportFileDetail({
     );
 
   const turn = !document.isPending
-    ? reportTurns(getMessageGroups(thread.messages)).turns.find(({ files }) =>
-        files.includes(filepath),
-      )
+    ? turns.find(({ files }) => files.includes(filepath))
     : undefined;
   const otherFiles =
     turn?.files.filter((path) => !isArtifactViewPath(path)) ?? [];
@@ -184,9 +212,13 @@ function ReportPane({
   overlay,
   className,
   close,
+  draftGroup,
+  select,
 }: ReportProps & {
   report: ReportDocument;
   close: () => void;
+  draftGroup?: ReportDraftPosition<ReturnedReport>;
+  select: (path: string) => void;
 }) {
   const { t, locale } = useI18n();
   const { user } = useAuth();
@@ -202,13 +234,26 @@ function ReportPane({
     runSettled: !thread.isLoading,
   });
   const { collection } = viewCollection(report.view);
-  const kind = t.report.kindLine(
+  const kind = reportKindLine(
+    report.view,
     reportKinds(live.settled ? live.files : live.eligible, t),
+    t,
   );
+  const number = report.view.revision?.number;
+  const newer = draftGroup?.laterCopy ?? draftGroup?.current;
+  const newerNumber = newer?.view.revision?.number;
+  const earlier =
+    number && newer && newerNumber && newer.filepath !== filepath
+      ? earlierDraftCopy(number, newerNumber, report.view.title, t)
+      : undefined;
   const receipts = useArtifactFileReceipts(threadId);
+  const earlierShared =
+    !earlier && draftGroup
+      ? sharedEarlierDraft(draftGroup.earlier, live.eligible, present, receipts)
+      : undefined;
   const keep = useKeepInMyFiles(threadId);
   const share = useShareWithEveryone(threadId, "inline");
-  const remove = useRemoveSharedFile();
+  const remove = useConversationShareRemoval();
   const storage = useStorage();
   const storageReady =
     storage.state === "off" ||
@@ -219,7 +264,9 @@ function ReportPane({
   const [emptySelection, setEmptySelection] = useState(false);
   const [pending, setPending] = useState(false);
   const [saved, setSaved] = useState<SaveResult | null>(null);
-  const [sharedNotice, setSharedNotice] = useState<string[]>([]);
+  const [sharedNotice, setSharedNotice] = useState<ConversationPublication[]>(
+    [],
+  );
   const operation = useRef(false);
   const undoIds = useRef(new Map<string, string>());
   const opener = useRef<HTMLButtonElement>(null);
@@ -229,21 +276,27 @@ function ReportPane({
   const sharedFiles = live.eligible.filter(
     ({ path }) => receipts[path]?.published,
   );
-  const reversible = sharedFiles.filter(({ path }) => {
-    const publication = receipts[path]?.publication;
-    return (
-      publication?.can_remove &&
-      publication.publication_id &&
-      publication.revision &&
-      publication.path === receipts[path]?.published
-    );
-  });
+  const removable = (files: readonly ArtifactViewExport[]) =>
+    files.filter(({ path }) => remove.canRemove(receipts[path]?.publication));
+  const reversible = removable(sharedFiles);
+  const earlierReversible = removable(earlierShared?.files ?? []);
   const names = (files: readonly ArtifactViewExport[]) =>
     new Intl.ListFormat(locale).format(files.map(({ label }) => label));
   const fullySaved =
     live.files.length > 0 &&
     live.files.every(({ path }) => receipts[path]?.kept);
-  const canUndo = remove.enabled && reversible.length > 0;
+  const canStop = reversible.length > 0;
+  const inlineReversible = sharedNotice.filter(
+    (publication) =>
+      publication.revision &&
+      remove.canRemove(publication) &&
+      reversible.some(
+        ({ path }) =>
+          receipts[path]?.publication?.publication_id ===
+          publication.publication_id,
+      ),
+  );
+  const canUndo = remove.canUndoInline && inlineReversible.length > 0;
   const initialTargets = (mode: Panel) =>
     live.files.filter(({ path }) => mode !== "save" || !receipts[path]?.kept);
 
@@ -301,7 +354,7 @@ function ReportPane({
         collection,
       );
       if (lifetime.active && published.length) {
-        setSharedNotice(published.map(({ path }) => path));
+        setSharedNotice(published);
         setPanel(null);
       }
     } finally {
@@ -310,30 +363,31 @@ function ReportPane({
     }
   }
 
-  async function undoSharing() {
-    if (!canUndo || operation.current) return;
+  function publicationsOf(files: readonly ArtifactViewExport[]) {
+    return files.flatMap(({ path }) => {
+      const publication = receipts[path]?.publication;
+      return publication ? [publication] : [];
+    });
+  }
+
+  async function undoSharing(files = publicationsOf(reversible)) {
+    if (!files.length || operation.current) return;
     operation.current = true;
     setPending(true);
     try {
-      for (const file of reversible) {
+      const publications = new Set<string>();
+      for (const publication of files) {
         if (!lifetime.active) break;
-        const publication = receipts[file.path]!.publication!;
         const publicationId = publication.publication_id!;
-        let operationId = undoIds.current.get(publicationId);
+        if (publications.has(publicationId)) continue;
+        publications.add(publicationId);
+        const selection = `${publicationId}:${publication.revision ?? ""}`;
+        let operationId = undoIds.current.get(selection);
         if (!operationId) {
           operationId = crypto.randomUUID().replaceAll("-", "");
-          undoIds.current.set(publicationId, operationId);
+          undoIds.current.set(selection, operationId);
         }
-        await remove.mutateAsync({
-          selection: {
-            path: publication.path,
-            name: publication.name,
-            can_remove: true,
-            publication_id: publicationId,
-            revision: publication.revision!,
-          },
-          operationId,
-        });
+        await remove.mutateAsync(publication, operationId);
       }
     } finally {
       operation.current = false;
@@ -345,7 +399,12 @@ function ReportPane({
     choice.has(path),
   );
   const visibleShareNotice = sharedFiles.filter(({ path }) =>
-    sharedNotice.includes(receipts[path]?.published ?? ""),
+    sharedNotice.some(
+      (publication) =>
+        publication.path === receipts[path]?.published &&
+        publication.publication_id ===
+          receipts[path]?.publication?.publication_id,
+    ),
   );
   const headings = report.view.blocks.flatMap(({ heading }, index) =>
     heading ? [{ heading, index }] : [],
@@ -431,7 +490,7 @@ function ReportPane({
                     className="mt-2"
                     disabled={pending}
                     onClick={() => {
-                      void undoSharing().catch(() => undefined);
+                      void undoSharing(inlineReversible).catch(() => undefined);
                     }}
                   >
                     {t.shared.undo}
@@ -445,11 +504,43 @@ function ReportPane({
       <div className="min-h-0 flex-1">
         <ArtifactView
           readingRef={reading}
+          beforeContents={
+            earlier && newer ? (
+              <EarlierDraftBanner
+                copy={earlier}
+                onOpen={() => select(newer.filepath)}
+              />
+            ) : earlierShared ? (
+              <ReportDraftWarning
+                intro={t.report.earlierSharedIntro(earlierShared.number)}
+                detail={t.report.earlierSharedDetail}
+              >
+                <Button
+                  variant="outline"
+                  disabled={!share.available || !live.files.length}
+                  onClick={(event) => open("share", event)}
+                >
+                  {t.report.shareThisDraft}
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={pending || !earlierReversible.length}
+                  onClick={() =>
+                    void undoSharing(publicationsOf(earlierReversible)).catch(
+                      () => undefined,
+                    )
+                  }
+                >
+                  {t.report.stopSharingDraft(earlierShared.number)}
+                </Button>
+              </ReportDraftWarning>
+            ) : undefined
+          }
           showFileControls={false}
           view={report.view}
           filepath={filepath}
           threadId={threadId}
-          revision={report.sha256}
+          contentHash={report.sha256}
           viewerId={user?.id}
           artifacts={present}
           presentedKnown={!thread.isThreadLoading}
@@ -469,6 +560,7 @@ function ReportPane({
             className="min-w-0 grow px-2"
             onClick={async (event) => {
               if (
+                !earlier &&
                 live.eligible.length === 1 &&
                 !live.checking &&
                 live.files.length === 1
@@ -493,7 +585,11 @@ function ReportPane({
               fullySaved || !storageReady || pending || live.files.length === 0
             }
             onClick={(event) => {
-              if (live.eligible.length === 1 && live.files.length === 1)
+              if (
+                !earlier &&
+                live.eligible.length === 1 &&
+                live.files.length === 1
+              )
                 void saveFiles(live.files);
               else open("save", event);
             }}
@@ -559,6 +655,19 @@ function ReportPane({
                       : report.view.title}
             </DialogTitle>
           </DialogHeader>
+          {earlier &&
+            (panel === "download" || panel === "save" || panel === "share") && (
+              <p
+                className="bg-warn-bg flex items-start gap-2 rounded-lg p-2 text-sm"
+                role="note"
+              >
+                <TriangleAlertIcon
+                  aria-hidden="true"
+                  className="text-warn mt-0.5 size-4 shrink-0"
+                />
+                {earlier.sheet}
+              </p>
+            )}
           {panel === "download" && (
             <ReportDownloadRows
               {...live}
@@ -582,13 +691,13 @@ function ReportPane({
                   className="h-auto w-full justify-start p-2 text-left whitespace-normal"
                   disabled={
                     pending ||
-                    (!canUndo && (!share.available || !live.files.length))
+                    (!canStop && (!share.available || !live.files.length))
                   }
                   onClick={() => {
-                    if (canUndo) {
+                    if (canStop) {
                       setPanel(null);
                       void undoSharing().catch(() => undefined);
-                    } else if (live.eligible.length === 1) {
+                    } else if (!earlier && live.eligible.length === 1) {
                       setPanel(null);
                       void shareFiles(live.files);
                     } else {
@@ -601,14 +710,14 @@ function ReportPane({
                   <UsersIcon aria-hidden="true" />
                   <span className="min-w-0 wrap-anywhere">
                     <span className="block">
-                      {canUndo
+                      {canStop
                         ? t.report.stopSharing
                         : live.eligible.length === 1
                           ? t.shared.shareWithEveryone
                           : t.report.shareChoose}
                     </span>
                     <span className="text-muted-foreground block text-xs">
-                      {canUndo
+                      {canStop
                         ? t.report.sharedDetail(reportKinds(sharedFiles, t))
                         : t.report.shareHint}
                     </span>

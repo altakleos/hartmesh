@@ -90,7 +90,7 @@ describe("generic passive result rendering", () => {
     view: imageView,
     filepath: path,
     threadId: "thread-1",
-    revision: "a".repeat(64),
+    contentHash: "a".repeat(64),
     viewerId: "viewer-1",
     artifacts: [],
     presentedKnown: true,
@@ -214,7 +214,7 @@ describe("generic passive result rendering", () => {
     expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:current-view");
   });
 
-  it.each(["viewerId", "threadId", "filepath", "revision"] as const)(
+  it.each(["viewerId", "threadId", "filepath", "contentHash"] as const)(
     "retires a late previous %s image without replacing the current view",
     async (field) => {
       const { create, revoke, decode } = rasterEnvironment();
@@ -238,7 +238,7 @@ describe("generic passive result rendering", () => {
       const changed = {
         ...imageProps,
         [field]:
-          field === "revision"
+          field === "contentHash"
             ? "b".repeat(64)
             : field === "filepath"
               ? "/mnt/user-data/outputs/other/summary.view.json"
@@ -268,7 +268,7 @@ describe("generic passive result rendering", () => {
         view={document}
         filepath={path}
         threadId="thread-1"
-        revision={"a".repeat(64)}
+        contentHash={"a".repeat(64)}
         artifacts={[path, pdf, docx]}
         presentedKnown
         runSettled
@@ -290,7 +290,7 @@ describe("generic passive result rendering", () => {
         view={document}
         filepath={path}
         threadId="thread-1"
-        revision={"a".repeat(64)}
+        contentHash={"a".repeat(64)}
         artifacts={[path, pdf, docx]}
         presentedKnown
         runSettled
@@ -311,7 +311,7 @@ describe("generic passive result rendering", () => {
         view={document}
         filepath={path}
         threadId="thread-1"
-        revision={"a".repeat(64)}
+        contentHash={"a".repeat(64)}
         artifacts={[]}
         presentedKnown={false}
         runSettled

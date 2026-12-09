@@ -26,7 +26,7 @@ type ArtifactViewProps = {
   view: ArtifactViewDocument;
   filepath: string;
   threadId: string;
-  revision?: string;
+  contentHash?: string;
   artifacts: readonly string[];
   presentedKnown: boolean;
   runSettled: boolean;
@@ -34,6 +34,7 @@ type ArtifactViewProps = {
   viewerId?: string;
   showFileControls?: boolean;
   readingRef?: Ref<HTMLElement>;
+  beforeContents?: React.ReactNode;
 };
 
 export function ArtifactView(props: ArtifactViewProps) {
@@ -41,7 +42,7 @@ export function ArtifactView(props: ArtifactViewProps) {
     props.viewerId ?? "",
     props.threadId,
     props.filepath,
-    props.revision ?? "",
+    props.contentHash ?? "",
     Boolean(props.isMock),
   ]);
   return <ArtifactViewSession key={identity} {...props} />;
@@ -51,7 +52,7 @@ function ArtifactViewSession({
   view,
   filepath,
   threadId,
-  revision = "",
+  contentHash = "",
   artifacts,
   presentedKnown,
   runSettled,
@@ -59,6 +60,7 @@ function ArtifactViewSession({
   viewerId = "",
   showFileControls = true,
   readingRef,
+  beforeContents,
 }: ArtifactViewProps) {
   const [session, setSession] = useState<ArtifactImageSession | null>(null);
   // Effect-owned sessions survive StrictMode's effect replay correctly.
@@ -66,7 +68,7 @@ function ArtifactViewSession({
     const current = new ArtifactImageSession();
     setSession(current);
     return () => current.dispose();
-  }, [filepath, threadId, revision, viewerId, isMock]);
+  }, [filepath, threadId, contentHash, viewerId, isMock]);
 
   return (
     <article
@@ -74,6 +76,7 @@ function ArtifactViewSession({
       className="text-foreground @container size-full min-w-0 overflow-y-auto p-4 pb-[calc(1rem+var(--view-scroll-tail,0px))]"
       data-testid="artifact-view"
     >
+      {beforeContents}
       <header
         className="mb-5 min-w-0 border-b-2 pb-3"
         style={{ borderBottomColor: view.accent }}
@@ -94,7 +97,12 @@ function ArtifactViewSession({
       <div className="space-y-5">
         {groupViewBlocks(view.blocks).map(({ block, notices, index }) =>
           notices ? (
-            <ViewNotices key={index} notices={notices} section={index} />
+            <ViewNotices
+              key={index}
+              notices={notices}
+              section={index}
+              withheld={view.outcome === "withheld"}
+            />
           ) : (
             <ViewBlock
               key={index}
@@ -103,7 +111,7 @@ function ArtifactViewSession({
               session={session}
               filepath={filepath}
               threadId={threadId}
-              revision={revision}
+              contentHash={contentHash}
               isMock={isMock}
             />
           ),
@@ -114,7 +122,7 @@ function ArtifactViewSession({
           view={view}
           filepath={filepath}
           threadId={threadId}
-          revision={revision}
+          contentHash={contentHash}
           viewerId={viewerId}
           artifacts={artifacts}
           presentedKnown={presentedKnown}
@@ -182,9 +190,11 @@ function ViewHeading({
 function ViewNotices({
   notices,
   section,
+  withheld,
 }: {
   notices: Notice[];
   section: number;
+  withheld: boolean;
 }) {
   const { t } = useI18n();
   const first = notices[0]!;
@@ -194,7 +204,15 @@ function ViewNotices({
     ? first.attribution
     : undefined;
   return (
-    <aside role="note" className="border-border rounded-lg border p-3 text-sm">
+    <aside
+      role="note"
+      className={cn(
+        "border-border rounded-lg border p-3 text-sm",
+        withheld &&
+          notices.some(({ tone }) => tone === "negative") &&
+          "bg-bad-bg border-transparent",
+      )}
+    >
       {first.heading && (
         <ViewHeading section={section}>{first.heading}</ViewHeading>
       )}
@@ -241,7 +259,7 @@ function ViewBlock({
   session,
   filepath,
   threadId,
-  revision,
+  contentHash,
   isMock,
 }: {
   block: ArtifactViewBlock;
@@ -249,7 +267,7 @@ function ViewBlock({
   session: ArtifactImageSession | null;
   filepath: string;
   threadId: string;
-  revision: string;
+  contentHash: string;
   isMock?: boolean;
 }) {
   const { t } = useI18n();
@@ -398,7 +416,7 @@ function ViewBlock({
             session={session}
             filepath={filepath}
             threadId={threadId}
-            revision={revision}
+            contentHash={contentHash}
             isMock={isMock}
           />
         </section>
@@ -413,14 +431,14 @@ function ViewImage({
   session,
   filepath,
   threadId,
-  revision,
+  contentHash,
   isMock,
 }: {
   block: Extract<ArtifactViewBlock, { type: "image" }>;
   session: ArtifactImageSession | null;
   filepath: string;
   threadId: string;
-  revision: string;
+  contentHash: string;
   isMock?: boolean;
 }) {
   const { t } = useI18n();
@@ -438,7 +456,7 @@ function ViewImage({
       .load({
         filepath: resource,
         threadId,
-        revision,
+        revision: contentHash,
         isMock,
         signal: controller.signal,
       })
@@ -458,7 +476,7 @@ function ViewImage({
       controller.abort();
       if (loaded) session.releaseURL(loaded);
     };
-  }, [session, resource, threadId, revision, isMock]);
+  }, [session, resource, threadId, contentHash, isMock]);
   return (
     <figure className="min-w-0">
       {failed || !resource ? (

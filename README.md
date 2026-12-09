@@ -379,6 +379,12 @@ inside each immutable draft. Its existing Python formatters own the displayed
 values and checks. Oversized views explain omissions; failed views retain ordinary
 formats. The report model schema ships with the skill.
 
+In a conversation with a numbered report, the newest draft has the report card.
+Open earlier drafts from their rows or the conversation's Files list. Each draft
+keeps its own downloads and sharing actions. A report that was withheld shows
+what was checked. Published files still show their sharing status when you
+reopen the conversation.
+
 Shared controls and the chat composer provide 44 px press targets on narrow or
 touch screens and at least 36 px on other screens. Checkboxes and radio
 buttons show an outline during keyboard navigation. The chat composer offers
