@@ -1894,7 +1894,7 @@ DROP FUNCTION IF EXISTS hm_message_search_forget_coverage();
 
 ### Preview measurements for v2.2.0+hartmesh.112
 
-Office previews remain opt-in. Both signed-image measurements on 2026-12-09
+Office previews are opt-in. Two initial signed-image measurements on 2026-12-09
 passed the rendering, download and recovery checks. Both exceeded the 10%
 latency allowance. The table lists medians from five signed-in requests per
 operation on hosted Linux.
@@ -1925,6 +1925,37 @@ and `40053c145598f096f2a750005730581dfac428e3c34a9577a3b67125030974fd` for attem
 [Candidate build](https://github.com/altakleos/hartmesh/actions/runs/48274213005) ·
 [Attempt 1](https://github.com/altakleos/hartmesh/actions/runs/48275055680/attempts/1) ·
 [Attempt 2](https://github.com/altakleos/hartmesh/actions/runs/48275055680/attempts/2)
+
+#### Rebuilt v2.2.0+hartmesh.112 candidate
+
+Both measurements on the rebuilt candidate passed the same rendering, original
+download, worker and recovery checks. Attempt 1 exceeded both latency
+allowances. Attempt 2 passed the full measurement.
+
+| Attempt | Operation | Baseline | During preview work | Change |
+| --- | --- | ---: | ---: | ---: |
+| 1 | Chat turn | 239.721 ms | 269.855 ms | 12.57% |
+| 1 | File listing | 7.982 ms | 8.898 ms | 11.48% |
+| 2 | Chat turn | 302.672 ms | 322.468 ms | 6.54% |
+| 2 | File listing | 10.031 ms | 10.507 ms | 4.75% |
+
+The three Office files projected in 306–404 ms. The burst completed three
+previews and returned nine busy responses in each attempt. Peak memory went
+from 317.9 to 345.0 MiB in attempt 1 and from 316.7 to 343.5 MiB in attempt 2.
+The Gateway used the same resource limits. Retry succeeded, the worker deadline
+returned HTTP 503 in 10.04–10.05 seconds, and readiness returned HTTP 200.
+Container-wide memory exhaustion and unbounded or adversarial projector inputs
+were outside the measurement.
+
+Both attempts used source `cb8e2be6e56cc89430604f6257d230ee9aec31cf`.
+The backend digest was `sha256:da042babf64ad3cb46435cff9989f8ed64bcd560ed7f3f0bc4955e471d0a0683`.
+The frontend digest was `sha256:36ed488eae475bb0d5af349b213b391381557092d5c0c270ed444e4f8a687cdd`.
+The archive SHA-256 values were
+`349987d305802b028c3bb483022c666890180d2387c7ce1d4f63c1dec8c3c661` for attempt 1
+and `bf39c728bd29b4a8727f31097ed3120d980838dba32a38afa80df50ed0d576c4` for attempt 2.
+[Candidate build](https://github.com/altakleos/hartmesh/actions/runs/48277952243) ·
+[Attempt 1](https://github.com/altakleos/hartmesh/actions/runs/48281901485/attempts/1) ·
+[Attempt 2](https://github.com/altakleos/hartmesh/actions/runs/48281901485/attempts/2)
 
 ### Preview measurements for v2.2.0+hartmesh.79
 
