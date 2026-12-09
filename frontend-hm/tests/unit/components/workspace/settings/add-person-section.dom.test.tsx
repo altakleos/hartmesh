@@ -23,6 +23,7 @@ rs.mock("@/core/auth/AuthProvider", () => ({
   }),
 }));
 
+import { AccountSettingsPage } from "@/components/workspace/settings/account-settings-page";
 import { AddPersonSection } from "@/components/workspace/settings/add-person-section";
 import { FileActionLifetimeProvider } from "@/core/file-areas/file-action-lifetime";
 import { I18nContext } from "@/core/i18n/context";
@@ -113,7 +114,7 @@ function installGateway(
 }
 
 const clients: QueryClient[] = [];
-function renderPage() {
+function renderPage(includeAccount = false) {
   const client = new QueryClient();
   clients.push(client);
   return render(
@@ -122,6 +123,7 @@ function renderPage() {
         <I18nContext.Provider
           value={{ locale: "en-US", setLocale: () => undefined, t: enUS }}
         >
+          {includeAccount && <AccountSettingsPage />}
           <AddPersonSection />
         </I18nContext.Provider>
       </FileActionLifetimeProvider>
@@ -245,7 +247,7 @@ describe("adding a person from People and seats", () => {
   it("offers a user nothing", async () => {
     role = "user";
     const calls = installGateway(false);
-    renderPage();
+    renderPage(true);
 
     expect(
       await screen.findByText(enUS.settings.account.changePasswordTitle),
