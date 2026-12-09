@@ -87,25 +87,52 @@ for (const [name, feature] of [
   ["disabled", { enabled: false }],
   ["invalid", { enabled: true }],
 ] as const) {
-  test(`${name} configuration keeps browser dictation and disables its shortcut`, async ({
-    page,
-  }) => {
-    // Explicit undefined would select configure's default.
-    await configure(page, feature ?? null);
-    let uploads = 0;
-    page.on("request", (r) => {
-      if (r.url().endsWith("/voice-input/transcribe")) uploads++;
-    });
-    await page.goto("/workspace/chats/new");
-    const input = page.getByPlaceholder("Type your message");
-    await input.fill("Draft");
-    await input.press("Control+m");
-    await expect(page.getByTestId("voice-transcription-button")).toHaveCount(0);
-    await expect(page.getByTestId("voice-input-button")).toBeVisible();
-    await expect(page.getByTestId("voice-input-status")).toHaveCount(0);
-    await expect(input).toHaveValue("Draft");
-    expect(uploads).toBe(0);
-  });
+  test(
+    `${name} configuration keeps browser dictation and disables its shortcut`,
+    { tag: "@phone" },
+    async ({ page, hasTouch }) => {
+      const width = hasTouch ? 360 : 1280;
+      await page.setViewportSize({ width, height: hasTouch ? 640 : 800 });
+      // Explicit undefined would select configure's default.
+      await configure(page, feature ?? null);
+      await page.addInitScript(() => {
+        Object.defineProperty(window, "SpeechRecognition", {
+          value: class Recognition {},
+          configurable: true,
+        });
+      });
+      let uploads = 0;
+      page.on("request", (r) => {
+        if (r.url().endsWith("/voice-input/transcribe")) uploads++;
+      });
+      await page.goto("/workspace/chats/new");
+      const input = page.getByPlaceholder("Type your message");
+      await input.fill("Draft");
+      await input.press("Control+m");
+      await expect(page.getByTestId("voice-transcription-button")).toHaveCount(
+        0,
+      );
+      const voice = page.getByTestId("voice-input-button");
+      const attach = page.getByRole("button", { name: "Attach", exact: true });
+      await expect(voice).toBeVisible();
+      await expect(voice).toHaveAccessibleName("Speak your message");
+      await expect(voice).toHaveAttribute("aria-pressed", "false");
+      const mic = (await voice.locator("svg").boundingBox())!;
+      const paperclip = (await attach.locator("svg").boundingBox())!;
+      expect([mic.width, mic.height]).toEqual([
+        paperclip.width,
+        paperclip.height,
+      ]);
+      if (hasTouch) {
+        const target = (await voice.boundingBox())!;
+        expect(target.width).toBeGreaterThanOrEqual(44);
+        expect(target.height).toBeGreaterThanOrEqual(44);
+      }
+      await expect(page.getByTestId("voice-input-status")).toHaveCount(0);
+      await expect(input).toHaveValue("Draft");
+      expect(uploads).toBe(0);
+    },
+  );
 }
 
 for (const path of [

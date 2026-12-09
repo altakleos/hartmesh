@@ -3423,7 +3423,7 @@ function VoiceInputButton({
         {listening ? (
           <SquareIcon className="size-3 fill-current" />
         ) : (
-          <MicIcon className="size-3" />
+          <MicIcon />
         )}
       </PromptInputButton>
     </Tooltip>
