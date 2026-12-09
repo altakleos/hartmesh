@@ -337,3 +337,37 @@ test("a member sees current values and no administrator rows @phone", async ({
     list.getByRole("heading", { name: "For administrators" }),
   ).toHaveCount(0);
 });
+
+test("keyboard navigation stays in Settings and opens rows with Space and Enter", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "Keyboard navigation on desktop");
+  await page.goto(pageAddress);
+  await openSettings(page);
+  const panel = page.getByRole("dialog", { name: "Settings" });
+  const account = panel.getByRole("button", { name: "Account", exact: true });
+  await expect(account).toBeFocused();
+  const appearance = panel.getByRole("button", {
+    name: "Appearance",
+    exact: true,
+  });
+  await page.keyboard.press("Tab");
+  await expect(appearance).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(appearance).toHaveAttribute("aria-current", "page");
+  const notifications = panel.getByRole("button", {
+    name: "Notifications",
+    exact: true,
+  });
+  await page.keyboard.press("Tab");
+  await expect(notifications).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(notifications).toHaveAttribute("aria-current", "page");
+  for (let step = 0; step < 14; step++) {
+    await page.keyboard.press("Tab");
+    await expect(panel.locator(":focus")).toHaveCount(1);
+  }
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+});
