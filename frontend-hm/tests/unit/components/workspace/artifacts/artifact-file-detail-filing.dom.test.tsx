@@ -303,16 +303,16 @@ describe("ArtifactFileDetail filing", () => {
     const actions = within(screen.getByTestId("returned-file-actions"));
     expect(
       actions.getByRole("link", { name: "Download" }).getAttribute("href"),
-    ).toContain(`${viewPath}?download=true`);
+    ).toContain(`${source}?download=true`);
     fireEvent.click(actions.getByRole("button", { name: "Save to My files" }));
-    expect(myFilesSave).toHaveBeenCalledWith([viewPath], undefined);
+    expect(myFilesSave).toHaveBeenCalledWith([source], undefined);
     fireEvent.click(
       actions.getByRole("button", { name: enUS.returnedFile.more }),
     );
     fireEvent.click(
       screen.getByRole("button", { name: /^Share with everyone/ }),
     );
-    expect(shareWithEveryone).toHaveBeenCalledWith([viewPath], undefined);
+    expect(shareWithEveryone).toHaveBeenCalledWith([source], undefined);
     fireEvent.click(
       screen.getByRole("button", { name: enUS.artifactPreview.viewSource }),
     );
