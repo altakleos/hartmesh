@@ -1,6 +1,7 @@
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
+import type { Message } from "@langchain/langgraph-sdk";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import {
@@ -17,11 +18,14 @@ import {
 const sent = "What is the next step for this draft?";
 const short = "Review the draft together, then send it to the team.";
 const history = (count: number) =>
-  Array.from({ length: count }, (_, index) => ({
-    id: `history-${index}`,
-    type: index % 2 === 0 ? "human" : "ai",
-    content: `Earlier conversation message ${index}`,
-  }));
+  Array.from(
+    { length: count },
+    (_, index): Message => ({
+      id: `history-${index}`,
+      type: index % 2 === 0 ? "human" : "ai",
+      content: `Earlier conversation message ${index}`,
+    }),
+  );
 
 async function heldChat(
   page: Page,
@@ -86,6 +90,37 @@ async function heldChat(
         thread.messages.length,
         { id: "server-human", type: "human", content: text },
         { id: "server-assistant", type: "ai", content },
+      );
+      frame("values", { messages: thread.messages });
+    },
+    step(description: string, done = false) {
+      thread.messages.splice(
+        messages.length,
+        thread.messages.length,
+        { id: "server-human", type: "human", content: text },
+        {
+          id: "server-tool-call",
+          type: "ai",
+          content: "",
+          tool_calls: [
+            {
+              name: "bash",
+              id: "schedule-check",
+              args: { description, command: "python3 check.py" },
+            },
+          ],
+        },
+        ...(done
+          ? [
+              {
+                id: "server-tool-result",
+                type: "tool" as const,
+                content: "Done",
+                name: "bash",
+                tool_call_id: "schedule-check",
+              },
+            ]
+          : []),
       );
       frame("values", { messages: thread.messages });
     },
@@ -299,6 +334,9 @@ for (const holdJournal of [false, true]) {
         });
         const composer = page.getByPlaceholder("Type your message");
         await composer.fill(sent);
+        await expect(
+          page.getByRole("button", { name: "Send", exact: true }),
+        ).toBeEnabled();
         await composer.press("Enter");
         const viewport = page
           .getByTestId("main-message-list")
@@ -343,6 +381,99 @@ for (const holdJournal of [false, true]) {
           .toBe(0);
       } finally {
         releaseJournal();
+      }
+    },
+  );
+}
+
+test(
+  "the waiting sentence wraps while its original turn clock stays visible",
+  { tag: "@phone" },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    const chat = await heldChat(page, 4, false);
+    try {
+      await chat.send();
+      const activity = page.getByTestId("run-activity");
+      const label = activity.getByRole("status");
+      const clock = activity.locator(".tabular-nums");
+      await expect(label).toHaveText("Working…");
+      const before = Number.parseInt(await clock.innerText(), 10);
+      const description =
+        "Checking each delivery against the order sheet before confirming the supplier can meet the promised dates this week";
+      chat.step(description);
+      await expect(label).toHaveText(description + "…");
+      await expect(clock).toBeVisible();
+      await expect(clock).toHaveAttribute("aria-hidden", "true");
+      expect(
+        await label.evaluate((element) => element.getClientRects().length),
+      ).toBeGreaterThan(1);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(320);
+      await expect
+        .poll(async () => Number.parseInt(await clock.innerText(), 10))
+        .toBeGreaterThan(before);
+      const elapsed = Number.parseInt(await clock.innerText(), 10);
+      chat.step(description, true);
+      await expect(label).toHaveText("Working…");
+      expect(
+        Number.parseInt(await clock.innerText(), 10),
+      ).toBeGreaterThanOrEqual(elapsed);
+    } finally {
+      await chat.close();
+    }
+  },
+);
+
+for (const followEnd of [false, true]) {
+  test(
+    `a completed long reply keeps the reader at the ${followEnd ? "end" : "top"}`,
+    { tag: "@phone" },
+    async ({ page }) => {
+      await page.setViewportSize({ width: 360, height: 640 });
+      const chat = await heldChat(page, 24, false);
+      const read = () =>
+        chat.viewport.evaluate((element) => ({
+          top: element.scrollTop,
+          remaining:
+            element.scrollHeight - element.clientHeight - element.scrollTop,
+        }));
+      try {
+        await chat.send();
+        await expect.poll(() => offset(chat.row, chat.viewport)).toBe(16);
+        chat.reply(
+          Array.from(
+            { length: 36 },
+            (_, index) =>
+              `Paragraph ${index + 1}. Check the order information before confirming the delivery.`,
+          ).join("\n\n"),
+        );
+        await expect(page.getByText(/Paragraph 36/)).toBeAttached();
+        const jump = page.getByRole("button", { name: "Scroll to bottom" });
+        await expect(jump).toBeVisible();
+        if (followEnd) {
+          await jump.click();
+          await expect
+            .poll(async () => (await read()).remaining)
+            .toBeLessThanOrEqual(2);
+        } else {
+          await expect.poll(() => offset(chat.row, chat.viewport)).toBe(16);
+        }
+        const before = await read();
+        chat.finish();
+        await expect(page.getByTestId("latest-reply-actions")).toBeVisible();
+        // The visual settlement can extend beyond the first paint.
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        const after = await read();
+        if (followEnd) {
+          expect(after.remaining).toBeLessThanOrEqual(2);
+        } else {
+          expect(after.top).toBe(before.top);
+          await expect(jump).toBeVisible();
+        }
+      } finally {
+        await chat.close();
       }
     },
   );

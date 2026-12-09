@@ -36,7 +36,6 @@ import { hasCeiling } from "@/core/agent-instances/presentation";
 import {
   isArtifactViewPath,
   isArtifactViewRevision,
-  parseArtifactView,
   recordedPresentedPaths,
 } from "@/core/artifact-views/contract";
 import { useSourceView } from "@/core/artifact-views/source-view";
@@ -89,22 +88,34 @@ import {
 import { ArtifactView } from "./artifact-view";
 import { useArtifacts } from "./context";
 import { PluginArtifactPresentation } from "./plugin-artifact-presentation";
+import { ReportFileDetail } from "./report-file-detail";
 import { ReturnedFileActions } from "./returned-file-actions";
 import { useArtifactSelection } from "./use-artifact-selection";
 
 const WRITE_FILE_PREVIEW_REFRESH_INTERVAL_MS = 3000;
 
-export function ArtifactFileDetail({
-  className,
-  filepath: filepathFromProps,
-  threadId,
-  overlay = false,
-}: {
+type FileDetailProps = {
   className?: string;
   filepath: string;
   threadId: string;
   overlay?: boolean;
-}) {
+};
+
+export function ArtifactFileDetail(props: FileDetailProps) {
+  return isArtifactViewPath(props.filepath) &&
+    !props.filepath.startsWith("write-file:") ? (
+    <ReportFileDetail key={props.filepath} {...props} />
+  ) : (
+    <OrdinaryFileDetail {...props} />
+  );
+}
+
+function OrdinaryFileDetail({
+  className,
+  filepath: filepathFromProps,
+  threadId,
+  overlay = false,
+}: FileDetailProps) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const { user } = useAuth();
@@ -211,7 +222,6 @@ export function ArtifactFileDetail({
         : undefined,
     [installation],
   );
-  const isViewFile = !isWriteFile && isArtifactViewPath(filepath);
   const presentedPaths = useMemo(
     () => recordedPresentedPaths(thread.messages ?? []),
     [thread.messages],
@@ -220,7 +230,7 @@ export function ArtifactFileDetail({
     filepath,
     presented: presentedPaths,
     threadId,
-    enabled: !isWriteFile && !isViewFile && !thread.isThreadLoading,
+    enabled: !isWriteFile && !thread.isThreadLoading,
     isMock,
     runSettled: !thread.isLoading,
   });
@@ -257,18 +267,6 @@ export function ArtifactFileDetail({
     enabled: (isCodeFile || Boolean(installation)) && !isWriteFile,
     ...(presentation ? { presentation } : {}),
   });
-  const view = useMemo(
-    () =>
-      isViewFile &&
-      !truncated &&
-      content !== undefined &&
-      isArtifactViewRevision(sha256)
-        ? parseArtifactView(content)
-        : null,
-    [isViewFile, truncated, content, sha256],
-  );
-  const isViewPreview =
-    isViewFile && !truncated && (content === undefined || view !== null);
   const nativeIdentity = JSON.stringify([
     installation?.contribution.entry,
     filepath,
@@ -291,7 +289,6 @@ export function ArtifactFileDetail({
   const isSupportPreview =
     language === "html" ||
     language === "markdown" ||
-    isViewPreview ||
     isPluginPreview ||
     Boolean(sourceView);
   const artifactViewState = getArtifactViewState({
@@ -356,8 +353,8 @@ export function ArtifactFileDetail({
     ) {
       return;
     }
-    // Inactive view documents are query data, not an accumulating draft cache.
-    if ((isViewFile || installation) && !isEditing && !isDirty) return;
+    // Plugin preview data is not an accumulating draft cache.
+    if (installation && !isEditing && !isDirty) return;
     setDrafts((current) => {
       const existing = current[filepath] ?? createArtifactDraft(filepath);
       const next = reconcileArtifactDraft(existing, { content, sha256 });
@@ -374,7 +371,6 @@ export function ArtifactFileDetail({
     projected,
     setDrafts,
     sha256,
-    isViewFile,
     installation,
     isEditing,
     isDirty,
@@ -753,14 +749,6 @@ export function ArtifactFileDetail({
             )}
           </div>
         )}
-        {isViewFile && !error && !isLoading && (truncated || view === null) && (
-          <p
-            role="status"
-            className="border-border text-muted-foreground border-b px-4 py-2 text-sm"
-          >
-            {t.artifactViews.unsupported}
-          </p>
-        )}
         {(Boolean(error) || binaryPresentationFailed) && (
           <ArtifactPreviewError
             filepath={filepath}
@@ -782,22 +770,6 @@ export function ArtifactFileDetail({
             downloadLabel={t.common.download}
           />
         )}
-        {view !== null &&
-          !error &&
-          effectiveViewMode === "preview" &&
-          !isLoading && (
-            <ArtifactView
-              view={view}
-              filepath={filepath}
-              threadId={threadId}
-              revision={sha256}
-              viewerId={user?.id}
-              artifacts={presentedPaths}
-              presentedKnown={!thread.isThreadLoading}
-              runSettled={!thread.isLoading}
-              isMock={isMock}
-            />
-          )}
         {sourceView && !error && effectiveViewMode === "preview" && (
           <ArtifactView
             view={sourceView.view}
@@ -915,10 +887,7 @@ export function ArtifactFileDetail({
     </ArtifactContent>
   );
 
-  const actionPath =
-    !error && effectiveViewMode === "preview" && sourceView
-      ? sourceView.filepath
-      : filepath;
+  const actionPath = filepath;
   const filingFolder = (destination: "my-files" | "shared") =>
     installedFileCollection(pluginQuery.data ?? [], {
       filepath: actionPath,

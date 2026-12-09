@@ -1,6 +1,7 @@
 import type { Message } from "@langchain/langgraph-sdk";
 import {
   BookOpenTextIcon,
+  TriangleAlertIcon,
   ChevronUp,
   CoinsIcon,
   FolderOpenIcon,
@@ -40,6 +41,8 @@ import {
 } from "@/core/connections/presentation";
 import { useI18n } from "@/core/i18n/hooks";
 import { getMessageRunId } from "@/core/messages/run-duration";
+import { isErrorToolMessage } from "@/core/messages/tool-error";
+import { toolStepHeading } from "@/core/messages/tool-step";
 import { formatTokenCount } from "@/core/messages/usage";
 import type { TokenDebugStep } from "@/core/messages/usage-model";
 import {
@@ -397,31 +400,6 @@ function MessageGroupComponent({
         : readCount
           ? copy.filesRead(readCount)
           : copy.filesCreated(createdCount);
-  const headingOf = (step: CoTToolCallStep) => {
-    const description = stringArg(step.args, "description");
-    const internal = [
-      stringArg(step.args, "command"),
-      stringArg(step.args, "path"),
-    ];
-    if (
-      description &&
-      !internal.some((value) => value && description.includes(value))
-    )
-      return description;
-    switch (step.name) {
-      case "ls":
-        return t.toolCalls.listFolder;
-      case "read_file":
-        return t.toolCalls.readFile;
-      case "write_file":
-      case "str_replace":
-        return t.toolCalls.writeFile;
-      case "bash":
-        return t.toolCalls.executeCommand;
-      default:
-        return t.toolCalls.useTool(step.name);
-    }
-  };
   const lastReasoningDebugStep =
     showTokenDebugSummaries && lastReasoningStep?.messageId
       ? debugStepByMessageId.get(lastReasoningStep.messageId)
@@ -455,7 +433,21 @@ function MessageGroupComponent({
               <li key={step.id ?? index}>
                 <details>
                   <summary className="hover:bg-muted focus-visible:ring-ring min-h-11 cursor-pointer rounded-md px-2 py-3 text-sm focus-visible:ring-2">
-                    {headingOf(step)}
+                    {step.failed ? (
+                      <span className="inline-flex min-w-0 items-start gap-2">
+                        <TriangleAlertIcon
+                          className="text-warn mt-0.5 size-4 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span className="wrap-anywhere">
+                          {copy.stepDidNotFinish(
+                            toolStepHeading(step, t.toolCalls),
+                          )}
+                        </span>
+                      </span>
+                    ) : (
+                      toolStepHeading(step, t.toolCalls)
+                    )}
                   </summary>
                   <div className="pl-4">
                     {renderToolCall(step, {
@@ -1240,6 +1232,7 @@ interface CoTToolCallStep extends GenericCoTStep<"toolCall"> {
   name: string;
   args: Record<string, unknown>;
   result?: string;
+  failed?: true;
   browserView?: BrowserViewMeta;
   /** Where the synth's own save to the library put the file. */
   libraryPath?: string;
@@ -1259,6 +1252,7 @@ interface BrowserViewMeta {
 
 function indexToolCallData(messages: Message[]) {
   const toolCallResults = new Map<string, string>();
+  const failures = new Set<string>();
   const browserViews = new Map<string, BrowserViewMeta>();
   const networkDenied = new Map<string, { host: string; port: number }>();
   const libraryPaths = new Map<string, string>();
@@ -1288,6 +1282,7 @@ function indexToolCallData(messages: Message[]) {
     if (!message.tool_call_id) continue;
 
     const toolCallId = message.tool_call_id;
+    if (isErrorToolMessage(message)) failures.add(toolCallId);
     const libraryPath: unknown =
       artifact && typeof artifact === "object"
         ? Reflect.get(artifact, "library_path")
@@ -1311,7 +1306,13 @@ function indexToolCallData(messages: Message[]) {
     }
   }
 
-  return { browserViews, libraryPaths, toolCallResults, networkDenied };
+  return {
+    browserViews,
+    libraryPaths,
+    toolCallResults,
+    networkDenied,
+    failures,
+  };
 }
 
 function convertToSteps(
@@ -1319,7 +1320,7 @@ function convertToSteps(
   toolData = indexToolCallData(messages),
 ): CoTStep[] {
   const steps: CoTStep[] = [];
-  const { browserViews, libraryPaths, toolCallResults } = toolData;
+  const { browserViews, libraryPaths, toolCallResults, failures } = toolData;
   for (const [messageIndex, message] of messages.entries()) {
     if (message.type === "ai") {
       // Reasoning precedes the answer text it produced, so it is pushed first:
@@ -1358,6 +1359,7 @@ function convertToSteps(
         };
         const toolCallId = tool_call.id;
         if (toolCallId) {
+          if (failures.has(toolCallId)) step.failed = true;
           const toolCallResult = toolCallResults.get(toolCallId);
           if (toolCallResult) {
             try {

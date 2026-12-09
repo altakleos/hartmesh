@@ -110,6 +110,7 @@ export async function getArtifactArchiveManifest({
 export async function archivePresentedFiles(
   threadId: string,
   files: readonly string[],
+  signal?: AbortSignal,
 ): Promise<ArtifactArchiveDownload> {
   const { Zip, ZipPassThrough } = await import("fflate");
   const names = new Set<string>();
@@ -121,8 +122,10 @@ export async function archivePresentedFiles(
 
   try {
     for (const path of files) {
+      signal?.throwIfAborted();
       const response = await fetch(
         urlOfArtifact({ threadId, filepath: path, download: true }),
+        { signal },
       );
       if (!response.ok) {
         throw new ArtifactRequestError(

@@ -63,6 +63,7 @@ import type {
   Participant,
   SynthDetail,
 } from "@/core/agent-instances/synths";
+import { isArtifactViewPath } from "@/core/artifact-views/contract";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useDocumentTitle } from "@/core/features";
 import { useProductName } from "@/core/i18n/context";
@@ -280,7 +281,11 @@ export function ConversationHeader({
             variant="ghost"
             data-testid="artifact-trigger"
             className="hidden shrink-0 lg:inline-flex"
-            onClick={() => {
+            onClick={(event) => {
+              if (artifacts.some(isArtifactViewPath)) {
+                openFrom(event.currentTarget, "files");
+                return;
+              }
               sidecar?.close();
               browser?.close();
               setArtifactsOpen(true);
