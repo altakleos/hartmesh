@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { fetch } from "@/core/api/fetcher";
+import { useAuth } from "@/core/auth/AuthProvider";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
 import { MODELS_QUERY_KEY } from "@/core/models/hooks";
@@ -135,6 +136,11 @@ async function readRefusal(res: Response): Promise<Refusal> {
  * Gateway returns ever carries one back.
  */
 export function ProviderKeysSection() {
+  const { user } = useAuth();
+  return user?.system_role === "admin" ? <ProviderKeyControls /> : null;
+}
+
+function ProviderKeyControls() {
   const { t } = useI18n();
   const copy = t.settings.providerKeys;
   const queryClient = useQueryClient();

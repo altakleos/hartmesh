@@ -25,7 +25,7 @@ rs.mock("@/core/auth/AuthProvider", () => ({
   }),
 }));
 
-import { AccountSettingsPage } from "@/components/workspace/settings/account-settings-page";
+import { ProviderKeysSection } from "@/components/workspace/settings/provider-keys-section";
 import { FileActionLifetimeProvider } from "@/core/file-areas/file-action-lifetime";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
@@ -221,7 +221,7 @@ function renderPage(observeModels = false, strict = false) {
         <I18nContext.Provider
           value={{ locale: "en-US", setLocale: () => undefined, t: enUS }}
         >
-          {showSettings && <AccountSettingsPage />}
+          {showSettings && <ProviderKeysSection />}
           {observeModels && <ModelObserver />}
         </I18nContext.Provider>
       </FileActionLifetimeProvider>
@@ -243,7 +243,7 @@ afterEach(() => {
   role = "admin";
 });
 
-describe("provider keys in the account settings", () => {
+describe("the Provider keys section", () => {
   it("shows an administrator where each key comes from and sends a new one without keeping it", async () => {
     const calls = installGateway(MANAGED);
     const { container } = renderPage();

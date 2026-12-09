@@ -23,7 +23,7 @@ rs.mock("@/core/auth/AuthProvider", () => ({
   }),
 }));
 
-import { AccountSettingsPage } from "@/components/workspace/settings/account-settings-page";
+import { AddPersonSection } from "@/components/workspace/settings/add-person-section";
 import { FileActionLifetimeProvider } from "@/core/file-areas/file-action-lifetime";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
@@ -122,7 +122,7 @@ function renderPage() {
         <I18nContext.Provider
           value={{ locale: "en-US", setLocale: () => undefined, t: enUS }}
         >
-          <AccountSettingsPage />
+          <AddPersonSection />
         </I18nContext.Provider>
       </FileActionLifetimeProvider>
     </QueryClientProvider>,
@@ -136,7 +136,7 @@ afterEach(() => {
   role = "admin";
 });
 
-describe("adding a person from the account settings", () => {
+describe("adding a person from People and seats", () => {
   it("shows managed seats above Add a person and disables a full account form", async () => {
     installGateway(false, { managed: true, inUse: 3 });
     renderPage();
