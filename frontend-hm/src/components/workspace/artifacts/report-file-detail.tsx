@@ -654,7 +654,14 @@ function ReportPane({
           </DialogHeader>
           {earlier &&
             (panel === "download" || panel === "save" || panel === "share") && (
-              <p className="bg-muted rounded-md p-2 text-sm" role="note">
+              <p
+                className="bg-warn-bg flex items-start gap-2 rounded-lg p-2 text-sm"
+                role="note"
+              >
+                <TriangleAlertIcon
+                  aria-hidden="true"
+                  className="text-warn mt-0.5 size-4 shrink-0"
+                />
                 {earlier.sheet}
               </p>
             )}
