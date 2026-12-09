@@ -322,12 +322,22 @@ test("ordinary skill archives produce rich views through real owner APIs and too
       hashes,
     });
     await page.goto(`/workspace/chats/${thread}`);
-    await page.getByTestId("artifact-trigger").click();
-    await page
-      .getByRole("complementary")
-      .getByText(`${stem}.view.json`, { exact: true })
+    const report = page.getByRole("list", { name: "Report from this reply" });
+    await expect(report.getByRole("listitem")).toHaveCount(1);
+    await report
+      .getByRole("button", {
+        name: `Open ${view.title}, report, PDF, ${packageName === "supplier-comparison" ? "Excel" : "Word"}`,
+      })
       .click();
+    await expect(
+      page.getByText(`${stem}.view.json`, { exact: true }),
+    ).toHaveCount(0);
     const card = page.getByTestId("artifact-view");
+    const actions = page.getByTestId("returned-file-actions");
+    const more = async () => {
+      await actions.getByRole("button", { name: "More", exact: true }).click();
+      return page.getByRole("dialog", { name: view.title, exact: true });
+    };
     await expect(
       card.getByRole("heading", { name: view.title, exact: true }),
     ).toBeVisible();
@@ -336,15 +346,13 @@ test("ordinary skill archives produce rich views through real owner APIs and too
       0,
     );
     for (const item of view.exports) {
-      await expect(
-        card.getByRole("link", { name: `Download ${item.label}`, exact: true }),
-      ).toBeVisible();
-      await expect(
-        card.getByRole("checkbox", { name: item.label, exact: true }),
-      ).toBeChecked();
+      await actions
+        .getByRole("button", { name: "Download", exact: true })
+        .click();
+      const sheet = page.getByRole("dialog", { name: "Download", exact: true });
       const downloading = page.waitForEvent("download");
-      await card
-        .getByRole("link", { name: `Download ${item.label}`, exact: true })
+      await sheet
+        .getByRole("button", { name: new RegExp(`^${item.label}`) })
         .click();
       const download = await downloading;
       expect(download.suggestedFilename()).toBe(item.path);
@@ -359,24 +367,43 @@ test("ordinary skill archives produce rich views through real owner APIs and too
       await expect(
         card.getByText("Supplier A: Shipping excluded", { exact: true }),
       ).toBeVisible();
-      await card
-        .getByRole("checkbox", { name: "Quoted terms workbook", exact: true })
-        .uncheck();
+      await actions
+        .getByRole("button", { name: "Save to My files", exact: true })
+        .click();
+      const save = page.getByRole("dialog", {
+        name: "Save to My files",
+        exact: true,
+      });
+      const workbook = save.getByRole("checkbox", {
+        name: /Quoted terms workbook/,
+      });
+      await expect(workbook).toBeChecked();
+      await workbook.uncheck();
       const saved = page.waitForResponse(
         (response) =>
           response.request().method() === "POST" &&
           new URL(response.url()).pathname === `/api/threads/${thread}/files`,
       );
-      await card
-        .getByRole("button", { name: "Save to My files", exact: true })
+      await save
+        .getByRole("button", { name: "Save 1 file", exact: true })
         .click();
       expect((await saved).ok()).toBe(true);
       const myFiles = await context.request.get("/api/files");
       expect(await myFiles.text()).toContain("Comparisons/comparison.pdf");
       expect(await myFiles.text()).not.toContain("comparison.xlsx");
+      await (await more())
+        .getByRole("button", { name: /^Share with everyone/ })
+        .click();
+      const sharing = page.getByRole("dialog", {
+        name: "Share with everyone",
+        exact: true,
+      });
+      await sharing
+        .getByRole("checkbox", { name: /Quoted terms workbook/ })
+        .uncheck();
       await shareOrdinaryFiles(
         page,
-        card.getByRole("button", { name: "Share with everyone", exact: true }),
+        sharing.getByRole("button", { name: "Share 1 file", exact: true }),
         thread,
         [
           {
@@ -385,7 +412,7 @@ test("ordinary skill archives produce rich views through real owner APIs and too
             hash: hashes["comparison.pdf"]!,
           },
         ],
-        "Shared comparison.pdf with everyone at the company, in Comparisons",
+        `Shared with everyone at the company: ${view.exports.find(({ path }) => path === "comparison.pdf")!.label}. They can open copies of the files as they were when you shared them.`,
         ["Comparisons/comparison.xlsx", "comparison.xlsx"],
       );
       const manifest = await context.request.get(
@@ -415,8 +442,18 @@ test("ordinary skill archives produce rich views through real owner APIs and too
           response.request().method() === "POST" &&
           new URL(response.url()).pathname === `/api/threads/${thread}/files`,
       );
-      await card
+      await actions
         .getByRole("button", { name: "Save to My files", exact: true })
+        .click();
+      const save = page.getByRole("dialog", {
+        name: "Save to My files",
+        exact: true,
+      });
+      for (const checkbox of await save.getByRole("checkbox").all()) {
+        await expect(checkbox).toBeChecked();
+      }
+      await save
+        .getByRole("button", { name: "Save 2 files", exact: true })
         .click();
       expect((await saved).ok()).toBe(true);
       await expect
@@ -427,16 +464,23 @@ test("ordinary skill archives produce rich views through real owner APIs and too
           );
         })
         .toBe(true);
+      await (await more())
+        .getByRole("button", { name: /^Share with everyone/ })
+        .click();
+      const sharing = page.getByRole("dialog", {
+        name: "Share with everyone",
+        exact: true,
+      });
       await shareOrdinaryFiles(
         page,
-        card.getByRole("button", { name: "Share with everyone", exact: true }),
+        sharing.getByRole("button", { name: "Share 2 files", exact: true }),
         thread,
         view.exports.map(({ path }) => ({
           source: base + path,
           path,
           hash: hashes[path]!,
         })),
-        "Shared 2 files with everyone at the company",
+        `Shared with everyone at the company: ${new Intl.ListFormat("en-US").format(view.exports.map(({ label }) => label))}. They can open copies of the files as they were when you shared them.`,
       );
     }
     await page.screenshot({
@@ -510,15 +554,20 @@ test("ordinary skill archives produce rich views through real owner APIs and too
   expect(invalidView.ok(), await invalidView.text()).toBe(true);
   expect(((await invalidView.json()) as { version: number }).version).toBe(999);
   await page.goto(`/workspace/chats/${fallbackThread}`);
-  await page.getByTestId("artifact-trigger").click();
-  await page
-    .getByRole("complementary")
-    .getByText("broken.view.json", { exact: true })
-    .click();
+  await expect(
+    page.getByText(
+      "This report cannot be shown on screen. Its files can still be opened and downloaded.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(page.getByText("broken.view.json", { exact: true })).toHaveCount(
+    0,
+  );
   await expect(
     page.getByText("Ordinary fallback files ready.", { exact: true }),
   ).toBeVisible();
   await expect(page.getByTestId("artifact-view")).toHaveCount(0);
+  await page.getByRole("button", { name: /^Open plain\.pdf/ }).click();
   const viewer = page.getByTestId("returned-file-view");
   const actions = viewer.getByTestId("returned-file-actions");
   const downloadPlainFile = actions.getByRole("link", {
@@ -526,13 +575,6 @@ test("ordinary skill archives produce rich views through real owner APIs and too
     exact: true,
   });
   await expect(downloadPlainFile).toBeVisible();
-  await actions.getByRole("button", { name: "More for this file" }).click();
-  await page
-    .getByRole("dialog")
-    .getByRole("combobox")
-    .filter({ hasText: "broken.view.json" })
-    .click();
-  await page.getByRole("option", { name: "plain.pdf", exact: true }).click();
   const plainDownloading = page.waitForEvent("download");
   await downloadPlainFile.click();
   const plainDownload = await plainDownloading;
