@@ -143,19 +143,23 @@ def _fill_table(word_table, table: dict, currency: str) -> None:
 def render_docx(report: dict, report_path: Path, brand: dict, path: Path) -> None:
     currency = report["meta"]["currency"]["code"]
     document = docx.Document()
-    if brand.get("logo_bytes"):
-        with Image.open(io.BytesIO(brand["logo_bytes"])) as image:
-            width, height = image.size
-        scale = min(1.5 / width, 0.6 / height)
-        document.add_picture(io.BytesIO(brand["logo_bytes"]), width=Inches(width * scale), height=Inches(height * scale))
-    if brand.get("company"):
-        document.add_paragraph("Workspace: " + brand["company"])
+    if brand.get("logo_bytes") or brand.get("company"):
+        identity = document.add_paragraph()
+        if brand.get("logo_bytes"):
+            with Image.open(io.BytesIO(brand["logo_bytes"])) as image:
+                width, height = image.size
+            scale = min(1.5 / width, 0.6 / height)
+            identity.add_run().add_picture(io.BytesIO(brand["logo_bytes"]), width=Inches(width * scale), height=Inches(height * scale))
+            if brand.get("company"):
+                identity.add_run("  ")
+        if brand.get("company"):
+            identity.add_run(brand["company"])
     document.add_heading(report["meta"]["title"], level=0)
     company = report["meta"].get("company", "")
     legacy_label = report["meta"].get("brand", {}).get("company", "")
     if legacy_label and legacy_label != company:
         document.add_paragraph("Saved label: " + legacy_label)
-    document.add_paragraph(" · ".join(part for part in (company, report["meta"]["period"]["label"], f"draft {report['meta']['draft']}") if part))
+    document.add_paragraph(" · ".join(part for part in (company, report["meta"]["period"]["label"]) if part))
     kpi_table = document.add_table(rows=2, cols=max(1, len(report["kpis"])))
     kpi_table.style = "Table Grid"
     labels, values = kpi_table.rows[0].cells, kpi_table.rows[1].cells
@@ -194,7 +198,8 @@ def render_docx(report: dict, report_path: Path, brand: dict, path: Path) -> Non
         for note in report["notes"]:
             document.add_paragraph(note, style="List Bullet")
     inputs = ", ".join(f"{entry['name']} (uploaded {entry['uploaded']})" for entry in report["meta"]["inputs"])
-    document.add_paragraph(f"Built from {inputs}. Checked by the report script.")
+    document.paragraphs[-1].paragraph_format.keep_with_next = True
+    document.add_paragraph(f"Built from {inputs}. Checked automatically when the report was built.")
     document.save(str(path))
 
 

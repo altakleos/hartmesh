@@ -83,7 +83,8 @@ inside the command line (`report.py` refuses `--present`, runs nothing, and
 says so):
 
 ```json
-{"command": "SKILL_DIR=\"<Directory>\"; python \"${SKILL_DIR:?assign SKILL_DIR first, as its own statement}/scripts/report.py\" build /mnt/user-data/uploads/export.xlsx --period 2026-08 --out /mnt/user-data/outputs/reports/2026-08-business-review --bundle-id draft-1 --render pdf,docx,xlsx",
+{"description": "Building the August 2026 business review from export.xlsx",
+ "command": "SKILL_DIR=\"<Directory>\"; python \"${SKILL_DIR:?assign SKILL_DIR first, as its own statement}/scripts/report.py\" build /mnt/user-data/uploads/export.xlsx --period 2026-08 --out /mnt/user-data/outputs/reports/2026-08-business-review --bundle-id draft-1 --render pdf,docx,xlsx",
  "present": [
   "/mnt/user-data/outputs/reports/2026-08-business-review/drafts/draft-1/2026-08-business-review.view.json",
   "/mnt/user-data/outputs/reports/2026-08-business-review/drafts/draft-1/2026-08-business-review.pdf",
@@ -91,6 +92,13 @@ says so):
   "/mnt/user-data/outputs/reports/2026-08-business-review/drafts/draft-1/2026-08-business-review.xlsx"
 ]}
 ```
+
+Give every build and render a short `description` in the tool call. For a
+first run, say what period and file you are working with, for example
+"Building the August 2026 business review from export.xlsx". For a change,
+describe the change in your own words, for example "Building the August 2026
+business review again without warranty jobs". Use a file name and plain
+words, without a command line or full path.
 
 Builds `<name>.report.json` (named after the `--out` directory; `--name` overrides), `<name>.view.json`, `charts/*.png`, `checks.json` and `renders.json` (the bundle identity and hashes of its members) in a new draft directory, `--out/drafts/<bundle-id>/`. Use `/mnt/user-data/outputs/reports/<period>-<slug>/` as the report root. Every requested format must finish before the complete directory becomes visible. A renderer failure or interruption preserves the preceding complete draft. Old bundles are retained unchanged by these commands; removing old directories is an explicit storage cleanup decision that also removes their historical download links. A second build becomes the next draft. Earlier months in the same file, or in extra files passed alongside, feed the comparison with the previous period and the same period last year. Periods: `2026-08`, `2026-Q3`, `2026`, or `2026-08-01..2026-08-15`; leave `--period` off when the user named none. A period with no rows is an error that names the dates the files cover and the rows in each of the latest months, for the user to hear; build another period only when the user picks one.
 

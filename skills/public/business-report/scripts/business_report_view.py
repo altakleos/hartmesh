@@ -6,7 +6,7 @@ import json
 import unicodedata
 from pathlib import PurePosixPath
 
-from business_report_common import cell_format, checks_line, format_value
+from business_report_common import cell_format, format_value
 
 VIEW_SUFFIX = ".view.json"
 MAX_BYTES = 1024 * 1024
@@ -22,6 +22,7 @@ TONES = {
     "fail": "negative",
     "not_checked": "neutral",
 }
+CHECK_ATTRIBUTION = "Checked automatically when the report was built"
 OMISSION = "Some preview content is omitted because it exceeds presentation limits. The original report and available exports retain the complete content."
 
 
@@ -60,6 +61,8 @@ def _reference(name: str, *, sibling: bool = False) -> str:
 def _base(report: dict, source_name: str, names: list[str]) -> dict:
     if len(names) > 16 or len(set(names)) != len(names):
         raise ValueError("Preview exports must be explicit and unique.")
+    export_order = {extension: index for index, extension in enumerate(LABELS)}
+    names = sorted(names, key=lambda name: export_order.get(PurePosixPath(name).suffix, len(export_order)))
     meta = report["meta"]
     subtitle = f"{meta['period']['label']} · {meta['currency']['code']} · Draft {meta['draft']}"
     if meta.get("company"):
@@ -162,47 +165,34 @@ def _preference_block(choices: list[str]) -> dict:
     return {"type": "facts", "items": items}
 
 
+def _check_summary(checks: list[dict]) -> str:
+    totals = next((check["text"] for check in checks if check["id"] == "totals_reconcile"), "")
+    count = sum(check["status"] != "pass" for check in checks)
+    if count:
+        noun = "thing" if count == 1 else "things"
+        return " ".join(part for part in (totals, f"{count} {noun} to check before you use these figures.") if part)
+    return totals
+
+
+def _notice(tone: str, text: str, **fields) -> dict:
+    return {"type": "notice", "tone": tone, "text": text, "attribution": CHECK_ATTRIBUTION, **fields}
+
+
 def _checks(report: dict, *, concise: bool = False) -> list[dict]:
     result = []
     checks = report["checks"]
+    summary = _check_summary(checks)
+    limit = _short if concise else _text
+    if summary:
+        result.append(_notice("neutral", limit(summary, 4096), heading="Checks"))
     if concise:
         # Preserve warnings/failures before passing details if the model is huge.
         checks = sorted(
             checks,
-            key=lambda check: {"fail": 0, "warn": 1, "not_checked": 2, "pass": 3}[
-                check["status"]
-            ],
+            key=lambda check: {"fail": 0, "warn": 1, "not_checked": 2, "pass": 3}[check["status"]],
         )[:32]
-    summary = checks_line(report)
-    if summary:
-        tone = next(
-            (
-                TONES[status]
-                for status in ("fail", "warn", "not_checked", "pass")
-                if any(check["status"] == status for check in checks)
-            ),
-            "neutral",
-        )
-        result.append(
-            {
-                "type": "notice",
-                "heading": "Checks",
-                "tone": tone,
-                "text": _short(summary, 4096) if concise else _text(summary, 4096),
-                "attribution": "Report script",
-            }
-        )
     for check in checks:
-        result.append(
-            {
-                "type": "notice",
-                "tone": TONES[check["status"]],
-                "text": _short(check["text"], 4096)
-                if concise
-                else _text(check["text"], 4096),
-                "attribution": "Report script",
-            }
-        )
+        result.append(_notice(TONES[check["status"]], limit(check["text"], 4096)))
     return result
 
 
@@ -249,7 +239,26 @@ def _table(table: dict, heading: str, currency: str) -> dict:
     return result
 
 
-def _full(view: dict, report: dict, choices: list[str]) -> dict:
+def _inputs(report: dict, limit) -> dict | None:
+    inputs = report["meta"].get("inputs", [])
+    if len(inputs) > 32 and limit is _text:
+        raise _PreviewLimit("Too many preview inputs.")
+    if not inputs:
+        return None
+    return {
+        "type": "list",
+        "heading": "Inputs",
+        "items": [
+            limit(
+                f"{item['name']} (uploaded {item['uploaded']}, {format_value(item['rows'], 'integer')} rows)",
+                4096,
+            )
+            for item in inputs[:32]
+        ],
+    }
+
+
+def _full(view: dict, report: dict, choices: list[str], pictures: dict[str, str]) -> dict:
     _text(view["title"], 256)
     _text(view["subtitle"], 512)
     currency = report["meta"]["currency"]["code"]
@@ -277,43 +286,54 @@ def _full(view: dict, report: dict, choices: list[str]) -> dict:
         add(_preference_block(choices))
     for block in _checks(report):
         add(block)
+    table_headings = {}
+    used_headings = set()
     for section in report["sections"]:
         heading = _text(section["heading"], 256)
+        if section.get("table"):
+            table = _table(section["table"], heading, currency)
+            if heading in used_headings:
+                table.pop("heading")
+            add(table)
+            used_headings.add(heading)
+            for chart_id in section.get("charts", []):
+                table_headings[chart_id] = heading
         for key, kind, limit in (("paragraphs", "text", 16), ("bullets", "list", 32)):
             items = section.get(key, [])
             if not items:
                 continue
             if len(items) > limit:
                 raise _PreviewLimit("Preview prose list exceeds its display limit.")
-            add(
-                {
-                    "type": kind,
-                    "heading": heading,
-                    "paragraphs" if kind == "text" else "items": [
-                        _text(item, 4096) for item in items
-                    ],
-                }
-            )
-        if section.get("table"):
-            add(_table(section["table"], heading, currency))
-        if section.get("note"):
-            add(
-                {
-                    "type": "notice",
-                    "tone": "neutral",
-                    "text": _text(section["note"], 4096),
-                }
-            )
-    for chart in report["charts"]:
-        title = chart.get("spec", {}).get("title") or chart["id"]
-        add(
-            {
-                "type": "image",
-                "path": _reference(chart["png"]),
-                "alt": _text(title, 256),
-                "heading": _text(title, 256),
+            block = {
+                "type": kind,
+                "paragraphs" if kind == "text" else "items": [
+                    _text(item, 4096) for item in items
+                ],
             }
-        )
+            if heading not in used_headings:
+                block["heading"] = heading
+                used_headings.add(heading)
+            add(block)
+        if section.get("note"):
+            add(_notice("neutral", _text(section["note"], 4096)))
+    for chart in report["charts"]:
+        chart_id = chart["id"]
+        if chart_id not in pictures:
+            continue
+        title = chart.get("spec", {}).get("title") or chart_id
+        lower = title[:1].lower() + title[1:]
+        alt = f"Bar chart: {lower.rstrip('.')}."
+        if chart_id in table_headings:
+            alt += f" The same figures are in the table “{table_headings[chart_id]}”."
+        picture = {
+            "type": "image",
+            "path": _reference(pictures[chart_id]),
+            "alt": _short(alt, 256),
+        }
+        if title not in used_headings:
+            picture["heading"] = _text(title, 256)
+            used_headings.add(title)
+        add(picture)
     if report["notes"]:
         if len(report["notes"]) > 32:
             raise _PreviewLimit("Too many preview caveats.")
@@ -324,30 +344,15 @@ def _full(view: dict, report: dict, choices: list[str]) -> dict:
                 "items": [_text(note, 4096) for note in report["notes"]],
             }
         )
-    inputs = report["meta"].get("inputs", [])
-    if inputs:
-        if len(inputs) > 32:
-            raise _PreviewLimit("Too many preview inputs.")
-        add(
-            {
-                "type": "list",
-                "heading": "Inputs",
-                "items": [
-                    _text(
-                        f"{item['name']} (uploaded {item['uploaded']}, {format_value(item['rows'], 'integer')} rows)",
-                        4096,
-                    )
-                    for item in inputs
-                ],
-            }
-        )
+    if inputs := _inputs(report, _text):
+        add(inputs)
     return view
 
 
 def _concise(view: dict, report: dict, choices: list[str]) -> dict:
     view["title"] = _short(view["title"], 256)
     view["subtitle"] = _short(view["subtitle"], 512)
-    view["blocks"] = [{"type": "notice", "tone": "warning", "text": OMISSION}]
+    view["blocks"] = [_notice("warning", OMISSION)]
     items = []
     for kpi in report["kpis"][:32]:
         try:
@@ -372,12 +377,12 @@ def _encode(view: dict) -> bytes:
     ).encode("utf-8")
 
 
-def serialize_view(report: dict, source_name: str, names: list[str], preferences: dict | None = None) -> bytes:
+def serialize_view(report: dict, source_name: str, names: list[str], preferences: dict | None = None, *, pictures: dict[str, str] | None = None) -> bytes:
     """Return bounded UTF-8 bytes from existing authored/formatter output only."""
     base = _base(report, source_name, names)
     choices = _saved_choices(report, preferences or {})
     try:
-        content = _encode(_full(dict(base, blocks=[]), report, choices))
+        content = _encode(_full(dict(base, blocks=[]), report, choices, pictures or {}))
         if len(content) > MAX_BYTES:
             raise _PreviewLimit("Serialized preview exceeds one MiB.")
         return content

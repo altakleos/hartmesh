@@ -20,6 +20,8 @@ from pathlib import Path
 from business_report_common import REPORT_SUFFIX, InputError
 from business_report_product import MEMBER as PRODUCT_MEMBER, _canonical
 from business_report_presentation import MEMBER as PRESENTATION_MEMBER, validate_retained
+from business_report_charts import MEMBER as CHART_DATA, validate_data
+from business_report_narrow_charts import draw_view_charts
 from business_report_view import MAX_BYTES, VIEW_SUFFIX, serialize_view
 
 STATE_DIR = Path(".cache/business-report")
@@ -201,7 +203,11 @@ def publish_bundle(root: Path, base: str, report: dict, targets: list[str], tena
         try:
             receipt = stage / "preferences-used.json"
             preferences = json.loads(receipt.read_bytes()) if receipt.is_file() else None
-            content = serialize_view(report, path.name, sorted(set(names)), preferences)
+            pictures = {}
+            if report["charts"]:
+                data = validate_data((stage / CHART_DATA).read_bytes(), report)
+                pictures = draw_view_charts(data, stage, presentation.primary, report["meta"]["currency"]["code"])
+            content = serialize_view(report, path.name, sorted(set(names)), preferences, pictures=pictures)
             if not isinstance(content, bytes) or len(content) > MAX_BYTES:
                 raise ValueError("Preview bytes exceed the supported presentation limit.")
             view_path.write_bytes(content)

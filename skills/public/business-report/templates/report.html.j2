@@ -11,14 +11,14 @@
 </head>
 <body>
 <header class="masthead">
-  {% if logo or brand.company %}<div class="tenant-context" role="group" aria-label="Workspace: {{ brand.company }}">
-    {% if logo %}<img class="logo" src="{{ logo }}" alt="Workspace logo: {{ brand.company }}">{% endif %}
-    <p>Workspace{% if brand.company %}: <strong>{{ brand.company }}</strong>{% endif %}</p>
+  {% if logo or brand.company %}<div class="tenant-context" role="group" aria-label="{{ brand.company or 'Company' }}">
+    {% if logo %}<img class="logo" src="{{ logo }}" alt="{{ brand.company or 'Company' }} logo">{% endif %}
+    {% if brand.company %}<p><strong>{{ brand.company }}</strong></p>{% endif %}
   </div>{% endif %}
   <div class="masthead-text">
     <h1>{{ report.meta.title }}</h1>
     {% if legacy_label and legacy_label != company %}<p class="saved-label">Saved label: {{ legacy_label }}</p>{% endif %}
-    <p class="subtitle">{% if company %}{{ company }} · {% endif %}{{ report.meta.period.label }} · draft {{ report.meta.draft }}</p>
+    <p class="subtitle">{% if company %}{{ company }} · {% endif %}{{ report.meta.period.label }}</p>
   </div>
 </header>
 
@@ -78,11 +78,10 @@
   <p class="notes-label">Not included</p>
   <ul class="notes">{% for note in report.notes %}<li>{{ note }}</li>{% endfor %}</ul>
   {% endif %}
+  <footer>
+  Built from {% for input in report.meta.inputs %}{{ input.name }} (uploaded {{ input.uploaded }}){% if not loop.last %}, {% endif %}{% endfor %}. Checked automatically when the report was built.
+  </footer>
 </section>
-
-<footer>
-  Built from {% for input in report.meta.inputs %}{{ input.name }} (uploaded {{ input.uploaded }}){% if not loop.last %}, {% endif %}{% endfor %}. Checked by the report script.
-</footer>
 {% if product_identity and product_identity.configured %}
 <section id="shared-attribution" aria-label="Product and provider attribution">
   <div class="attribution-identity">
