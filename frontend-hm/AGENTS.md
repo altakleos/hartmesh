@@ -20,10 +20,7 @@ created as artifacts. Local MCP controls require effective delegation, remote
 preferences retain their existing behavior, and managed integration installation
 is provider-only. EN/ZH notices use configured provider links.
 
-Use `control-target` for shared hit areas. Native checkboxes and radios rely
-on the root input listener to distinguish keyboard and pointer focus, including
-when a dialog moves focus and when a radio group handles arrow keys.
-Composer options use the same thinking capability as run admission. Dialogs and sheets keep notice actions clickable.
+Use `control-target` for shared hit areas. Dialogs and sheets keep notice actions clickable.
 Artifact previews restore focus to the file button.
 Offline logout expires session cookies through a frontend POST.
 
