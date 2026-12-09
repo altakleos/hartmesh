@@ -241,7 +241,7 @@ for (const width of [320, 360, 375, 768, 1280]) {
           targets: Array.from(panel.querySelectorAll("button")).map(
             (button) => ({
               name: button.getAttribute("aria-label") ?? button.textContent,
-              height: button.getBoundingClientRect().height,
+              height: button.offsetHeight,
             }),
           ),
         };
