@@ -112,7 +112,9 @@ def connect_from_browser(page, compose):
     from playwright.sync_api import expect
 
     page.goto(compose.url + "/workspace/chats/new?settings=tools", wait_until="domcontentloaded")
-    page.get_by_role("button", name="Add connection", exact=True).click(timeout=30000)
+    page.get_by_role("button", name="Add by address", exact=True).click(timeout=30000)
+    address_sheet = page.get_by_role("dialog", name="Add by address", exact=True)
+    address_sheet.get_by_role("button", name="Add connection", exact=True).click()
     dialog = page.get_by_role("dialog", name="Add connection", exact=True)
     dialog.get_by_label("Name", exact=True).fill("notices")
     dialog.get_by_label("Address", exact=True).fill(server("notices-a")["url"])
@@ -121,7 +123,7 @@ def connect_from_browser(page, compose):
         dialog.get_by_role("button", name="Save and check", exact=True).click()
     assert checked.value.ok
     assert checked.value.json() == {"status": "connected", "tool_count": 1}
-    expect(page.get_by_text("Saved. Connected. 1 tool.", exact=True)).to_be_visible(timeout=30000)
+    expect(address_sheet.get_by_text("Saved. Connected. 1 tool.", exact=True)).to_be_visible(timeout=30000)
 
 
 def read_from_browser(page, compose, session, agent, evidence):
