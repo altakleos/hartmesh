@@ -422,7 +422,7 @@ test.describe("Telegram bots", () => {
         await page.goto(DEEP_LINK);
         await expect(
           page
-            .locator("[data-telegram-row]")
+            .getByRole("region", { name: "Telegram" })
             .getByText(sentence, { exact: true }),
         ).toBeVisible();
         if (button) {
