@@ -37,7 +37,7 @@ def test_browser_opens_only_the_requested_conversation(opening, should_reload, s
     chat_path = "/workspace/chats/notice"
     thread_path = "/api/langgraph/threads/notice"
     visits = []
-    document = b"""<textarea disabled placeholder="How can I assist you today?"></textarea>
+    document = b"""<textarea disabled aria-label="Message" placeholder="Type your message"></textarea>
 <button hidden onclick="location.reload()">Reload conversation</button><script>
 const path = '/api/langgraph/threads/notice';
 async function read(url, init) { const response = await fetch(url, init); await response.text(); return response.ok; }

@@ -135,7 +135,7 @@ def read_from_browser(page, compose, session, agent, evidence):
     thread_url = f"{compose.url}/api/langgraph/threads/{thread_id}"
     fill_conversation_editor(page, f"{compose.url}/workspace/chats/{thread_id}", thread_url, "acceptance:notice:read", evidence)
     with page.expect_response(lambda reply: reply.request.method == "POST" and reply.url.partition("?")[0] == thread_url + "/runs/stream", timeout=30000) as streamed:
-        page.get_by_role("button", name="Submit", exact=True).click()
+        page.get_by_role("button", name="Send", exact=True).click()
     response = streamed.value
     assert response.ok
     match = re.fullmatch(rf"/api/threads/{re.escape(thread_id)}/runs/([0-9a-f-]{{36}})", response.headers.get("content-location", ""))
