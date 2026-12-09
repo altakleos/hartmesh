@@ -8,6 +8,15 @@ const pageAddress = "/workspace/chats/new";
 const menuName = "Settings and more";
 const sectionsLabel = "Sections of Settings";
 
+async function openAsMockedReader(page: Page) {
+  const hydrated = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/api/features",
+  );
+  await page.goto(pageAddress);
+  await hydrated;
+  await refreshAccount(page);
+}
+
 async function openMenu(page: Page) {
   if ((page.viewportSize()?.width ?? 1280) < 768) {
     await page.locator("[data-sidebar='trigger']:visible").first().click();
@@ -216,8 +225,7 @@ for (const width of [320, 360, 375, 768, 1280]) {
         (theme) => localStorage.setItem("theme", theme),
         theme,
       );
-      await page.goto(pageAddress);
-      await refreshAccount(page);
+      await openAsMockedReader(page);
       await openSettings(page);
       const panel = page.getByRole("dialog");
       const list = panel.getByRole("navigation", { name: sectionsLabel });
@@ -301,8 +309,7 @@ test("a member sees current values and no administrator rows @phone", async ({
       value: { permission: "denied" },
     });
   });
-  await page.goto(pageAddress);
-  await refreshAccount(page);
+  await openAsMockedReader(page);
   await openSettings(page);
   const list = page.getByRole("navigation", { name: sectionsLabel });
   await expect(list.getByRole("button", { name: "Account" })).toContainText(
