@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.110] - 2026-12-08
+
+### Workspace
+
+- Keep the drawn size of checkboxes and radio buttons distinct from their
+  pressable area. Use full-height Settings tabs and announce recent chats as a
+  list in the workspace menu.
+- View returned files full-screen on narrower displays and beside the
+  conversation on wider displays. Use labeled actions to download or save the
+  displayed file, and see saving and sharing results beside its contents.
+- Start typing in New chat while the page loads and keep your draft and caret
+  when Send becomes available. Before your first completed reply, New chat
+  offers shortcuts to attach a file, speak in supported browsers, or start typing.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.109.
+
 ## [2.2.0+hartmesh.109] - 2026-12-08
 
 ### Workspace
