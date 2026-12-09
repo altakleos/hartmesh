@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { refreshAccount } from "../e2e-real-backend/utils/compose-agents";
+
 import { mockLangGraphAPI } from "./utils/mock-api";
 
 const pageAddress = "/workspace/chats/new";
@@ -215,6 +217,7 @@ for (const width of [320, 360, 375, 768, 1280]) {
         theme,
       );
       await page.goto(pageAddress);
+      await refreshAccount(page);
       await openSettings(page);
       const panel = page.getByRole("dialog");
       const list = panel.getByRole("navigation", { name: sectionsLabel });
@@ -299,6 +302,7 @@ test("a member sees current values and no administrator rows @phone", async ({
     });
   });
   await page.goto(pageAddress);
+  await refreshAccount(page);
   await openSettings(page);
   const list = page.getByRole("navigation", { name: sectionsLabel });
   await expect(list.getByRole("button", { name: "Account" })).toContainText(
