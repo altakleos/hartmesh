@@ -24,11 +24,6 @@ Use `control-target` for hit areas. Keep notices clickable in dialogs and sheets
 Native selection outlines follow keyboard input. Previews restore file-button focus.
 Offline logout expires session cookies through a frontend POST.
 
-Settings uses the workspace URL and native history for the list, current section,
-and sheets opened within it. Keep the dialog-layer history context inside Settings
-so other dialogs keep their own behavior. Settings row summaries reuse the existing
-section queries and account visibility checks.
-
 ## Project Overview
 
 `/workspace/synths` lists synths under Mine and Shared with me; `/workspace/synths/company`

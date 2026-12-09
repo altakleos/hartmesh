@@ -420,7 +420,11 @@ test.describe("Telegram bots", () => {
       await test.step(sentence, async () => {
         state.bots = [bot(fields)];
         await page.goto(DEEP_LINK);
-        await expect(page.getByText(sentence, { exact: true })).toBeVisible();
+        await expect(
+          page
+            .locator("[data-telegram-row]")
+            .getByText(sentence, { exact: true }),
+        ).toBeVisible();
         if (button) {
           await expect(
             page
@@ -578,7 +582,11 @@ test.describe("Telegram bots", () => {
       .getByRole("button", { name: strings.confirm.remove.button })
       .click();
     await expect(page.getByText(strings.toast.removed)).toBeVisible();
-    await expect(page.getByText(strings.state.none)).toBeVisible();
+    await expect(
+      page
+        .getByRole("region", { name: "Telegram" })
+        .getByText(strings.state.none, { exact: true }),
+    ).toBeVisible();
   });
 
   test("the settings block saves each control; a language change is sent", async ({

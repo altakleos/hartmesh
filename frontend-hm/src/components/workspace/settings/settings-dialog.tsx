@@ -309,7 +309,7 @@ export function SettingsDialog({
                   selectSettingsSection(id);
                 }}
                 className={cn(
-                  "control-target hover:bg-muted focus-visible:outline-ring flex w-full min-w-0 items-center gap-2 px-2 py-2.5 text-left md:rounded-lg md:py-2",
+                  "control-target hover:bg-muted focus-visible:outline-ring flex min-h-11 w-full min-w-0 items-center gap-2 px-2 py-2.5 text-left md:rounded-lg md:py-2",
                   desktop && active === id && "bg-muted",
                 )}
               >
