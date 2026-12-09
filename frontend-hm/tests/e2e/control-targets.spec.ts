@@ -191,7 +191,17 @@ for (const { width, touch, minimum } of [
       "composer, sidebar, menu and modal controls reach their corners",
       { tag: width === 360 ? "@phone" : [] },
       async ({ page }) => {
-        mockLangGraphAPI(page);
+        mockLangGraphAPI(page, {
+          models: [
+            {
+              id: "synthetic-model",
+              name: "synthetic-model",
+              model: "synthetic-model",
+              display_name: "Synthetic model",
+              supports_thinking: true,
+            },
+          ],
+        });
         await page.goto("/workspace/chats/new");
         expect(
           await page.evaluate(() => matchMedia("(pointer: coarse)").matches),

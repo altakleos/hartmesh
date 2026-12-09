@@ -2397,6 +2397,9 @@ export function createEnUS(product: string): Translations {
       device: "Choose a file or take a photo",
       speak: "Speak your message",
       options: "Options for this message",
+      optionsShort: "Options",
+      modelAnswersOneWay: (model) =>
+        `${model} answers one way. For a careful or thorough answer, choose another model.`,
       care: "How carefully to answer",
       quick: "Quick",
       quickHelp:

@@ -113,7 +113,6 @@ import type {
   ThreadRunRefusal,
 } from "@/core/threads/hooks";
 import {
-  offersReasoningMode,
   reasoningEffortForMode,
   resolveChatMode,
 } from "@/core/threads/run-context";
@@ -3297,12 +3296,11 @@ export function InputBox({
             {!earlyComposer && status !== "streaming" && (
               <ComposerOptions
                 selectedMode={context.mode ?? "flash"}
-                selectedModel={selectedModel?.name}
+                selectedModel={selectedModel}
                 models={models}
                 onMode={handleModeSelect}
                 onModel={handleModelSelect}
                 admin={user?.system_role === "admin"}
-                canReason={offersReasoningMode(selectedModel)}
                 currentEffort={displayedEffort}
                 minimumEffort
                 onEffort={

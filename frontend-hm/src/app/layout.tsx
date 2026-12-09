@@ -2,6 +2,7 @@ import "@/styles/globals.css";
 
 import { type Metadata } from "next";
 
+import { NativeSelectionFocus } from "@/components/native-selection-focus";
 import { ThemeProvider } from "@/components/theme-provider";
 import { DEFAULT_LOCALE } from "@/core/i18n/locale";
 
@@ -19,6 +20,7 @@ export default function RootLayout({
       suppressHydrationWarning
     >
       <body>
+        <NativeSelectionFocus />
         <ThemeProvider
           attribute="class"
           defaultTheme="light"
