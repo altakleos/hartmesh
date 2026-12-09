@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -18,7 +18,7 @@ import {
 } from "@/core/connections/hooks";
 import type { ServiceView } from "@/core/connections/types";
 
-import { ActionDialog, ServiceName } from "./parts";
+import { ActionDialog, ServiceTile } from "./parts";
 
 function Step({ text }: { text: string }) {
   return (
@@ -54,6 +54,16 @@ export function ServiceAdminRow({
   const [dialog, setDialog] = useState<"setup" | "off" | "remove" | null>(null);
   const [id, setID] = useState("");
   const [secret, setSecret] = useState("");
+  const switchRef = useRef<HTMLButtonElement>(null);
+  const restoreSwitch = useRef(false);
+  useEffect(() => {
+    if (dialog || busy || !restoreSwitch.current) return;
+    const frame = requestAnimationFrame(() => {
+      restoreSwitch.current = false;
+      switchRef.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [dialog, busy]);
   const list = new Intl.ListFormat(locale, { type: "conjunction" });
   const peers = setup
     ? others.filter((s) => s.setup?.client_key === setup.client_key)
@@ -81,6 +91,7 @@ export function ServiceAdminRow({
   const steps = guide ? copy.setup[guide] : null;
   const off = row.status === "off";
   function close() {
+    if (dialog === "off") restoreSwitch.current = true;
     setDialog(null);
     setID("");
     setSecret("");
@@ -90,20 +101,60 @@ export function ServiceAdminRow({
     void run((signal) => switchService(row.service_id, enabled, signal), close);
   }
   return (
-    <li className="space-y-2 rounded-lg border p-3 text-sm">
-      <div className="flex items-center gap-2">
-        <ServiceName row={row} />
-        {row.unverified && (
-          <Badge variant="outline">{copy.services.unverified}</Badge>
-        )}
-        {row.status === "being-set-up" && (
-          <Badge variant="outline">{copy.state.beingSetUp}</Badge>
-        )}
-        {row.status === "no-longer-offered" ? (
-          <Badge variant="outline">{copy.state.noLongerOffered}</Badge>
-        ) : (
+    <li className="space-y-2 py-3 text-sm">
+      <div className="flex items-center gap-3">
+        <ServiceTile name={row.name} icon={row.icon} />
+        <div className="min-w-0 flex-1 space-y-1">
+          <bdi className="block font-semibold [overflow-wrap:anywhere]">
+            {row.name}
+          </bdi>
+          {row.description && (
+            <p className="text-muted-foreground text-xs">
+              {row.description[language]}
+            </p>
+          )}
+          {row.status !== "no-longer-offered" && (
+            <p className="text-muted-foreground text-xs">
+              {[
+                row.offered.personal
+                  ? row.offered.company
+                    ? copy.services.kinds.both
+                    : copy.services.kinds.personal
+                  : copy.services.kinds.company,
+                row.offered.company === "key"
+                  ? copy.services.kinds.companyKey
+                  : "",
+              ]
+                .filter(Boolean)
+                .join(locale === "zh-CN" ? "，" : ", ")}
+            </p>
+          )}
+          {!off && row.enabled_at && row.enabled_by && (
+            <p className="text-muted-foreground text-xs">
+              {fmt(
+                row.enabled_by === "host:operator"
+                  ? copy.services.switchedOnByProvider
+                  : copy.services.switchedOnBy,
+                {
+                  person: person(row.enabled_by),
+                  date: dateText(row.enabled_at, locale),
+                },
+              )}
+            </p>
+          )}
+          {row.unverified && (
+            <Badge variant="outline">{copy.services.unverified}</Badge>
+          )}
+          {row.status === "being-set-up" && (
+            <Badge variant="outline">{copy.state.beingSetUp}</Badge>
+          )}
+          {row.status === "no-longer-offered" && (
+            <Badge variant="outline">{copy.state.noLongerOffered}</Badge>
+          )}
+        </div>
+        {row.status !== "no-longer-offered" && (
           <Switch
-            className="ml-auto"
+            ref={switchRef}
             checked={!off}
             disabled={busy}
             aria-label={fmt(copy.services.switchLabel)}
@@ -117,34 +168,6 @@ export function ServiceAdminRow({
           />
         )}
       </div>
-      {row.description && <p>{row.description[language]}</p>}
-      {row.status !== "no-longer-offered" && (
-        <p>
-          {[
-            row.offered.personal
-              ? row.offered.company
-                ? copy.services.kinds.both
-                : copy.services.kinds.personal
-              : copy.services.kinds.company,
-            row.offered.company === "key" ? copy.services.kinds.companyKey : "",
-          ]
-            .filter(Boolean)
-            .join(locale === "zh-CN" ? "，" : ", ")}
-        </p>
-      )}
-      {!off && row.enabled_at && row.enabled_by && (
-        <p>
-          {fmt(
-            row.enabled_by === "host:operator"
-              ? copy.services.switchedOnByProvider
-              : copy.services.switchedOnBy,
-            {
-              person: person(row.enabled_by),
-              date: dateText(row.enabled_at, locale),
-            },
-          )}
-        </p>
-      )}
       {stateLine && <p>{fmt(stateLine, args)}</p>}
       {setup?.state === "ready" && setup.set_by && setup.set_at && (
         <p>
@@ -190,6 +213,8 @@ export function ServiceAdminRow({
         <ActionDialog
           title={fmt(copy.services.offTitle)}
           confirm={copy.services.off}
+          destructive
+          returnFocus={switchRef}
           onConfirm={() => change(false)}
           onClose={close}
           busy={busy}

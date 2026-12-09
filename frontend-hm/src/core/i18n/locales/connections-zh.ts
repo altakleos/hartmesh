@@ -99,6 +99,18 @@ export const connectionsZh = {
     payments: "付款",
     marketing: "营销",
   },
+  sheets: {
+    done: "完成",
+    add: "添加连接",
+    notConnected: "未连接",
+    opening: "正在打开 {service}…",
+    useInSynth: "要让 Synth 使用这个连接，请在该 Synth 的设置中开启它。",
+    forCompany: "公司设置",
+    switchedOn: "已开启 {n} 项，共 {m} 项",
+    noneSwitchedOn: "尚未开启服务",
+    connected: "已连接 {n} 个",
+    none: "无",
+  },
   connect: "连接",
   connectHelp:
     "你将前往 {service} 登录，并允许 {product} 使用你的账号，然后返回此页。",

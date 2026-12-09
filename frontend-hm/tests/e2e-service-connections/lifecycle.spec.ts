@@ -35,20 +35,23 @@ for (const { profile, scope } of journeys) {
     );
     await routeApproval(page, request, baseURL!);
     await page.goto("/workspace/chats/new?settings=connections");
-    const section = page
-      .locator("section")
-      .filter({
-        has: page.getByRole("heading", {
-          name:
-            scope === "company" ? "Company connections" : "Your connections",
-          exact: true,
-        }),
-      })
-      .last();
-    const row = section
+    const company = page.getByRole("dialog", {
+      name: "Company connections",
+      exact: true,
+    });
+    const openService = (name: string) =>
+      page.getByRole("button", { name, exact: true }).click();
+    const personalSheet = page.getByRole("dialog", {
+      name: profile.name,
+      exact: true,
+    });
+    const companyRow = company
       .getByRole("listitem")
       .filter({ has: page.getByText(profile.name, { exact: true }) });
-    const connect = row.getByRole("button", {
+    if (scope === "company") await openService("Company connections");
+    else await openService(profile.name);
+    const actions = scope === "company" ? companyRow : personalSheet;
+    const connect = actions.getByRole("button", {
       name:
         scope === "personal"
           ? "Connect"
@@ -84,9 +87,13 @@ for (const { profile, scope } of journeys) {
           }),
       ).toBeVisible({ timeout: 30_000 });
     }
-    await expect(row.getByText("Connected", { exact: true })).toBeVisible();
-    await row.getByRole("button", { name: "Check", exact: true }).click();
-    await expect(row.getByText("It works.", { exact: true })).toBeVisible();
+    if (scope === "personal") await openService(profile.name);
+    else if (profile.kind !== "key") await openService("Company connections");
+    await expect(
+      actions.getByRole("button", { name: "Check", exact: true }),
+    ).toBeVisible();
+    await actions.getByRole("button", { name: "Check", exact: true }).click();
+    await expect(actions.getByText("It works.", { exact: true })).toBeVisible();
     const evidence = process.env.CONNECTION_CANDIDATE_EVIDENCE;
     let operation: { service: string; scope: string; tool: string } | undefined;
     if (evidence) {
@@ -102,7 +109,9 @@ for (const { profile, scope } of journeys) {
           profile.id === "gmail" ? "get_message" : "get_stripe_account_info",
       });
     }
-    await row.getByRole("button", { name: "Disconnect", exact: true }).click();
+    await actions
+      .getByRole("button", { name: "Disconnect", exact: true })
+      .click();
     const confirmation = page.getByRole("dialog", { name: /Disconnect/ });
     if (profile.id === "gmail" || profile.id === "google-calendar") {
       await expect(confirmation).toContainText(
@@ -135,6 +144,7 @@ for (const { profile, scope } of journeys) {
       profile.id,
     );
     expect(await deletion.json()).toEqual({ revoked: canRevoke ? true : null });
+    if (scope === "personal") await openService(profile.name);
     await expect(connect).toBeVisible();
     expect(accountDeletes).toBe(1);
     if (evidence && operation) {

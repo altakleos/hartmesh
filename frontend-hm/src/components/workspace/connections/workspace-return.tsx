@@ -16,6 +16,12 @@ import type { Connections } from "@/core/connections/types";
 
 import { getSettingsDialogSnapshot } from "../settings/settings-dialog-store";
 
+export type ConnectionNotice = {
+  text: string;
+  service?: string;
+  connected?: boolean;
+};
+
 export const returnNoticeKey = (id: string, role: string) => [
   "connection-return-notice",
   id,
@@ -58,6 +64,7 @@ function ConsumeReturn({
     async function consume() {
       let notice = "",
         success = false;
+      let personalService: string | undefined;
       if (marker === "invalid") notice = refusal(copy, "state-invalid", false);
       else {
         pending.current ??= loadConnections(undefined, true);
@@ -80,6 +87,8 @@ function ConsumeReturn({
             success =
               returned.outcome === "connected" ||
               returned.outcome === "reconnected";
+            if (success && returned.scope === "personal")
+              personalService = returned.service_id;
             if (success)
               notice = fmt(
                 returned.outcome === "reconnected"
@@ -122,7 +131,11 @@ function ConsumeReturn({
           settings === "tools" ||
           (dialog.open && dialog.section === "connections")
         )
-          client.setQueryData(returnNoticeKey(id, role), notice);
+          client.setQueryData<ConnectionNotice>(returnNoticeKey(id, role), {
+            text: notice,
+            service: personalService,
+            connected: success,
+          });
         else
           toast(
             notice +

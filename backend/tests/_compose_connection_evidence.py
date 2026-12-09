@@ -1,6 +1,5 @@
 """Measure initial browser reads and correlate its final notice with the durable run."""
 
-import re
 from contextlib import contextmanager
 from time import monotonic
 
@@ -138,7 +137,7 @@ def _await_opening_reads(page, attempts, *, editable):
 def fill_conversation_editor(page, chat_url, thread_url, prompt, evidence):
     from playwright.sync_api import expect
 
-    editor = page.get_by_placeholder(re.compile(r"how can i assist", re.I))
+    editor = page.get_by_role("textbox", name="Message", exact=True)
     editable = editor.and_(page.locator("textarea:enabled"))
     reload = page.get_by_role("button", name="Reload conversation", exact=True)
     for key in ("initial_reads", "reload_reads"):
