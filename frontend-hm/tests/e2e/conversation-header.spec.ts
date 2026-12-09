@@ -235,26 +235,30 @@ test("@phone a shared synth's people button responds across its whole target", a
   for (const width of [360, 375, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     await expect(people).toBeVisible();
-    const hitCount = await people.evaluate((button) => {
-      const box = button.getBoundingClientRect();
-      let count = 0;
-      for (const x of [0.12, 0.3, 0.5, 0.7, 0.88]) {
-        for (const y of [0.15, 0.5, 0.85]) {
-          if (
-            button.contains(
-              document.elementFromPoint(
-                box.x + x * box.width,
-                box.y + y * box.height,
-              ),
-            )
-          )
-            count++;
-        }
-      }
-      return { count, height: box.height };
-    });
-    expect(hitCount.count).toBe(15);
-    expect(hitCount.height).toBeGreaterThanOrEqual(44);
+    await expect
+      .poll(
+        () =>
+          people.evaluate((button) => {
+            const box = button.getBoundingClientRect();
+            let count = 0;
+            for (const x of [0.12, 0.3, 0.5, 0.7, 0.88]) {
+              for (const y of [0.15, 0.5, 0.85]) {
+                if (
+                  button.contains(
+                    document.elementFromPoint(
+                      box.x + x * box.width,
+                      box.y + y * box.height,
+                    ),
+                  )
+                )
+                  count++;
+              }
+            }
+            return { count, tallEnough: box.height >= 44 };
+          }),
+        { message: `the entire people button is pressable at ${width}px` },
+      )
+      .toEqual({ count: 15, tallEnough: true });
     expect(await header(page).getByRole("button").count()).toBeLessThanOrEqual(
       4,
     );
