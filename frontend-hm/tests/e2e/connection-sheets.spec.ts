@@ -280,6 +280,45 @@ test("sign-in opens from the service sheet and returns to the focused connected 
   ).toBeFocused();
 });
 
+test("company sign-in leaves both Settings panels before opening the service @phone", async ({
+  page,
+}) => {
+  const { calls } = await start(page, { admin: true });
+  await page.route(serviceURL, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: "<title>Sample sign-in</title>",
+    }),
+  );
+  await page.goto(settingsPath);
+  await page
+    .getByRole("button", { name: "Company connections", exact: true })
+    .click();
+  const company = page.getByRole("dialog", {
+    name: "Company connections",
+    exact: true,
+  });
+  await company
+    .getByRole("listitem")
+    .filter({ has: page.getByText("Sample Board", { exact: true }) })
+    .getByRole("button", { name: "Connect for the company", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Continue to Sample Board", exact: true })
+    .click();
+  await expect(page).toHaveURL(serviceURL);
+  expect(calls.at(-1)).toEqual({
+    path: "/api/connections/sample-board/sign-in",
+    method: "POST",
+    body: { scope: "company", return_to: settingsPath },
+  });
+  await page.goBack();
+  await expect(
+    page.getByRole("heading", { name: "For the company" }),
+  ).toBeVisible();
+  await expect(company).toHaveCount(0);
+});
+
 test("check feedback and disconnect move the service back to the available list @phone", async ({
   page,
 }) => {
