@@ -109,7 +109,10 @@ export function AccountRow({
   function start() {
     const navigate = (target: string) =>
       closeSettingsLayers(() => window.location.assign(target));
-    void run((signal) => signIn(row.service_id, scope, true, signal, navigate));
+    void run(
+      (signal) => signIn(row.service_id, scope, true, signal, navigate),
+      close,
+    );
   }
   function connect() {
     setError("");
