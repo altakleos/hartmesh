@@ -875,7 +875,7 @@ wheels = [
 
 [[package]]
 name = "deer-flow"
-version = "2.2.0+hartmesh.110"
+version = "2.2.0+hartmesh.111"
 source = { virtual = "." }
 dependencies = [
     { name = "bcrypt" },
@@ -1018,7 +1018,7 @@ source = { editable = "packages/extension-api" }
 
 [[package]]
 name = "deerflow-harness"
-version = "2.2.0+hartmesh.110"
+version = "2.2.0+hartmesh.111"
 source = { editable = "packages/harness" }
 dependencies = [
     { name = "agent-client-protocol" },
