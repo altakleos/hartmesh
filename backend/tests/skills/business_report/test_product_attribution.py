@@ -337,7 +337,7 @@ def test_changed_shared_identity_never_carries_an_old_branded_format(reader, tmp
     files = json.loads((revised.parent / "renders.json").read_text(encoding="utf-8"))["files"]
     assert files == ["out.docx", "out.html", "out.xlsx"]
     assert not revised.with_name("out.pdf").exists()
-    assert "Example Provider Two" in revised.with_name("out-2.html").read_text(encoding="utf-8")
+    assert "Example Provider Two" in revised.with_name("out.html").read_text(encoding="utf-8")
     assert public_bytes(old.parent) == before
 
 
