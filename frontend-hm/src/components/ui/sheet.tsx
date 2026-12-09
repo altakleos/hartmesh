@@ -8,9 +8,11 @@ import { I18nContext } from "@/core/i18n/context";
 import { cn } from "@/lib/utils";
 
 import { DialogOverlay } from "./dialog";
+import { useDialogHistory } from "./dialog-history";
 import { isNoticeButton } from "./notice-button";
 
 function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
+  useDialogHistory(props.open, props.onOpenChange);
   return <SheetPrimitive.Root data-slot="sheet" {...props} />;
 }
 

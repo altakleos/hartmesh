@@ -290,7 +290,7 @@ for (const { width, touch, minimum } of [
         await settings
           .getByRole("button", { name: "Appearance", exact: true })
           .click();
-        const language = settings.getByRole("combobox");
+        const language = page.getByRole("dialog").getByRole("combobox");
         await expectPressableTarget(language, minimum);
         await language.click();
         const english = page.getByRole("option", {
@@ -434,6 +434,8 @@ test.describe("360px workspace layout", () => {
         const name = (await section.textContent())!.trim();
         await section.click();
         measurements[`Settings · ${name}`] = await measureScreen(page);
+        await page.getByRole("button", { name: "Back to Settings" }).click();
+        await expect(settings).toBeVisible();
       }
       await info.attach("workspace-control-measurements", {
         body: JSON.stringify(measurements, null, 2),

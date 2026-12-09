@@ -1,89 +1,171 @@
 "use client";
 
-import { useCallback, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 
-import type { SettingsSectionId } from "./settings-sections";
+import { isSettingsSection, type SettingsSectionId } from "./settings-sections";
 
-type Listener = () => void;
+export type SettingsLocation = SettingsSectionId | "list";
 
 type SettingsDialogState = {
   open: boolean;
-  section: SettingsSectionId;
+  section: SettingsLocation;
+  opener: HTMLElement | null;
 };
 
-const listeners = new Set<Listener>();
+type SettingsHistory = {
+  depth: number;
+  fromLink: boolean;
+  layers?: string[];
+};
 
-let state: SettingsDialogState = { open: false, section: "appearance" };
+const KEY = "workspaceSettings";
+const PHONE = "(width < 768px)";
+const CLOSED: SettingsDialogState = {
+  open: false,
+  section: "list",
+  opener: null,
+};
+let snapshot = CLOSED;
+let stripLinkOnReturn = false;
+const listeners = new Set<() => void>();
 
-function emitChange() {
-  for (const listener of listeners) {
-    listener();
-  }
+function settingsHistory(): SettingsHistory | undefined {
+  return window.history.state?.[KEY] as SettingsHistory | undefined;
 }
 
-function setState(next: SettingsDialogState) {
-  if (next.open === state.open && next.section === state.section) {
+function write(
+  method: "pushState" | "replaceState",
+  location: SettingsLocation | undefined,
+  marker?: SettingsHistory,
+) {
+  const url = new URL(window.location.href);
+  if (location) {
+    url.searchParams.set("settings", location);
+  } else {
+    url.searchParams.delete("settings");
+    url.searchParams.delete("telegram");
+  }
+  // Let the App Router wrap native history and update its search-param hooks.
+  // Its private history state is copied by the App Router itself.
+  window.history[method](marker ? { [KEY]: marker } : null, "", url);
+  syncSettingsLocation();
+}
+
+export function subscribeSettingsDialog(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export function getSettingsDialogSnapshot() {
+  return snapshot;
+}
+
+export function onSettingsPopState() {
+  if (stripLinkOnReturn) {
+    stripLinkOnReturn = false;
+    write("replaceState", undefined);
     return;
   }
-  state = next;
-  emitChange();
+  syncSettingsLocation();
 }
 
-export function subscribeSettingsDialog(listener: Listener): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
+export function syncSettingsLocation() {
+  const raw = new URL(window.location.href).searchParams.get("settings");
+  const section =
+    raw === "tools"
+      ? "connections"
+      : raw === "list" || isSettingsSection(raw)
+        ? raw
+        : raw
+          ? "account"
+          : "list";
+  const open = raw !== null;
+  if (snapshot.open === open && snapshot.section === section) return;
+  snapshot = { open, section, opener: open ? snapshot.opener : null };
+  for (const listener of listeners) listener();
 }
 
-export function getSettingsDialogSnapshot(): SettingsDialogState {
-  return state;
+export function openSettingsDialog(
+  section: SettingsSectionId | undefined = undefined,
+  trigger?: HTMLElement | null,
+) {
+  const phone = window.matchMedia(PHONE).matches;
+  const initial = phone ? "list" : (section ?? "account");
+  if (!snapshot.open) {
+    snapshot = {
+      ...snapshot,
+      opener:
+        trigger ??
+        (document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null),
+    };
+    write("pushState", initial, { depth: 1, fromLink: false });
+    if (phone && section) selectSettingsSection(section);
+    return;
+  }
+  if (section) selectSettingsSection(section);
 }
 
-const SERVER_SNAPSHOT: SettingsDialogState = {
-  open: false,
-  section: "appearance",
-};
-
-function getServerSnapshot(): SettingsDialogState {
-  return SERVER_SNAPSHOT;
+export function selectSettingsSection(section: SettingsSectionId) {
+  const marker = settingsHistory() ?? { depth: 0, fromLink: true };
+  if (window.matchMedia(PHONE).matches && snapshot.section === "list") {
+    write("pushState", section, { ...marker, depth: marker.depth + 1 });
+  } else {
+    write("replaceState", section, marker);
+  }
 }
 
-export function openSettingsDialog(section: SettingsSectionId) {
-  setState({ open: true, section });
+export function backToSettingsList() {
+  const marker = settingsHistory();
+  if (
+    marker &&
+    !marker.layers?.length &&
+    marker.depth > (marker.fromLink ? 0 : 1)
+  ) {
+    window.history.back();
+  } else {
+    write("replaceState", "list", marker);
+  }
 }
 
 export function setSettingsDialogOpen(open: boolean) {
-  setState({ open, section: state.section });
+  if (open || !snapshot.open) return;
+  const marker = settingsHistory();
+  if (marker && marker.depth > 0) {
+    stripLinkOnReturn = marker.fromLink;
+    window.history.go(-marker.depth);
+  } else {
+    write("replaceState", undefined);
+  }
 }
 
-/**
- * Shared open/section state for the single application-wide Settings dialog.
- *
- * Multiple entry points (nav menu, command palette, `?settings=` deep link)
- * drive this one store instead of each mounting its own `SettingsDialog`, so
- * two dialogs can never be open at once with racing per-instance flows (e.g.
- * duplicate Lark auth device-code polling).
- */
+export function pushSettingsLayer(layer: string) {
+  const marker = settingsHistory() ?? { depth: 0, fromLink: true };
+  write("pushState", snapshot.section, {
+    ...marker,
+    depth: marker.depth + 1,
+    layers: [...(marker.layers ?? []), layer],
+  });
+}
+
+export function isSettingsLayerActive(layer: string) {
+  return settingsHistory()?.layers?.includes(layer) ?? false;
+}
+
+export function activeSettingsLayer() {
+  return settingsHistory()?.layers?.at(-1);
+}
+
 export function useSettingsDialog() {
-  const snapshot = useSyncExternalStore(
+  const current = useSyncExternalStore(
     subscribeSettingsDialog,
     getSettingsDialogSnapshot,
-    getServerSnapshot,
+    () => CLOSED,
   );
-
-  const open = useCallback((section: SettingsSectionId) => {
-    openSettingsDialog(section);
-  }, []);
-
-  const setOpen = useCallback((next: boolean) => {
-    setSettingsDialogOpen(next);
-  }, []);
-
   return {
-    open: snapshot.open,
-    section: snapshot.section,
-    openSettings: open,
-    setSettingsOpen: setOpen,
+    ...current,
+    openSettings: openSettingsDialog,
+    setSettingsOpen: setSettingsDialogOpen,
   };
 }

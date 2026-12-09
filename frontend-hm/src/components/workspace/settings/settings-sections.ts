@@ -24,7 +24,31 @@ export type SettingsSectionId =
   | "skills"
   | "notification"
   | "customAgents"
-  | "about";
+  | "about"
+  | "people"
+  | "providerKeys";
+
+const SECTION_IDS = new Set<string>([
+  "account",
+  "appearance",
+  "channels",
+  "integrations",
+  "memory",
+  "connections",
+  "subagents",
+  "skills",
+  "notification",
+  "customAgents",
+  "about",
+  "people",
+  "providerKeys",
+]);
+
+export function isSettingsSection(
+  value: string | null,
+): value is SettingsSectionId {
+  return value !== null && SECTION_IDS.has(value);
+}
 
 export const DEVELOPER_SETTINGS_SECTIONS: ReadonlySet<SettingsSectionId> =
   new Set(["integrations", "subagents", "skills"]);

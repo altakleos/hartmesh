@@ -2199,8 +2199,6 @@ export interface Translations {
   settings: {
     providerEnablement: string;
     title: string;
-    description: string;
-    /** The same line in a company's workspace, which is not the product's to describe. */
     sections: {
       account: string;
       appearance: string;
@@ -2213,6 +2211,34 @@ export interface Translations {
       notification: string;
       customAgents: string;
       about: string;
+      people: string;
+      providerKeys: string;
+    };
+    navigation: {
+      sectionsLabel: string;
+      back: string;
+      more: string;
+      administrators: string;
+      system: string;
+      notificationsUnavailable: string;
+      notificationsBlocked: string;
+      on: string;
+      off: string;
+      telegramUnavailable: string;
+      telegramNotConnected: string;
+      telegramWaiting: string;
+      telegramDisconnected: string;
+      bots: (count: number) => string;
+      facts: (count: number) => string;
+      noFacts: string;
+      reconnect: (count: number) => string;
+      connected: (count: number) => string;
+      noneConnected: string;
+      noConnectionsEnabled: string;
+      version: string;
+      versionAndSupport: string;
+      advanced: string;
+      seats: (used: number, allowed: number) => string;
     };
     customAgents: { body: string; open: string };
     memory: {

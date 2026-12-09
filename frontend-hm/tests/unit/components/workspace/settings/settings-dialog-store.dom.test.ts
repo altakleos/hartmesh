@@ -1,0 +1,62 @@
+import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
+
+import {
+  getSettingsDialogSnapshot,
+  openSettingsDialog,
+  setSettingsDialogOpen,
+  subscribeSettingsDialog,
+  syncSettingsLocation,
+} from "@/components/workspace/settings/settings-dialog-store";
+
+beforeEach(() => {
+  rs.spyOn(window, "matchMedia").mockImplementation(
+    () => ({ matches: false }) as MediaQueryList,
+  );
+});
+
+afterEach(() => {
+  window.history.replaceState(null, "", "/");
+  syncSettingsLocation();
+  rs.restoreAllMocks();
+});
+
+test("starts closed", () => {
+  expect(getSettingsDialogSnapshot()).toMatchObject({
+    open: false,
+    section: "list",
+  });
+});
+
+test("opens the named section and writes the address", () => {
+  openSettingsDialog("integrations");
+  expect(getSettingsDialogSnapshot()).toMatchObject({
+    open: true,
+    section: "integrations",
+  });
+  expect(window.location.search).toBe("?settings=integrations");
+});
+
+test("closing an address opened directly removes just its Settings parameters", () => {
+  window.history.replaceState(
+    null,
+    "",
+    "/?settings=channels&telegram=bot&other=value",
+  );
+  syncSettingsLocation();
+  setSettingsDialogOpen(false);
+  expect(getSettingsDialogSnapshot()).toMatchObject({ open: false });
+  expect(window.location.search).toBe("?other=value");
+});
+
+test("notifies subscribers only when navigation changes", () => {
+  const listener = rs.fn();
+  const unsubscribe = subscribeSettingsDialog(listener);
+  openSettingsDialog("integrations");
+  openSettingsDialog("integrations");
+  expect(listener).toHaveBeenCalledTimes(1);
+  openSettingsDialog("memory");
+  expect(listener).toHaveBeenCalledTimes(2);
+  unsubscribe();
+  openSettingsDialog("about");
+  expect(listener).toHaveBeenCalledTimes(2);
+});

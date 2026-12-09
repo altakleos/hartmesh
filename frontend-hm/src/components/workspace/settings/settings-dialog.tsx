@@ -1,10 +1,14 @@
 "use client";
 
 import {
+  ArrowLeftIcon,
   BellIcon,
+  ChevronRightIcon,
   BotIcon,
   CableIcon,
   InfoIcon,
+  KeyRoundIcon,
+  XIcon,
   BrainIcon,
   PaletteIcon,
   PlugZapIcon,
@@ -14,15 +18,17 @@ import {
   PlugIcon,
 } from "lucide-react";
 import dynamic from "next/dynamic";
-import { useEffect, useMemo, useState } from "react";
+import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 
+import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogHeader,
+  DialogClose,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { ScrollArea } from "@/components/ui/scroll-area";
+import { DialogHistory } from "@/components/ui/dialog-history";
+import { useAuth } from "@/core/auth/AuthProvider";
 import { useChannelProviders } from "@/core/channels/hooks";
 import {
   useAgentInstances,
@@ -33,9 +39,17 @@ import { useCustomerAdministration, useTelegram } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
 
-import { ConnectionAttention } from "../connections/attention";
-
 import {
+  activeSettingsLayer,
+  backToSettingsList,
+  isSettingsLayerActive,
+  pushSettingsLayer,
+  selectSettingsSection,
+  type SettingsLocation,
+} from "./settings-dialog-store";
+import { useSettingsRowValues } from "./settings-row-values";
+import {
+  DEVELOPER_SETTINGS_SECTIONS,
   resolveActiveSection,
   visibleSettingsSections,
   type SettingsSectionId,
@@ -123,204 +137,323 @@ const AboutSettingsPage = dynamic(
   { loading: SettingsPageLoading },
 );
 
-type SettingsDialogProps = React.ComponentProps<typeof Dialog> & {
-  defaultSection?: SettingsSectionId;
+const PeopleSettingsPage = dynamic(
+  () =>
+    import("./add-person-section").then((module) => module.AddPersonSection),
+  { loading: SettingsPageLoading },
+);
+const ProviderKeysPage = dynamic(
+  () =>
+    import("./provider-keys-section").then(
+      (module) => module.ProviderKeysSection,
+    ),
+  { loading: SettingsPageLoading },
+);
+
+const SCREEN = "(width >= 768px)";
+const historyScope = {
+  open: pushSettingsLayer,
+  top: activeSettingsLayer,
+  contains: isSettingsLayerActive,
 };
 
-export function SettingsDialog(props: SettingsDialogProps) {
-  const { defaultSection = "appearance", ...dialogProps } = props;
+function subscribeScreen(callback: () => void) {
+  const screen = window.matchMedia(SCREEN);
+  screen.addEventListener("change", callback);
+  return () => screen.removeEventListener("change", callback);
+}
+
+type SettingsDialogProps = React.ComponentProps<typeof Dialog> & {
+  defaultSection?: SettingsLocation;
+  opener?: HTMLElement | null;
+};
+
+export function SettingsDialog({
+  defaultSection = "list",
+  opener,
+  ...dialogProps
+}: SettingsDialogProps) {
+  const desktop = useSyncExternalStore(
+    subscribeScreen,
+    () => window.matchMedia(SCREEN).matches,
+    () => true,
+  );
   const { t } = useI18n();
+  const { user } = useAuth();
+  const administrator = user?.system_role === "admin";
   const developerSurfacesVisible = useDeveloperSurfacesVisible();
   const { localSkillManagement } = useCustomerAdministration();
-  // The screens stay offered while the deployment's answer is unknown, so a
-  // deep link to a hidden one would otherwise mount it — and fire its
-  // fetches — for the moment before the answer lands.
-  const { isLoading: presentationLoading } = useWorkspacePresentation();
-  const [activeSection, setActiveSection] =
-    useState<SettingsSectionId>(defaultSection);
-
-  useEffect(() => {
-    // When opening the dialog, ensure the active section follows the caller's intent.
-    // This allows triggers like "About" to open the dialog directly on that page.
-    if (dialogProps.open) {
-      setActiveSection(defaultSection);
-    }
-  }, [defaultSection, dialogProps.open]);
-
+  const { profile, isLoading: presentationLoading } =
+    useWorkspacePresentation();
   const telegram = useTelegram();
   const { providers: channelProviders } = useChannelProviders();
-  // The gate of the custom-agent pages themselves.
   const agents = useAgentInstances();
-  const customAgents = agents.known && agents.enabled;
+  const values = useSettingsRowValues();
+  const copy = t.settings.navigation;
+  const labels = t.settings.sections;
+  const channelLabel =
+    telegram.known && !channelProviders.some(({ enabled }) => enabled)
+      ? t.telegramBots.sectionLabel
+      : labels.channels;
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const listRef = useRef<HTMLElement>(null);
+  const contentRef = useRef<HTMLElement>(null);
+  const rowRefs = useRef(new Map<SettingsSectionId, HTMLButtonElement>());
+  const previousLocation = useRef<SettingsLocation>(defaultSection);
+  const scrollTop = useRef(0);
 
-  const sections = useMemo(
-    () => [
-      {
-        id: "account",
-        label: t.settings.sections.account,
-        icon: UserIcon,
-      },
-      {
-        id: "appearance",
-        label: t.settings.sections.appearance,
-        icon: PaletteIcon,
-      },
-      {
-        id: "notification",
-        label: t.settings.sections.notification,
-        icon: BellIcon,
-      },
-      ...(customAgents
-        ? [
-            {
-              id: "customAgents",
-              label: t.settings.sections.customAgents,
-              icon: BotIcon,
-            },
-          ]
-        : []),
-      {
-        id: "channels",
-        label:
-          telegram.known && !channelProviders.some(({ enabled }) => enabled)
-            ? t.telegramBots.sectionLabel
-            : t.settings.sections.channels,
-        icon: CableIcon,
-      },
-      {
-        id: "integrations",
-        label: t.settings.sections.integrations,
-        icon: PlugZapIcon,
-      },
-      {
-        id: "memory",
-        label: t.settings.sections.memory,
-        icon: BrainIcon,
-      },
-      { id: "connections", label: t.connections.section, icon: PlugIcon },
-      {
-        id: "subagents",
-        label: t.settings.sections.subagents,
-        icon: UsersRoundIcon,
-      },
-      { id: "skills", label: t.settings.sections.skills, icon: SparklesIcon },
-      { id: "about", label: t.settings.sections.about, icon: InfoIcon },
-    ],
-    [
-      channelProviders,
-      customAgents,
-      t.settings.sections.customAgents,
-      t.telegramBots.sectionLabel,
-      telegram.known,
-      t.settings.sections.account,
-      t.settings.sections.appearance,
-      t.settings.sections.channels,
-      t.settings.sections.integrations,
-      t.settings.sections.memory,
-      t.connections.section,
-      t.settings.sections.subagents,
-      t.settings.sections.skills,
-      t.settings.sections.notification,
-      t.settings.sections.about,
-    ],
+  const primary = [
+    { id: "account", label: labels.account, icon: UserIcon },
+    { id: "appearance", label: labels.appearance, icon: PaletteIcon },
+    { id: "notification", label: labels.notification, icon: BellIcon },
+    { id: "channels", label: channelLabel, icon: CableIcon },
+    { id: "memory", label: labels.memory, icon: BrainIcon },
+    { id: "connections", label: t.connections.section, icon: PlugIcon },
+    { id: "about", label: labels.about, icon: InfoIcon },
+  ] as const;
+  const additional = [
+    ...(agents.known && agents.enabled
+      ? [
+          {
+            id: "customAgents",
+            label: labels.customAgents,
+            icon: BotIcon,
+          } as const,
+        ]
+      : []),
+    {
+      id: "integrations",
+      label: labels.integrations,
+      icon: PlugZapIcon,
+    } as const,
+    { id: "subagents", label: labels.subagents, icon: UsersRoundIcon } as const,
+    { id: "skills", label: labels.skills, icon: SparklesIcon } as const,
+  ];
+  const visible = visibleSettingsSections(
+    additional,
+    developerSurfacesVisible,
+    localSkillManagement,
   );
-  const visibleSections = useMemo(
-    () =>
-      visibleSettingsSections(
-        sections,
-        developerSurfacesVisible,
-        localSkillManagement,
-      ),
-    [developerSurfacesVisible, localSkillManagement, sections],
+  const isRestricted = (id: SettingsSectionId) =>
+    administrator &&
+    profile === "business" &&
+    DEVELOPER_SETTINGS_SECTIONS.has(id) &&
+    !(id === "skills" && localSkillManagement);
+  const more = visible.filter(({ id }) => !isRestricted(id));
+  const administration = administrator
+    ? [
+        { id: "people", label: labels.people, icon: UsersRoundIcon } as const,
+        {
+          id: "providerKeys",
+          label: labels.providerKeys,
+          icon: KeyRoundIcon,
+        } as const,
+        ...visible.filter(({ id }) => isRestricted(id)),
+      ]
+    : [];
+  const allRows = [...primary, ...more, ...administration];
+  const active = resolveActiveSection(
+    allRows,
+    defaultSection === "list" ? "account" : defaultSection,
   );
-  const activeVisibleSection = resolveActiveSection(
-    visibleSections,
-    activeSection,
-  );
-  return (
-    <Dialog
-      {...dialogProps}
-      onOpenChange={(open) => props.onOpenChange?.(open)}
-    >
-      <DialogContent
-        className="flex h-[75vh] max-h-[calc(100vh-2rem)] flex-col sm:max-w-5xl md:max-w-6xl"
-        aria-describedby={undefined}
-      >
-        <DialogHeader className="gap-1">
-          <DialogTitle>{t.settings.title}</DialogTitle>
-          <p className="text-muted-foreground text-sm">
-            {t.settings.description}
-          </p>
-        </DialogHeader>
-        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-[220px_minmax(0,1fr)]">
-          <nav className="bg-sidebar min-h-0 overflow-y-auto rounded-lg border p-2">
-            <ul className="space-y-1 pr-1">
-              {visibleSections.map(({ id, label, icon: Icon }) => {
-                const active = activeVisibleSection === id;
-                return (
-                  <li key={id}>
-                    <button
-                      type="button"
-                      onClick={() => setActiveSection(id as SettingsSectionId)}
-                      className={cn(
-                        "control-target flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium whitespace-nowrap",
-                        active
-                          ? "bg-primary text-primary-foreground shadow-sm"
-                          : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                      )}
+  const activeLabel =
+    allRows.find(({ id }) => id === active)?.label ?? labels.account;
+  const showList = desktop || defaultSection === "list";
+  const showSection = desktop || !showList;
+
+  useLayoutEffect(() => {
+    if (defaultSection === previousLocation.current) return;
+    const previous = previousLocation.current;
+    previousLocation.current = defaultSection;
+    if (desktop) {
+      if (contentRef.current) contentRef.current.scrollTop = 0;
+      return;
+    }
+    if (defaultSection === "list") {
+      if (listRef.current) listRef.current.scrollTop = scrollTop.current;
+      if (previous !== "list" && rowRefs.current.has(previous)) {
+        rowRefs.current.get(previous)?.focus({ preventScroll: true });
+        return;
+      }
+    }
+    titleRef.current?.focus({ preventScroll: true });
+  }, [defaultSection, desktop]);
+
+  function renderRows(rows: Readonly<typeof allRows>, heading?: string) {
+    if (!rows.length) return null;
+    return (
+      <>
+        {heading && (
+          <h3 className="text-muted-foreground px-2 pt-4 pb-1 text-sm font-semibold">
+            {heading}
+          </h3>
+        )}
+        <ul className="max-md:divide-border max-md:divide-y">
+          {rows.map(({ id, label, icon: Icon }) => (
+            <li key={id}>
+              <button
+                type="button"
+                ref={(element) => {
+                  if (element) rowRefs.current.set(id, element);
+                  else rowRefs.current.delete(id);
+                }}
+                aria-label={label}
+                aria-describedby={
+                  values[id] ? `settings-value-${id}` : undefined
+                }
+                aria-current={desktop && active === id ? "page" : undefined}
+                onClick={() => {
+                  scrollTop.current = listRef.current?.scrollTop ?? 0;
+                  selectSettingsSection(id);
+                }}
+                className={cn(
+                  "control-target hover:bg-muted focus-visible:outline-ring flex w-full min-w-0 items-center gap-2 px-2 py-2.5 text-left md:rounded-lg md:py-1.5",
+                  desktop && active === id && "bg-muted",
+                )}
+              >
+                <Icon
+                  aria-hidden="true"
+                  className="text-muted-foreground size-4 shrink-0"
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-semibold">
+                    {label}
+                  </span>
+                  {values[id] && (
+                    <span
+                      className="text-muted-foreground block truncate text-xs"
+                      id={`settings-value-${id}`}
+                      title={values[id]}
                     >
-                      <Icon className="size-4 shrink-0" />
-                      <span>{label}</span>
-                      {id === "connections" && <ConnectionAttention />}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </nav>
-          {/* Radix wraps this in a table, which an unbreakable row would widen past the phone. */}
-          <ScrollArea className="h-full min-h-0 rounded-lg border [&>[data-radix-scroll-area-viewport]>div]:!block">
-            <div className="space-y-8 p-6">
-              {presentationLoading && <SettingsPageLoading />}
-              {!presentationLoading && (
-                <>
-                  {activeVisibleSection === "account" && (
-                    <AccountSettingsPage />
+                      {values[id]}
+                    </span>
                   )}
-                  {activeVisibleSection === "appearance" && (
-                    <AppearanceSettingsPage />
-                  )}
-                  {activeVisibleSection === "memory" && <MemorySettingsPage />}
-                  {activeVisibleSection === "connections" && (
-                    <ConnectionsSettingsPage />
-                  )}
-                  {activeVisibleSection === "subagents" && (
-                    <SubagentSettingsPage />
-                  )}
-                  {activeVisibleSection === "skills" && (
-                    <SkillSettingsPage
-                      onClose={() => props.onOpenChange?.(false)}
-                    />
-                  )}
-                  {activeVisibleSection === "notification" && (
-                    <NotificationSettingsPage />
-                  )}
-                  {activeVisibleSection === "customAgents" && (
-                    <CustomAgentsSettingsPage
-                      onClose={() => props.onOpenChange?.(false)}
-                    />
-                  )}
-                  {activeVisibleSection === "channels" && (
-                    <ChannelsSettingsPage />
-                  )}
-                  {activeVisibleSection === "integrations" && (
-                    <IntegrationsSettingsPage />
-                  )}
-                  {activeVisibleSection === "about" && <AboutSettingsPage />}
-                </>
+                </span>
+                <ChevronRightIcon
+                  aria-hidden="true"
+                  className="text-muted-foreground size-4 shrink-0 md:hidden"
+                />
+              </button>
+            </li>
+          ))}
+        </ul>
+      </>
+    );
+  }
+
+  return (
+    <Dialog {...dialogProps}>
+      <DialogContent
+        showCloseButton={false}
+        aria-describedby={undefined}
+        className="settings-navigation flex w-full max-w-[880px]! flex-col gap-0! p-0! md:w-[calc(100%_-_24px)]"
+        onEscapeKeyDown={(event) => {
+          if (!desktop && showSection) {
+            event.preventDefault();
+            backToSettingsList();
+          }
+        }}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          const focus = desktop
+            ? rowRefs.current.get(active)
+            : titleRef.current;
+          focus?.focus({ preventScroll: true });
+        }}
+        onCloseAutoFocus={(event) => {
+          if (opener?.isConnected) {
+            event.preventDefault();
+            opener.focus({ preventScroll: true });
+          }
+        }}
+      >
+        <div className="border-border flex shrink-0 items-center gap-2 border-b px-4 py-2">
+          {!desktop && showSection && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={copy.back}
+              onClick={backToSettingsList}
+            >
+              <ArrowLeftIcon />
+            </Button>
+          )}
+          <DialogTitle
+            ref={titleRef}
+            tabIndex={-1}
+            className="min-w-0 flex-1 truncate focus:outline-none"
+          >
+            {desktop || showList ? t.settings.title : activeLabel}
+          </DialogTitle>
+          <DialogClose asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={t.common.close}
+            >
+              <XIcon />
+            </Button>
+          </DialogClose>
+        </div>
+        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] md:grid-cols-[256px_minmax(0,1fr)]">
+          {showList && (
+            <nav
+              ref={listRef}
+              aria-label={copy.sectionsLabel}
+              className="min-h-0 overflow-y-auto overscroll-contain px-4 pt-2 pb-4 md:border-r md:px-2"
+            >
+              {renderRows(primary)}
+              {renderRows(more, copy.more)}
+              {renderRows(administration, copy.administrators)}
+            </nav>
+          )}
+          {showSection && (
+            <section
+              ref={contentRef}
+              aria-label={activeLabel}
+              tabIndex={active === "about" ? 0 : undefined}
+              className="min-h-0 min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain p-4 [overflow-wrap:anywhere] md:px-6"
+            >
+              {desktop && (
+                <h2 className="mb-4 text-lg font-semibold">{activeLabel}</h2>
               )}
-            </div>
-          </ScrollArea>
+              <DialogHistory.Provider value={historyScope}>
+                {presentationLoading ? (
+                  <SettingsPageLoading />
+                ) : (
+                  <>
+                    {active === "account" && <AccountSettingsPage />}
+                    {active === "appearance" && <AppearanceSettingsPage />}
+                    {active === "memory" && <MemorySettingsPage />}
+                    {active === "connections" && <ConnectionsSettingsPage />}
+                    {active === "subagents" && <SubagentSettingsPage />}
+                    {active === "skills" && (
+                      <SkillSettingsPage
+                        onClose={() => dialogProps.onOpenChange?.(false)}
+                      />
+                    )}
+                    {active === "notification" && <NotificationSettingsPage />}
+                    {active === "customAgents" && (
+                      <CustomAgentsSettingsPage
+                        onClose={() => dialogProps.onOpenChange?.(false)}
+                      />
+                    )}
+                    {active === "channels" && <ChannelsSettingsPage />}
+                    {active === "integrations" && <IntegrationsSettingsPage />}
+                    {active === "about" && <AboutSettingsPage />}
+                    {active === "people" && administrator && (
+                      <PeopleSettingsPage />
+                    )}
+                    {active === "providerKeys" && administrator && (
+                      <ProviderKeysPage />
+                    )}
+                  </>
+                )}
+              </DialogHistory.Provider>
+            </section>
+          )}
         </div>
       </DialogContent>
     </Dialog>

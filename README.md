@@ -40,6 +40,10 @@ New chat lets you start typing as soon as the page appears. Before your first
 finished reply, it also offers shortcuts to attach a file, speak where the
 browser supports voice input, or focus the message box.
 
+Settings opens on a list of sections with their current values. On a phone,
+Back returns from an open section to that list. On a wider screen the list and
+section stay side by side. You can reload a link to an open Settings section.
+
 The workspace starts in light mode. Settings → Appearance also offers dark mode
 and a theme that follows your device.
 

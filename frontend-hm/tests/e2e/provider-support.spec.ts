@@ -59,7 +59,7 @@ test("keeps the tenant company name out of workspace pages and dialogs", async (
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await expect(
-    settings.getByText("Adjust how HartMesh looks and behaves for you."),
+    settings.getByRole("navigation", { name: "Sections of Settings" }),
   ).toBeVisible();
   await expect(settings).not.toContainText(company);
   await page.keyboard.press("Escape");
