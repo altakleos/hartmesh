@@ -501,6 +501,7 @@ describe("Connections settings", () => {
         "company",
         true,
         expect.any(AbortSignal),
+        expect.any(Function),
       ),
     );
     await waitFor(() =>
