@@ -1892,6 +1892,40 @@ DROP TABLE IF EXISTS hm_message_search_threads;
 DROP FUNCTION IF EXISTS hm_message_search_forget_coverage();
 ```
 
+### Preview measurements for v2.2.0+hartmesh.112
+
+Office previews remain opt-in. Both signed-image measurements on 2026-12-09
+passed the rendering, download and recovery checks. Both exceeded the 10%
+latency allowance. The table lists medians from five signed-in requests per
+operation on hosted Linux.
+
+| Attempt | Operation | Baseline | During preview work | Change |
+| --- | --- | ---: | ---: | ---: |
+| 1 | Chat turn | 195.507 ms | 220.974 ms | 13.03% |
+| 1 | File listing | 6.687 ms | 9.551 ms | 42.84% |
+| 2 | Chat turn | 186.975 ms | 232.164 ms | 24.17% |
+| 2 | File listing | 6.252 ms | 8.191 ms | 31.01% |
+
+The workbook, document and slide deck projected in 243–268 ms across the two
+runs. All original downloads matched their source hashes. Each overlapping
+burst completed three previews and returned nine busy responses. Browser Retry
+succeeded. Peak memory went from 321.0 to 343.9 MiB in attempt 1 and from 319.1
+to 345.1 MiB in attempt 2. Both increases stayed below 288 MiB. The Gateway ran
+with 2 CPUs, 1088 MiB of memory, 0 MiB of swap and a 2048-process limit. The
+worker deadline returned HTTP 503 after 10.04 seconds in each run and readiness
+returned HTTP 200. Container-wide memory exhaustion and unbounded or
+adversarial projector inputs remain outside these measurements.
+
+Both runs used source `de318178ecd862eecb0aa8956983e148d4110970`.
+The backend digest was `sha256:9d7841c56963a7687338cac75c5856806aa3346aa993e2b0e575a8fe8b294282`.
+The frontend digest was `sha256:c73dd2930dded3c72843d5af1716fbefbc42a5e8fcd03e92f0a7c8bf954a2d92`.
+The archive SHA-256 values were
+`83bdc634da0557a8f4a2f7a80c9ba29f187d9cd5ecc3527319c55a530050e76a` for attempt 1
+and `40053c145598f096f2a750005730581dfac428e3c34a9577a3b67125030974fd` for attempt 2.
+[Candidate build](https://github.com/altakleos/hartmesh/actions/runs/48274213005) ·
+[Attempt 1](https://github.com/altakleos/hartmesh/actions/runs/48275055680/attempts/1) ·
+[Attempt 2](https://github.com/altakleos/hartmesh/actions/runs/48275055680/attempts/2)
+
 ### Preview measurements for v2.2.0+hartmesh.79
 
 Office previews are opt-in. The signed-image run took place on 2026-11-24.
