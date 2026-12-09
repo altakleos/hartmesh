@@ -62,7 +62,7 @@ def produce(case, home, answer=None):
     if case == "reporting":
         script = ROOT / "skills/public/business-report/scripts/report.py"
         source = ROOT / "backend/tests/skills/business_report/fixtures/example_services_export_small.csv"
-        args = ["build", str(source), "--period", "2026-08", "--out", str(out)]
+        args = ["build", str(source), "--period", "2026-08", "--out", str(out), "--draft", "1"]
         if answer:
             args += ["--exclude", "category=" + answer]
     else:
