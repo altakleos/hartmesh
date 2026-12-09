@@ -133,3 +133,48 @@ async def test_shared_removal_keeps_publisher_ownership_checks(feature_app):
     denied = await client.delete("/api/shared/owned.txt", params={"expected_publication_id": published.json()["publication_id"]})
     assert denied.status_code == 403, denied.text
     assert (await client.get("/api/shared/owned.txt")).content == b"owner"
+
+
+@pytest.mark.asyncio
+async def test_managed_sharing_removes_an_exact_publication_from_all_same_byte_paths(feature_app):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from test_compose_native_file_sources import native_request
+
+    from app.gateway.routers import conversation_files, file_browser
+    from deerflow.persistence.spaces.files import SpaceBackingRow
+
+    client, app, files, catalog, _paths, alice, _, _ = feature_app
+    native_request(app)
+    app.include_router(conversation_files.router)
+    app.include_router(file_browser.router)
+
+    user = next(space for space in await files.registry.list(actor=PrincipalRef("human", str(alice.id))) if space.custody.kind == "personal")
+    async with files.registry._sf() as session:
+        binding = await session.get(SpaceBackingRow, user.backing_handle)
+    outputs = catalog.verified[binding.slot_id].data_path / f"conversations/{THREAD}/user-data/outputs"
+    outputs.mkdir(parents=True)
+    first = "/mnt/user-data/outputs/a.pdf"
+    second = "/mnt/user-data/outputs/b.pdf"
+    for name in ("a.pdf", "b.pdf"):
+        (outputs / name).write_bytes(b"meeting report")
+    user_id = str(alice.id)
+    app.state.thread_store.get = AsyncMock(return_value={"thread_id": THREAD, "user_id": user_id, "incarnation": "current"})
+    app.state.run_manager = SimpleNamespace(list_by_thread=AsyncMock(return_value=[SimpleNamespace(thread_id=THREAD, run_id="finished", user_id=user_id, status="success", operation_kind="run")]))
+    app.state.run_event_store = SimpleNamespace(list_events=AsyncMock(return_value=[{"content": {"presented_files": [first, second]}}]))
+
+    published = await client.post("/api/shared/publish", json={"path": second, "thread_id": THREAD})
+    assert published.status_code == 201, published.text
+    url = f"/api/threads/{THREAD}/shared-files"
+    share = await client.get(url)
+    assert share.status_code == 200, share.text
+    rows = {row["path"]: row["publication"] for row in share.json()["files"]}
+    assert rows.keys() == {first, second}
+    assert rows[first] == rows[second]
+    selected = rows[first]
+    assert selected["revision"] == published.json()["revision"]
+    result = await client.post("/api/file-browser/v1/shared/remove", json={"path": selected["path"], "expected_publication_id": selected["publication_id"], "expected_revision": selected["revision"], "operation_id": uuid4().hex})
+    assert result.status_code == 204, result.text
+    assert (await client.get(url)).json() == {"files": []}

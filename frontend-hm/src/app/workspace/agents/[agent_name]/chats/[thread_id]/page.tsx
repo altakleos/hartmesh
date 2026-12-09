@@ -30,6 +30,7 @@ import { ThreadRunInputs } from "@/components/workspace/thread-run-inputs";
 import { TodoList } from "@/components/workspace/todo-list";
 import { useActiveGoal } from "@/components/workspace/use-active-goal";
 import { useAgent } from "@/core/agents";
+import { useConversationSharing } from "@/core/artifacts/conversation-sharing";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useBrowserControlEnabled, useRunInputsEnabled } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
@@ -61,6 +62,7 @@ export default function AgentChatPage() {
   const runInputsEnabled = useRunInputsEnabled(!!user);
   const { threadId, setThreadId, isNewThread, setIsNewThread, isMock } =
     useThreadChat();
+  useConversationSharing(threadId, !isNewThread && !isMock);
   // A new thread's sandbox starts building the moment the page opens, so the
   // first turn does not pay the cold start while the person watches.
   usePrewarmWorkspace({ threadId, enabled: isNewThread && !isMock });

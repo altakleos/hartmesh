@@ -60,14 +60,14 @@ export function useLiveArtifactExports({
   eligible,
   filepath,
   threadId,
-  revision,
+  contentHash,
   isMock,
   runSettled,
 }: {
   eligible: readonly ArtifactViewExport[];
   filepath: string;
   threadId: string;
-  revision?: string;
+  contentHash?: string;
   isMock?: boolean;
   runSettled: boolean;
 }) {
@@ -78,7 +78,7 @@ export function useLiveArtifactExports({
       "artifact-export-availability",
       threadId,
       filepath,
-      revision ?? "",
+      contentHash ?? "",
       eligible.map((item) => item.path),
     ],
     enabled,

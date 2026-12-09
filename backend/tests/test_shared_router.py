@@ -906,3 +906,62 @@ async def test_a_publication_that_cannot_be_recorded_shares_nothing(paths: Paths
 
     assert _shared_disk_entries(paths.ensure_shared_dir()) == [], "the copy went back out"
     assert (paths.ensure_user_files_dir(str(user.id)) / "august.pdf").exists(), "the person's own file is untouched"
+
+
+@pytest.mark.anyio
+async def test_conversation_sharing_follows_presented_bytes_and_keeps_the_public_listing(paths, repo, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.gateway import conversation_shared_files
+    from app.gateway.routers import conversation_files
+
+    monkeypatch.setattr(conversation_shared_files, "get_paths", lambda: paths)
+    owner_client, owner = _client(repo)
+    colleague_client, _ = _client(repo, _user("colleague"), owner_check_passes=False)
+    first = _thread_output(paths, owner, "first.pdf", b"same report bytes")
+    second = _thread_output(paths, owner, "second.pdf", b"same report bytes")
+    differing = _thread_output(paths, owner, "third.pdf", b"diff report bytes")
+    _thread_output(paths, owner, "unpresented.pdf", b"same report bytes")
+    user_id = str(owner.id)
+
+    def install(client):
+        app = client.app
+        row = {"thread_id": THREAD, "user_id": user_id, "incarnation": "current"}
+        app.state.thread_store.get = AsyncMock(return_value=row)
+        app.state.run_manager = SimpleNamespace(list_by_thread=AsyncMock(return_value=[SimpleNamespace(thread_id=THREAD, run_id="finished", user_id=user_id, status="success", operation_kind="run")]))
+        app.state.run_event_store = SimpleNamespace(list_events=AsyncMock(return_value=[{"content": {"presented_files": [first, second, differing]}}]))
+        app.include_router(conversation_files.router)
+
+    install(owner_client)
+    install(colleague_client)
+    url = f"/api/threads/{THREAD}/shared-files"
+
+    with owner_client:
+        result = owner_client.post("/api/shared/publish", json={"path": second, "thread_id": THREAD})
+        assert result.status_code == 201, result.text
+        publication = result.json()
+        before = owner_client.get("/api/shared").json()
+        result = owner_client.get(url)
+        assert result.status_code == 200, result.text
+        rows = result.json()["files"]
+        assert {row["path"] for row in rows} == {first, second}
+        assert {row["publication"]["publication_id"] for row in rows} == {publication["publication_id"]}
+        assert all(row["publication"]["published_at"] == publication["published_at"] and row["publication"]["can_remove"] for row in rows)
+        assert owner_client.get("/api/shared").json() == before
+
+    with colleague_client:
+        denied = colleague_client.get(url)
+        assert denied.status_code in (403, 404), denied.text
+        colleague_client.app.state.run_event_store.list_events.assert_not_awaited()
+        listing = colleague_client.get("/api/shared").json()
+        assert set(listing) == {"files", "count", "truncated"}
+        assert set(listing["files"][0]) == set(before["files"][0])
+        assert all(path not in str(listing) for path in (first, second, differing))
+        assert "sha256" not in listing["files"][0] and "from_path" not in listing["files"][0]
+
+    with owner_client:
+        target = next(row["publication"] for row in rows if row["path"] == first)
+        result = owner_client.delete(f"/api/shared/{target['path']}", params={"expected_publication_id": target["publication_id"]})
+        assert result.status_code == 200, result.text
+        assert owner_client.get(url).json() == {"files": []}

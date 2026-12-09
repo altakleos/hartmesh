@@ -11,6 +11,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useContext,
   useMemo,
   useRef,
   useState,
@@ -35,7 +36,11 @@ import {
 import { isSomeoneElses } from "@/core/agent-instances/conversation-presentation";
 import type { SynthDetail } from "@/core/agent-instances/synths";
 import { isArtifactViewPath } from "@/core/artifact-views/contract";
-import { reportTurns } from "@/core/artifact-views/report-presentation";
+import { indexReportDrafts } from "@/core/artifact-views/report-drafts";
+import {
+  reportTurns,
+  useReportDocuments,
+} from "@/core/artifact-views/report-presentation";
 import { extractArtifactsFromThread } from "@/core/artifacts/utils";
 import { useI18n } from "@/core/i18n/hooks";
 import { getArtifactArchiveCandidatesByGroupIndex } from "@/core/messages/artifact-archive";
@@ -121,6 +126,7 @@ import { useMaybeSidecar } from "../sidecar/context";
 import { Tooltip } from "../tooltip";
 
 import { AssignmentCard } from "./assignment-card";
+import { ThreadContext } from "./context";
 import { ConversationNotices } from "./conversation-notices";
 import { ConversationOutline } from "./conversation-outline";
 import {
@@ -916,10 +922,18 @@ export function MessageList({
     collect();
     return { placements, moved };
   }, [groupedMessages, showReplyDetails]);
-  const reportFileGroups = useMemo(
-    () => reportTurns(groupedMessages).byGroup,
+  const reportPresentation = useMemo(
+    () => reportTurns(groupedMessages),
     [groupedMessages],
   );
+  const reportFileGroups = reportPresentation.byGroup;
+  const mock = useContext(ThreadContext)?.isMock;
+  const reports = useReportDocuments(
+    threadId,
+    reportPresentation.turns.flatMap(({ files }) => files),
+    mock,
+  );
+  const reportDrafts = indexReportDrafts(reports.documents);
   const replyIssueByIndex = useMemo(() => {
     const lastGroupByRun = new Map<string, number>();
     const lastGroupByPrompt = new Map<string, number>();
@@ -1364,6 +1378,9 @@ export function MessageList({
           threadId={threadId}
           files={report.files}
           runtime={report.runtime}
+          documents={reports.documents}
+          pendingPaths={reports.pendingPaths}
+          drafts={reportDrafts}
         />
       ) : null;
     }

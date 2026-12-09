@@ -14,7 +14,11 @@ import {
   useReportExportFiles,
   type ReportDocument,
 } from "@/core/artifact-views/report-presentation";
+import { reportKindLine } from "@/core/artifact-views/report-draft-labels";
+import { indexReportDrafts } from "@/core/artifact-views/report-drafts";
+import { useArtifactFileReceipts } from "@/core/artifacts/file-receipts";
 import { urlOfArtifact } from "@/core/artifacts/utils";
+import { cn } from "@/lib/utils";
 import { useI18n } from "@/core/i18n/hooks";
 import { getMessageGroups } from "@/core/messages/utils";
 import {
@@ -36,6 +40,7 @@ export function ConversationFileList({
 }) {
   const { t } = useI18n();
   const { isMock, thread } = useThread();
+  const receipts = useArtifactFileReceipts(threadId);
   const { turns } = reportTurns(getMessageGroups(thread.messages));
   const candidates = [
     ...new Set([...files, ...turns.flatMap((turn) => turn.files)]),
@@ -45,6 +50,12 @@ export function ConversationFileList({
     candidates,
     isMock,
   );
+  const drafts = indexReportDrafts(documents);
+  const earlier = documents.filter(({ filepath }) => {
+    const group = drafts.get(filepath);
+    return group !== undefined && group.current.filepath !== filepath;
+  });
+  const earlierPaths = new Set(earlier.map(({ filepath }) => filepath));
   const working = new Set(candidates.filter(isArtifactViewPath));
   const hidden = new Set<string>();
   for (const { filepath, view } of documents) {
@@ -73,15 +84,17 @@ export function ConversationFileList({
 
   return (
     <ul className="grid gap-2">
-      {documents.map(({ filepath, ...report }) => (
-        <ReportIndexRow
-          key={filepath}
-          report={report}
-          filepath={filepath}
-          threadId={threadId}
-          preview={preview}
-        />
-      ))}
+      {documents
+        .filter(({ filepath }) => !earlierPaths.has(filepath))
+        .map(({ filepath, ...report }) => (
+          <ReportIndexRow
+            key={filepath}
+            report={report}
+            filepath={filepath}
+            threadId={threadId}
+            preview={preview}
+          />
+        ))}
       {ordinary.map((file) => {
         const name = getFileName(file);
         return (
@@ -92,7 +105,16 @@ export function ConversationFileList({
             <div className="min-w-0 flex-1">
               <ConversationActionRow
                 icon={getFileIcon(file, "size-5")}
-                detail={getFileExtensionDisplayName(file)}
+                detail={
+                  receipts[file]?.published ? (
+                    <span>
+                      {getFileExtensionDisplayName(file)}
+                      <span className="block">{t.reply.shared}</span>
+                    </span>
+                  ) : (
+                    getFileExtensionDisplayName(file)
+                  )
+                }
                 onClick={() => preview(file)}
               >
                 <span className="font-medium">{name}</span>
@@ -125,6 +147,37 @@ export function ConversationFileList({
           </li>
         );
       })}
+      {earlier.length > 0 && (
+        <li className="grid gap-2">
+          <h3
+            id="earlier-report-drafts"
+            className="text-muted-foreground px-2 text-xs font-semibold"
+          >
+            {t.report.earlierDrafts}
+          </h3>
+          <ul className="grid gap-2" aria-labelledby="earlier-report-drafts">
+            {earlier.map(({ filepath, ...report }) => {
+              const number = report.view.revision!.number;
+              const current =
+                drafts.get(filepath)?.current.view.revision?.number;
+              return (
+                <ReportIndexRow
+                  key={filepath}
+                  report={report}
+                  filepath={filepath}
+                  threadId={threadId}
+                  preview={preview}
+                  earlierTitle={
+                    number === current
+                      ? t.report.earlierCopy(number)
+                      : t.report.draft(number)
+                  }
+                />
+              );
+            })}
+          </ul>
+        </li>
+      )}
       {!!working.size && (
         <li>
           <details>
@@ -183,14 +236,17 @@ function ReportIndexRow({
   filepath,
   threadId,
   preview,
+  earlierTitle,
 }: {
   report: ReportDocument;
   filepath: string;
   threadId: string;
   preview: (file: string) => void;
+  earlierTitle?: string;
 }) {
   const { t } = useI18n();
   const { thread, isMock } = useThread();
+  const receipts = useArtifactFileReceipts(threadId);
   const live = useReportExportFiles({
     report,
     filepath,
@@ -199,16 +255,36 @@ function ReportIndexRow({
     presented: recordedPresentedPaths(thread.messages),
     runSettled: !thread.isLoading,
   });
+  const shared = live.eligible.some(({ path }) => receipts[path]?.published);
+  const kind = reportKindLine(
+    report.view,
+    reportKinds(live.settled ? live.files : live.eligible, t),
+    t,
+  );
   return (
-    <li className="border-border rounded-lg border">
+    <li
+      className={cn(
+        "rounded-lg",
+        !report.view.revision && "border-border border",
+      )}
+    >
       <ConversationActionRow
         icon={<FileChartColumnIcon />}
-        detail={t.report.kindLine(
-          reportKinds(live.settled ? live.files : live.eligible, t),
-        )}
+        detail={
+          earlierTitle ? (
+            shared && t.reply.shared
+          ) : (
+            <span>
+              {kind}
+              {shared && <span className="block">{t.reply.shared}</span>}
+            </span>
+          )
+        }
         onClick={() => preview(filepath)}
       >
-        <span className="font-medium wrap-anywhere">{report.view.title}</span>
+        <span className="font-medium wrap-anywhere">
+          {earlierTitle ?? report.view.title}
+        </span>
       </ConversationActionRow>
     </li>
   );

@@ -8,7 +8,7 @@ export function ConversationActionRow({
   className,
   children,
   ...props
-}: ComponentProps<"button"> & { icon: ReactNode; detail?: string }) {
+}: ComponentProps<"button"> & { icon: ReactNode; detail?: ReactNode }) {
   return (
     <button
       type="button"

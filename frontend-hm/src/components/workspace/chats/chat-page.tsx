@@ -52,6 +52,7 @@ import {
 import { agentBlock, hasCeiling } from "@/core/agent-instances/presentation";
 import { filesFull, pausedNotice } from "@/core/agent-instances/refusals";
 import { isOwner } from "@/core/agent-instances/synths";
+import { useConversationSharing } from "@/core/artifacts/conversation-sharing";
 import { useAuth } from "@/core/auth/AuthProvider";
 import {
   useAgentInstances,
@@ -119,6 +120,7 @@ export default function ChatPage() {
   const router = useRouter();
   const { threadId, setThreadId, isNewThread, setIsNewThread, isMock } =
     useThreadChat();
+  useConversationSharing(threadId, !isNewThread && !isMock);
   // A new thread's sandbox starts building the moment the page opens, so the
   // first turn does not pay the cold start while the person watches.
   usePrewarmWorkspace({ threadId, enabled: isNewThread && !isMock });

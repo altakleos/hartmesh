@@ -57,7 +57,7 @@ export async function readSourceViews({
               if (!view) throw new Error("Unsupported source view candidate");
               snapshots.push({
                 filepath: path,
-                revision: loaded.sha256 ?? "",
+                contentHash: loaded.sha256 ?? "",
                 view,
               });
             }

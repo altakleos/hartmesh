@@ -34,7 +34,7 @@ test("reads only a recorded bounded view and retains its own observed revision",
     );
   const result = await readSourceViews(options());
   expect(result?.filepath).toBe(VIEW);
-  expect(result?.revision).toBe("a".repeat(64));
+  expect(result?.contentHash).toBe("a".repeat(64));
   expect(result?.view.title).toBe("Related result");
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("Range")).toBe(

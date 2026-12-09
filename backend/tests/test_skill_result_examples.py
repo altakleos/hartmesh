@@ -273,3 +273,31 @@ def test_undefined_pdf_control_glyph_omits_only_pdf_preserving_exact_title(tmp_p
     if editable.endswith(".xlsx"):
         workbook = load_workbook(root / editable)
         assert title in [cell.value for row in workbook.active for cell in row]
+
+
+@pytest.mark.parametrize("name", ["comparison", "procedure", "summary", "draft", "withheld"])
+def test_view_contract_examples(name):
+    contract = ROOT / "contracts/artifact_view"
+    schema = json.loads((contract / "view.schema.json").read_text(encoding="utf-8"))
+    view = json.loads((contract / f"examples/{name}.view.json").read_text(encoding="utf-8"))
+    jsonschema.Draft202012Validator(schema).validate(view)
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda view: view.update(version=1),
+        lambda view: view["revision"].update(number=0),
+        lambda view: view["revision"].update(extra="unexpected"),
+        lambda view: view.update(outcome="withheld", exports=[{"path": "report.pdf", "label": "PDF"}]),
+        lambda view: view.update(version=3),
+    ],
+    ids=["v1-with-draft", "zero-draft", "draft-extra-key", "withheld-with-export", "future-version"],
+)
+def test_view_schema_rejects_invalid_drafts(mutate):
+    contract = ROOT / "contracts/artifact_view"
+    schema = json.loads((contract / "view.schema.json").read_text(encoding="utf-8"))
+    view = json.loads((contract / "examples/draft.view.json").read_text(encoding="utf-8"))
+    mutate(view)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.Draft202012Validator(schema).validate(view)

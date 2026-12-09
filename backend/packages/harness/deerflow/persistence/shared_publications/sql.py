@@ -126,14 +126,16 @@ class SharedPublicationRepository:
                 stmt = stmt.where(tuple_(SharedPublicationRow.published_at, SharedPublicationRow.publication_id) < (stamp, before["publication_id"]))
             return [self._row_to_dict(row) for row in (await session.scalars(stmt)).all()]
 
-    async def live_publications(self, *, paths: list[str] | None = None) -> dict[str, dict]:
-        """Live publications keyed by path, optionally limited to a bounded folder response."""
+    async def live_publications(self, *, paths: list[str] | None = None, from_thread_id: str | None = None) -> dict[str, dict]:
+        """Live publications keyed by path, optionally filtered to known paths or one conversation."""
         if paths is not None and not paths:
             return {}
         async with self._session() as session:
             stmt = select(SharedPublicationRow).where(SharedPublicationRow.removed_at.is_(None)).order_by(SharedPublicationRow.published_at.asc())
             if paths is not None:
                 stmt = stmt.where(SharedPublicationRow.path.in_(paths))
+            if from_thread_id is not None:
+                stmt = stmt.where(SharedPublicationRow.from_thread_id == from_thread_id)
             rows = (await session.execute(stmt)).scalars().all()
         # A path published twice without a removal in between is a directory
         # the record did not see change; the latest word wins.

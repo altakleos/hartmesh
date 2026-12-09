@@ -2568,3 +2568,17 @@ and model permission, refuses pending clarification or busy threads, and never
 starts a run itself. Channel `/goal from-chat` starts through ordinary admission
 after a successful save. Conversation-share and tool-approval APIs are not
 registered in this distribution.
+
+
+### Sharing status for returned files
+
+`GET /api/threads/{thread_id}/shared-files` requires the same access as reading
+the conversation. It returns `{"files": [{"path": "...", "publication": {...}}]}`
+and is private and uncached. Each path was presented in the conversation and
+its current bytes match a live publication from that conversation. Several
+returned paths can refer to one publication.
+
+The publication supplies its Shared path and name, publication ID, publication
+time, removal capability and, where managed storage supplies it, the revision
+for an exact removal. Removed or changed publications are omitted. The global
+Shared listing is unchanged.

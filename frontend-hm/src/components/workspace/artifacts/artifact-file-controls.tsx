@@ -25,7 +25,7 @@ type Props = {
   view: Pick<ArtifactViewDocument, "exports" | "destination">;
   filepath: string;
   threadId: string;
-  revision?: string;
+  contentHash?: string;
   viewerId?: string;
   artifacts: readonly string[];
   presentedKnown: boolean;
@@ -39,7 +39,7 @@ export function ArtifactFileControls(props: Props) {
     props.viewerId ?? "",
     props.threadId,
     props.filepath,
-    props.revision ?? "",
+    props.contentHash ?? "",
     Boolean(props.isMock),
   ]);
   return <FileControlsSession key={identity} {...props} />;
@@ -49,7 +49,7 @@ function FileControlsSession({
   view,
   filepath,
   threadId,
-  revision = "",
+  contentHash = "",
   artifacts,
   presentedKnown,
   runSettled,
@@ -65,7 +65,7 @@ function FileControlsSession({
     eligible,
     filepath,
     threadId,
-    revision,
+    contentHash,
     isMock,
     runSettled,
   });

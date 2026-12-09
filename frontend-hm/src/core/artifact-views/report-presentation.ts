@@ -15,7 +15,7 @@ import {
 import {
   eligibleViewExports,
   isArtifactViewPath,
-  isArtifactViewRevision,
+  isArtifactViewContentHash,
   parseArtifactView,
   type ArtifactViewDocument,
   type ArtifactViewExport,
@@ -24,6 +24,7 @@ import { useLiveArtifactExports } from "./exports";
 
 export type ReportDocument = { view: ArtifactViewDocument; sha256?: string };
 type Presentation = { files: string[]; runtime: string[] };
+export type ReturnedReport = ReportDocument & { filepath: string };
 type ReportTurn = Presentation & { target: number };
 
 export function reportTurns(groups: readonly MessageGroup[]) {
@@ -122,7 +123,7 @@ function reportQuery(
         isMock,
       });
       const view =
-        loaded.truncated || !isArtifactViewRevision(loaded.sha256)
+        loaded.truncated || !isArtifactViewContentHash(loaded.sha256)
           ? null
           : parseArtifactView(loaded.content);
       return view ? { view, sha256: loaded.sha256 } : null;
@@ -155,12 +156,14 @@ export function useReportDocuments(
       reportQuery(user?.id, threadId, filepath, isMock),
     ),
   });
-  const pending = queries.some((query) => query.isPending);
+  const pendingPaths = new Set(
+    paths.filter((_, index) => queries[index]?.isPending),
+  );
   const documents = paths.flatMap((filepath, index) => {
     const document = queries[index]?.data;
     return document ? [{ filepath, ...document }] : [];
   });
-  return { pending, documents };
+  return { pending: pendingPaths.size > 0, pendingPaths, documents };
 }
 
 export function reportExportCandidates(
@@ -193,7 +196,7 @@ export function useReportExportFiles({
     eligible,
     filepath,
     threadId,
-    revision: report.sha256,
+    contentHash: report.sha256,
     isMock,
     runSettled,
   });

@@ -8,6 +8,10 @@ import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
 import type { MessageGroup } from "@/core/messages/utils";
 
+rs.mock("@/core/artifact-views/report-presentation", () => ({
+  reportTurns: () => ({ byGroup: new Map(), turns: [] }),
+  useReportDocuments: () => ({ documents: [], pendingPaths: new Set() }),
+}));
 rs.mock("@/components/workspace/messages/message-group", () => ({
   MessageGroup: () => null,
   getMessageGroupReasoningMessage: () => undefined,

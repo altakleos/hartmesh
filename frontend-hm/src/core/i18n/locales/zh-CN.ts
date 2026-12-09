@@ -1287,6 +1287,40 @@ export function createZhCN(product: string): Translations {
     },
 
     report: {
+      draftKind: (number, kinds) =>
+        kinds ? `报告 · 第 ${number} 稿 · ${kinds}` : `报告 · 第 ${number} 稿`,
+      openDraftReport: (title, number, kinds) =>
+        `打开${title}，报告，第 ${number} 稿${kinds ? `，${kinds}` : ""}`,
+      earlierDrafts: "早期草稿",
+      draft: (number) => `第 ${number} 稿`,
+      earlierDraft: (number) => `第 ${number} 稿，早期草稿`,
+      earlierCopy: (number) => `第 ${number} 稿，早期副本`,
+      draftFurtherDown: (number) => `第 ${number} 稿在下方。`,
+      copyFurtherDown: "下方有重新生成的副本。",
+      openEarlierDraft: (number, title) =>
+        `打开${title}的第 ${number} 稿，早期草稿`,
+      openEarlierCopy: (number, title) =>
+        `打开${title}的第 ${number} 稿，早期副本`,
+      earlierDraftIntro: (number) => `这是第 ${number} 稿。`,
+      newestDraftSentence: (number) => `本对话的最新草稿是第 ${number} 稿。`,
+      earlierDraftSheet: (number, newest) =>
+        `这是第 ${number} 稿。最新草稿是第 ${newest} 稿。`,
+      earlierCopyIntro: "这份草稿在对话下方重新生成了。",
+      earlierCopyDetail: "较新的副本可能包含更多文件。",
+      earlierCopySheet:
+        "这份草稿在下方重新生成了。较新的副本可能包含更多文件。",
+      openNewestDraft: (number) => `打开第 ${number} 稿`,
+      openLaterCopy: "打开较新的副本",
+      earlierShared: (number) =>
+        `第 ${number} 稿已与所有人共享。当前草稿尚未共享。`,
+      earlierSharedIntro: (number) =>
+        `第 ${number} 稿已与公司所有人共享。当前草稿尚未共享。`,
+      earlierSharedDetail: "打开共享文件的人会看到早期的数据。",
+      shareThisDraft: "共享此稿…",
+      stopSharingDraft: (number) => `停止共享第 ${number} 稿`,
+      withheld: "未生成报告。",
+      withheldKind: "报告 · 未生成",
+      checkWithheld: "查看检查内容",
       fileActions: "报告文件",
       tryAgain: "重试",
       kind: "报告",

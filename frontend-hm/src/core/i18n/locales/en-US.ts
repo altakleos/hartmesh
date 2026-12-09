@@ -1370,6 +1370,45 @@ export function createEnUS(product: string): Translations {
     },
 
     report: {
+      draftKind: (number, kinds) =>
+        kinds
+          ? `Report · Draft ${number} · ${kinds}`
+          : `Report · Draft ${number}`,
+      openDraftReport: (title, number, kinds) =>
+        `Open ${title}, report, draft ${number}${kinds ? `, ${kinds}` : ""}`,
+      earlierDrafts: "Earlier drafts",
+      draft: (number) => `Draft ${number}`,
+      earlierDraft: (number) => `Draft ${number}, an earlier draft`,
+      earlierCopy: (number) => `Draft ${number}, an earlier copy`,
+      draftFurtherDown: (number) => `Draft ${number} is further down.`,
+      copyFurtherDown: "Made again further down.",
+      openEarlierDraft: (number, title) =>
+        `Open draft ${number} of ${title}, an earlier draft`,
+      openEarlierCopy: (number, title) =>
+        `Open draft ${number} of ${title}, an earlier copy`,
+      earlierDraftIntro: (number) => `This is draft ${number}.`,
+      newestDraftSentence: (number) =>
+        `Draft ${number} is the newest in this conversation.`,
+      earlierDraftSheet: (number, newest) =>
+        `This is draft ${number}. Draft ${newest} is the newest.`,
+      earlierCopyIntro:
+        "This draft was made again further down in this conversation.",
+      earlierCopyDetail: "The later copy may have more files.",
+      earlierCopySheet:
+        "This draft was made again further down. The later copy may have more files.",
+      openNewestDraft: (number) => `Open draft ${number}`,
+      openLaterCopy: "Open the later copy",
+      earlierShared: (number) =>
+        `Draft ${number} is shared with everyone. This draft is not.`,
+      earlierSharedIntro: (number) =>
+        `Draft ${number} is shared with everyone at the company. This draft is not.`,
+      earlierSharedDetail:
+        "People who open the shared files see the earlier figures.",
+      shareThisDraft: "Share this draft…",
+      stopSharingDraft: (number) => `Stop sharing draft ${number}`,
+      withheld: "No report was made.",
+      withheldKind: "Report · not made",
+      checkWithheld: "See what was checked",
       fileActions: "Report files",
       tryAgain: "Try again",
       kind: "Report",

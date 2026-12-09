@@ -1,15 +1,9 @@
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 
 import { useAuth } from "@/core/auth/AuthProvider";
-import type { SharedFileInfo } from "@/core/shared/api";
+import { useConversationSharing } from "./conversation-sharing";
 
-type Receipt = {
-  kept?: string;
-  published?: string;
-  publication?: SharedFileInfo;
-};
-type Destination = "kept" | "published";
-type Receipts = Record<string, Receipt>;
+type Receipts = Record<string, { kept?: string }>;
 
 const emptyReceipts: Receipts = {};
 const key = (account: string | undefined, threadId: string) =>
@@ -17,13 +11,20 @@ const key = (account: string | undefined, threadId: string) =>
 
 export function useArtifactFileReceipts(threadId: string) {
   const { user } = useAuth();
-  return useQuery({
+  const kept = useQuery({
     queryKey: key(user?.id, threadId),
     queryFn: () => emptyReceipts,
     initialData: emptyReceipts,
     enabled: false,
     gcTime: Infinity,
   }).data;
+  const shared = useConversationSharing(threadId);
+  return Object.fromEntries(
+    [...new Set([...Object.keys(kept), ...Object.keys(shared)])].map((path) => [
+      path,
+      { ...kept[path], ...shared[path] },
+    ]),
+  );
 }
 
 export function recordArtifactFileReceipt(
@@ -31,7 +32,7 @@ export function recordArtifactFileReceipt(
   account: string | undefined,
   threadId: string | undefined,
   path: string,
-  receipt: Receipt,
+  receipt: { kept: string },
 ) {
   if (!account || !threadId) return;
   client.setQueryData<Receipts>(key(account, threadId), (current) => ({
@@ -43,7 +44,7 @@ export function recordArtifactFileReceipt(
 export function clearArtifactFileReceipt(
   client: QueryClient,
   account: string | undefined,
-  destination: Destination,
+  destination: "kept",
   copiedPath: string,
 ) {
   if (!account) return;
@@ -58,7 +59,6 @@ export function clearArtifactFileReceipt(
         [path]: {
           ...current?.[path],
           [destination]: undefined,
-          ...(destination === "published" && { publication: undefined }),
         },
       }));
     }

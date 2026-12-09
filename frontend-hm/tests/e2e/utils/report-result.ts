@@ -54,7 +54,7 @@ const longAnswer = `${shortAnswer}\n\n${[
   "The remaining deliveries can be sent on the schedule shown. Keep the source export if you need to reconcile the pickup dates later.",
   "The complete list includes the number of items, promised collection, delivery date and carrier code for every route.",
 ].join("\n\n")}`;
-const document = (count: number) => ({
+export const reportViewFixture = (count: number) => ({
   format: "hartmesh.artifact-view",
   version: 1,
   title: REPORT_TITLE,
@@ -243,7 +243,7 @@ export async function prepareReport(
     return route.fulfill({
       contentType: "application/json",
       headers: { ETag: `"${"b".repeat(64)}"` },
-      body: options.body ?? JSON.stringify(document(exports.length)),
+      body: options.body ?? JSON.stringify(reportViewFixture(exports.length)),
     });
   });
   for (const path of exports) {

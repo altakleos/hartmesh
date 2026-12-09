@@ -5,7 +5,7 @@ import { describe, expect, it } from "@rstest/core";
 import {
   eligibleViewExports,
   isArtifactViewPath,
-  isArtifactViewRevision,
+  isArtifactViewContentHash,
   parseArtifactView,
   recordedPresentedPaths,
   resolveViewReference,
@@ -24,9 +24,9 @@ const parse = (value: unknown) => parseArtifactView(JSON.stringify(value));
 
 describe("passive artifact view v1", () => {
   it("requires a strong observed revision rather than a collision-prone fallback", () => {
-    expect(isArtifactViewRevision("a".repeat(64))).toBe(true);
-    expect(isArtifactViewRevision("f93912e6")).toBe(false);
-    expect(isArtifactViewRevision(undefined)).toBe(false);
+    expect(isArtifactViewContentHash("a".repeat(64))).toBe(true);
+    expect(isArtifactViewContentHash("f93912e6")).toBe(false);
+    expect(isArtifactViewContentHash(undefined)).toBe(false);
   });
   it.each(["comparison", "procedure", "summary"])(
     "accepts the shared %s example without a domain parser",
@@ -92,7 +92,7 @@ describe("passive artifact view v1", () => {
   });
 
   it.each([
-    { ...base, version: 2 },
+    { ...base, version: 3 },
     { ...base, version: true },
     { ...base, format: "another-format" },
     { ...base, onClick: "run" },

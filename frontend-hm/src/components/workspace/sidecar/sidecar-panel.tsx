@@ -60,6 +60,7 @@ import {
   isArtifactRewriteClarification,
   type ArtifactSelectionEdit,
 } from "@/core/artifacts/selection";
+import { useConversationSharing } from "@/core/artifacts/conversation-sharing";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
@@ -196,6 +197,10 @@ export function SidecarPanel({ className }: { className?: string }) {
     artifactEdit: ArtifactSelectionEdit | null;
     onSent: () => void;
   } | null>(null);
+  useConversationSharing(
+    sidecar.sidecarThreadId ?? "",
+    sidecar.open && !!sidecar.sidecarThreadId && !sidecar.isMock,
+  );
   const { data: uploadLimits } = useUploadLimits(
     sidecar.sidecarThreadId ?? sidecar.parentThreadId,
   );

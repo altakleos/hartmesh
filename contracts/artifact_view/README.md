@@ -1,9 +1,8 @@
 # Passive artifact views
 
 A skill can publish a `*.view.json` file beside its ordinary outputs. The
-HartMesh artifact panel renders a valid `hartmesh.artifact-view`, version `1`,
-using six fixed primitives: facts, text, lists, tables, raster images and
-notices. Values, wording, attribution and formatting belong to the producer.
+HartMesh artifact panel renders a valid `hartmesh.artifact-view` using six
+fixed primitives: facts, text, lists, tables, raster images and notices. Values, wording, attribution and formatting belong to the producer.
 The view cannot declare code, actions, queries, HTML, stylesheets or a renderer.
 
 See [the structural schema](view.schema.json). The frontend's strict decoder
@@ -12,6 +11,23 @@ aggregate budgets. A returned view is represented by one report card. The
 view document is available to download under working files, including when it
 is unsupported or invalid. Its source text is never displayed. A presentation
 limit does not make independently generated outputs invalid.
+
+## Versions and drafts
+
+Readers accept versions 1 and 2. Producers use version 1 unless they need a
+version 2 field. Both versions have the same primitives and limits. Version 2
+adds two optional fields:
+
+- `revision` contains exactly `series` (1 to 128 characters) and `number` (an
+  integer of at least 1). Within a conversation, matching series identify
+  drafts of the same report. The highest number is the newest. Equal numbers
+  are ordered by when the view was presented. Content hashes used to track
+  file changes are independent of the authored draft number.
+- `outcome: "withheld"` explains why no report was produced. It requires an
+  empty `exports` array. A withheld result does not replace any existing draft.
+
+See [a numbered draft](examples/draft.view.json) and
+[a withheld result](examples/withheld.view.json).
 
 ## Document limits
 

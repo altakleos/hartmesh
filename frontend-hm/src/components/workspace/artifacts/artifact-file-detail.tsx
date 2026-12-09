@@ -35,7 +35,7 @@ import { CodeEditor } from "@/components/workspace/code-editor";
 import { hasCeiling } from "@/core/agent-instances/presentation";
 import {
   isArtifactViewPath,
-  isArtifactViewRevision,
+  isArtifactViewContentHash,
   recordedPresentedPaths,
 } from "@/core/artifact-views/contract";
 import { useSourceView } from "@/core/artifact-views/source-view";
@@ -284,7 +284,7 @@ function OrdinaryFileDetail({
     !sourceView &&
     !truncated &&
     failedPresentation !== nativeIdentity &&
-    (content === undefined || isArtifactViewRevision(sha256)),
+    (content === undefined || isArtifactViewContentHash(sha256)),
   );
   const isSupportPreview =
     language === "html" ||
@@ -775,7 +775,7 @@ function OrdinaryFileDetail({
             view={sourceView.view}
             filepath={sourceView.filepath}
             threadId={threadId}
-            revision={sourceView.revision}
+            contentHash={sourceView.contentHash}
             viewerId={user?.id}
             artifacts={presentedPaths}
             presentedKnown={!thread.isThreadLoading}

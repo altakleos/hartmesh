@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:hartmesh:artifact-view:1",
-  "title": "Passive artifact view v1",
+  "$id": "urn:hartmesh:artifact-view",
+  "title": "Passive artifact view",
   "description": "Structural contract for passive artifact views. The host also enforces reference, byte, image, matrix and aggregate resource budgets.",
   "type": "object",
   "additionalProperties": false,
@@ -10,7 +10,19 @@
       "const": "hartmesh.artifact-view"
     },
     "version": {
-      "const": 1
+      "enum": [1, 2]
+    },
+    "revision": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "series": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "number": { "type": "integer", "minimum": 1 }
+      },
+      "required": ["series", "number"]
+    },
+    "outcome": {
+      "const": "withheld"
     },
     "title": {
       "type": "string",
@@ -93,6 +105,18 @@
     }
   },
   "required": ["format", "version", "title", "blocks", "exports"],
+  "allOf": [
+    {
+      "if": { "properties": { "version": { "const": 1 } } },
+      "then": {
+        "not": { "anyOf": [{ "required": ["revision"] }, { "required": ["outcome"] }] }
+      }
+    },
+    {
+      "if": { "required": ["outcome"] },
+      "then": { "properties": { "exports": { "maxItems": 0 } } }
+    }
+  ],
   "$defs": {
     "resource": {
       "type": "object",
