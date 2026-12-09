@@ -27,6 +27,7 @@ const CLOSED: SettingsDialogState = {
 };
 let snapshot = CLOSED;
 let stripLinkOnReturn = false;
+let closingLayers = false;
 const listeners = new Set<() => void>();
 
 function settingsHistory(): SettingsHistory | undefined {
@@ -149,12 +150,32 @@ export function pushSettingsLayer(layer: string) {
   });
 }
 
+/** Return from nested sheets to the current section before leaving the page. */
+export function closeSettingsLayers(after?: () => void) {
+  const count = settingsHistory()?.layers?.length ?? 0;
+  if (!count) {
+    after?.();
+    return;
+  }
+  if (closingLayers) return;
+  closingLayers = true;
+  window.addEventListener(
+    "popstate",
+    () => {
+      closingLayers = false;
+      after?.();
+    },
+    { once: true },
+  );
+  window.history.go(-count);
+}
+
 export function isSettingsLayerActive(layer: string) {
   return settingsHistory()?.layers?.includes(layer) ?? false;
 }
 
 export function activeSettingsLayer() {
-  return settingsHistory()?.layers?.at(-1);
+  return closingLayers ? undefined : settingsHistory()?.layers?.at(-1);
 }
 
 export function useSettingsDialog() {

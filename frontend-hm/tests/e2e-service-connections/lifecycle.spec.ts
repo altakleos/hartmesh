@@ -77,7 +77,7 @@ for (const { profile, scope } of journeys) {
     if (profile.kind !== "key") {
       await expect(
         page
-          .getByRole("main")
+          .getByRole("region", { name: "Connections", exact: true })
           .getByRole("status")
           .filter({
             hasText: profile.name + " is connected",
