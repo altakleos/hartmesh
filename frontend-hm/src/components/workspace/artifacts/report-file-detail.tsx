@@ -276,9 +276,10 @@ function ReportPane({
         }
       }
       if (lifetime.active) {
+        const requested = previous?.requested ?? files;
         setSaved({
-          requested: previous?.requested ?? files,
-          saved: complete,
+          requested,
+          saved: requested.filter((file) => complete.includes(file)),
           failed,
           folder,
         });

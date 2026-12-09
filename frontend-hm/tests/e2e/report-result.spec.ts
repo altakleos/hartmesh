@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import axe from "axe-core";
 import { unzipSync } from "fflate";
 
@@ -323,17 +323,30 @@ test(
     ).toBeVisible();
     const remaining = await reportDialog(page, "Save to My files");
     await expect(remaining.getByText("Already in My files")).toHaveCount(2);
+    for (const label of [REPORT_LABELS[0], REPORT_LABELS[2]]) {
+      const kept = remaining.getByRole("checkbox", { name: new RegExp(label) });
+      await expect(kept).toBeChecked();
+      await expect(kept).toBeDisabled();
+    }
     await remaining
       .getByRole("button", { name: "Cancel", exact: true })
       .click();
     failWord = false;
+    await page.clock.install();
     await reportPane(page).getByRole("button", { name: "Try again" }).click();
     await expect(
       reportFooter(page).getByRole("button", { name: "Saved", exact: true }),
     ).toBeDisabled();
     expect(reads.saved).toEqual([...REPORT_FILES, REPORT_FILES[1]]);
+    const confirmation = reportPane(page).getByText(
+      "Saved to My files, in Dispatch summaries: PDF report, Editable Word report, and Excel workbook.",
+    );
+    await expect(confirmation).toBeVisible();
+    await page.clock.fastForward(31_000);
+    await expect(confirmation).toBeVisible();
+    await page.keyboard.press("Escape");
     await expect(
-      reportPane(page).getByText(/Saved to My files, in Dispatch summaries:/),
+      transcript(page).getByText("In My files: PDF, Word, Excel"),
     ).toBeVisible();
   },
 );
@@ -425,47 +438,18 @@ for (const width of [320, 360, 768, 1280, 1920]) {
           theme,
         );
         await prepareReport(page);
-        await openReport(page);
+        await expect(reportCard(page)).toBeVisible();
         const minimum = width < 768 || hasTouch ? 44 : 36;
-        for (const name of ["Download", "Save to My files", "More"]) {
-          const button = reportFooter(page).getByRole("button", {
-            name,
-            exact: true,
-          });
-          await expectPressableTarget(button, minimum);
-        }
-        const pane = reportPane(page);
-        expect(
-          await pane.evaluate(
-            (element) => element.scrollWidth - element.clientWidth,
-          ),
-        ).toBeLessThanOrEqual(1);
         await page.addScriptTag({ content: axe.source });
-        expect(
-          await pane.evaluate(async (element) =>
-            (
-              await (window as typeof window & { axe: typeof axe }).axe.run(
-                element,
-              )
-            ).violations.map((v) => v.id),
-          ),
-        ).toEqual([]);
-        for (const name of ["Download", "Save to My files", "More"] as const) {
-          const trigger = reportFooter(page).getByRole("button", {
-            name,
-            exact: true,
-          });
-          const layer = await reportDialog(page, name);
-          await expect(layer).toBeVisible();
-          await expect
-            .poll(() =>
-              layer.evaluate((element) =>
-                element.contains(document.activeElement),
-              ),
-            )
-            .toBe(true);
+        const check = async (scope: Locator) => {
+          await expect(scope).toBeVisible();
+          for (const control of await scope
+            .locator("button:enabled, a[href], input:enabled")
+            .all()) {
+            await expectPressableTarget(control, minimum);
+          }
           expect(
-            await layer.evaluate(async (element) =>
+            await scope.evaluate(async (element) =>
               (
                 await (window as typeof window & { axe: typeof axe }).axe.run(
                   element,
@@ -473,6 +457,45 @@ for (const width of [320, 360, 768, 1280, 1920]) {
               ).violations.map((v) => v.id),
             ),
           ).toEqual([]);
+          expect(
+            await scope.evaluate(
+              (element) => element.scrollWidth - element.clientWidth,
+            ),
+          ).toBeLessThanOrEqual(1);
+        };
+        await check(page.getByRole("list", { name: "Report from this reply" }));
+        await openReport(page);
+        const pane = reportPane(page);
+        await check(pane);
+        for (const name of [
+          "Download",
+          "Save to My files",
+          "More",
+          "Share with everyone…",
+          "Go to a section",
+        ] as const) {
+          const trigger = reportFooter(page).getByRole("button", {
+            name:
+              name === "Share with everyone…" || name === "Go to a section"
+                ? "More"
+                : name,
+            exact: true,
+          });
+          const layer =
+            name === "Go to a section"
+              ? await reportDialog(page, "More").then(async (menu) => {
+                  await menu.getByRole("button", { name, exact: true }).click();
+                  return page.getByRole("dialog", { name, exact: true });
+                })
+              : await reportDialog(page, name);
+          await check(layer);
+          await expect
+            .poll(() =>
+              layer.evaluate((element) =>
+                element.contains(document.activeElement),
+              ),
+            )
+            .toBe(true);
           await page.keyboard.press("Escape");
           await expect(layer).toHaveCount(0);
           await expect(trigger).toBeFocused();

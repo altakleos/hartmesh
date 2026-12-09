@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { StrictMode } from "react";
 
@@ -126,6 +127,51 @@ describe("generic passive result rendering", () => {
     expect(
       screen.getByText("+2% vs April").closest("dd")?.textContent,
     ).toContain("€42");
+  });
+
+  it("joins consecutive notices and renders a named keyboard-accessible table", () => {
+    const view = {
+      ...document,
+      blocks: [
+        {
+          type: "notice" as const,
+          heading: "Checks",
+          tone: "neutral" as const,
+          text: "Dates checked",
+          attribution: "Dispatch log",
+        },
+        {
+          type: "notice" as const,
+          tone: "warning" as const,
+          text: "Missing carriers",
+          attribution: "Dispatch log",
+        },
+        {
+          type: "table" as const,
+          heading: "Dispatches",
+          columns: [{ label: "Route" }, { label: "Orders" }],
+          rows: [["North", "6"]],
+          footer: ["Total", "6"],
+        },
+      ],
+    };
+    render(<ArtifactView {...imageProps} view={view} />);
+    const notices = within(screen.getByRole("note"));
+    expect(notices.getByRole("heading", { name: "Checks" })).toBeTruthy();
+    expect(notices.getByText("Note:")).toBeTruthy();
+    expect(notices.getByText("Check this:")).toBeTruthy();
+    expect(notices.getAllByText("Dispatch log")).toHaveLength(1);
+    const region = screen.getByRole("region", { name: /Table: Dispatches/ });
+    expect(region.getAttribute("tabindex")).toBe("0");
+    expect(
+      within(region).getByRole("table", { name: "Dispatches" }),
+    ).toBeTruthy();
+    expect(
+      within(region).getByRole("columnheader", { name: "Route" }),
+    ).toBeTruthy();
+    expect(
+      within(region).getByRole("cell", { name: "Total" }).closest("tfoot"),
+    ).toBeTruthy();
   });
 
   function rasterEnvironment() {

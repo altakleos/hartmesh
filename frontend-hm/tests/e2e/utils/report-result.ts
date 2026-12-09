@@ -17,7 +17,7 @@ export const REPORT_LABELS = [
   "PDF report",
   "Editable Word report",
   "Excel workbook",
-];
+] as const;
 export const REPORT_WORKING = [
   "schedule.png",
   "carriers.png",
