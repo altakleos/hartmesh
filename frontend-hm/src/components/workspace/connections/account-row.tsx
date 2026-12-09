@@ -1,9 +1,18 @@
 "use client";
-import { useState } from "react";
+import { TriangleAlertIcon } from "lucide-react";
+import { useState, type RefObject } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { closeSettingsLayers } from "@/components/workspace/settings/settings-dialog-store";
 import { dateText } from "@/core/agent-instances/dates";
 import {
   checkConnection,
@@ -30,6 +39,7 @@ import {
   CompanyWarning,
   ServiceLimit,
   ServiceName,
+  ServiceTile,
 } from "./parts";
 
 export function stateHelp(
@@ -67,7 +77,7 @@ export function AccountRow({
   scope,
   reason,
   admin,
-  first,
+  sheet,
   person,
   notify,
 }: {
@@ -75,9 +85,9 @@ export function AccountRow({
   scope: Scope;
   reason: Unavailability;
   admin: boolean;
-  first: boolean;
+  sheet?: { close: () => void; opener: RefObject<HTMLElement | null> };
   person: (id: string | null) => string;
-  notify: (s: string) => void;
+  notify: (s: string, focusService?: string) => void;
 }) {
   const { copy, fmt, locale, language, t } = useConnectionCopy(row.name);
   const { run, busy, error, setError } = useConnectionAction(row.name, admin);
@@ -97,7 +107,15 @@ export function AccountRow({
     setError("");
   }
   function start() {
-    void run((signal) => signIn(row.service_id, scope, true, signal), close);
+    const navigate = (target: string) =>
+      closeSettingsLayers(() => window.location.assign(target));
+    void run(
+      (signal) =>
+        sheet
+          ? signIn(row.service_id, scope, true, signal, navigate)
+          : signIn(row.service_id, scope, true, signal),
+      close,
+    );
   }
   function connect() {
     setError("");
@@ -133,27 +151,37 @@ export function AccountRow({
     person: person(c?.connected_by ?? null),
     count,
   };
-  return (
-    <li className="space-y-2 rounded-lg border p-3 text-sm">
-      <div className="flex flex-wrap items-center gap-2">
-        <ServiceName row={row} />
-        {c && (
-          <Badge
-            variant={
-              c.state === "connected"
-                ? "secondary"
-                : c.state === "needs-reconnect"
-                  ? "destructive"
-                  : "outline"
-            }
-          >
-            {copy.state[stateKeys[c.state]]}
-          </Badge>
-        )}
-      </div>
+  const connectionDate =
+    c?.state === "connected"
+      ? fmt(c.account_label ? copy.row.connectedAs : copy.row.connectedOn, args)
+      : null;
+  const content = (
+    <>
+      {!sheet && (
+        <div className="flex flex-wrap items-center gap-2">
+          <ServiceName row={row} />
+          {c ? (
+            <Badge
+              variant={
+                c.state === "connected"
+                  ? "secondary"
+                  : c.state === "needs-reconnect"
+                    ? "destructive"
+                    : "outline"
+              }
+            >
+              {copy.state[stateKeys[c.state]]}
+            </Badge>
+          ) : (
+            <span className="text-muted-foreground">
+              {copy.sheets.notConnected}
+            </span>
+          )}
+        </div>
+      )}
       {row.description && <p>{row.description[language]}</p>}
       <ServiceLimit row={row} scope={scope} />
-      {c?.state === "connected" && (
+      {!sheet && c?.state === "connected" && (
         <>
           {scope === "personal" ? (
             <p>
@@ -171,9 +199,25 @@ export function AccountRow({
           )}
         </>
       )}
-      {help && <p>{fmt(help)}</p>}
+      {sheet && c?.state === "needs-reconnect" ? (
+        <div className="border-warn/40 bg-warn-bg flex gap-2 rounded-lg border p-3">
+          <TriangleAlertIcon
+            className="text-warn mt-0.5 size-4 shrink-0"
+            aria-hidden="true"
+          />
+          <div className="min-w-0 space-y-2">
+            {help && <p>{fmt(help)}</p>}
+            {reconnect && <p>{fmt(copy.reconnectHelp)}</p>}
+          </div>
+        </div>
+      ) : (
+        help && <p>{fmt(help)}</p>
+      )}
+      {sheet && !c && !keptOnly && method === "sign-in" && (
+        <p>{fmt(copy.connectHelp)}</p>
+      )}
       <div className="flex flex-wrap items-center gap-2">
-        {!keptOnly && (!c || reconnect) && (
+        {!sheet && !keptOnly && (!c || reconnect) && (
           <Button
             size="sm"
             disabled={
@@ -207,7 +251,7 @@ export function AccountRow({
             {busy ? copy.checking : copy.check}
           </Button>
         )}
-        {c && (
+        {!sheet && c && (
           <Button
             size="sm"
             variant="outline"
@@ -220,11 +264,24 @@ export function AccountRow({
             {copy.disconnect.button}
           </Button>
         )}
+        {sheet && message && <p role="status">{message}</p>}
       </div>
-      {first && !c && !keptOnly && method === "sign-in" && (
-        <p className="text-muted-foreground">{fmt(copy.connectHelp)}</p>
+      {!sheet && message && <p role="status">{message}</p>}
+      {sheet && c?.state === "connected" && <p>{copy.sheets.useInSynth}</p>}
+      {sheet && c && (
+        <div className="border-t pt-3">
+          <Button
+            variant="destructive"
+            disabled={busy}
+            onClick={() => {
+              setError("");
+              setDialog("disconnect");
+            }}
+          >
+            {copy.disconnect.button}
+          </Button>
+        </div>
       )}
-      {message && <p role="status">{message}</p>}
       {error && !dialog && <p role="alert">{error}</p>}
       {dialog === "company" && (
         <CompanyWarning
@@ -239,6 +296,7 @@ export function AccountRow({
         <ActionDialog
           title={fmt(copy.disconnect.title)}
           confirm={copy.disconnect.button}
+          destructive
           busy={busy}
           onClose={close}
           onConfirm={() =>
@@ -257,7 +315,9 @@ export function AccountRow({
                   ]
                     .filter(Boolean)
                     .join(" "),
+                  sheet ? row.service_id : undefined,
                 );
+                if (sheet) closeSettingsLayers(sheet.close);
               },
             )
           }
@@ -335,6 +395,57 @@ export function AccountRow({
           {error && <p role="alert">{error}</p>}
         </ActionDialog>
       )}
-    </li>
+    </>
+  );
+  if (!sheet) {
+    return (
+      <li className="space-y-2 rounded-lg border p-3 text-sm [overflow-wrap:anywhere]">
+        {content}
+      </li>
+    );
+  }
+  const status =
+    connectionDate ??
+    (c ? copy.state[stateKeys[c.state]] : copy.sheets.notConnected);
+  const canStart = !keptOnly && (!c || reconnect);
+  return (
+    <Dialog open onOpenChange={(open) => !open && sheet.close()}>
+      <DialogContent
+        className="space-y-1 [overflow-wrap:anywhere] md:max-w-[520px]"
+        aria-describedby={undefined}
+        returnFocus={sheet.opener}
+      >
+        <DialogHeader className="border-b pb-3">
+          <DialogTitle>{row.name}</DialogTitle>
+        </DialogHeader>
+        <div className="min-w-0 space-y-4 text-sm">
+          <div className="flex items-center gap-3">
+            <ServiceTile name={row.name} icon={row.icon} large />
+            <div className="min-w-0">
+              <p className="font-semibold">{row.name}</p>
+              <p className="text-muted-foreground">{status}</p>
+            </div>
+          </div>
+          {content}
+        </div>
+        <DialogFooter>
+          {canStart ? (
+            <Button
+              className="w-full md:w-auto"
+              disabled={
+                busy || (method === "sign-in" && reason === "no-public-host")
+              }
+              onClick={connect}
+            >
+              {busy ? fmt(copy.sheets.opening) : label}
+            </Button>
+          ) : (
+            <Button className="w-full md:w-auto" onClick={sheet.close}>
+              {copy.sheets.done}
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

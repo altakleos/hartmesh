@@ -20,14 +20,14 @@ test.beforeEach(async ({ page }) => {
 for (const entry of [
   {
     locale: "en-US",
-    settings: "Settings",
+    sheet: "Add by address",
     personal: "For a service that is not in the list above",
     grants:
       "A synth's owner switches company connections on for that synth on its Settings tab.",
   },
   {
     locale: "zh-CN",
-    settings: "设置",
+    sheet: "按地址添加",
     personal: "适用于上方列表以外的服务",
     grants: "Synth 的所有者可以在该 Synth 的设置标签页为它开启公司连接。",
   },
@@ -55,7 +55,11 @@ for (const entry of [
       route.fulfill({ json: { mcp_servers: {} } }),
     );
     await page.goto("/workspace/chats/new?settings=tools");
-    const settings = page.getByRole("dialog", { name: entry.settings });
+    await page.getByRole("button", { name: entry.sheet, exact: true }).click();
+    const settings = page.getByRole("dialog", {
+      name: entry.sheet,
+      exact: true,
+    });
     await expect(settings).toContainText(entry.personal);
     await expect(settings).toContainText(entry.grants);
   });
@@ -114,8 +118,14 @@ test.describe("MCP server settings", () => {
     });
 
     await page.goto("/workspace/chats/new?settings=tools");
+    await page
+      .getByRole("button", { name: "Add by address", exact: true })
+      .click();
 
-    const settingsDialog = page.getByRole("dialog", { name: "Settings" });
+    const settingsDialog = page.getByRole("dialog", {
+      name: "Add by address",
+      exact: true,
+    });
     await expect(settingsDialog).toBeVisible();
     await settingsDialog.getByRole("button", { name: "Edit remote" }).click();
 
@@ -175,7 +185,13 @@ for (const delegated of [false, true]) {
       }),
     );
     await page.goto("/workspace/chats/new?settings=tools");
-    const settings = page.getByRole("dialog", { name: "Settings" });
+    await page
+      .getByRole("button", { name: "Add by address", exact: true })
+      .click();
+    const settings = page.getByRole("dialog", {
+      name: "Add by address",
+      exact: true,
+    });
     await expect(settings).toBeVisible();
     const localEdit = settings.getByRole("button", { name: "Edit local" });
     if (delegated) await expect(localEdit).toBeEnabled();
@@ -225,7 +241,13 @@ test("closes local management after effective discovery becomes unavailable", as
     }),
   );
   await page.goto("/workspace/chats/new?settings=tools");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  await page
+    .getByRole("button", { name: "Add by address", exact: true })
+    .click();
+  const settings = page.getByRole("dialog", {
+    name: "Add by address",
+    exact: true,
+  });
   const localEdit = settings.getByRole("button", { name: "Edit local" });
   await expect(localEdit).toBeEnabled();
   unavailable = true;
@@ -288,7 +310,13 @@ test("saves and checks a remote connection, then edits its description without r
     });
   });
   await page.goto("/workspace/chats/new?settings=tools");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  await page
+    .getByRole("button", { name: "Add by address", exact: true })
+    .click();
+  const settings = page.getByRole("dialog", {
+    name: "Add by address",
+    exact: true,
+  });
   await settings.getByRole("button", { name: "Add connection" }).click();
   const form = page.getByRole("dialog", { name: "Add connection" });
   await form.getByLabel("Name", { exact: true }).fill("notes");

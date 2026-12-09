@@ -11,6 +11,7 @@ import {
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 
+import { ServiceTile } from "@/components/workspace/connections/parts";
 import { ReconnectCards } from "@/components/workspace/connections/reconnect-cards";
 import { ConnectionsSettingsPage } from "@/components/workspace/connections/settings-page";
 import { SuggestedConnection } from "@/components/workspace/connections/suggested-connection";
@@ -183,6 +184,19 @@ beforeEach(() => {
   });
 });
 afterEach(cleanup);
+async function openListRow(name: string) {
+  fireEvent.click(await screen.findByRole("button", { name }));
+}
+
+async function openFirstPersonalConnection() {
+  const group = (
+    await screen.findByRole("heading", {
+      name: "Your connections",
+    })
+  ).closest("section")!;
+  fireEvent.click(within(group).getAllByRole("button")[0]!);
+}
+
 describe("Connections settings", () => {
   it.each(["en-US", "zh-CN"] as const)(
     "shows company authority and Gmail limits in both %s confirmations",
@@ -225,6 +239,8 @@ describe("Connections settings", () => {
           : zh
             ? "为公司连接"
             : "Connect for the company";
+        if (!fromConversation)
+          await openListRow(zh ? "公司连接" : "Company connections");
         fireEvent.click(await screen.findByRole("button", { name: action }));
         const lines = [...screen.getByRole("dialog").querySelectorAll("p")].map(
           (p) => p.textContent,
@@ -259,10 +275,11 @@ describe("Connections settings", () => {
     );
     mount();
     expect(
-      await screen.findByText(/Workbench cannot read this connection/),
+      await screen.findByText("Needs reconnecting. Ask an administrator."),
     ).toBeDefined();
+    await openFirstPersonalConnection();
     expect(
-      screen.getByText("Needs reconnecting. Ask an administrator."),
+      await screen.findByText(/Workbench cannot read this connection/),
     ).toBeDefined();
     expect(screen.queryByRole("button", { name: "Reconnect" })).toBeNull();
     expect(screen.queryByText("Add by address")).toBeNull();
@@ -279,11 +296,12 @@ describe("Connections settings", () => {
       ),
     );
     mount();
+    await openFirstPersonalConnection();
     await screen.findByRole("button", { name: "Disconnect" });
     expect(screen.queryByRole("button", { name: "Check" })).toBeNull();
     expect(screen.queryByRole("switch")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
-    const confirm = screen.getByRole("dialog");
+    const confirm = screen.getByRole("dialog", { name: /Disconnect/ });
     mock.disconnect.mockResolvedValue({ revoked: null });
     fireEvent.click(
       within(confirm).getByRole("button", { name: "Disconnect" }),
@@ -352,11 +370,20 @@ describe("Connections settings", () => {
       );
       mock.disconnect.mockResolvedValue({ revoked: null });
       mount(<ConnectionsSettingsPage />, locale);
+      await openListRow(
+        scope === "company"
+          ? locale === "zh-CN"
+            ? "公司连接"
+            : "Company connections"
+          : name,
+      );
       fireEvent.click(await screen.findByRole("button", { name: button }));
-      const dialog = screen.getByRole("dialog");
+      const dialog = screen.getByRole("dialog", {
+        name: new RegExp(name + ".*[?？]$"),
+      });
       expect(within(dialog).getByText(grantor).textContent).toMatch(effect);
       fireEvent.click(within(dialog).getByRole("button", { name: button }));
-      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await waitFor(() => expect(dialog.isConnected).toBe(false));
       expect((await screen.findByText(grantor)).textContent).toMatch(effect);
       expect(mock.disconnect).toHaveBeenCalledWith(
         id,
@@ -381,8 +408,9 @@ describe("Connections settings", () => {
         }),
     );
     mount();
+    await openFirstPersonalConnection();
     fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
-    const dialog = screen.getByRole("dialog", { name: "Disconnect Linear?" });
+    const dialog = screen.getByRole("dialog", { name: /Disconnect.*[?]$/ });
     fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
     expect(
       within(dialog)
@@ -401,7 +429,11 @@ describe("Connections settings", () => {
       ).toBe(false),
     );
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    expect(await screen.findByText("Connected", { exact: true })).toBeDefined();
+    expect(
+      await within(screen.getByRole("dialog")).findByText(
+        /Connected as billing since/,
+      ),
+    ).toBeDefined();
     expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
     expect(screen.queryByText(/Linear is disconnected/)).toBeNull();
     expect(mock.disconnect).toHaveBeenCalledTimes(1);
@@ -411,35 +443,52 @@ describe("Connections settings", () => {
       expect.anything(),
     );
   });
-  it("reports local removal when Linear does not confirm cancellation", async () => {
-    const linear = { ...gmail, service_id: "linear", name: "Linear" };
-    mock.load.mockResolvedValue(catalog([{ ...linear, personal: c }]));
+  it("reports local removal when the service does not confirm cancellation", async () => {
+    const sample: ServiceView = {
+      service_id: "sample-board",
+      name: "Sample Board",
+      icon: null,
+      category: null,
+      description: null,
+      status: "on",
+      offered: { personal: "sign-in", company: null },
+      limited: { personal: false, company: false, shared_synth: false },
+      personal: null,
+      company: null,
+    };
+    mock.load.mockResolvedValue(catalog([{ ...sample, personal: c }]));
     mock.disconnect.mockImplementation(async () => {
-      mock.load.mockResolvedValue(catalog([linear]));
+      mock.load.mockResolvedValue(catalog([sample]));
       return { revoked: false };
     });
     mount();
+    await openFirstPersonalConnection();
     fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
     fireEvent.click(
-      within(screen.getByRole("dialog")).getByRole("button", {
-        name: "Disconnect",
-      }),
+      within(screen.getByRole("dialog", { name: /Disconnect/ })).getByRole(
+        "button",
+        {
+          name: "Disconnect",
+        },
+      ),
     );
     expect(
       await screen.findByText(
-        /Linear is disconnected here, but Linear did not confirm that it cancelled the access/,
+        /Sample Board is disconnected here, but Sample Board did not confirm that it cancelled the access/,
       ),
     ).toBeDefined();
+    await openListRow(sample.name);
     expect(
       await screen.findByRole("button", { name: "Connect" }),
     ).toBeDefined();
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("dialog", { name: /Disconnect/ })).toBeNull();
     expect(mock.disconnect).toHaveBeenCalledTimes(1);
   });
   it("requires an explicit company sign-in confirmation and confirms the service switch off", async () => {
     mock.role = "admin";
     mock.load.mockResolvedValue(catalog([gmail]));
     mount();
+    await openListRow("Company connections");
     fireEvent.click(
       await screen.findByRole("button", { name: "Connect for the company" }),
     );
@@ -454,7 +503,17 @@ describe("Connections settings", () => {
         expect.any(AbortSignal),
       ),
     );
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: /Connect.*for the company/ }),
+      ).toBeNull(),
+    );
+    fireEvent.click(
+      within(
+        screen.getByRole("dialog", { name: "Company connections" }),
+      ).getByRole("button", { name: "Close" }),
+    );
+    await openListRow("Services");
     fireEvent.click(screen.getByRole("switch"));
     expect(mock.switch).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Switch off" }));
@@ -472,6 +531,7 @@ describe("Connections settings", () => {
       catalog([key], { reason: "no-public-host", sign_in: false }),
     );
     mount();
+    await openListRow("Company connections");
     fireEvent.click(await screen.findByRole("button", { name: "Enter key" }));
     const input = screen.getByLabelText<HTMLInputElement>(/Stripe key/);
     expect(input.getAttribute("type")).toBe("password");
@@ -484,7 +544,9 @@ describe("Connections settings", () => {
         expect.any(AbortSignal),
       ),
     );
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: /Enter.*key/ })).toBeNull(),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Enter key" }));
     expect(screen.getByLabelText<HTMLInputElement>(/Stripe key/).value).toBe(
       "",
@@ -499,6 +561,7 @@ describe("Connections settings", () => {
       ]),
     );
     mount();
+    await openListRow("Services");
     fireEvent.click(
       (await screen.findAllByRole("button", { name: "Change setup" }))[0]!,
     );
@@ -566,4 +629,28 @@ describe("conversation reconnect cards", () => {
     expect(mock.load).not.toHaveBeenCalled();
     expect(screen.queryByText(/reconnecting/)).toBeNull();
   });
+});
+
+it("gives a service a decorative tile and falls back to its initial on an image error", () => {
+  const tile = mount(<ServiceTile name="Sample Mail" icon="sample-mail" />);
+  const picture = tile.container.querySelector("img");
+  expect(picture?.getAttribute("alt")).toBe("");
+  expect(picture?.closest("[aria-hidden]")).toBeTruthy();
+  expect(picture?.parentElement?.className).toContain("bg-white");
+  fireEvent.error(picture!);
+  expect(tile.container.textContent).toBe("S");
+});
+
+it("does not offer a redundant availability warning when there are no accounts", async () => {
+  mock.load.mockResolvedValue(
+    catalog([], { reason: "no-secret", sign_in: false }),
+  );
+  mount();
+  expect(
+    await screen.findByText(/No services are switched on for your company yet/),
+  ).toBeTruthy();
+  expect(
+    screen.queryByText(/Connecting services is not available right now/),
+  ).toBeNull();
+  expect(screen.queryByText(/Your connections are kept/)).toBeNull();
 });

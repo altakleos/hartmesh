@@ -1,7 +1,6 @@
 "use client";
-import { PlugIcon } from "lucide-react";
 import Image from "next/image";
-import type { ReactNode } from "react";
+import { useState, type ReactNode, type RefObject } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -15,33 +14,58 @@ import { useConnectionCopy } from "@/core/connections/hooks";
 import { valueIn } from "@/core/connections/presentation";
 import type { Scope, ServiceView } from "@/core/connections/types";
 import { useI18n } from "@/core/i18n/hooks";
+import { cn } from "@/lib/utils";
 
-const icons = new Set([
-  "gmail",
-  "google-calendar",
-  "hubspot",
-  "notion",
-  "atlassian",
-  "linear",
-  "canva",
-  "stripe",
-  "highlevel",
-]);
-export function ServiceName({ row }: { row: ServiceView }) {
+export function ServiceTile({
+  name,
+  icon,
+  large = false,
+}: {
+  name: string;
+  icon?: string | null;
+  large?: boolean;
+}) {
+  const [failed, setFailed] = useState<string | null>(null);
+  const hasImage =
+    !!icon && /^[a-z0-9][a-z0-9-]{0,39}$/.test(icon) && failed !== icon;
+  const size = large ? 32 : 20;
   return (
-    <span className="flex items-center gap-2 font-medium">
-      {row.icon && icons.has(row.icon) ? (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "outline-border grid shrink-0 place-items-center rounded-lg outline",
+        large ? "size-12" : "size-9",
+        hasImage ? "bg-white" : "bg-muted text-muted-foreground font-semibold",
+      )}
+    >
+      {hasImage ? (
         <Image
-          src={"/images/services/" + row.icon + ".svg"}
-          width={20}
-          height={20}
+          src={"/images/services/" + icon + ".svg"}
+          width={size}
+          height={size}
           alt=""
           unoptimized
+          onError={() => setFailed(icon)}
+          className="object-contain"
         />
       ) : (
-        <PlugIcon className="size-5" aria-hidden />
+        Array.from(name.trim())[0]?.toLocaleUpperCase()
       )}
-      <bdi>{row.name}</bdi>
+    </span>
+  );
+}
+
+export function ServiceName({
+  row,
+  large = false,
+}: {
+  row: Pick<ServiceView, "name" | "icon">;
+  large?: boolean;
+}) {
+  return (
+    <span className="flex min-w-0 items-center gap-3 font-medium">
+      <ServiceTile name={row.name} icon={row.icon} large={large} />
+      <bdi className="min-w-0 [overflow-wrap:anywhere]">{row.name}</bdi>
     </span>
   );
 }
@@ -53,6 +77,8 @@ export function ActionDialog({
   busy,
   children,
   disabled = false,
+  destructive = false,
+  returnFocus,
 }: {
   title: string;
   confirm: string;
@@ -61,6 +87,8 @@ export function ActionDialog({
   busy: boolean;
   children: ReactNode;
   disabled?: boolean;
+  destructive?: boolean;
+  returnFocus?: RefObject<HTMLElement | null>;
 }) {
   const { t } = useI18n();
   return (
@@ -73,6 +101,7 @@ export function ActionDialog({
       <DialogContent
         className="max-h-[85dvh] overflow-y-auto"
         aria-describedby={undefined}
+        returnFocus={returnFocus}
       >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
@@ -94,7 +123,11 @@ export function ActionDialog({
             >
               {t.common.cancel}
             </Button>
-            <Button type="submit" disabled={busy || disabled}>
+            <Button
+              type="submit"
+              disabled={busy || disabled}
+              variant={destructive ? "destructive" : "default"}
+            >
               {busy ? t.common.loading : confirm}
             </Button>
           </DialogFooter>

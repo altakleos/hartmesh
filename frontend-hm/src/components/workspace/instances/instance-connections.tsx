@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
+import { ServiceName } from "@/components/workspace/connections/parts";
 import { usePersonName } from "@/components/workspace/person-name";
 import { InstanceApiError } from "@/core/agent-instances/api";
 import {
@@ -232,9 +233,16 @@ function ConnectionControls({
               return (
                 <li key={row.id} className="space-y-1 rounded-lg border p-3">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium">
-                      {row.service_name ?? row.name}
-                    </span>
+                    {row.service_name ? (
+                      <ServiceName
+                        row={{
+                          name: row.service_name,
+                          icon: row.service_id ?? null,
+                        }}
+                      />
+                    ) : (
+                      <span className="font-medium">{row.name}</span>
+                    )}
                     <Switch
                       aria-label={row.service_name ?? row.name}
                       checked={row.given}

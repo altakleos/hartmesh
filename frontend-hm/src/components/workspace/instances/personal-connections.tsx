@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
 import { Switch } from "@/components/ui/switch";
+import { ServiceName } from "@/components/workspace/connections/parts";
 import { InstanceApiError } from "@/core/agent-instances/api";
 import {
   changePersonalGrant,
@@ -120,7 +121,7 @@ function Controls({
                 className="flex items-center justify-between gap-4 py-3"
               >
                 <div>
-                  <span className="font-medium">{row.name}</span>
+                  <ServiceName row={{ name: row.name, icon: row.service_id }} />
                   {row.account_label && (
                     <div className="text-sm">{row.account_label}</div>
                   )}

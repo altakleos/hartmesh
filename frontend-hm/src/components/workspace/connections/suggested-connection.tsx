@@ -11,6 +11,8 @@ import {
 } from "@/core/connections/hooks";
 import type { SuggestedService } from "@/core/connections/presentation";
 
+import { ServiceTile } from "./parts";
+
 export function SuggestedConnection({
   card,
   threadId,
@@ -49,7 +51,10 @@ export function SuggestedConnection({
     return <p>{fmt(copy.suggest.unavailable)}</p>;
   return (
     <aside className="my-2 space-y-2 rounded-lg border p-3 text-sm">
-      <h4 className="font-medium">{fmt(copy.suggest.title)}</h4>
+      <h4 className="flex items-center gap-3 font-medium">
+        <ServiceTile name={name} icon={row.icon} />
+        {fmt(copy.suggest.title)}
+      </h4>
       {row.description && <p>{row.description[language]}</p>}
       <p>{fmt(copy.suggest.body)}</p>
       <div className="flex gap-2">

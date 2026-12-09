@@ -17,7 +17,7 @@ import {
 import type { ReconnectCard, Connections } from "@/core/connections/types";
 
 import { stateHelp } from "./account-row";
-import { CompanyWarning } from "./parts";
+import { CompanyWarning, ServiceTile } from "./parts";
 export function ReconnectCards({ cards }: { cards: ReconnectCard[] }) {
   const { user } = useAuth();
   if (!user) return null;
@@ -96,7 +96,10 @@ function Card({
   }
   return (
     <aside className="my-2 space-y-2 rounded-lg border p-3 text-sm">
-      <h4 className="font-medium">{fmt(copy.card.reconnectTitle)}</h4>
+      <h4 className="flex items-center gap-3 font-medium">
+        <ServiceTile name={name} icon={row?.icon} />
+        {fmt(copy.card.reconnectTitle)}
+      </h4>
       <p>{fmt(body)}</p>
       {action && (
         <Button

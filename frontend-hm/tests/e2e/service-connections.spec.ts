@@ -117,13 +117,22 @@ for (const lang of [
         .context()
         .addCookies([{ name: "locale", value: lang.locale, url: baseURL! }]);
       mockLangGraphAPI(page);
+      const service = {
+        ...ready.services[0]!,
+        service_id: "sample-mail",
+        name: "Sample Mail",
+        icon: null,
+      };
+      const signInPath = "**/api/connections/sample-mail/sign-in";
       let privateReads = 0;
       await page.route("**/api/mcp/**", (r) => {
         privateReads++;
         return r.fulfill({ status: 403, json: {} });
       });
-      await page.route("**/api/connections", (r) => r.fulfill({ json: ready }));
-      await page.route("**/api/connections/gmail/sign-in", (r) =>
+      await page.route("**/api/connections", (r) =>
+        r.fulfill({ json: { ...ready, services: [service] } }),
+      );
+      await page.route(signInPath, (r) =>
         r.fulfill({ status: 409, json: { reason: "setup-needed" } }),
       );
       await page.goto("/workspace/chats/new?settings=tools");
@@ -134,17 +143,21 @@ for (const lang of [
       await expect(panel.getByText(lang.address, { exact: true })).toHaveCount(
         0,
       );
-      const start = page.waitForRequest("**/api/connections/gmail/sign-in");
+      const start = page.waitForRequest(signInPath);
       await panel
         .getByRole("listitem")
-        .filter({ hasText: "Gmail" })
+        .filter({ hasText: service.name })
+        .getByRole("button")
+        .click();
+      const serviceSheet = page.getByRole("dialog");
+      await serviceSheet
         .getByRole("button", { name: lang.connect, exact: true })
         .click();
       expect((await start).postDataJSON()).toEqual({
         scope: "personal",
         return_to: "/workspace/chats/new?settings=connections",
       });
-      await expect(panel.getByRole("alert")).toContainText("Gmail");
+      await expect(serviceSheet.getByRole("alert")).toContainText(service.name);
       expect(privateReads).toBe(0);
     },
   );

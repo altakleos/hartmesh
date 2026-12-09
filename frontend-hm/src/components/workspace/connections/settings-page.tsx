@@ -1,11 +1,26 @@
 "use client";
+
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useEffect, useState } from "react";
+import { ChevronRightIcon, TriangleAlertIcon } from "lucide-react";
+import {
+  Fragment,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { ProviderSupportLink } from "@/components/workspace/instances/execution-notice";
-import { SettingsSection } from "@/components/workspace/settings/settings-section";
 import { ToolSettingsPage } from "@/components/workspace/settings/tool-settings-page";
+import { dateText } from "@/core/agent-instances/dates";
 import { useAuth } from "@/core/auth/AuthProvider";
 import {
   availabilityText,
@@ -13,13 +28,14 @@ import {
   useConnections,
 } from "@/core/connections/hooks";
 import { serviceGroups, valueIn } from "@/core/connections/presentation";
-import type { Connections, Scope } from "@/core/connections/types";
+import type { Connections, ServiceView } from "@/core/connections/types";
 import { usePeople } from "@/core/people/hooks";
 
 import { AccountRow } from "./account-row";
-import { ServiceName } from "./parts";
+import { ServiceTile } from "./parts";
 import { ServiceAdminRow } from "./service-admin-row";
-import { returnNoticeKey } from "./workspace-return";
+import { returnNoticeKey, type ConnectionNotice } from "./workspace-return";
+
 export function ConnectionsSettingsPage() {
   const { user } = useAuth();
   return user ? (
@@ -30,35 +46,38 @@ export function ConnectionsSettingsPage() {
     />
   ) : null;
 }
+
 function Page({ id, role }: { id: string; role: string }) {
   const q = useConnections();
   const { copy, fmt, t, provider, providerName, supportURL } =
     useConnectionCopy();
   const client = useQueryClient();
-  const [message, notify] = useState("");
-  const { data: notice } = useQuery<string>({
+  const [message, setMessage] = useState<ConnectionNotice | null>(null);
+  const { data: notice } = useQuery<ConnectionNotice | null>({
     queryKey: returnNoticeKey(id, role),
-    queryFn: () => "",
+    queryFn: () => null,
     enabled: false,
   });
-  const [claimedNotice, setClaimedNotice] = useState("");
   useEffect(() => {
-    if (notice) {
-      setClaimedNotice(notice);
-      client.setQueryData(returnNoticeKey(id, role), null);
-    }
+    if (!notice) return;
+    setMessage(notice);
+    client.setQueryData(returnNoticeKey(id, role), null);
   }, [notice, client, id, role]);
   const data = q.isError ? undefined : q.data;
   const admin = role === "admin" && (data?.administrator ?? false);
   const reason = data?.reason ?? null;
+  const hasConnection = data?.services.some(
+    (row) => (row.personal ?? row.company) !== null,
+  );
+  const offerToolSettings = admin || (q.isError && role === "admin");
   return (
-    <SettingsSection
-      title={copy.page.title}
-      description={fmt(copy.page.description)}
-    >
+    <div className="space-y-4">
+      <p>{fmt(copy.page.description)}</p>
       <div className="space-y-6">
-        {(notice ?? claimedNotice) && (
-          <p role="status">{notice ?? claimedNotice}</p>
+        {(notice ?? message) && (
+          <p role="status" className="bg-muted rounded-lg border p-3">
+            {(notice ?? message)?.text}
+          </p>
         )}
         {q.isPending && <p role="status">{t.common.loading}</p>}
         {q.isError && (
@@ -69,7 +88,7 @@ function Page({ id, role }: { id: string; role: string }) {
             </Button>
           </div>
         )}
-        {reason && (
+        {reason && (admin || hasConnection) && (
           <aside className="space-y-1 rounded border p-3">
             <p>{availabilityText(copy, reason, admin)}</p>
             {!admin && reason === "no-secret" && <p>{copy.unavailable.kept}</p>}
@@ -85,33 +104,53 @@ function Page({ id, role }: { id: string; role: string }) {
             )}
           </aside>
         )}
-        {data && reason !== "no-database" && (
-          <Catalogue data={data} admin={admin} id={id} notify={notify} />
-        )}
-        {message && <p role="status">{message}</p>}
-        {(admin || (q.isError && role === "admin")) && (
-          <ToolSettingsPage
-            serviceIds={q.data?.services.map((row) => row.service_id)}
+        {data || offerToolSettings ? (
+          <Catalogue
+            data={data}
+            admin={admin}
+            id={id}
+            toolSettings={offerToolSettings}
+            notify={(text, service) =>
+              setMessage({ text, service, connected: false })
+            }
+            notice={notice ?? message}
           />
-        )}
+        ) : null}
       </div>
-    </SettingsSection>
+    </div>
   );
 }
+
+type Group = "services" | "company" | "address";
+const NO_SERVICES: ServiceView[] = [];
+
 function Catalogue({
   data,
   admin,
   id,
+  toolSettings,
   notify,
+  notice,
 }: {
-  data: Connections;
+  data: Connections | undefined;
   admin: boolean;
   id: string;
-  notify: (s: string) => void;
+  toolSettings: boolean;
+  notify: (text: string, focusService?: string) => void;
+  notice: ConnectionNotice | null;
 }) {
-  const { copy, t } = useConnectionCopy();
+  const { copy, t, fmt, locale, language } = useConnectionCopy();
+  const [group, setGroup] = useState<Group | null>(null);
+  const [service, setService] = useState<ServiceView | null>(null);
+  const rows = useRef(new Map<string, HTMLButtonElement>());
+  const openedBy = useRef<HTMLElement | null>(null);
+  const focusedNotice = useRef<ConnectionNotice | null>(null);
+  const visible =
+    data?.reason === "no-database"
+      ? NO_SERVICES
+      : (data?.services ?? NO_SERVICES);
   const actorIDs = admin
-    ? data.services.flatMap((row) =>
+    ? visible.flatMap((row) =>
         [
           row.enabled_by,
           row.setup?.set_by,
@@ -133,105 +172,372 @@ function Catalogue({
         : t.people.former
       : t.people.unknown;
   };
-  const readonlyCompany = data.services.filter(
+  const sort = (a: ServiceView, b: ServiceView) =>
+    a.name.localeCompare(b.name, locale);
+  const ordered = [...visible].sort(sort);
+  const own = ordered.filter((row) => row.personal);
+  const available = ordered.filter(
+    (row) =>
+      !row.personal &&
+      row.status === "on" &&
+      row.offered.personal &&
+      data?.reason !== "no-secret",
+  );
+  const readonlyCompany = ordered.filter(
     (s) =>
+      data?.reason !== "no-secret" &&
       (s.status === "on" || s.status === "being-set-up") &&
       (s.company?.state === "connected" ||
         s.company?.state === "needs-reconnect"),
   );
-  function rows(scope: Scope | "services") {
-    const groups = serviceGroups(data.services, scope, data.reason);
-    const noPersonal = !data.services.some((s) => s.personal);
-    return groups.map(([category, items]) => (
-      <Fragment
-        key={JSON.stringify([
-          category,
-          scope === "company" && items[0]?.status !== "on",
-        ])}
-      >
-        {category && (
-          <h4 className="text-muted-foreground mt-4 text-sm font-medium">
-            {valueIn(copy.category, category) ?? category}
-          </h4>
-        )}
-        <ul className="space-y-2">
-          {items.map((row) =>
-            scope === "services" ? (
-              <ServiceAdminRow
-                key={row.service_id + ":" + (row.setup?.client_id ?? "")}
-                row={row}
-                others={data.services}
-                address={data.return_address}
-                person={person}
-                notify={notify}
-              />
-            ) : (
-              <AccountRow
-                key={row.service_id}
-                row={row}
-                scope={scope}
-                reason={data.reason}
-                admin={admin}
-                person={person}
-                notify={notify}
-                first={scope === "personal" && noPersonal}
-              />
-            ),
-          )}
-        </ul>
-      </Fragment>
-    ));
+  const company = serviceGroups(
+    ordered,
+    "company",
+    data?.reason ?? null,
+  ).flatMap(([, groupRows]) => groupRows);
+  const switchedOn = ordered.filter(
+    (row) => row.status === "on" || row.status === "being-set-up",
+  ).length;
+  const connected = company.filter(
+    (row) => row.company?.state === "connected",
+  ).length;
+  const shown = new Set(
+    [...own, ...available, ...readonlyCompany].map((item) => item.service_id),
+  );
+  const categories = shown.size > 12;
+  const availableGroups: [string, ServiceView[]][] = categories
+    ? serviceGroups(available, "personal", data?.reason ?? null)
+    : [["", available]];
+  const selected =
+    service &&
+    (ordered.find((row) => row.service_id === service.service_id) ?? service);
+  useEffect(() => {
+    if (
+      !notice?.service ||
+      group ||
+      service ||
+      focusedNotice.current === notice
+    )
+      return;
+    const entry = visible.find((row) => row.service_id === notice.service);
+    const target = rows.current.get(notice.service);
+    if (!entry || !target) return;
+    const isConnected = entry.personal?.state === "connected";
+    if (isConnected !== notice.connected) return;
+    focusedNotice.current = notice;
+    requestAnimationFrame(() => {
+      if (target.isConnected) target.focus();
+    });
+  }, [notice, group, service, visible]);
+
+  function rowButton(
+    row: ServiceView,
+    detail: string | undefined,
+    warning = false,
+    lineOnly = false,
+  ) {
+    return (
+      <li key={row.service_id}>
+        <NavigationRow
+          label={row.name}
+          detail={detail}
+          leading={<ServiceTile name={row.name} icon={row.icon} />}
+          warning={warning}
+          lineOnly={lineOnly}
+          buttonRef={(element) => {
+            if (element) rows.current.set(row.service_id, element);
+            else rows.current.delete(row.service_id);
+          }}
+          onClick={(element) => {
+            openedBy.current = element;
+            setService(row);
+          }}
+        />
+      </li>
+    );
   }
-  const own = rows("personal"),
-    company = admin ? rows("company") : [];
+
+  function groupButton(key: Group, label: string, detail?: string) {
+    return (
+      <li>
+        <NavigationRow
+          label={label}
+          detail={detail}
+          onClick={(element) => {
+            openedBy.current = element;
+            setGroup(key);
+          }}
+        />
+      </li>
+    );
+  }
+
+  const adminSections = [
+    admin && data && data.reason !== "no-database"
+      ? groupButton(
+          "company",
+          copy.company.heading,
+          connected
+            ? fmt(copy.sheets.connected, { n: connected })
+            : copy.sheets.none,
+        )
+      : null,
+    admin &&
+    data &&
+    data.reason !== "no-database" &&
+    data.reason !== "no-secret"
+      ? groupButton(
+          "services",
+          copy.services.heading,
+          switchedOn
+            ? fmt(copy.sheets.switchedOn, { n: switchedOn, m: ordered.length })
+            : copy.sheets.noneSwitchedOn,
+        )
+      : null,
+    toolSettings ? groupButton("address", copy.byAddress.heading) : null,
+  ];
+
   return (
     <>
-      {admin && (
-        <header>
-          <h3 className="font-semibold">{copy.admin.yourHeading}</h3>
-          <p>{copy.admin.yourHelp}</p>
-        </header>
+      {own.length > 0 && (
+        <section className="space-y-2" aria-labelledby="connections-personal">
+          <h3 id="connections-personal" className="font-semibold">
+            {copy.admin.yourHeading}
+          </h3>
+          {admin && <p>{copy.admin.yourHelp}</p>}
+          <ul className="divide-y">
+            {own.map((row) => {
+              const connection = row.personal;
+              if (!connection) return null;
+              const state = connection.state;
+              const detail =
+                state === "connected"
+                  ? fmt(
+                      connection.account_label
+                        ? copy.row.connectedAs
+                        : copy.row.connectedOn,
+                      {
+                        date: dateText(connection.connected_at, locale),
+                        account: connection.account_label ?? "",
+                      },
+                    )
+                  : state === "needs-reconnect"
+                    ? copy.state.needsReconnect
+                    : state === "switched-off"
+                      ? copy.state.switchedOff
+                      : copy.state.noLongerOffered;
+              return rowButton(row, detail, state === "needs-reconnect");
+            })}
+          </ul>
+        </section>
       )}
-      {own.length ? own : <p>{admin ? copy.admin.yourEmpty : copy.empty}</p>}
-      {admin ? (
-        <>
-          <section className="space-y-2">
-            <h3 className="font-semibold">{copy.company.heading}</h3>
-            <p>{copy.company.help}</p>
-            {company.length ? company : <p>{copy.company.empty}</p>}
-          </section>
-          {data.reason !== "no-secret" && (
-            <section className="space-y-2">
-              <h3 className="font-semibold">{copy.services.heading}</h3>
-              <p>{copy.services.help}</p>
-              {rows("services")}
-            </section>
-          )}
-        </>
-      ) : (
-        data.reason !== "no-secret" &&
-        readonlyCompany.length > 0 && (
-          <section className="space-y-2">
-            <h3 className="font-semibold">{copy.companyView.heading}</h3>
-            <p>{copy.companyView.help}</p>
-            <ul>
-              {readonlyCompany.map((row) => (
-                <li
-                  key={row.service_id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm"
-                >
-                  <ServiceName row={row} />
-                  <span>
+      {available.length > 0 && (
+        <section className="space-y-2" aria-labelledby="connections-available">
+          <h3 id="connections-available" className="font-semibold">
+            {copy.sheets.add}
+          </h3>
+          {availableGroups.map(([category, entries]) => (
+            <Fragment key={category}>
+              {category && (
+                <h4 className="text-muted-foreground text-sm font-medium">
+                  {valueIn(copy.category, category) ?? category}
+                </h4>
+              )}
+              <ul className="divide-y">
+                {entries.map((row) =>
+                  rowButton(row, row.description?.[language], false, true),
+                )}
+              </ul>
+            </Fragment>
+          ))}
+        </section>
+      )}
+      {!admin && readonlyCompany.length > 0 && (
+        <section
+          className="space-y-2"
+          aria-labelledby="connections-read-only-company"
+        >
+          <h3 id="connections-read-only-company" className="font-semibold">
+            {copy.companyView.heading}
+          </h3>
+          <p className="text-muted-foreground text-sm">
+            {copy.companyView.help}
+          </p>
+          <ul className="divide-y">
+            {readonlyCompany.map((row) => (
+              <li
+                key={row.service_id}
+                className="flex min-h-12 items-center gap-3 py-2"
+              >
+                <ServiceTile name={row.name} icon={row.icon} />
+                <span className="min-w-0">
+                  <bdi className="block font-medium">{row.name}</bdi>
+                  <span className="text-muted-foreground text-sm">
                     {row.company?.state === "connected"
                       ? copy.companyView.working
                       : copy.companyView.needsReconnect}
                   </span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {data && !admin && !shown.size && (
+        <p className="text-muted-foreground bg-muted rounded-lg p-4">
+          {copy.empty}
+        </p>
+      )}
+      {adminSections.some(Boolean) && (
+        <section
+          className="space-y-2"
+          aria-labelledby="connections-company-administration"
+        >
+          <h3 id="connections-company-administration" className="font-semibold">
+            {copy.sheets.forCompany}
+          </h3>
+          <ul className="divide-y">
+            {adminSections[1]}
+            {adminSections[0]}
+            {adminSections[2]}
+          </ul>
+        </section>
+      )}
+      {selected && (
+        <AccountRow
+          key={selected.service_id}
+          row={selected}
+          scope="personal"
+          reason={data?.reason ?? null}
+          admin={admin}
+          person={person}
+          notify={notify}
+          sheet={{ close: () => setService(null), opener: openedBy }}
+        />
+      )}
+      {group && (
+        <Dialog open onOpenChange={(open) => !open && setGroup(null)}>
+          <DialogContent
+            returnFocus={openedBy}
+            className="[overflow-wrap:anywhere] md:max-w-[520px]"
+            aria-describedby={undefined}
+          >
+            <DialogHeader>
+              <DialogTitle>
+                {group === "company"
+                  ? copy.company.heading
+                  : group === "services"
+                    ? copy.services.heading
+                    : copy.byAddress.heading}
+              </DialogTitle>
+            </DialogHeader>
+            {group === "company" && (
+              <section className="space-y-3">
+                <p>{copy.company.help}</p>
+                {company.length > 0 ? (
+                  <ul className="space-y-2">
+                    {company.map((row) => (
+                      <AccountRow
+                        key={row.service_id}
+                        row={row}
+                        scope="company"
+                        reason={data?.reason ?? null}
+                        admin={admin}
+                        person={person}
+                        notify={notify}
+                      />
+                    ))}
+                  </ul>
+                ) : (
+                  <p>{copy.company.empty}</p>
+                )}
+              </section>
+            )}
+            {group === "services" && (
+              <section className="space-y-3">
+                <p>{copy.services.help}</p>
+                <ul className="divide-y">
+                  {ordered.map((row) => (
+                    <ServiceAdminRow
+                      key={row.service_id + ":" + (row.setup?.client_id ?? "")}
+                      row={row}
+                      others={ordered}
+                      address={data?.return_address ?? null}
+                      person={person}
+                      notify={notify}
+                    />
+                  ))}
+                </ul>
+              </section>
+            )}
+            {group === "address" && (
+              <ToolSettingsPage
+                serviceIds={data?.services.map((entry) => entry.service_id)}
+              />
+            )}
+          </DialogContent>
+        </Dialog>
       )}
     </>
+  );
+}
+
+function NavigationRow({
+  label,
+  detail,
+  leading,
+  warning,
+  lineOnly,
+  onClick,
+  buttonRef,
+}: {
+  label: string;
+  detail?: string;
+  leading?: ReactNode;
+  warning?: boolean;
+  lineOnly?: boolean;
+  onClick: (button: HTMLButtonElement) => void;
+  buttonRef?: (button: HTMLButtonElement | null) => void;
+}) {
+  const summary = useId();
+  return (
+    <button
+      type="button"
+      ref={buttonRef}
+      aria-label={label}
+      aria-describedby={detail ? summary : undefined}
+      className="control-target hover:bg-muted flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left"
+      onClick={(event) => onClick(event.currentTarget)}
+    >
+      {leading}
+      <span className="min-w-0 flex-1">
+        <bdi className="block text-sm font-semibold">{label}</bdi>
+        {detail && (
+          <span
+            id={summary}
+            title={lineOnly ? detail : undefined}
+            className={
+              lineOnly
+                ? "text-muted-foreground block truncate text-xs"
+                : warning
+                  ? "text-warn flex items-start gap-1 text-sm"
+                  : "text-muted-foreground block text-sm"
+            }
+          >
+            {warning && (
+              <TriangleAlertIcon
+                className="mt-0.5 size-4 shrink-0"
+                aria-hidden="true"
+              />
+            )}
+            {detail}
+          </span>
+        )}
+      </span>
+      <ChevronRightIcon
+        className="text-muted-foreground size-4 shrink-0"
+        aria-hidden="true"
+      />
+    </button>
   );
 }

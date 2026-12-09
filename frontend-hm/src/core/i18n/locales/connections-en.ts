@@ -104,6 +104,18 @@ export const connectionsEn = {
     payments: "Payments",
     marketing: "Marketing",
   },
+  sheets: {
+    done: "Done",
+    add: "Add a connection",
+    notConnected: "Not connected",
+    opening: "Opening {service}…",
+    useInSynth: "To let a synth use it, switch it on in that synth's settings.",
+    forCompany: "For the company",
+    switchedOn: "{n} of {m} switched on",
+    noneSwitchedOn: "None switched on",
+    connected: "{n} connected",
+    none: "None",
+  },
   connect: "Connect",
   connectHelp:
     "You will go to {service} to sign in and allow {product} to use your account. Then you come back here.",
