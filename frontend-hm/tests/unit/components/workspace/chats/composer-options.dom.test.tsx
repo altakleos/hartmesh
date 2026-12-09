@@ -1,6 +1,6 @@
 import { afterEach, expect, rs, test } from "@rstest/core";
 import { fireEvent, screen } from "@testing-library/react";
-import { useState } from "react";
+import { type ComponentProps, useState } from "react";
 
 import { ComposerOptions } from "@/components/workspace/chats/composer-options";
 import { ComposerStatus } from "@/components/workspace/chats/composer-status";
@@ -11,6 +11,52 @@ import { cleanSynth, renderSynth } from "../../../helpers/render-synth";
 
 afterEach(cleanSynth);
 
+const oneWay = { name: "one", display_name: "General model" };
+const thinking = {
+  name: "two",
+  display_name: "Planning model",
+  supports_thinking: true,
+  supports_reasoning_effort: true,
+};
+
+function openOptions() {
+  fireEvent.click(
+    screen.getByRole("button", { name: /Options for this message/ }),
+  );
+}
+
+function OptionsHarness({
+  models,
+  initial = models[0],
+  admin = false,
+  onPolish = () => undefined,
+  onEffort,
+}: {
+  models: ComponentProps<typeof ComposerOptions>["models"];
+  initial?: ComponentProps<typeof ComposerOptions>["selectedModel"];
+  admin?: boolean;
+  onPolish?: () => void;
+  onEffort?: ComponentProps<typeof ComposerOptions>["onEffort"];
+}) {
+  const [model, setModel] = useState(initial);
+  return (
+    <ComposerOptions
+      selectedMode="flash"
+      selectedModel={model}
+      models={models}
+      onMode={() => undefined}
+      onModel={(name) => setModel(models.find((model) => model.name === name))}
+      admin={admin}
+      minimumEffort
+      onEffort={onEffort}
+      polishDisabled={false}
+      canUndoPolish={false}
+      onPolish={onPolish}
+      onUndoPolish={() => undefined}
+    />
+  );
+}
+
 test("staff choose the existing three levels of effort without advanced settings", () => {
   const choose = rs.fn();
   function Harness() {
@@ -20,15 +66,14 @@ test("staff choose the existing three levels of effort without advanced settings
     return (
       <ComposerOptions
         selectedMode={mode}
-        selectedModel="one"
-        models={[{ name: "one", display_name: "General model" }]}
+        selectedModel={thinking}
+        models={[thinking]}
         onMode={(next) => {
           setMode(next);
           choose(next, reasoningEffortForMode(next));
         }}
         onModel={() => undefined}
         admin={false}
-        canReason
         currentEffort="minimal"
         minimumEffort
         onEffort={() => undefined}
@@ -40,9 +85,12 @@ test("staff choose the existing three levels of effort without advanced settings
     );
   }
   renderSynth(<Harness />);
-  fireEvent.click(
-    screen.getByRole("button", { name: /Options for this message/ }),
-  );
+  expect(
+    screen.getByRole("button", {
+      name: "Options for this message. Answering: Careful",
+    }).textContent,
+  ).toBe("Careful");
+  openOptions();
   for (const [name, mode, effort] of [
     ["Quick", "flash", "minimal"],
     ["Careful", "pro", "medium"],
@@ -62,15 +110,11 @@ test("two choices use display names and administrators keep advanced reasoning s
   renderSynth(
     <ComposerOptions
       selectedMode="pro"
-      selectedModel="one"
-      models={[
-        { name: "one", display_name: "General model" },
-        { name: "two", display_name: "Planning model" },
-      ]}
+      selectedModel={thinking}
+      models={[oneWay, thinking]}
       onMode={() => undefined}
       onModel={() => undefined}
       admin
-      canReason
       currentEffort="medium"
       minimumEffort
       onEffort={() => undefined}
@@ -80,13 +124,99 @@ test("two choices use display names and administrators keep advanced reasoning s
       onUndoPolish={() => undefined}
     />,
   );
-  fireEvent.click(
-    screen.getByRole("button", { name: /Options for this message/ }),
-  );
+  openOptions();
+  expect(screen.getByRole("heading", { name: "More settings" })).toBeDefined();
   expect(screen.getByRole("option", { name: "General model" })).toBeDefined();
   expect(screen.getByRole("option", { name: "Planning model" })).toBeDefined();
   expect(screen.getByRole("radio", { name: "Reasoning" })).toBeDefined();
   expect(screen.getByLabelText("Reasoning Effort")).toBeDefined();
+});
+
+for (const admin of [false, true]) {
+  test(`a single one-way model leaves wording available for ${admin ? "admins" : "staff"}`, () => {
+    const polish = rs.fn();
+    renderSynth(
+      <OptionsHarness models={[oneWay]} admin={admin} onPolish={polish} />,
+    );
+    const trigger = screen.getByRole("button", {
+      name: "Options for this message",
+    });
+    expect(trigger.textContent).toBe("Options");
+    fireEvent.click(trigger);
+    expect(
+      screen.queryByRole("group", { name: "How carefully to answer" }),
+    ).toBeNull();
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByText(/answers one way/)).toBeNull();
+    expect(screen.queryByRole("heading", { name: "More settings" })).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Improve the wording of my message" }),
+    );
+    expect(polish).toHaveBeenCalledTimes(1);
+  });
+}
+
+test("changing model updates the answer choices and the model description in place", () => {
+  renderSynth(
+    <OptionsHarness models={[oneWay, thinking]} initial={thinking} />,
+  );
+  openOptions();
+  const dialog = screen.getByRole("dialog");
+  const model = screen.getByRole("combobox", { name: "Model" });
+  const description =
+    "General model answers one way. For a careful or thorough answer, choose another model.";
+  model.focus();
+
+  expect(screen.getAllByRole("radio")).toHaveLength(3);
+  expect(model.hasAttribute("aria-describedby")).toBe(false);
+  fireEvent.change(model, { target: { value: "one" } });
+  expect(screen.queryAllByRole("radio")).toHaveLength(0);
+  expect(
+    document.getElementById(model.getAttribute("aria-describedby")!)
+      ?.textContent,
+  ).toBe(description);
+  expect(screen.getByRole("dialog")).toBe(dialog);
+  expect(document.activeElement).toBe(model);
+
+  fireEvent.change(model, { target: { value: "two" } });
+  expect(screen.getAllByRole("radio")).toHaveLength(3);
+  expect(screen.queryByText(description)).toBeNull();
+  expect(screen.getByRole("dialog")).toBe(dialog);
+  expect(document.activeElement).toBe(model);
+});
+
+test("two one-way models need no description", () => {
+  renderSynth(
+    <OptionsHarness
+      models={[oneWay, { name: "other", display_name: "Other model" }]}
+    />,
+  );
+  openOptions();
+  expect(
+    screen
+      .getByRole("combobox", { name: "Model" })
+      .hasAttribute("aria-describedby"),
+  ).toBe(false);
+  expect(screen.queryByText(/answers one way/)).toBeNull();
+});
+
+test("administrators still get effort when it is the only advanced setting", () => {
+  const effort = rs.fn();
+  renderSynth(
+    <OptionsHarness
+      models={[{ ...oneWay, supports_reasoning_effort: true }]}
+      admin
+      onEffort={effort}
+    />,
+  );
+  openOptions();
+  expect(screen.getByRole("heading", { name: "More settings" })).toBeDefined();
+  expect(screen.queryAllByRole("radio")).toHaveLength(0);
+  fireEvent.change(screen.getByLabelText("Reasoning Effort"), {
+    target: { value: "high" },
+  });
+  expect(effort).toHaveBeenCalledWith("high");
 });
 
 test("the lengthy conversation status offers the regular new chat destination", () => {

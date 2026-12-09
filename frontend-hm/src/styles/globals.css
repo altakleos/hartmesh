@@ -652,11 +652,17 @@ input:is([type="checkbox"], [type="radio"]):not([aria-hidden="true"]):disabled {
   padding-inline-end: calc(var(--control-target-size) + 0.5rem);
 }
 
-/* Browsers differ on focus-visible after native radio arrow navigation. */
+/* Use keyboard input for native selections across pointer-opened dialogs and
+ * native radio arrow navigation, where browser focus heuristics differ. */
 :focus-visible,
-input:is([type="checkbox"], [type="radio"]):not([aria-hidden="true"]):focus {
+html[data-keyboard-focus] input:is([type="checkbox"], [type="radio"]):focus {
   outline: 2px solid var(--action);
   outline-offset: 2px;
+}
+
+html:not([data-keyboard-focus])
+  input:is([type="checkbox"], [type="radio"]):focus {
+  outline: none;
 }
 
 :is(

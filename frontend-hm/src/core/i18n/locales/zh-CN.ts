@@ -2121,6 +2121,9 @@ export function createZhCN(product: string): Translations {
       device: "选择文件或拍照",
       speak: "说出你的消息",
       options: "此消息的选项",
+      optionsShort: "选项",
+      modelAnswersOneWay: (model) =>
+        `${model} 只有一种回答方式。若需要更审慎或更详尽的回答，请选择另一个模型。`,
       care: "回答的详尽程度",
       quick: "快速",
       quickHelp: "立即回答，适合简单问题，但可能遗漏复杂问题中的细节。",
