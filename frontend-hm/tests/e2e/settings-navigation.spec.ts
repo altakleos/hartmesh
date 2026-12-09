@@ -18,7 +18,7 @@ async function openAsMockedReader(page: Page) {
 }
 
 async function openMenu(page: Page) {
-  if ((page.viewportSize()?.width ?? 1280) < 768) {
+  if ((page.viewportSize()?.width ?? 1280) < 1024) {
     await page.locator("[data-sidebar='trigger']:visible").first().click();
   }
   await page.getByRole("button", { name: menuName }).click();
@@ -227,7 +227,7 @@ for (const width of [320, 360, 375, 768, 1280]) {
       );
       await openAsMockedReader(page);
       await openSettings(page);
-      const panel = page.getByRole("dialog");
+      const panel = page.getByRole("dialog", { name: "Settings" });
       const list = panel.getByRole("navigation", { name: sectionsLabel });
       await expect(list.getByRole("button", { name: "Account" })).toBeVisible();
       const minimum = isMobile ? 44 : 36;
@@ -239,20 +239,29 @@ for (const width of [320, 360, 375, 768, 1280]) {
           contentWidth: panel.clientWidth,
           scrollWidth: panel.scrollWidth,
           targets: Array.from(panel.querySelectorAll("button")).map(
-            (button) => button.getBoundingClientRect().height,
+            (button) => ({
+              name: button.getAttribute("aria-label") ?? button.textContent,
+              height: button.getBoundingClientRect().height,
+            }),
           ),
         };
       });
       expect(sizes.height).toBeLessThanOrEqual(616);
       expect(sizes.pageWidth).toBeLessThanOrEqual(width);
       expect(sizes.scrollWidth).toBeLessThanOrEqual(sizes.contentWidth);
-      expect(sizes.targets.every((height) => height >= minimum)).toBe(true);
+      expect(sizes.targets.filter(({ height }) => height < minimum)).toEqual(
+        [],
+      );
       await expect(
         list.getByRole("button", { name: "People and seats" }),
       ).toBeVisible();
       if (isMobile) await list.getByRole("button", { name: "Account" }).click();
-      await expect(panel.getByText("Profile", { exact: true })).toBeVisible();
-      const section = panel.getByRole("region", { name: "Account" });
+      await expect(
+        page.getByRole("dialog").getByText("Profile", { exact: true }),
+      ).toBeVisible();
+      const section = page
+        .getByRole("dialog")
+        .getByRole("region", { name: "Account" });
       expect(
         await section.evaluate(
           (element) => element.scrollWidth <= element.clientWidth,

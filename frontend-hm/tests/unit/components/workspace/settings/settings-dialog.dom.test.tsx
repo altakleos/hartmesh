@@ -36,6 +36,9 @@ rs.mock("@/core/features", () => ({
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({ user: null }),
 }));
+rs.mock("@/core/notification/hooks", () => ({
+  useNotification: () => ({}),
+}));
 rs.mock("@/components/workspace/settings/settings-row-values", () => ({
   useSettingsRowValues: () => ({}),
 }));

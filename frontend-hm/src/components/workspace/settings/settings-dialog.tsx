@@ -37,6 +37,7 @@ import {
 } from "@/core/features";
 import { useCustomerAdministration, useTelegram } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
+import { useNotification } from "@/core/notification/hooks";
 import { cn } from "@/lib/utils";
 
 import {
@@ -188,7 +189,8 @@ export function SettingsDialog({
   const telegram = useTelegram();
   const { providers: channelProviders } = useChannelProviders();
   const agents = useAgentInstances();
-  const values = useSettingsRowValues();
+  const notification = useNotification();
+  const values = useSettingsRowValues(notification);
   const copy = t.settings.navigation;
   const labels = t.settings.sections;
   const channelLabel =
@@ -288,7 +290,7 @@ export function SettingsDialog({
             {heading}
           </h3>
         )}
-        <ul className="max-md:divide-border max-md:divide-y">
+        <ul className="max-md:divide-border max-md:divide-y max-md:border-b">
           {rows.map(({ id, label, icon: Icon }) => (
             <li key={id}>
               <button
@@ -307,7 +309,7 @@ export function SettingsDialog({
                   selectSettingsSection(id);
                 }}
                 className={cn(
-                  "control-target hover:bg-muted focus-visible:outline-ring flex w-full min-w-0 items-center gap-2 px-2 py-2.5 text-left md:rounded-lg md:py-1.5",
+                  "control-target hover:bg-muted focus-visible:outline-ring flex w-full min-w-0 items-center gap-2 px-2 py-2.5 text-left md:rounded-lg md:py-2",
                   desktop && active === id && "bg-muted",
                 )}
               >
@@ -367,13 +369,14 @@ export function SettingsDialog({
           }
         }}
       >
-        <div className="border-border flex shrink-0 items-center gap-2 border-b px-4 py-2">
+        <div className="border-border flex shrink-0 items-center gap-2 border-b py-2 pr-1.5 pl-4">
           {!desktop && showSection && (
             <Button
               type="button"
               variant="ghost"
               size="icon"
               aria-label={copy.back}
+              className="-ml-3"
               onClick={backToSettingsList}
             >
               <ArrowLeftIcon />
@@ -434,7 +437,9 @@ export function SettingsDialog({
                         onClose={() => dialogProps.onOpenChange?.(false)}
                       />
                     )}
-                    {active === "notification" && <NotificationSettingsPage />}
+                    {active === "notification" && (
+                      <NotificationSettingsPage notification={notification} />
+                    )}
                     {active === "customAgents" && (
                       <CustomAgentsSettingsPage
                         onClose={() => dialogProps.onOpenChange?.(false)}

@@ -90,7 +90,7 @@ test.describe("Notification settings", () => {
       .click();
 
     await expect(
-      dialog.getByRole("switch", { name: "Notifications", exact: true }),
+      dialog.getByRole("switch", { name: "Notification", exact: true }),
     ).toBeChecked();
 
     await dialog
