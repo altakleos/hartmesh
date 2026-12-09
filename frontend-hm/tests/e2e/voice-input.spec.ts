@@ -95,6 +95,12 @@ for (const [name, feature] of [
       await page.setViewportSize({ width, height: hasTouch ? 640 : 800 });
       // Explicit undefined would select configure's default.
       await configure(page, feature ?? null);
+      await page.addInitScript(() => {
+        Object.defineProperty(window, "SpeechRecognition", {
+          value: class Recognition {},
+          configurable: true,
+        });
+      });
       let uploads = 0;
       page.on("request", (r) => {
         if (r.url().endsWith("/voice-input/transcribe")) uploads++;
