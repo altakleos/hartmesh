@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.112] - 2026-12-09
+
+### Workspace
+
+- Open a skill report from one card into a reading pane with sections and file
+  actions. Numbered drafts retain their own files, and withheld results explain
+  what prevented the report.
+- See what a running step is doing, find failed steps, and keep your place when
+  a reply finishes.
+- See current sharing status for conversation files after reload.
+- Read business reports with phone-sized charts and clearer check summaries.
+  Download separate files for each draft. In the web interface, the reply leaves
+  the detailed figures and checks in the report.
+- The message box matches the microphone icon to the attachment icon.
+- The message box offers answer settings for models that support thinking.
+  Native checkboxes and radio buttons show their outline during keyboard
+  navigation.
+
+### View document format
+
+Passive artifact views support version 2 with optional draft metadata and a
+withheld outcome. Version 1 views remain supported.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.111.
+
 ## [2.2.0+hartmesh.111] - 2026-12-08
 
 ### Workspace

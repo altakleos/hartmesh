@@ -371,7 +371,9 @@ test("measure previews in a signed-in ordinary chat", async ({
       await page.getByRole("option", { name: filename, exact: true }).click();
       const view = artifactPanel.getByTestId("artifact-view");
       await expect(view.getByText(visible, { exact: true })).toBeVisible();
-      await expect(view.getByText(notice, { exact: true })).toBeVisible();
+      await expect(
+        view.getByRole("note").getByText(`Note: ${notice}`, { exact: true }),
+      ).toBeVisible();
       await view.screenshot({ path: info.outputPath(kind + ".png") });
       const [download] = await Promise.all([
         page.waitForEvent("download"),
