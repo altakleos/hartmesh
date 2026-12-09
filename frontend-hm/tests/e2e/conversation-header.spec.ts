@@ -125,6 +125,9 @@ test("@phone an empty rename keeps the named field focused", async ({
 }) => {
   await setup(page, "Equipment count");
   await page.goto(conversationPath);
+  await expect(
+    header(page).getByRole("button", { name: "Equipment count" }),
+  ).toBeVisible();
   await more(page).click();
   await page.getByRole("button", { name: "Rename", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Rename this conversation" });
@@ -329,6 +332,9 @@ test("@phone sharing keeps its Undo action available with the conversation menu 
     });
   });
   await page.goto(conversationPath);
+  await expect(
+    header(page).getByRole("button", { name: "Warehouse count" }),
+  ).toBeVisible();
   await more(page).click();
   await page
     .getByRole("button", { name: /Share conversation with everyone…/ })
