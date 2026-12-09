@@ -1,4 +1,25 @@
-import type { WorkspaceChangeSummary, WorkspaceFileChange } from "./types";
+import type {
+  WorkspaceChangesResponse,
+  WorkspaceChangeSummary,
+  WorkspaceFileChange,
+} from "./types";
+
+export function omitWorkspaceChanges(
+  changes: WorkspaceChangesResponse,
+  excluded: readonly string[],
+): WorkspaceChangesResponse {
+  if (!excluded.length) return changes;
+  const paths = new Set(excluded);
+  const summary = { ...changes.summary };
+  const files = changes.files.filter((file) => {
+    if (!paths.has(file.path)) return true;
+    summary[file.status] = Math.max(0, summary[file.status] - 1);
+    summary.additions = Math.max(0, summary.additions - file.additions);
+    summary.deletions = Math.max(0, summary.deletions - file.deletions);
+    return false;
+  });
+  return { ...changes, summary, files };
+}
 
 export type WorkspaceChangeLineClass =
   | "addition"

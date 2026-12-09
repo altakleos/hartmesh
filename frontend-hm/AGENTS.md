@@ -76,14 +76,14 @@ offer Download for binary files or bounded text for recognized text formats.
 Permission/path failures remain terminal. See [plugin capability](../contracts/artifact_view/plugins.md).
 
 `core/artifact-views/` owns passive `*.view.json` v1 and `ArtifactView`: six flat
-primitives, authored strings and explicit local exports. Unknown structure
-rejects rich rendering without hiding originals. Decode UTF-8 fatally; bounded
+primitives, authored strings and explicit local exports. Returned views group
+under one card and keep their documents in working-file downloads. Decode UTF-8 fatally; bounded
 stream reads handle ignored Range. Validate metadata/body completeness and keep
 source/projection reads separate. Export only server-owned `presented_files`,
 not incidental discovery or unanswered `present_files`. Live probes bind
 thread/view/revision/exact paths, with four readers/ten-second deadlines and
-unused-data disposal. Card actions reuse lifetime-aware save/share/Undo with
-explicit paths and inline collection hints; no recursive/implicit export.
+unused-data disposal. Report foot actions reuse lifetime-aware save/share/Undo
+with explicit paths and collection hints. Office previews keep their own actions.
 
 Effect-owned `ArtifactImageSession` binds account/thread/path/revision, including
 StrictMode replay. Validate complete PNG/JPEG framing before decode; bound bytes,

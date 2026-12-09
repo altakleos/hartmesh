@@ -96,9 +96,6 @@ export function SentMessageScroll({
       if (phase === "closed" || phase === "pending") return;
       const bounds = viewport.getBoundingClientRect();
       const naturalBottom = content.getBoundingClientRect().bottom - extra;
-      const realBottom =
-        end.previousElementSibling?.getBoundingClientRect().bottom ??
-        naturalBottom;
       const rowBounds = row?.getBoundingClientRect();
       if (
         phase === "pinned" &&
@@ -122,12 +119,20 @@ export function SentMessageScroll({
         // can finish or the reader can scroll upward without a layout jump.
         reserve(bounds.top + viewport.clientHeight - naturalBottom);
       }
-      handle.holding = phase === "pinned" || extra > 0;
-      if (!handle.holding) {
+      const below =
+        viewport.scrollHeight -
+        viewport.clientHeight -
+        viewport.scrollTop -
+        extra;
+      // Settlement can resize the last virtual row. Keep the current reading
+      // position until the reader scrolls or deliberately jumps to the end.
+      handle.holding =
+        phase === "pinned" || extra > 0 || (phase === "settled" && below > 2);
+      if (!handle.holding && phase !== "settled") {
         clear();
         return;
       }
-      setShowJump(realBottom - bounds.top - viewport.clientHeight > 2);
+      setShowJump(below > 2);
     };
     function clear() {
       phase = "closed";

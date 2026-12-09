@@ -13,7 +13,6 @@ export function RunActivity({
   plain = false,
 }: {
   startTime: number | null;
-  /** What the run is doing now, when the stream said; "Working…" otherwise. */
   label?: string | null;
   plain?: boolean;
 }) {
@@ -34,22 +33,37 @@ export function RunActivity({
     return () => clearInterval(interval);
   }, [startTime]);
 
-  const formatted = formatRunDuration(elapsed, t.runDuration);
+  if (plain) {
+    return (
+      <div
+        className="text-muted-foreground flex min-w-0 items-start gap-2 text-sm"
+        data-testid="run-activity"
+      >
+        <span
+          className="bg-primary mt-2 size-1.5 shrink-0 rounded-full"
+          aria-hidden="true"
+        />
+        <span className="min-w-0 wrap-anywhere">
+          <span role="status" aria-atomic="true">
+            {label ? t.reply.workingStep(label) : t.reply.working}
+          </span>{" "}
+          <span aria-hidden="true" className="whitespace-nowrap tabular-nums">
+            {t.reply.elapsedSeconds(elapsed)}
+          </span>
+        </span>
+      </div>
+    );
+  }
 
+  const formatted = formatRunDuration(elapsed, t.runDuration);
   return (
     <div
       className="text-muted-foreground flex items-center gap-2 text-sm"
       data-testid="run-activity"
     >
       <Clock3Icon className="size-4" />
-      {plain ? (
-        t.reply.working(elapsed)
-      ) : (
-        <>
-          <Shimmer duration={1}>{label ?? t.runDuration.working}</Shimmer>
-          {formatted && <span aria-hidden="true">({formatted})</span>}
-        </>
-      )}
+      <Shimmer duration={1}>{label ?? t.runDuration.working}</Shimmer>
+      {formatted && <span aria-hidden="true">({formatted})</span>}
     </div>
   );
 }

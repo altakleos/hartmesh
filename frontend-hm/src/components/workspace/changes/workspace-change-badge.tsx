@@ -8,6 +8,7 @@ import { useI18n } from "@/core/i18n/hooks";
 import { useWorkspaceChanges } from "@/core/workspace-changes/hooks";
 import {
   getChangedFileCount,
+  omitWorkspaceChanges,
   sortWorkspaceChanges,
 } from "@/core/workspace-changes/summary";
 import type { WorkspaceFileChange } from "@/core/workspace-changes/types";
@@ -19,14 +20,16 @@ export function WorkspaceChangeBadge({
   threadId,
   runId,
   disabled,
+  excluded,
 }: {
   threadId: string;
   runId?: string;
   disabled?: boolean;
+  excluded?: readonly string[];
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  const { data, isLoading } = useWorkspaceChanges({
+  const { data: recorded, isLoading } = useWorkspaceChanges({
     threadId,
     runId,
     includeFiles: true,
@@ -34,10 +37,11 @@ export function WorkspaceChangeBadge({
     enabled: Boolean(runId) && !disabled,
   });
 
-  if (!runId || !data?.available) {
+  if (!runId || !recorded?.available) {
     return null;
   }
 
+  const data = omitWorkspaceChanges(recorded, excluded ?? []);
   const count = getChangedFileCount(data.summary);
   if (count === 0) {
     return null;
@@ -93,6 +97,7 @@ export function WorkspaceChangeBadge({
         threadId={threadId}
         runId={runId}
         fallbackSummary={data.summary}
+        excluded={excluded}
         open={open}
       />
     </Sheet>
