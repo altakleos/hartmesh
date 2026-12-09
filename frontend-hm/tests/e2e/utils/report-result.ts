@@ -332,6 +332,10 @@ export const reportCard = (page: Page) =>
   });
 export const reportPane = (page: Page) =>
   page.getByTestId("returned-file-view");
+export const closeReportPane = (page: Page) =>
+  reportPane(page)
+    .getByRole("button", { name: /^(Back to the conversation|Close)$/ })
+    .click();
 export const reportFooter = (page: Page) =>
   reportPane(page).getByTestId("returned-file-actions");
 

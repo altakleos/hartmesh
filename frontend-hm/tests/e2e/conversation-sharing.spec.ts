@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route } from "@playwright/test";
 
 import { draftCard, prepareDrafts } from "./utils/draft-results-fixture";
 import {
+  closeReportPane,
   prepareReport,
   REPORT_THREAD,
   reportDialog,
@@ -20,9 +21,7 @@ async function sharePdfAndExcel(page: Page) {
   await sheet.getByRole("checkbox", { name: /Editable Word report/ }).uncheck();
   await sheet.getByRole("button", { name: "Share 2 files" }).click();
   await expect(visitNotice(page)).toBeVisible();
-  await page
-    .getByRole("button", { name: "Back to the conversation", exact: true })
-    .click();
+  await closeReportPane(page);
   await expect(sharingLine(page)).toBeVisible();
 }
 
@@ -42,9 +41,7 @@ test(
         name: /Stop sharing with everyone.*Shared: PDF, Excel/,
       })
       .click();
-    await page
-      .getByRole("button", { name: "Back to the conversation", exact: true })
-      .click();
+    await closeReportPane(page);
     await expect(sharingLine(page)).toHaveCount(0);
     await page.reload();
     await expect(draftCard(page, 2)).toBeVisible();
@@ -97,9 +94,7 @@ test(
     await open.click();
     await more().click();
     await action(/^Share with everyone/).click();
-    await page
-      .getByRole("button", { name: "Back to the conversation", exact: true })
-      .click();
+    await closeReportPane(page);
     await page.reload();
     await expect(open).toContainText("Shared with everyone");
     await open.click();
@@ -108,9 +103,7 @@ test(
     ).toHaveCount(0);
     await more().click();
     await action(stop).click();
-    await page
-      .getByRole("button", { name: "Back to the conversation", exact: true })
-      .click();
+    await closeReportPane(page);
     await page.reload();
     await expect(open).toBeVisible();
     await expect(open).not.toContainText("Shared with everyone");
@@ -181,9 +174,7 @@ test(
         return available;
       })
       .toBe(true);
-    await page
-      .getByRole("button", { name: "Back to the conversation", exact: true })
-      .click();
+    await closeReportPane(page);
     reject = true;
     await sharePdfAndExcel(page);
     await expect(sharingLine(page)).toBeVisible();

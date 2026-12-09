@@ -9,6 +9,7 @@ import {
   withheldTitle,
 } from "./utils/draft-results-fixture";
 import {
+  closeReportPane,
   REPORT_LABELS,
   REPORT_TITLE,
   reportDialog,
@@ -169,9 +170,7 @@ test(
     });
     await expect(newerSharing.getByRole("checkbox")).toHaveCount(3);
     await page.keyboard.press("Escape");
-    await page
-      .getByRole("button", { name: "Back to the conversation", exact: true })
-      .click();
+    await closeReportPane(page);
     const line = page.getByText(
       "Draft 1 is shared with everyone. This draft is not.",
       { exact: true },
@@ -187,9 +186,7 @@ test(
     await expect(
       reportPane(page).getByRole("button", { name: "Stop sharing draft 1" }),
     ).toHaveCount(0);
-    await page
-      .getByRole("button", { name: "Back to the conversation", exact: true })
-      .click();
+    await closeReportPane(page);
     await expect(line).toHaveCount(0);
   },
 );
