@@ -93,6 +93,7 @@ export default function NewAgentPage() {
   const threadId = useMemo(() => uuid(), []);
 
   const { thread, sendMessage } = useThreadStream({
+    replyInInterface: true,
     threadId: undefined,
     context: {
       mode: "flash",

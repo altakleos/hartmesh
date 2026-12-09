@@ -254,8 +254,15 @@ test.describe("Chat workspace", () => {
     await page.evaluate(() => {
       Reflect.set(window, "__blockComposerDraftStorage", true);
     });
+    const runRequest = page.waitForRequest((request) =>
+      request.method() === "POST" && request.url().endsWith("/runs/stream"),
+    );
     await textarea.fill("Send while storage is blocked");
     await textarea.press("Enter");
+
+    expect((await runRequest).postDataJSON()).toMatchObject({
+      context: { reply_in_interface: true },
+    });
 
     await expect
       .poll(() => submittedText, { timeout: 10_000 })

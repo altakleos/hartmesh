@@ -74,7 +74,9 @@ def _run(report, capsys, *argv: str) -> tuple[int, str, str]:
 
 
 def _build(report, capsys, out_dir: Path, *argv: str) -> tuple[int, str, str]:
-    return _run(report, capsys, "build", *argv, "--out", str(out_dir))
+    drafts = list((out_dir / ".cache/business-report").glob("*.current.json"))
+    number = _read_report(out_dir)["meta"]["draft"] + 1 if drafts else 1
+    return _run(report, capsys, "build", *argv, "--out", str(out_dir), "--draft", str(number))
 
 
 def _report_path(out_dir: Path) -> Path:
@@ -141,7 +143,7 @@ def august_report(report, tmp_path_factory) -> tuple[Path, dict]:
     """One build of the large fixture, shared by the read-only tests."""
 
     out_dir = tmp_path_factory.mktemp("august")
-    code = report.main(["build", str(LARGE_CSV), "--period", "2026-08", "--out", str(out_dir)])
+    code = report.main(["build", "--draft", "1", str(LARGE_CSV), "--period", "2026-08", "--out", str(out_dir)])
     assert code == 0
     return out_dir, _read_report(out_dir)
 
@@ -149,7 +151,7 @@ def august_report(report, tmp_path_factory) -> tuple[Path, dict]:
 @pytest.fixture(scope="module")
 def small_report(report, tmp_path_factory) -> tuple[Path, dict]:
     out_dir = tmp_path_factory.mktemp("small")
-    code = report.main(["build", str(SMALL_CSV), "--period", "2026-08", "--out", str(out_dir)])
+    code = report.main(["build", "--draft", "1", str(SMALL_CSV), "--period", "2026-08", "--out", str(out_dir)])
     assert code == 0
     return out_dir, _read_report(out_dir)
 
@@ -206,6 +208,7 @@ def test_script_installs_nothing_never_shells_out_and_runs_on_the_image_python()
         "business_report_charts.py",
         "business_report_common.py",
         "business_report_input_cache.py",
+        "business_report_narrow_charts.py",
         "business_report_presentation.py",
         "business_report_product.py",
         "business_report_publish.py",
@@ -559,7 +562,7 @@ def test_html_is_standalone_and_branded(report, small_report, tmp_path, capsys) 
     logo.write_bytes((_report_path(out_dir).parent / built["charts"][0]["png"]).read_bytes())
     (tenant / "brand.json").write_text(json.dumps({"company_name": "Example Services Co.", "logo": "logo.png", "colors": {"primary": "#0a6b3d", "secondary": "#9ccdb4"}}), encoding="utf-8")
 
-    code, out, err = _run(report, capsys, "render", str(_report_path(out_dir)), "--to", "html", "--tenant", str(tenant))
+    code, out, err = _run(report, capsys, "render", "--draft", "1", str(_report_path(out_dir)), "--to", "html", "--tenant", str(tenant))
     assert code == 0, err
     html_path = _report_path(out_dir).with_name(_report_path(out_dir).name.replace(".report.json", ".html"))
     html = html_path.read_text(encoding="utf-8")
@@ -574,7 +577,7 @@ def test_html_is_standalone_and_branded(report, small_report, tmp_path, capsys) 
 
 def test_docx_has_headings_tables_and_embedded_charts(report, small_report, capsys) -> None:
     out_dir, built = small_report
-    code, out, err = _run(report, capsys, "render", str(_report_path(out_dir)), "--to", "docx")
+    code, out, err = _run(report, capsys, "render", "--draft", "1", str(_report_path(out_dir)), "--to", "docx")
     assert code == 0, err
     docx_path = _report_path(out_dir).with_name(_report_path(out_dir).name.replace(".report.json", ".docx"))
     document = Document(str(docx_path))
@@ -597,7 +600,7 @@ def test_pdf_has_selectable_text_and_a_plausible_page_count(report, small_report
     except (ImportError, OSError) as error:  # missing wheel, or missing pango on this host
         pytest.skip(f"weasyprint unavailable here: {error}")
     out_dir, built = small_report
-    code, out, err = _run(report, capsys, "render", str(_report_path(out_dir)), "--to", "pdf")
+    code, out, err = _run(report, capsys, "render", "--draft", "1", str(_report_path(out_dir)), "--to", "pdf")
     assert code == 0, err
     pdf_path = _report_path(out_dir).with_name(_report_path(out_dir).name.replace(".report.json", ".pdf"))
     reader = PdfReader(str(pdf_path))
@@ -616,7 +619,7 @@ def test_xlsx_totals_are_live_formulas_and_text_stays_text(report, tmp_path, cap
     )
     code, out, err = _build(report, capsys, tmp_path / "out", str(path), "--period", "2026-08")
     assert code == 0, err
-    code, out, err = _run(report, capsys, "render", str(_report_path(tmp_path / "out")), "--to", "xlsx")
+    code, out, err = _run(report, capsys, "render", "--draft", "1", str(_report_path(tmp_path / "out")), "--to", "xlsx")
     assert code == 0, err
     xlsx_path = _report_path(tmp_path / "out").with_name(_report_path(tmp_path / "out").name.replace(".report.json", ".xlsx"))
     workbook = openpyxl.load_workbook(xlsx_path)
@@ -644,7 +647,7 @@ def test_xlsx_totals_are_live_formulas_and_text_stays_text(report, tmp_path, cap
 def test_the_same_numbers_appear_in_every_render(report, small_report, capsys) -> None:
     out_dir, built = small_report
     for target in ("html", "docx", "xlsx"):
-        code, out, err = _run(report, capsys, "render", str(_report_path(out_dir)), "--to", target)
+        code, out, err = _run(report, capsys, "render", "--draft", "1", str(_report_path(out_dir)), "--to", target)
         assert code == 0, err
     base = _report_path(out_dir).name.replace(".report.json", "")
     revenue = built["kpis"][0]["value"]
@@ -665,7 +668,7 @@ def test_render_never_rebuilds_and_never_touches_inputs(report, small_report, ca
     out_dir, built = small_report
     before = SMALL_CSV.read_bytes()
     report_before = _report_path(out_dir).read_bytes()
-    code, out, err = _run(report, capsys, "render", str(_report_path(out_dir)), "--to", "html")
+    code, out, err = _run(report, capsys, "render", "--draft", "1", str(_report_path(out_dir)), "--to", "html")
     assert code == 0, err
 
     assert SMALL_CSV.read_bytes() == before
@@ -896,7 +899,7 @@ def test_prose_command_updates_the_report_and_bumps_the_draft(report, capsys, tm
         encoding="utf-8",
     )
 
-    code, out, err = _run(report, capsys, "prose", str(_report_path(tmp_path / "out")), "--from", str(prose))
+    code, out, err = _run(report, capsys, "prose", "--draft", "2", str(_report_path(tmp_path / "out")), "--from", str(prose))
     assert code == 0, err
     updated = _read_report(tmp_path / "out")
     summary = next(section for section in updated["sections"] if section["id"] == "summary")
@@ -945,7 +948,7 @@ def test_preferences_apply_on_the_next_build_and_are_recorded(report, capsys, tm
 
     assert built["meta"]["preferences_applied"] == ["brand.primary", "exclusions[0]", "summary_length"]
     assert built["kpis"][1]["value"] == expected["jobs"] - expected["warranty"]
-    code, out, err = _run(report, capsys, "render", str(_report_path(tmp_path / "out")), "--to", "html")
+    code, out, err = _run(report, capsys, "render", "--draft", "1", str(_report_path(tmp_path / "out")), "--to", "html")
     assert code == 0, err
     html = _report_path(tmp_path / "out").with_name(_report_path(tmp_path / "out").name.replace(".report.json", ".html")).read_text(encoding="utf-8")
     assert "#0a6b3d" in html
@@ -1391,12 +1394,12 @@ def test_a_rebuild_retains_old_renders_separately_and_says_when_written_text_is_
     report_path = _report_path(tmp_path / "out")
     prose = tmp_path / "prose.json"
     prose.write_text(json.dumps({"summary": ["A short month."]}), encoding="utf-8")
-    code, out, err = _run(report, capsys, "prose", str(report_path), "--from", str(prose))
+    code, out, err = _run(report, capsys, "prose", "--draft", "2", str(report_path), "--from", str(prose))
     assert code == 0, err
     # Rendered after the prose step, because that step now clears the renders of
     # the draft it replaced too; these are the ones the rebuild has to clear.
     for target in ("html", "xlsx"):
-        code, out, err = _run(report, capsys, "render", str(_report_path(tmp_path / "out")), "--to", target)
+        code, out, err = _run(report, capsys, "render", "--draft", "2", str(_report_path(tmp_path / "out")), "--to", target)
         assert code == 0, err
 
     code, out, err = _build(report, capsys, tmp_path / "out", str(SMALL_CSV), "--period", "2026-08", "--exclude", "category=Warranty")
@@ -1431,7 +1434,7 @@ def test_prose_that_loses_every_sentence_keeps_the_built_summary(report, capsys,
     prose = tmp_path / "prose.json"
     prose.write_text(json.dumps({"summary": ["Churn fell to 8.25%."]}), encoding="utf-8")
 
-    code, out, err = _run(report, capsys, "prose", str(_report_path(tmp_path / "out")), "--from", str(prose))
+    code, out, err = _run(report, capsys, "prose", "--draft", "2", str(_report_path(tmp_path / "out")), "--from", str(prose))
     assert code == 0, err
     updated = _read_report(tmp_path / "out")
     assert next(section for section in updated["sections"] if section["id"] == "summary")["paragraphs"] == original
@@ -1462,7 +1465,7 @@ def test_show_prints_the_figures_without_the_rows(report, august_report, capsys)
 
 def test_xlsx_average_totals_are_ratios_and_every_sum_reconciles(report, small_report, capsys) -> None:
     out_dir, built = small_report
-    code, out, err = _run(report, capsys, "render", str(_report_path(out_dir)), "--to", "xlsx")
+    code, out, err = _run(report, capsys, "render", "--draft", "1", str(_report_path(out_dir)), "--to", "xlsx")
     assert code == 0, err
     workbook = openpyxl.load_workbook(_report_path(out_dir).with_name(_report_path(out_dir).name.replace(".report.json", ".xlsx")))
     by_person = next(section for section in built["sections"] if section["id"] == "by_person")
@@ -1516,7 +1519,7 @@ def test_group_tables_and_charts_are_capped_with_an_other_row(report, tmp_path, 
     assert table["totals"][1] == 300
     chart = next(chart for chart in built["charts"] if chart["id"] == "jobs_by_person")
     assert chart["spec"]["type"] == "bar"
-    code, out, err = _run(report, capsys, "render", str(_report_path(tmp_path / "out")), "--to", "docx")
+    code, out, err = _run(report, capsys, "render", "--draft", "1", str(_report_path(tmp_path / "out")), "--to", "docx")
     assert code == 0, err
 
 
@@ -1527,7 +1530,7 @@ def test_control_characters_and_long_cells_render_in_every_format(report, tmp_pa
     code, out, err = _build(report, capsys, tmp_path / "out", str(path), "--period", "2026-08")
     assert code == 0, err
     for target in ("html", "docx", "xlsx"):
-        code, out, err = _run(report, capsys, "render", str(_report_path(tmp_path / "out")), "--to", target)
+        code, out, err = _run(report, capsys, "render", "--draft", "1", str(_report_path(tmp_path / "out")), "--to", target)
         assert code == 0, (target, err)
     built = _read_report(tmp_path / "out")
     customers = [row[2] for row in built["rows"]["rows"]]
@@ -1544,20 +1547,20 @@ def test_render_reads_pictures_only_from_the_report_directory_and_the_tenant_bun
     tampered["charts"][0]["png"] = "/etc/hostname"
     tampered_path = tampered_dir / _report_path(out_dir).name
     tampered_path.write_text(json.dumps(copy_report), encoding="utf-8")
-    code, out, err = _run(report, capsys, "render", str(tampered_path), "--to", "html")
+    code, out, err = _run(report, capsys, "render", "--draft", "1", str(tampered_path), "--to", "html")
     assert code == 1
     assert "charts/" in err
 
     tampered["charts"][0]["png"] = "charts/../../etc/hostname"
     tampered_path.write_text(json.dumps(tampered), encoding="utf-8")
-    code, out, err = _run(report, capsys, "render", str(tampered_path), "--to", "html")
+    code, out, err = _run(report, capsys, "render", "--draft", "1", str(tampered_path), "--to", "html")
     assert code == 1
 
     tampered["charts"] = []
     for section in tampered["sections"]:
         section["charts"] = []
     tampered_path.write_text(json.dumps(tampered), encoding="utf-8")
-    code, out, err = _run(report, capsys, "render", str(tampered_path), "--to", "html")
+    code, out, err = _run(report, capsys, "render", "--draft", "1", str(tampered_path), "--to", "html")
     assert code == 0, err
     html = _rendered(tampered_dir, "html").read_text(encoding="utf-8")
     assert "data:" not in html
@@ -1567,7 +1570,7 @@ def test_render_reads_pictures_only_from_the_report_directory_and_the_tenant_bun
     tenant.mkdir()
     (tenant / "logo.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><image href="http://127.0.0.1:1/x.png"/></svg>', encoding="utf-8")
     (tenant / "brand.json").write_text(json.dumps({"company_name": "Example Services Co.", "logo": "logo.svg"}), encoding="utf-8")
-    code, out, err = _run(report, capsys, "render", str(_report_path(tampered_dir)), "--to", "html", "--tenant", str(tenant))
+    code, out, err = _run(report, capsys, "render", "--draft", "1", str(_report_path(tampered_dir)), "--to", "html", "--tenant", str(tenant))
     assert code == 0, err
     html = _rendered(tampered_dir, "html").read_text(encoding="utf-8")
     assert "svg" not in html and "127.0.0.1" not in html and "Example Services Co." in html
@@ -1594,12 +1597,16 @@ def test_pdf_rendering_refuses_every_url_that_is_not_inline_data(report) -> None
 
 
 def _rendered(out_dir: Path, target: str) -> Path:
-    return _report_path(out_dir).with_name(_report_path(out_dir).name.replace(".report.json", f".{target}"))
+    path = _report_path(out_dir)
+    number = json.loads(path.read_bytes())["meta"]["draft"]
+    stem = path.name.removesuffix(".report.json")
+    suffix = f"-{number}" if number > 1 else ""
+    return path.with_name(f"{stem}{suffix}.{target}")
 
 
 def test_render_writes_every_named_format_in_one_run(report, small_report, capsys) -> None:
     out_dir, _built = small_report
-    code, out, err = _run(report, capsys, "render", str(_report_path(out_dir)), "--to", "pdf,docx,xlsx")
+    code, out, err = _run(report, capsys, "render", "--draft", "1", str(_report_path(out_dir)), "--to", "pdf,docx,xlsx")
 
     assert code == 0, err
     for target in ("pdf", "docx", "xlsx"):
@@ -1610,7 +1617,7 @@ def test_render_writes_every_named_format_in_one_run(report, small_report, capsy
 def test_render_all_means_the_three_formats_the_user_is_given(report, tmp_path, capsys) -> None:
     out_dir = tmp_path / "all"
     assert _build(report, capsys, out_dir, str(SMALL_CSV), "--period", "2026-08")[0] == 0
-    code, out, err = _run(report, capsys, "render", str(_report_path(out_dir)), "--to", "all")
+    code, out, err = _run(report, capsys, "render", "--draft", "1", str(_report_path(out_dir)), "--to", "all")
 
     assert code == 0, err
     for target in ("pdf", "docx", "xlsx"):
@@ -1623,7 +1630,7 @@ def test_an_unknown_render_target_is_refused_before_a_file_is_written(report, sm
     out_dir, _built = small_report
 
     before = {str(p): p.read_bytes() for p in out_dir.rglob("*") if p.is_file()}
-    code, _out, err = _run(report, capsys, "render", str(_report_path(out_dir)), "--to", "pdf,jpeg")
+    code, _out, err = _run(report, capsys, "render", "--draft", "1", str(_report_path(out_dir)), "--to", "pdf,jpeg")
 
     assert code != 0
     assert "jpeg" in err
@@ -1673,7 +1680,7 @@ def test_prose_renders_in_the_same_run_when_asked(report, tmp_path, capsys) -> N
     prose = tmp_path / "prose.json"
     prose.write_text(json.dumps({"summary": ["A quiet month."]}), encoding="utf-8")
 
-    code, out, err = _run(report, capsys, "prose", str(_report_path(tmp_path / "out")), "--from", str(prose), "--render", "pdf,docx,xlsx")
+    code, out, err = _run(report, capsys, "prose", "--draft", "2", str(_report_path(tmp_path / "out")), "--from", str(prose), "--render", "pdf,docx,xlsx")
 
     assert code == 0, err
     for target in ("pdf", "docx", "xlsx"):
@@ -1685,14 +1692,14 @@ def test_prose_renders_in_the_same_run_when_asked(report, tmp_path, capsys) -> N
 def test_prose_keeps_previous_renders_separate_from_the_new_draft(report, tmp_path, capsys) -> None:
     code, _out, err = _build(report, capsys, tmp_path / "out", str(SMALL_CSV), "--period", "2026-08")
     assert code == 0, err
-    code, _out, err = _run(report, capsys, "render", str(_report_path(tmp_path / "out")), "--to", "pdf")
+    code, _out, err = _run(report, capsys, "render", "--draft", "1", str(_report_path(tmp_path / "out")), "--to", "pdf")
     assert code == 0, err
     old_pdf = _rendered(tmp_path / "out", "pdf")
     old_bytes = old_pdf.read_bytes()
     prose = tmp_path / "prose.json"
     prose.write_text(json.dumps({"summary": ["A quiet month."]}), encoding="utf-8")
 
-    code, out, err = _run(report, capsys, "prose", str(_report_path(tmp_path / "out")), "--from", str(prose))
+    code, out, err = _run(report, capsys, "prose", "--draft", "2", str(_report_path(tmp_path / "out")), "--from", str(prose))
 
     assert code == 0, err
     # The PDF still said what draft 1 said; a stale render must not survive to
@@ -1708,7 +1715,7 @@ def test_prose_prints_the_text_the_report_now_carries(report, tmp_path, capsys) 
     prose = tmp_path / "prose.json"
     prose.write_text(json.dumps({"summary": ["A quiet month."], "actions": ["Chase the unpaid invoices."]}), encoding="utf-8")
 
-    code, out, err = _run(report, capsys, "prose", str(_report_path(tmp_path / "out")), "--from", str(prose), "--render", "pdf")
+    code, out, err = _run(report, capsys, "prose", "--draft", "2", str(_report_path(tmp_path / "out")), "--from", str(prose), "--render", "pdf")
 
     assert code == 0, err
     # Nothing to go looking for in the JSON: the run says what it wrote.
@@ -1769,7 +1776,7 @@ def test_render_to_a_chosen_name_writes_it_beside_the_report(report, small_repor
     out_dir, _built = small_report
     chosen = out_dir / "one-off.pdf"
 
-    code, out, err = _run(report, capsys, "render", str(_report_path(out_dir)), "--to", "pdf", "--out", str(chosen))
+    code, out, err = _run(report, capsys, "render", "--draft", "1", str(_report_path(out_dir)), "--to", "pdf", "--out", str(chosen))
 
     assert code == 0, err
     assert chosen.is_file()
@@ -1779,7 +1786,7 @@ def test_render_to_a_chosen_name_writes_it_beside_the_report(report, small_repor
 def test_one_chosen_name_cannot_take_several_formats(report, small_report, capsys) -> None:
     out_dir, _built = small_report
 
-    code, _out, err = _run(report, capsys, "render", str(_report_path(out_dir)), "--to", "pdf,docx", "--out", str(out_dir / "one.pdf"))
+    code, _out, err = _run(report, capsys, "render", "--draft", "1", str(_report_path(out_dir)), "--to", "pdf,docx", "--out", str(out_dir / "one.pdf"))
 
     assert code != 0
     assert "--out" in err
@@ -1802,7 +1809,7 @@ def test_a_render_this_skill_did_not_write_is_left_alone_and_not_offered(report,
     prose = tmp_path / "prose.json"
     prose.write_text(json.dumps({"summary": ["A quiet month."]}), encoding="utf-8")
 
-    code, out, err = _run(report, capsys, "prose", str(report_path), "--from", str(prose))
+    code, out, err = _run(report, capsys, "prose", "--draft", "2", str(report_path), "--from", str(prose))
 
     assert code == 0, err
     assert theirs.read_bytes() == b"%PDF-1.4 the user's own copy"
@@ -1893,7 +1900,7 @@ def test_render_in_a_later_turn_hands_the_report_over_with_its_renders(report, s
     old = time.time() - 3600
     os.utime(path, (old, old))
 
-    code, out, err = _run(report, capsys, "render", str(path), "--to", "pdf,docx,xlsx")
+    code, out, err = _run(report, capsys, "render", "--draft", "1", str(path), "--to", "pdf,docx,xlsx")
 
     assert code == 0, err
     assert path.read_bytes() == before, "the same report, byte for byte"
@@ -1985,7 +1992,7 @@ def test_a_bundle_whose_logo_is_missing_still_brands_the_report_with_the_name(re
     assert code == 0, err
     built = _read_report(out_dir)
     assert built["meta"]["brand"] == {"company": "Example Services Co.", "primary": "#0a6b3d", "secondary": "#9ccdb4", "logo": None}
-    code, _out, err = _run(report, capsys, "render", str(_report_path(out_dir)), "--to", "html", "--tenant", str(tenant))
+    code, _out, err = _run(report, capsys, "render", "--draft", "1", str(_report_path(out_dir)), "--to", "html", "--tenant", str(tenant))
     assert code == 0, err
     html = _report_path(out_dir).with_name(_report_path(out_dir).name.replace(".report.json", ".html")).read_text(encoding="utf-8")
     assert "Example Services Co." in html
@@ -2075,7 +2082,7 @@ def test_present_on_a_render_command_line_is_refused_with_the_fix(report, small_
 def test_the_refusal_reaches_the_command_line_the_model_actually_runs(report, tmp_path, monkeypatch, capsys) -> None:
     """``python report.py …`` reaches ``main()`` with no argument list."""
     out_dir = tmp_path / "2026-08-business-review"
-    monkeypatch.setattr(sys, "argv", ["report.py", "build", str(SMALL_CSV), "--out", str(out_dir), "--present", str(out_dir / "x.pdf")])
+    monkeypatch.setattr(sys, "argv", ["report.py", "build", "--draft", "1", str(SMALL_CSV), "--out", str(out_dir), "--present", str(out_dir / "x.pdf")])
 
     code = report.main()
 
@@ -2089,7 +2096,7 @@ def test_present_after_the_end_of_options_marker_is_a_file_name(report, tmp_path
     # argparse then treats it as the file it is, and the build says it cannot
     # read it rather than naming the bash tool.
     out_dir = tmp_path / "out"
-    code, _out, err = _run(report, capsys, "build", "--out", str(out_dir), "--", "--present")
+    code, _out, err = _run(report, capsys, "build", "--draft", "1", "--out", str(out_dir), "--", "--present")
 
     assert code != 0
     assert "bash tool" not in err
@@ -2101,7 +2108,7 @@ def test_an_unrelated_unknown_option_keeps_argparses_refusal(report, tmp_path, c
     out_dir = tmp_path / "out"
 
     with pytest.raises(SystemExit) as raised:
-        report.main(["build", str(SMALL_CSV), "--out", str(out_dir), "--attach", "x.pdf"])
+        report.main(["build", "--draft", "1", str(SMALL_CSV), "--out", str(out_dir), "--attach", "x.pdf"])
 
     err = capsys.readouterr().err
     assert raised.value.code == 2
@@ -2120,7 +2127,9 @@ def test_the_doc_shows_present_beside_command_in_one_call(report) -> None:
     call = next((block for block in calls if "command" in block), None)
     assert call is not None, "no example shows the bash call as one object"
 
-    assert set(call) == {"command", "present"}
+    assert set(call) == {"command", "description", "present"}
+    assert call["description"] == "Building the August 2026 business review from export.xlsx"
+    assert "--" not in call["description"] and "/" not in call["description"]
     words = shlex.split(call["command"])
     assert "build" in words and "--present" not in words
     assert words[words.index("--render") + 1] == "pdf,docx,xlsx"
@@ -2344,7 +2353,7 @@ def test_person_trend_is_a_saved_chart_choice_with_matching_downloads(report, tm
     tenant.mkdir()
     (tenant / "brand.json").write_text('{"colors":{"primary":"#889944"}}', encoding="utf-8")
     source.unlink()
-    assert _run(report, capsys, "render", str(path), "--tenant", str(tenant), "--to", "docx")[0] == 0
+    assert _run(report, capsys, "render", "--draft", "1", str(path), "--tenant", str(tenant), "--to", "docx")[0] == 0
     new_path = _report_path(root)
     assert json.loads(new_path.read_bytes()) == built
     assert (new_path.parent / built["charts"][0]["png"]).read_bytes() != old_png

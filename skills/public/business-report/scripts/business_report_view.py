@@ -58,23 +58,29 @@ def _reference(name: str, *, sibling: bool = False) -> str:
     return name
 
 
+def _subtitle(meta: dict) -> str:
+    period = meta["period"]["label"]
+    return f"{meta['company']} · {period}" if meta.get("company") else period
+
+
+def _saved_company_label(report: dict) -> str | None:
+    meta = report["meta"]
+    label = meta.get("brand", {}).get("company")
+    return f"Saved label: {label}" if label and label != meta.get("company") else None
+
+
 def _base(report: dict, source_name: str, names: list[str]) -> dict:
     if len(names) > 16 or len(set(names)) != len(names):
         raise ValueError("Preview exports must be explicit and unique.")
     export_order = {extension: index for index, extension in enumerate(LABELS)}
     names = sorted(names, key=lambda name: export_order.get(PurePosixPath(name).suffix, len(export_order)))
     meta = report["meta"]
-    subtitle = f"{meta['period']['label']} · {meta['currency']['code']} · Draft {meta['draft']}"
-    if meta.get("company"):
-        subtitle = f"{meta['company']} · {subtitle}"
-    saved_label = meta.get("brand", {}).get("company")
-    if saved_label and saved_label != meta.get("company"):
-        subtitle = f"Saved label: {saved_label} · {subtitle}"
     view = {
         "format": "hartmesh.artifact-view",
-        "version": 1,
+        "version": 2,
         "title": meta["title"],
-        "subtitle": subtitle,
+        "subtitle": _subtitle(meta),
+        "revision": {"series": source_name.removesuffix(".report.json"), "number": meta["draft"]},
         "primary_source": {"path": _reference(source_name, sibling=True)},
         "destination": {"collection": "Reports"},
         "blocks": [],
@@ -282,6 +288,8 @@ def _full(view: dict, report: dict, choices: list[str], pictures: dict[str, str]
         add(
             {"type": "facts", "items": [_fact(kpi, currency) for kpi in report["kpis"]]}
         )
+    if label := _saved_company_label(report):
+        add({"type": "text", "paragraphs": [_text(label, 4096)]})
     if choices:
         add(_preference_block(choices))
     for block in _checks(report):
@@ -362,6 +370,8 @@ def _concise(view: dict, report: dict, choices: list[str]) -> dict:
             continue
     if items:
         view["blocks"].append({"type": "facts", "items": items})
+    if label := _saved_company_label(report):
+        view["blocks"].append({"type": "text", "paragraphs": [_short(label, 4096)]})
     if choices:
         view["blocks"].append(_preference_block(choices))
     view["blocks"].extend(_checks(report, concise=True))
@@ -391,3 +401,41 @@ def serialize_view(report: dict, source_name: str, names: list[str], preferences
         if len(content) > MAX_BYTES:
             raise _PreviewLimit("Even the concise preview exceeds one MiB.")
         return content
+
+
+def serialize_withheld_view(report: dict) -> bytes:
+    title = _short(report["meta"]["title"], 256)
+    checks = report["checks"]
+    ordered = sorted(checks, key=lambda check: check["status"] != "fail")[:32]
+    notices = []
+    for check in ordered:
+        text = check["text"]
+        if check["status"] == "fail":
+            text = text.removesuffix(" The report was withheld.")
+            if check["id"] == "totals_reconcile":
+                # The command retains the complete reconciliation details.
+                text = text.split(", the ", 1)[0].removesuffix(".") + "."
+        notices.append(_notice(TONES[check["status"]], _short(text, 4096)))
+    notices[0]["heading"] = "Checks"
+    blocks = [*notices, {
+        "type": "list",
+        "heading": "What you can do",
+        "items": [
+            "Export the file again from your job software and attach it here, then ask for the report again.",
+            "If the totals still do not match, tell whoever supports this service for you, and give them the two totals above.",
+        ],
+    }]
+    inputs = _inputs(report, _short)
+    if inputs:
+        blocks.append(inputs)
+    return _encode(
+        {
+            "format": "hartmesh.artifact-view",
+            "version": 2,
+            "title": title,
+            "subtitle": _short(_subtitle(report["meta"]), 512),
+            "outcome": "withheld",
+            "blocks": blocks,
+            "exports": [],
+        }
+    )

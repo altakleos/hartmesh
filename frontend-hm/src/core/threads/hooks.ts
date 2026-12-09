@@ -127,6 +127,7 @@ export type ThreadStreamOptions = {
   onSend?: (threadId: string) => void;
   inlineSendFailures?: boolean;
   conversationView?: boolean;
+  replyInInterface?: boolean;
   firstReplyAccount?: string;
   onStart?: (threadId: string, runId: string) => void;
   /** Every admitted run; onStart retains its once-per-conversation behavior. */
@@ -1917,6 +1918,7 @@ export function useThreadStream({
   onSend,
   inlineSendFailures = false,
   conversationView = false,
+  replyInInterface = false,
   firstReplyAccount,
   onStart,
   onAdmitted,
@@ -3461,6 +3463,7 @@ export function useThreadStream({
               getThreadEffortOverride(threadId),
               extraContext,
             ),
+            reply_in_interface: replyInInterface || undefined,
             thread_id: threadId,
           },
         });
@@ -3530,6 +3533,7 @@ export function useThreadStream({
       thread,
       t,
       context,
+      replyInInterface,
       queryClient,
       humanMessageCount,
       persistedMessages,
@@ -3629,6 +3633,7 @@ export function useThreadStream({
               context.mode,
               getThreadEffortOverride(threadId),
             ),
+            reply_in_interface: replyInInterface || undefined,
             thread_id: threadId,
           },
         });
@@ -3665,7 +3670,7 @@ export function useThreadStream({
         sendInFlightRef.current = false;
       }
     },
-    [context, humanMessageCount, persistedMessages, queryClient, t, thread],
+    [context, replyInInterface, humanMessageCount, persistedMessages, queryClient, t, thread],
   );
 
   const regenerateMessage = useCallback(

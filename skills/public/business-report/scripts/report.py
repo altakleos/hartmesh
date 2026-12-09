@@ -4,10 +4,10 @@
 Commands (see SKILL.md for the workflow):
 
     report.py inspect <files…>                       schema, roles, period and currency guesses
-    report.py build   <files…> --period P --out DIR  report.json, charts/*.png, checks.json
-    report.py show    <report.json>                  the figures, checks and notes, without the rows
-    report.py prose   <report.json> --from prose.json  model-written text, numbers verified
-    report.py render  <report.json> --to pdf,docx,xlsx   every named format in one run
+    report.py build   <files…> --period P --out DIR --draft N   report, charts and checks
+    report.py show    <report.json>                             figures, checks and notes
+    report.py prose   <report.json> --from prose.json --draft N  verified model-written text
+    report.py render  <report.json> --to pdf,docx,xlsx --draft N  all requested formats
     report.py checks  <report.json> <files…>         re-run the checks on their own
 
 Everything the renderers show comes from one report.json, so the HTML, PDF,
@@ -91,7 +91,7 @@ try:
     from business_report_product import _read as read_snapshot, _unique
     from business_report_presentation import MEMBER as PRESENTATION_MEMBER, capture_presentation, check_tenant_selectors
     from business_report_charts import stage_charts as stage_retained_charts, write_data as write_chart_data
-    from business_report_publish import STATE_DIR, bundle_manifest, current_identity, current_report, publication_lock, publication_root, publish_bundle, require_current, retained_presentation, sync_directory, write_json
+    from business_report_publish import STATE_DIR, bundle_manifest, current_identity, current_report, publication_lock, publication_root, publish_bundle, publish_withheld_view, presented_stem, require_current, retained_presentation, sync_directory, write_json
     from business_report_render import chart_path as chart_path, draw_charts, fetch_inline_only, render
     from business_report_sections import SECTION_BUILDERS, TABLE_ROW_LIMIT, build_report
 except ImportError as error:
@@ -1391,15 +1391,26 @@ def _report_base_name(out_dir: Path, override: str | None) -> str:
     return slugify(out_dir.resolve().name) or "report"
 
 
-def _existing_report(path: Path) -> dict | None:
-    if not path.is_file():
-        return None
+class DraftNumberMismatch(InputError):
+    pass
+
+
+def _expect_draft(supplied: int, expected: int) -> None:
+    if supplied != expected:
+        raise DraftNumberMismatch(f"This command would write draft {expected}, but --draft specified {supplied}. Nothing was written.")
+
+
+def _current_build_source(root: Path, base: str):
+    previous = current_report(root, base, verify=False)
+    if previous is None:
+        return None, None
+    raw = previous.read_bytes()
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        int(data["meta"]["draft"])
-        return data
-    except (ValueError, KeyError, TypeError, json.JSONDecodeError):
-        return None
+        report = json.loads(raw)
+        int(report["meta"]["draft"])
+    except (ValueError, KeyError, TypeError):
+        report = None
+    return report, (str(previous.resolve()), hashlib.sha256(raw).hexdigest())
 
 
 def _write_json(path: Path, data) -> None:
@@ -1447,8 +1458,8 @@ def _render_base(report_path: Path) -> tuple[Path, str]:
     return report_path.parent, name[: -len(REPORT_SUFFIX)] if name.endswith(REPORT_SUFFIX) else report_path.stem
 
 
-def _render_name(report_path: Path, target: str) -> str:
-    return f"{_render_base(report_path)[1]}.{target}"
+def _render_name(report_path: Path, target: str, draft: int) -> str:
+    return f"{presented_stem(_render_base(report_path)[1], draft)}.{target}"
 
 
 def read_render_manifest(report_path: Path) -> list[str]:
@@ -1473,8 +1484,9 @@ def read_render_manifest(report_path: Path) -> list[str]:
     names = data.get("files")
     if not isinstance(names, list):
         return []
-    known = [f"{base}.{target}" for target in TARGET_ORDER]
-    return [name for name in known if name in names]
+    draft = data.get("draft")
+    stems = [presented_stem(base, draft), base] if type(draft) is int and draft > 1 else [base]
+    return [name for target in TARGET_ORDER for stem in stems if (name := f"{stem}.{target}") in names]
 
 
 def unowned_renders(report_path: Path) -> list[str]:
@@ -1492,14 +1504,14 @@ def print_unowned_renders(report_path: Path) -> None:
         print(f"Note: {name} sits beside this report but was not written by it; it may show a different draft.")
 
 
-def print_rendered(report_path: Path, targets: list[str]) -> None:
-    view_path = report_path.parent / f"{report_path.name.removesuffix(REPORT_SUFFIX)}.view.json"
+def print_rendered(report_path: Path, targets: list[str], draft: int) -> None:
+    view_path = report_path.parent / _render_name(report_path, "view.json", draft)
     if view_path.is_file():
         print(f"Preview: {view_path}")
     else:
         print(f"Preview unavailable; ordinary report: {report_path}")
     for target in targets:
-        print(f"Rendered {target}: {report_path.parent / _render_name(report_path, target)}")
+        print(f"Rendered {target}: {report_path.parent / _render_name(report_path, target, draft)}")
 
 
 def command_inspect(args) -> int:
@@ -1510,6 +1522,11 @@ def command_inspect(args) -> int:
 
 
 def command_build(args) -> int:
+    out_dir = Path(args.out)
+    base = _report_base_name(out_dir, args.name)
+    previous, expected = _current_build_source(out_dir, base)
+    preceding_number = int(previous["meta"]["draft"]) if previous else 0
+    _expect_draft(args.draft, preceding_number + 1)
     tenant_dir = resolve_tenant_dir(args.tenant)
     presentation = operation_presentation(tenant_dir)
     product_identity = presentation.product_identity
@@ -1551,18 +1568,21 @@ def command_build(args) -> int:
     mapping_override = _load_json_file(args.mapping, "mapping file") if args.mapping else None
     targets = parse_targets(args.render, "--render")
     ctx = prepare(args.files, args.period, options, mapping_override, profile, cache=True)
-    out_dir = Path(args.out)
-    base = _report_base_name(out_dir, options.name)
-    with publication_lock(out_dir, base):
-        previous_path = current_report(out_dir, base, verify=False)
-        previous = _existing_report(previous_path) if previous_path else None
-        if previous and previous["meta"]["period"]["key"] != ctx.period.key:
-            raise InputError(f"{out_dir} holds the {previous['meta']['period']['label']} report; build {ctx.period.label} into its own --out directory.")
-        expected = current_identity(out_dir, base, verify=False)
-    report, charts = build_report(ctx, int(previous["meta"]["draft"]) if previous else 0, compute_checks)
+    if previous and previous["meta"]["period"]["key"] != ctx.period.key:
+        raise InputError(f"{out_dir} holds the {previous['meta']['period']['label']} report; build {ctx.period.label} into its own --out directory.")
+    report, charts = build_report(ctx, preceding_number, compute_checks)
     report["meta"]["preferences_applied"] = applied
     if any(check["status"] == "fail" for check in report["checks"]):
+        withheld_view = publish_withheld_view(
+            out_dir,
+            base,
+            report,
+            bundle_id=args.bundle_id,
+            predicted_draft=args.draft,
+            expected_current=expected,
+        )
         _write_json(out_dir / "checks.json", report["checks"])
+        print(f"Checks: {withheld_view}")
         failed = next(check for check in report["checks"] if check["status"] == "fail")
         sys.stderr.write(f"Report withheld: {failed['text']}\n")
         return EXIT_WITHHELD
@@ -1597,9 +1617,9 @@ def command_build(args) -> int:
     print(show_report(report))
     if report["charts"]:
         print("Charts: " + ", ".join(chart["png"] for chart in report["charts"]))
-    print_rendered(report_path, targets)
-    if previous_path:
-        print_unowned_renders(previous_path)
+    print_rendered(report_path, targets, args.draft)
+    if expected:
+        print_unowned_renders(Path(expected[0]))
     return EXIT_OK
 
 
@@ -1650,17 +1670,16 @@ def _stage_report_charts(report, source, stage, presentation, preferences):
 def _source_report(path: Path):
     root = publication_root(path)
     base = _render_base(path)[1]
-    with publication_lock(root, base):
-        require_current(root, base, path)
-        manifest = bundle_manifest(path) if path.parent.parent.name == "drafts" else None
-        content = path.read_bytes()
-        if manifest and hashlib.sha256(content).hexdigest() != manifest["sha256"][path.name]:
-            raise InputError("The report changed while reading. Retry from a verified draft.")
-        report = json.loads(content)
-        if not isinstance(report, dict) or report.get("version") != 1 or not isinstance(report.get("meta"), dict):
-            raise InputError("This is not a version 1 report produced by this skill.")
-        expected = (str(path.resolve()), hashlib.sha256(content).hexdigest()) if current_report(root, base) else None
-        return report, root, base, expected
+    require_current(root, base, path)
+    manifest = bundle_manifest(path) if path.parent.parent.name == "drafts" else None
+    content = path.read_bytes()
+    if manifest and hashlib.sha256(content).hexdigest() != manifest["sha256"][path.name]:
+        raise InputError("The report changed while reading. Retry from a verified draft.")
+    report = json.loads(content)
+    if not isinstance(report, dict) or report.get("version") != 1 or not isinstance(report.get("meta"), dict):
+        raise InputError("This is not a version 1 report produced by this skill.")
+    expected = (str(path.resolve()), hashlib.sha256(content).hexdigest()) if current_report(root, base) else None
+    return report, root, base, expected
 
 
 def command_prose(args) -> int:
@@ -1684,6 +1703,7 @@ def command_prose(args) -> int:
         raise InputError("Give --from prose.json, --summary text or --action text.")
     targets = parse_targets(args.render, "--render")
     report, root, base, expected = _source_report(report_path)
+    _expect_draft(args.draft, report["meta"]["draft"] + 1)
     saved_preferences, effective_preferences = _retained_preferences(report_path)
     presentation = presentation_with_preferences(presentation, effective_preferences)
     renderer = partial(render, product_identity=product_identity, presentation=presentation)
@@ -1702,7 +1722,7 @@ def command_prose(args) -> int:
     # not-included items are what the user has to be told about this draft.
     print()
     print(show_report(updated))
-    print_rendered(published, targets)
+    print_rendered(published, targets, args.draft)
     print_unowned_renders(report_path)
     return EXIT_OK
 
@@ -1718,6 +1738,7 @@ def command_render(args) -> int:
         raise InputError("--out names one export; use one --to target without --bundle-id.")
     report_path = Path(args.report)
     report, root, base, expected = _source_report(report_path)
+    _expect_draft(args.draft, report["meta"]["draft"])
     saved_preferences, effective_preferences = _retained_preferences(report_path)
     presentation = presentation_with_preferences(presentation, effective_preferences)
     renderer = partial(render, product_identity=product_identity, presentation=presentation)
@@ -1752,10 +1773,10 @@ def command_render(args) -> int:
     # Only hash-verified bundle members may be carried. Legacy filename-only
     # manifests do not establish which report supplied a format's numbers.
     carry = read_render_manifest(report_path) if report_path.parent.parent.name == "drafts" else []
-    carry = [name for name in carry if name not in {_render_name(report_path, target) for target in targets}]
+    carry = [name for name in carry if Path(name).suffix[1:] not in targets]
     published = publish_bundle(root, base, report, targets, tenant_dir, renderer, lambda stage: _stage_report_charts(report, report_path, stage, presentation, saved_preferences), bundle_id=args.bundle_id, expected_current=expected, source=report_path, carry=carry, product_identity=product_identity, presentation=presentation)
     print(f"Report: {published}")
-    print_rendered(published, targets)
+    print_rendered(published, targets, args.draft)
     print_unowned_renders(report_path)
     return EXIT_OK
 
@@ -1852,7 +1873,7 @@ def build_parser() -> argparse.ArgumentParser:
     build_parser_.add_argument("--company", help="Company name shown on the report")
     build_parser_.add_argument("--currency", help="Three-letter code when the file does not say")
     build_parser_.add_argument("--name", help="Base file name (default: the name of the --out directory)")
-    build_parser_.add_argument("--draft", type=int, help="Draft number (default: previous draft in --out plus one)")
+    build_parser_.add_argument("--draft", type=int, required=True, help="Expected draft number: 1 for the first build, then one above the current draft")
     build_parser_.add_argument("--short", action="store_true", help="One-sentence summary")
     build_parser_.add_argument("--render", action="append", help="Render in the same run: pdf,docx,xlsx or all; repeatable")
     build_parser_.add_argument("--bundle-id", help="New immutable draft directory name; choose a unique name to know presented paths in advance")
@@ -1869,6 +1890,7 @@ def build_parser() -> argparse.ArgumentParser:
     prose_parser.add_argument("--action", action="append", help="An action bullet; repeatable")
     prose_parser.add_argument("--render", action="append", help="Render the new draft in the same run: pdf,docx,xlsx or all; repeatable")
     prose_parser.add_argument("--tenant", help="Tenant bundle directory for the logo and colours (default: /mnt/tenant when present)")
+    prose_parser.add_argument("--draft", type=int, required=True, help="Expected draft number: one above the source draft")
     prose_parser.add_argument("--bundle-id", help="New immutable draft directory name; choose a unique name to know presented paths in advance")
     prose_parser.set_defaults(handler=command_prose)
 
@@ -1877,6 +1899,7 @@ def build_parser() -> argparse.ArgumentParser:
     render_parser.add_argument("--to", required=True, action="append", help="html, pdf, docx, xlsx, a comma-separated list of them, or all (pdf, docx and xlsx); repeatable")
     render_parser.add_argument("--out", help="Output path (default: next to the report)")
     render_parser.add_argument("--tenant", help="Tenant bundle directory for the logo and colours (default: /mnt/tenant when present)")
+    render_parser.add_argument("--draft", type=int, required=True, help="Expected draft number: the source draft")
     render_parser.add_argument("--bundle-id", help="New immutable draft directory name; choose a unique name to know presented paths in advance")
     render_parser.set_defaults(handler=command_render)
 
@@ -1932,6 +1955,9 @@ def main(argv: list[str] | None = None) -> int:
     except DecisionNeeded as decision:
         sys.stderr.write(f"Decision needed: {decision.question}\n{json.dumps(decision.details, indent=2, ensure_ascii=False)}\n")
         return EXIT_DECISION_NEEDED
+    except DraftNumberMismatch as error:
+        sys.stderr.write(f"report.py: error: {error}\n")
+        return EXIT_USAGE
     except (InputError, settings.SettingsError) as error:
         sys.stderr.write(f"Error: {error}\n")
         return EXIT_WITHHELD

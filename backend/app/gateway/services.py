@@ -45,7 +45,7 @@ from app.gateway.internal_auth import (
 )
 from app.gateway.knowledge_scope_admission import admit_message_knowledge_scope
 from app.gateway.run_models import RunCreateRequest
-from app.gateway.run_origin import resolve_request_origin
+from app.gateway.run_origin import INTERFACE_REQUEST, REPLY_DESTINATION, resolve_request_origin, stamp_reply_destination
 from app.gateway.utils import sanitize_log_param
 from app.mcp_tasks.errors import PermanentNotificationError
 from deerflow.agents.human_input import HumanInputResponse, extract_unanswered_human_input_request, read_human_input_response
@@ -3131,6 +3131,8 @@ async def _start_run(
         # body.config["metadata"] into the live config, so the second pop below
         # is what keeps a forged value out of the live run config.
         run_metadata = _admit_scheduler_metadata(_without_output_proof_claims(_without_channel_marker(body.metadata)), trusted=scheduled_task_runtime is not None)
+        run_metadata.pop(REPLY_DESTINATION, None)
+        run_metadata.pop(INTERFACE_REQUEST, None)
         run_metadata.pop(PACKAGE_TURN_KEY, None)
         run_metadata.pop(DEERFLOW_ORIGIN_KEY, None)
         if origin is not None:
@@ -3166,6 +3168,7 @@ async def _start_run(
         # that carries agent configuration (model_name, thinking_enabled, etc.).
         # Only agent-relevant keys are forwarded; unknown keys (e.g. thread_id) are ignored.
         merge_run_context_overrides(config, getattr(body, "context", None), internal=is_internal_caller)
+        stamp_reply_destination(config, request, getattr(body, "context", None), origin)
         if not is_internal_caller:
             # ``body.config`` is free-form and copied verbatim by
             # ``build_run_config``; scrub internal-only keys smuggled there.

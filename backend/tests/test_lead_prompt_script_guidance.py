@@ -197,3 +197,21 @@ def test_lead_agent_tells_the_prompt_whether_it_binds_bash(monkeypatch, bootstra
 
     assert len(prompt_calls) == 1
     assert prompt_calls[0]["bash_available"] is expected
+
+
+@pytest.mark.parametrize(
+    ("destination", "line"),
+    [
+        ("interface", "Your reply is read in the product interface, which displays returned result views and lets the reader open and download their files."),
+        ("chat", "Your reply is read in a chat app. Returned files arrive as attachments and result views are not displayed, so put what matters in your reply."),
+        (None, None),
+    ],
+)
+def test_reply_statement_only_adds_the_destination_line(render, destination, line):
+    original = render()
+    candidate = render(reply_destination=destination)
+    if line:
+        assert candidate.count(line) == 1
+        assert candidate.removesuffix(f"\n\n{line}").encode() == original.encode()
+    else:
+        assert candidate.encode() == original.encode()

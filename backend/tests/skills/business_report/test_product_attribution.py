@@ -214,7 +214,7 @@ def test_real_html_pdf_keep_business_context_and_capture_once(reader, tmp_path, 
         return result
 
     monkeypatch.setattr(report, "render", remove_after_first)
-    assert report.main(["build", str(FIXTURE), "--period", "2026-08", "--company", "Example Report Subject", "--out", str(root), "--bundle-id", "initial", "--render", "html,pdf"]) == 0
+    assert report.main(["build", "--draft", "1", str(FIXTURE), "--period", "2026-08", "--company", "Example Report Subject", "--out", str(root), "--bundle-id", "initial", "--render", "html,pdf"]) == 0
     assert len(calls) == 2 and calls[0] is calls[1]
     source = current(root)
     html = source.with_name("out.html").read_text(encoding="utf-8")
@@ -228,7 +228,7 @@ def test_real_html_pdf_keep_business_context_and_capture_once(reader, tmp_path, 
     assert "product-identity.json" in manifest["sha256"]
     assert json.loads(source.read_text(encoding="utf-8"))["meta"]["company"] == "Example Report Subject"
     before = public_bytes(root)
-    assert report.main(["render", str(source), "--to", "html,pdf", "--bundle-id", "invalid"]) == 1
+    assert report.main(["render", "--draft", "1", str(source), "--to", "html,pdf", "--bundle-id", "invalid"]) == 1
     assert public_bytes(root) == before and current(root) == source
 
 
@@ -236,16 +236,16 @@ def test_real_html_pdf_keep_business_context_and_capture_once(reader, tmp_path, 
 def test_invalid_identity_preserves_retained_output_and_current(reader, tmp_path, monkeypatch, command):
     report = report_module(monkeypatch)
     root = tmp_path / "out"
-    assert report.main(["build", str(FIXTURE), "--period", "2026-08", "--out", str(root), "--render", "html,pdf"]) == 0
+    assert report.main(["build", "--draft", "1", str(FIXTURE), "--period", "2026-08", "--out", str(root), "--render", "html,pdf"]) == 0
     source = current(root)
     before = public_bytes(root)
     configure(tmp_path, monkeypatch)
     monkeypatch.setenv("HARTMESH_REPORT_PRODUCT_SHA256", "0" * 64)
     args = {
-        "build": ["build", str(FIXTURE), "--period", "2026-08", "--out", str(root), "--render", "html,pdf"],
-        "prose": ["prose", str(source), "--summary", "Business context.", "--render", "html,pdf"],
-        "render": ["render", str(source), "--to", "html,pdf"],
-        "export": ["render", str(source), "--to", "pdf", "--out", str(tmp_path / "export.pdf")],
+        "build": ["build", "--draft", "2", str(FIXTURE), "--period", "2026-08", "--out", str(root), "--render", "html,pdf"],
+        "prose": ["prose", "--draft", "2", str(source), "--summary", "Business context.", "--render", "html,pdf"],
+        "render": ["render", "--draft", "1", str(source), "--to", "html,pdf"],
+        "export": ["render", "--draft", "1", str(source), "--to", "pdf", "--out", str(tmp_path / "export.pdf")],
     }
     assert report.main(args[command]) == 1
     assert public_bytes(root) == before and current(root) == source
@@ -258,13 +258,13 @@ def test_default_and_other_formats_keep_legacy_behavior(reader, tmp_path, monkey
 
     report = report_module(monkeypatch)
     root = tmp_path / "out"
-    assert report.main(["build", str(FIXTURE), "--period", "2026-08", "--out", str(root), "--render", "html,docx,xlsx"]) == 0
+    assert report.main(["build", "--draft", "1", str(FIXTURE), "--period", "2026-08", "--out", str(root), "--render", "html,docx,xlsx"]) == 0
     source = current(root)
     assert 'id="shared-attribution"' not in source.with_name("out.html").read_text(encoding="utf-8")
     assert not (source.parent / "product-identity.json").exists()
     before = copy.deepcopy(json.loads(source.read_text(encoding="utf-8")))
     configure(tmp_path, monkeypatch, identity("Two"))
-    assert report.main(["render", str(source), "--to", "html,docx,xlsx"]) == 0
+    assert report.main(["render", "--draft", "1", str(source), "--to", "html,docx,xlsx"]) == 0
     revised = current(root)
     assert json.loads(revised.read_text(encoding="utf-8")) == before
     assert "Example Provider Two" not in " ".join(p.text for p in Document(revised.with_name("out.docx")).paragraphs)
@@ -314,7 +314,7 @@ def test_attribution_display_text_is_escaped_and_tenant_preferences_cannot_overr
     prefs = tmp_path / "preferences.json"
     prefs.write_text(json.dumps({"version": 1, "brand": {"company": "Preference Company"}}), encoding="utf-8")
     root = tmp_path / "out"
-    command = ["build", str(FIXTURE), "--period", "2026-08", "--company", "Business Company", "--tenant", str(tenant), "--prefs", str(prefs), "--out", str(root), "--render", "html"]
+    command = ["build", "--draft", "1", str(FIXTURE), "--period", "2026-08", "--company", "Business Company", "--tenant", str(tenant), "--prefs", str(prefs), "--out", str(root), "--render", "html"]
     assert report.main(command) == 1  # Unknown preference identity fields refuse.
     prefs.write_text(json.dumps({"version": 1, "brand": {"primary": "#123456"}}), encoding="utf-8")
     assert report.main(command) == 0
@@ -328,16 +328,16 @@ def test_changed_shared_identity_never_carries_an_old_branded_format(reader, tmp
     report = report_module(monkeypatch)
     configure(tmp_path, monkeypatch)
     root = tmp_path / "out"
-    assert report.main(["build", str(FIXTURE), "--period", "2026-08", "--out", str(root), "--render", "html,pdf,docx,xlsx"]) == 0
+    assert report.main(["build", "--draft", "1", str(FIXTURE), "--period", "2026-08", "--out", str(root), "--render", "html,pdf,docx,xlsx"]) == 0
     old = current(root)
     before = public_bytes(old.parent)
     configure(tmp_path, monkeypatch, identity("Two"))
-    assert report.main(["render", str(old), "--to", "html"]) == 0
+    assert report.main(["render", "--draft", "1", str(old), "--to", "html"]) == 0
     revised = current(root)
     files = json.loads((revised.parent / "renders.json").read_text(encoding="utf-8"))["files"]
     assert files == ["out.docx", "out.html", "out.xlsx"]
     assert not revised.with_name("out.pdf").exists()
-    assert "Example Provider Two" in revised.with_name("out.html").read_text(encoding="utf-8")
+    assert "Example Provider Two" in revised.with_name("out-2.html").read_text(encoding="utf-8")
     assert public_bytes(old.parent) == before
 
 
@@ -346,7 +346,7 @@ def test_configured_second_format_failure_preserves_earlier_bundle(reader, tmp_p
     report = report_module(monkeypatch)
     configure(tmp_path, monkeypatch)
     root = tmp_path / "out"
-    assert report.main(["build", str(FIXTURE), "--period", "2026-08", "--out", str(root), "--render", "html,pdf"]) == 0
+    assert report.main(["build", "--draft", "1", str(FIXTURE), "--period", "2026-08", "--out", str(root), "--render", "html,pdf"]) == 0
     source = current(root)
     before = public_bytes(root)
     original = report.render
@@ -361,7 +361,7 @@ def test_configured_second_format_failure_preserves_earlier_bundle(reader, tmp_p
 
     monkeypatch.setattr(report, "render", fail)
     with pytest.raises(KeyboardInterrupt if interrupted else RuntimeError):
-        report.main(["render", str(source), "--to", "html,pdf"])
+        report.main(["render", "--draft", "1", str(source), "--to", "html,pdf"])
     assert public_bytes(root) == before and current(root) == source
 
 
@@ -370,7 +370,7 @@ def test_prose_and_explicit_export_capture_before_input_replacement(reader, tmp_
     report = report_module(monkeypatch)
     path, _ = configure(tmp_path, monkeypatch)
     root = tmp_path / "out"
-    assert report.main(["build", str(FIXTURE), "--period", "2026-08", "--out", str(root)]) == 0
+    assert report.main(["build", "--draft", "1", str(FIXTURE), "--period", "2026-08", "--out", str(root)]) == 0
     source = current(root)
     original = report.render
     observed = []
@@ -386,14 +386,14 @@ def test_prose_and_explicit_export_capture_before_input_replacement(reader, tmp_
         return original(document, report_path, target, out_path, tenant, **kwargs)
 
     monkeypatch.setattr(report, "render", replace_input)
-    assert report.main(["prose", str(source), "--summary", "Review the figures.", "--render", "html,pdf"]) == 0
+    assert report.main(["prose", "--draft", "2", str(source), "--summary", "Review the figures.", "--render", "html,pdf"]) == 0
     revised = current(root)
-    html = revised.with_name("out.html").read_text(encoding="utf-8")
+    html = revised.with_name("out-2.html").read_text(encoding="utf-8")
     assert "Example Provider One" in html and "Example Provider Two" not in html
     assert len(observed) == 2 and observed[0] is observed[1]
     configure(tmp_path, monkeypatch)
     exported = tmp_path / "single.html"
-    assert report.main(["render", str(revised), "--to", "html", "--out", str(exported)]) == 0
+    assert report.main(["render", "--draft", "2", str(revised), "--to", "html", "--out", str(exported)]) == 0
     assert "Example Provider One" in exported.read_text(encoding="utf-8")
 
 
@@ -438,7 +438,7 @@ def test_carried_html_cannot_use_a_projection_changed_after_manifest_verificatio
 
     configure(tmp_path, monkeypatch)
     root = tmp_path / "out"
-    assert report.main(["build", str(FIXTURE), "--period", "2026-08", "--out", str(root), "--render", "html"]) == 0
+    assert report.main(["build", "--draft", "1", str(FIXTURE), "--period", "2026-08", "--out", str(root), "--render", "html"]) == 0
     source = current(root)
     document = json.loads(source.read_text(encoding="utf-8"))
     old_record = source.parent / "product-identity.json"

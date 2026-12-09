@@ -1522,7 +1522,7 @@ and were taken with `/mnt/skills/business-report/...`):
 ```sh
 PROFILES=slim CPUS=1 CONCURRENT=4 RUNS=2 \
   MOUNTS="-v /srv/hartmesh/home/skills:/mnt/skills:ro -v /srv/hartmesh/operator/measure:/mnt/measure:ro" \
-  EXEC='set -e; R=/mnt/skills/public/business-report/scripts/report.py; python3 $R build /mnt/measure/export.xlsx --period 2026-08 --out /tmp/r >/dev/null; for f in pdf docx xlsx; do python3 $R render /tmp/r/2026-08-business-review.report.json --to $f >/dev/null; done' \
+  EXEC='set -e; R=/mnt/skills/public/business-report/scripts/report.py; python3 "$R" build /mnt/measure/export.xlsx --period 2026-08 --out /tmp/r --draft 1 --bundle-id initial >/dev/null; python3 "$R" render /tmp/r/drafts/initial/r.report.json --draft 1 --bundle-id exports --to pdf,docx,xlsx >/dev/null' \
   bash scripts/measure-sandbox-boot.sh
 ```
 

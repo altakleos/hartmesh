@@ -437,3 +437,57 @@ def test_unusable_channel_name_sends_no_origin():
     kwargs = {}
     _apply_run_origin(kwargs, _message("Bad Channel"))
     assert "metadata" not in kwargs
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("surface", "expected"),
+    [
+        ("interface", "interface"),
+        ("session-api", None),
+        ("chat", "chat"),
+        ("webhook", None),
+        ("schedule", None),
+        ("internal-api", None),
+    ],
+)
+async def test_only_an_identified_interface_run_gets_interface_reply_context(gateway, monkeypatch, surface, expected):
+    from app.gateway import services
+    from app.gateway.run_origin import INTERFACE_REQUEST, REPLY_DESTINATION
+
+    app, _ = gateway
+    real = services.run_agent
+    captured = []
+
+    async def capture(*args, **kwargs):
+        captured.append(kwargs["config"])
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(services, "run_agent", capture)
+    request = _session_request(app) if surface in {"interface", "session-api"} else _internal_request(app)
+    origins = {"chat": "im_channel", "webhook": "github", "schedule": "schedule"}
+    if kind := origins.get(surface):
+        request.state.run_origin = make_origin(kind)
+    body = _body(
+        metadata={REPLY_DESTINATION: "interface"},
+        context={REPLY_DESTINATION: "interface", **({INTERFACE_REQUEST: True} if surface != "session-api" else {})},
+        config={
+            "context": {REPLY_DESTINATION: "interface", INTERFACE_REQUEST: True},
+            "configurable": {REPLY_DESTINATION: "interface", INTERFACE_REQUEST: True},
+            "metadata": {REPLY_DESTINATION: "interface", INTERFACE_REQUEST: True},
+        },
+    )
+    from deerflow.runtime.user_context import reset_current_user, set_current_user
+
+    if surface in {"interface", "session-api"}:
+        user = set_current_user(_USER)
+        try:
+            record = await _start(app, request, body, f"reply-surface-{surface}")
+        finally:
+            reset_current_user(user)
+    else:
+        record = await _start(app, request, body, f"reply-surface-{surface}")
+    assert captured[0]["context"].get(REPLY_DESTINATION) == expected
+    for values in (captured[0]["configurable"], captured[0]["metadata"], record.metadata):
+        assert INTERFACE_REQUEST not in values and REPLY_DESTINATION not in values
+    assert INTERFACE_REQUEST not in captured[0]["context"]

@@ -1291,6 +1291,7 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig, 
     # Synth runs never get it: Work has no policy for
     # an employee creating scheduled tasks.
     runtime_context = config.get("context")
+    reply_destination = runtime_context.get("reply_destination") if isinstance(runtime_context, Mapping) and not cfg.get("is_subagent") else None
     scheduler_capability = runtime_context.get(SCHEDULER_CAPABILITY_CONTEXT_KEY) if isinstance(runtime_context, Mapping) else None
     if is_bootstrap or cfg.get("is_subagent") or instance_execution or not is_scheduler_capability(scheduler_capability) or scheduler_capability.mode != interaction_policy.mode.value:
         scheduler_capability = None
@@ -1563,6 +1564,7 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig, 
             authorization_provider=_authz_provider,
         )
         system_prompt = apply_prompt_template(
+            reply_destination=reply_destination,
             subagent_enabled=subagent_enabled,
             max_concurrent_subagents=max_concurrent_subagents,
             max_total_subagents=max_total_subagents,
@@ -1797,6 +1799,7 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig, 
             raise RuntimeError("Instance middleware tool declarations changed during graph assembly")
         authorized_tools = filtered
     system_prompt = apply_prompt_template(
+        reply_destination=reply_destination,
         subagent_enabled=subagent_enabled,
         max_concurrent_subagents=max_concurrent_subagents,
         max_total_subagents=max_total_subagents,
