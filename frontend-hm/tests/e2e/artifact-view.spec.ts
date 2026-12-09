@@ -105,6 +105,7 @@ async function openView(
     openSource?: boolean;
     ambiguous?: boolean;
     producerHandover?: boolean;
+    stayInConversation?: boolean;
   } = {},
 ) {
   const presented = options.producerHandover
@@ -265,13 +266,13 @@ async function openView(
     });
   });
   await page.goto(`/workspace/chats/${THREAD}`);
-  await expect(page.getByText("summary.view.json").first()).toBeVisible({
-    timeout: 15_000,
-  });
-  await page
-    .getByText(options.openSource ? "source.json" : "summary.view.json")
-    .first()
-    .click();
+  if (!options.stayInConversation) {
+    const card = options.openSource
+      ? page.getByRole("button", { name: /^Open source.json,/ }).first()
+      : page.getByRole("button", { name: /^Open .+, report/ }).first();
+    await expect(card).toBeVisible({ timeout: 15_000 });
+    await card.click();
+  }
   return page.getByTestId("artifact-view");
 }
 
@@ -306,18 +307,20 @@ for (const width of [360, 1280]) {
           });
           const sheet = page.getByRole("dialog", { name: "File preview" });
           if (width === 360) await expect(sheet).toBeVisible();
-          await card
-            .getByRole("checkbox", { name: "Editable summary" })
-            .uncheck();
+          await expect(card).toBeVisible();
           const save = operation === "save";
-          await card
+          const confirm = save ? await saveSheet(page) : await shareSheet(page);
+          await confirm
+            .getByRole("checkbox", { name: /Editable summary/ })
+            .uncheck();
+          await confirm
             .getByRole("button", {
-              name: save ? "Save to My files" : "Share with everyone",
+              name: save ? "Save 1 file" : "Share 1 file",
             })
             .click();
-          const action = page.locator("[data-sonner-toast] button").filter({
-            hasText: save ? /^Open My files$/ : /^Undo$/,
-          });
+          const action = save
+            ? page.getByRole("link", { name: "Open My files", exact: true })
+            : page.getByRole("button", { name: "Undo", exact: true });
           await expect(action).toBeVisible();
           await expect(action).toHaveCSS("pointer-events", "auto", {
             timeout: 1200,
@@ -325,14 +328,18 @@ for (const width of [360, 1280]) {
           if (width === 360) await action.tap();
           else await action.click();
           if (save) {
-            await expect(page).toHaveURL(/\/workspace\/files$/);
+            await expect(page).toHaveURL(/\/workspace\/files$/, {
+              timeout: 15000,
+            });
             await expect(
               page.getByRole("heading", { name: "My files", exact: true }),
             ).toBeVisible();
           } else {
             await expect(
-              page.getByText("Took summary.pdf back out of Company shared"),
-            ).toBeVisible();
+              page.getByText(
+                /Shared with everyone at the company: Printable summary/,
+              ),
+            ).toHaveCount(0);
             expect(removals).toEqual([
               {
                 path: "Summaries/summary.pdf",
@@ -356,12 +363,17 @@ test("a unique presented sibling view is preferred while canonical source stays 
   await expect(
     card.getByRole("heading", { name: "Document summary" }),
   ).toBeVisible();
+  await expect(
+    page
+      .getByTestId("returned-file-actions")
+      .getByRole("link", { name: "Download", exact: true }),
+  ).toHaveAttribute("href", /source\.json/);
   await page.getByRole("button", { name: "View source", exact: true }).click();
   await expect(page.locator(".cm-content")).toContainText("Raw source content");
   await expect(card).toHaveCount(0);
 });
 
-test("a long fact disclosure stays inside a narrow card and opens with the keyboard", async ({
+test("a long fact and its details stay inside a narrow row", async ({
   page,
 }) => {
   const value = "A".repeat(600);
@@ -382,20 +394,34 @@ test("a long fact disclosure stays inside a narrow card and opens with the keybo
       ],
     }),
   });
-  const summary = card.locator("summary").filter({ hasText: value });
-  await expect(summary).toBeVisible();
+  await expect(card.getByText(value)).toBeVisible();
   await card.evaluate((node) => {
     node.style.maxWidth = "288px";
   });
   expect(
     await card.evaluate((node) => node.scrollWidth - node.clientWidth),
   ).toBeLessThanOrEqual(1);
-  await summary.focus();
-  await page.keyboard.press("Enter");
   await expect(card.getByText(/Currency: EUR/)).toBeVisible();
-  await page.keyboard.press("Enter");
-  await expect(card.getByText(/Currency: EUR/)).toBeHidden();
 });
+
+const footer = (page: Page) => page.getByTestId("returned-file-actions");
+async function saveSheet(page: Page) {
+  await footer(page)
+    .getByRole("button", { name: "Save to My files", exact: true })
+    .click();
+  return page.getByRole("dialog", { name: "Save to My files", exact: true });
+}
+async function shareSheet(page: Page) {
+  await footer(page).getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: /^Share with everyone…/ }).click();
+  return page.getByRole("dialog", { name: "Share with everyone", exact: true });
+}
+async function downloadSheet(page: Page) {
+  await footer(page)
+    .getByRole("button", { name: "Download", exact: true })
+    .click();
+  return page.getByRole("dialog", { name: "Download", exact: true });
+}
 
 test("actual skill output uses one passive presentation and explicit report exports", async ({
   page,
@@ -423,23 +449,26 @@ test("actual skill output uses one passive presentation and explicit report expo
   await expect(
     card.getByText("+38.7% vs July 2026", { exact: true }),
   ).toBeVisible();
+  const downloads = await downloadSheet(page);
   await expect(
-    card.getByRole("link", { name: "Download PDF report" }),
+    downloads.getByRole("button", { name: /PDF report/ }),
   ).toBeVisible();
-  await card.getByRole("checkbox", { name: "Editable Word report" }).uncheck();
-  await card.getByRole("button", { name: "Save to My files" }).click();
+  await page.keyboard.press("Escape");
+  const save = await saveSheet(page);
+  await save.getByRole("checkbox", { name: /Editable Word report/ }).uncheck();
+  await save.getByRole("button", { name: "Save 1 file" }).click();
   await expect.poll(() => saved).toEqual([{ path: PDF, folder: "Reports" }]);
-  await card.getByRole("button", { name: "Share with everyone" }).click();
+  const share = await shareSheet(page);
+  await share.getByRole("checkbox", { name: /Editable Word report/ }).uncheck();
+  await share.getByRole("button", { name: "Share 1 file" }).click();
   await expect
     .poll(() => shared)
     .toEqual([{ path: PDF, thread_id: THREAD, folder: "Reports" }]);
-  await page.getByRole("button", { name: "More for this file" }).click();
-  await page.getByRole("combobox", { name: "Select a file" }).click();
-  await page.getByRole("option", { name: "source.json", exact: true }).click();
-  await expect(page.locator(".cm-content")).toContainText(
-    sourceReport.meta.title,
-  );
-  await expect(card).toHaveCount(0);
+  await footer(page).getByRole("button", { name: "More", exact: true }).click();
+  await expect(
+    page.getByRole("combobox", { name: "Select a file" }),
+  ).toHaveCount(0);
+  await expect(page.locator(".cm-content")).toHaveCount(0);
 });
 
 test("ambiguous sibling views preserve the ordinary canonical source", async ({
@@ -466,10 +495,11 @@ test("renders all passive primitives and offers only recorded exports", async ({
     "naturalWidth",
     1,
   );
+  const downloads = await downloadSheet(page);
   await expect(
-    card.getByRole("link", { name: "Download Printable summary" }),
+    downloads.getByRole("button", { name: /Printable summary/ }),
   ).toBeVisible();
-  await expect(card.getByText("Unpresented export")).toHaveCount(0);
+  await expect(downloads.getByText("Unpresented export")).toHaveCount(0);
 });
 
 test("keeps ordinary access when insecure hashing and the Gateway provide no strong revision", async ({
@@ -481,18 +511,14 @@ test("keeps ordinary access when insecure hashing and the Gateway provide no str
       configurable: true,
     });
   });
-  await openView(page, { omitRevision: true });
-  await expect(page.getByTestId("artifact-view")).toHaveCount(0);
+  await openView(page, { omitRevision: true, stayInConversation: true });
   await expect(
-    page.getByText(
-      "This file is not a supported result view. The original file remains available.",
-    ),
+    page.getByText(/This report cannot be shown on screen/),
   ).toBeVisible();
   await expect(
-    page
-      .getByTestId("returned-file-actions")
-      .getByRole("link", { name: "Download", exact: true }),
+    page.getByRole("button", { name: /Download summary.pdf/ }),
   ).toBeVisible();
+  await expect(page.locator(".cm-content")).toHaveCount(0);
 });
 
 test("selected file actions keep their explicit destination and publication Undo", async ({
@@ -506,19 +532,19 @@ test("selected file actions keep their explicit destination and publication Undo
     removals.push(route.request().postDataJSON());
     return route.fulfill({ status: 204 });
   });
-  const card = await openView(page, {
+  await openView(page, {
     saved,
     shared,
     guardedShared: true,
     publicationRevision: PUBLICATION_REVISION,
   });
-  await expect(
-    card.getByRole("checkbox", { name: "Editable summary" }),
-  ).toBeVisible();
-  await card.getByRole("checkbox", { name: "Editable summary" }).uncheck();
-  await card.getByRole("button", { name: "Save to My files" }).click();
+  const save = await saveSheet(page);
+  await save.getByRole("checkbox", { name: /Editable summary/ }).uncheck();
+  await save.getByRole("button", { name: "Save 1 file" }).click();
   await expect.poll(() => saved).toEqual([{ path: PDF, folder: "Summaries" }]);
-  await card.getByRole("button", { name: "Share with everyone" }).click();
+  const share = await shareSheet(page);
+  await share.getByRole("checkbox", { name: /Editable summary/ }).uncheck();
+  await share.getByRole("button", { name: "Share 1 file" }).click();
   await expect
     .poll(() => shared)
     .toEqual([{ path: PDF, thread_id: THREAD, folder: "Summaries" }]);
@@ -534,8 +560,8 @@ test("selected file actions keep their explicit destination and publication Undo
       },
     ]);
   await expect(
-    page.getByText("Took summary.pdf back out of Company shared"),
-  ).toBeVisible();
+    page.getByText(/Shared with everyone at the company: Printable summary/),
+  ).toHaveCount(0);
 });
 
 for (const guardedShared of [true, false]) {
@@ -543,16 +569,15 @@ for (const guardedShared of [true, false]) {
     page,
   }) => {
     // Distinguish a partial receipt from a worker that does not advertise the route.
-    const card = await openView(page, {
+    await openView(page, {
       guardedShared,
       publicationRevision: guardedShared ? undefined : PUBLICATION_REVISION,
     });
-    await card.getByRole("checkbox", { name: "Editable summary" }).uncheck();
-    await card.getByRole("button", { name: "Share with everyone" }).click();
+    const share = await shareSheet(page);
+    await share.getByRole("checkbox", { name: /Editable summary/ }).uncheck();
+    await share.getByRole("button", { name: "Share 1 file" }).click();
     await expect(
-      page.getByText(
-        "Shared summary.pdf with everyone at the company, in Summaries",
-      ),
+      page.getByText(/Shared with everyone at the company: Printable summary/),
     ).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Undo", exact: true }),
@@ -574,7 +599,7 @@ for (const theme of ["light", "dark"])
       await expect(card).toBeVisible();
       const measurements = await card.evaluate((element) => {
         const title = element.querySelector("h2")!;
-        const value = element.querySelector("dd")!;
+        const value = element.querySelector("dd > div")!;
         const range = document.createRange();
         range.selectNodeContents(value);
         return {
@@ -586,7 +611,7 @@ for (const theme of ["light", "dark"])
       expect(measurements.overflow).toBeLessThanOrEqual(1);
       expect(measurements.color).not.toBe("rgb(0, 255, 0)");
       expect(measurements.lines).toBe(1);
-      const table = card.getByRole("region", { name: "Items" });
+      const table = card.getByRole("region", { name: /^Table: Items/ });
       await table.focus();
       await expect(table).toBeFocused();
     },
@@ -596,22 +621,20 @@ test("ignores an unsafe collection visibly and uses the ordinary destination", a
   page,
 }) => {
   const saved: Record<string, unknown>[] = [];
-  const card = await openView(page, {
+  await openView(page, {
     saved,
     body: JSON.stringify({
       ...fixture,
       destination: { collection: "../Private" },
     }),
   });
+  const dialog = await saveSheet(page);
   await expect(
-    card.getByText(
-      "The suggested folder is unavailable. Files will use the default destination.",
+    dialog.getByText(
+      "They are saved in My files. Files you attached and working files are not saved with them.",
     ),
   ).toBeVisible();
-  await expect(
-    card.getByRole("button", { name: "Save to My files" }),
-  ).toBeEnabled();
-  await card.getByRole("button", { name: "Save to My files" }).click();
+  await dialog.getByRole("button", { name: "Save 2 files" }).click();
   await expect.poll(() => saved.length).toBe(2);
   expect(saved.every((request) => request.folder === undefined)).toBe(true);
 });
@@ -620,11 +643,10 @@ test("contains an invalid image failure without withholding downloads", async ({
   page,
 }) => {
   const card = await openView(page, { image: "<svg>not a raster</svg>" });
+  await expect(card.getByText("This picture cannot be shown.")).toBeVisible();
+  const downloads = await downloadSheet(page);
   await expect(
-    card.getByText("Image unavailable or outside the display limits."),
-  ).toBeVisible();
-  await expect(
-    card.getByRole("link", { name: "Download Printable summary" }),
+    downloads.getByRole("button", { name: /Printable summary/ }),
   ).toBeVisible();
 });
 
@@ -633,46 +655,48 @@ test("retries uncertain export probes without reloading the view", async ({
 }) => {
   let available = false;
   let reads = 0;
-  const card = await openView(page, {
+  await openView(page, {
     available: () => available,
     read: () => {
       reads += 1;
     },
   });
+  const downloads = await downloadSheet(page);
   await expect(
-    card.getByText(
-      "Some files could not be checked. Retry to check them again.",
+    downloads.getByText(
+      "Some files could not be checked. They may still be there.",
     ),
   ).toBeVisible();
   await expect(
-    card.getByRole("link", { name: "Download Printable summary" }),
-  ).toHaveCount(0);
+    downloads.getByRole("button", { name: /Printable summary/ }),
+  ).toBeDisabled();
   const before = reads;
   available = true;
-  await card.getByRole("button", { name: "Retry check" }).click();
+  await downloads.getByRole("button", { name: "Check again" }).click();
   await expect(
-    card.getByRole("link", { name: "Download Printable summary" }),
-  ).toBeVisible();
+    downloads.getByRole("button", { name: /Printable summary/ }),
+  ).toBeEnabled();
   expect(reads).toBe(before);
 });
 
 for (const body of [
-  JSON.stringify({ ...fixture, version: 2 }),
+  JSON.stringify({ ...fixture, version: 99 }),
+  '{"unsupported":true}',
   " ".repeat(1024 * 1024 + 1) + JSON.stringify(fixture),
 ])
-  test(`keeps original access when structured rendering is refused (${body.startsWith(" ") ? "oversized" : "version"})`, async ({
+  test(`keeps original access when structured rendering is refused (${body.startsWith(" ") ? "oversized" : body.includes("version") ? "version" : "invalid"})`, async ({
     page,
   }) => {
-    await openView(page, { body });
+    await openView(page, { body, stayInConversation: true });
     await expect(page.getByTestId("artifact-view")).toHaveCount(0);
     await expect(
-      page.getByText(
-        "This file is not a supported result view. The original file remains available.",
-      ),
+      page.getByText(/This report cannot be shown on screen/),
     ).toBeVisible();
     await expect(
-      page
-        .getByTestId("returned-file-actions")
-        .getByRole("link", { name: "Download", exact: true }),
+      page.getByRole("button", { name: /Download summary.pdf/ }),
     ).toBeVisible();
+    await expect(
+      page.getByRole("log").getByText("summary.view.json"),
+    ).toHaveCount(0);
+    await expect(page.locator(".cm-content")).toHaveCount(0);
   });

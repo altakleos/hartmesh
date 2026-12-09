@@ -8,9 +8,10 @@ The view cannot declare code, actions, queries, HTML, stylesheets or a renderer.
 
 See [the structural schema](view.schema.json). The frontend's strict decoder
 also enforces literal reference paths, dimensions, duplicate exports and
-aggregate budgets. Unsupported or invalid documents retain ordinary file
-access. A presentation limit does not make an independently generated output
-invalid.
+aggregate budgets. A returned view is represented by one report card. The
+view document is available to download under working files, including when it
+is unsupported or invalid. Its source text is never displayed. A presentation
+limit does not make independently generated outputs invalid.
 
 ## Document limits
 
@@ -29,7 +30,8 @@ never silently truncates a table. Use a concise view with an explicit omission
 notice and complete exports when a result exceeds these bounds. The optional
 six-digit hex accent affects decorative borders; readable text follows the
 viewer theme. Notice tones are producer-authored presentation, without a
-platform verification claim. A fact with a nonempty value and multiline detail lets the reader open the value to inspect the detail. Single-line details appear below their value.
+platform verification claim. Facts are rows in columns under 600 pixels and
+cards in wider columns. Details appear below their value.
 
 ## Local references and file actions
 
@@ -48,8 +50,10 @@ copy the directory. Authenticated one-byte probes separately establish current
 availability, with four concurrent probes and a ten-second deadline. Temporary
 failures remain uncertain and offer Retry check.
 
-Download operates on the named file. Save to My Files and Share use only the
-selected available exports. Each file has its own result, so a partial success
+Download, Save to My Files and Share operate on the named exports from the
+report footer. A report groups multiple files into a chooser and can also
+download them as one archive. Save and Share use only selected available
+exports. Each file has its own result, so a partial success
 identifies how many were shared. Share offers Undo when the caller can remove
 files and each newly published file has a removable publication identity and
 revision. Undo covers only files newly published by that Share action.

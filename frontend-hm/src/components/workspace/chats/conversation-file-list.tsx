@@ -1,9 +1,22 @@
-import { ChevronRight, Download } from "lucide-react";
+import { ChevronRight, Download, FileChartColumnIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { useThread } from "@/components/workspace/messages/context";
+import {
+  isArtifactViewPath,
+  recordedPresentedPaths,
+} from "@/core/artifact-views/contract";
+import {
+  reportExportCandidates,
+  reportKinds,
+  reportTurns,
+  useReportDocuments,
+  useReportExportFiles,
+  type ReportDocument,
+} from "@/core/artifact-views/report-presentation";
 import { urlOfArtifact } from "@/core/artifacts/utils";
 import { useI18n } from "@/core/i18n/hooks";
+import { getMessageGroups } from "@/core/messages/utils";
 import {
   getFileExtensionDisplayName,
   getFileIcon,
@@ -22,15 +35,54 @@ export function ConversationFileList({
   preview: (file: string) => void;
 }) {
   const { t } = useI18n();
-  const { isMock } = useThread();
-  if (!files.length)
+  const { isMock, thread } = useThread();
+  const { turns } = reportTurns(getMessageGroups(thread.messages));
+  const candidates = [
+    ...new Set([...files, ...turns.flatMap((turn) => turn.files)]),
+  ];
+  const { pending, documents } = useReportDocuments(
+    threadId,
+    candidates,
+    isMock,
+  );
+  const working = new Set(candidates.filter(isArtifactViewPath));
+  const hidden = new Set<string>();
+  for (const { filepath, view } of documents) {
+    const turn = turns.find(({ files: turnFiles }) =>
+      turnFiles.includes(filepath),
+    );
+    for (const runtime of turn?.runtime ?? []) working.add(runtime);
+    for (const { path } of reportExportCandidates(filepath, view, candidates)) {
+      hidden.add(path);
+      working.delete(path);
+    }
+  }
+  const ordinary = files.filter(
+    (path) => !hidden.has(path) && !working.has(path),
+  );
+  if (pending)
+    return (
+      <p role="status" className="text-muted-foreground text-sm">
+        {t.report.loading}
+      </p>
+    );
+  if (!ordinary.length && !documents.length && !working.size)
     return (
       <p className="text-muted-foreground text-sm">{t.chatHeader.noFiles}</p>
     );
 
   return (
     <ul className="grid gap-2">
-      {files.map((file) => {
+      {documents.map(({ filepath, ...report }) => (
+        <ReportIndexRow
+          key={filepath}
+          report={report}
+          filepath={filepath}
+          threadId={threadId}
+          preview={preview}
+        />
+      ))}
+      {ordinary.map((file) => {
         const name = getFileName(file);
         return (
           <li
@@ -73,6 +125,91 @@ export function ConversationFileList({
           </li>
         );
       })}
+      {!!working.size && (
+        <li>
+          <details>
+            <summary className="hover:bg-muted min-h-11 cursor-pointer rounded-md p-2">
+              <span className="font-medium">
+                {t.report.workingFiles(working.size)}
+              </span>
+              <span className="text-muted-foreground block pl-4 text-xs">
+                {t.report.workingHint}
+              </span>
+            </summary>
+            <ul className="grid gap-1">
+              {[...working].map((filepath) => {
+                const name = getFileName(filepath);
+                return (
+                  <li key={filepath}>
+                    <Button
+                      asChild
+                      variant="ghost"
+                      className="h-auto w-full justify-start p-2 text-left whitespace-normal"
+                    >
+                      <a
+                        href={urlOfArtifact({
+                          filepath,
+                          threadId,
+                          download: true,
+                          isMock,
+                        })}
+                        download
+                        aria-label={t.chatHeader.downloadFile(name)}
+                      >
+                        <Download aria-hidden="true" />
+                        <span className="min-w-0 wrap-anywhere">
+                          <span className="block">{name}</span>
+                          <span className="text-muted-foreground block text-xs">
+                            {filepath.toLowerCase().endsWith(".json")
+                              ? t.report.dataFile
+                              : getFileExtensionDisplayName(filepath)}
+                          </span>
+                        </span>
+                      </a>
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
+          </details>
+        </li>
+      )}
     </ul>
+  );
+}
+
+function ReportIndexRow({
+  report,
+  filepath,
+  threadId,
+  preview,
+}: {
+  report: ReportDocument;
+  filepath: string;
+  threadId: string;
+  preview: (file: string) => void;
+}) {
+  const { t } = useI18n();
+  const { thread, isMock } = useThread();
+  const live = useReportExportFiles({
+    report,
+    filepath,
+    threadId,
+    isMock,
+    presented: recordedPresentedPaths(thread.messages),
+    runSettled: !thread.isLoading,
+  });
+  return (
+    <li className="border-border rounded-lg border">
+      <ConversationActionRow
+        icon={<FileChartColumnIcon />}
+        detail={t.report.kindLine(
+          reportKinds(live.settled ? live.files : live.eligible, t),
+        )}
+        onClick={() => preview(filepath)}
+      >
+        <span className="font-medium wrap-anywhere">{report.view.title}</span>
+      </ConversationActionRow>
+    </li>
   );
 }

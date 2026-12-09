@@ -34,6 +34,7 @@ import {
 } from "@/core/agent-instances/conversation-notices";
 import { isSomeoneElses } from "@/core/agent-instances/conversation-presentation";
 import type { SynthDetail } from "@/core/agent-instances/synths";
+import { reportTurns } from "@/core/artifact-views/report-presentation";
 import { extractArtifactsFromThread } from "@/core/artifacts/utils";
 import { useI18n } from "@/core/i18n/hooks";
 import { getArtifactArchiveCandidatesByGroupIndex } from "@/core/messages/artifact-archive";
@@ -63,6 +64,7 @@ import {
   getRunTurnResultsByGroupIndex,
 } from "@/core/messages/run-duration";
 import type { SentTurn } from "@/core/messages/sent-turn";
+import { runningToolStepHeading } from "@/core/messages/tool-step";
 import {
   buildTokenDebugSteps,
   type TokenDebugStep,
@@ -111,6 +113,7 @@ import { formatUploadSize } from "@/core/uploads/file-validation";
 import { cn } from "@/lib/utils";
 
 import { ArtifactFileList } from "../artifacts/artifact-file-list";
+import { ReportReplyFiles } from "../artifacts/report-cards";
 import { useMaybeBrowserView } from "../browser-view";
 import { CopyButton } from "../copy-button";
 import { useMaybeSidecar } from "../sidecar/context";
@@ -912,6 +915,10 @@ export function MessageList({
     collect();
     return { placements, moved };
   }, [groupedMessages, showReplyDetails]);
+  const reportFileGroups = useMemo(
+    () => reportTurns(groupedMessages).byGroup,
+    [groupedMessages],
+  );
   const replyIssueByIndex = useMemo(() => {
     const lastGroupByRun = new Map<string, number>();
     const lastGroupByPrompt = new Map<string, number>();
@@ -1349,6 +1356,16 @@ export function MessageList({
     group: ThreadMessageGroup,
     groupIndex: number,
   ) => {
+    const report = reportFileGroups.get(groupIndex);
+    if (report) {
+      return groupIndex === report.target ? (
+        <ReportReplyFiles
+          threadId={threadId}
+          files={report.files}
+          runtime={report.runtime}
+        />
+      ) : null;
+    }
     const files = new Set<string>();
     for (const message of group.messages) {
       if (!hasPresentFiles(message)) continue;
@@ -1617,7 +1634,8 @@ export function MessageList({
                       );
                     })}
                     {group.type === "assistant" &&
-                      group.messages.some(hasPresentFiles) &&
+                      (group.messages.some(hasPresentFiles) ||
+                        reportFileGroups.has(groupIndex)) &&
                       renderPresentedFiles(group, groupIndex)}
                     {renderTokenUsage({
                       messages: group.messages,
@@ -1917,7 +1935,11 @@ export function MessageList({
               <div className="w-full">
                 <RunActivity
                   startTime={turnStartTime}
-                  label={showReplyDetails ? undefined : activityLabel}
+                  label={
+                    showReplyDetails
+                      ? runningToolStepHeading(messages, t.toolCalls)
+                      : activityLabel
+                  }
                   plain={showReplyDetails}
                 />
               </div>

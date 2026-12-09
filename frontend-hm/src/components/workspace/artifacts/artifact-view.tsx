@@ -1,7 +1,13 @@
 "use client";
 
-import { LoaderIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import {
+  CheckIcon,
+  CircleAlertIcon,
+  InfoIcon,
+  LoaderIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
+import { useEffect, useState, type Ref } from "react";
 
 import {
   type ArtifactViewBlock,
@@ -11,6 +17,8 @@ import {
 import { ArtifactImageSession } from "@/core/artifact-views/images";
 import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
+
+import { ReplyTable } from "../messages/reply-table";
 
 import { ArtifactFileControls } from "./artifact-file-controls";
 
@@ -24,6 +32,8 @@ type ArtifactViewProps = {
   runSettled: boolean;
   isMock?: boolean;
   viewerId?: string;
+  showFileControls?: boolean;
+  readingRef?: Ref<HTMLElement>;
 };
 
 export function ArtifactView(props: ArtifactViewProps) {
@@ -47,6 +57,8 @@ function ArtifactViewSession({
   runSettled,
   isMock,
   viewerId = "",
+  showFileControls = true,
+  readingRef,
 }: ArtifactViewProps) {
   const [session, setSession] = useState<ArtifactImageSession | null>(null);
   // Effect-owned sessions survive StrictMode's effect replay correctly.
@@ -58,14 +70,19 @@ function ArtifactViewSession({
 
   return (
     <article
-      className="text-foreground size-full min-w-0 overflow-y-auto p-4"
+      ref={readingRef}
+      className="text-foreground @container size-full min-w-0 overflow-y-auto p-4 pb-[calc(1rem+var(--view-scroll-tail,0px))]"
       data-testid="artifact-view"
     >
       <header
         className="mb-5 min-w-0 border-b-2 pb-3"
         style={{ borderBottomColor: view.accent }}
       >
-        <h2 className="text-xl font-semibold break-words whitespace-pre-wrap">
+        <h2
+          tabIndex={-1}
+          data-view-section="top"
+          className="text-xl font-semibold wrap-anywhere whitespace-pre-wrap"
+        >
           {view.title}
         </h2>
         {view.subtitle && (
@@ -75,35 +92,152 @@ function ArtifactViewSession({
         )}
       </header>
       <div className="space-y-5">
-        {view.blocks.map((block, index) => (
-          <ViewBlock
-            key={index}
-            block={block}
-            session={session}
-            filepath={filepath}
-            threadId={threadId}
-            revision={revision}
-            isMock={isMock}
-          />
-        ))}
+        {groupViewBlocks(view.blocks).map(({ block, notices, index }) =>
+          notices ? (
+            <ViewNotices key={index} notices={notices} section={index} />
+          ) : (
+            <ViewBlock
+              key={index}
+              block={block}
+              section={index}
+              session={session}
+              filepath={filepath}
+              threadId={threadId}
+              revision={revision}
+              isMock={isMock}
+            />
+          ),
+        )}
       </div>
-      <ArtifactFileControls
-        view={view}
-        filepath={filepath}
-        threadId={threadId}
-        revision={revision}
-        viewerId={viewerId}
-        artifacts={artifacts}
-        presentedKnown={presentedKnown}
-        runSettled={runSettled}
-        isMock={isMock}
-      />
+      {showFileControls && (
+        <ArtifactFileControls
+          view={view}
+          filepath={filepath}
+          threadId={threadId}
+          revision={revision}
+          viewerId={viewerId}
+          artifacts={artifacts}
+          presentedKnown={presentedKnown}
+          runSettled={runSettled}
+          isMock={isMock}
+        />
+      )}
     </article>
+  );
+}
+
+type Notice = Extract<ArtifactViewBlock, { type: "notice" }>;
+
+function groupViewBlocks(blocks: ArtifactViewDocument["blocks"]) {
+  const groups: {
+    block: ArtifactViewBlock;
+    index: number;
+    notices?: Notice[];
+  }[] = [];
+  for (const [index, block] of blocks.entries()) {
+    const previous = groups.at(-1);
+    if (
+      block.type === "notice" &&
+      !block.heading &&
+      previous?.block.heading &&
+      previous.notices
+    ) {
+      previous.notices.push(block);
+    } else {
+      groups.push({
+        block,
+        index,
+        ...(block.type === "notice" ? { notices: [block] } : {}),
+      });
+    }
+  }
+  return groups;
+}
+
+const noticeIcons = {
+  neutral: { Icon: InfoIcon, className: "text-muted-foreground" },
+  positive: { Icon: CheckIcon, className: "text-ok" },
+  warning: { Icon: TriangleAlertIcon, className: "text-warn" },
+  negative: { Icon: CircleAlertIcon, className: "text-bad" },
+};
+
+function ViewHeading({
+  section,
+  children,
+}: {
+  section: number;
+  children: string;
+}) {
+  return (
+    <h3
+      tabIndex={-1}
+      data-view-section={section}
+      className="mb-2 font-semibold wrap-anywhere whitespace-pre-wrap"
+    >
+      {children}
+    </h3>
+  );
+}
+
+function ViewNotices({
+  notices,
+  section,
+}: {
+  notices: Notice[];
+  section: number;
+}) {
+  const { t } = useI18n();
+  const first = notices[0]!;
+  const common = notices.every(
+    ({ attribution }) => attribution === first.attribution,
+  )
+    ? first.attribution
+    : undefined;
+  return (
+    <aside role="note" className="border-border rounded-lg border p-3 text-sm">
+      {first.heading && (
+        <ViewHeading section={section}>{first.heading}</ViewHeading>
+      )}
+      <div className="space-y-2">
+        {notices.map((notice, index) => {
+          const { Icon, className } = noticeIcons[notice.tone];
+          return (
+            <div key={index} className="flex min-w-0 items-start gap-2">
+              {(index > 0 || !first.heading) && (
+                <Icon
+                  className={cn("mt-0.5 size-4 shrink-0", className)}
+                  aria-hidden="true"
+                />
+              )}
+              <div className="min-w-0 wrap-anywhere whitespace-pre-wrap">
+                <p>
+                  <span className="sr-only">
+                    {t.artifactViews.noticeTone[notice.tone]}{" "}
+                  </span>
+                  {notice.text}
+                </p>
+                {!common && notice.attribution && (
+                  <p className="text-muted-foreground mt-1 text-xs">
+                    {notice.attribution}
+                  </p>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {common && (
+        <p className="text-muted-foreground mt-2 text-xs wrap-anywhere">
+          {common}
+        </p>
+      )}
+    </aside>
   );
 }
 
 function ViewBlock({
   block,
+  section,
   session,
   filepath,
   threadId,
@@ -111,6 +245,7 @@ function ViewBlock({
   isMock,
 }: {
   block: ArtifactViewBlock;
+  section: number;
   session: ArtifactImageSession | null;
   filepath: string;
   threadId: string;
@@ -119,47 +254,32 @@ function ViewBlock({
 }) {
   const { t } = useI18n();
   const heading = block.heading && (
-    <h3 className="mb-2 font-semibold break-words whitespace-pre-wrap">
-      {block.heading}
-    </h3>
+    <ViewHeading section={section}>{block.heading}</ViewHeading>
   );
   switch (block.type) {
     case "facts":
       return (
         <section>
           {heading}
-          <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3">
+          <dl className="border-border grid overflow-hidden rounded-lg border @min-[600px]:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))] @min-[600px]:gap-3 @min-[600px]:border-0">
             {block.items.map((item, index) => (
               <div
                 key={index}
-                className="border-border min-w-0 rounded-lg border p-3"
+                className="border-border grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-baseline gap-x-2 border-b px-3 py-2 last:border-b-0 @min-[600px]:block @min-[600px]:rounded-lg @min-[600px]:border @min-[600px]:p-3 @min-[600px]:last:border-b"
               >
-                <dt className="text-muted-foreground text-sm break-words">
+                <dt className="text-muted-foreground text-sm wrap-anywhere">
                   {item.label}
                 </dt>
-                {item.value && item.detail?.includes("\n") ? (
-                  <dd>
-                    <details>
-                      <summary className="focus-visible:outline-auto mt-1 w-fit max-w-full cursor-pointer rounded-md border px-2 py-1 text-sm font-medium [overflow-wrap:anywhere]">
-                        {item.value}
-                      </summary>
-                      <p className="text-muted-foreground mt-2 text-sm break-words whitespace-pre-wrap">
-                        {item.detail}
-                      </p>
-                    </details>
-                  </dd>
-                ) : (
-                  <>
-                    <dd className="mt-1 text-2xl font-semibold break-words tabular-nums">
-                      {item.value}
-                    </dd>
-                    {item.detail && (
-                      <dd className="text-muted-foreground mt-1 text-sm break-words whitespace-pre-wrap">
-                        {item.detail}
-                      </dd>
-                    )}
-                  </>
-                )}
+                <dd className="min-w-0 text-right @min-[600px]:mt-1 @min-[600px]:text-left">
+                  <div className="font-semibold wrap-anywhere tabular-nums @min-[600px]:text-2xl">
+                    {item.value}
+                  </div>
+                  {item.detail && (
+                    <p className="text-muted-foreground mt-0.5 text-xs wrap-anywhere whitespace-pre-wrap @min-[600px]:text-sm">
+                      {item.detail}
+                    </p>
+                  )}
+                </dd>
               </div>
             ))}
           </dl>
@@ -205,72 +325,68 @@ function ViewBlock({
       return (
         <section>
           {heading}
-          <div
-            className="border-border max-w-full overflow-x-auto rounded-md border"
-            tabIndex={0}
-            role="region"
-            aria-label={block.heading ?? t.artifactViews.table}
+          <ReplyTable
+            focusable
+            className="[&_tfoot_td]:border-t-2 [&_tfoot_td]:font-semibold [&_thead_th]:font-medium [&_tr>*:first-child]:max-w-[9.375rem] [&_tr>*:first-child]:min-w-[7rem]"
           >
-            <table className="min-w-full border-collapse text-sm">
-              <caption className="sr-only">
-                {block.heading ?? t.artifactViews.table}
-              </caption>
-              <thead className="bg-muted/50">
-                <tr>
-                  {block.columns.map((column, index) => (
-                    <th
-                      key={index}
-                      scope="col"
+            <caption className="sr-only">
+              {block.heading ?? t.artifactViews.table}
+            </caption>
+            <thead className="bg-muted/50">
+              <tr>
+                {block.columns.map((column, index) => (
+                  <th
+                    key={index}
+                    scope="col"
+                    className={cn(
+                      "min-w-[7rem] px-3 py-2 align-top font-medium break-words",
+                      column.align === "end" ? "text-right" : "text-left",
+                    )}
+                  >
+                    {column.label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {block.rows.map((row, rowIndex) => (
+                <tr key={rowIndex} className="border-border border-t">
+                  {row.map((cell, columnIndex) => (
+                    <td
+                      key={columnIndex}
                       className={cn(
-                        "min-w-[7rem] px-3 py-2 align-top font-medium break-words",
-                        column.align === "end" ? "text-right" : "text-left",
+                        "max-w-[20rem] px-3 py-2 align-top break-words whitespace-pre-wrap",
+                        block.columns[columnIndex]?.align === "end"
+                          ? "text-right tabular-nums"
+                          : "text-left",
                       )}
                     >
-                      {column.label}
-                    </th>
+                      {cell}
+                    </td>
                   ))}
                 </tr>
-              </thead>
-              <tbody>
-                {block.rows.map((row, rowIndex) => (
-                  <tr key={rowIndex} className="border-border border-t">
-                    {row.map((cell, columnIndex) => (
-                      <td
-                        key={columnIndex}
-                        className={cn(
-                          "max-w-[20rem] px-3 py-2 align-top break-words whitespace-pre-wrap",
-                          block.columns[columnIndex]?.align === "end"
-                            ? "text-right tabular-nums"
-                            : "text-left",
-                        )}
-                      >
-                        {cell}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-              {block.footer && (
-                <tfoot className="border-border bg-muted/30 border-t font-medium">
-                  <tr>
-                    {block.footer.map((cell, index) => (
-                      <td
-                        key={index}
-                        className={cn(
-                          "px-3 py-2 break-words whitespace-pre-wrap",
-                          block.columns[index]?.align === "end"
-                            ? "text-right tabular-nums"
-                            : "text-left",
-                        )}
-                      >
-                        {cell}
-                      </td>
-                    ))}
-                  </tr>
-                </tfoot>
-              )}
-            </table>
-          </div>
+              ))}
+            </tbody>
+            {block.footer && (
+              <tfoot>
+                <tr>
+                  {block.footer.map((cell, index) => (
+                    <td
+                      key={index}
+                      className={cn(
+                        "px-3 py-2 break-words whitespace-pre-wrap",
+                        block.columns[index]?.align === "end"
+                          ? "text-right tabular-nums"
+                          : "text-left",
+                      )}
+                    >
+                      {cell}
+                    </td>
+                  ))}
+                </tr>
+              </tfoot>
+            )}
+          </ReplyTable>
         </section>
       );
     case "image":
@@ -288,28 +404,7 @@ function ViewBlock({
         </section>
       );
     case "notice":
-      return (
-        <aside
-          role="note"
-          className={cn(
-            "rounded-md border-l-4 p-3 text-sm",
-            {
-              neutral: "border-border bg-muted/40",
-              positive: "border-ok bg-ok-bg",
-              warning: "border-warn bg-warn-bg",
-              negative: "border-bad bg-bad-bg",
-            }[block.tone],
-          )}
-        >
-          {heading}
-          <p className="break-words whitespace-pre-wrap">{block.text}</p>
-          {block.attribution && (
-            <p className="text-muted-foreground mt-2 text-xs break-words whitespace-pre-wrap">
-              {block.attribution}
-            </p>
-          )}
-        </aside>
-      );
+      return null;
   }
 }
 
@@ -378,7 +473,7 @@ function ViewImage({
         <img
           src={url}
           alt={block.alt}
-          className="mx-auto h-auto max-h-[28rem] max-w-full rounded-md object-contain"
+          className="h-auto max-w-[min(100%,440px)] rounded-md"
           onError={() => {
             session?.releaseURL(url);
             setURL(null);

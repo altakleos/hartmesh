@@ -1369,10 +1369,88 @@ export function createEnUS(product: string): Translations {
       missingTarget: "This link does not say which artifact to display.",
     },
 
+    report: {
+      fileActions: "Report files",
+      tryAgain: "Try again",
+      kind: "Report",
+      shortWord: "Word",
+      shortExcel: "Excel",
+      kindSeparator: ", ",
+      kindLine: (kinds) => (kinds ? `Report · ${kinds}` : "Report"),
+      fromReply: "Report from this reply",
+      open: (title, kinds) =>
+        `Open ${title}, report${kinds ? `, ${kinds}` : ""}`,
+      pane: (title) => `Report: ${title}`,
+      chooseDownload: (title) => `Download ${title}. Choose a file`,
+      loading: "Getting the report…",
+      unreadable:
+        "This report cannot be shown on screen. Its files can still be opened and downloaded.",
+      savedKinds: (kinds) => `In My files: ${kinds}`,
+      sharedKinds: (kinds) => `Shared with everyone: ${kinds}`,
+      sections: "Go to a section",
+      top: "Top of the report",
+      shareChoose: "Share with everyone…",
+      shareHint:
+        "Everyone at the company can open copies. You choose which files.",
+      stopSharing: "Stop sharing with everyone",
+      sharedDetail: (kinds) => `Shared: ${kinds}`,
+      archive: (count) => `All ${count} files`,
+      archiveHint: "In one compressed file (.zip)",
+      downloading: (file) => `Downloading ${file}`,
+      downloadingAll: (count) => `Downloading all ${count} files`,
+      downloadFailed: (file) => `${file} could not be downloaded. Try again.`,
+      checking: "Checking the files…",
+      notChecked: "Not checked yet",
+      uncertain: "Some files could not be checked. They may still be there.",
+      checkAgain: "Check again",
+      noFiles:
+        "The files of this report are no longer available. Ask for the report again to get new ones.",
+      wordKind: "Word document",
+      excelKind: "Excel spreadsheet",
+      saveHint: (folder) =>
+        `They are saved in My files${folder ? `, in the folder ${folder}` : ""}. Files you attached and working files are not saved with them.`,
+      saveCount: (count) =>
+        count === 0
+          ? "Save"
+          : count === 1
+            ? "Save 1 file"
+            : `Save ${count} files`,
+      shareCount: (count) =>
+        count === 0
+          ? "Share"
+          : count === 1
+            ? "Share 1 file"
+            : `Share ${count} files`,
+      tickOne: "Tick at least one file.",
+      alreadySaved: "Already in My files",
+      saving: "Saving…",
+      sharing: "Sharing…",
+      saved: (files, folder) =>
+        `Saved to My files${folder ? `, in ${folder}` : ""}: ${files}.`,
+      partiallySaved: (saved, total, files) =>
+        `Saved ${saved} of ${total}. ${files} could not be saved.`,
+      shareConfirmation:
+        "Everyone at the company can open copies of the files you tick, as they are now. You can undo it.",
+      shareFolder: (folder) =>
+        `They go in Company shared${folder ? `, in the folder ${folder}` : ""}.`,
+      sharedNotice: (files) =>
+        `Shared with everyone at the company: ${files}. They can open copies of the files as they were when you shared them.`,
+      workingFiles: (count) =>
+        count === 1 ? "1 working file" : `${count} working files`,
+      workingHint:
+        "Made along the way. You do not need them to use the report.",
+      dataFile: "Data file",
+    },
     artifactViews: {
+      noticeTone: {
+        neutral: "Note:",
+        positive: "OK:",
+        warning: "Check this:",
+        negative: "Problem:",
+      },
       unsupported:
         "This file is not a supported result view. The original file remains available.",
-      imageUnavailable: "Image unavailable or outside the display limits.",
+      imageUnavailable: "This picture cannot be shown.",
       table: "Result table",
       exports: "Files",
       exportsHint:
@@ -2229,7 +2307,10 @@ export function createEnUS(product: string): Translations {
       interrupted: "This reply is not complete.",
       interruptedDetail:
         "The connection was lost while it was being written, and the rest could not be fetched.",
-      working: (seconds) => `Working… ${seconds}s`,
+      working: "Working…",
+      workingStep: (sentence) => `${sentence}…`,
+      elapsedSeconds: (seconds) => `${seconds}s`,
+      stepDidNotFinish: (sentence) => `Did not finish: ${sentence}`,
       showSteps: "Show the steps",
       hideSteps: "Hide the steps",
       stepCount: (count) => `${count} ${count === 1 ? "step" : "steps"}`,

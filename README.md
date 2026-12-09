@@ -342,14 +342,13 @@ file, load the full source to request a rewrite of the selected passage.
 Review the replacement, apply it to the draft, then save against the original
 revision. See [Quote and rewrite a passage](docs/guide/file-previews.md#quote-and-rewrite-a-passage).
 
-Skills can publish `*.view.json` results with preformatted facts, plain text,
-lists, tables, PNG/JPEG images and attributed notices. Valid views render in the
-artifact panel with theme-aware layout and selected-file Download, Save to My
-Files and Share controls. Only recorded presentations and live authenticated
-reads offer export controls. Unsafe folder suggestions are visibly ignored;
-unavailable images remain local failures. Invalid, oversized or unsupported
-views retain original-file access. See the
-[passive view contract](contracts/artifact_view/README.md).
+Skills can publish `*.view.json` results with facts, text, lists, tables,
+raster images and attributed notices. A returned view appears as one report
+card. Open it to read the report and download, save or share its available
+files from the footer. Recorded presentations and authenticated reads
+determine which files can be used. A view that cannot be displayed remains
+downloadable under working files, and its other outputs remain available.
+See the [passive view contract](contracts/artifact_view/README.md).
 
 The [standalone skill examples](examples/skills/README.md) produce supplier
 comparisons and procedure summaries through that same contract. Install their

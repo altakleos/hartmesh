@@ -1,6 +1,12 @@
 import type { Message } from "@langchain/langgraph-sdk";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { createElement } from "react";
 
 import { MessageGroup } from "@/components/workspace/messages/message-group";
@@ -117,3 +123,69 @@ function searchGroup(results: unknown[]) {
     createElement(MessageGroup, { messages }),
   );
 }
+
+it("marks only steps whose tool reported an error", () => {
+  const messages: Message[] = [
+    {
+      id: "steps",
+      type: "ai",
+      content: "",
+      tool_calls: [
+        {
+          id: "validate",
+          name: "bash",
+          args: {
+            command: "python3 validate.py",
+            description: "Check the delivery schedule",
+          },
+        },
+        {
+          id: "summarize",
+          name: "bash",
+          args: {
+            command: "python3 summarize.py",
+            description: "Count the completed deliveries",
+          },
+        },
+      ],
+    },
+    {
+      id: "invalid",
+      type: "tool",
+      name: "bash",
+      tool_call_id: "validate",
+      content: "The dates could not be parsed",
+      additional_kwargs: { deerflow_tool_meta: { status: "error" } },
+    },
+    {
+      id: "ok",
+      type: "tool",
+      name: "bash",
+      tool_call_id: "summarize",
+      content: "Checked",
+    },
+  ];
+  render(
+    createElement(
+      I18nContext.Provider,
+      {
+        value: { locale: "en-US", setLocale: () => undefined, t: enUS },
+      },
+      createElement(MessageGroup, { messages, replySteps: true }),
+    ),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "2 steps · Show the steps" }),
+  );
+  const failed = screen
+    .getByText("Did not finish: Check the delivery schedule")
+    .closest("summary");
+  const completed = screen
+    .getByText("Count the completed deliveries", { selector: "summary" })
+    .closest("summary");
+  expect(failed?.querySelector("svg")?.getAttribute("aria-hidden")).toBe(
+    "true",
+  );
+  expect(completed?.querySelector("svg")).toBeNull();
+  expect(completed?.textContent).not.toContain("Did not finish");
+});

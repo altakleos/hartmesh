@@ -9,7 +9,8 @@ import { cn } from "@/lib/utils";
 export function ReplyTable({
   children,
   className,
-}: ComponentProps<"table"> & ExtraProps) {
+  focusable = false,
+}: ComponentProps<"table"> & ExtraProps & { focusable?: boolean }) {
   const { t } = useI18n();
   const viewport = useRef<HTMLDivElement>(null);
   const table = useRef<HTMLTableElement>(null);
@@ -50,9 +51,13 @@ export function ReplyTable({
         <div
           ref={viewport}
           className="focus-visible:ring-ring overflow-x-auto focus-visible:ring-2 focus-visible:ring-inset"
-          role={layout.wide ? "region" : undefined}
-          aria-label={layout.wide ? t.reply.tableName(layout.name) : undefined}
-          tabIndex={layout.wide ? 0 : undefined}
+          role={focusable || layout.wide ? "region" : undefined}
+          aria-label={
+            focusable || layout.wide
+              ? t.reply.tableName(layout.name)
+              : undefined
+          }
+          tabIndex={focusable || layout.wide ? 0 : undefined}
         >
           <table
             ref={table}

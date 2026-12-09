@@ -125,7 +125,9 @@ export function useLiveArtifactExports({
           paths: verdicts
             .filter((item) => item.status === "present")
             .map((item) => item.path),
-          uncertain: verdicts.some((item) => item.status === "error"),
+          uncertainPaths: verdicts
+            .filter((item) => item.status === "error")
+            .map((item) => item.path),
         };
       } finally {
         signal.removeEventListener("abort", abort);
@@ -144,7 +146,14 @@ export function useLiveArtifactExports({
       ? [...eligible]
       : eligible.filter((item) => query.data?.paths.includes(item.path)),
     settled: !enabled || query.isSuccess || query.isError,
-    uncertain: enabled && (query.isError || Boolean(query.data?.uncertain)),
+    uncertain:
+      enabled && (query.isError || Boolean(query.data?.uncertainPaths?.length)),
+    unchecked: enabled
+      ? eligible.filter(
+          (item) =>
+            query.isError || query.data?.uncertainPaths?.includes(item.path),
+        )
+      : [],
     checking: enabled && query.isFetching,
     retry: () => {
       void refetch();

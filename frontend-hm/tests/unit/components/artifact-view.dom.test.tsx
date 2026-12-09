@@ -102,7 +102,7 @@ describe("generic passive result rendering", () => {
     ),
   );
 
-  it("lets the reader open multiline fact details from the displayed value", () => {
+  it("keeps multiline fact details attached to the displayed value", () => {
     const view = {
       ...document,
       blocks: [
@@ -120,14 +120,12 @@ describe("generic passive result rendering", () => {
       ],
     };
     render(<ArtifactView {...imageProps} view={view} />);
-    const control = screen.getByText("2 saved preferences").closest("summary");
-    expect(control).not.toBeNull();
-    const details = control!.parentElement as HTMLDetailsElement;
-    expect(details.open).toBe(false);
-    fireEvent.click(control!);
-    expect(details.open).toBe(true);
-    expect(details.textContent).toContain("Currency: EUR");
-    expect(screen.getByText("+2% vs April").closest("details")).toBeNull();
+    const value = screen.getByText("2 saved preferences").closest("dd");
+    expect(value?.textContent).toContain("Currency: EUR");
+    expect(value?.textContent).toContain("Summary: short");
+    expect(
+      screen.getByText("+2% vs April").closest("dd")?.textContent,
+    ).toContain("€42");
   });
 
   function rasterEnvironment() {

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
 import { ArtifactViewer } from "@/components/workspace/artifacts/artifact-viewer";
+import { isArtifactViewPath } from "@/core/artifact-views/contract";
 import {
   artifactViewerTitle,
   buildArtifactViewerURL,
@@ -25,7 +26,9 @@ export async function generateMetadata({
   const target = parseArtifactViewerQuery(await searchParams);
   return {
     title: artifactViewerTitle(
-      target?.filepath,
+      target && !isArtifactViewPath(target.filepath)
+        ? target.filepath
+        : undefined,
       await getServerSideProductName(),
     ),
   };
@@ -80,6 +83,10 @@ export default async function ArtifactViewerPage({
         </p>
       </main>
     );
+  }
+
+  if (isArtifactViewPath(target.filepath)) {
+    redirect(`/workspace/chats/${encodeURIComponent(target.threadId)}`);
   }
 
   return (
