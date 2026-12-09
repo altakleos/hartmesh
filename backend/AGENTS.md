@@ -9,7 +9,6 @@ Instance runtime and Work: [guide](packages/harness/deerflow/agent_instances/AGE
 Service roles and ports: [root service topology](../AGENTS.md#service-topology).
 
 **Runtime**:
-- Run admission derives the lead agent's reply destination from the authenticated interface marker or a trusted chat origin. It clears caller and restored destination values. Other origins and unmarked runs get the existing prompt.
 - `make dev`, Docker dev, and production all run the agent runtime in Gateway via `RunManager` + `run_agent()` + `StreamBridge` (`packages/harness/deerflow/runtime/`). Nginx exposes that runtime at `/api/langgraph/*` and rewrites it to Gateway's native `/api/*` routers.
 - Managed resident startup, admission and shutdown: [registry rules](docs/RESIDENT_REGISTRY.md).
 - Gateway streams `write_file` and `str_replace` argument deltas in bounded batches for multi-mode `messages-tuple` consumers; single-mode message consumers retain the original per-chunk contract. Non-message frames flush pending batches, and `values` remains an optional complete-state snapshot rather than a prerequisite for batching.
