@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.113] - 2026-12-09
+
+### Workspace
+
+- Settings shows each section and its current value. On phones the section opens in the same sheet. On larger screens the list and section scroll independently. Browser Back steps through Settings, and reopening a Settings address selects its section.
+- Administrators manage people, seats, and provider keys in dedicated Settings sections.
+- Connections separates personal accounts, available services, and company accounts. Service sheets explain sign-in, show connection checks and reconnecting, and confirm disconnection. Administrators manage company accounts, service switches, and connections by address in separate sheets.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.112.
+
 ## [2.2.0+hartmesh.112] - 2026-12-09
 
 ### Workspace
