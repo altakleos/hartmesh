@@ -5,7 +5,6 @@ import {
   firstDraft,
   prepareDrafts,
   repeatedDraft,
-  secondDraft,
   withheldReason,
   withheldTitle,
 } from "./utils/draft-results-fixture";
@@ -57,7 +56,7 @@ test(
     const downloaded = await file;
     const stream = await downloaded.createReadStream();
     const pieces: Buffer[] = [];
-    for await (const chunk of stream!) pieces.push(Buffer.from(chunk));
+    for await (const chunk of stream) pieces.push(Buffer.from(chunk));
     expect(Buffer.concat(pieces).toString()).toBe(firstDraft.files[0]);
     if (await download.isVisible()) await page.keyboard.press("Escape");
 

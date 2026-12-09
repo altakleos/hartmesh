@@ -18,25 +18,25 @@ import {
   recordedPresentedPaths,
 } from "@/core/artifact-views/contract";
 import {
+  earlierDraftCopy,
+  reportKindLine,
+} from "@/core/artifact-views/report-draft-labels";
+import type { indexReportDrafts } from "@/core/artifact-views/report-drafts";
+import {
   reportExportCandidates,
   reportKinds,
   useReportExportFiles,
   type ReportDocument,
   type ReturnedReport,
 } from "@/core/artifact-views/report-presentation";
-import {
-  earlierDraftCopy,
-  reportKindLine,
-} from "@/core/artifact-views/report-draft-labels";
-import type { indexReportDrafts } from "@/core/artifact-views/report-drafts";
 import { sharedEarlierDraft } from "@/core/artifact-views/report-sharing";
 import { useArtifactFileReceipts } from "@/core/artifacts/file-receipts";
 import { useI18n } from "@/core/i18n/hooks";
 
 import { ArtifactFileList } from "./artifact-file-list";
 import { useArtifacts } from "./context";
-import { EarlierDraftRow, WithheldReport } from "./report-draft-callouts";
 import { ReportDownloadRows, useReportDownload } from "./report-download";
+import { EarlierDraftRow, WithheldReport } from "./report-draft-callouts";
 
 export function ReportReplyFiles({
   threadId,

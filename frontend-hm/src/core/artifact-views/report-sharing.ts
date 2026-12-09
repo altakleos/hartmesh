@@ -1,9 +1,10 @@
+import type { useArtifactFileReceipts } from "../artifacts/file-receipts";
+
 import type { ArtifactViewExport } from "./contract";
 import {
   reportExportCandidates,
   type ReturnedReport,
 } from "./report-presentation";
-import type { useArtifactFileReceipts } from "../artifacts/file-receipts";
 
 type Receipts = ReturnType<typeof useArtifactFileReceipts>;
 

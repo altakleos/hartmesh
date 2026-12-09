@@ -36,6 +36,11 @@ import {
   type ArtifactViewExport,
 } from "@/core/artifact-views/contract";
 import {
+  earlierDraftCopy,
+  reportKindLine,
+} from "@/core/artifact-views/report-draft-labels";
+import { indexReportDrafts } from "@/core/artifact-views/report-drafts";
+import {
   reportKinds,
   reportTurns,
   useReportDocument,
@@ -44,11 +49,6 @@ import {
   useReportExportFiles,
   type ReportDocument,
 } from "@/core/artifact-views/report-presentation";
-import {
-  earlierDraftCopy,
-  reportKindLine,
-} from "@/core/artifact-views/report-draft-labels";
-import { indexReportDrafts } from "@/core/artifact-views/report-drafts";
 import { sharedEarlierDraft } from "@/core/artifact-views/report-sharing";
 import type { ConversationPublication } from "@/core/artifacts/conversation-sharing";
 import { useArtifactFileReceipts } from "@/core/artifacts/file-receipts";
@@ -70,14 +70,14 @@ import { ArtifactFileList } from "./artifact-file-list";
 import { ArtifactView } from "./artifact-view";
 import { useArtifacts } from "./context";
 import {
-  EarlierDraftBanner,
-  ReportDraftWarning,
-} from "./report-draft-callouts";
-import {
   reportFileKind,
   ReportDownloadRows,
   useReportDownload,
 } from "./report-download";
+import {
+  EarlierDraftBanner,
+  ReportDraftWarning,
+} from "./report-draft-callouts";
 
 type ReportProps = {
   filepath: string;

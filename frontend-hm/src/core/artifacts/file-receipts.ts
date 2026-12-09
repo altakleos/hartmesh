@@ -1,6 +1,7 @@
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 
 import { useAuth } from "@/core/auth/AuthProvider";
+
 import { useConversationSharing } from "./conversation-sharing";
 
 type Receipts = Record<string, { kept?: string }>;
