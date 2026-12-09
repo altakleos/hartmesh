@@ -3670,7 +3670,15 @@ export function useThreadStream({
         sendInFlightRef.current = false;
       }
     },
-    [context, replyInInterface, humanMessageCount, persistedMessages, queryClient, t, thread],
+    [
+      context,
+      replyInInterface,
+      humanMessageCount,
+      persistedMessages,
+      queryClient,
+      t,
+      thread,
+    ],
   );
 
   const regenerateMessage = useCallback(
