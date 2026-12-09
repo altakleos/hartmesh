@@ -158,8 +158,7 @@ export function ConversationFileList({
           <ul className="grid gap-2" aria-labelledby="earlier-report-drafts">
             {earlier.map(({ filepath, ...report }) => {
               const number = report.view.revision!.number;
-              const current =
-                drafts.get(filepath)?.current.view.revision?.number;
+              const laterCopy = drafts.get(filepath)?.laterCopy;
               return (
                 <ReportIndexRow
                   key={filepath}
@@ -168,7 +167,7 @@ export function ConversationFileList({
                   threadId={threadId}
                   preview={preview}
                   earlierTitle={
-                    number === current
+                    laterCopy
                       ? t.report.earlierCopy(number)
                       : t.report.draft(number)
                   }

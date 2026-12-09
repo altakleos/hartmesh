@@ -5,6 +5,12 @@ export type DraftedReport = {
   view: Pick<ArtifactViewDocument, "revision" | "outcome">;
 };
 
+export type ReportDraftPosition<T extends DraftedReport> = {
+  current: T;
+  earlier: T[];
+  laterCopy?: T;
+};
+
 export function indexReportDrafts<T extends DraftedReport>(
   reports: readonly T[],
 ) {
@@ -25,13 +31,23 @@ export function indexReportDrafts<T extends DraftedReport>(
     }
   }
 
-  const byPath = new Map<string, { current: T; earlier: T[] }>();
+  const byPath = new Map<string, ReportDraftPosition<T>>();
   for (const { current, drafts } of series.values()) {
     const earlier = drafts.filter(
       ({ filepath }) => filepath !== current.filepath,
     );
-    const group = { current, earlier };
-    for (const { filepath } of drafts) byPath.set(filepath, group);
+    const latestCopyByNumber = new Map<number, T>();
+    for (const draft of drafts) {
+      latestCopyByNumber.set(draft.view.revision!.number, draft);
+    }
+    for (const draft of drafts) {
+      const copy = latestCopyByNumber.get(draft.view.revision!.number);
+      byPath.set(draft.filepath, {
+        current,
+        earlier,
+        laterCopy: copy?.filepath === draft.filepath ? undefined : copy,
+      });
+    }
   }
   return byPath;
 }

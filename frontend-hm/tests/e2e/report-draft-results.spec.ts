@@ -5,6 +5,7 @@ import {
   firstDraft,
   prepareDrafts,
   repeatedDraft,
+  secondDraft,
   withheldReason,
   withheldTitle,
 } from "./utils/draft-results-fixture";
@@ -115,6 +116,26 @@ test(
     await expect(
       pane.getByRole("button", { name: "Open the later copy" }),
     ).toHaveCount(0);
+  },
+);
+
+test(
+  "an earlier copy leads to the later copy of that draft while a newer draft has the card",
+  { tag },
+  async ({ page }) => {
+    await prepareDrafts(page, {
+      drafts: [firstDraft, repeatedDraft, secondDraft],
+    });
+    await expect(draftCard(page, 2)).toHaveCount(1);
+    await expect(draftCard(page, 1)).toHaveCount(0);
+    await older(page, true).click();
+    const pane = reportPane(page);
+    await pane.getByRole("button", { name: "Open the later copy" }).click();
+    await expect(pane.getByText(/Report · Draft 1/)).toBeVisible();
+    await pane
+      .getByRole("button", { name: "Open draft 2", exact: true })
+      .click();
+    await expect(pane.getByText(/Report · Draft 2/)).toBeVisible();
   },
 );
 

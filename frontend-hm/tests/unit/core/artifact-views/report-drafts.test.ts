@@ -32,10 +32,14 @@ describe("report drafts", () => {
       unknown,
     ]);
     for (const { filepath } of [first, second, same, lateOlder])
-      expect(drafts.get(filepath)).toEqual({
+      expect(drafts.get(filepath)).toMatchObject({
         current: same,
         earlier: [first, second, lateOlder],
       });
+    expect(drafts.get(first.filepath)?.laterCopy).toBe(lateOlder);
+    expect(drafts.get(second.filepath)?.laterCopy).toBe(same);
+    expect(drafts.get(lateOlder.filepath)?.laterCopy).toBeUndefined();
+    expect(drafts.get(same.filepath)?.laterCopy).toBeUndefined();
     expect(drafts.get(standalone.filepath)?.current).toEqual(standalone);
     expect(drafts.has(withheld.filepath)).toBe(false);
     expect(drafts.has(unknown.filepath)).toBe(false);

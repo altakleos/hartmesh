@@ -117,12 +117,18 @@ export function ReportReplyFiles({
             }
             const group = drafts.get(filepath);
             const number = report.view.revision?.number;
-            const newest = group?.current.view.revision?.number;
-            if (number && newest && group?.current.filepath !== filepath) {
+            const newer = group?.laterCopy ?? group?.current;
+            const newerNumber = newer?.view.revision?.number;
+            if (number && newerNumber && group?.current.filepath !== filepath) {
               return (
                 <EarlierDraftRow
                   key={filepath}
-                  copy={earlierDraftCopy(number, newest, report.view.title, t)}
+                  copy={earlierDraftCopy(
+                    number,
+                    newerNumber,
+                    report.view.title,
+                    t,
+                  )}
                   disabled={conversation.locked}
                   onOpen={onOpen}
                 />

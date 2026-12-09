@@ -39,7 +39,10 @@ import {
   earlierDraftCopy,
   reportKindLine,
 } from "@/core/artifact-views/report-draft-labels";
-import { indexReportDrafts } from "@/core/artifact-views/report-drafts";
+import {
+  indexReportDrafts,
+  type ReportDraftPosition,
+} from "@/core/artifact-views/report-drafts";
 import {
   reportKinds,
   reportTurns,
@@ -214,7 +217,7 @@ function ReportPane({
 }: ReportProps & {
   report: ReportDocument;
   close: () => void;
-  draftGroup?: { current: ReturnedReport; earlier: ReturnedReport[] };
+  draftGroup?: ReportDraftPosition<ReturnedReport>;
   select: (path: string) => void;
 }) {
   const { t, locale } = useI18n();
@@ -237,11 +240,11 @@ function ReportPane({
     t,
   );
   const number = report.view.revision?.number;
-  const newest = draftGroup?.current;
-  const newestNumber = newest?.view.revision?.number;
+  const newer = draftGroup?.laterCopy ?? draftGroup?.current;
+  const newerNumber = newer?.view.revision?.number;
   const earlier =
-    number && newest && newestNumber && newest.filepath !== filepath
-      ? earlierDraftCopy(number, newestNumber, report.view.title, t)
+    number && newer && newerNumber && newer.filepath !== filepath
+      ? earlierDraftCopy(number, newerNumber, report.view.title, t)
       : undefined;
   const receipts = useArtifactFileReceipts(threadId);
   const earlierShared =
@@ -502,10 +505,10 @@ function ReportPane({
         <ArtifactView
           readingRef={reading}
           beforeContents={
-            earlier && newest ? (
+            earlier && newer ? (
               <EarlierDraftBanner
                 copy={earlier}
-                onOpen={() => select(newest.filepath)}
+                onOpen={() => select(newer.filepath)}
               />
             ) : earlierShared ? (
               <ReportDraftWarning
