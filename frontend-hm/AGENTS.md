@@ -20,8 +20,8 @@ created as artifacts. Local MCP controls require effective delegation, remote
 preferences retain their existing behavior, and managed integration installation
 is provider-only. EN/ZH notices use configured provider links.
 
-Use `control-target` for shared hit areas. Dialogs and sheets keep notice actions clickable.
-Artifact previews restore focus to the file button.
+Use `control-target` for hit areas. Keep notices clickable in dialogs and sheets.
+Native selection outlines follow keyboard input. Previews restore file-button focus.
 Offline logout expires session cookies through a frontend POST.
 
 ## Project Overview

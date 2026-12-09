@@ -8,6 +8,8 @@
 
 import type { Page, Route } from "@playwright/test";
 
+import type { Model } from "../../../src/core/models/types";
+
 // ---------------------------------------------------------------------------
 // Constants — deterministic IDs used across tests
 // ---------------------------------------------------------------------------
@@ -79,6 +81,7 @@ export type MockMyFile = {
 
 export type MockAPIOptions = {
   threads?: MockThread[];
+  models?: Model[];
   /** The person's own files, as `GET /api/files` lists them. */
   files?: MockMyFile[];
   createdThreadMessages?: unknown[];
@@ -1435,7 +1438,7 @@ export function mockLangGraphAPI(page: Page, options?: MockAPIOptions) {
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({
-          models: [
+          models: options?.models ?? [
             {
               id: "synthetic-model",
               name: "synthetic-model",

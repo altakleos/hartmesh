@@ -380,7 +380,11 @@ values and checks. Oversized views explain omissions; failed views retain ordina
 formats. The report model schema ships with the skill.
 
 Shared controls and the chat composer provide 44 px press targets on narrow or
-touch screens and at least 32 px on other screens.
+touch screens and at least 36 px on other screens. Checkboxes and radio
+buttons show an outline during keyboard navigation. The chat composer offers
+answer settings for models that support thinking. For other models, **Options**
+still lets you improve the wording of your message and switch models when more
+than one is available.
 
 When the workspace cannot check your session, **Log out** in the outage notice
 clears this browser's session and opens sign-in.

@@ -1866,6 +1866,8 @@ export interface Translations {
     device: string;
     speak: string;
     options: string;
+    optionsShort: string;
+    modelAnswersOneWay: (model: string) => string;
     care: string;
     quick: string;
     quickHelp: string;

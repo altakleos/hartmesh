@@ -42,11 +42,20 @@ export type RunModeFlags = Pick<
   "thinking_enabled" | "is_plan_mode" | "subagent_enabled" | "reasoning_effort"
 >;
 
+/** Whether this model can use the answer settings. */
+export function modelSupportsThinking(
+  model: ModelModeSupport | undefined,
+): boolean {
+  return model?.supports_thinking === true;
+}
+
 /** Whether the Reasoning row is worth offering on this model. */
 export function offersReasoningMode(
   model: ModelModeSupport | undefined,
 ): boolean {
-  return Boolean(model?.supports_thinking && model?.supports_reasoning_effort);
+  return (
+    modelSupportsThinking(model) && Boolean(model?.supports_reasoning_effort)
+  );
 }
 
 /**
@@ -60,7 +69,7 @@ export function resolveChatMode(
   mode: ChatMode | undefined,
   model: ModelModeSupport | undefined,
 ): ChatMode {
-  if (!model?.supports_thinking) {
+  if (!modelSupportsThinking(model)) {
     return "flash";
   }
   if (mode === "thinking" && !offersReasoningMode(model)) {

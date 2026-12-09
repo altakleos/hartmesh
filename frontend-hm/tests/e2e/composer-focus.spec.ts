@@ -10,6 +10,7 @@ import { agent, setupAgents } from "../e2e-real-backend/utils/compose-agents";
 
 import {
   mockLangGraphAPI,
+  type MockAPIOptions,
   MOCK_RUN_ID,
   MOCK_THREAD_ID,
 } from "./utils/mock-api";
@@ -53,9 +54,15 @@ async function expectOwnHitArea(control: Locator) {
     .toBe(true);
 }
 
-async function fieldOn(page: Page, route: string, writing = false) {
+async function fieldOn(
+  page: Page,
+  route: string,
+  writing = false,
+  models?: MockAPIOptions["models"],
+) {
   mockLangGraphAPI(page, {
     features: { runInputs: writing },
+    models,
     threads: [
       {
         thread_id: MOCK_THREAD_ID,
@@ -471,6 +478,10 @@ test(
   { tag: tags },
   async ({ page, hasTouch }) => {
     await page.addInitScript(() => {
+      localStorage.setItem(
+        "deerflow.local-settings",
+        JSON.stringify({ context: { mode: "flash" } }),
+      );
       class RecognitionStub {
         onend?: () => void;
         start() {
@@ -488,7 +499,15 @@ test(
         value: RecognitionStub,
       });
     });
-    const field = await fieldOn(page, newChatPath);
+    const field = await fieldOn(page, newChatPath, false, [
+      {
+        id: "synthetic-model",
+        name: "synthetic-model",
+        model: "synthetic-model",
+        display_name: "Synthetic model",
+        supports_thinking: true,
+      },
+    ]);
     const minimum = hasTouch ? 44 : 36;
     const minimumTargets = [
       page.getByRole("button", { name: "Attach", exact: true }),
