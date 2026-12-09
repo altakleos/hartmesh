@@ -332,6 +332,18 @@ test("ordinary skill archives produce rich views through real owner APIs and too
     await expect(
       page.getByText(`${stem}.view.json`, { exact: true }),
     ).toHaveCount(0);
+    await page
+      .getByRole("button", { name: "View changes", exact: true })
+      .click();
+    const changes = page.getByRole("dialog", { name: "Workspace changes" });
+    await expect(
+      changes.getByText(base + view.primary_source.path, { exact: true }),
+    ).toBeVisible();
+    await expect(changes.getByText(viewPath, { exact: false })).toHaveCount(0);
+    await expect(
+      changes.getByText("hartmesh.artifact-view", { exact: false }),
+    ).toHaveCount(0);
+    await changes.getByRole("button", { name: "Close", exact: true }).click();
     const card = page.getByTestId("artifact-view");
     const actions = page.getByTestId("returned-file-actions");
     const more = async () => {

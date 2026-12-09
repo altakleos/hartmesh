@@ -4,6 +4,7 @@ import {
   getChangedFileCount,
   getWorkspaceChangeBadgeLabel,
   getWorkspaceChangeLineClass,
+  omitWorkspaceChanges,
   sortWorkspaceChanges,
 } from "@/core/workspace-changes/summary";
 import type {
@@ -73,6 +74,29 @@ describe("workspace change summary helpers", () => {
         truncated: false,
       }),
     ).toBe(1);
+  });
+
+  test("hides the returned view and keeps other edits and their counts", () => {
+    const view = makeFileChange({
+      path: "/mnt/user-data/outputs/report.view.json",
+      status: "created",
+      additions: 7,
+    });
+    const other = makeFileChange({
+      path: "/mnt/user-data/workspace/report.view.json",
+      status: "modified",
+      additions: 5,
+    });
+    const recorded = { ...changes, files: [view, other] };
+    const visible = omitWorkspaceChanges(recorded, [view.path]);
+    expect(visible.files).toEqual([other]);
+    expect(visible.summary).toMatchObject({
+      created: 0,
+      modified: 2,
+      additions: 5,
+      deletions: 3,
+    });
+    expect(recorded.summary.created).toBe(1);
   });
 
   test("formats the compact badge label", () => {

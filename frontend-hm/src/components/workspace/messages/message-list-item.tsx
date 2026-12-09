@@ -160,6 +160,7 @@ export function MessageListItem({
   showCopyButton = true,
   replyTables = false,
   showWorkspaceChanges = false,
+  workspaceChangeExclusions,
   threadIsLoading = false,
   canEdit = false,
   isEditPending = false,
@@ -179,6 +180,7 @@ export function MessageListItem({
   showCopyButton?: boolean;
   replyTables?: boolean;
   showWorkspaceChanges?: boolean;
+  workspaceChangeExclusions?: readonly string[];
   /**
    * Whether *any* turn in this thread is still streaming, as opposed to
    * `isLoading`, which is only true for the last group. The delivery verdict is
@@ -281,6 +283,7 @@ export function MessageListItem({
         replyTables={replyTables}
         runId={runId}
         showWorkspaceChanges={showWorkspaceChanges}
+        workspaceChangeExclusions={workspaceChangeExclusions}
         threadIsLoading={threadIsLoading}
         editState={
           isHuman && isEditing
@@ -455,6 +458,7 @@ function MessageContent_({
   replyTables,
   runId,
   showWorkspaceChanges = false,
+  workspaceChangeExclusions,
   threadIsLoading = false,
   editState,
 }: {
@@ -466,6 +470,7 @@ function MessageContent_({
   replyTables: boolean;
   runId?: string;
   showWorkspaceChanges?: boolean;
+  workspaceChangeExclusions?: readonly string[];
   threadIsLoading?: boolean;
   editState?: {
     draft: string;
@@ -684,6 +689,7 @@ function MessageContent_({
           threadId={threadId}
           runId={runId}
           disabled={isLoading}
+          excluded={workspaceChangeExclusions}
         />
       )}
     </AIElementMessageContent>

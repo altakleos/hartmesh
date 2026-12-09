@@ -24,6 +24,7 @@ import { useI18n } from "@/core/i18n/hooks";
 import { useWorkspaceChanges } from "@/core/workspace-changes/hooks";
 import {
   getChangedFileCount,
+  omitWorkspaceChanges,
   getWorkspaceChangeLineClass,
   sortWorkspaceChanges,
 } from "@/core/workspace-changes/summary";
@@ -39,11 +40,13 @@ export function WorkspaceChangePanel({
   threadId,
   runId,
   fallbackSummary,
+  excluded,
   open,
 }: {
   threadId: string;
   runId: string;
   fallbackSummary: WorkspaceChangeSummary;
+  excluded?: readonly string[];
   open: boolean;
 }) {
   const { t } = useI18n();
@@ -53,13 +56,15 @@ export function WorkspaceChangePanel({
     includeFiles: true,
     enabled: open,
   });
-  const changes = data ?? {
-    available: true,
-    version: 1,
-    summary: fallbackSummary,
-    files: [],
-    limits: {},
-  };
+  const changes = data
+    ? omitWorkspaceChanges(data, excluded ?? [])
+    : {
+        available: true,
+        version: 1,
+        summary: fallbackSummary,
+        files: [],
+        limits: {},
+      };
   const fileCount = getChangedFileCount(changes.summary);
   const files = sortWorkspaceChanges(changes.files);
 

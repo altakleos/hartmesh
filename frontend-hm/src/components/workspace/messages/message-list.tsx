@@ -34,6 +34,7 @@ import {
 } from "@/core/agent-instances/conversation-notices";
 import { isSomeoneElses } from "@/core/agent-instances/conversation-presentation";
 import type { SynthDetail } from "@/core/agent-instances/synths";
+import { isArtifactViewPath } from "@/core/artifact-views/contract";
 import { reportTurns } from "@/core/artifact-views/report-presentation";
 import { extractArtifactsFromThread } from "@/core/artifacts/utils";
 import { useI18n } from "@/core/i18n/hooks";
@@ -1519,6 +1520,9 @@ export function MessageList({
               const groupIsLoading = isGroupLoading(groupIndex);
 
               if (group.type === "human" || group.type === "assistant") {
+                const workspaceChangeExclusions = reportFileGroups
+                  .get(groupIndex)
+                  ?.files.filter(isArtifactViewPath);
                 return withRunDuration(
                   group,
                   groupIndex,
@@ -1554,6 +1558,9 @@ export function MessageList({
                             showWorkspaceChanges={workspaceChangeAnchorGroupIndices.has(
                               groupIndex,
                             )}
+                            workspaceChangeExclusions={
+                              workspaceChangeExclusions
+                            }
                             threadIsLoading={thread.isLoading}
                             canEdit={
                               group.type === "human" &&
