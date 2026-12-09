@@ -10,12 +10,12 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { useI18n } from "@/core/i18n/hooks";
-import { cn } from "@/lib/utils";
 import type { Model } from "@/core/models/types";
 import {
   modelSupportsThinking,
   offersReasoningMode,
 } from "@/core/threads/run-context";
+import { cn } from "@/lib/utils";
 
 type Mode = "flash" | "pro" | "ultra" | "thinking";
 type Effort = "minimal" | "low" | "medium" | "high";
