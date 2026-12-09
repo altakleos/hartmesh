@@ -334,6 +334,9 @@ for (const holdJournal of [false, true]) {
         });
         const composer = page.getByPlaceholder("Type your message");
         await composer.fill(sent);
+        await expect(
+          page.getByRole("button", { name: "Send", exact: true }),
+        ).toBeEnabled();
         await composer.press("Enter");
         const viewport = page
           .getByTestId("main-message-list")
