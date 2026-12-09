@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from app.gateway.auth_disabled import AUTH_SOURCE_INTERNAL
+from app.gateway.auth_disabled import AUTH_SOURCE_AUTH_DISABLED, AUTH_SOURCE_INTERNAL, AUTH_SOURCE_SESSION
 from deerflow.runtime.run_origin import DEERFLOW_ORIGIN_KEY, admit_origin
 
 
@@ -32,4 +32,34 @@ def resolve_request_origin(request: Any, body_metadata: Mapping | None) -> dict[
     return None
 
 
-__all__ = ["resolve_request_origin"]
+REPLY_DESTINATION = "reply_destination"
+INTERFACE_REQUEST = "reply_in_interface"
+
+
+def stamp_reply_destination(
+    config: dict[str, Any],
+    request: Any,
+    request_context: Mapping[str, Any] | None,
+    origin: Mapping[str, str] | None,
+) -> None:
+    """Set a run-only prompt choice from its current authenticated request."""
+    # Neither a supplied runnable configuration nor a previously read
+    # checkpoint can establish where the current reply is read.
+    for section in ("context", "configurable", "metadata"):
+        values = config.get(section)
+        if isinstance(values, dict):
+            values.pop(REPLY_DESTINATION, None)
+            values.pop(INTERFACE_REQUEST, None)
+
+    if origin is not None:
+        if origin.get("kind") == "im_channel":
+            config.setdefault("context", {})[REPLY_DESTINATION] = "chat"
+        return
+    auth_source = getattr(getattr(request, "state", None), "auth_source", None)
+    if auth_source not in (AUTH_SOURCE_SESSION, AUTH_SOURCE_AUTH_DISABLED):
+        return
+    if isinstance(request_context, Mapping) and request_context.get(INTERFACE_REQUEST) is True:
+        config.setdefault("context", {})[REPLY_DESTINATION] = "interface"
+
+
+__all__ = ["resolve_request_origin", "stamp_reply_destination"]

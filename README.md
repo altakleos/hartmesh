@@ -385,6 +385,12 @@ keeps its own downloads and sharing actions. A report that was withheld shows
 what was checked. Published files still show their sharing status when you
 reopen the conversation.
 
+The business-report skill includes compact charts and check summaries for a
+phone. Its short web reply leaves the figures in the report, while chat
+channels keep the figures in the message. Later drafts keep separate PDF, Word
+and Excel filenames. A failed totals check returns a view of the checks and
+what to do next.
+
 Shared controls and the chat composer provide 44 px press targets on narrow or
 touch screens and at least 36 px on other screens. Checkboxes and radio
 buttons show an outline during keyboard navigation. The chat composer offers

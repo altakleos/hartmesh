@@ -1,8 +1,9 @@
 {
   "format": "hartmesh.artifact-view",
-  "version": 1,
+  "version": 2,
   "title": "August 2026 Business Review",
-  "subtitle": "Example Services Co. · August 2026 · USD · Draft 1",
+  "subtitle": "Example Services Co. · August 2026",
+  "revision": { "series": "source.json", "number": 1 },
   "primary_source": { "path": "source.json" },
   "destination": { "collection": "Reports" },
   "blocks": [
@@ -22,59 +23,59 @@
     },
     {
       "type": "notice",
-      "heading": "Checks",
-      "tone": "warning",
-      "text": "Totals match your file: $74,702.61 across 164 jobs. 2 jobs had no technician and are listed as Unassigned. 12 cancelled jobs and 16 jobs at $0.00 are included in the job count and the average ticket.",
-      "attribution": "Report script"
+      "tone": "neutral",
+      "text": "Totals match your file: $74,702.61 across 164 jobs. 2 things to check before you use these figures.",
+      "attribution": "Checked automatically when the report was built",
+      "heading": "Checks"
     },
     {
       "type": "notice",
       "tone": "positive",
       "text": "Used 164 of 300 rows: 136 are outside August 2026, 0 had no usable date.",
-      "attribution": "Report script"
+      "attribution": "Checked automatically when the report was built"
     },
     {
       "type": "notice",
       "tone": "positive",
       "text": "Totals match your file: $74,702.61 across 164 jobs.",
-      "attribution": "Report script"
+      "attribution": "Checked automatically when the report was built"
     },
     {
       "type": "notice",
       "tone": "positive",
       "text": "No job ID appears more than once.",
-      "attribution": "Report script"
+      "attribution": "Checked automatically when the report was built"
     },
     {
       "type": "notice",
       "tone": "warning",
       "text": "2 jobs had no technician and are listed as Unassigned.",
-      "attribution": "Report script"
+      "attribution": "Checked automatically when the report was built"
     },
     {
       "type": "notice",
       "tone": "positive",
       "text": "Every row has a usable amount.",
-      "attribution": "Report script"
+      "attribution": "Checked automatically when the report was built"
     },
     {
       "type": "notice",
       "tone": "positive",
       "text": "Amounts are in USD (from the column header).",
-      "attribution": "Report script"
+      "attribution": "Checked automatically when the report was built"
     },
     {
       "type": "notice",
       "tone": "warning",
       "text": "12 cancelled jobs and 16 jobs at $0.00 are included in the job count and the average ticket.",
-      "attribution": "Report script"
+      "attribution": "Checked automatically when the report was built"
     },
     {
       "type": "text",
-      "heading": "Summary",
       "paragraphs": [
         "August 2026: $74,702.61 in revenue across 164 jobs, an average of $455.50 per job. That is 38.7% above July 2026 ($53,864.48). Installation was the largest service at 51.6% of revenue. F. Haddad led with $16,490.17 across 30 jobs. $14,213.15 across 23 jobs is unpaid."
-      ]
+      ],
+      "heading": "Summary"
     },
     {
       "type": "table",
@@ -152,13 +153,6 @@
       "footer": ["Total", "164", "$74,702.61", "$455.50", "$14,213.15"]
     },
     {
-      "type": "text",
-      "heading": "Top 10 customers",
-      "paragraphs": [
-        "8 of 28 customers were new in August 2026 (28.6%), based on the files given."
-      ]
-    },
-    {
       "type": "table",
       "heading": "Top 10 customers",
       "columns": [
@@ -178,6 +172,12 @@
         ["Elm View Bakery", "11", "$3,791.32", "$344.67"],
         ["Lakeside Ridge Library", "6", "$3,568.60", "$594.77"],
         ["Willow Heights Cafe", "6", "$3,516.98", "$586.16"]
+      ]
+    },
+    {
+      "type": "text",
+      "paragraphs": [
+        "8 of 28 customers were new in August 2026 (28.6%), based on the files given."
       ]
     },
     {
@@ -218,29 +218,29 @@
     },
     {
       "type": "list",
-      "heading": "What to act on",
       "items": [
         "Collect the $14,213.15 still unpaid across 23 jobs.",
         "Installation is 51.6% of revenue; a slow month there moves the whole business.",
         "Assign the 2 jobs with no technician so the by-technician figures are complete."
-      ]
+      ],
+      "heading": "What to act on"
     },
     {
       "type": "image",
-      "path": "charts/revenue_by_period.png",
-      "alt": "Revenue by week",
+      "path": "charts/view/revenue_by_period.png",
+      "alt": "Bar chart: revenue by week. The same figures are in the table “By week”.",
       "heading": "Revenue by week"
     },
     {
       "type": "image",
-      "path": "charts/revenue_by_category.png",
-      "alt": "Revenue by service",
+      "path": "charts/view/revenue_by_category.png",
+      "alt": "Bar chart: revenue by service. The same figures are in the table “By service”.",
       "heading": "Revenue by service"
     },
     {
       "type": "image",
-      "path": "charts/jobs_by_person.png",
-      "alt": "Jobs by technician",
+      "path": "charts/view/jobs_by_person.png",
+      "alt": "Bar chart: jobs by technician. The same figures are in the table “By technician”.",
       "heading": "Jobs by technician"
     },
     {

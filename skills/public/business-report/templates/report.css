@@ -35,7 +35,8 @@ ul.checks, ul.notes { list-style: none; margin-left: 0; font-size: 9pt; }
 .check.pass .status { color: #1f7a3f; }
 .check.warn .status { color: #9a6700; }
 .check.fail .status { color: #a33a2b; }
-footer { page-break-inside: avoid; margin-top: 16pt; padding-top: 6pt; border-top: 0.5pt solid #d9dce1; font-size: 8.5pt; color: #555555; }
+#checks > :nth-last-child(2) { break-after: avoid; }
+footer { break-before: avoid; page-break-inside: avoid; margin-top: 16pt; padding-top: 6pt; border-top: 0.5pt solid #d9dce1; font-size: 8.5pt; color: #555555; }
 #shared-attribution { margin-top: 12pt; padding: 10pt; border: 0.5pt solid #777777; background: #ffffff; color: #222222; font-size: 9pt; }
 .attribution-identity { display: table; width: 100%; table-layout: fixed; margin-bottom: 8pt; page-break-inside: avoid; }
 .attribution-identity img { display: table-cell; width: 40pt; height: 40pt; object-fit: contain; vertical-align: middle; }

@@ -123,7 +123,7 @@ def main():
             assert completed.returncode == expected, (completed.returncode, completed.stdout, completed.stderr)
             return completed
 
-        run("build", source, "--period", "2026-08", "--company", "Example Report Subject", "--out", root, "--bundle-id", "initial", "--render", "html,pdf,docx,xlsx")
+        run("build", "--draft", "1", source, "--period", "2026-08", "--company", "Example Report Subject", "--out", root, "--bundle-id", "initial", "--render", "html,pdf,docx,xlsx")
         first = current(root)
         report = json.loads(first.read_text(encoding="utf-8"))
         assert report["meta"]["company"] == "Example Report Subject"
@@ -146,19 +146,19 @@ def main():
         view = first.with_name(f"{label}.view.json").read_text(encoding="utf-8")
         assert "Example Provider" not in view
         before = retained(first.parent)
-        run("prose", first, "--summary", "Review the report findings.", "--bundle-id", "prose", "--render", "html,pdf")
+        run("prose", "--draft", "2", first, "--summary", "Review the report findings.", "--bundle-id", "prose", "--render", "html,pdf")
         second = current(root)
         updated = json.loads(second.read_text(encoding="utf-8"))
         assert updated["kpis"] == report["kpis"] and updated["rows"] == report["rows"]
-        run("render", second, "--to", "html,pdf", "--bundle-id", "rendered")
+        run("render", "--draft", "2", second, "--to", "html,pdf", "--bundle-id", "rendered")
         third = current(root)
         exported = args.output / f"{label}-export.pdf"
-        run("render", third, "--to", "pdf", "--out", exported)
+        run("render", "--draft", "2", third, "--to", "pdf", "--out", exported)
         assert_pdf(exported, record, "Example Report Subject")
         assert retained(first.parent) == before
         before_all = retained(root)
         invalid = dict(env, HARTMESH_REPORT_PRODUCT_IDENTITY="/missing/identity.json", HARTMESH_REPORT_PRODUCT_SHA256="0" * 64)
-        failed = run("render", third, "--to", "html,pdf", "--bundle-id", "refused", expected=1, selected_env=invalid)
+        failed = run("render", "--draft", "2", third, "--to", "html,pdf", "--bundle-id", "refused", expected=1, selected_env=invalid)
         assert "Rendered" not in failed.stdout
         assert retained(root) == before_all and current(root) == third
         results.append({"profile": label, "revenue": str(revenue), "rows": len(rows), "pages": pages, "snapshot": record["sha256"] if record else None})

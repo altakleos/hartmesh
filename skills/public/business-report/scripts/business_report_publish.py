@@ -20,7 +20,9 @@ from pathlib import Path
 from business_report_common import REPORT_SUFFIX, InputError
 from business_report_product import MEMBER as PRODUCT_MEMBER, _canonical
 from business_report_presentation import MEMBER as PRESENTATION_MEMBER, validate_retained
-from business_report_view import MAX_BYTES, VIEW_SUFFIX, serialize_view
+from business_report_charts import MEMBER as CHART_DATA, validate_data
+from business_report_narrow_charts import draw_view_charts
+from business_report_view import MAX_BYTES, VIEW_SUFFIX, serialize_view, serialize_withheld_view
 
 STATE_DIR = Path(".cache/business-report")
 BUNDLE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,79}$")
@@ -92,7 +94,8 @@ def bundle_manifest(path: Path, *, verify: bool = True) -> dict:
             if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected) or (verify and hashlib.sha256(source.read_bytes()).hexdigest() != expected):
                 raise ValueError("content")
         files = manifest["files"]
-        if not isinstance(files, list) or any(not isinstance(name, str) or name not in members or name not in {f"{base}.{kind}" for kind in ("pdf", "docx", "xlsx", "html")} for name in files):
+        allowed = {f"{stem}.{kind}" for stem in {base, presented_stem(base, manifest["draft"])} for kind in ("pdf", "docx", "xlsx", "html")}
+        if not isinstance(files, list) or any(not isinstance(name, str) or name not in members or name not in allowed for name in files):
             raise ValueError("renders")
         if verify:
             if PRESENTATION_MEMBER in members:
@@ -157,12 +160,8 @@ def publish_bundle(root: Path, base: str, report: dict, targets: list[str], tena
     """
     product_identity = presentation.product_identity
     identity = bundle_id or f"draft-{report['meta']['draft']}-{uuid.uuid4().hex}"
-    require_publication_root(root)
-    if not BUNDLE_ID.fullmatch(identity):
-        raise InputError("--bundle-id must be 1 to 80 lowercase letters, digits or hyphens, beginning with a letter or digit.")
-    destination = root / "drafts" / identity
-    if destination.exists() or destination.is_symlink():
-        raise InputError(f"Report bundle {identity} already exists. Choose a new --bundle-id; published drafts are retained.")
+    destination = reserve_bundle(root, identity)
+    stem = presented_stem(base, report["meta"]["draft"])
     state = root / STATE_DIR
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
     stage = Path(tempfile.mkdtemp(prefix="staging-", dir=state))
@@ -190,18 +189,22 @@ def publish_bundle(root: Path, base: str, report: dict, targets: list[str], tena
                 content = (source.parent / name).read_bytes()
                 if hashlib.sha256(content).hexdigest() != manifest["sha256"][name]:
                     raise InputError("A report companion changed while copying. Retry from a verified draft.")
-                (stage / name).write_bytes(content)
-        names = list(carry)
+                (stage / f"{stem}{Path(name).suffix}").write_bytes(content)
+        names = [f"{stem}{Path(name).suffix}" for name in carry]
         for target in targets:
-            generated = render(report, path, target, None, tenant_dir)
+            generated = render(report, path, target, stage / f"{stem}.{target}", tenant_dir)
             names.append(generated.name)
         # Presentation is a supporting member, never a carried render format.
         # Only files successfully staged for this exact draft become exports.
-        view_path = stage / f"{base}{VIEW_SUFFIX}"
+        view_path = stage / f"{stem}{VIEW_SUFFIX}"
         try:
             receipt = stage / "preferences-used.json"
             preferences = json.loads(receipt.read_bytes()) if receipt.is_file() else None
-            content = serialize_view(report, path.name, sorted(set(names)), preferences)
+            pictures = {}
+            if report["charts"]:
+                data = validate_data((stage / CHART_DATA).read_bytes(), report)
+                pictures = draw_view_charts(data, stage, presentation.primary, report["meta"]["currency"]["code"])
+            content = serialize_view(report, path.name, sorted(set(names)), preferences, pictures=pictures)
             if not isinstance(content, bytes) or len(content) > MAX_BYTES:
                 raise ValueError("Preview bytes exceed the supported presentation limit.")
             view_path.write_bytes(content)
@@ -263,6 +266,76 @@ def publish_bundle(root: Path, base: str, report: dict, targets: list[str], tena
             except OSError as error:
                 raise InputError(f"Complete report bundle created at {path}, but current-draft state could not be durably updated. Retry with a new --bundle-id.") from error
         return path
+    finally:
+        if stage.exists():
+            shutil.rmtree(stage)
+
+
+def presented_stem(base: str, draft: int) -> str:
+    return base if draft == 1 else f"{base}-{draft}"
+
+
+def reserve_bundle(root: Path, identity: str) -> Path:
+    require_publication_root(root)
+    if not BUNDLE_ID.fullmatch(identity):
+        raise InputError("--bundle-id must be 1 to 80 lowercase letters, digits or hyphens, beginning with a letter or digit.")
+    destination = root / "drafts" / identity
+    require_unused_bundle(destination)
+    return destination
+
+
+def require_unused_bundle(destination: Path) -> None:
+    if destination.exists() or destination.is_symlink():
+        raise InputError(f"Report bundle {destination.name} already exists. Choose a new --bundle-id; published drafts are retained.")
+
+
+def publish_withheld_view(
+    root: Path,
+    base: str,
+    report: dict,
+    *,
+    bundle_id: str | None,
+    predicted_draft: int,
+    expected_current,
+) -> Path:
+    identity = bundle_id or f"withheld-{uuid.uuid4().hex}"
+    destination = reserve_bundle(root, identity)
+    name = f"{presented_stem(base, predicted_draft)}{VIEW_SUFFIX}"
+    content = serialize_withheld_view(report)
+    state = root / STATE_DIR
+    state.mkdir(parents=True, exist_ok=True, mode=0o700)
+    stage = Path(tempfile.mkdtemp(prefix="staging-", dir=state))
+    try:
+        view = stage / name
+        view.write_bytes(content)
+        view.chmod(0o644)
+        with view.open("rb") as stream:
+            os.fsync(stream.fileno())
+        # Reserve this as a published bundle even though it has no report.json.
+        # Existing commands use renders.json to keep other report roots and
+        # explicit export destinations outside all published bundles.
+        write_json(
+            stage / "renders.json",
+            {
+                "version": 2,
+                "base": base,
+                "bundle": identity,
+                "outcome": "withheld",
+                "files": [],
+                "sha256": {name: hashlib.sha256(content).hexdigest()},
+            },
+        )
+        stage.chmod(0o755)
+        sync_directory(stage)
+        with publication_lock(root, base):
+            if current_identity(root, base, verify=False) != expected_current:
+                raise InputError("The current report changed while these checks ran. Retry from the current draft.")
+            require_unused_bundle(destination)
+            destination.parent.mkdir(exist_ok=True)
+            sync_directory(root)
+            os.rename(stage, destination)
+            sync_directory(destination.parent)
+        return destination / name
     finally:
         if stage.exists():
             shutil.rmtree(stage)

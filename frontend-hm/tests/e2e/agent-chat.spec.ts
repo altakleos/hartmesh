@@ -361,6 +361,7 @@ test.describe("Agent chat", () => {
       context: {
         agent_name: "test-agent",
         thread_id: MOCK_THREAD_ID,
+        reply_in_interface: true,
       },
     });
   });

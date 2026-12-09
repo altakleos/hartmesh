@@ -172,7 +172,7 @@ def test_same_currency_files_keep_their_own_number_style_for_checks(report, tmp_
 def test_cli_withholds_mixed_currency_artifacts(report, tmp_path, capsys):
     source = _source(tmp_path, "mixed.csv", ["USD 100", "EUR 100"])
     output = tmp_path / "output"
-    code = report.main(["build", source, "--period", "2026-09", "--out", str(output), "--currency", "USD"])
+    code = report.main(["build", "--draft", "1", source, "--period", "2026-09", "--out", str(output), "--currency", "USD"])
     assert code == report.EXIT_WITHHELD
     assert "currenc" in capsys.readouterr().err
     assert not list(output.glob("*.report.json"))

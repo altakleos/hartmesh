@@ -60,8 +60,13 @@ def document():
     }
 
 
-def decode(serializer, document, exports=None):
-    raw = serializer.serialize_view(document, "review.report.json", exports or ["review.pdf", "review.docx", "review.xlsx"])
+def decode(serializer, document, exports=None, *, pictures=None):
+    raw = serializer.serialize_view(
+        document,
+        "review.report.json",
+        ["review.pdf", "review.docx", "review.xlsx"] if exports is None else exports,
+        pictures=pictures if pictures is not None else {chart["id"]: f"charts/view/{chart['id']}.png" for chart in document["charts"]},
+    )
     assert len(raw) <= 1024 * 1024
     view = json.loads(raw)
     Draft202012Validator(VIEW_SCHEMA).validate(view)
@@ -85,15 +90,51 @@ def test_source_exports_charts_checks_notes_and_input_provenance_are_explicit(se
     assert view["primary_source"] == {"path": "review.report.json"}
     assert view["destination"] == {"collection": "Reports"}
     assert view["exports"] == [{"path": "review.xlsx", "label": "Excel workbook"}]
-    assert next(block for block in view["blocks"] if block["type"] == "image")["path"] == "charts/revenue.png"
+    image = next(block for block in view["blocks"] if block["type"] == "image")
+    assert image["path"] == "charts/view/revenue.png"
+    assert image["alt"] == "Bar chart: revenue by period."
+    assert view["revision"] == {"series": "review", "number": 2}
+    assert view["subtitle"] == "Example · September 2026"
     notices = [block for block in view["blocks"] if block["type"] == "notice"]
     assert any(block["tone"] == "warning" and block["text"] == "One row needs review." for block in notices)
     assert any(block["tone"] == "neutral" and block["text"] == "External links were not checked." for block in notices)
-    assert any(block.get("attribution") == "Report script" for block in notices)
+    assert all(block["attribution"] == "Checked automatically when the report was built" for block in notices)
     text = json.dumps(view)
     assert "Previous-year comparison is not included." in text
     assert "export.csv" in text and "2026-10-01" in text
     assert "Supporting data" not in text
+
+
+@pytest.mark.parametrize("count", [0, 1, 3])
+def test_checks_summarize_how_many_need_attention(serializer, document, count):
+    text = document["checks"][0]["text"]
+    document["checks"] = document["checks"][:1] + [{"id": f"warning_{index}", "status": "warn", "text": f"Warning {index}"} for index in range(count)]
+    if count == 1:
+        text += " 1 thing to check before you use these figures."
+    elif count:
+        text += f" {count} things to check before you use these figures."
+    checks = next(block for block in decode(serializer, document)["blocks"] if block.get("heading") == "Checks")
+    assert checks["text"] == text
+
+
+@pytest.mark.parametrize(
+    "subset",
+    [(0,), (1,), (2,), (0, 1), (0, 2), (1, 2), (0, 1, 2), ()],
+)
+def test_export_chooser_order_keeps_the_supported_formats_in_place(serializer, document, subset):
+    order = ["review.pdf", "review.docx", "review.xlsx"]
+    names = [order[index] for index in subset]
+    assert [item["path"] for item in decode(serializer, document, list(reversed(names)))["exports"]] == names
+
+
+def test_table_has_the_section_heading_and_chart_describes_its_data(serializer, document):
+    document["sections"][0]["charts"] = ["revenue"]
+    blocks = decode(serializer, document)["blocks"]
+    table = next(index for index, block in enumerate(blocks) if block["type"] == "table")
+    assert blocks[table]["heading"] == "Summary"
+    assert blocks[table + 1]["type"] == "text" and "heading" not in blocks[table + 1]
+    assert sum(block.get("heading") == "Summary" for block in blocks) == 1
+    assert next(block for block in blocks if block["type"] == "image")["alt"] == "Bar chart: revenue by period. The same figures are in the table “Summary”."
 
 
 @pytest.mark.parametrize("overflow", ["columns", "rows", "cells", "blocks", "text", "utf8_bytes", "images"])
@@ -116,6 +157,7 @@ def test_over_budget_content_gets_an_explicit_concise_omission_with_exports(seri
         document["charts"] *= 33
     view = decode(serializer, document)
     assert any(block["type"] == "notice" and "omitted" in block["text"].lower() for block in view["blocks"])
+    assert view["version"] == 2 and view["revision"] == {"series": "review", "number": 2}
     assert len(view["exports"]) == 3
     assert view["primary_source"]["path"] == "review.report.json"
     assert not any(block["type"] == "table" for block in view["blocks"])
@@ -137,7 +179,9 @@ def test_empty_exports_do_not_invent_formats(serializer, document):
 def test_browser_fixture_is_exact_current_serializer_output(serializer):
     fixtures = ROOT / "frontend-hm/tests/fixtures/business-report"
     source = json.loads((fixtures / "2026-08-business-review.report.json").read_text(encoding="utf-8"))
-    assert json.loads((fixtures / "generated-passive.view.json").read_text(encoding="utf-8")) == json.loads(serializer.serialize_view(source, "source.json", ["summary.pdf", "summary.docx"]))
+    pictures = {chart["id"]: f"charts/view/{chart['id']}.png" for chart in source["charts"]}
+    expected = serializer.serialize_view(source, "source.json", ["summary.pdf", "summary.docx"], pictures=pictures)
+    assert json.loads((fixtures / "generated-passive.view.json").read_text(encoding="utf-8")) == json.loads(expected)
 
 
 def test_preferences_disclosure_fits_large_rules_without_losing_any_choices(serializer, document):

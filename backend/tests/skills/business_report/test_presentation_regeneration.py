@@ -39,7 +39,7 @@ def current(root):
 
 
 def build(report, root, *extra):
-    assert report.main(["build", str(FIXTURE), "--period", "2026-08", "--company", "Example Report Subject", "--out", str(root), "--bundle-id", "a", *extra]) == 0
+    assert report.main(["build", "--draft", "1", str(FIXTURE), "--period", "2026-08", "--company", "Example Report Subject", "--out", str(root), "--bundle-id", "a", *extra]) == 0
     return current(root)
 
 
@@ -73,20 +73,21 @@ def test_tolerant_brand_and_figures_agree_across_build_prose_and_render(report, 
         if command != "build":
             activate(name, color)
             args = ["--summary", "Review the figures.", "--render"] if command == "prose" else ["--to"]
-            assert report.main([command, str(path), *args, "html,pdf,docx", "--bundle-id", command]) == 0
+            assert report.main([command, "--draft", "2", str(path), *args, "html,pdf,docx", "--bundle-id", command]) == 0
             path = current(root)
         record = json.loads((path.parent / "presentation.json").read_bytes())
         assert record["mode"] == "legacy" and record["source_id"] is None and record["tenant"]["name"] == name
         assert json.loads(path.read_bytes())["kpis"] == baseline["kpis"]
         logo = (tenant / "logo.png").read_bytes()
         assert logo == (path.parent / "presentation/tenant.png").read_bytes()
-        html = (path.parent / "out.html").read_text(encoding="utf-8")
+        stem = "out" if command == "build" else "out-2"
+        html = (path.parent / f"{stem}.html").read_text(encoding="utf-8")
         assert "data:image/png;base64," + base64.b64encode(logo).decode("ascii") in html
-        pdf = PdfReader(path.parent / "out.pdf")
+        pdf = PdfReader(path.parent / f"{stem}.pdf")
         pdf_text = " ".join(page.extract_text() for page in pdf.pages)
-        docx = Document(path.parent / "out.docx")
+        docx = Document(path.parent / f"{stem}.docx")
         docx_text = " ".join([p.text for p in docx.paragraphs] + [cell.text for cell in docx.tables[0].rows[1].cells])
-        with ZipFile(path.parent / "out.docx") as archive:
+        with ZipFile(path.parent / f"{stem}.docx") as archive:
             assert any(archive.read(member) == logo for member in archive.namelist() if member.startswith("word/media/"))
         for text in (html, pdf_text, docx_text):
             assert name in text and "Example Report Subject" in text and amount in text
@@ -101,7 +102,7 @@ def test_current_partial_render_drops_incompatible_formats_and_preserves_old_byt
     retained = public_bytes(old.parent)
     facts = json.loads(old.read_text())
     activate("Example Tenant Revised", "blue")
-    assert report.main(["render", str(old), "--to", "html", "--bundle-id", "b"]) == 0
+    assert report.main(["render", "--draft", "1", str(old), "--to", "html", "--bundle-id", "b"]) == 0
     new = current(root)
     assert json.loads(new.read_text()) == facts
     assert public_bytes(old.parent) == retained
@@ -134,17 +135,19 @@ def test_one_capture_survives_input_removal_between_real_formats(report, tmp_pat
     monkeypatch.setattr(report, "render", removing)
     if command == "export":
         destination = tmp_path / "single.html"
-        args = ["render", str(old), "--to", "html", "--out", str(destination)]
+        args = ["render", "--draft", "1", str(old), "--to", "html", "--out", str(destination)]
     elif command == "prose":
-        args = ["prose", str(old), "--summary", "Review the figures.", "--render", "html,pdf,docx", "--bundle-id", "b"]
+        args = ["prose", "--draft", "2", str(old), "--summary", "Review the figures.", "--render", "html,pdf,docx", "--bundle-id", "b"]
     else:
-        args = ["render", str(old), "--to", "html,pdf,docx", "--bundle-id", "b"]
+        args = ["render", "--draft", "1", str(old), "--to", "html,pdf,docx", "--bundle-id", "b"]
     assert report.main(args) == 0
     assert len(observed) == (1 if command == "export" else 3)
     assert all(item is observed[0] for item in observed)
-    path = destination if command == "export" else current(root).parent / "out.html"
+    stem = "out-2" if command == "prose" else "out"
+    path = destination if command == "export" else current(root).parent / f"{stem}.html"
     assert "Example Tenant One" in path.read_text()
-    assert report.main(["render", str(current(root)), "--to", "html"]) == 1
+    draft = "2" if command == "prose" else "1"
+    assert report.main(["render", "--draft", draft, str(current(root)), "--to", "html"]) == 1
 
 
 def test_regeneration_uses_verified_historical_preferences_without_current_profile_reads(report, tmp_path, monkeypatch, activate):
@@ -163,7 +166,7 @@ def test_regeneration_uses_verified_historical_preferences_without_current_profi
 
     monkeypatch.setattr(report, "prepare", never_analyse)
     monkeypatch.setattr(report, "load_profile", never_analyse)
-    assert report.main(["render", str(old), "--to", "html,pdf", "--bundle-id", "b"]) == 0
+    assert report.main(["render", "--draft", "1", str(old), "--to", "html,pdf", "--bundle-id", "b"]) == 0
     new = current(root)
     assert (new.parent / "preferences-used.json").read_bytes() == recorded
     assert preferences.read_bytes() == current_preferences
@@ -191,7 +194,7 @@ def test_legacy_palette_change_redraws_retained_chart_values_without_reanalysis(
         raise AssertionError("No new business analysis")
 
     monkeypatch.setattr(report, "prepare", never_analyse)
-    assert report.main(["render", str(old), "--tenant", str(tenant), "--to", "html", "--bundle-id", "b"]) == 0
+    assert report.main(["render", "--draft", "1", str(old), "--tenant", str(tenant), "--to", "html", "--bundle-id", "b"]) == 0
     new = current(root)
     assert (new.parent / "chart-data.json").read_bytes() == data
     assert (new.parent / first_chart).read_bytes() != original_png
@@ -213,14 +216,14 @@ def test_legacy_ambiguous_labels_remain_content_separate_from_current_tenant(rep
     source.write_bytes(canonical(legacy))
     before = source.read_bytes()
     activate("Example Tenant Revised")
-    assert report.main(["render", str(source), "--to", "html,pdf", "--bundle-id", "b"]) == 0
+    assert report.main(["render", "--draft", "1", str(source), "--to", "html,pdf", "--bundle-id", "b"]) == 0
     new = current(legacy_root)
     assert source.read_bytes() == before
     assert json.loads(new.read_text()) == legacy
     html = (new.parent / "legacy.html").read_text()
     assert all(name in html for name in ("Example Report Subject", "Example Saved Label", "Example Tenant Revised"))
     view = json.loads((new.parent / "legacy.view.json").read_text())
-    assert "Saved label: Example Saved Label" in view["subtitle"]
+    assert "Saved label: Example Saved Label" in json.dumps(view["blocks"])
 
 
 @pytest.mark.parametrize("interrupted", [False, True])
@@ -239,7 +242,7 @@ def test_second_format_failure_preserves_previous_current_and_retained_members(r
 
     monkeypatch.setattr(report, "render", fail)
     with pytest.raises(KeyboardInterrupt if interrupted else RuntimeError):
-        report.main(["render", str(old), "--to", "html,pdf", "--bundle-id", "b"])
+        report.main(["render", "--draft", "1", str(old), "--to", "html,pdf", "--bundle-id", "b"])
     assert current(root) == old
     assert public_bytes(old.parent) == before
     assert not (root / "drafts/b").exists()
@@ -253,7 +256,7 @@ def test_unaffected_explicit_xlsx_export_does_not_require_legacy_chart_pixels(re
     source.write_bytes(old.read_bytes())
     before = source.read_bytes()
     destination = tmp_path / "facts.xlsx"
-    assert report.main(["render", str(source), "--to", "xlsx", "--out", str(destination)]) == 0
+    assert report.main(["render", "--draft", "1", str(source), "--to", "xlsx", "--out", str(destination)]) == 0
     assert destination.is_file() and source.read_bytes() == before
 
 
@@ -265,11 +268,11 @@ def test_retired_selectors_refuse_new_output_without_touching_retained_files(rep
     destination = tmp_path / "existing.html"
     destination.write_bytes(b"keep previous export")
     if command == "build":
-        args = ["build", str(FIXTURE), "--period", "2026-08", "--out", str(root), "--bundle-id", "b", "--render", "html"]
+        args = ["build", "--draft", "2", str(FIXTURE), "--period", "2026-08", "--out", str(root), "--bundle-id", "b", "--render", "html"]
     elif command == "prose":
-        args = ["prose", str(old), "--summary", "Review the facts.", "--render", "html", "--bundle-id", "b"]
+        args = ["prose", "--draft", "2", str(old), "--summary", "Review the facts.", "--render", "html", "--bundle-id", "b"]
     else:
-        args = ["render", str(old), "--to", "html", *(["--out", str(destination)] if command == "export" else ["--bundle-id", "b"])]
+        args = ["render", "--draft", "1", str(old), "--to", "html", *(["--out", str(destination)] if command == "export" else ["--bundle-id", "b"])]
     capsys.readouterr()
     selectors = ("HARTMESH_REPORT_TENANT_PRESENTATION", "HARTMESH_REPORT_TENANT_SHA256")
     for active in ([selectors[0]], [selectors[1]], selectors):
@@ -292,6 +295,8 @@ def test_retired_selectors_refuse_new_output_without_touching_retained_files(rep
 def test_retired_selectors_refuse_non_rendering_commands_before_read_or_write(report, tmp_path, monkeypatch, capsys, command):
     missing = tmp_path / "private-input"
     args = [command, str(missing)] if command != "preferences" else ["preferences", "read", str(missing)]
+    if command in ("prose", "render"):
+        args += ["--draft", "1"]
     for key in ("HARTMESH_REPORT_TENANT_PRESENTATION", "HARTMESH_REPORT_TENANT_SHA256"):
         with monkeypatch.context() as changes:
             changes.setenv(key, "")
@@ -309,7 +314,7 @@ def test_legacy_missing_draw_values_refuses_affected_regeneration_truthfully(rep
     source = legacy / "out.report.json"
     source.write_bytes(old.read_bytes())
     before = source.read_bytes()
-    assert report.main(["render", str(source), "--to", "html,pdf", "--bundle-id", "refused"]) == 1
+    assert report.main(["render", "--draft", "1", str(source), "--to", "html,pdf", "--bundle-id", "refused"]) == 1
     assert source.read_bytes() == before and not (legacy / "drafts/refused").exists()
 
 
@@ -325,7 +330,7 @@ def test_verified_old_spreadsheet_is_not_carried_when_report_content_changes(rep
         return document, source_root, base, expected
 
     monkeypatch.setattr(report, "_source_report", changed)
-    assert report.main(["render", str(old), "--to", "html", "--bundle-id", "b"]) == 0
+    assert report.main(["render", "--draft", "1", str(old), "--to", "html", "--bundle-id", "b"]) == 0
     new = current(root)
     assert json.loads((new.parent / "renders.json").read_text())["files"] == ["out.html"]
     assert public_bytes(old.parent) == before

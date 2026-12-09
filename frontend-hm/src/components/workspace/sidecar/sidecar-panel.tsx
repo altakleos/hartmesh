@@ -225,6 +225,7 @@ export function SidecarPanel({ className }: { className?: string }) {
     hasMoreHistory,
     loadMoreHistory,
   } = useThreadStream({
+    replyInInterface: true,
     firstReplyAccount: user?.id,
     threadId: sidecar.sidecarThreadId ?? undefined,
     displayThreadId: sidecar.sidecarThreadId ?? undefined,

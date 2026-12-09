@@ -258,7 +258,7 @@ def test_sandbox_smoke_builds_and_renders_a_business_report_on_the_built_image()
     # The command SKILL.md asks for, verbatim: one build that renders all three
     # formats. A smoke test that issues a shape the doc no longer teaches proves
     # the image agrees with a path the tenant does not take.
-    assert "python3 $R build /mnt/smoke/example_services_export_small.xls --period 2026-08 --out /tmp/smoke-report --bundle-id smoke --render pdf,docx,xlsx" in workflow
+    assert "python3 $R build /mnt/smoke/example_services_export_small.xls --period 2026-08 --out /tmp/smoke-report --draft 1 --bundle-id smoke --render pdf,docx,xlsx" in workflow
     assert "python3 /mnt/smoke/check_pdf_on_image.py /tmp/smoke-report/drafts/smoke/smoke-report.pdf" in workflow
     assert "grep -q 'Checks: Totals match your file'" in workflow
     assert "printf '%s\\n' \"$report_response\"" in workflow
@@ -298,7 +298,7 @@ def test_sandbox_smoke_runs_the_slim_services_profile_at_the_tenant_limits() -> 
     assert 'docker exec "$container_id" ps -eo args=' in slim and "grep -Fq ipykernel_launcher" in slim, "the kernel launcher runs under the python process name"
     # One run that builds and renders all three formats, which is what the skill
     # now asks for: one interpreter start inside the shipped slot, not four.
-    assert "python3 $R build /mnt/smoke/example_services_export_small.xls" in slim and "--render pdf,docx,xlsx" in slim, "the report path builds and renders inside the slim limits, in one run"
+    assert "python3 $R build /mnt/smoke/example_services_export_small.xls" in slim and "--draft 1 --bundle-id smoke --render pdf,docx,xlsx" in slim, "the report path builds and renders inside the slim limits, in one run"
     assert "docker inspect --format '{{.State.OOMKilled}}'" in slim and 'test "$oom_killed" = false' in slim
     # At 1 GiB the full profile fits too, so the OOM check alone cannot catch an
     # ignored switch; the process count can (about 11 slim, 31 full).

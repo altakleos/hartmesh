@@ -203,6 +203,7 @@ export default function ChatPage() {
     activeRunId,
     activeRunStartedAt,
   } = useThreadStream({
+    replyInInterface: true,
     firstReplyAccount: user?.id,
     inlineSendFailures: true,
     conversationView: true,

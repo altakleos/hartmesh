@@ -1347,6 +1347,7 @@ def apply_prompt_template(
     adopted_soul: str | None = None,
     runtime_scope: RuntimeScope | None = None,
     batch_tool_names: Collection[str] = (),
+    reply_destination: str | None = None,
 ) -> str:
     interaction_policy = interaction_policy or RunInteractionPolicy.interactive()
     # Include subagent section only if enabled (from runtime parameter)
@@ -1503,4 +1504,13 @@ def apply_prompt_template(
         preinstalled_libraries=preinstalled_libraries_section(app_config.sandbox, bash_available=bash_available),
     )
     overlay = getattr(app_config, "lead_prompt_overlay", None)
-    return overlay.apply(rendered_prompt) if overlay is not None else rendered_prompt
+    prompt = overlay.apply(rendered_prompt) if overlay is not None else rendered_prompt
+    return add_reply_destination(prompt, reply_destination)
+
+
+def add_reply_destination(prompt: str, destination: str | None) -> str:
+    if destination == "interface":
+        return prompt + "\n\nYour reply is read in the product interface, which displays returned result views and lets the reader open and download their files."
+    if destination == "chat":
+        return prompt + "\n\nYour reply is read in a chat app. Returned files arrive as attachments and result views are not displayed, so put what matters in your reply."
+    return prompt

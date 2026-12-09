@@ -159,7 +159,7 @@ def test_build_temporary_override_retains_saved_bytes_and_next_build_defaults(se
     override = tmp_path / "override.json"
     override.write_text(json.dumps({"version": 1, "summary_length": "standard", "exclusions": []}), encoding="utf-8")
     for name, extra in (("temporary", ["--prefs-override", str(override)]), ("later", [])):
-        assert report.main(["build", str(LARGE_CSV), "--period", "2026-08", "--out", str(tmp_path / name), "--prefs", str(path), *extra]) == 0
+        assert report.main(["build", "--draft", "1", str(LARGE_CSV), "--period", "2026-08", "--out", str(tmp_path / name), "--prefs", str(path), *extra]) == 0
         capsys.readouterr()
         assert path.read_bytes() == raw
     temporary = _read_report(tmp_path / "temporary")
@@ -185,13 +185,13 @@ def test_override_only_evidence_survives_prose_and_render(tmp_path, capsys):
     override = tmp_path / "one-report.json"
     override.write_text('{"version":1,"summary_length":"short","charts":[]}', encoding="utf-8")
     out = tmp_path / "report"
-    assert report.main(["build", str(LARGE_CSV), "--period", "2026-08", "--out", str(out), "--prefs-override", str(override)]) == 0
+    assert report.main(["build", "--draft", "1", str(LARGE_CSV), "--period", "2026-08", "--out", str(out), "--prefs-override", str(override)]) == 0
     original = (_report_path(out).parent / "preferences-used.json").read_bytes()
     assert json.loads(original)["override"]["preferences"]["charts"] == []
     override.write_text('{"version":1}', encoding="utf-8")
-    assert report.main(["prose", str(_report_path(out)), "--summary", "Prepared from supplied records."]) == 0
+    assert report.main(["prose", "--draft", "2", str(_report_path(out)), "--summary", "Prepared from supplied records."]) == 0
     assert (_report_path(out).parent / "preferences-used.json").read_bytes() == original
-    assert report.main(["render", str(_report_path(out)), "--to", "html"]) == 0
+    assert report.main(["render", "--draft", "2", str(_report_path(out)), "--to", "html"]) == 0
     assert (_report_path(out).parent / "preferences-used.json").read_bytes() == original
 
 
@@ -205,15 +205,18 @@ def test_preview_discloses_only_saved_choices_used_for_this_draft(settings, tmp_
     override = tmp_path / "temporary.json"
     override.write_text('{"version":1,"summary_length":"standard"}', encoding="utf-8")
     out = tmp_path / "report"
-    assert report.main(["build", str(LARGE_CSV), "--period", "2026-08", "--out", str(out), "--prefs", str(path), "--prefs-override", str(override), "--currency", "USD"]) == 0
+    assert report.main(["build", "--draft", "1", str(LARGE_CSV), "--period", "2026-08", "--out", str(out), "--prefs", str(path), "--prefs-override", str(override), "--currency", "USD"]) == 0
 
     def preference_fact():
-        view = json.loads(_report_path(out).with_suffix("").with_suffix(".view.json").read_bytes())
+        path = _report_path(out)
+        draft = json.loads(path.read_bytes())["meta"]["draft"]
+        suffix = f"-{draft}" if draft > 1 else ""
+        view = json.loads(path.with_name(f"{path.name.removesuffix('.report.json')}{suffix}.view.json").read_bytes())
         return next(item for block in view["blocks"] if block["type"] == "facts" for item in block["items"] if item["value"] == "2 saved preferences")
 
     fact = preference_fact()
     assert "#224466" in fact["detail"] and "category = Warranty" in fact["detail"]
     assert "short" not in fact["detail"] and "USD" not in fact["detail"] and str(path) not in fact["detail"]
     path.unlink()
-    assert report.main(["prose", str(_report_path(out)), "--summary", "Prepared from supplied records."]) == 0
+    assert report.main(["prose", "--draft", "2", str(_report_path(out)), "--summary", "Prepared from supplied records."]) == 0
     assert preference_fact() == fact
