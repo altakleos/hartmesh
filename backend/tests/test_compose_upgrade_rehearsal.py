@@ -376,7 +376,7 @@ def check_default_catalogue(r, source, *, fresh):
     admin, member = r.person("admin"), r.person("member")
     pack = pack_report(r.candidate)
     assert pack["state"] == "ready" and pack["source"] == str(CANDIDATE_PRODUCT)
-    assert f"sha256 {pack['digest']}" in gateway_logs(r, r.candidate, "product-pack")
+    assert f"sha256 {pack['digest']}" in gateway_logs(r, r.candidate, "with-pack")
     operator = json.loads(r.candidate.gateway("python", "-m", "app.connections.cli", "services").splitlines()[-1])
     assert operator["returncode"] == 0
     evidence = default_catalogue_evidence(
@@ -421,7 +421,7 @@ def check_without_pack(r, candidate):
             assert {row["service_id"] for row in listing["services"]} == {"sample-mail", "sample-reach"}
             [personal] = member.request("GET", "/api/connections").json()["services"]
             assert personal["service_id"] == "sample-mail" and personal["personal"]["state"] == "no-longer-offered"
-        assert "product pack: none" in gateway_logs(r, bundle, "no-product-pack")
+        assert "product pack: none" in gateway_logs(r, bundle, "without-pack")
         name = "rehearsal-new-address"
         server = {"type": "http", "url": "https://archive.example.com/mcp", "enabled": False}
         added = admin.request("POST", "/api/mcp/config/servers", json={"mcp_servers": {name: server}}).json()
