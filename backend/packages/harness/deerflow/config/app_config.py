@@ -38,6 +38,7 @@ from deerflow.config.mcp_tasks_config import McpTasksConfig
 from deerflow.config.memory_config import MemoryConfig, load_memory_config_from_dict
 from deerflow.config.model_config import ModelConfig
 from deerflow.config.pii_redaction_config import PiiRedactionConfig
+from deerflow.config.product_pack import ProductPackConfig
 from deerflow.config.projects_config import ProjectsConfig
 from deerflow.config.prompt_overlay import PromptOverlay
 from deerflow.config.read_before_write_config import ReadBeforeWriteConfig
@@ -391,6 +392,7 @@ class AppConfig(BaseModel):
     safety_finish_reason: SafetyFinishReasonConfig = Field(default_factory=SafetyFinishReasonConfig, description="Provider safety-filter finish_reason interception middleware configuration")
     auth: AuthAppConfig = Field(default_factory=AuthAppConfig, description="Authentication configuration (local + OIDC SSO)")
     ui: UiConfig = Field(default_factory=UiConfig, description="Workspace presentation: the Home starters and which screens non-administrators are offered.")
+    product_pack: ProductPackConfig = Field(default_factory=ProductPackConfig)
     tenant_bundle: TenantBundleConfig = Field(
         default_factory=TenantBundleConfig, description="Where the deployment's generic branding, provider support and starter list are read from; sandboxes can mount the same directory at /mnt/tenant."
     )

@@ -1,0 +1,39 @@
+{
+  "id": "sample-calendar",
+  "name": "Sample Calendar",
+  "description": {
+    "en": "See and change events in Sample Calendar.",
+    "zh": "在 Sample Calendar 中查看和修改日程。"
+  },
+  "mcp_url": "https://calendar.example.com/mcp",
+  "client_key": "sample-suite",
+  "client": "provided",
+  "authorization_endpoint": "https://id.example.com/authorize",
+  "token_endpoint": "https://id.example.com/token",
+  "token_endpoint_auth_method": "client_secret_post",
+  "scopes": [
+    "https://id.example.com/scope/calendar"
+  ],
+  "authorize_params": {
+    "access_type": "offline"
+  },
+  "issuer": "https://id.example.com",
+  "kinds": {
+    "personal": "sign-in",
+    "company": "sign-in"
+  },
+  "tools": {
+    "personal": null,
+    "company": null,
+    "shared_synth": null
+  },
+  "verified": null,
+  "display": {
+    "category": "writing",
+    "glyph": "calendar",
+    "note": {
+      "en": "{product} sees every calendar the account you sign in with can see.",
+      "zh": "{product} 可以看到你登录所用账号能看到的所有日历。"
+    }
+  }
+}

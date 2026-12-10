@@ -1,0 +1,19 @@
+{
+  "client_key": "sample-crm",
+  "guide": {
+    "steps": [
+      {
+        "text": {
+          "en": "In {vendor}, open **Settings**, then **Connected apps**, and add an app named {product} with the return address shown under these steps.",
+          "zh": "在 {vendor} 中打开 **Settings**，进入 **Connected apps**，添加一个名为 {product} 的应用，并填入这些步骤下方显示的返回地址。"
+        }
+      },
+      {
+        "text": {
+          "en": "Copy the two values {vendor} shows into the fields below.",
+          "zh": "将 {vendor} 显示的两个值复制到下方字段中。"
+        }
+      }
+    ]
+  }
+}

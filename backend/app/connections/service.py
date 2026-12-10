@@ -21,7 +21,8 @@ from app.connections.cipher import connections_cipher
 from app.connections.store import ConnectionRefusal, ConnectionStore, unavailable
 from app.gateway.provider_keys.cipher import WrappingKeyInvalid
 from deerflow.config.extensions_config import ExtensionsConfig, read_raw_extensions_config
-from deerflow.mcp.service_catalog import ServiceEntry, load_service_catalog
+from deerflow.mcp.service_catalog import ServiceEntry, configured_service_catalog, load_service_catalog
+from deerflow.mcp.service_pack import pack_summary
 from deerflow.persistence.agents.sql import get_sync_sessionmaker
 from deerflow.persistence.json_compat import dumps_json_safe
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow
@@ -190,8 +191,11 @@ class ConnectionService:
             return None
         row = snap.clients.get(entry.client_key)
         scopes = list(dict.fromkeys(scope for sibling in self._siblings[entry.client_key] for scope in sibling.scopes))
+        client_display = self.catalog.client_display(entry.client_key)
         return {
             "client_key": entry.client_key,
+            "vendor": client_display.vendor or entry.name,
+            "guide": client_display.guide.model_dump(mode="json") if client_display.guide else None,
             **({"client_id": row.client_id} if row and entry.client == "provided" else {}),
             "client": entry.client,
             "state": self._setup_state(entry, snap),
@@ -239,8 +243,21 @@ class ConnectionService:
         rows = snap.by_service.get(identifier, ())
         company = next((row for row in rows if row.scope == "company"), None)
         personal = next((row for row in rows if row.scope == "personal" and row.owner_user_id == user_id), None)
+        display = entry.display if entry else None
+        client_display = self.catalog.client_display(entry.client_key) if entry else None
+        vendor = client_display.vendor if client_display and client_display.vendor else entry.name if entry else identifier
+        names = sorted(sibling.name for sibling in self._siblings[entry.client_key] if sibling.id in self._offered) if entry else [identifier]
         view = {
             "service_id": identifier,
+            "picture": self.catalog.picture_url(identifier),
+            "glyph": display.glyph if display else None,
+            "note": display.note.model_dump() if display and display.note else None,
+            "shared": {"vendor": vendor, "services": names},
+            "limit_notes": {kind: _localized_dict(display.limit_notes.get(kind)) if display else None for kind in ("personal", "company", "shared_synth")},
+            "disconnect_note": {
+                "personal": _localized_dict(client_display.disconnect_note.get("personal")) if client_display else None,
+                "company": _localized_dict(client_display.disconnect_note.get("company")) if administrator and client_display else None,
+            },
             "name": entry.name if entry else identifier,
             "description": entry.description.model_dump() if entry else None,
             "category": entry.category if entry else None,
@@ -257,7 +274,7 @@ class ConnectionService:
                 enabled_at=_iso(switch.enabled_at) if switch else None,
                 unverified=bool(entry and not entry.verified),
                 setup=self._service_setup(entry, snap) if entry else None,
-                key_fields=[field.model_dump(include={"name", "label", "secret"}) for field in entry.key_fields] if entry and entry.key_fields else None,
+                key_fields=[{**field.model_dump(include={"name", "label", "secret"}), "help": _localized_dict(display.key_help.get(field.name))} for field in entry.key_fields] if entry and entry.key_fields else None,
             )
         return view
 
@@ -316,10 +333,10 @@ class ConnectionService:
                     "name_taken_by": next((name for name in (identifier, "my_" + identifier) if name in names), None) if entry else None,
                 }
             )
-        return {"services": result}
+        return {"services": result, "pack": self._pack_identity(self.catalog)}
 
     def status(self):
-        return self._status(self._snapshot(operator=True))
+        return {**self._status(self._snapshot(operator=True)), "pack": self._pack_identity(self.catalog)}
 
     def _status(self, snap):
         switch_counts = dict.fromkeys(("on", "off", "being_set_up", "unreadable", "refused"), 0)
@@ -479,7 +496,54 @@ class ConnectionService:
             return {"client_key": client_key, "services": [e.id for e in entries], "verdict": "cleared" if row else "already_clear", "connections": affected}
         return None
 
+    @staticmethod
+    def _pack_identity(catalogue):
+        report = catalogue.report
+        return {"source": report.source, "state": report.state, "revision": report.revision, "digest": report.digest}
+
+    def _pack_orphans(self, catalogue, snap):
+        entries = catalogue.valid_entries()
+        entry_ids = {entry.id for entry in entries}
+        client_keys = {entry.client_key for entry in entries}
+        previous = {entry.client_key: entry.id for entry in self.catalog.valid_entries()}
+        old_clients = {previous.get(key, key) for key in snap.clients.keys() - client_keys}
+        identifiers = (snap.switches.keys() | snap.by_service.keys()) - entry_ids
+        return [
+            {
+                "service_id": identifier,
+                "connections": {scope: sum(row.scope == scope for row in snap.by_service.get(identifier, ())) for scope in ("company", "personal")},
+                "enabled": bool(identifier in snap.switches and snap.switches[identifier].enabled),
+                "client": identifier in old_clients,
+            }
+            for identifier in sorted(identifiers | old_clients)
+        ]
+
+    def pack(self, catalogue=None):
+        if catalogue is None:
+            catalogue = self.catalog
+        report = catalogue.report
+        orphans = self._pack_orphans(catalogue, self._snapshot(operator=True))
+        names = self.read_extensions().get("mcpServers", {})
+        return {
+            **self._pack_identity(catalogue),
+            "offered": [{"id": entry.id, "verified": entry.verified} for entry in sorted(catalogue.entries(), key=lambda item: item.id)],
+            "awaiting": sorted(entry.id for entry in catalogue.valid_entries() if not entry.verified),
+            "left_out": [{"file": file, "field": field} for file, field in report.left_out],
+            "problems": list(report.problems),
+            "pictures": {
+                "usable": len(report.pictures),
+                "problems": [line for line in report.problems if line.startswith("product pack: pictures/") or ": display.picture:" in line],
+            },
+            "orphans": orphans,
+            "moved": [],
+            "name_taken": [{"service_id": entry.id, "by": name} for entry in sorted(catalogue.valid_entries(), key=lambda item: item.id) for name in (entry.id, "my_" + entry.id) if name in names],
+            "verdict": "attention" if report.left_out or any(sum(row["connections"].values()) for row in orphans) else "clean",
+        }
+
     def startup(self):
+        logger.info("connections: %s", pack_summary(self.catalog))
+        for problem in self.catalog.report.problems:
+            logger.warning("connections: %s", problem)
         changed = self.store.sweep()
         if changed:
             logger.info("connections: rewrapped %d value(s) under HARTMESH_PROVIDER_KEYS_SECRET", changed)
@@ -487,8 +551,20 @@ class ConnectionService:
         if self.verification:
             logger.info("connections: VERIFICATION MODE (HARTMESH_CONNECTION_VERIFY=on): UNVERIFIED ENTRIES ARE OFFERED: %s; this installation must not serve a customer", unverified)
         elif unverified:
-            logger.info("connections: not offered until verified: %s", unverified)
+            logger.info("connections: not offered until tested: %s", unverified)
         snap = self._snapshot(operator=True)
+        orphans = self._pack_orphans(self.catalog, snap)
+        if orphans:
+            connections = sum(sum(row["connections"].values()) for row in orphans)
+            switches = sum(row["service_id"] in snap.switches for row in orphans)
+            clients = sum(row["client"] for row in orphans)
+            logger.warning(
+                "connections: %s, %s and %s are kept for services the pack does not hold (%s); nothing uses them until it does",
+                _count(connections, "connection"),
+                _count(switches, "switch"),
+                _count(clients, "client"),
+                ", ".join(row["service_id"] for row in orphans),
+            )
         status = self._status(snap)
         total = sum(status["connections"].values())
         count = _count(total, "connection")
@@ -507,6 +583,10 @@ class ConnectionService:
             connections = sum("unreadable" in states for states in snap.connection_keys.values())
             summary += f"; {_count(connections, 'connection')} and {_count(clients, 'client')} unreadable under this secret"
         logger.info("connections: %s", summary)
+
+
+def _localized_dict(value):
+    return value.model_dump() if value is not None else None
 
 
 def _count(n, noun):
@@ -545,7 +625,7 @@ def build_service(config, *, environ=None, sessions=None, catalog=None, read_ext
     from deerflow.config.product_identity import identity_for
 
     return ConnectionService(
-        ConnectionStore(sessions, cipher, catalog or load_service_catalog(verification=verification)),
+        ConnectionStore(sessions, cipher, catalog or configured_service_catalog(config, verification=verification, packaged_loader=load_service_catalog)),
         verification=verification,
         return_address=_return_address(getattr(settings, "public_base_url", None)),
         secret=secret,
