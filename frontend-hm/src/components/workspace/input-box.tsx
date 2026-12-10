@@ -1493,9 +1493,9 @@ export function InputBox({
       const submittedRevision = editRevision.current;
       const submittedText = textInput.value;
       let hidSubmittedText = false;
+      const ownsDraft = () => draftRenderRef.current.owner === draftOwner;
       const ownsSubmittedDraft = () =>
-        draftRenderRef.current.owner === draftOwner &&
-        editRevision.current === submittedRevision;
+        ownsDraft() && editRevision.current === submittedRevision;
       const selectedReferences = references.references;
       const submitOptions: InputBoxSubmitOptions = {
         ...(selectedReferences.length
@@ -1566,18 +1566,20 @@ export function InputBox({
       agentRefused.capture(message.text, textInput.value, editRevision.current);
       return Promise.resolve(onSubmit?.(message, submitOptions)).catch(
         (error: unknown) => {
-          if (hidSubmittedText && ownsSubmittedDraft()) {
+          if (hidSubmittedText && ownsDraft()) {
             if (error instanceof ThreadSubmissionStoppedBeforeReply) {
-              if (draftThreadId !== "new") {
+              if (draftThreadId !== "new" && ownsSubmittedDraft()) {
                 pendingDraftSubmissionKeyRef.current = null;
                 latestDraftRef.current = null;
                 clearComposerDraft(getSessionComposerDraftStorage(), draftKey);
               }
-            } else if (
-              !latestInputText.current ||
-              latestInputText.current === submittedText
-            ) {
-              setTextInput(submittedText);
+            } else {
+              const newerText = latestInputText.current;
+              if (!newerText) {
+                setTextInput(submittedText);
+              } else if (submittedText && newerText !== submittedText) {
+                setTextInput(`${submittedText}\n\n${newerText}`);
+              }
             }
           }
           throw error;

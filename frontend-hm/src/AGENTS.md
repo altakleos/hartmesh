@@ -153,8 +153,10 @@ that card. The reply status and duration can render after any group, so their
 anchor can differ.
 
 The main composer scopes pre-admission errors to the current route. Retry
-through the same form and retain the draft until admission. Use the existing
-attachment validator and configured limits for the error text.
+through the same form and retain the draft until admission. If an optimistic
+send hid the submitted text and admission later fails, restore it above any
+newer draft in the same conversation. Use the existing attachment validator
+and configured limits for the error text.
 
 Composer drafts live in tab-scoped sessionStorage. The draft key includes the
 user, agent and conversation. Use stable scope "new" before admission and the
