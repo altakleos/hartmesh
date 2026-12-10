@@ -180,7 +180,7 @@ async function openRowAction(action: string, name = "HartMesh") {
     }),
   );
   fireEvent.click(
-    await screen.findByRole("button", { name: action, exact: true }),
+    await screen.findByRole("button", { name: action }),
   );
 }
 
