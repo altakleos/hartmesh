@@ -3,11 +3,15 @@
 import argparse
 import json
 import sys
+from pathlib import Path
 
 from app.connections.service import ConnectionRefusal, build_service
 from deerflow.config.app_config import AppConfig
+from deerflow.mcp.service_catalog import load_service_pack
+from deerflow.mcp.service_pack import pack_summary
 
-_COMMANDS = ("status", "services", "enable", "disable", "set-client", "clear-client")
+_OPERATOR_DIRECTORY = Path("/srv/hartmesh/operator")
+_COMMANDS = ("status", "services", "pack", "enable", "disable", "set-client", "clear-client")
 
 
 class _CommandError(Exception):
@@ -29,6 +33,8 @@ def _parser():
             verb.add_argument("service_id")
         if command in ("clear-client", "set-client"):
             verb.add_argument("client_key")
+        if command == "pack":
+            verb.add_argument("--candidate", type=Path)
         if command == "set-client":
             verb.add_argument("--client-id", required=True)
     return parser
@@ -66,6 +72,18 @@ def _execute(service, options, secret):
         result = service.services()
         count = len(result["services"])
         note = f"{count} service{'s' if count != 1 else ''}"
+    elif command == "pack":
+        catalogue = service.catalog
+        if options.candidate:
+            try:
+                candidate = options.candidate.resolve()
+            except (OSError, RuntimeError, ValueError) as exc:
+                raise _CommandError("the candidate pack must resolve inside the operator directory") from exc
+            if not candidate.is_relative_to(_OPERATOR_DIRECTORY.resolve()):
+                raise _CommandError("the candidate pack must resolve inside the operator directory")
+            catalogue = load_service_pack(candidate, verification=service.verification)
+        result = {"pack": service.pack(catalogue)}
+        note = pack_summary(catalogue)
     else:
         if command in ("enable", "disable"):
             result = service.set_enabled(options.service_id, command == "enable", actor="host:operator", operator=True)

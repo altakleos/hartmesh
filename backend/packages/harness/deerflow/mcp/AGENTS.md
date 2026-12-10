@@ -1,5 +1,12 @@
 ### MCP System (`packages/harness/deerflow/mcp/`)
 
+The service pack is read at Gateway startup. Catalogue readers use the
+registered snapshot. The renderer and the local `cn` command independently
+inspect the files in their own processes. Keep connection fields strict and
+display failures local. A missing pack uses the packaged fallback, and an
+unreadable pack supplies an empty catalogue. Picture requests use a
+snapshot lookup by service ID.
+
 Inline `AudioContent` raises `NotImplementedError`, matching the adapter's unsupported-audio behavior. Never stringify its base64 payload into text; `ToolErrorHandlingMiddleware` reports a recoverable tool error. Coverage: `tests/test_mcp_audio_content.py`.
 
 Poll and cancel snapshot writes rejected by the ownership fence log the discard;

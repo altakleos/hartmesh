@@ -1,0 +1,32 @@
+{
+  "id": "sample-notes",
+  "name": "Sample Notes",
+  "description": {
+    "en": "Search, read and edit pages in Sample Notes.",
+    "zh": "在 Sample Notes 中搜索、阅读和编辑页面。"
+  },
+  "mcp_url": "https://notes.example.com/mcp",
+  "client_key": "sample-notes",
+  "client": "registered",
+  "authorization_endpoint": "https://notes.example.com/authorize",
+  "token_endpoint": "https://notes.example.com/token",
+  "registration_endpoint": "https://notes.example.com/register",
+  "revocation_endpoint": "https://notes.example.com/revoke",
+  "token_endpoint_auth_method": "none",
+  "scopes": [
+    "read",
+    "write"
+  ],
+  "resource": "https://notes.example.com/mcp",
+  "issuer": "https://notes.example.com",
+  "kinds": {
+    "personal": "sign-in",
+    "company": "sign-in"
+  },
+  "tools": {
+    "personal": null,
+    "company": null,
+    "shared_synth": null
+  },
+  "verified": null
+}

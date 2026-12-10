@@ -1,0 +1,9 @@
+{
+  "client_key": "sample-reach",
+  "disconnect_note": {
+    "company": {
+      "en": "{product} forgets the token. To stop it working everywhere, delete the token in {service} too.",
+      "zh": "{product} 会删除该令牌。如需让它在各处失效，请同时在 {service} 中删除该令牌。"
+    }
+  }
+}

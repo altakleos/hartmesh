@@ -57,10 +57,9 @@ def _list(db, service, actor_id, synth):
             state, _ = service._state(row, snapshot)
             if entry and service.reason == "no-secret":
                 state = "switched-off"
-            limited = False
-            if entry:
-                limit = entry.tools.shared_synth if synth.sharing == "shared" and entry.tools.shared_synth is not None else entry.tools.personal
-                limited = limit is not None
+            kind = "shared_synth" if entry and synth.sharing == "shared" and entry.tools.shared_synth is not None else "personal"
+            limited = entry is not None and getattr(entry.tools, kind) is not None
+            note = entry.display.limit_notes.get(kind) if limited else None
             result.append(
                 {
                     "service_id": service_id,
@@ -70,6 +69,9 @@ def _list(db, service, actor_id, synth):
                     "granted": row.id in grants,
                     "granted_at": _iso(grants.get(row.id)),
                     "limited": limited,
+                    "limit_note": note.model_dump() if note else None,
+                    "picture": service.catalog.picture_url(service_id),
+                    "glyph": entry.display.glyph if entry else None,
                 }
             )
     return sorted(result, key=lambda item: (item["name"], item["service_id"]))

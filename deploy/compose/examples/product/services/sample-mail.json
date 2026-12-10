@@ -1,0 +1,54 @@
+{
+  "id": "sample-mail",
+  "name": "Sample Mail",
+  "description": {
+    "en": "Read, search and draft messages in Sample Mail.",
+    "zh": "在 Sample Mail 中阅读、搜索和起草邮件。"
+  },
+  "mcp_url": "https://mail.example.com/mcp",
+  "client_key": "sample-suite",
+  "client": "provided",
+  "authorization_endpoint": "https://id.example.com/authorize",
+  "token_endpoint": "https://id.example.com/token",
+  "token_endpoint_auth_method": "client_secret_post",
+  "scopes": [
+    "https://id.example.com/scope/mail.read",
+    "https://id.example.com/scope/mail.draft"
+  ],
+  "authorize_params": {
+    "access_type": "offline"
+  },
+  "issuer": "https://id.example.com",
+  "kinds": {
+    "personal": "sign-in",
+    "company": "sign-in"
+  },
+  "tools": {
+    "personal": null,
+    "company": [
+      "search_messages",
+      "read_message",
+      "write_draft"
+    ],
+    "shared_synth": [
+      "search_messages",
+      "read_message"
+    ]
+  },
+  "verified": "2026-01-01",
+  "display": {
+    "category": "writing",
+    "picture": "sample-mail.png",
+    "glyph": "mail",
+    "limit_notes": {
+      "company": {
+        "en": "The company's {service} connection can read and draft. It cannot send.",
+        "zh": "公司的 {service} 连接可以阅读和起草，但不能发送。"
+      },
+      "shared_synth": {
+        "en": "In {name}, your {service} connection can only read.",
+        "zh": "在 {name} 中，你的 {service} 连接只能阅读。"
+      }
+    }
+  }
+}

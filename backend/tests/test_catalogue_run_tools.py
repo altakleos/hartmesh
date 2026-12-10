@@ -32,7 +32,7 @@ def test_company_switch_follows_only_the_current_database_row(tmp_path, monkeypa
     assert item["service_name"] == "Gmail" and item["service_id"] == "gmail" and item["account_label"] is None
     connections.change_grant("synth", item["id"], "owner", give=True)
     assert list(json.loads(file.read_text())["mcpServers"]) == []
-    assert connections.list_connections("synth", manager=False) == [{"name": "gmail", "service_name": "Gmail", "host": "example.test"}]
+    assert connections.list_connections("synth", manager=False) == [{"name": "gmail", "service_name": "Gmail", "host": "example.test", "picture": None, "glyph": None}]
     for state, grantable in [("needs-reconnect", True), ("switched-off", True), ("no-longer-offered", False)]:
         current = definition(state=state)
         [item] = connections.list_connections("synth", manager=True)

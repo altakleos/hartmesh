@@ -47,7 +47,8 @@ section stay side by side. You can reload a link to an open Settings section.
 Settings → Connections separates your connected services, services you can add,
 and company connections. Open a service to connect, check, reconnect or
 disconnect it. Administrators open service switches and company connections
-from the same section.
+from the same section. Installation operators can supply the
+[service catalogue](deploy/compose/README.md#connections-by-sign-in) from disk.
 
 The workspace starts in light mode. Settings → Appearance also offers dark mode
 and a theme that follows your device.
