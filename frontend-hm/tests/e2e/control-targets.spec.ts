@@ -292,13 +292,10 @@ for (const { width, touch, minimum } of [
           .click();
         const language = page.getByRole("dialog").getByRole("combobox");
         await expectPressableTarget(language, minimum);
-        await language.click();
-        const english = page.getByRole("option", {
-          name: "English",
-          exact: true,
-        });
-        await expectPressableTarget(english, minimum);
-        await english.click();
+        // The browser owns the native options popup. Measure the select and
+        // exercise its English option through the native control.
+        await language.selectOption({ label: "English" });
+        await expect(language).toHaveValue("en-US");
         await expect
           .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
           .toBeLessThanOrEqual(width);
