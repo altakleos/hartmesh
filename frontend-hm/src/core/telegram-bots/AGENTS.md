@@ -42,15 +42,13 @@ list names. `TelegramSetupHost` clears the store when it unmounts, because the s
 outlives the account and the host does not. `useTelegramConnect` and
 `useTelegramDisconnect` are the one way to make those two requests.
 
-`?settings=channels&telegram=<target>` opens a row; a target uses a dot because the
-sign-in return refuses a colon. The section mounts behind two lazy chunks and reads
-the address last, so `WorkspaceSettingsDeepLink` strips only when Settings closes; it
-reads the live store, because `open` is still false in the first commit. The section
-takes `telegram` off once it has acted. `/workspace` passes its query on when it redirects,
-which every link from a bot depends on. The workspace layout sends a signed-out
-person to sign-in from the browser through `RedirectToLogin`, because a layout
-receives no query. `qrcode.react` is imported only by `qr-code.tsx`, behind the
-dynamic set-up host, so it stays out of the workspace's first load.
+`?settings=channels&telegram=<target>` opens or focuses a row. Targets use
+dots because sign-in rejects colons. Setup adds its own history entry and
+`telegram_setup=1`; the host resolves the target again after reload. Only a
+per-account, per-target BotFather completion marker persists locally; never
+store a token or connect code there. `/workspace` preserves query parameters
+through its redirect. Signed-out readers keep them via `RedirectToLogin`.
+Import the QR encoder only behind the dynamic setup host.
 
 `TelegramPolicySection` is on a synth's Settings tab. Only its current owner with `agents:read` reads policy;
 `agents:write` enables Save, including while Telegram is off. Off requires the

@@ -3250,8 +3250,8 @@ export function createZhCN(product: string): Translations {
       sectionLabel: "Telegram",
       chatName: `${product}`,
       list: {
-        title: "你的 Telegram 机器人",
-        intro: `${product}、每个 Synth 和每个自定义智能体都可以在你的 Telegram 中拥有单独的机器人。机器人只回答你。`,
+        intro: `${product} 和您的每个 Synth 都可以在 Telegram 中有一个单独的机器人，只回答您。`,
+        introWithCustomAgents: `${product}、您的每个 Synth 和每个自定义智能体，都可以在 Telegram 中有一个单独的机器人，只回答您。`,
         count: ({ used, limit }) => `${used} / ${limit} 个机器人`,
       },
       kind: {
@@ -3261,7 +3261,9 @@ export function createZhCN(product: string): Translations {
         custom_agent: "自定义智能体",
       },
       row: {
-        lastUsed: ({ time }) => `最后一条消息：${time}`,
+        lastUsed: ({ date, time }) => `最后一条消息：${date} ${time}`,
+        lastToday: ({ time }) => `最后一条消息：今天 ${time}`,
+        menuTitle: ({ name }) => `${name} 的机器人`,
         neverUsed: "还没有消息",
         menu: ({ name }) => `${name} 的机器人的更多操作`,
       },
@@ -3286,7 +3288,7 @@ export function createZhCN(product: string): Translations {
         settings: "Telegram 设置",
         connect: "连接 Telegram",
         open: "在 Telegram 中打开",
-        openChat: ({ name }) => `打开与 ${name} 的聊天`,
+        openChat: "打开聊天",
         newLink: "获取新链接",
         reconnect: "重新连接",
         pasteToken: "粘贴新令牌",
@@ -3321,8 +3323,10 @@ export function createZhCN(product: string): Translations {
         protected: ({ name }) =>
           `${name} 的所有者已为 ${name} 在 Telegram 上关闭转发和保存。${name} 主动发送的消息需要点按后才显示详情。`,
         title: ({ name }) => `将 ${name} 连接到 Telegram`,
+        step: ({ number }) => `第 ${number} 步，共 3 步`,
+        continue: "继续",
         intro: ({ name }) =>
-          `${name} 会在你的 Telegram 中拥有一个机器人：一个只回答你的聊天。你需要用 Telegram 自己的工具 BotFather 创建这个机器人，大约需要几分钟。`,
+          `${name} 会在您的 Telegram 中获得一个机器人，只回答您。设置需要几分钟。`,
         fault: "此机器人目前无法连接。可在 Telegram 设置中处理。",
         onPhone: "只在手机上使用 Telegram？请在手机上完成此设置。",
         onPhoneLink: "在手机上继续",
@@ -3331,22 +3335,33 @@ export function createZhCN(product: string): Translations {
           synth: ({ name }) =>
             `只有你和 ${name} 可以阅读此对话，无论在这里还是在 ${product} 网页版。任何人都无法被添加到此对话。${name} 保存到资料库的文件，共享给 ${name} 的每个人都可以打开。`,
           title: "连接之前",
-          body: `这些聊天由 Telegram 传输。你和 ${product} 在那里发送的所有内容，包括文件和语音消息，都会经过 Telegram 的服务器，并保留在你的 Telegram 账号中，直到你删除。机器人聊天并非端到端加密，因此 Telegram 可以读取内容，${product} 无法代你删除。锁屏通知可能显示消息开头；Telegram 和手机都可以隐藏预览。任何能打开你的 Telegram 的人都可以以你的身份给机器人发消息。请使用屏幕锁。如果手机丢失，请在其他设备上结束该会话（Telegram、设置、设备），并在这里断开机器人的连接。`,
+          points: [
+            `您和 ${product} 发送的内容（包括文件和语音消息）经过 Telegram 的服务器，并保存在您的 Telegram 账号中，直到您删除它们。`,
+            `机器人聊天没有端到端加密，Telegram 可以读取，${product} 无法代您删除。`,
+            "通知可能会在手机锁屏时显示消息开头。您可以在 Telegram 和手机设置中隐藏预览。",
+            "能打开您 Telegram 的人都可以冒用您的身份给机器人发消息。请使用屏幕锁。",
+            "如果手机丢失，请在另一台设备的 Telegram 设置中进入「设备」以结束该会话，并在此断开机器人。",
+          ],
           voice: ({ transcriber }) =>
             `语音消息由 ${transcriber} 转换为文字，你需要先在聊天中同意使用该服务。如果服务更换，会再次询问你。${product} 不保留录音。`,
           again: "Telegram 能读取哪些内容，请参阅“连接之前”。",
           show: "查看",
         },
         step1: {
-          title: "1. 创建机器人",
+          title: "在 Telegram 中创建机器人",
+          intro:
+            "使用 Telegram 自己的工具 BotFather 创建机器人。下方按钮会复制机器人的用户名并打开 BotFather。请在其中按以下步骤操作：",
+          haveToken: "我已有令牌",
+          copiedMark: "已复制",
           open: "复制用户名并打开 BotFather",
-          copied: ({ username }) => `已复制 ${username}`,
-          a: "在 BotFather 的聊天中，如果看到 Start 就按下它，然后发送 /newbot。",
+          copied: ({ username }) =>
+            `已复制 ${username}。BotFather 将在 Telegram 中打开。`,
+          a: "如果看到「开始」，请点击，然后发送 /newbot。",
           b: ({ botName }) =>
             `BotFather 会询问名称。请输入 ${botName}。打错也没关系：${product} 会设置最终的名称和头像。`,
           c: ({ username }) =>
             `BotFather 会询问用户名。请粘贴你复制的用户名：${username}`,
-          copyAgain: "再次复制",
+          copyAgain: "复制",
           another: "换一个用户名",
           d: "BotFather 会回复一个令牌，这是一串带冒号的长代码。点按令牌进行复制，然后回到此页面。",
           public: "在 Telegram 上找到此机器人的任何人都能看到它的名称和头像。",
@@ -3359,26 +3374,27 @@ export function createZhCN(product: string): Translations {
             "如果点按令牌无法复制，请长按消息并选择“复制”。粘贴 BotFather 的整条消息也可以。",
         },
         step2: {
-          title: "2. 粘贴令牌",
+          title: "粘贴令牌",
+          back: "再次查看 BotFather 步骤",
           label: "机器人令牌",
           placeholder: "123456789:AAE…",
           paste: "粘贴",
           check: "检查",
           hint: `${product} 会加密保存令牌，并且不再显示。`,
           checking: "正在向 Telegram 确认…",
-          accepted: ({ username }) => `这是 @${username}。正在设置名称和头像…`,
         },
         timezone: {
           ask: "你的浏览器没有提供所在时区。请选择：",
           label: "时区",
         },
         step3: {
-          title: "3. 打开聊天并按 Start",
-          qr: "或用手机扫描，在手机上打开聊天。",
-          why: "你按一次 Start 之后，Telegram 才允许机器人给你发消息。",
+          title: "打开聊天并点击「开始」",
+          qr: "也可以用手机扫描此二维码，在手机上打开聊天。",
+          chatIntro: ({ username }) =>
+            `这是 @${username}。您需要在 Telegram 中点击一次「开始」，机器人才可以给您发消息。`,
           waiting: "正在等待你在 Telegram 中按 Start…",
           hint: "没有反应？请使用此页面上的按钮，而不是 BotFather 发送的链接，然后按聊天底部的 Start。",
-          expired: "此链接已过期。",
+          expired: "此链接已过期。请获取新链接，然后点击「开始」。",
         },
         done: {
           title: ({ name }) => `${name} 已在 Telegram 上`,
@@ -3546,6 +3562,9 @@ export function createZhCN(product: string): Translations {
           `你的公司已关闭 Telegram。请联系${admin ? ` ${provider} ` : "管理员"}开启 Telegram。`,
         offKept: ({ admin, provider }) =>
           `你的公司已关闭 Telegram。你的机器人会保留，在 Telegram 开启后恢复回答。请联系${admin ? ` ${provider} ` : "管理员"}开启 Telegram。`,
+        notSetUp: `您的公司尚未设置 Telegram。设置后，您可以在手机的 Telegram 应用中与 ${product} 聊天。`,
+        setupAskAdmin: "如需使用，请询问管理员。",
+        setupAskProvider: ({ provider }) => `请联系 ${provider} 设置。`,
         secretMissing: "目前无法添加 Telegram 机器人：缺少用于加密令牌的设置。",
         secretInvalid: "目前无法添加 Telegram 机器人：用于加密令牌的设置无效。",
         hostChanged: ({ provider }) =>
@@ -3559,7 +3578,7 @@ export function createZhCN(product: string): Translations {
         limitPerson: ({ count }) =>
           `你有 ${count} 个 Telegram 机器人，已达到这里每人的上限。请移除一个不再使用的机器人后再添加。`,
         limitAll: ({ admin, provider }) =>
-          `这里无法再添加 Telegram 机器人：已达到上限。请移除一个不再使用的机器人，或联系${admin ? ` ${provider} ` : "管理员"}提高上限。`,
+          `这里无法再添加 Telegram 机器人：已达到上限。请移除一个不再使用的机器人，或联系${admin ? ` ${provider} 提高上限` : "管理员"}。`,
         loadError: "无法加载你的 Telegram 机器人。请检查网络并刷新。",
       },
       prefs: {

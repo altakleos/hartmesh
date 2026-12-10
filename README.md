@@ -2273,8 +2273,10 @@ cleanup when migrating from legacy metadata credentials.
 
 ##### Telegram bots
 
-A fresh installation offers **Connect Telegram** before it has a bot. Its first
-successful connection records the local Docker engine when its ID is available. An unused
+When Telegram is ready, **Connect Telegram** opens a step-by-step setup. The
+current bot and step are restored when you return from the Telegram app. If
+your company has not set up Telegram and you have no bots, Settings explains
+what to do. The first successful connection records the local Docker engine when its ID is available. An unused
 template can start on a new engine. An installation with current or previous
 bot connections keeps its host protection. See the [Compose operator guide](deploy/compose/README.md#a-copy-of-a-deployment).
 

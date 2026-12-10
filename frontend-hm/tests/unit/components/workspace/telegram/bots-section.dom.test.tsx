@@ -32,11 +32,9 @@ rs.mock("next/navigation", () => ({
   useRouter: () => ({ replace: navigation.replace }),
   // The same object until the address changes, as Next's own hook returns.
   useSearchParams: () => {
-    if (navigation.seen[0] !== navigation.query) {
-      navigation.seen = [
-        navigation.query,
-        new URLSearchParams(navigation.query),
-      ];
+    const query = window.location.search;
+    if (navigation.seen[0] !== query) {
+      navigation.seen = [query, new URLSearchParams(query)];
     }
     return navigation.seen[1];
   },
@@ -49,19 +47,6 @@ rs.mock("@/core/agents/hooks", () => ({
 const i18n = rs.hoisted(() => ({ t: {} as unknown }));
 rs.mock("@/core/i18n/hooks", () => ({
   useI18n: () => ({ t: i18n.t, locale: "en-US" }),
-}));
-rs.mock("@/components/ui/dropdown-menu", () => ({
-  DropdownMenu: ({ children }: { children: React.ReactNode }) => children,
-  DropdownMenuTrigger: () => null,
-  DropdownMenuContent: ({ children }: { children: React.ReactNode }) =>
-    children,
-  DropdownMenuItem: ({
-    children,
-    onSelect,
-  }: {
-    children: React.ReactNode;
-    onSelect: () => void;
-  }) => <button onClick={onSelect}>{children}</button>,
 }));
 
 import { setSettingsDialogOpen } from "@/components/workspace/settings";
@@ -118,6 +103,9 @@ function start(
   list: BotList = listOf([]),
   routes: Record<string, () => Response | Promise<Response>> = {},
 ) {
+  if (navigation.query && !window.location.search) {
+    window.history.replaceState(null, "", `/workspace?${navigation.query}`);
+  }
   const { calls, handle } = server({
     "GET /api/v1/auth/users?ids=alice": () =>
       json({
@@ -181,8 +169,20 @@ afterEach(() => {
   agents.list = [];
   agents.isLoading = false;
   navigation.query = "";
+  window.history.replaceState(null, "", "/workspace");
   navigation.replace.mockReset();
 });
+
+async function openRowAction(action: string, name = "HartMesh") {
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: `More actions for ${name}'s bot`,
+    }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: action, exact: true }),
+  );
+}
 
 describe("the Telegram section", () => {
   it("lists the ordinary chat, then custom agents, then what has gone", async () => {
@@ -206,7 +206,6 @@ describe("the Telegram section", () => {
 
   it("shows the notice of each reason and disables every Connect", async () => {
     const reasons: [string, string][] = [
-      ["secret-missing", "the setting that encrypts their tokens is missing"],
       ["secret-invalid", "the setting that encrypts their tokens is not valid"],
       ["host-changed", "confirms which server should connect to Telegram"],
       ["polled-elsewhere", "several bots conflict with another program"],
@@ -230,20 +229,55 @@ describe("the Telegram section", () => {
     }
   });
 
-  it("tells an administrator what to quote and whom to ask", async () => {
+  it.each(["user", "admin"])(
+    "shows one setup block for %s with no bot",
+    async (role) => {
+      auth.user = {
+        id: "alice",
+        system_role: role,
+        permissions: ["agents:read"],
+      };
+      for (const reason of ["off", "secret-missing"]) {
+        start(
+          { enabled: reason !== "off", bots: "unavailable", reason },
+          listOf([]),
+        );
+        const status = await screen.findByTestId("telegram-notice");
+        await waitFor(() =>
+          expect(status.textContent).toContain(
+            "Telegram is not set up for your company.",
+          ),
+        );
+        expect(status.textContent).toContain(
+          role === "admin"
+            ? "to set it up."
+            : "Ask an administrator if you want it.",
+        );
+        expect(status.textContent).not.toContain("Reference for support");
+        expect(
+          screen.queryByRole("button", { name: "Connect Telegram" }),
+        ).toBeNull();
+        expect(screen.queryByRole("list")).toBeNull();
+        cleanup();
+        clearClients();
+      }
+    },
+  );
+
+  it("still tells an administrator what to quote when the secret is invalid", async () => {
     auth.user = {
       id: "alice",
       system_role: "admin",
       permissions: ["agents:read"],
     };
     start(
-      { enabled: true, bots: "unavailable", reason: "secret-missing" },
+      { enabled: true, bots: "unavailable", reason: "secret-invalid" },
       undefined,
       { [ADMIN]: () => new Response("{}", { status: 403 }) },
     );
     const status = await screen.findByRole("status");
     expect(status.textContent).toContain(
-      "Reference for support: secret-missing",
+      "Reference for support: secret-invalid",
     );
     expect(status.textContent).toContain("to fix this.");
     expect(status.textContent).not.toContain("Ask an administrator.");
@@ -275,7 +309,9 @@ describe("the Telegram section", () => {
 
   it("shows the count from two bots before the limit, and the limit's sentence at the limit", async () => {
     start(READY, listOf([bot()], { limits: { per_person: 3, used: 1 } }));
-    await screen.findByText("Your Telegram bots");
+    await screen.findByText(
+      /HartMesh and each of your synths can have a separate bot/,
+    );
     await screen.findByText("1 of 3 bots");
     cleanup();
     clearClients();
@@ -294,7 +330,9 @@ describe("the Telegram section", () => {
 
   it("shows no count while more than two bots can be added", async () => {
     start(READY, listOf([bot()], { limits: { per_person: 4, used: 1 } }));
-    await screen.findByText("Your Telegram bots");
+    await screen.findByText(
+      /HartMesh and each of your synths can have a separate bot/,
+    );
     await screen.findByText("HartMesh");
     expect(screen.queryByText(/of 4 bots/)).toBeNull();
   });
@@ -312,7 +350,9 @@ describe("the Telegram section", () => {
         <TelegramBotsSection />
       </FileActionLifetimeProvider>,
     );
-    await screen.findByText("Your Telegram bots");
+    await screen.findByText(
+      /HartMesh and each of your synths can have a separate bot/,
+    );
     expect(screen.queryByText("Not connected")).toBeNull();
     expect(
       screen.queryByRole("button", { name: "Connect Telegram" }),
@@ -362,23 +402,23 @@ describe("the Telegram section", () => {
     const posted = () =>
       calls.filter(({ method }) => method !== "GET").map(({ url }) => url);
 
-    fireEvent.click(await screen.findByText("Remove bot"));
+    await openRowAction("Remove bot");
     expect(posted()).toEqual([]);
     fireEvent.click(
       await screen.findByRole("button", { name: "Remove bot", hidden: false }),
     );
-    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    await screen.findByText(
+      "Removed. To delete the bot from Telegram, send /deletebot to BotFather.",
+    );
     expect(posted()).toEqual(["/api/telegram-bots/link-a"]);
 
-    fireEvent.click(
-      await screen.findByText("Connect a different Telegram account"),
-    );
+    await openRowAction("Connect a different Telegram account");
     fireEvent.click(
       await screen.findByRole("button", {
         name: "Disconnect and get a new link",
       }),
     );
-    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
     expect(posted()[1]).toBe("/api/telegram-bots/link-a/disconnect");
 
     fireEvent.click(await screen.findByText("Disconnect all bots"));
@@ -388,7 +428,7 @@ describe("the Telegram section", () => {
       name: "Disconnect all bots",
     });
     fireEvent.click(buttons[buttons.length - 1]!);
-    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(3));
+    await screen.findByText("All bots are disconnected.");
     expect(posted()[2]).toBe("/api/telegram-bots/disconnect-all");
   });
 
@@ -449,10 +489,8 @@ describe("the Telegram section", () => {
     const scroll = rs.fn();
     window.HTMLElement.prototype.scrollIntoView = scroll;
     start(READY, listOf([bot()]));
-    await waitFor(() => expect(navigation.replace).toHaveBeenCalled());
-    expect(navigation.replace).toHaveBeenCalledWith(
-      "/workspace?settings=channels",
-      { scroll: false },
+    await waitFor(() =>
+      expect(window.location.search).toBe("?settings=channels"),
     );
     expect(document.activeElement?.getAttribute("data-telegram-target")).toBe(
       "chat",
@@ -477,11 +515,14 @@ describe("the Telegram section", () => {
       await waitFor(() => expect(getSettingsDialogSnapshot().open).toBe(true));
       // The router answers before the two lazy chunks that hold the section.
       await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(navigation.replace).not.toHaveBeenCalled();
+      expect(window.location.search).toBe(`?${navigation.query}`);
       start(READY, listOf([]));
       await screen.findByTestId("set-up-for");
       expect(screen.getByTestId("set-up-for").textContent).toBe("chat");
-      await waitFor(() => expect(navigation.query).toBe("settings=channels"));
+      expect(window.location.search).toBe(
+        "?settings=channels&telegram=chat&telegram_setup=1",
+      );
+      expect(window.history.state.telegramSetup).toBe(true);
     });
 
     it("takes everything off the address when Settings closes", async () => {
@@ -576,7 +617,7 @@ describe("the Telegram section", () => {
     start(READY, listOf([]));
     await screen.findByRole("button", { name: "Connect Telegram" });
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(navigation.replace).not.toHaveBeenCalled();
+    expect(window.location.search).toBe(`?${navigation.query}`);
     expect(screen.queryByTestId("set-up-for")).toBeNull();
   });
 
@@ -587,7 +628,9 @@ describe("the Telegram section", () => {
       { enabled: true, bots: "unavailable", reason: "secret-missing" },
       listOf([]),
     );
-    await waitFor(() => expect(navigation.replace).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(window.location.search).toBe("?settings=channels"),
+    );
     expect(screen.queryByTestId("set-up-for")).toBeNull();
   });
 
@@ -595,7 +638,9 @@ describe("the Telegram section", () => {
     navigation.query = "settings=channels&telegram=custom_agent.nobody";
     renderOpened();
     start(READY, listOf([]));
-    await waitFor(() => expect(navigation.replace).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(window.location.search).toBe("?settings=channels"),
+    );
     expect(screen.queryByTestId("set-up-for")).toBeNull();
   });
 
@@ -627,18 +672,16 @@ describe("the Telegram section", () => {
       telegramConnectEpoch(),
     );
     await screen.findByRole("link", {
-      name: "Open chat with HartMesh",
+      name: "Open the chat",
       hidden: true,
     });
     const buttons = screen.getAllByRole("button", {
       name: "Disconnect all bots",
     });
     fireEvent.click(buttons[buttons.length - 1]!);
-    await waitFor(() => expect(toast.success).toHaveBeenCalled());
-    await screen.findByRole("button", { name: "Open chat with HartMesh" });
-    expect(
-      screen.queryByRole("link", { name: "Open chat with HartMesh" }),
-    ).toBeNull();
+    await screen.findByText("All bots are disconnected.");
+    await screen.findByRole("button", { name: "Open the chat" });
+    expect(screen.queryByRole("link", { name: "Open the chat" })).toBeNull();
   });
 
   it("drops an address that arrives after Disconnect all", async () => {
@@ -662,7 +705,7 @@ describe("the Telegram section", () => {
     };
     rs.spyOn(window, "open").mockReturnValue(opened as unknown as Window);
     fireEvent.click(
-      await screen.findByRole("button", { name: "Open chat with HartMesh" }),
+      await screen.findByRole("button", { name: "Open the chat" }),
     );
     await waitFor(() =>
       expect(
@@ -675,9 +718,7 @@ describe("the Telegram section", () => {
     answer(json({ url: "https://t.me/x?start=dead", expires_at: ago(-600) }));
     await waitFor(() => expect(opened.close).toHaveBeenCalled());
     expect(opened.location.replace).not.toHaveBeenCalled();
-    expect(
-      screen.queryByRole("link", { name: "Open chat with HartMesh" }),
-    ).toBeNull();
+    expect(screen.queryByRole("link", { name: "Open the chat" })).toBeNull();
   });
 
   it("lets a late answer close only its own dialog", async () => {
@@ -702,8 +743,7 @@ describe("the Telegram section", () => {
     rs.mocked(fetch).mockImplementation((url, init) =>
       init?.method === "DELETE" ? pending : route(url, init),
     );
-    const removes = await screen.findAllByText("Remove bot");
-    fireEvent.click(removes[0]!);
+    await openRowAction("Remove bot");
     await screen.findByText("Remove HartMesh's Telegram bot?");
     const confirm = screen.getAllByRole("button", { name: "Remove bot" });
     fireEvent.click(confirm[confirm.length - 1]!);
@@ -711,10 +751,12 @@ describe("the Telegram section", () => {
     await waitFor(() =>
       expect(screen.queryByText("Remove HartMesh's Telegram bot?")).toBeNull(),
     );
-    fireEvent.click(screen.getAllByText("Remove bot")[1]!);
+    await openRowAction("Remove bot", "alpha");
     await screen.findByText("Remove alpha's Telegram bot?");
     answer(new Response(null, { status: 204 }));
-    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    await screen.findByText(
+      "Removed. To delete the bot from Telegram, send /deletebot to BotFather.",
+    );
     await new Promise((resolve) => setTimeout(resolve, 20));
     screen.getByText("Remove alpha's Telegram bot?");
   });
@@ -793,9 +835,7 @@ describe("the Telegram section", () => {
       name: "Apply name and picture again",
     });
     fireEvent.click(buttons[0]!);
-    await waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith("Name and picture applied."),
-    );
+    await screen.findByText("Name and picture applied.");
     answer = () =>
       json({ detail: "not shown", reason: "telegram-unreachable" }, 502);
     fireEvent.click(buttons[0]!);
@@ -850,7 +890,7 @@ describe("the Telegram section", () => {
 
   it("does not let a stray press close Remove bot", async () => {
     start(READY, listOf([bot()]));
-    fireEvent.click(await screen.findByText("Remove bot"));
+    await openRowAction("Remove bot");
     const dialog = await screen.findByRole("alertdialog");
     expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
     fireEvent.pointerDown(document.body);
@@ -923,7 +963,7 @@ describe("the Telegram section", () => {
       },
     );
     const open = await screen.findByRole("button", {
-      name: "Open chat with HartMesh",
+      name: "Open the chat",
     });
     const opened = {
       closed: false,
@@ -939,7 +979,7 @@ describe("the Telegram section", () => {
     );
     expect(calls.some(({ url }) => url.endsWith("/link-a/connect"))).toBe(true);
     const link = await screen.findByRole("link", {
-      name: "Open chat with HartMesh",
+      name: "Open the chat",
     });
     expect(link.getAttribute("href")).toBe("https://t.me/x?start=c");
   });
@@ -1009,7 +1049,9 @@ it("does not open an instance deep link until its current detail permits Connect
       calls.some((c) => c.url.endsWith("/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")),
     ).toBe(true),
   );
-  await waitFor(() => expect(navigation.replace).toHaveBeenCalled());
+  await waitFor(() =>
+    expect(window.location.search).toBe("?settings=channels"),
+  );
   expect(screen.queryByTestId("set-up-for")).toBeNull();
   const row = document.querySelector(
     '[data-telegram-target="agent.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]',
@@ -1059,14 +1101,15 @@ it("keeps an instance deep link pending through delayed discovery and current de
   });
   renderOpened();
   await waitFor(() => expect(listed).toBeDefined());
-  expect(navigation.replace).not.toHaveBeenCalled();
+  expect(window.location.search).toBe(`?${navigation.query}`);
   await act(async () => listed(json({ instances: [instance()] })));
   await waitFor(() => expect(detailed).toBeDefined());
   expect(screen.queryByTestId("set-up-for")).toBeNull();
-  expect(navigation.replace).not.toHaveBeenCalled();
+  expect(window.location.search).toBe(`?${navigation.query}`);
   await act(async () => detailed(json(instance())));
   await screen.findByTestId("set-up-for");
-  expect(navigation.replace).toHaveBeenCalledTimes(1);
+  expect(window.location.search).toBe(`?${navigation.query}&telegram_setup=1`);
+  expect(window.history.state.telegramSetup).toBe(true);
 });
 
 it("offers retry after failed discovery without consuming the pending instance deep link", async () => {
@@ -1081,7 +1124,7 @@ it("offers retry after failed discovery without consuming the pending instance d
   });
   renderOpened();
   const retry = await screen.findByRole("button", { name: "Try again" });
-  expect(navigation.replace).not.toHaveBeenCalled();
+  expect(window.location.search).toBe(`?${navigation.query}`);
   fail = false;
   fireEvent.click(retry);
   await screen.findByTestId("set-up-for");

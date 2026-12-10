@@ -3503,8 +3503,8 @@ export function createEnUS(product: string): Translations {
       sectionLabel: "Telegram",
       chatName: `${product}`,
       list: {
-        title: "Your Telegram bots",
-        intro: `${product}, each synth and each custom agent can have a separate bot in your Telegram. A bot answers only you.`,
+        intro: `${product} and each of your synths can have a separate bot in your Telegram: a chat that answers only you.`,
+        introWithCustomAgents: `${product}, each of your synths and each custom agent can have a separate bot in your Telegram: a chat that answers only you.`,
         count: ({ used, limit }) =>
           `${used} of ${limit} ${limit === 1 ? "bot" : "bots"}`,
       },
@@ -3515,7 +3515,9 @@ export function createEnUS(product: string): Translations {
         custom_agent: "Custom agent",
       },
       row: {
-        lastUsed: ({ time }) => `Last message ${time}`,
+        lastUsed: ({ date, time }) => `Last message ${date} at ${time}`,
+        lastToday: ({ time }) => `Last message today at ${time}`,
+        menuTitle: ({ name }) => `${name}'s bot`,
         neverUsed: "No message yet",
         menu: ({ name }) => `More actions for ${name}'s bot`,
       },
@@ -3540,7 +3542,7 @@ export function createEnUS(product: string): Translations {
         settings: "Telegram settings",
         connect: "Connect Telegram",
         open: "Open in Telegram",
-        openChat: ({ name }) => `Open chat with ${name}`,
+        openChat: "Open the chat",
         newLink: "Get a new link",
         reconnect: "Reconnect",
         pasteToken: "Paste a new token",
@@ -3575,8 +3577,10 @@ export function createEnUS(product: string): Translations {
         protected: ({ name }) =>
           `${name}'s owner has switched off forwarding and saving for ${name} on Telegram. Messages ${name} sends first show their details only after a tap.`,
         title: ({ name }) => `Connect ${name} to Telegram`,
+        step: ({ number }) => `Step ${number} of 3`,
+        continue: "Continue",
         intro: ({ name }) =>
-          `${name} gets a bot in your Telegram: a chat that answers only you. You create the bot with BotFather, Telegram's own tool. This takes a few minutes.`,
+          `${name} gets a bot in your Telegram: a chat that answers only you. This takes a few minutes.`,
         fault:
           "This bot cannot connect right now. What it needs is in your Telegram settings.",
         onPhone: "Telegram only on your phone? Do this set-up there.",
@@ -3587,7 +3591,13 @@ export function createEnUS(product: string): Translations {
           synth: ({ name }) =>
             `Only you and ${name} can read this conversation, here and in ${product} on the web. Nobody can be added to it. Files ${name} saves to its library can be opened by everyone ${name} is shared with.`,
           title: "Before you connect",
-          body: `Telegram carries these chats. Everything you and ${product} send there, including files and voice notes, passes through Telegram's servers and stays in your Telegram account until you delete it. Bot chats are not end-to-end encrypted, so Telegram can read them, and ${product} cannot delete them for you. A notification can show the start of a message on a locked phone; Telegram and your phone can hide previews. Anyone who can open your Telegram can write to your bots as you. Use a screen lock. If you lose your phone, end its session from another device (Telegram, Settings, Devices) and disconnect your bots here.`,
+          points: [
+            `Everything you and ${product} send there, including files and voice notes, passes through Telegram's servers and stays in your Telegram account until you delete it.`,
+            `Bot chats are not end-to-end encrypted, so Telegram can read them, and ${product} cannot delete them for you.`,
+            "A notification can show the start of a message on a locked phone. Telegram and your phone can hide previews.",
+            "Anyone who can open your Telegram can write to your bots as you. Use a screen lock.",
+            "If you lose your phone, end its session from another device (Telegram, Settings, Devices) and disconnect your bots here.",
+          ],
           voice: ({ transcriber }) =>
             `Voice notes are turned into text by ${transcriber}, after you agree to that service in the chat. If the service changes, you are asked again. ${product} does not keep the recording.`,
           again:
@@ -3595,15 +3605,20 @@ export function createEnUS(product: string): Translations {
           show: "Read it",
         },
         step1: {
-          title: "1. Create the bot",
+          title: "Create the bot in Telegram",
+          intro:
+            "You create it with BotFather, Telegram's own tool. The button below copies a username for the bot and opens BotFather. There:",
+          haveToken: "I already have the token",
+          copiedMark: "Copied",
           open: "Copy username and open BotFather",
-          copied: ({ username }) => `Copied ${username}`,
-          a: "In BotFather's chat, press Start if you see it, then send /newbot.",
+          copied: ({ username }) =>
+            `Copied ${username}. BotFather opens in Telegram.`,
+          a: "Press Start if you see it, then send /newbot.",
           b: ({ botName }) =>
             `BotFather asks for a name. Type ${botName}. A typo does not matter: ${product} sets the final name and picture.`,
           c: ({ username }) =>
-            `BotFather asks for a username. Paste the one you copied: ${username}`,
-          copyAgain: "Copy again",
+            `BotFather asks for a username. Paste the one copied: ${username}`,
+          copyAgain: "Copy",
           another: "Another username",
           d: "BotFather answers with a token, a long code with a colon in it. Tap the token to copy it, then come back to this page.",
           public:
@@ -3617,27 +3632,27 @@ export function createEnUS(product: string): Translations {
             "If tapping the token does not copy it, press and hold the message and choose Copy. Pasting BotFather's whole message works too.",
         },
         step2: {
-          title: "2. Paste the token",
+          title: "Paste the token",
+          back: "See the BotFather steps again",
           label: "Bot token",
           placeholder: "123456789:AAE…",
           paste: "Paste",
           check: "Check",
           hint: `${product} keeps the token encrypted and never shows it again.`,
           checking: "Checking with Telegram…",
-          accepted: ({ username }) =>
-            `This is @${username}. Setting the name and picture…`,
         },
         timezone: {
           ask: "Your browser did not say which time zone you are in. Choose it:",
           label: "Time zone",
         },
         step3: {
-          title: "3. Open the chat and press Start",
+          title: "Open the chat and press Start",
           qr: "Or scan this with your phone to open the chat there.",
-          why: "Telegram lets a bot write to you only after you press Start once.",
+          chatIntro: ({ username }) =>
+            `This is @${username}. Telegram lets a bot write to you only after you press Start once.`,
           waiting: "Waiting for you to press Start in Telegram…",
           hint: "Nothing happening? Use the button on this page, not the link BotFather sent, then press Start at the bottom of the chat.",
-          expired: "This link has expired.",
+          expired: "This link has expired. Get a new one, then press Start.",
         },
         done: {
           title: ({ name }) => `${name} is on Telegram`,
@@ -3793,7 +3808,7 @@ export function createEnUS(product: string): Translations {
       },
       lost: {
         title: "Lost your phone?",
-        body: "Disconnect every bot now. Nothing is deleted, and you reconnect each one from this page.",
+        body: "Disconnect every bot now. Nothing is deleted, and you reconnect each one from here.",
         button: "Disconnect all bots",
       },
       toast: {
@@ -3814,6 +3829,9 @@ export function createEnUS(product: string): Translations {
           `Telegram is switched off for your company. Ask ${admin ? provider : "an administrator"} to switch Telegram on.`,
         offKept: ({ admin, provider }) =>
           `Telegram is switched off for your company. Your bots are kept and answer again when Telegram is switched on. Ask ${admin ? provider : "an administrator"} to switch Telegram on.`,
+        notSetUp: `Telegram is not set up for your company. With it, you chat with ${product} from the Telegram app on your phone.`,
+        setupAskAdmin: "Ask an administrator if you want it.",
+        setupAskProvider: ({ provider }) => `Ask ${provider} to set it up.`,
         secretMissing:
           "Telegram bots cannot be added right now: the setting that encrypts their tokens is missing.",
         secretInvalid:
@@ -3829,7 +3847,7 @@ export function createEnUS(product: string): Translations {
         limitPerson: ({ count }) =>
           `You have ${count} Telegram ${count === 1 ? "bot" : "bots"}, the most one person can have here. Remove one you no longer use to add another.`,
         limitAll: ({ admin, provider }) =>
-          `No more Telegram bots can be added here: the limit is reached. Remove one you no longer use, or ask ${admin ? provider : "an administrator"} to raise the limit.`,
+          `No more Telegram bots can be added here: the limit is reached. Remove one you no longer use, or ask ${admin ? `${provider} to raise the limit` : "an administrator"}.`,
         loadError:
           "Your Telegram bots could not be loaded. Check your connection and refresh.",
       },
