@@ -19,7 +19,6 @@ import {
 import { entryText, fillEntry } from "@/core/connections/presentation";
 import type { ServiceView } from "@/core/connections/types";
 
-
 import { EntryStep, guideLink } from "./entry-step";
 import { ActionDialog, ServiceTile } from "./parts";
 
