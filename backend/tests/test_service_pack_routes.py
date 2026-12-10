@@ -60,6 +60,7 @@ def build(sessions, path, *, verification=True, extensions=None):
 def browser(monkeypatch):
     app = FastAPI()
     app.include_router(sign_in_routes.router, prefix="/api/connections")
+    app.include_router(mcp.router)
 
     async def caller(request):
         actor = request.headers.get("x-fixture-user")
@@ -158,6 +159,32 @@ def test_missing_or_unreadable_pack_offers_no_services(pack, malformed, sessions
     assert response["categories"] == []
     assert f"connections: {pack_summary(service.catalog)}" in caplog.messages
     assert "catalogue" not in browser.get("/api/connections", headers={"X-Fixture-User": "member"}).json()
+
+
+def test_add_by_address_saves_through_the_admin_route_without_a_pack(tmp_path, sessions, browser, monkeypatch):
+    path = tmp_path / "extensions.json"
+    path.write_text('{"mcpServers": {}}', encoding="utf-8")
+    monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(path))
+    monkeypatch.setattr(mcp, "request_customer_administration_policy", lambda request: None)
+    monkeypatch.setattr(mcp, "reload_extensions_config", lambda: None)
+
+    async def require_admin(request, **kwargs):
+        if request.headers.get("X-Fixture-User") != "admin":
+            raise HTTPException(403)
+
+    monkeypatch.setattr(mcp, "require_admin_user", require_admin)
+    browser.app.state.connection_service = build(sessions, None, verification=False)
+    headers = {"X-Fixture-User": "admin"}
+    listing = browser.get("/api/connections", headers=headers).json()
+    assert listing["catalogue"] == "none" and listing["services"] == []
+    server = {"type": "http", "url": "https://archive.example.com/mcp", "enabled": False}
+    body = {"mcp_servers": {"sample-archive": server}}
+    assert browser.post("/api/mcp/config/servers", json=body, headers={"X-Fixture-User": "member"}).status_code == 403
+    response = browser.post("/api/mcp/config/servers", json=body, headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["mcp_servers"]["sample-archive"]["url"] == server["url"]
+    assert json.loads(path.read_text(encoding="utf-8"))["mcpServers"]["sample-archive"]["enabled"] is False
+    assert browser.get("/api/connections", headers=headers).json() == listing
 
 
 def test_picture_uses_the_startup_table_and_requires_a_session(pack, sessions, browser):
