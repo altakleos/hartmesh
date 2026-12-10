@@ -46,6 +46,7 @@ import {
 } from "@/core/scheduled-tasks/hooks";
 import {
   formatScheduledTimestamp as formatTimestamp,
+  scheduledTaskAutoPauseReason,
   scheduledTaskError,
 } from "@/core/scheduled-tasks/presentation";
 import { RECIPES, type Recipe } from "@/core/scheduled-tasks/recipes";
@@ -567,6 +568,10 @@ export default function ScheduledTasksPage() {
             >
               {filteredData.map((task) => {
                 const isSelected = selectedTask?.id === task.id;
+                const pauseReason =
+                  task.status === "paused"
+                    ? scheduledTaskAutoPauseReason(task.last_error, t)
+                    : null;
                 return (
                   <button
                     type="button"
@@ -596,6 +601,11 @@ export default function ScheduledTasksPage() {
                         statusLabel(task.status)
                       )}
                     </div>
+                    {pauseReason && (
+                      <p className="text-muted-foreground mt-1 text-sm">
+                        {pauseReason}
+                      </p>
+                    )}
                   </button>
                 );
               })}

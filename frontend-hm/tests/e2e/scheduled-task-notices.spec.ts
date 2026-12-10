@@ -216,12 +216,29 @@ test(
       pause: { reason: "schedule_invalid", at: failureTime },
     };
     pending = [pauseNotice];
+    await page.route("**/api/scheduled-tasks", (route) =>
+      route.fulfill({
+        json: [
+          otherTask,
+          {
+            ...dailyTask,
+            status: "paused",
+            last_error: "schedule can no longer be computed: unknown time zone",
+          },
+        ],
+      }),
+    );
     await page.clock.fastForward(15_001);
     await expect(banner).toContainText("“Daily summary” was paused at");
     await expect(banner).toContainText(
       "The next run time could not be calculated. Fix the schedule before resuming.",
     );
-    await page.getByTestId("scheduled-task-item-task-daily").click();
+    const task = page.getByTestId("scheduled-task-item-task-daily");
+    await expect(task).toContainText("Paused");
+    await expect(task).toContainText(
+      "The next run time could not be calculated. Fix the schedule before resuming.",
+    );
+    await task.click();
     await expect(
       detail.getByText("Daily summary", { exact: true }),
     ).toBeVisible();

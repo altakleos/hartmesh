@@ -48,15 +48,31 @@ const errorPrefixes = [
   ["the task did not finish within ", "time_limit"],
 ] as const;
 
+function scheduledTaskErrorReason(error: string) {
+  return (
+    errorReasons.get(error) ??
+    errorPrefixes.find(([prefix]) => error.startsWith(prefix))?.[1]
+  );
+}
+
 export function scheduledTaskError(error: string, t: Translations) {
   const copy = t.scheduledTasks.outcome;
-  const reason =
-    errorReasons.get(error) ??
-    errorPrefixes.find(([prefix]) => error.startsWith(prefix))?.[1];
+  const reason = scheduledTaskErrorReason(error);
   const sentence = reason ? copy.errors[reason] : undefined;
   return sentence
     ? { sentence, detail: undefined }
     : { sentence: copy.unknownFailure, detail: error };
+}
+
+export function scheduledTaskAutoPauseReason(
+  error: string | null,
+  t: Translations,
+) {
+  if (!error) return null;
+  const reason = scheduledTaskErrorReason(error);
+  return reason === "consecutive_unmet" || reason === "schedule_invalid"
+    ? t.scheduledTasks.outcome.errors[reason]
+    : null;
 }
 
 export function scheduledTaskNoticeHref(
