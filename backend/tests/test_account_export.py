@@ -1732,7 +1732,7 @@ async def test_project_export_includes_owned_active_and_archived_work_but_no_tra
 async def test_project_export_definitions_and_preferences_need_no_user_directory(project_export):
     fixture = project_export
     project = await fixture.projects.create(name="Unstarted project", user_id=A_ID)
-    preferences = {"notification_enabled": False, "model_name": "chosen-model", "mode": "pro", "reasoning_effort": None, "first_reply_completed": True}
+    preferences = {"notification_enabled": False, "model_name": "chosen-model", "mode": "pro", "reasoning_effort": None, "first_reply_completed": True, "theme_id": "sample-style"}
     await fixture.preferences.patch(A_ID, {**preferences, "operator_secret": SENTINEL})
     await fixture.preferences.patch(B_ID, {"model_name": B_MARKER})
     assert not fixture.deployment.paths.user_dir(A_ID).exists()

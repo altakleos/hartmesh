@@ -1,7 +1,6 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useTheme } from "next-themes";
 import { useEffect, useState } from "react";
 
 import { RememberSessionOption } from "@/components/auth/remember-session-option";
@@ -9,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { FlickeringGrid } from "@/components/ui/flickering-grid";
 import { Input } from "@/components/ui/input";
 import { getCsrfHeaders } from "@/core/api/fetcher";
+import { useAppearanceGround } from "@/core/appearance/context";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { loadRememberLoginPreference } from "@/core/auth/remember-login";
 import {
@@ -25,7 +25,7 @@ type SetupMode = "loading" | "init_admin" | "change_password" | "unavailable";
 export default function SetupPage() {
   const router = useRouter();
   const { user, isAuthenticated } = useAuth();
-  const { theme, resolvedTheme } = useTheme();
+  const actualTheme = useAppearanceGround();
   const { t } = useI18n();
   const productName = useProductName();
   const identity = useProductIdentity();
@@ -166,8 +166,6 @@ export default function SetupPage() {
       setLoading(false);
     }
   };
-
-  const actualTheme = theme === "system" ? resolvedTheme : theme;
 
   if (mode === "loading") {
     return (

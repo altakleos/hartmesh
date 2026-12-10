@@ -12,6 +12,7 @@ import React, {
 } from "react";
 
 import { observeGatewayFailures } from "../api/gateway-reachability";
+import { ThemeAccountSync } from "../appearance/account-sync";
 import { isStaticWebsiteOnly } from "../static-mode";
 
 import { currentReturnPath } from "./next-path";
@@ -378,6 +379,7 @@ export function AuthProvider({
 
   return (
     <AuthContext.Provider value={value}>
+      <ThemeAccountSync owner={staticMode ? undefined : user?.id} />
       {!isLoggingOut && <Fragment key={identity}>{children}</Fragment>}
     </AuthContext.Provider>
   );

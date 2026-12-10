@@ -49,6 +49,7 @@ and company connections. Open a service to connect, check, reconnect or
 disconnect it. Administrators open service switches and company connections
 from the same section. Installation operators can supply the
 [service catalogue](deploy/compose/README.md#connections-by-sign-in) from disk.
+Appearance keeps the light or dark choice and language in this browser. Named themes can follow an account across browsers when the catalogue offers more than one. The shipped palette is the current look.
 
 The workspace starts in light mode. Settings → Appearance lets you choose light,
 dark, or the device setting, and set the browser language. Account shows how

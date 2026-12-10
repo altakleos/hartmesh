@@ -1,7 +1,6 @@
 "use client";
 
-import { useTheme } from "next-themes";
-
+import { useAppearance } from "@/core/appearance/context";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useConnections } from "@/core/connections/hooks";
 import { useSeats, useTelegram } from "@/core/features";
@@ -22,7 +21,7 @@ export function useSettingsRowValues({
 > {
   const { t, locale } = useI18n();
   const { user } = useAuth();
-  const { theme } = useTheme();
+  const { choice, current, enabled: themesEnabled } = useAppearance();
   const [preferences] = useLocalSettings();
   const notificationFailed = useTestNotificationFailure();
   const telegram = useTelegram();
@@ -33,9 +32,9 @@ export function useSettingsRowValues({
   const copy = t.settings.navigation;
   const language = locale === "zh-CN" ? "中文" : "English";
   const appearance =
-    theme === "system"
+    choice === "system"
       ? copy.system
-      : t.settings.appearance[theme === "dark" ? "dark" : "light"];
+      : t.settings.appearance[choice === "dark" ? "dark" : "light"];
   const notification =
     !isSupported || notificationFailed
       ? copy.notificationsUnavailable
@@ -90,7 +89,7 @@ export function useSettingsRowValues({
   const facts = memory?.facts?.length ?? 0;
   return {
     account: user?.name?.trim() ? user.name : user?.email,
-    appearance: `${appearance} · ${language}`,
+    appearance: `${themesEnabled ? `${current.name[locale]}, ${appearance.toLocaleLowerCase(locale)}` : appearance} · ${language}`,
     notification,
     channels: telegramValue,
     memory:

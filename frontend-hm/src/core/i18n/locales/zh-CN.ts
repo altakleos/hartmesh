@@ -2672,6 +2672,22 @@ export function createZhCN(product: string): Translations {
         },
       },
       appearance: {
+        namedTheme: "主题",
+        chooseTheme: "选择主题",
+        sameVersions: "这个主题在浅色和深色下看起来相同。",
+        syncHint:
+          "无论在哪里登录，都会使用同一个主题。浅色或深色和语言设置保存在此浏览器中。",
+        category: "类别",
+        categoryCount: (category: string, count: number) =>
+          `${category}（${count}）`,
+        themesIn: (category: string) => `${category}中的主题`,
+        defaultCategory: (category: string) => `${category} · 默认主题`,
+        theDefault: "默认主题",
+        using: (theme: string) => `正在使用 ${theme}。`,
+        usingChanged: (theme: string, original: string) =>
+          `现在使用 ${theme}。之前使用 ${original}。`,
+        undo: "撤销",
+        done: "完成",
         themeTitle: "浅色或深色",
         system: "与此设备相同",
         light: "浅色",

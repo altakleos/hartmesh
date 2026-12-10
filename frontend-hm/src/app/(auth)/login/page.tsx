@@ -2,13 +2,13 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useTheme } from "next-themes";
 import { useEffect, useState } from "react";
 
 import { RememberSessionOption } from "@/components/auth/remember-session-option";
 import { Button } from "@/components/ui/button";
 import { FlickeringGrid } from "@/components/ui/flickering-grid";
 import { Input } from "@/components/ui/input";
+import { useAppearanceGround } from "@/core/appearance/context";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { resolveAuthNextPath } from "@/core/auth/next-path";
 import {
@@ -34,7 +34,7 @@ export default function LoginPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { isAuthenticated } = useAuth();
-  const { theme, resolvedTheme } = useTheme();
+  const actualTheme = useAppearanceGround();
   const { t } = useI18n();
   const productName = useProductName();
   const identity = useProductIdentity();
@@ -213,8 +213,6 @@ export default function LoginPage() {
       setLoading(false);
     }
   };
-
-  const actualTheme = theme === "system" ? resolvedTheme : theme;
 
   return (
     <div className="bg-background relative flex flex-1 items-center justify-center overflow-x-hidden p-4">
