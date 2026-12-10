@@ -34,9 +34,10 @@ def installation(world):
 
 
 def personal(db, service, owner, service_id="gmail"):
+    entry = service.catalog.entry(service_id)
     return ServiceConnectionRepository(db).save_connection(
         service_id=service_id,
-        issued_hosts=connection_hosts(service.catalog.entry(service_id)),
+        issued_hosts=connection_hosts(entry) if entry else None,
         scope="personal",
         owner_user_id=owner,
         method="sign-in",
