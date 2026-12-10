@@ -1,0 +1,52 @@
+# The example pack
+
+This example pack uses eight fictional services on `example.com`. Copy the directory to your installation's operator directory to try the pack format.
+
+## What it must print
+
+```
+cn pack --candidate /srv/hartmesh/operator/product.next
+```
+
+The summary line, where `<digest>` is twelve characters that change with any byte of the pack's files:
+
+```
+product pack at /srv/hartmesh/operator/product.next: format 1, revision fixture-1, sha256 <digest>; 8 services: 1 offered, 7 awaiting test, 0 left out; 2 guides; 1 picture; 2 problems
+```
+
+Then exactly these two lines:
+
+```
+product pack: 1 file is not part of the pack
+product pack: clients/sample-board.json: guide: missing for a client set up by hand
+```
+
+- The first is this file. The format counts every file at the top of a pack that is not part of it, `README.md` included, and does not print its name. Without this file the line is absent.
+- The second is advisory, and on purpose: `sample-board` has a client made by hand and no guide, which the format allows.
+- "1 picture": the summary counts the pictures of offered entries, and only `sample-mail` is offered.
+
+With `HARTMESH_CONNECTION_VERIFY=on` on a verification installation, the same two problems follow this summary:
+
+```
+product pack at /srv/hartmesh/operator/product.next: format 1, revision fixture-1, sha256 <digest>; 8 services: 8 offered (7 untested, VERIFICATION MODE), 0 left out; 2 guides; 2 pictures; 2 problems
+```
+
+## What each file covers
+
+| File | Shape |
+| --- | --- |
+| `pack.json` | Format, revision, four categories in an order that is not alphabetical; `files` is used by no service |
+| `services/sample-mail.json` | A client made by hand and shared with a sibling; both kinds by sign-in; a company and a shared-synth limit with their notes; `authorize_params`; `issuer`; a picture and a glyph; **the one entry with `verified` set** |
+| `services/sample-calendar.json` | The sibling: the same client, other scopes, no limit, a glyph only, a general note |
+| `services/sample-crm.json` | A client made by hand, of its own; `resource`; a personal limit with its note |
+| `services/sample-board.json` | A client made by hand with **no guide and no client file**; a `display` with a category and neither picture nor glyph |
+| `services/sample-notes.json` | Registers itself; `revocation_endpoint`; **no `display` at all** |
+| `services/sample-pay.json` | A typed key, one secret field with help |
+| `services/sample-reach.json` | A typed key, two fields, one not secret, help for both |
+| `services/sample-desk.json` | Personal only; registers itself; `account_label` with `openid`; a picture and no glyph |
+| `clients/sample-suite.json` | Vendor; three steps with bold and every placeholder a step may carry; a `link` on step 1; the return address in step 2; a guide note; both disconnect notes |
+| `clients/sample-crm.json` | Two steps, no step marked for the return address, no vendor (both fallbacks) |
+| `clients/sample-reach.json` | A disconnect note alone, for a service connected with a typed key |
+| `pictures/sample-mail.png`, `pictures/sample-desk.png` | Squares of one colour, 64 px and 96 px |
+
+Every entry but `sample-mail` has `"verified": null`: it is offered only on a verification installation.

@@ -1,0 +1,42 @@
+{
+  "client_key": "sample-suite",
+  "vendor": "Sample Suite",
+  "guide": {
+    "steps": [
+      {
+        "text": {
+          "en": "Sign in to the {vendor} console with an administrator's account and open **Apps**, then **New app**. Name it {product}.",
+          "zh": "使用管理员账号登录 {vendor} 控制台，打开 **Apps**，然后点击 **New app**。名称填写 {product}。"
+        },
+        "link": "https://console.example.com/apps"
+      },
+      {
+        "return_address": true,
+        "text": {
+          "en": "Under **Return addresses** paste the return address below, exactly. Under **Permissions** add each of these: {scopes}",
+          "zh": "在 **Return addresses** 中原样粘贴下方的返回地址。在 **Permissions** 中逐一添加以下各项：{scopes}"
+        }
+      },
+      {
+        "text": {
+          "en": "Press **Create**. Copy the **App ID** and the **App secret** into the fields below. They are used for {services}.",
+          "zh": "点击 **Create**。将 **App ID** 和 **App secret** 复制到下方字段中。它们用于 {services}。"
+        }
+      }
+    ],
+    "note": {
+      "en": "Only accounts of your company at {vendor} can connect {services}.",
+      "zh": "只有贵公司在 {vendor} 的账号可以连接 {services}。"
+    }
+  },
+  "disconnect_note": {
+    "personal": {
+      "en": "Disconnecting {service} here leaves your other {vendor} connection working. Removing {product} from your {vendor} account ends access to {services}.",
+      "zh": "在此断开 {service} 后，你的另一个 {vendor} 连接仍然可用。从你的 {vendor} 账号中移除 {product}，会同时撤销对 {services} 的访问权限。"
+    },
+    "company": {
+      "en": "Disconnecting {service} here leaves the company's other {vendor} connection working. Whoever holds the {vendor} account can remove {product} there, which ends access to {services}.",
+      "zh": "在此断开 {service} 后，公司的另一个 {vendor} 连接仍然可用。{vendor} 账号的持有人可以在那里移除 {product}，这会同时撤销对 {services} 的访问权限。"
+    }
+  }
+}

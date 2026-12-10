@@ -4922,6 +4922,46 @@ Refusals, beside the common ones: `no client key <value> in this release's catal
 
 `status` and `services` change nothing and answer under every reason.
 
+### The product pack
+
+The Gateway reads the Connections catalogue at startup from
+`operator/product/` under `HARTMESH_DATA_DIR`. The Compose template points
+`product_pack.path` at `/srv/hartmesh/operator/product` inside the container.
+Copy [the example pack](examples/product/) as a starting point. It uses
+fictional services on `example.com`.
+
+| File | Contents |
+| --- | --- |
+| `pack.json` | Format number, revision label and ordered categories |
+| `services/<id>.json` | One service's connection settings and optional display information |
+| `clients/<key>.json` | Optional vendor label, setup guide and disconnect notes for a client registration |
+| `pictures/<name>.png` or `.jpg` | Optional picture used by a service |
+
+The pack holds connection definitions. Store client IDs and secrets through
+the existing Connections setup or `cn set-client`. Use stable service IDs,
+client keys and key-field names when editing the catalogue.
+
+1. Place the replacement under `operator/product.next/`.
+2. Run `cn pack --candidate /srv/hartmesh/operator/product.next`. Review the
+   diagnostics and any stored connections, switches or clients that the new
+   catalogue would leave without a service. The check is read-only.
+3. From the operator directory, move `product` to `product.prev` if present
+   and move `product.next` to `product`.
+4. Run `hm restart gateway` and check the startup log for the new revision
+   and digest. Keep `product.prev` until the new catalogue is verified.
+
+The configuration renderer's `--check` output shows the file diagnostics.
+`cn pack` also checks the database. `cn status` and `cn services` include the
+revision and digest read by the command. If those differ from the Gateway
+startup log, restart the Gateway to pick up the current files.
+
+With no pack, this release uses its packaged catalogue. An unreadable pack
+offers no services. A readable pack can leave out a service with invalid
+connection settings, or omit an invalid text or picture while keeping the
+service. Other services continue to work. Saved connections to a missing
+service stay in the database and work again when the entry returns. To roll
+back the files, restore `product.prev` and restart the Gateway.
+
 ### Setting a customer up
 
 #### Switching on the services

@@ -1,0 +1,56 @@
+{
+  "id": "sample-reach",
+  "name": "Sample Reach",
+  "description": {
+    "en": "Work with contacts and campaigns in Sample Reach.",
+    "zh": "在 Sample Reach 中处理联系人和营销活动。"
+  },
+  "mcp_url": "https://reach.example.com/mcp/",
+  "client_key": "sample-reach",
+  "kinds": {
+    "personal": null,
+    "company": "key"
+  },
+  "key_fields": [
+    {
+      "name": "token",
+      "label": {
+        "en": "Access token",
+        "zh": "访问令牌"
+      },
+      "header": "Authorization",
+      "prefix": "Bearer ",
+      "secret": true
+    },
+    {
+      "name": "account_id",
+      "label": {
+        "en": "Account ID",
+        "zh": "账户 ID"
+      },
+      "header": "X-Account-Id",
+      "prefix": "",
+      "secret": false
+    }
+  ],
+  "tools": {
+    "personal": null,
+    "company": null,
+    "shared_synth": null
+  },
+  "verified": null,
+  "display": {
+    "category": "customers",
+    "glyph": "megaphone",
+    "key_help": {
+      "token": {
+        "en": "In {service}, create an access token for the account to connect and paste it here.",
+        "zh": "在 {service} 中为要连接的账户创建访问令牌并粘贴到此处。"
+      },
+      "account_id": {
+        "en": "The ID of the {service} account to connect.",
+        "zh": "要连接的 {service} 账户的 ID。"
+      }
+    }
+  }
+}
