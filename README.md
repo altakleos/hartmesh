@@ -2281,6 +2281,10 @@ cleanup when migrating from legacy metadata credentials.
 
 ##### Telegram bots
 
+Closing a completed Telegram setup focuses **Open in Telegram** on the bot card
+when it has replaced the setup button. Renewing an expired link focuses
+**Open the chat**.
+
 When Telegram is ready, **Connect Telegram** opens a step-by-step setup. The
 current bot and step are restored when you return from the Telegram app. If
 your company has not set up Telegram and you have no bots, Settings explains
