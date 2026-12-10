@@ -74,8 +74,20 @@ async def test_only_the_readers_own_connections_are_listed_and_granted_with_or_w
         listing = await http.get(path)
         assert listing.status_code == 200, listing.text
         rows = listing.json()["connections"]
+        sample = service.catalog.entry("sample-mail")
         assert rows == [
-            {"service_id": "sample-mail", "name": "Sample Mail", "account_label": f"{world.peer}@example.com", "state": "connected", "granted": False, "granted_at": None, "limited": True, "picture": None, "glyph": None, "limit_note": None}
+            {
+                "service_id": "sample-mail",
+                "name": "Sample Mail",
+                "account_label": f"{world.peer}@example.com",
+                "state": "connected",
+                "granted": False,
+                "granted_at": None,
+                "limited": True,
+                "picture": service.catalog.picture_url("sample-mail"),
+                "glyph": "mail",
+                "limit_note": sample.display.limit_notes["shared_synth"].model_dump(),
+            }
         ]
         assert (await http.put(path + "/sample-board")).json()["reason"] == "not-connected"
         assert (await http.put(path + "/sample-mail")).status_code == 204
