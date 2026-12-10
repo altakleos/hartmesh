@@ -179,9 +179,7 @@ async function openRowAction(action: string, name = "HartMesh") {
       name: `More actions for ${name}'s bot`,
     }),
   );
-  fireEvent.click(
-    await screen.findByRole("button", { name: action }),
-  );
+  fireEvent.click(await screen.findByRole("button", { name: action }));
 }
 
 describe("the Telegram section", () => {
