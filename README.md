@@ -514,6 +514,12 @@ Provider support and feature controls share one settings request. Direct page
 fetching keeps its four concurrent slots until extraction finishes, even after
 cancellation, and converts HTML to Markdown off the Gateway's event loop.
 
+Connections keep their credentials bound to the service hosts in use when they
+were issued. When a catalogue update introduces a different destination, the
+affected connection needs reconnecting. For a manually configured client, enter
+its secret again in Change setup. Restoring the previous catalogue makes its
+existing credentials usable again if they have been kept.
+
 **Settings and more → Download all my data** includes owned active and archived
 project definitions, their conversation membership and active shelf documents,
 plus saved server-side notification, model, chat-mode and reasoning preferences.

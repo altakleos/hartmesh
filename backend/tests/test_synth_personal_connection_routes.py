@@ -14,6 +14,7 @@ from test_synth_account_commands import world as world
 
 from app.connections.service import build_service
 from deerflow.mcp.service_catalog import load_service_catalog
+from deerflow.mcp.service_host_binding import connection_hosts
 from deerflow.persistence.service_connections.model import ConnectionServiceRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
 from deerflow.spaces.contract import PrincipalRef
@@ -35,6 +36,7 @@ def installation(world):
 def personal(db, service, owner, service_id="gmail"):
     return ServiceConnectionRepository(db).save_connection(
         service_id=service_id,
+        issued_hosts=connection_hosts(service.catalog.entry(service_id)),
         scope="personal",
         owner_user_id=owner,
         method="sign-in",

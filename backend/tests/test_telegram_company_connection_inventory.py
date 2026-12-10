@@ -89,6 +89,7 @@ async def test_shared_telegram_synth_uses_only_senders_limited_gmail_and_deliver
     from deerflow.mcp import personal_network
     from deerflow.mcp.service_catalog import ServiceCatalog, load_service_catalog
     from deerflow.mcp.service_connections import set_connection_store
+    from deerflow.mcp.service_host_binding import connection_hosts
     from deerflow.persistence.service_connections.model import ConnectionServiceRow, SynthConnectionGrantRow
     from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
     from deerflow.persistence.user.access import DisabledIdentityRow
@@ -133,6 +134,7 @@ async def test_shared_telegram_synth_uses_only_senders_limited_gmail_and_deliver
                     db.add(ConnectionServiceRow(service_id="gmail", enabled=True, enabled_by="admin", enabled_at=now))
                     row_id, _ = ServiceConnectionRepository(db).save_connection(
                         service_id="gmail",
+                        issued_hosts=connection_hosts(entry),
                         scope="personal",
                         owner_user_id=owner,
                         method="sign-in",

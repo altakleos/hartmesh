@@ -14,6 +14,7 @@ from sqlalchemy.orm import sessionmaker
 from app.connections.cipher import connections_cipher
 from app.connections.service import ConnectionRefusal, build_service
 from deerflow.mcp.service_catalog import load_service_catalog
+from deerflow.mcp.service_host_binding import connection_hosts
 from deerflow.persistence.postgres_schema import dsn_with_search_path
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
 
@@ -64,8 +65,10 @@ def _rows(service):
 
 def _seed(session, identifier, *, service="gmail", owner=None, secret=SECRET, reason=None, client_id="google-app"):
     cipher = connections_cipher({"HARTMESH_PROVIDER_KEYS_SECRET": secret})
+    entry = load_service_catalog(verification=True).entry(service)
     row = ServiceConnectionRow(
         id=identifier,
+        issued_hosts=connection_hosts(entry) if entry else None,
         service_id=service,
         scope="company" if owner is None else "personal",
         owner_user_id=owner,
