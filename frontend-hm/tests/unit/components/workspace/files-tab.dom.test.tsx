@@ -910,7 +910,7 @@ test.each([
   {
     reason: "execution-unavailable",
     status: 409,
-    text: "Synths are paused by Provider.",
+    text: "Synths are paused.",
   },
 ])(
   "an upload refusal $reason uses localized copy without diagnostics",

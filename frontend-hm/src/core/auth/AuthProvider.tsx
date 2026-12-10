@@ -398,11 +398,13 @@ export function AuthProvider({
 
 /**
  * Hook to access authentication context
- * Throws if used outside AuthProvider - this is intentional for proper usage
+ * Most callers require an AuthProvider. Public fallbacks may have no session.
  */
-export function useAuth(): AuthContextType {
+export function useAuth(optional: true): AuthContextType | undefined;
+export function useAuth(): AuthContextType;
+export function useAuth(optional?: true): AuthContextType | undefined {
   const context = useContext(AuthContext);
-  if (context === undefined) {
+  if (context === undefined && !optional) {
     throw new Error("useAuth must be used within an AuthProvider");
   }
   return context;

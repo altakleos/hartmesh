@@ -7,6 +7,7 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
   throw new Error("E2E_PRODUCT_GATEWAY_PORT must be a TCP port");
 }
 const configured = process.env.E2E_CONFIGURED_PRODUCT_IDENTITY === "1";
+const authFixture = configured || process.env.E2E_AUTH_GATEWAY_FIXTURE === "1";
 const logo =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX1sAAAAASUVORK5CYII=";
 const signInOutageFixture = process.env.E2E_SIGN_IN_OUTAGE_FIXTURE === "1";
@@ -109,7 +110,7 @@ const server = createServer((request, response) => {
   const cookies = request.headers.cookie?.split(/;\s*/) ?? [];
   const admin = cookies.includes("access_token=administrator-screen-session");
   if (
-    configured &&
+    authFixture &&
     request.method === "GET" &&
     request.url === "/api/v1/auth/me" &&
     (admin || cookies.includes("access_token=blocking-screen-session"))
@@ -124,7 +125,7 @@ const server = createServer((request, response) => {
     return;
   }
   if (
-    configured &&
+    authFixture &&
     request.method === "POST" &&
     request.url === "/api/v1/auth/logout" &&
     request.headers.cookie

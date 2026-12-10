@@ -9,7 +9,7 @@ import { AUTH_REQUEST_TIMEOUT_MS } from "@/core/auth/constants";
 import { fetchSetupStatus, type SetupStatusResponse } from "@/core/auth/setup";
 import { userSchema, type User } from "@/core/auth/types";
 import { useI18n } from "@/core/i18n/hooks";
-import { ProviderIdentity, useProductIdentity } from "@/core/product/context";
+import { useProductIdentity } from "@/core/product/context";
 
 import {
   OFFLINE_BANNER_RETRY_INTERVAL_MS,
@@ -25,7 +25,6 @@ interface GatewayOfflineBannerProps {
    * confirms the gateway is healthy and `user` becomes populated.
    */
   gatewayUnavailable: boolean;
-  showSupport?: boolean;
   wholePage?: boolean;
   onSignInAvailable?: (status: SetupStatusResponse) => void;
   refreshOnRecovery?: () => void;
@@ -33,7 +32,6 @@ interface GatewayOfflineBannerProps {
 
 export function GatewayOfflineBanner({
   gatewayUnavailable,
-  showSupport = false,
   wholePage = false,
   onSignInAvailable,
   refreshOnRecovery,
@@ -244,11 +242,6 @@ export function GatewayOfflineBanner({
                 {t.workspace.offlineTryNow}
               </Button>
             </div>
-            {showSupport && (
-              <div className="[&_a]:text-primary mt-8 border-t pt-3 empty:hidden [&_a]:bg-transparent [&_a]:p-0 [&_img]:hidden">
-                <ProviderIdentity />
-              </div>
-            )}
             <form action="/auth/logout-local" method="post">
               <Button type="submit" variant="ghost">
                 {t.workspace.logout}
@@ -280,11 +273,6 @@ export function GatewayOfflineBanner({
           </button>
         </form>
       </div>
-      {showSupport && (
-        <div className="mt-2 empty:hidden">
-          <ProviderIdentity />
-        </div>
-      )}
     </div>
   );
 }

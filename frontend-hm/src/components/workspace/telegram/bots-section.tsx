@@ -210,7 +210,9 @@ export function TelegramBotsSection() {
           role="status"
         >
           <p>{telegramText(strings, notice.key, values)}</p>
-          {notice.ending && !reader.admin ? (
+          {notice.ending &&
+          !reader.admin &&
+          notice.key !== "unavailable.hostChanged" ? (
             <p>{strings.unavailable.askAdmin}</p>
           ) : null}
           {notice.ending && reader.admin ? (

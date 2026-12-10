@@ -44,6 +44,7 @@ import {
   parseMCPServerDefinition,
 } from "@/core/mcp/parse";
 import type { MCPServerConfig } from "@/core/mcp/types";
+import { usePublicProvider } from "@/core/product/context";
 import { env } from "@/env";
 
 import { ConnectionForm } from "./connection-form";
@@ -127,6 +128,7 @@ function MCPServerList({
   noCatalogue: boolean;
 }) {
   const { t } = useI18n();
+  const { administrator: providerDetailsVisible } = usePublicProvider();
   const { isPending, mutate: enableMCPServer } = useEnableMCPServer();
   const { isPending: isWriting, mutate: mutateServer } = useMCPServerMutation();
   const [editor, setEditor] = useState<
@@ -280,7 +282,11 @@ function MCPServerList({
     }
 
     if (!localMcpManagement && Object.values(parsed).some(isLocalDefinition)) {
-      setDefinitionError(t.settings.providerEnablement);
+      setDefinitionError(
+        providerDetailsVisible
+          ? t.settings.providerEnablement
+          : t.settings.customizationUnavailable,
+      );
       return;
     }
 

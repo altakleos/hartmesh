@@ -4,6 +4,10 @@ import { connectionsEn } from "./connections-en";
 import type { Translations } from "./types";
 
 export function createEnUS(product: string): Translations {
+  const storageWait = (provider: string | null) =>
+    provider
+      ? `Chats work without files until ${provider} has fixed this.`
+      : "Chats work without files until this is fixed.";
   return {
     connections: connectionsEn,
     people: {
@@ -318,7 +322,7 @@ export function createEnUS(product: string): Translations {
         storageRecovery: (name) =>
           `${name}'s workspace closed during this assignment. Check the files before continuing.`,
         operator: (name, provider) =>
-          `${name}'s workspace was closed for maintenance by ${provider} while ${name} was working on this.`,
+          `${name}'s workspace was closed for maintenance${provider ? ` by ${provider}` : ""} while ${provider ? name : "it"} was working on this.`,
         hostReplaced: (name) =>
           `The service moved to a new server while ${name} was working on this. ${name}'s files are as of the last backup; check the files before you continue.`,
         unknown: (name) => `${name}'s work on this was interrupted.`,
@@ -331,7 +335,7 @@ export function createEnUS(product: string): Translations {
     sandboxNetwork: {
       title: "A site is blocked",
       blocked: (name, host, minutes, provider) =>
-        `${name} tried to reach ${host}, which is not on the list of sites allowed here. Allow ${host} for ${minutes} minutes for all of ${name}'s conversations and assignments, or keep ${host} blocked. The permanent list is set by ${provider}.`,
+        `${name} tried to reach ${host}, which is not on the list of sites allowed here. Allow ${host} for ${minutes} minutes for all of ${name}'s conversations and assignments, or keep ${host} blocked. ${provider ? `The permanent list is set by ${provider}.` : "To have a site allowed for good, ask an administrator."}`,
       neverAllowed:
         "Addresses inside the company network can never be allowed.",
       allow: (minutes) => `Allow for ${minutes} minutes`,
@@ -341,11 +345,11 @@ export function createEnUS(product: string): Translations {
       kept: (host) => `${host} stays blocked.`,
       managersOnly: (name) => `Only ${name}'s owner can allow a site.`,
       deniedAsk: (name, host, owner, support) =>
-        `${name} could not reach ${host}, which is not on the list of sites allowed here. Ask ${owner} to allow ${host} for a short time, or ask ${support} to have ${host} added to the list.`,
+        `${name} could not reach ${host}, which is not on the list of sites allowed here. Ask ${owner} to allow ${host} for a short time, or ask ${support ?? "an administrator"} to have ${host} added to the list.`,
       deniedAskOwnerless: (name, host, support) =>
-        `${name} could not reach ${host}, which is not on the list of sites allowed here. Ask an administrator to assign an owner to ${name}, or ask ${support} to have ${host} added to the list.`,
+        `${name} could not reach ${host}, which is not on the list of sites allowed here. Ask an administrator to assign an owner to ${name}, or ${support ? `ask ${support} ` : ""}to have ${host} added to the list.`,
       denied: (name, host, provider) =>
-        `${name} could not reach ${host}, which is not on the list of sites allowed here. To allow ${host} for a short time, ask ${name} to reach ${host} in a conversation of your own and allow the site when asked. Then ask ${name} to try again, or, for an assignment that has ended, press Resume. The permanent list is set by ${provider}.`,
+        `${name} could not reach ${host}, which is not on the list of sites allowed here. To allow ${host} for a short time, ask ${name} to reach ${host} in a conversation of your own and allow the site when asked. Then ask ${name} to try again, or, for an assignment that has ended, press Resume. ${provider ? `The permanent list is set by ${provider}.` : "To have a site allowed for good, ask an administrator."}`,
     },
     agentInstances: {
       connections: {
@@ -381,6 +385,8 @@ export function createEnUS(product: string): Translations {
         disclosure: (name) =>
           `${name} uses these connections without asking anyone first. Anything in ${name}'s library may be sent through them too.`,
         packageOrigin: (source, person) => `Started by ${source} for ${person}`,
+        credentialReserved:
+          "Cannot be switched on because it is reserved for one synth.",
         reasons: {
           "needs-reconnect": (name) =>
             `Needs reconnecting. ${name} cannot use it until an administrator reconnects it in Settings > Connections.`,
@@ -597,7 +603,7 @@ export function createEnUS(product: string): Translations {
         deleteConfirm: (name) =>
           `This removes ${name}, its memory, its library and all its files, and cannot be undone. Nobody can open conversations with ${name} any more. Its place is free for a new synth once its files are cleared, which takes a few minutes.`,
         deleteUnverified: (name, provider) =>
-          `${name}'s files could not be checked, so they cannot be removed now; ${provider} can remove them later. ${name} will be deleted and will no longer count toward the number allowed.`,
+          `${name}'s files could not be checked, so they cannot be removed now; ${provider ? `${provider} can remove them later` : "they can be removed later"}. ${name} will be deleted and will no longer count toward the number allowed.`,
         typeName: (name) => `Type ${name} to confirm`,
         deleting: (name) => `Deleting ${name}…`,
         abandonConfirm: (name) =>
@@ -613,25 +619,26 @@ export function createEnUS(product: string): Translations {
         serverNotReady: "The server is not yet set up to run synths safely.",
         serverCheckFailed:
           "Synths cannot start right now: a safety check on the server failed. Their files are kept.",
-        agentsPaused: (provider) => `Synths are paused by ${provider}.`,
+        agentsPaused: (provider) =>
+          provider ? `Synths are paused by ${provider}.` : "Synths are paused.",
         serverMoved: (name, provider) =>
-          `${name} cannot work yet: the service moved to a new server, and ${provider} has to confirm the move. ${name}'s files are kept.`,
+          `${name} cannot work yet: the service moved to a new server, and ${provider ? `${provider} has to confirm the move` : "the move is not confirmed yet"}. ${name}'s files are kept.`,
         filesUnchecked: (name) =>
           `${name}'s files did not pass the safety check, so ${name} cannot work. The files are kept. Nothing else is affected.`,
         agentsWait: "Synths cannot work until then.",
         diskTooSmall: (provider) =>
-          `Files are not available right now: the storage of this deployment is smaller than what is set for it. Chats work without files until ${provider} has fixed this.`,
+          `Files are not available right now: the storage of this deployment is smaller than what is set for it. ${storageWait(provider)}`,
         storageMissing: (provider) =>
-          `Files are not available right now: the storage has not been set up. Chats work without files until ${provider} has fixed this.`,
+          `Files are not available right now: the storage has not been set up. ${storageWait(provider)}`,
         storageUnreadable: (provider) =>
-          `Files are not available right now: the storage could not be read. Everything in it is kept. Chats work without files until ${provider} has fixed this.`,
+          `Files are not available right now: the storage could not be read. Everything in it is kept. ${storageWait(provider)}`,
         serverNotReadyFiles: (provider) =>
-          `Files are not available right now: the server is not yet set up to keep files safely. Chats work without files until ${provider} has fixed this.`,
+          `Files are not available right now: the server is not yet set up to keep files safely. ${storageWait(provider)}`,
         serverCheckFailedFiles: (provider) =>
-          `Files are not available right now: a safety check on the server failed. Every file is kept. Chats work without files until ${provider} has fixed this.`,
+          `Files are not available right now: a safety check on the server failed. Every file is kept. ${storageWait(provider)}`,
         next: (provider) => `Ask ${provider} to fix this.`,
         reference: (code) => `Reference for support: ${code}`,
-        askAdmin: "Ask your provider.",
+        askAdmin: "Ask an administrator.",
       },
       unconfirmed:
         "It is not confirmed that the change was saved. Press Try again; nothing is done twice.",
@@ -722,8 +729,8 @@ export function createEnUS(product: string): Translations {
         sharedBy: (person, date) => `Shared with you by ${person}, ${date}`,
         handedBy: (person, date) => `${person} handed this to you, ${date}`,
         assignedBy: (person, date) => `${person} made you the owner, ${date}`,
-        assignedByProvider: (date) =>
-          `Your provider made you the owner, ${date}`,
+        assignedByProvider: (provider, date) =>
+          `${provider} made you the owner, ${date}`,
         assignedWithoutActor: (date) => `You were made the owner, ${date}`,
         new: "New",
         paused: "Paused",
@@ -855,7 +862,10 @@ export function createEnUS(product: string): Translations {
           `${actor} made ${owner} the owner on ${date}.`,
         ownerSetSelf: (owner, date) =>
           `${owner} made themselves the owner on ${date}.`,
-        provider: "Your provider",
+        ownerSetWithoutActor: (owner, date) =>
+          `${owner} was made the owner on ${date}.`,
+        handedOverWithoutActor: (name, owner, date) =>
+          `${name} was handed to ${owner} on ${date}.`,
       },
       conversations: {
         note: "You see the conversations you are in. Only the people in a conversation can read it.",
@@ -1152,8 +1162,8 @@ export function createEnUS(product: string): Translations {
           person: (person, perUser) =>
             `${person} already owns as many synths as one person can own here (${perUser}), so they cannot receive another.`,
         },
-        "synth-none-free":
-          "No synth can be created right now: the storage for a new synth is not ready. If a synth was deleted a moment ago, try again in a few minutes. Otherwise ask your provider.",
+        "synth-none-free": (provider) =>
+          `No synth can be created right now: the storage for a new synth is not ready. If a synth was deleted a moment ago, try again in a few minutes. Otherwise ask ${provider ?? "an administrator"}.`,
         "synth-paused": (name, owner) =>
           `${name} is paused. Nobody can send messages or change files until ${owner} resumes it.`,
         "synth-pausedOwnerless": (name) =>
@@ -2503,7 +2513,6 @@ export function createEnUS(product: string): Translations {
       offlineLastTried: (time, seconds) =>
         `Last tried at ${time}. Trying again in ${seconds} seconds.`,
       offlineTryNow: "Try now",
-      contactSupport: "Contact support",
       providerSupport: (providerName) => `Contact ${providerName} support`,
       settingsAndMore: "Settings and more",
       about: `About ${product}`,
@@ -2995,6 +3004,8 @@ export function createEnUS(product: string): Translations {
     // Settings
     settings: {
       providerEnablement: "Customization requires provider enablement.",
+      customizationUnavailable:
+        "This cannot be changed here. Ask an administrator.",
       title: "Settings",
       sections: {
         account: "Account",
@@ -3518,8 +3529,7 @@ export function createEnUS(product: string): Translations {
         sourceLabel: "Provided skill",
         nameLabel: "Private name",
         overrideLabel: "Override the provided name in my workspace",
-        overrideDescription:
-          "This changes which version your workspace uses. The provider baseline stays unchanged.",
+        overrideDescription: `This changes which version you use. The version that came with ${product} stays unchanged.`,
         copyAction: "Create private copy",
         copyPending: "Creating copy…",
         sourcePlaceholder: "Choose a provided skill",
@@ -3540,6 +3550,8 @@ export function createEnUS(product: string): Translations {
         adminRequired: "Sign in to access your private skills.",
         installAdminRequired:
           "Your provider must enable private skill management for your account.",
+        installUnavailable:
+          "Installing a skill of your own is not switched on for your account. Ask an administrator.",
         installFromFile: "Install .skill",
         installingArchive: "Installing...",
         invalidArchive: "Choose a file with the .skill extension.",
@@ -4048,7 +4060,7 @@ export function createEnUS(product: string): Translations {
         stopped: ({ admin, provider }) =>
           `This bot stopped after an internal error. Press Try now. If the bot stops again, ask ${admin ? provider : "an administrator"} to look at this.`,
         unreadableHost: ({ provider }) =>
-          `This bot's token is still stored, but it cannot be opened right now, so the bot is not answering. The bot works again once ${provider} restores the setting that encrypts tokens. Removing the bot discards the token for good.`,
+          `This bot's token is still stored, but it cannot be opened right now, so the bot is not answering. ${provider ? `The bot works again once ${provider} restores the setting that encrypts tokens.` : "Ask an administrator."} Removing the bot discards the token for good.`,
         unreadableKey:
           "The token saved for this bot cannot be opened with the encryption key in use here, so the bot is not answering. Paste a new token to bring the bot back.",
         agentGone: ({ name }) =>
@@ -4138,7 +4150,9 @@ export function createEnUS(product: string): Translations {
         secretInvalid:
           "Telegram bots cannot be added right now: the setting that encrypts their tokens is not valid.",
         hostChanged: ({ provider }) =>
-          `Telegram is paused until ${provider} confirms which server should connect to Telegram. Existing bot settings are saved.`,
+          provider
+            ? `Telegram is paused until ${provider} confirms which server should connect to Telegram. Existing bot settings are saved.`
+            : "Telegram is paused: the service moved to a new server, and the move is not confirmed yet. Existing bot settings are saved. Ask an administrator.",
         polledElsewhere:
           "Telegram is paused here because several bots conflict with another program. Your bots are kept.",
         unknown: "Telegram is not available right now.",

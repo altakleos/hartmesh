@@ -4,6 +4,10 @@ import { connectionsZh } from "./connections-zh";
 import type { Translations } from "./types";
 
 export function createZhCN(product: string): Translations {
+  const storageWait = (provider: string | null) =>
+    provider
+      ? `在 ${provider} 修复前，对话可以继续，但无法使用文件。`
+      : "修复前，对话可以继续，但无法使用文件。";
   return {
     connections: connectionsZh,
     people: {
@@ -302,7 +306,9 @@ export function createZhCN(product: string): Translations {
         storageRecovery: (name) =>
           `这项任务期间，${name} 的工作区已关闭。请先检查文件，再继续。`,
         operator: (name, provider) =>
-          `${name}处理此任务时，${provider}关闭了${name}的工作环境以进行维护。`,
+          provider
+            ? `${name}处理此任务时，${provider}关闭了${name}的工作环境以进行维护。`
+            : `${name}处理此任务时，它的工作环境因维护而关闭。`,
         hostReplaced: (name) =>
           `${name}处理此任务时，服务已迁移到新服务器。${name}的文件为上次备份时的版本；继续前请检查文件。`,
         unknown: (name) => `${name}处理此任务的工作已中断。`,
@@ -315,7 +321,7 @@ export function createZhCN(product: string): Translations {
     sandboxNetwork: {
       title: "网站被阻止",
       blocked: (name, host, minutes, provider) =>
-        `${name} 尝试访问 ${host}，但该网站不在允许列表中。你可以让 ${name} 的全部对话和任务在 ${minutes} 分钟内访问 ${host}，或继续阻止 ${host}。永久列表由 ${provider} 设置。`,
+        `${name} 尝试访问 ${host}，但该网站不在允许列表中。你可以让 ${name} 的全部对话和任务在 ${minutes} 分钟内访问 ${host}，或继续阻止 ${host}。${provider ? `永久列表由 ${provider} 设置。` : "如需永久允许某个网站，请联系管理员。"}`,
       neverAllowed: "公司内部网络中的地址始终不能被允许。",
       allow: (minutes) => `允许 ${minutes} 分钟`,
       keepBlocked: "继续阻止",
@@ -324,11 +330,11 @@ export function createZhCN(product: string): Translations {
       kept: (host) => `${host} 仍被阻止。`,
       managersOnly: (name) => `只有 ${name} 的所有者可以临时允许网站。`,
       deniedAsk: (name, host, owner, support) =>
-        `${name} 无法访问 ${host}，该网站不在允许列表中。请联系 ${owner} 暂时允许 ${host}，或联系 ${support} 将 ${host} 添加到列表。`,
+        `${name} 无法访问 ${host}，该网站不在允许列表中。请联系 ${owner} 暂时允许 ${host}，或联系${support ? ` ${support} ` : "管理员"}将 ${host} 添加到列表。`,
       deniedAskOwnerless: (name, host, support) =>
-        `${name} 无法访问 ${host}，该网站不在允许列表中。请联系管理员为 ${name} 指定所有者，或联系 ${support} 将 ${host} 添加到列表。`,
+        `${name} 无法访问 ${host}，该网站不在允许列表中。请联系管理员为 ${name} 指定所有者，或${support ? `联系 ${support} ` : ""}将 ${host} 添加到列表。`,
       denied: (name, host, provider) =>
-        `${name} 无法访问 ${host}，该网站不在允许列表中。如需暂时允许，请在你自己的对话中让 ${name} 访问 ${host}，并在询问时允许该网站。然后请 ${name} 重试，或在已结束的任务上点击恢复。永久列表由 ${provider} 设置。`,
+        `${name} 无法访问 ${host}，该网站不在允许列表中。如需暂时允许，请在你自己的对话中让 ${name} 访问 ${host}，并在询问时允许该网站。然后请 ${name} 重试，或在已结束的任务上点击恢复。${provider ? `永久列表由 ${provider} 设置。` : "如需永久允许某个网站，请联系管理员。"}`,
     },
     agentInstances: {
       connections: {
@@ -360,6 +366,7 @@ export function createZhCN(product: string): Translations {
         disclosure: (name) =>
           `${name} 使用这些连接前不会征求任何人的同意。${name} 资料库中的任何内容也可能通过它们发出。`,
         packageOrigin: (source, person) => `由${source}为${person}发起`,
+        credentialReserved: "此连接专门保留给一个 Synth，因此无法开启。",
         reasons: {
           "needs-reconnect": (name) =>
             `需要重新连接。在管理员于“设置 > 连接”中重新连接之前，${name}无法使用它。`,
@@ -559,7 +566,7 @@ export function createZhCN(product: string): Translations {
         deleteConfirm: (name) =>
           `这会删除 ${name}、它的记忆、资料库及其所有文件，且无法撤销。之后任何人都无法再打开与 ${name} 的对话。它的文件清理完成后（需要几分钟），名额即可用于新的 Synth。`,
         deleteUnverified: (name, provider) =>
-          `${name} 的文件未能通过检查，因此现在无法删除；${provider} 可稍后删除这些文件。${name} 将被删除，不再计入允许的数量。`,
+          `${name} 的文件未能通过检查，因此现在无法删除；${provider ? `${provider} 可稍后删除这些文件。` : "可以稍后删除这些文件。"}${name} 将被删除，不再计入允许的数量。`,
         typeName: (name) => `输入 ${name} 以确认`,
         deleting: (name) => `正在删除 ${name}…`,
         abandonConfirm: (name) => `放弃这项更改？${name} 会保持更改前的状态。`,
@@ -573,25 +580,26 @@ export function createZhCN(product: string): Translations {
         serverNotReady: "服务器尚未设置好，暂时无法安全运行 Synth。",
         serverCheckFailed:
           "服务器的安全检查失败，Synth 暂时无法启动。它们的文件会保留。",
-        agentsPaused: (provider) => `${provider} 已暂停 Synth。`,
+        agentsPaused: (provider) =>
+          provider ? `${provider} 已暂停 Synth。` : "Synth 已暂停。",
         serverMoved: (name, provider) =>
-          `${name} 暂时无法工作：服务已迁移到新服务器，${provider} 需要确认迁移。${name} 的文件会保留。`,
+          `${name} 暂时无法工作：服务已迁移到新服务器，${provider ? `${provider} 需要确认迁移。` : "迁移尚未确认。"}${name} 的文件会保留。`,
         filesUnchecked: (name) =>
           `${name} 的文件未通过安全检查，因此无法工作。文件会保留，其他内容不受影响。`,
         agentsWait: "在此之前 Synth 无法工作。",
         diskTooSmall: (provider) =>
-          `文件暂时不可用：部署的存储小于配置要求。在 ${provider} 修复前，对话可以继续，但无法使用文件。`,
+          `文件暂时不可用：部署的存储小于配置要求。${storageWait(provider)}`,
         storageMissing: (provider) =>
-          `文件暂时不可用：存储尚未设置。在 ${provider} 修复前，对话可以继续，但无法使用文件。`,
+          `文件暂时不可用：存储尚未设置。${storageWait(provider)}`,
         storageUnreadable: (provider) =>
-          `文件暂时不可用：无法读取存储。其中的所有内容都已保留。在 ${provider} 修复前，对话可以继续，但无法使用文件。`,
+          `文件暂时不可用：无法读取存储。其中的所有内容都已保留。${storageWait(provider)}`,
         serverNotReadyFiles: (provider) =>
-          `文件暂时不可用：服务器尚未完成安全保存文件的设置。在 ${provider} 修复前，对话可以继续，但无法使用文件。`,
+          `文件暂时不可用：服务器尚未完成安全保存文件的设置。${storageWait(provider)}`,
         serverCheckFailedFiles: (provider) =>
-          `文件暂时不可用：服务器安全检查未通过。所有文件都已保留。在 ${provider} 修复前，对话可以继续，但无法使用文件。`,
+          `文件暂时不可用：服务器安全检查未通过。所有文件都已保留。${storageWait(provider)}`,
         next: (provider) => `请联系 ${provider} 修复此问题。`,
         reference: (code) => `支持参考：${code}`,
-        askAdmin: "请联系你的服务提供方。",
+        askAdmin: "请联系管理员。",
       },
       unconfirmed: "尚未确认更改已保存。请重试；不会重复执行。",
       abandon: "放弃这项更改",
@@ -674,7 +682,8 @@ export function createZhCN(product: string): Translations {
         sharedBy: (person, date) => `${person} 于 ${date} 共享给你`,
         handedBy: (person, date) => `${person} 于 ${date} 移交给你`,
         assignedBy: (person, date) => `${person} 于 ${date} 将你设为所有者`,
-        assignedByProvider: (date) => `你的服务提供方于 ${date} 将你设为所有者`,
+        assignedByProvider: (provider, date) =>
+          `${provider} 于 ${date} 将你设为所有者`,
         assignedWithoutActor: (date) => `你于 ${date} 成为所有者`,
         new: "新",
         paused: "已暂停",
@@ -794,7 +803,10 @@ export function createZhCN(product: string): Translations {
         ownerSet: (actor, owner, date) =>
           `${actor} 于 ${date} 将 ${owner} 设为所有者。`,
         ownerSetSelf: (owner, date) => `${owner} 于 ${date} 将自己设为所有者。`,
-        provider: "你的服务提供方",
+        ownerSetWithoutActor: (owner, date) =>
+          `${owner} 于 ${date} 被设为所有者。`,
+        handedOverWithoutActor: (name, owner, date) =>
+          `${name} 于 ${date} 移交给 ${owner}。`,
       },
       conversations: {
         note: "这里显示你参与的对话。只有对话中的人可以阅读该对话。",
@@ -1079,8 +1091,8 @@ export function createZhCN(product: string): Translations {
           person: (person, perUser) =>
             `${person} 拥有的 Synth 已达到此处每人可拥有的数量（${perUser} 个），因此无法再接收。`,
         },
-        "synth-none-free":
-          "现在无法新建 Synth：新 Synth 的存储空间尚未就绪。如果刚刚删除了一个 Synth，请过几分钟再试；否则请联系你的服务提供方。",
+        "synth-none-free": (provider) =>
+          `现在无法新建 Synth：新 Synth 的存储空间尚未就绪。如果刚刚删除了一个 Synth，请过几分钟再试；否则请联系${provider ? ` ${provider} ` : "管理员"}。`,
         "synth-paused": (name, owner) =>
           `${name} 已暂停。在 ${owner} 恢复之前，任何人都无法发送消息或更改文件。`,
         "synth-pausedOwnerless": (name) =>
@@ -2294,7 +2306,6 @@ export function createZhCN(product: string): Translations {
       offlineLastTried: (time, seconds) =>
         `上次尝试时间为 ${time}。将在 ${seconds} 秒后重试。`,
       offlineTryNow: "立即重试",
-      contactSupport: "联系支持",
       providerSupport: (providerName) => `联系 ${providerName} 支持`,
       settingsAndMore: "设置和更多",
       about: `关于 ${product}`,
@@ -2763,6 +2774,7 @@ export function createZhCN(product: string): Translations {
     // Settings
     settings: {
       providerEnablement: "自定义功能需要服务提供方启用。",
+      customizationUnavailable: "这里无法更改此设置。请联系管理员。",
       title: "设置",
       sections: {
         account: "账号",
@@ -3244,8 +3256,7 @@ export function createZhCN(product: string): Translations {
         sourceLabel: "已提供技能",
         nameLabel: "个人副本名称",
         overrideLabel: "在我的工作区中覆盖已提供的名称",
-        overrideDescription:
-          "这将更改你的工作区使用的版本，不会更改服务提供方的基础技能。",
+        overrideDescription: `这只会更改你使用的版本。随 ${product} 提供的版本保持不变。`,
         copyAction: "创建个人副本",
         copyPending: "正在创建副本…",
         sourcePlaceholder: "选择已提供技能",
@@ -3263,6 +3274,7 @@ export function createZhCN(product: string): Translations {
         emptyButton: "创建你的第一个技能",
         adminRequired: "登录以访问你的个人技能。",
         installAdminRequired: "提供方需要为你的账户启用个人技能管理。",
+        installUnavailable: "你的账号尚未启用个人技能安装。请联系管理员。",
         installFromFile: "安装 .skill",
         installingArchive: "正在安装…",
         invalidArchive: "请选择扩展名为 .skill 的文件。",
@@ -3745,7 +3757,7 @@ export function createZhCN(product: string): Translations {
         stopped: ({ admin, provider }) =>
           `此机器人因内部错误已停止。请按“立即重试”。如果再次停止，请联系${admin ? ` ${provider} ` : "管理员"}查看。`,
         unreadableHost: ({ provider }) =>
-          `此机器人的令牌仍在保存，但目前无法打开，因此机器人没有回答。${provider} 恢复用于加密令牌的设置后，机器人会恢复工作。移除机器人会永久丢弃令牌。`,
+          `此机器人的令牌仍在保存，但目前无法打开，因此机器人没有回答。${provider ? `${provider} 恢复用于加密令牌的设置后，机器人会恢复工作。` : "请联系管理员。"}移除机器人会永久丢弃令牌。`,
         unreadableKey:
           "此机器人保存的令牌无法用这里当前的加密密钥打开，因此机器人没有回答。请粘贴新令牌以恢复机器人。",
         agentGone: ({ name }) => `${name} 已不存在，因此此机器人不再回答。`,
@@ -3827,7 +3839,9 @@ export function createZhCN(product: string): Translations {
         secretMissing: "目前无法添加 Telegram 机器人：缺少用于加密令牌的设置。",
         secretInvalid: "目前无法添加 Telegram 机器人：用于加密令牌的设置无效。",
         hostChanged: ({ provider }) =>
-          `Telegram 已暂停，需由 ${provider} 确认应由哪台服务器连接 Telegram。已有的机器人设置已保留。`,
+          provider
+            ? `Telegram 已暂停，需由 ${provider} 确认应由哪台服务器连接 Telegram。已有的机器人设置已保留。`
+            : "Telegram 已暂停：服务已迁移到新服务器，但迁移尚未确认。已有的机器人设置已保留。请联系管理员。",
         polledElsewhere:
           "Telegram 在这里已暂停，因为多个机器人与另一个程序冲突。你的机器人会保留。",
         unknown: "Telegram 目前不可用。",

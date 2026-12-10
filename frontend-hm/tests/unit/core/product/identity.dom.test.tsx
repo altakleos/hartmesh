@@ -122,7 +122,7 @@ afterEach(() => {
   aboutState.markdown = undefined;
 });
 
-test("a loading workspace offers support after five seconds", () => {
+test("a loading workspace keeps service support hidden after five seconds", () => {
   session.user = null;
   rs.useFakeTimers();
   route.pathname = "/workspace/chats/new";
@@ -145,10 +145,8 @@ test("a loading workspace offers support after five seconds", () => {
     ).toBeNull();
     void act(() => rs.advanceTimersByTime(1));
     expect(
-      screen
-        .getByRole("link", { name: "Example Provider One support" })
-        .getAttribute("href"),
-    ).toBe("https://support.example.test/One");
+      screen.queryByRole("link", { name: "Example Provider One support" }),
+    ).toBeNull();
     view.rerender(tree(true));
     view.rerender(tree(false));
     expect(

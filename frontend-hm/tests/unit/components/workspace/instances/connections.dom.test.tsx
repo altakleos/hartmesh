@@ -107,7 +107,7 @@ test.each([
 ] as const)("a connection that cannot be used says why: %s", async (reason) => {
   rows = [row({ can_give: false, reason })];
   owner();
-  await screen.findByText(copy.reasons[reason]);
+  await screen.findByText(reason === "agent-credential" ? copy.credentialReserved : copy.reasons[reason]);
   expect((await toggle()).disabled).toBe(true);
 });
 test("a person it is shared with reads one line and switches nothing", async () => {

@@ -10,13 +10,12 @@ import {
 } from "@testing-library/react";
 
 const reader = rs.hoisted(() => ({ role: "user" }));
-rs.mock("@/core/auth/AuthProvider", () => ({
-  useAuth: () => ({ user: { system_role: reader.role } }),
-}));
 rs.mock("@/core/features/hooks", () => ({
   useBranding: () => ({
-    providerName: "Example Provider",
-    supportURL: "https://support.example.test/",
+    providerLabel: reader.role === "admin" ? "Example Provider" : null,
+    providerName: reader.role === "admin" ? "Example Provider" : null,
+    supportURL:
+      reader.role === "admin" ? "https://support.example.test/" : null,
   }),
 }));
 

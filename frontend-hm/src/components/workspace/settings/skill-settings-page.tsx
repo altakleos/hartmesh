@@ -28,6 +28,7 @@ import { useAuth } from "@/core/auth/AuthProvider";
 import { STATIC_WEBSITE_USER } from "@/core/auth/static-user";
 import { useCustomerAdministration } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
+import { usePublicProvider } from "@/core/product/context";
 import {
   formatSkillSecurityFindings,
   MAX_SKILL_ARCHIVE_UPLOAD_BYTES,
@@ -90,6 +91,7 @@ function SkillSettingsList({
   onClose?: () => void;
 }) {
   const { t } = useI18n();
+  const { administrator: providerDetailsVisible } = usePublicProvider();
   const router = useRouter();
   const { localSkillManagement: canManageSkills } = useCustomerAdministration();
   const [filter, setFilter] = useState<string>("public");
@@ -156,7 +158,11 @@ function SkillSettingsList({
     } catch (error) {
       if (lifetime !== uploadLifetime.current) return;
       if (error instanceof SkillRequestError && error.isAdminRequired) {
-        toast.error(t.settings.skills.installAdminRequired);
+        toast.error(
+          providerDetailsVisible
+            ? t.settings.skills.installAdminRequired
+            : t.settings.skills.installUnavailable,
+        );
       } else if (error instanceof SkillRequestError && error.status === 413) {
         toast.error(t.settings.skills.archiveTooLarge);
       } else if (

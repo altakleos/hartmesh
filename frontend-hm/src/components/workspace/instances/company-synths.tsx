@@ -41,6 +41,7 @@ import { useAuth } from "@/core/auth/AuthProvider";
 import { useAgentInstances, useDocumentTitle } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
 import type { Person } from "@/core/people/api";
+import { usePublicProvider } from "@/core/product/context";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 
 const PAGE = 100;
@@ -93,6 +94,7 @@ interface Chosen {
 function Company() {
   const { user } = useAuth();
   const { t } = useI18n();
+  const { administrator: supportVisible } = usePublicProvider();
   const copy = t.synths.company;
   const client = useQueryClient();
   const query = useInfiniteQuery({
@@ -170,7 +172,9 @@ function Company() {
             ? copy.over(counts.in_use, counts.allowed)
             : copy.total(counts.in_use, counts.allowed)}
         </p>
-        <p className="text-muted-foreground text-sm">{copy.providerOnly}</p>
+        {supportVisible && (
+          <p className="text-muted-foreground text-sm">{copy.providerOnly}</p>
+        )}
       </section>
       <PerPerson people={counts.people} />
       <section aria-label={copy.ownerless} className="space-y-3">
@@ -259,6 +263,7 @@ function Company() {
 
 function PerPerson({ people }: { people: CompanySynths["counts"]["people"] }) {
   const { t, locale } = useI18n();
+  const { administrator: supportVisible } = usePublicProvider();
   const copy = t.synths.company;
   const names = usePersonNames(people.map((person) => person.user_id));
   if (!people.length) return null;
@@ -292,7 +297,7 @@ function PerPerson({ people }: { people: CompanySynths["counts"]["people"] }) {
         </tbody>
       </table>
       <p className="text-muted-foreground text-sm">{copy.perPersonNote}</p>
-      {people.some((person) => person.account_off) && (
+      {supportVisible && people.some((person) => person.account_off) && (
         <p className="text-muted-foreground text-sm">{copy.accountOffNote}</p>
       )}
     </section>

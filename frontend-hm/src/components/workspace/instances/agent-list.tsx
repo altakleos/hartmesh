@@ -122,7 +122,7 @@ function ScopedSynthList() {
   const canWrite = !!user && hasCeiling(user.permissions, "agents:write");
   const enabled = feature.known && feature.enabled && canRead;
   const administrator = feature.administrator === true;
-  const showProvider = user?.system_role === "admin";
+  const showProvider = branding.administrator;
   const router = useRouter();
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
@@ -238,9 +238,7 @@ function ScopedSynthList() {
   else if (noStorage) state = "no-storage";
   else state = "ready";
 
-  const provider = showProvider
-    ? (branding.providerName ?? t.agentInstances.providerFallback)
-    : null;
+  const provider = branding.providerLabel;
   const sentences: string[] | null =
     state === "over-mine"
       ? [copy.overAllowance(owned, perUser)]
@@ -251,7 +249,7 @@ function ScopedSynthList() {
               t,
               "synth-owner-limit",
               { mine: owned, per_user: perUser },
-              provider ?? t.agentInstances.providerFallback,
+              provider,
             )
           : state === "company-over" || state === "company-full"
             ? creationRefusal(
@@ -263,7 +261,7 @@ function ScopedSynthList() {
                   mine: owned,
                   administrator: showProvider,
                 },
-                provider ?? t.agentInstances.providerFallback,
+                provider,
               )
             : state === "no-storage"
               ? provider
@@ -275,8 +273,8 @@ function ScopedSynthList() {
       area="agent"
       reason={feature.reason}
       administrator={showProvider}
-      provider={provider}
-      supportURL={showProvider ? branding.supportURL : null}
+      provider={branding.providerName}
+      supportURL={branding.supportURL}
       storageReason={storage?.reason}
       memberHelp={copy.askAdministrator}
     />
@@ -457,6 +455,7 @@ function ScopedSynthList() {
           <div ref={mineCards} className="space-y-2">
             {mine.map((entry) => (
               <SynthCard
+                providerLabel={branding.providerLabel}
                 key={entry.id}
                 entry={entry}
                 isNew={entry.is_new || shownAsNew.current.has(entry.id)}
@@ -478,8 +477,8 @@ function ScopedSynthList() {
                   executable={feature.execution === "ready"}
                   notice={notice}
                   refresh={refresh}
-                  providerName={provider}
-                  supportURL={showProvider ? branding.supportURL : null}
+                  providerName={branding.providerName}
+                  supportURL={branding.supportURL}
                   inList
                 />
               ))}
@@ -591,6 +590,7 @@ function ScopedSynthList() {
                             )}
                             {shared.map((entry) => (
                               <SynthCard
+                                providerLabel={branding.providerLabel}
                                 key={entry.id}
                                 entry={entry}
                                 isNew={
@@ -714,7 +714,7 @@ function MoreButton({
 }
 
 /** How the reader came to have it, from the fields stored when it happened. */
-function useOrigin(entry: SynthView): string | null {
+function useOrigin(entry: SynthView, provider: string | null): string | null {
   const { user } = useAuth();
   const { t, locale } = useI18n();
   const copy = t.synths.card;
@@ -729,8 +729,8 @@ function useOrigin(entry: SynthView): string | null {
     if (!given) return null;
     const date = dateText(entry.owner_since, locale);
     return by === null
-      ? user?.system_role === "admin"
-        ? copy.assignedByProvider(date)
+      ? provider
+        ? copy.assignedByProvider(provider, date)
         : copy.assignedWithoutActor(date)
       : how === "hand-over"
         ? copy.handedBy(person, date)
@@ -744,12 +744,14 @@ function useOrigin(entry: SynthView): string | null {
 function SynthCard({
   entry,
   isNew,
+  providerLabel,
   selecting = false,
   selected = false,
   onSelect,
 }: {
   entry: SynthView;
   isNew: boolean;
+  providerLabel: string | null;
   selecting?: boolean;
   selected?: boolean;
   onSelect?: (selected: boolean) => void;
@@ -758,7 +760,7 @@ function SynthCard({
   const copy = t.synths;
   const mine = entry.access === "owner";
   const owner = usePersonName(mine ? "" : (entry.owner_id ?? ""), true);
-  const origin = useOrigin(entry);
+  const origin = useOrigin(entry, providerLabel);
   const privateCard = entry.sharing === "private";
   const people = mine
     ? privateCard

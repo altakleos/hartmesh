@@ -125,12 +125,24 @@ describe("storage refusal presentation", () => {
   });
 
   it.each([
-    "disk-too-small",
-    "storage-pool-missing",
-    "inventory-unreadable",
-    "host-unqualified",
-    "admission-failed",
-  ])("hides deployment details from a user for %s", (reason) => {
+    ["disk-too-small", enUS.agentInstances.unavailable.diskTooSmall(null)],
+    [
+      "storage-pool-missing",
+      enUS.agentInstances.unavailable.storageMissing(null),
+    ],
+    [
+      "inventory-unreadable",
+      enUS.agentInstances.unavailable.storageUnreadable(null),
+    ],
+    [
+      "host-unqualified",
+      enUS.agentInstances.unavailable.serverNotReadyFiles(null),
+    ],
+    [
+      "admission-failed",
+      enUS.agentInstances.unavailable.serverCheckFailedFiles(null),
+    ],
+  ])("gives a user the reason and no provider for %s", (reason, expected) => {
     const refusal = readStorageRefusal({
       status: 503,
       code: "storage-unavailable",
@@ -142,7 +154,7 @@ describe("storage refusal presentation", () => {
         area: "files",
         support: "an administrator",
       }),
-    ).toBe(enUS.chat.filesUnavailable);
+    ).toBe(expected);
     expect(
       storageRefusalSentence(refusal, enUS, {
         area: "files",

@@ -315,10 +315,10 @@ test.each([
 ] as const)(
   "a creation refused with %s says what this reader can do",
   async (reason, extra, sentences) => {
+    if ("administrator" in extra && extra.administrator) state.role = "admin";
     rs.mocked(synths.createSynth).mockRejectedValue(
       new api.InstanceApiError(409, "DIAGNOSTIC", reason, undefined, extra),
     );
-    if ("administrator" in extra && extra.administrator) state.role = "admin";
     const view = show();
     write(name(), "Nova");
     choose("private");

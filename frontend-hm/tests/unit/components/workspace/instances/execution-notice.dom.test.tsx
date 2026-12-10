@@ -3,7 +3,10 @@ import { cleanup, render, screen } from "@testing-library/react";
 
 import { ExecutionNotice } from "@/components/workspace/instances/execution-notice";
 import { STORAGE_REASONS } from "@/core/features/api";
-import { STORAGE_REFERENCES } from "@/core/file-areas/storage-state";
+import {
+  STORAGE_REFERENCES,
+  storageReasonSentence,
+} from "@/core/file-areas/storage-state";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
 import { zhCN } from "@/core/i18n/locales/zh-CN";
@@ -28,7 +31,7 @@ function notice(
 
 describe("file execution notices", () => {
   it.each(STORAGE_REASONS)(
-    "shows a user file-oriented copy without deployment details for %s",
+    "shows a user the storage reason with no provider for %s",
     (reason) => {
       notice({
         reason,
@@ -37,7 +40,10 @@ describe("file execution notices", () => {
         supportURL: "https://support.example.com",
       });
       expect(screen.getByRole("alert").textContent).toBe(
-        enUS.chat.filesUnavailable + enUS.agentInstances.unavailable.askAdmin,
+        storageReasonSentence(reason, enUS, {
+          area: "files",
+          support: "Acme",
+        }) + enUS.agentInstances.unavailable.askAdmin,
       );
       expect(screen.queryByRole("link")).toBeNull();
       expect(screen.getByRole("alert").textContent).not.toMatch(
@@ -113,9 +119,7 @@ describe("agent execution notices", () => {
       administrator: false,
       provider: "Acme",
     });
-    expect(screen.getByRole("alert").textContent).toBe(
-      "Synths are paused by Acme.",
-    );
+    expect(screen.getByRole("alert").textContent).toBe("Synths are paused.");
   });
   it("explains an operator hold without asking the reader to fix it", () => {
     notice({
@@ -130,8 +134,8 @@ describe("agent execution notices", () => {
     );
     expect(screen.queryByRole("link")).toBeNull();
   });
-  it("uses the provider fallback for a hold", () => {
-    notice({ area: "agent", reason: "operator-hold", administrator: false });
+  it("uses the provider fallback for an administrator during a hold", () => {
+    notice({ area: "agent", reason: "operator-hold", administrator: true });
     expect(screen.getByRole("alert").textContent).toBe(
       "Synths are paused by your service provider.",
     );
@@ -142,16 +146,17 @@ describe("agent execution notices", () => {
       "Synths are not offered here.",
     );
   });
-  it("sends a reader who is not an administrator to the provider", () => {
+  it("explains a server move and gives a member company guidance", () => {
     notice({
       area: "agent",
       reason: "host-replaced",
       name: "Researcher",
       administrator: false,
     });
-    expect(screen.getByRole("alert").textContent).toContain(
-      "Ask your provider.",
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Researcher cannot work yet: the service moved to a new server, and the move is not confirmed yet. Researcher's files are kept.Ask an administrator.",
     );
+    expect(screen.queryByRole("link")).toBeNull();
   });
   it("keeps an unknown agent reason generic without inventing a reference", () => {
     notice({ area: "agent", reason: null, administrator: true });
@@ -203,7 +208,10 @@ describe("agent execution notices", () => {
         provider: "Acme",
       });
       expect(screen.getByRole("alert").textContent).toBe(
-        enUS.chat.filesUnavailable +
+        storageReasonSentence(storageReason, enUS, {
+          area: "files",
+          support: "Acme",
+        }) +
           "Synths cannot work until then." +
           enUS.agentInstances.unavailable.askAdmin,
       );

@@ -38,7 +38,11 @@ export default defineConfig({
     },
     {
       name: "chromium-phone",
-      testMatch: ["**/message-draft-recovery.spec.ts", "**/sign-in*.spec.ts"],
+      testMatch: [
+        "**/message-draft-recovery.spec.ts",
+        "**/sign-in*.spec.ts",
+        "**/blocking-support.spec.ts",
+      ],
       use: {
         ...devices["Desktop Chrome"],
         viewport: { width: 360, height: 640 },
@@ -67,7 +71,9 @@ export default defineConfig({
           reuseExistingServer: !process.env.CI,
           env: {
             E2E_PRODUCT_GATEWAY_PORT: productGatewayPort,
-            E2E_CONFIGURED_PRODUCT_IDENTITY: "1",
+            E2E_CONFIGURED_PRODUCT_IDENTITY:
+              process.env.E2E_CONFIGURED_PRODUCT_IDENTITY ?? "1",
+            E2E_AUTH_GATEWAY_FIXTURE: "1",
           },
         },
         {

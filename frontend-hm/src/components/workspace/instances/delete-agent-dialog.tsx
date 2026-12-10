@@ -54,7 +54,7 @@ export function DeleteAgentDialog({
           {unverified
             ? copy.settings.deleteUnverified(
                 instance.name,
-                branding.providerName ?? copy.providerFallback,
+                branding.providerLabel,
               )
             : copy.settings.deleteConfirm(instance.name)}
         </DialogDescription>

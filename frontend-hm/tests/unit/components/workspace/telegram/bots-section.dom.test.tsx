@@ -205,7 +205,7 @@ describe("the Telegram section", () => {
   it("shows the notice of each reason and disables every Connect", async () => {
     const reasons: [string, string][] = [
       ["secret-invalid", "the setting that encrypts their tokens is not valid"],
-      ["host-changed", "confirms which server should connect to Telegram"],
+      ["host-changed", "the move is not confirmed yet"],
       ["polled-elsewhere", "several bots conflict with another program"],
       ["misconfigured", "Telegram is not available right now."],
     ];

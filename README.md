@@ -541,8 +541,10 @@ retries them without disrupting the rest of the report.
 
 The workspace and built-in About panel use the product name. Generated reports
 can use the company name, logo and colours from the tenant bundle.
-Provider support and feature controls share one settings request. Direct page
-fetching keeps its four concurrent slots until extraction finishes, even after
+Members are directed to a company administrator when they need help. Provider
+contact details and support references appear when the interface knows the
+signed-in person is an administrator. Direct page fetching keeps its four
+concurrent slots until extraction finishes, even after
 cancellation, and converts HTML to Markdown off the Gateway's event loop.
 
 Connections keep their credentials bound to the service hosts in use when they

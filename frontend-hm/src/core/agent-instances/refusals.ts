@@ -72,8 +72,9 @@ export function synthRefusal(
     case "not-yours":
     case "not-between-agents":
     case "not-available":
-    case "synth-none-free":
       return copy[reason];
+    case "synth-none-free":
+      return copy[reason](null);
     case "agents-none":
       return t.sidebar.synthsOff;
     case "not-owner":
@@ -126,7 +127,7 @@ export function creationRefusal(
   t: Translations,
   reason: string | undefined,
   extra: Record<string, unknown>,
-  provider: string,
+  provider: string | null,
 ): string[] | null {
   const copy = t.synths.refusals;
   if (reason === "synth-limit") {
@@ -137,7 +138,7 @@ export function creationRefusal(
       count(extra, "mine") >= 1
         ? copy["synth-limit"].owner(allowed)
         : copy["synth-limit"].notOwner(allowed),
-      ...(extra.administrator === true
+      ...(extra.administrator === true && provider
         ? [copy["synth-limit"].administrator(provider)]
         : []),
     ];
@@ -149,7 +150,7 @@ export function creationRefusal(
         count(extra, "per_user"),
       ),
     ];
-  if (reason === "synth-none-free") return [copy["synth-none-free"]];
+  if (reason === "synth-none-free") return [copy["synth-none-free"](provider)];
   if (reason === "agents-none") return [t.sidebar.synthsOff];
   return null;
 }

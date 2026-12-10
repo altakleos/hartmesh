@@ -597,7 +597,7 @@ export default function ChatPage() {
         sentence: fileSentence,
         agent: binding,
         detail: instance,
-        providerName: branding.providerName,
+        providerLabel: branding.providerLabel,
         supportURL: branding.supportURL,
         refusedNetworkRequests,
       }}

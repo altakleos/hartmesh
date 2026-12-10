@@ -1,8 +1,11 @@
 import { useQuery, type UseQueryOptions } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useContext, useEffect } from "react";
 
 import { useAuth } from "@/core/auth/AuthProvider";
+import { I18nContext } from "@/core/i18n/context";
+import { enUS } from "@/core/i18n/locales/en-US";
 import { useProductIdentity } from "@/core/product/context";
+import { providerForReader } from "@/core/product/provider-display";
 
 import {
   type FeaturesResponse,
@@ -47,18 +50,24 @@ export function useFeatures<T>(
 /** Provider support details with the public product identity taking precedence. */
 export function useBranding(options?: { enabled?: boolean }) {
   const { data } = useFeatures(selectBranding, options);
+  const { user } = useAuth();
   const identity = useProductIdentity();
-  const provider = identity?.mode === "configured" ? identity.provider : null;
+  const t = useContext(I18nContext)?.t ?? enUS;
   return {
-    providerName: provider?.name ?? data?.providerName ?? null,
-    supportURL: provider?.support_url ?? data?.supportURL ?? null,
+    ...providerForReader(
+      user?.system_role,
+      identity,
+      t.agentInstances.providerFallback,
+      data,
+    ),
     isLoading: data === undefined,
   };
 }
 
 /** Append the product name after the deployment answers feature discovery. */
 export function useDocumentTitle(page: string, productName: string) {
-  const { isLoading } = useBranding();
+  const { data } = useFeatures(selectBranding);
+  const isLoading = data === undefined;
   useEffect(() => {
     const title = isLoading ? page : `${page} - ${productName}`;
     // App Router can stream a new head title after this client page mounts.

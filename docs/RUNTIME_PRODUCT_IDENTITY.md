@@ -108,14 +108,16 @@ continues returning `{name}` from the same effective identity. Unusable reads
 return HTTP 503. The frontend validates one bounded response (2 MiB maximum,
 auth-request deadline) per server request.
 
-Sign-in/setup show the product and an explicitly public provider support control.
-The same support link appears on missing pages, on page-render errors with a
-known identity, and when the workspace opens with an unreadable session. The
-workspace also offers support after five seconds of loading the session. A
-signed-in workspace offers the same link during a confirmed connection outage.
+Sign-in and setup show the product. The provider support control is visible
+only after the web client knows the signed-in person is an administrator.
+Unknown addresses, the loading page and the cold outage page carry no service
+support control.
+The support link is available to a verified administrator after a page render
+error or during a confirmed connection outage in an already open workspace.
 The authenticated sidebar shows the product mark and name. The default
-**Settings and more → About** panel identifies the product, shows the
-provider support link, and gives the **HartMesh component version**.
+**Settings and more → About** panel identifies the product and gives the
+**HartMesh component version**. Administrators can also reach provider support
+there when it is configured.
 Page titles and icons use the product.
 Configured product slots cannot be replaced by tenant fields. Tenant information
 may still appear in tenant-owned content and authenticated APIs.

@@ -1,8 +1,42 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { enUS } from "../../src/core/i18n/locales/en-US";
 import { mockLangGraphAPI } from "../e2e/utils/mock-api";
 
 test.use({ viewport: { width: 360, height: 640 } });
+
+const hasProvider = process.env.E2E_CONFIGURED_PRODUCT_IDENTITY !== "0";
+
+async function expectNoSupport(page: Page) {
+  await expect(supportLink(page)).toHaveCount(0);
+  await expect(
+    page.getByText(
+      /Example Provider|Service and support:|Reference for support:/,
+    ),
+  ).toHaveCount(0);
+  await expect(
+    page.locator('a[href="https://support.example.test/"]'),
+  ).toHaveCount(0);
+}
+
+async function checkSession(page: Page, status: 401 | 503, attempts: number) {
+  let checks = 0;
+  await page.route("**/api/v1/auth/me", (route) => {
+    checks += 1;
+    return route.fulfill({ status, json: {} });
+  });
+  await expect
+    .poll(
+      async () => {
+        if (checks === 0) {
+          await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+        }
+        return checks;
+      },
+      { timeout: 15_000 },
+    )
+    .toBeGreaterThanOrEqual(attempts);
+}
 
 function supportLink(page: Page) {
   return page.getByRole("link", {
@@ -91,7 +125,15 @@ test("sign-in errors and setup keep the product mark and omit service support", 
   );
   await page.goto("/login?error=no_seats_left");
   await expect(page.locator("main").getByRole("alert")).toBeVisible();
-  await expect(page.getByRole("img", { name: "HartMesh logo" })).toBeVisible();
+  const productLogo = page.getByRole("img", { name: "HartMesh logo" });
+  if (hasProvider) {
+    await expect(productLogo).toBeVisible();
+  } else {
+    await expect(productLogo).toHaveCount(0);
+    await expect(
+      page.locator("main").getByText("HartMesh", { exact: true }),
+    ).toBeVisible();
+  }
   await expect(supportLink(page)).toHaveCount(0);
   await expect(page.getByText("Example Provider")).toHaveCount(0);
   await expectBrandingFits(page);
@@ -105,11 +147,18 @@ test("sign-in errors and setup keep the product mark and omit service support", 
   ).toBeVisible();
   await expect(supportLink(page)).toHaveCount(0);
   await expect(page.getByText("Example Provider")).toHaveCount(0);
-  await expect(page.getByRole("img", { name: "HartMesh logo" })).toBeVisible();
+  if (hasProvider) {
+    await expect(productLogo).toBeVisible();
+  } else {
+    await expect(productLogo).toHaveCount(0);
+    await expect(
+      page.locator("main").getByText("HartMesh", { exact: true }),
+    ).toBeVisible();
+  }
   await expectBrandingFits(page);
 });
 
-test("an unreadable session offers support immediately below the notice", async ({
+test("an unreadable session shows the outage and retry without service support", async ({
   page,
   context,
   baseURL,
@@ -120,22 +169,14 @@ test("an unreadable session offers support immediately below the notice", async 
   await page.route("**/api/v1/auth/me", (route) =>
     route.fulfill({ status: 503, json: {} }),
   );
-  await context.route("https://support.example.test/", (route) =>
-    route.fulfill({ body: "Support" }),
-  );
   await page.goto("/workspace/chats/new");
   await expect(
     page.getByRole("heading", { name: /cannot reach its server/ }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Try now" })).toBeVisible();
-  const support = await expectSupport(page);
+  await expectNoSupport(page);
   await expectBrandingFits(page);
-  const [popup] = await Promise.all([
-    page.waitForEvent("popup"),
-    support.click(),
-  ]);
-  await expect(popup).toHaveURL("https://support.example.test/");
-  await popup.close();
+  await keyboardFocus(page, page.getByRole("button", { name: "Try now" }));
 });
 
 test("About shows the configured support row only to administrators", async ({
@@ -180,6 +221,13 @@ test("About shows the configured support row only to administrators", async ({
     },
   ]);
   await page.goto("/workspace/chats/new?settings=about");
+  if (!hasProvider) {
+    await expect(
+      dialog.getByText(enUS.settings.about.unnamedProviderVersionHint),
+    ).toBeVisible();
+    await expectNoSupport(page);
+    return;
+  }
   await expect(
     dialog.getByText("Provided to your company by Example Provider."),
   ).toBeVisible();
@@ -194,7 +242,7 @@ test("About shows the configured support row only to administrators", async ({
 });
 
 for (const path of ["/missing-page", "/workspace/missing-page"]) {
-  test(`an unknown address at ${path} offers support and a way to the start`, async ({
+  test(`an unknown address at ${path} keeps a way to the start without service support`, async ({
     page,
   }) => {
     await page.goto(path);
@@ -204,40 +252,128 @@ for (const path of ["/missing-page", "/workspace/missing-page"]) {
       page.getByRole("heading", { name: "This address does not open a page." }),
     ).toBeVisible();
     await expect(page).toHaveTitle("Page not found");
-    const support = await expectSupport(page);
+    await expectNoSupport(page);
     const home = page.getByRole("link", {
       name: "Go to the start",
       exact: true,
     });
     await expect(home).toHaveAttribute("href", "/");
     await expectBrandingFits(page);
-    await keyboardFocus(page, support);
     await keyboardFocus(page, home);
   });
 }
 
-test("a workspace rendering error gives the product name, support and a retry button", async ({
+for (const role of ["admin", "user"] as const) {
+  test(`a workspace rendering error keeps the product name and retry for ${role}`, async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    await context.addCookies([
+      {
+        name: "access_token",
+        value:
+          role === "admin"
+            ? "administrator-screen-session"
+            : "blocking-screen-session",
+        url: baseURL!,
+      },
+    ]);
+    mockLangGraphAPI(page, { threads: [] });
+    // The damaged response reaches the schedule list's render.
+    await page.route("**/api/scheduled-tasks", (route) =>
+      route.fulfill({ json: {} }),
+    );
+    await page.goto("/workspace/scheduled-tasks");
+    await expect(page.getByText("This page could not load.")).toBeVisible();
+    await expect(page.getByRole("heading")).toHaveCount(1);
+    await expect(page.getByRole("heading", { name: "HartMesh" })).toBeVisible();
+    if (role === "admin" && hasProvider) {
+      const support = await expectSupport(page);
+      await keyboardFocus(page, support);
+    } else {
+      await expectNoSupport(page);
+    }
+    await expectBrandingFits(page);
+    await keyboardFocus(
+      page,
+      page.getByRole("button", { name: "Try again", exact: true }),
+    );
+  });
+
+  test(`an outage after the session was read respects service support visibility for ${role}`, async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    await context.addCookies([
+      {
+        name: "access_token",
+        value:
+          role === "admin"
+            ? "administrator-screen-session"
+            : "blocking-screen-session",
+        url: baseURL!,
+      },
+    ]);
+    mockLangGraphAPI(page, { threads: [] });
+    await page.goto("/workspace/chats/new");
+    await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+    await checkSession(page, 503, 2);
+    await expect(
+      page.getByText(enUS.workspace.connectionUnreachable),
+    ).toBeVisible();
+    if (role === "admin" && hasProvider) {
+      await context.route("https://support.example.test/", (route) =>
+        route.fulfill({ body: "Support" }),
+      );
+      const support = await expectSupport(page);
+      const [popup] = await Promise.all([
+        page.waitForEvent("popup"),
+        support.click(),
+      ]);
+      await expect(popup).toHaveURL("https://support.example.test/");
+      await popup.close();
+    } else {
+      await expectNoSupport(page);
+    }
+    await expectBrandingFits(page);
+  });
+}
+
+test("a workspace waiting for a new session has no service support after six seconds", async ({
   page,
   context,
   baseURL,
 }) => {
   await context.addCookies([
-    { name: "access_token", value: "blocking-screen-session", url: baseURL! },
+    {
+      name: "access_token",
+      value: "administrator-screen-session",
+      url: baseURL!,
+    },
   ]);
   mockLangGraphAPI(page, { threads: [] });
-  // The damaged response reaches the schedule list's render rather than HTTP error handling.
-  await page.route("**/api/scheduled-tasks", (route) =>
-    route.fulfill({ json: {} }),
-  );
-  await page.goto("/workspace/scheduled-tasks");
-  await expect(page.getByText("This page could not load.")).toBeVisible();
-  await expect(page.getByRole("heading")).toHaveCount(1);
-  await expect(page.getByRole("heading", { name: "HartMesh" })).toBeVisible();
-  const support = await expectSupport(page);
-  await expectBrandingFits(page);
-  await keyboardFocus(page, support);
-  await keyboardFocus(
-    page,
-    page.getByRole("button", { name: "Try again", exact: true }),
-  );
+  await page.goto("/workspace/chats/new");
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+  let endWait!: () => void;
+  const redirectHeld = new Promise<void>((resolve) => {
+    endWait = resolve;
+  });
+  await page.route("**/login?next=**", async (route) => {
+    await redirectHeld;
+    await route.abort();
+  });
+  try {
+    await checkSession(page, 401, 1);
+    const loading = page
+      .getByRole("status")
+      .filter({ hasText: "Loading workspace" });
+    await expect(loading).toBeVisible();
+    await page.waitForTimeout(6100);
+    await expect(loading).toBeVisible();
+    await expectNoSupport(page);
+  } finally {
+    endWait();
+  }
 });

@@ -10,8 +10,10 @@ rs.mock("@/core/auth/AuthProvider", () => ({
 }));
 rs.mock("@/core/features", () => ({
   useBranding: () => ({
-    providerName: "Acme",
-    supportURL: "https://support.example.com",
+    administrator: viewer.role === "admin",
+    providerName: viewer.role === "admin" ? "Acme" : null,
+    providerLabel: viewer.role === "admin" ? "Acme" : null,
+    supportURL: viewer.role === "admin" ? "https://support.example.com" : null,
   }),
 }));
 

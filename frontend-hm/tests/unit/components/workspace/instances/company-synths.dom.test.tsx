@@ -15,7 +15,7 @@ rs.mock("next/navigation", () => ({
 }));
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({
-    user: { id: "admin", permissions: ["agents:read", "agents:write"] },
+    user: { id: "admin", system_role: state.administrator ? "admin" : "user", permissions: ["agents:read", "agents:write"] },
   }),
 }));
 rs.mock("@/core/features", () => ({

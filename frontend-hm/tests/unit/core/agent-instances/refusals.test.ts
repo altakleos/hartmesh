@@ -124,7 +124,10 @@ describe("why a synth cannot be created", () => {
       "You own 5 synths, and each person can own at most 5. To create one, first delete synths, or hand over shared ones, until you own fewer than 5.",
     ]);
     expect(creationRefusal(enUS, "synth-none-free", {}, "Acme")![0]).toContain(
-      "ask your provider",
+      "ask Acme",
+    );
+    expect(creationRefusal(enUS, "synth-none-free", {}, null)![0]).toContain(
+      "ask an administrator",
     );
   });
 });

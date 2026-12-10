@@ -11,7 +11,7 @@ export interface ConversationFilesState {
   sentence: string | null;
   agent: NonNullable<AgentThread["agent_instance"]> | null;
   detail?: SynthDetail | null;
-  providerName?: string | null;
+  providerLabel?: string | null;
   supportURL?: string | null;
   refusedNetworkRequests?: ReadonlySet<string>;
 }

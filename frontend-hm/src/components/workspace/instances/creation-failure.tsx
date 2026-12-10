@@ -6,9 +6,10 @@ import type { RefObject } from "react";
 import type { InstanceApiError } from "@/core/agent-instances/api";
 import { creationRefusal } from "@/core/agent-instances/refusals";
 import { useAuth } from "@/core/auth/AuthProvider";
-import { useAgentInstances, useStorage } from "@/core/features";
+import { useStorage } from "@/core/features";
 import { EXECUTION_REASONS } from "@/core/features/api";
 import { useI18n } from "@/core/i18n/hooks";
+import { providerForReader } from "@/core/product/provider-display";
 
 import { ExecutionNotice, ProviderSupportLink } from "./execution-notice";
 
@@ -44,12 +45,14 @@ export function CreationFailureNotice({
 }) {
   const { t } = useI18n();
   const { user } = useAuth();
-  const feature = useAgentInstances();
   const storage = useStorage();
   const error = failure.error;
-  const administrator = pageNotice
-    ? user?.system_role === "admin"
-    : error?.extra.administrator === true || feature.administrator === true;
+  const { administrator, providerLabel } = providerForReader(
+    user?.system_role,
+    null,
+    t.agentInstances.providerFallback,
+    { providerName: providerName ?? null, supportURL: supportURL ?? null },
+  );
   const final = failure.type === "refused" && isFinalRefusal(error);
   const reason =
     EXECUTION_REASONS.find((value) => value === error?.executionReason) ?? null;
@@ -61,10 +64,8 @@ export function CreationFailureNotice({
       : creationRefusal(
           t,
           error?.reason,
-          pageNotice
-            ? { ...error?.extra, administrator }
-            : (error?.extra ?? {}),
-          providerName ?? t.agentInstances.providerFallback,
+          { ...error?.extra, administrator },
+          providerLabel,
         );
   const sentences =
     failure.type === "unconfirmed"
@@ -82,7 +83,7 @@ export function CreationFailureNotice({
       area="agent"
       name={name}
       reason={reason}
-      administrator={user?.system_role === "admin"}
+      administrator={administrator}
       provider={providerName}
       supportURL={supportURL}
       storageReason={storage?.reason}

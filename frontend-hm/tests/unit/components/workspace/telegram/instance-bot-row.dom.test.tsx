@@ -10,8 +10,10 @@ rs.mock("@/core/auth/AuthProvider", () => ({
 rs.mock("@/core/i18n/hooks", () => ({ useI18n: () => ({ t: state.t }) }));
 rs.mock("@/core/features/hooks", () => ({
   useBranding: () => ({
-    providerName: "Acme",
-    supportURL: "https://help.example.test",
+    administrator: state.admin,
+    providerName: state.admin ? "Acme" : null,
+    providerLabel: state.admin ? "Acme" : null,
+    supportURL: state.admin ? "https://help.example.test" : null,
   }),
   useTelegram: () => ({ known: true }),
   useStorage: () => ({ reason: "host-unqualified" }),
@@ -135,6 +137,6 @@ it.each([false, true])(
       expect(
         screen.getByRole("link", { name: /Acme/ }).getAttribute("href"),
       ).toBe("https://help.example.test/");
-    else expect(screen.getByText("Ask your provider.")).toBeDefined();
+    else expect(screen.getByText("Ask an administrator.")).toBeDefined();
   },
 );

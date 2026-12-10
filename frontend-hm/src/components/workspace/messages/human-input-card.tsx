@@ -480,8 +480,7 @@ export function HumanInputCard({
                   network.name,
                   network.host,
                   network.minutes,
-                  conversation.providerName ??
-                    t.agentInstances.providerFallback,
+                  conversation.providerLabel ?? null,
                 )}
               </p>
             ) : (
