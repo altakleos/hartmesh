@@ -23,6 +23,7 @@ const paragraph =
 async function openConversation(
   page: Page,
   afterCard = Array(12).fill(paragraph).join("\n\n"),
+  beforeCard = Array(4).fill(paragraph).join("\n\n"),
 ) {
   const messages: Message[] = [
     {
@@ -33,7 +34,7 @@ async function openConversation(
     {
       type: "ai",
       id: "reply",
-      content: Array(4).fill(paragraph).join("\n\n"),
+      content: beforeCard,
       additional_kwargs: { presented_files: [file] },
     },
   ];
@@ -263,7 +264,11 @@ test(
         page,
         `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
       );
-      const { card, messages } = await openConversation(page, "");
+      const { card, messages } = await openConversation(
+        page,
+        "",
+        Array(12).fill(paragraph).join("\n\n"),
+      );
       const composer = page.getByPlaceholder("Type your message");
       await composer.fill(prompt);
       await composer.press("Enter");
@@ -291,7 +296,7 @@ test(
         initial.x,
         initial.viewportTop + initial.viewportHeight / 2,
       );
-      await page.mouse.wheel(0, -800);
+      await page.mouse.wheel(0, -1600);
       await expect
         .poll(async () => (await measure(card)).fromBottom)
         .toBeGreaterThan(60);
