@@ -1,5 +1,6 @@
 """The installed catalogue is shared by the routes and inspected by the operator."""
 
+import asyncio
 import json
 import logging
 from datetime import UTC, datetime
@@ -281,18 +282,21 @@ def test_candidate_and_restart_keep_saved_rows(pack, sessions, tmp_path, capsys,
 
 
 @pytest.mark.asyncio
-async def test_without_a_pack_reserve_names_from_saved_rows(tmp_path, monkeypatch, sessions):
+async def test_without_a_pack_reserve_names_from_saved_rows(tmp_path, monkeypatch, sessions, caplog):
     service = build(sessions, None)
     another_id = "former-mail"
     save_connection(sessions, service, another_id)
     with sessions.begin() as session:
         session.add(ConnectionServiceRow(service_id="former-notes", enabled=False, enabled_by="admin", enabled_at=datetime.now(UTC)))
+        session.add(ConnectionServiceRow(service_id=another_id, enabled=True, enabled_by="admin", enabled_at=datetime.now(UTC)))
     monkeypatch.setattr("app.connections.lifetime.build_service", lambda _cfg: service)
     monkeypatch.setattr(mcp, "reload_extensions_config", lambda: None)
     monkeypatch.setattr(mcp, "prepare_mcp_reconciliation", lambda *args, **kwargs: None)
     file = tmp_path / "extensions.json"
     definition = {"type": "http", "url": "https://archive.example.com/api"}
     async with connection_service_lifetime(FastAPI(), config(None)):
+        await asyncio.to_thread(service.startup)
+        assert any("1 connection, 2 switches and 0 clients are kept" in line for line in caplog.messages)
         for name in [another_id, "former-notes"]:
             with pytest.raises(HTTPException) as caught:
                 mcp._commit_mcp_config_write(file, {"mcpServers": {name: definition}}, previous_raw={})

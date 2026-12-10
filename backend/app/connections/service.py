@@ -564,9 +564,10 @@ class ConnectionService:
             switches = sum(row["service_id"] in snap.switches for row in orphans)
             clients = sum(row["client"] for row in orphans)
             logger.warning(
-                "connections: %s, %s and %s are kept for services the pack does not hold (%s); nothing uses them until it does",
+                "connections: %s, %d %s and %s are kept for services the pack does not hold (%s); nothing uses them until it does",
                 _count(connections, "connection"),
-                _count(switches, "switch"),
+                switches,
+                "switch" if switches == 1 else "switches",
                 _count(clients, "client"),
                 ", ".join(row["service_id"] for row in orphans),
             )
