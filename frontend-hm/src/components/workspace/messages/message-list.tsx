@@ -360,6 +360,7 @@ export function MessageList({
   enableSidecarActions = true,
   enableConversationOutline = false,
   replyIssues,
+  stoppedBeforeReply,
   sidecarSurface = false,
   initialScroll = "smooth",
   resizeScroll = "smooth",
@@ -415,6 +416,7 @@ export function MessageList({
   enableSidecarActions?: boolean;
   enableConversationOutline?: boolean;
   replyIssues?: readonly ReplyIssue[];
+  stoppedBeforeReply?: { messageId: string; again?: () => void };
   sidecarSurface?: boolean;
   initialScroll?: ConversationProps["initial"];
   resizeScroll?: ConversationProps["resize"];
@@ -1444,12 +1446,19 @@ export function MessageList({
             : undefined))
         : undefined;
     const latestReply = showReplyDetails && groupIndex === latestActionIndex;
+    const stoppedBeforeThisReply =
+      stoppedBeforeReply &&
+      !thread.isLoading &&
+      groupIndex === groupedMessages.length - 1 &&
+      group.type === "human" &&
+      stoppedBeforeReply.messageId === group.messages.at(-1)?.id;
     if (
       !content &&
       !links &&
       (showReplyDetails || displays.length === 0) &&
       !additions &&
       !replyIssue &&
+      !stoppedBeforeThisReply &&
       !latestReply
     ) {
       return null;
@@ -1468,6 +1477,12 @@ export function MessageList({
           </div>
         ))}
         {links}
+        {stoppedBeforeThisReply && (
+          <ReplyStatus
+            issue="stoppedBeforeReply"
+            again={stoppedBeforeReply.again}
+          />
+        )}
         {replyIssue && (
           <ReplyStatus
             issue={replyIssue}

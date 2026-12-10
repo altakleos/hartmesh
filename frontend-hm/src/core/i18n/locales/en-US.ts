@@ -2340,6 +2340,7 @@ export function createEnUS(product: string): Translations {
         "A new conversation of your own from this reply, with a copy of its files",
       stopped: "You stopped this reply.",
       stoppedDetail: "It is not complete.",
+      stoppedBeforeReply: "You stopped this before a reply began.",
       reconnecting: "This reply is not complete yet.",
       reconnectingDetail: (product) =>
         `The connection was lost while it was being written. ${product} is trying to get the rest.`,
