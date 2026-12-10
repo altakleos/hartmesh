@@ -1725,9 +1725,9 @@ def test_connection_guidance_distinguishes_own_company_and_administrator_repair(
 
     monkeypatch.setattr(service_connections, "needing_reconnect", lambda owner: [])
     assert lead_agent_module._reconnect_prompt("user") == ""
-    monkeypatch.setattr(service_connections, "needing_reconnect", lambda owner: [("Gmail", "company", False), ("Gmail", "personal", True), ("HubSpot", "personal", False)])
+    monkeypatch.setattr(service_connections, "needing_reconnect", lambda owner: [("Sample Mail", "company", False), ("Sample Mail", "personal", True), ("Sample CRM", "personal", False)])
     prompt = lead_agent_module._reconnect_prompt("user")
-    assert "- Gmail (the company's)\n- Gmail (the person's own; ask an administrator, do not tell them to reconnect it)\n- HubSpot (the person's own)" in prompt
+    assert "- Sample Mail (the company's)\n- Sample Mail (the person's own; ask an administrator, do not tell them to reconnect it)\n- Sample CRM (the person's own)" in prompt
     assert prompt.endswith("</connections_needing_reconnect>")
 
 
@@ -1743,14 +1743,15 @@ def test_connection_guidance_distinguishes_own_company_and_administrator_repair(
     ],
 )
 def test_chat_assembly_offers_the_suggestion_tool_only_alongside_its_service_list(model_control_assembly, monkeypatch, context, plugins, offered):
+    from support.service_examples import example_catalogue
+
     from deerflow.config.agents_config import AgentConfig
-    from deerflow.mcp.service_catalog import load_service_catalog
     from deerflow.tools.builtins.suggest_connection_tool import suggestion_source
 
     config, *_ = model_control_assembly
     if plugins is not None:
         monkeypatch.setattr(lead_agent_module, "load_agent_config", lambda *args, **kwargs: AgentConfig(name="researcher", mcp_plugins=plugins))
-    entry = load_service_catalog(verification=True).entry("notion")
+    entry = example_catalogue().entry("sample-notes")
     with suggestion_source(lambda owner: [entry] if owner == "ana" else []):
         compiled = lead_agent_module._make_lead_agent({"context": {"user_id": "ana", **context}}, app_config=config)
     names = [tool.name for tool in compiled["tools"]]
@@ -1759,8 +1760,9 @@ def test_chat_assembly_offers_the_suggestion_tool_only_alongside_its_service_lis
 
 
 def test_role_denied_suggestion_is_absent_from_both_tools_and_instructions(model_control_assembly):
+    from support.service_examples import example_catalogue
+
     from deerflow.config.authorization_config import AuthorizationConfig
-    from deerflow.mcp.service_catalog import load_service_catalog
     from deerflow.tools.builtins.suggest_connection_tool import suggestion_source
 
     config, *_ = model_control_assembly
@@ -1773,7 +1775,7 @@ def test_role_denied_suggestion_is_absent_from_both_tools_and_instructions(model
             },
         }
     )
-    entry = load_service_catalog(verification=True).entry("notion")
+    entry = example_catalogue().entry("sample-notes")
     with suggestion_source(lambda owner: [entry] if owner == "ana" else []):
         compiled = lead_agent_module._make_lead_agent({"context": {"user_id": "ana", "user_role": "user"}}, app_config=config)
 

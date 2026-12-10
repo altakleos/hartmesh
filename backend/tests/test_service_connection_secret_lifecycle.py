@@ -96,11 +96,11 @@ async def synth_receipts(world, monkeypatch):
     chat = await world.authority.create(actor=actor, instance_id=synth.id, creation_id=uuid4().hex)
     thread = chat["thread_id"]
     bound = replace(await world.authority.execution(actor=actor, thread_id=thread), connection_origin=ConnectionOrigin("message"))
-    gmail = next(row for row in connections.list_connections(synth.id, manager=True) if row["service_id"] == "gmail")
-    connections.change_grant(synth.id, gmail["id"], world.owner, give=True)
+    sample_mail = next(row for row in connections.list_connections(synth.id, manager=True) if row["service_id"] == "sample-mail")
+    connections.change_grant(synth.id, sample_mail["id"], world.owner, give=True)
     monkeypatch.setattr(connection_tools, "connections_enabled", lambda: True)
     tools, _ = await connection_tools.issue_connection_tools(bound)
-    action = next(tool for tool in tools if tool.name == "gmail_create_draft")
+    action = next(tool for tool in tools if tool.name == "sample_mail_write_draft")
     async with world.sf.kw["bind"].begin() as db:
         for model in (RunEventRow, RunEventThreadSeqRow):
             await db.run_sync(lambda conn: model.__table__.create(conn, checkfirst=True))
@@ -120,10 +120,10 @@ async def test_debug_lifecycle_keeps_credentials_out_of_storage_and_output(world
     caplog.set_level(logging.DEBUG)
     with local_gateway(connected.store.sessions, connected.store.cipher, tmp_path, monkeypatch, actor_id=world.owner) as configure:
         output, extensions, tenant = settings(tmp_path, world.owner, world.peer, render_config, monkeypatch)
-        env = configure("gmail", "notion", "stripe")
+        env = configure("sample-mail", "sample-notes", "sample-pay")
         service = env.app.state.connection_service
         service.read_extensions = _raw_extensions
-        gmail, notion, stripe = env.entries
+        sample_mail, sample_notes, sample_pay = env.entries
         mail, notes, payments = env.providers.values()
         mail.client_secret = "provided-" + uuid4().hex
         mail.authority.clients[mail.client_id] = mail.client_secret
@@ -138,15 +138,15 @@ async def test_debug_lifecycle_keeps_credentials_out_of_storage_and_output(world
                     await enable(client, entry, env.providers[entry.id])
                 # A provider can repeat a supplied value in a failure description. Exercise the stored detail as well as the success codes.
                 mail.exchange_reply = Reply(400, {"error": "invalid_grant", "error_description": f"Refused setup value {mail.client_secret}"})
-                await connect(client, gmail, mail, "exchange-failed")
+                await connect(client, sample_mail, mail, "exchange-failed")
                 mail.exchange_reply = None
-                await connect(client, gmail, mail)
+                await connect(client, sample_mail, mail)
                 issued(canaries, mail)
-                await connect(client, stripe, payments)
-                await connect(client, notion, notes, scope="personal")
+                await connect(client, sample_pay, payments)
+                await connect(client, sample_notes, notes, scope="personal")
                 issued(canaries, notes)
 
-                action = await ordinary_tool(gmail, mail)
+                action = await ordinary_tool(sample_mail, mail)
                 mail.authority.access.clear()
                 assert await action.ainvoke({}) is not None
                 issued(canaries, mail)
@@ -155,7 +155,7 @@ async def test_debug_lifecycle_keeps_credentials_out_of_storage_and_output(world
                 mail.authority.refresh.clear()
                 with pytest.raises(runtime.ConnectionNeedsReconnect):
                     await action.ainvoke({})
-                await connect(client, gmail, mail, "reconnected")
+                await connect(client, sample_mail, mail, "reconnected")
                 issued(canaries, mail)
                 surfaces["journal"] = await synth_receipts(world, monkeypatch)
                 assert world.owner.encode() in extensions.read_bytes()
@@ -165,11 +165,11 @@ async def test_debug_lifecycle_keeps_credentials_out_of_storage_and_output(world
                 assert sorted(outcome for outcome, _ in rows) == ["connected", "connected", "exchange-failed", "reconnected"]
                 assert any(detail and "[redacted]" in detail for _, detail in rows)
                 surfaces["sign-in outcomes"] = json.dumps([tuple(row) for row in rows]).encode()
-                assert (await client.delete(f"{ROOT}/gmail?scope=company")).status_code == 200
+                assert (await client.delete(f"{ROOT}/sample-mail?scope=company")).status_code == 200
                 await world.disable()
                 release = await AccountsCommand(world.repo, tokens=None, schedules=None, connection_service=service).run("release-seat", account_id=world.owner)
                 assert release["connections"] == {"deleted": 1, "cancelled": 1}
-                cancellations = [parse_qs(body.decode()) for body in notes.bodies(urlsplit(notion.revocation_endpoint).path)]
+                cancellations = [parse_qs(body.decode()) for body in notes.bodies(urlsplit(sample_notes.revocation_endpoint).path)]
                 assert any(form.get("token_type_hint") == ["refresh_token"] for form in cancellations)
                 assert not notes.authority.refresh
         finally:

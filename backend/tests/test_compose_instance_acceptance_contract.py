@@ -654,7 +654,7 @@ def test_registry_assignment_receipt_accepts_only_the_issued_company_connection(
         {"connection_name": "other"},
         {"origin": "message"},
         {"owner_user_id": "someone"},
-        {"service_id": "gmail"},
+        {"service_id": "sample-mail"},
         {"payload": "result"},
     ):
         assert not registry_assignment_call({**call, **extra}, **expected)

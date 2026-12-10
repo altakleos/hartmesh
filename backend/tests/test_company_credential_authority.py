@@ -45,7 +45,7 @@ async def connected(world):
 @pytest.mark.parametrize("kind", ["key", "sign-in"])
 async def test_lost_administrator_cannot_replace_a_company_credential_after_the_provider_answers(world, connected, monkeypatch, loss, kind):
     service = connected
-    slug = "stripe" if kind == "key" else "gmail"
+    slug = "sample-pay" if kind == "key" else "sample-mail"
     service.set_enabled(slug, True, world.owner)
     if loss == "demote":
         world.person.oauth_provider = "test"
@@ -67,7 +67,7 @@ async def test_lost_administrator_cannot_replace_a_company_credential_after_the_
         async def submit():
             return await probes.put_key(service, slug, world.owner, {"api_key": "new-key" if complete else "prior-key"})
     else:
-        service.set_client("google", "example-client", "example-secret", world.owner)
+        service.set_client("sample-suite", "example-client", "example-secret", world.owner)
         monkeypatch.setattr(sign_in, "post_service", provider)
 
         async def submit():

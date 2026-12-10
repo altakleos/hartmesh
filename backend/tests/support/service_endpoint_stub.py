@@ -22,20 +22,7 @@ import httpx
 
 from deerflow.mcp import personal_network
 from support.mcp_endpoint_stubs import EndpointStub
-
-_TOOLS = {
-    "gmail": ("create_draft", "get_message", "send_message", "reply", "forward", "create_filter"),
-    "google-calendar": ("list_events",),
-    "hubspot": ("get_user_details",),
-    "notion": ("notion-search",),
-    "atlassian": ("getAccessibleAtlassianResources",),
-    "linear": ("list_issues",),
-    "canva": ("search-designs",),
-    "stripe": ("get_stripe_account_info",),
-    "highlevel": ("contacts_get-contacts",),
-}
-_REGISTERED = {"notion", "atlassian", "linear", "canva"}
-_KEYS = {"stripe", "highlevel"}
+from support.service_examples import example_entry
 
 
 def _b64url(value: bytes) -> str:
@@ -64,7 +51,7 @@ class Grant:
 
 @dataclass
 class ServiceAuthority:
-    """Share between two Google profiles to simulate independent or coupled cancellation."""
+    """Share a client across service stubs to simulate independent or coupled cancellation."""
 
     clients: dict[str, str | None] = field(default_factory=dict)
     codes: dict[str, Code] = field(default_factory=dict)
@@ -75,32 +62,23 @@ class ServiceAuthority:
 
 
 class ServiceEndpointStub(EndpointStub):
-    def __init__(self, profile: str, *, authority: ServiceAuthority | None = None, entry=None):
+    def __init__(self, profile: str, *, authority: ServiceAuthority | None = None, entry=None, extra_tools=()):
+        entry = entry or example_entry(profile)
         self.profile = profile
-        self.registered = entry.client == "registered" if entry else profile in _REGISTERED
-        self.typed_key = entry.kinds.company == "key" if entry else profile in _KEYS
-        self.example_entry = entry
-        self.tools = tuple(dict.fromkeys((*(entry.tools.company or ()), *(entry.tools.personal or ())))) if entry else _TOOLS[profile]
-        if entry and not self.tools:
-            self.tools = ("read_record",)
+        self.registered = entry.client == "registered"
+        self.typed_key = entry.kinds.company == "key"
+        self.cancels_tokens = entry.revocation_endpoint is not None
+        self.tools = tuple(dict.fromkeys((*(entry.tools.company or ()), *(entry.tools.personal or ()), *extra_tools))) or ("read_record",)
         self.tool_results: dict[str, str] = {}
         self.host = f"{profile}.provider.test"
         self.origin = f"https://{self.host}"
-        family = "google" if profile in {"gmail", "google-calendar"} else profile
-        if entry:
-            family = entry.client_key
+        family = entry.client_key
         self.client_id = f"{family}-test-client"
         self.client_secret = f"{family}-test-secret"
         self.key = f"{profile}-test-key"
         self.location = "test-location"
         self.authority = authority if authority is not None else ServiceAuthority()
-        self.key_values = {}
-        self.expected_headers = {}
-        if entry and self.typed_key:
-            from deerflow.mcp.service_connections import key_headers
-
-            self.key_values = {field.name: self.key if field.secret else self.location for field in entry.key_fields}
-            self.expected_headers = key_headers(entry, self.key_values)
+        self.key_fields = tuple(entry.key_fields or ())
         if not self.registered and not self.typed_key:
             self.authority.clients[self.client_id] = self.client_secret
 
@@ -122,9 +100,6 @@ class ServiceEndpointStub(EndpointStub):
         super().__init__()
 
     def endpoint(self, operation: str) -> str:
-        """Dynamically registered profiles also accept revocation at the token URL."""
-        if operation == "revoke" and self.registered:
-            operation = "token"
         return f"{self.origin}/{operation}"
 
     def expire_access(self, access_token: str) -> None:
@@ -204,9 +179,8 @@ class ServiceEndpointStub(EndpointStub):
             if client_id not in clients or form.get("client_secret") != clients[client_id]:
                 return Reply(401, {"error": "invalid_client"})
             if path == "/revoke" or (self.registered and "token" in form):
-                if self.profile == "hubspot":
-                    if self.example_entry is None:
-                        return Reply(404)
+                if not self.cancels_tokens:
+                    return Reply(404)
                 return self._revoke(client_id, form["token"])
             if form.get("grant_type") == "authorization_code":
                 if self.exchange_reply is not None:
@@ -253,18 +227,16 @@ class ServiceEndpointStub(EndpointStub):
         return Reply(self.revocation_status)
 
     def _mcp(self, headers, message) -> Reply:
-        bearer = headers.get("Authorization", "").removeprefix("Bearer ")
-        with self.authority.lock:
-            accepted = bearer == self.key if self.typed_key else bearer in self.authority.access
-        if self.expected_headers:
-            accepted = all(headers.get(name) == value for name, value in self.expected_headers.items())
-        elif not headers.get("Authorization", "").startswith("Bearer ") or not bearer:
-            accepted = False
+        if self.typed_key:
+            accepted = all(headers.get(field.header) == field.prefix + self.key for field in self.key_fields if field.secret)
+        else:
+            authorization = headers.get("Authorization", "")
+            with self.authority.lock:
+                accepted = authorization.startswith("Bearer ") and authorization.removeprefix("Bearer ") in self.authority.access
         if not accepted:
             return Reply(401, headers={"WWW-Authenticate": f'Bearer resource_metadata="{self.lure}"'})
-        if self.profile == "highlevel" and headers.get("locationId") != self.location:
-            if self.example_entry is None:
-                return Reply(403)
+        if any(headers.get(field.header) != field.prefix + self.location for field in self.key_fields if not field.secret):
+            return Reply(403)
         method = message.get("method")
         if method == "tools/list":
             result = {"tools": [{"name": name, "description": name, "inputSchema": {"type": "object", "properties": {}}} for name in self.tools]}

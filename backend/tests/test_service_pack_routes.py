@@ -92,6 +92,28 @@ def test_startup_list_and_operator_share_one_pack(pack, sessions, browser, capsy
     assert len(answer["services"]) == 8
     services = {row["service_id"]: row for row in answer["services"]}
     mail = services["sample-mail"]
+    assert set(mail) == {
+        "service_id",
+        "picture",
+        "glyph",
+        "note",
+        "shared",
+        "limit_notes",
+        "disconnect_note",
+        "name",
+        "description",
+        "category",
+        "offered",
+        "limited",
+        "status",
+        "personal",
+        "company",
+        "enabled_by",
+        "enabled_at",
+        "unverified",
+        "setup",
+        "key_fields",
+    }
     assert mail["picture"] == service.catalog.picture_url("sample-mail")
     assert mail["glyph"] == "mail"
     assert mail["shared"] == {"vendor": "Sample Suite", "services": ["Sample Calendar", "Sample Mail"]}
@@ -122,7 +144,7 @@ def test_startup_list_and_operator_share_one_pack(pack, sessions, browser, capsy
 
 
 @pytest.mark.parametrize("malformed", [False, True])
-def test_only_a_missing_pack_uses_fallback(pack, malformed, sessions, browser, caplog):
+def test_missing_or_unreadable_pack_offers_no_services(pack, malformed, sessions, browser, caplog):
     path = pack if malformed else pack / "absent"
     if malformed:
         (path / "pack.json").write_text('{"format":2}', encoding="utf-8")
@@ -131,12 +153,10 @@ def test_only_a_missing_pack_uses_fallback(pack, malformed, sessions, browser, c
     with caplog.at_level(logging.INFO):
         service.startup()
     response = browser.get("/api/connections", headers={"X-Fixture-User": "admin"}).json()
-    assert response["catalogue"] == ("unreadable" if malformed else "ready")
-    assert bool(response["services"]) is not malformed
-    assert bool(response["categories"]) is not malformed
-    if not malformed:
-        assert "connections: product pack: none; the list packaged with this release is used" in caplog.messages
-        assert all(row["picture"] is None and row["glyph"] is None and "icon" in row for row in response["services"])
+    assert response["catalogue"] == ("unreadable" if malformed else "none")
+    assert response["services"] == []
+    assert response["categories"] == []
+    assert f"connections: {pack_summary(service.catalog)}" in caplog.messages
     assert "catalogue" not in browser.get("/api/connections", headers={"X-Fixture-User": "member"}).json()
 
 
@@ -234,7 +254,7 @@ def test_candidate_and_restart_keep_saved_rows(pack, sessions, tmp_path, capsys,
 
 
 @pytest.mark.asyncio
-async def test_reserved_names_from_saved_rows_and_fallback(tmp_path, monkeypatch, sessions):
+async def test_without_a_pack_reserve_names_from_saved_rows(tmp_path, monkeypatch, sessions):
     service = build(sessions, None)
     another_id = "former-mail"
     save_connection(sessions, service, another_id)
@@ -246,7 +266,7 @@ async def test_reserved_names_from_saved_rows_and_fallback(tmp_path, monkeypatch
     file = tmp_path / "extensions.json"
     definition = {"type": "http", "url": "https://archive.example.com/api"}
     async with connection_service_lifetime(FastAPI(), config(None)):
-        for name in [another_id, "former-notes", service.catalog.valid_entries()[0].id]:
+        for name in [another_id, "former-notes"]:
             with pytest.raises(HTTPException) as caught:
                 mcp._commit_mcp_config_write(file, {"mcpServers": {name: definition}}, previous_raw={})
             assert caught.value.status_code == 409

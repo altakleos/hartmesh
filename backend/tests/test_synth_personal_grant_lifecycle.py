@@ -30,7 +30,7 @@ pytestmark = pytest.mark.asyncio
 def save(db, user):
     now = datetime.now(UTC)
     return ServiceConnectionRepository(db).save_connection(
-        service_id="gmail",
+        service_id="sample-mail",
         scope="personal",
         owner_user_id=user,
         method="sign-in",

@@ -37,6 +37,7 @@ import os
 import time
 import uuid
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import httpx
 import pytest
@@ -93,7 +94,7 @@ from _compose_upgrade_rehearsal import (
     quiesce_problems,
     receipts,
     relabel_line,
-    release_catalogue,
+    release_pack,
     release_product,
     removed_keys_warning,
     scenario_env,
@@ -362,15 +363,25 @@ def connection_fixture(r, bundle, action):
     return result
 
 
+CANDIDATE_PRODUCT = Path("/srv/hartmesh/operator/product")
+
+
+def pack_report(bundle):
+    result = json.loads(bundle.gateway("python", "-m", "app.connections.cli", "pack").splitlines()[-1])
+    assert result["returncode"] == 0, result
+    return result["pack"]
+
+
 def check_default_catalogue(r, source, *, fresh):
     admin, member = r.person("admin"), r.person("member")
-    inspect_digest = "import hashlib; from importlib.resources import files; print(hashlib.sha256(files('deerflow.mcp').joinpath('service_catalog.json').read_bytes()).hexdigest())"
-    image_digest = r.candidate.gateway("python", "-c", inspect_digest).splitlines()[-1]
+    pack = pack_report(r.candidate)
+    assert pack["state"] == "ready" and pack["source"] == str(CANDIDATE_PRODUCT)
+    assert f"sha256 {pack['digest']}" in gateway_logs(r, r.candidate, "product-pack")
     operator = json.loads(r.candidate.gateway("python", "-m", "app.connections.cli", "services").splitlines()[-1])
     assert operator["returncode"] == 0
     evidence = default_catalogue_evidence(
         source,
-        image_digest,
+        pack["digest"],
         admin.request("GET", "/api/features").json()["connection_sign_in"],
         operator,
         admin.request("GET", "/api/connections").json(),
@@ -383,15 +394,64 @@ def check_default_catalogue(r, source, *, fresh):
     return evidence
 
 
+def check_without_pack(r, candidate):
+    bundle = r.candidate
+    parked = CANDIDATE_PRODUCT.with_name("product.rehearsal")
+    saved = pack_report(bundle)
+    member = r.person("member")
+    before = member.request("GET", "/api/connections").json()
+    bundle.run("stop", "gateway")
+    bundle.invoke(["sudo", "mv", str(CANDIDATE_PRODUCT), str(parked)])
+    try:
+        bring_up(r, bundle, "candidate-without-product", "gateway", "nginx")
+        wait_ready(bundle)
+        sign_in_again(r, bundle)
+        admin, member = r.person("admin"), r.person("member")
+        report = pack_report(bundle)
+        assert report["state"] == "none" and report["offered"] == [] and report["digest"] is None
+        listing = admin.request("GET", "/api/connections").json()
+        assert listing["catalogue"] == "none" and listing["categories"] == []
+        assert all(row["status"] == "no-longer-offered" for row in listing["services"])
+        assert connection_fixture(r, bundle, "inspect") == candidate
+        if candidate["tables"]["service_connections"]["count"]:
+            rows = {row["service_id"]: row for row in report["orphans"]}
+            assert rows["sample-mail"]["connections"]["personal"] == 1 and rows["sample-mail"]["enabled"]
+            assert rows["sample-board"]["enabled"] and rows["sample-reach"]["connections"]["company"] == 1
+            assert rows["sample-suite"]["client"]
+            assert {row["service_id"] for row in listing["services"]} == {"sample-mail", "sample-reach"}
+            [personal] = member.request("GET", "/api/connections").json()["services"]
+            assert personal["service_id"] == "sample-mail" and personal["personal"]["state"] == "no-longer-offered"
+        assert "product pack: none" in gateway_logs(r, bundle, "no-product-pack")
+        name = "rehearsal-new-address"
+        server = {"type": "http", "url": "https://archive.example.com/mcp", "enabled": False}
+        added = admin.request("POST", "/api/mcp/config/servers", json={"mcp_servers": {name: server}}).json()
+        try:
+            assert added["mcp_servers"][name]["url"] == server["url"]
+        finally:
+            admin.request("DELETE", f"/api/mcp/config/servers/{name}")
+    finally:
+        bundle.run("stop", "gateway")
+        bundle.invoke(["sudo", "mv", str(parked), str(CANDIDATE_PRODUCT)])
+        bring_up(r, bundle, "candidate-product-restored", "gateway", "nginx")
+        wait_ready(bundle)
+        sign_in_again(r, bundle)
+    assert pack_report(bundle) == saved
+    assert r.person("member").request("GET", "/api/connections").json() == before
+    assert connection_fixture(r, bundle, "inspect") == candidate
+    return {"state": report["state"], "retained": report["orphans"], "by_address": "saved", "restored_digest": saved["digest"]}
+
+
 def check_connection_upgrade(r):
     candidate = connection_fixture(r, r.candidate, "inspect")
     detail = compare_upgrade(r.saved["connections"], candidate)
     r.saved["new_connection_tables"] = detail["new_empty_tables"]
     revision = os.environ.get("REHEARSAL_CANDIDATE_COMMIT") or required("GITHUB_SHA")
-    catalogue = release_catalogue(revision, Path(__file__).resolve().parents[2])
-    assert (catalogue is not None) == bool(candidate["tables"]), "candidate schema and source catalogue disagree"
-    if catalogue is not None:
-        detail["default_catalogue"] = check_default_catalogue(r, catalogue, fresh=not r.saved["connections"]["tables"])
+    with TemporaryDirectory() as folder:
+        catalogue = release_pack(revision, Path(__file__).resolve().parents[2], Path(folder))
+        assert (catalogue is not None) == bool(candidate["tables"]), "candidate schema and source pack disagree"
+        if catalogue is not None:
+            detail["default_catalogue"] = check_default_catalogue(r, catalogue, fresh=not r.saved["connections"]["tables"])
+            detail["without_pack"] = check_without_pack(r, candidate)
     if r.way_back == "snapshot" and candidate["tables"]:
         assert connection_fixture(r, r.candidate, "candidate-write")["changed"]
         after = connection_fixture(r, r.candidate, "inspect")
@@ -1172,6 +1232,9 @@ def test_phase_2_copy_the_data_disk_and_start_the_candidate(rehearsal):
         r.checks.run("gateway-killed-during-file-move", lambda: gateway_killed_during_file_move(r))
         back_to_the_copy(r, "candidate-after-kill")
     # Replace the bundle: the candidate's directory and the same .env.
+    source = Path(required("REHEARSAL_CANDIDATE_DIR")) / "examples/product"
+    assert (source / "pack.json").is_file(), "candidate example pack is missing"
+    r.candidate.invoke(["sudo", "cp", "-a", str(source), str(CANDIDATE_PRODUCT)])
     bring_up(r, r.candidate, "candidate-first-start")
     phase["images"] = running_images(r.candidate)
     assert phase["images"] == r.images["candidate"]

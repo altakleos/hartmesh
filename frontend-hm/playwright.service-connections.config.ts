@@ -16,7 +16,6 @@ const config = defineConfig({
       env: {
         PYTHONPATH: "tests:.:packages/harness",
         CONNECTION_FIXTURE_PORT: fixturePort,
-        CONNECTION_FIXTURE_EXAMPLE: "1",
       },
       url: `http://127.0.0.1:${fixturePort}/fixture`,
       timeout: 90_000,

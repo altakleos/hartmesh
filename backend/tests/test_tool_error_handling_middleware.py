@@ -684,17 +684,17 @@ def test_wrap_tool_call_returns_error_tool_message_on_exception():
 
 
 def test_reconnect_card_stays_in_the_tool_artifact_and_only_guidance_reaches_the_model():
-    card = {"kind": "reconnect", "service_id": "gmail", "service_name": "Gmail", "scope": "personal", "owner_user_id": "self"}
+    card = {"kind": "reconnect", "service_id": "sample-mail", "service_name": "Sample Mail", "scope": "personal", "owner_user_id": "self"}
 
     class Reconnect(RuntimeError):
-        guidance = "Gmail needs reconnecting."
+        guidance = "Sample Mail needs reconnecting."
         tool_artifact = {"connection_card": card}
 
     def refuse(_request):
         raise Reconnect("refused")
 
-    message = ToolErrorHandlingMiddleware().wrap_tool_call(_request(name="my_gmail_read"), refuse)
-    assert message.content == "Error: Tool 'my_gmail_read' failed: Gmail needs reconnecting."
+    message = ToolErrorHandlingMiddleware().wrap_tool_call(_request(name="my_sample_mail_read"), refuse)
+    assert message.content == "Error: Tool 'my_sample_mail_read' failed: Sample Mail needs reconnecting."
     assert message.artifact == {"connection_card": card}
     assert message.status == "error"
 
@@ -823,7 +823,7 @@ def test_error_message_redacts_data_uri_payloads_case_insensitively(encode):
 
 
 def test_error_message_does_not_backtrack_quadratically_on_comma_free_text():
-    r"""The data-URI params window is bounded, so many `data:` starts stay linear.
+    r"""The data-URI params window is bounded, so many `data:` starts stay sample-board.
 
     `[^,\s]*` rescanned to the end of one comma-free run for every start
     position; 160K characters of crafted text took seconds before the bound.

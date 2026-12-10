@@ -216,11 +216,10 @@ jobs:
         if: matrix.scenario == 'agents'
         run: |
           candidate="${REHEARSAL_CANDIDATE_COMMIT:-$GITHUB_SHA}"
-          catalogue=$(git ls-tree --name-only "$candidate" -- backend/packages/harness/deerflow/mcp/service_catalog.json)
-          if [[ -z "$catalogue" ]]; then
-            echo "Candidate predates the service catalogue."
-            exit 0
-          fi
+          migration=backend/packages/harness/deerflow/persistence/migrations/versions/0060_connection_sign_in.py
+          test "$(git ls-tree --name-only "$candidate" -- "$migration")" = "$migration"
+          pack="$REHEARSAL_CANDIDATE_DIR/examples/product"
+          test -r "$pack/pack.json"
           older=$(awk '$1 == "backend" {print $2}' "$EVIDENCE/older-images.txt")
           [[ "$older" =~ ^ghcr\.io/altakleos/hartmesh-backend@sha256:[0-9a-f]{64}$ ]]
           data=$(mktemp -d "$TMPDIR/connection-sqlite.XXXXXX")
@@ -230,6 +229,7 @@ jobs:
             docker run --rm --pull never --network none --user "$(id -u):$(id -g)" \
               --workdir /app/backend -e PYTHONPATH=/app/backend -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 \
               --mount "type=bind,src=$data,dst=/data" \
+              --mount "type=bind,src=$pack,dst=/srv/hartmesh/operator/product,readonly" \
               --mount "type=bind,src=$support/_compose_connection_fixture.py,dst=/proof/_compose_connection_fixture.py,readonly" \
               --mount "type=bind,src=$support/_signed_sqlite_connection_upgrade.py,dst=/proof/_signed_sqlite_connection_upgrade.py,readonly" \
               --entrypoint /app/backend/.venv/bin/python "$image" /proof/_signed_sqlite_connection_upgrade.py "$operation" /data "$REHEARSAL_WAY_BACK"

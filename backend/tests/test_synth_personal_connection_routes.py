@@ -7,13 +7,13 @@ import httpx
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
+from support.service_examples import example_catalogue
 from test_agent_conversation_http import app_for
 from test_compose_user_assignment import account_storage as account_storage
 from test_compose_user_assignment import seated_accounts as seated_accounts
 from test_synth_account_commands import world as world
 
 from app.connections.service import build_service
-from deerflow.mcp.service_catalog import load_service_catalog
 from deerflow.persistence.service_connections.model import ConnectionServiceRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
 from deerflow.spaces.contract import PrincipalRef
@@ -29,10 +29,10 @@ def browser(world, monkeypatch, who, service=None):
 
 def installation(world):
     # Route reads borrow the synth's transaction, including the access check.
-    return build_service(SimpleNamespace(), environ={"HARTMESH_PROVIDER_KEYS_SECRET": "s" * 32}, sessions=sessionmaker(world.sf.kw["bind"].sync_engine), catalog=load_service_catalog(verification=True))
+    return build_service(SimpleNamespace(), environ={"HARTMESH_PROVIDER_KEYS_SECRET": "s" * 32}, sessions=sessionmaker(world.sf.kw["bind"].sync_engine), catalog=example_catalogue())
 
 
-def personal(db, service, owner, service_id="gmail"):
+def personal(db, service, owner, service_id="sample-mail"):
     return ServiceConnectionRepository(db).save_connection(
         service_id=service_id,
         scope="personal",
@@ -54,7 +54,7 @@ async def test_unknown_and_unshared_synths_answer_unavailable_before_connection_
         for ident in (agent.id, "0" * 32):
             path = f"/api/agent-instances/{ident}/my-connections"
             for method in ("GET", "PUT", "DELETE"):
-                response = await http.request(method, path + ("/gmail" if method != "GET" else ""))
+                response = await http.request(method, path + ("/sample-mail" if method != "GET" else ""))
                 assert response.status_code == 404 and response.json()["reason"] == "unavailable", (method, response.text)
 
 
@@ -66,28 +66,30 @@ async def test_only_the_readers_own_connections_are_listed_and_granted_with_or_w
     async with world.sf.begin() as db:
         for who in [world.owner, world.peer]:
             await db.run_sync(personal, service, who)
-        await db.run_sync(personal, service, world.owner, "linear")
-        db.add(ConnectionServiceRow(service_id="gmail", enabled=True, enabled_by="admin", enabled_at=datetime.now(UTC)))
+        await db.run_sync(personal, service, world.owner, "sample-board")
+        db.add(ConnectionServiceRow(service_id="sample-mail", enabled=True, enabled_by="admin", enabled_at=datetime.now(UTC)))
     path = f"/api/agent-instances/{agent.id}/my-connections"
     monkeypatch.setattr(app_config, "agent_connections_enabled", lambda: True)
     async with browser(world, monkeypatch, world.peer, service) as http:
         listing = await http.get(path)
         assert listing.status_code == 200, listing.text
         rows = listing.json()["connections"]
-        assert rows == [{"service_id": "gmail", "name": "Gmail", "account_label": f"{world.peer}@example.com", "state": "connected", "granted": False, "granted_at": None, "limited": True, "picture": None, "glyph": None, "limit_note": None}]
-        assert (await http.put(path + "/linear")).json()["reason"] == "not-connected"
-        assert (await http.put(path + "/gmail")).status_code == 204
+        assert rows == [
+            {"service_id": "sample-mail", "name": "Sample Mail", "account_label": f"{world.peer}@example.com", "state": "connected", "granted": False, "granted_at": None, "limited": True, "picture": None, "glyph": None, "limit_note": None}
+        ]
+        assert (await http.put(path + "/sample-board")).json()["reason"] == "not-connected"
+        assert (await http.put(path + "/sample-mail")).status_code == 204
         stamp = (await http.get(path)).json()["connections"][0]["granted_at"]
         assert stamp
-        assert (await http.put(path + "/gmail")).status_code == 204
+        assert (await http.put(path + "/sample-mail")).status_code == 204
         assert (await http.get(path)).json()["connections"][0]["granted_at"] == stamp
         await world.disable()
-        assert (await http.delete(path + "/gmail")).status_code == 204
-        assert (await http.delete(path + "/gmail")).status_code == 204
-        assert (await http.put(path + "/gmail")).status_code == 204
+        assert (await http.delete(path + "/sample-mail")).status_code == 204
+        assert (await http.delete(path + "/sample-mail")).status_code == 204
+        assert (await http.put(path + "/sample-mail")).status_code == 204
         monkeypatch.setattr(app_config, "agent_connections_enabled", lambda: False)
-        assert (await http.put(path + "/gmail")).json()["reason"] == "not-available"
-        assert (await http.delete(path + "/gmail")).status_code == 204
+        assert (await http.put(path + "/sample-mail")).json()["reason"] == "not-available"
+        assert (await http.delete(path + "/sample-mail")).status_code == 204
         assert not (await http.get(path)).json()["connections"][0]["granted"]
 
 
@@ -108,7 +110,7 @@ async def test_a_concurrent_withdrawal_never_leaves_personal_access_for_the_synt
     person = PrincipalRef("human", world.peer)
     async with world.sf.begin() as db:
         await db.run_sync(personal, svc, world.peer)
-        db.add(ConnectionServiceRow(service_id="gmail", enabled=True, enabled_by="admin", enabled_at=datetime.now(UTC)))
+        db.add(ConnectionServiceRow(service_id="sample-mail", enabled=True, enabled_by="admin", enabled_at=datetime.now(UTC)))
 
     ready, resume = threading.Event(), threading.Event()
     if grant_first:
@@ -143,12 +145,12 @@ async def test_a_concurrent_withdrawal_never_leaves_personal_access_for_the_synt
         async with world.sf() as db:
             # The production disconnect owns its transaction. The test service
             # borrows the async engine via SQLAlchemy's adapted sync connection.
-            await db.run_sync(lambda _: _remove(svc, "gmail", "personal", world.peer, False))
+            await db.run_sync(lambda _: _remove(svc, "sample-mail", "personal", world.peer, False))
         if revoke == "replace":
             async with world.sf.begin() as db:
                 await db.run_sync(personal, svc, world.peer)
 
-    grant = asyncio.create_task(change_personal_grant(world.service, svc, person, agent.id, "gmail", give=True))
+    grant = asyncio.create_task(change_personal_grant(world.service, svc, person, agent.id, "sample-mail", give=True))
     if not await asyncio.to_thread(ready.wait, 15):
         assert not grant.done(), repr(grant.exception())
         pytest.fail("grant did not reach the test barrier")
@@ -184,7 +186,7 @@ async def test_disconnected_retired_and_switched_off_services_retain_only_their_
     async with world.sf.begin() as db:
         row_id = await db.run_sync(personal, svc, world.owner)
         await db.run_sync(personal, svc, world.owner, "retired")
-        db.add(ConnectionServiceRow(service_id="gmail", enabled=True, enabled_by="admin", enabled_at=datetime.now(UTC)))
+        db.add(ConnectionServiceRow(service_id="sample-mail", enabled=True, enabled_by="admin", enabled_at=datetime.now(UTC)))
     path = f"/api/agent-instances/{synth.id}/my-connections"
     monkeypatch.setattr(app_config, "agent_connections_enabled", lambda: True)
     async with browser(world, monkeypatch, world.owner, svc) as http:
@@ -196,13 +198,13 @@ async def test_disconnected_retired_and_switched_off_services_retain_only_their_
         async with world.sf.begin() as db:
             row = await db.get(ServiceConnectionRow, row_id)
             row.state, row.state_reason = "needs-reconnect", "token-refused"
-        assert (await http.put(path + "/gmail")).status_code == 204
+        assert (await http.put(path + "/sample-mail")).status_code == 204
         rows = (await http.get(path)).json()["connections"]
-        assert [(r["service_id"], r["state"], r["granted"]) for r in rows] == [("gmail", "needs-reconnect", True), ("retired", "no-longer-offered", False)]
-        assert rows[0]["limited"] == (svc.catalog.entry("gmail").tools.personal is not None)
+        assert [(r["service_id"], r["state"], r["granted"]) for r in rows] == [("sample-mail", "needs-reconnect", True), ("retired", "no-longer-offered", False)]
+        assert rows[0]["limited"] == (svc.catalog.entry("sample-mail").tools.personal is not None)
         async with world.sf.begin() as db:
-            (await db.get(ConnectionServiceRow, "gmail")).enabled = False
-        assert (await http.put(path + "/gmail")).json()["reason"] == "service-off"
+            (await db.get(ConnectionServiceRow, "sample-mail")).enabled = False
+        assert (await http.put(path + "/sample-mail")).json()["reason"] == "service-off"
         row = (await http.get(path)).json()["connections"][0]
         assert row["state"] == "switched-off" and row["granted"]
-        assert (await http.delete(path + "/gmail")).status_code == 204
+        assert (await http.delete(path + "/sample-mail")).status_code == 204

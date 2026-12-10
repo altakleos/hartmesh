@@ -10,13 +10,13 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
+from support.service_examples import example_catalogue
 
 from app.connections.cipher import connections_cipher
 from app.connections.probes import _check_target
 from app.connections.service import ConnectionRefusal, build_service
 from app.connections.sign_in import _entry
 from deerflow.agent_instances.connection_tools import ConnectionRefused
-from deerflow.mcp.service_catalog import load_service_catalog
 from deerflow.mcp.service_connections import ServiceConnectionUnavailable
 from deerflow.persistence.postgres_schema import dsn_with_search_path
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
@@ -48,10 +48,10 @@ def installation(request, tmp_path):
     sessions = sessionmaker(engine, expire_on_commit=False)
     raw = {"mcpServers": {}}
 
-    def build(host="https://app.example.org", secret=SECRET, previous=None, verification=True, backend=request.param):
+    def build(host="https://app.example.org", secret=SECRET, previous=None, verification=True, backend=request.param, catalog=None):
         env = {"HARTMESH_PROVIDER_KEYS_SECRET": secret or "", "HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS": previous or ""}
         cfg = SimpleNamespace(database=SimpleNamespace(backend=backend), connection_sign_in=SimpleNamespace(public_base_url=host, verification=verification))
-        return build_service(cfg, environ=env, sessions=sessions if backend in {"sqlite", "postgres"} else None, read_extensions=lambda: raw)
+        return build_service(cfg, environ=env, sessions=sessions if backend in {"sqlite", "postgres"} else None, read_extensions=lambda: raw, catalog=catalog or example_catalogue(verification=verification))
 
     try:
         yield build, sessions, raw
@@ -66,7 +66,7 @@ def _rows(service):
     return {row["service_id"]: row for row in service.services()["services"]}
 
 
-def _seed(session, identifier, *, service="gmail", owner=None, secret=SECRET, reason=None, client_id="google-app"):
+def _seed(session, identifier, *, service="sample-mail", owner=None, secret=SECRET, reason=None, client_id="sample-suite-app"):
     cipher = connections_cipher({"HARTMESH_PROVIDER_KEYS_SECRET": secret})
     row = ServiceConnectionRow(
         id=identifier,
@@ -101,28 +101,28 @@ def test_availability_precedence_and_operator_preparation_without_a_secret(insta
     assert build().reason is None
     service = build(secret=None)
     assert service.feature("ana", False) == dict(enabled=False, reason="no-secret", verification=True, attention=0)
-    assert service.set_enabled("gmail", True, "host:operator", operator=True)["verdict"] == "enabled"
+    assert service.set_enabled("sample-mail", True, "host:operator", operator=True)["verdict"] == "enabled"
     with pytest.raises(ConnectionRefusal, match="Connections cannot be made") as denied:
-        service.set_enabled("gmail", False, "ana")
+        service.set_enabled("sample-mail", False, "ana")
     assert denied.value.extra == {"cause": "no-secret"}
-    assert service.set_enabled("gmail", True, "another", operator=True)["verdict"] == "already_enabled"
+    assert service.set_enabled("sample-mail", True, "another", operator=True)["verdict"] == "already_enabled"
     with sessions() as session:
-        assert session.get(ConnectionServiceRow, "gmail").enabled_by == "host:operator"
+        assert session.get(ConnectionServiceRow, "sample-mail").enabled_by == "host:operator"
     with pytest.raises(ConnectionRefusal, match="Connections cannot be made"):
-        build(host=None).set_client("google", "id", "secret", "ana")
+        build(host=None).set_client("sample-suite", "id", "secret", "ana")
 
 
 def test_unverified_removed_and_colliding_services_have_distinct_operator_outcomes(installation):
     """Unverified entries stay hidden to customers and a name from either reserved spelling blocks enabling."""
     build, sessions, raw = installation
     normal = build(verification=False)
-    assert {item["status"] for item in normal.services()["services"]} == {"unverified"}
-    assert len(_rows(normal)) == len(load_service_catalog().valid_entries())
+    assert {item["status"] for item in normal.services()["services"]} == {"unverified", "off"}
+    assert len(_rows(normal)) == len(example_catalogue(verification=False).valid_entries())
     with pytest.raises(ConnectionRefusal) as problem:
-        normal.set_enabled("gmail", True, "ana")
+        normal.set_enabled("sample-notes", True, "ana")
     assert problem.value.reason == "service-unknown"
     with pytest.raises(ConnectionRefusal) as problem:
-        normal.set_enabled("gmail", True, "host:operator", operator=True)
+        normal.set_enabled("sample-notes", True, "host:operator", operator=True)
     assert "unverified" in problem.value.operator_message
     with sessions.begin() as session:
         _seed(session, "old", service="former")
@@ -130,67 +130,67 @@ def test_unverified_removed_and_colliding_services_have_distinct_operator_outcom
     with pytest.raises(ConnectionRefusal) as problem:
         normal.set_enabled("former", True, "host:operator", operator=True)
     assert problem.value.reason == "no-longer-offered"
-    for name in ("gmail", "my_gmail"):
+    for name in ("sample-mail", "my_sample-mail"):
         raw["mcpServers"] = {name: {}}
         with pytest.raises(ConnectionRefusal) as problem:
-            build().set_enabled("gmail", True, "ana")
+            build().set_enabled("sample-mail", True, "ana")
         assert problem.value.reason == "name-taken" and problem.value.extra["name"] == name
 
 
 def test_shared_setup_scope_union_rotation_refusal_and_address_confirmation(installation):
-    """Both Google services share one encrypted client and keeping the secret requires the same client id."""
+    """Both Sample Suite services share one encrypted client and keeping the secret requires the same client id."""
     build, sessions, _ = installation
     service = build()
-    service.set_enabled("google-calendar", True, "admin")
-    result = service.set_enabled("gmail", True, "admin")
+    service.set_enabled("sample-calendar", True, "admin")
+    result = service.set_enabled("sample-mail", True, "admin")
     assert result["status"] == "being-set-up" and result["setup"]["state"] == "needed"
-    expected_scopes = list(dict.fromkeys(scope for entry in service.catalog.valid_entries() if entry.client_key == "google" for scope in entry.scopes))
+    expected_scopes = list(dict.fromkeys(scope for entry in service.catalog.valid_entries() if entry.client_key == "sample-suite" for scope in entry.scopes))
     assert result["setup"]["scopes"] == expected_scopes
-    saved = service.set_client("google", "first", "saved-secret", "admin")
+    saved = service.set_client("sample-suite", "first", "saved-secret", "admin")
     assert saved["client_id"] == "first" and "saved-secret" not in str(saved)
     with sessions.begin() as session:
-        row = session.get(ConnectionClientRow, "google")
+        row = session.get(ConnectionClientRow, "sample-suite")
         assert "saved-secret" not in row.client_secret_enc
         row.refused_at = NOW
-    assert _rows(service)["gmail"]["setup"] == "refused"
+    assert _rows(service)["sample-mail"]["setup"] == "refused"
     for current, state in ((service, "refused"), (build(secret=PREVIOUS), "unreadable")):
-        admin_view = current.service_view("gmail", "admin", True)
+        admin_view = current.service_view("sample-mail", "admin", True)
         assert admin_view["setup"]["state"] == state
         assert admin_view["setup"]["client_id"] == "first"
-        assert "setup" not in current.service_view("gmail", "ana", False)
+        assert "setup" not in current.service_view("sample-mail", "ana", False)
     assert service.feature("admin", True)["attention"] == 1
     assert service.feature("ana", False)["attention"] == 0
-    assert service.set_client("google", "first", None, "admin", operator=True)["verdict"] == "replaced"
+    assert service.set_client("sample-suite", "first", None, "admin", operator=True)["verdict"] == "replaced"
     renamed = build(host="https://renamed.example")
-    assert _rows(renamed)["google-calendar"]["setup"] == "address-changed"
-    assert renamed.service_view("google-calendar", "admin", True)["setup"]["client_id"] == "first"
-    updated = build(host="https://renamed.example").set_client("google", "first", None, "admin")
+    assert _rows(renamed)["sample-calendar"]["setup"] == "address-changed"
+    assert renamed.service_view("sample-calendar", "admin", True)["setup"]["client_id"] == "first"
+    updated = build(host="https://renamed.example").set_client("sample-suite", "first", None, "admin")
     assert updated["redirect_uri"] == "https://renamed.example/api/connections/callback"
     with pytest.raises(ConnectionRefusal) as problem:
-        service.set_client("google", "changed", None, "admin")
+        service.set_client("sample-suite", "changed", None, "admin")
     assert problem.value.reason == "setup-needed"
-    assert _rows(build(secret=PREVIOUS))["gmail"]["setup"] == "unreadable"
+    assert _rows(build(secret=PREVIOUS))["sample-mail"]["setup"] == "unreadable"
     with pytest.raises(ConnectionRefusal):
-        build(secret=PREVIOUS).set_client("google", "first", None, "admin")
+        build(secret=PREVIOUS).set_client("sample-suite", "first", None, "admin")
     with sessions.begin() as session:
         _seed(session, "a", owner="ana", client_id="first")
         _seed(session, "b", owner="ben", service="former", client_id="first")
-    assert service.set_client("google", "next", "new-secret", "admin", operator=True)["connections"] == 1
-    assert service.clear_client("google", operator=True)["verdict"] == "cleared"
-    assert service.clear_client("google", operator=True)["verdict"] == "already_clear"
+    assert service.set_client("sample-suite", "next", "new-secret", "admin", operator=True)["connections"] == 1
+    assert service.clear_client("sample-suite", operator=True)["verdict"] == "cleared"
+    assert service.clear_client("sample-suite", operator=True)["verdict"] == "already_clear"
 
 
 def test_status_is_read_only_and_startup_rewraps_values_and_removes_expired_returns(installation, caplog):
     """Only startup rewrites previous ciphertext and clears old state across users, even with another unreadable row."""
     build, sessions, _ = installation
     old = build(secret=PREVIOUS)
-    old.set_client("google", "google-app", "saved-secret", "ana")
-    old.set_enabled("gmail", True, "ana")
+    old.set_client("sample-suite", "sample-suite-app", "saved-secret", "ana")
+    old.set_enabled("sample-mail", True, "ana")
     with sessions.begin() as session:
         _seed(session, "usable", secret=PREVIOUS, owner="ana")
         _seed(session, "broken", secret="z" * 40, owner="ben")
         for key, offset in (("expired", -2), ("younger", 1)):
-            session.add(ServiceSignInRow(state_hash=key, user_id=key, service_id="gmail", scope="personal", client_id="id", code_verifier_enc="opaque", return_to="/workspace", created_at=NOW, expires_at=NOW + timedelta(days=offset)))
+            session.add(ServiceSignInRow(state_hash=key, user_id=key, service_id="sample-mail", scope="personal", client_id="id", code_verifier_enc="opaque", return_to="/workspace", created_at=NOW, expires_at=NOW + timedelta(days=offset)))
     service = build(previous=PREVIOUS)
     status = service.status()
     assert status["values"] == {"current": 0, "previous": 3, "unreadable": 2}
@@ -213,20 +213,20 @@ def test_feature_attention_and_service_view_only_show_the_callers_data(installat
     """Changing role changes actionable counts and hides the account behind the company connection."""
     build, sessions, _ = installation
     service = build()
-    service.set_enabled("gmail", True, "admin")
+    service.set_enabled("sample-mail", True, "admin")
     with sessions.begin() as session:
         _seed(session, "ana", owner="ana", reason="token-refused")
         _seed(session, "ben", owner="ben", reason="token-refused")
         _seed(session, "company", reason="token-refused")
     assert service.feature("ana", False)["attention"] == 0
     assert service.feature("ana", True)["attention"] == 2
-    service.set_client("google", "google-app", "saved-secret", "admin")
+    service.set_client("sample-suite", "sample-suite-app", "saved-secret", "admin")
     assert service.feature("ana", False)["attention"] == 1
     assert service.feature("nobody", True)["attention"] == 1
-    row = service.service_view("gmail", "nobody", False)
+    row = service.service_view("sample-mail", "nobody", False)
     assert row["company"] == {"state": "needs-reconnect"}
     assert row["personal"] is None and "setup" not in row
-    assert service.service_view("gmail", "ana", True)["personal"]["state_reason"] == "token-refused"
+    assert service.service_view("sample-mail", "ana", True)["personal"]["state_reason"] == "token-refused"
 
 
 @pytest.mark.parametrize("host", ["https://127.0.0.1", "https://localhost", "https://[broken", "https://app.example:443", "http://app.example", "https://a..example"])
@@ -242,22 +242,22 @@ def test_opening_credentials_rewraps_previous_values_without_changing_the_accoun
     """Reads at use rotate only matching ciphertext; a stale read cannot overwrite a newer client or account."""
     build, sessions, _ = installation
     old = build(secret=PREVIOUS)
-    old.set_client("google", "app", "first", "admin")
+    old.set_client("sample-suite", "app", "first", "admin")
     with sessions.begin() as session:
         _seed(session, "a", owner="ana", secret=PREVIOUS)
     service = build(previous=PREVIOUS)
     with sessions() as session:
-        client = session.get(ConnectionClientRow, "google")
+        client = session.get(ConnectionClientRow, "sample-suite")
         row = session.get(ServiceConnectionRow, "a")
         session.expunge_all()
     assert service.store.open_client_secret(client) == "first"
     assert service.store.open_connection_secrets(row) == ("secret-access", "secret-renewal")
     assert service.status()["values"] == {"current": 3, "previous": 0, "unreadable": 0}
-    service.set_client("google", "new", "second", "admin")
+    service.set_client("sample-suite", "new", "second", "admin")
     assert service.store.open_client_secret(client) is None
     assert service.store.open_connection_secrets(row) is None
     with sessions() as session:
-        assert service.store.inspect_client(session.get(ConnectionClientRow, "google")).key == "second"
+        assert service.store.inspect_client(session.get(ConnectionClientRow, "sample-suite")).key == "second"
         assert session.get(ServiceConnectionRow, "a").version == 2
 
 
@@ -300,29 +300,29 @@ async def test_offer_rechecks_current_person_setup_and_switches_at_each_call(ins
         for model in (UserRow, DisabledIdentityRow):
             model.__table__.create(db.connection())
         db.add_all([UserRow(id=owner, email=f"{owner}@example.test") for owner in ("ana", "ben")])
-    for slug in ("gmail", "notion", "stripe"):
+    for slug in ("sample-mail", "sample-notes", "sample-pay"):
         service.set_enabled(slug, True, "admin")
     with suggestion_source(service.suggestible_entries):
         tool, prompt = connection_suggestion("ana", product="Workspace", channel=None)
-        assert "- notion:" in prompt and "- gmail:" not in prompt and "- stripe:" not in prompt
-        service.set_client("google", "id", "secret", "admin")
+        assert "- sample-notes:" in prompt and "- sample-mail:" not in prompt and "- sample-pay:" not in prompt
+        service.set_client("sample-suite", "id", "secret", "admin")
         with sessions.begin() as db:
             _seed(db, "bens-row", owner="ben")
         tool, prompt = connection_suggestion("ana", product="Workspace", channel=None)
-        assert "- gmail:" in prompt
-        assert "- gmail:" not in connection_suggestion("ben", product="Workspace", channel=None)[1]
-        call = {"type": "tool_call", "name": "suggest_connection", "args": {"service_id": "gmail"}, "id": "call"}
+        assert "- sample-mail:" in prompt
+        assert "- sample-mail:" not in connection_suggestion("ben", product="Workspace", channel=None)[1]
+        call = {"type": "tool_call", "name": "suggest_connection", "args": {"service_id": "sample-mail"}, "id": "call"}
         result = await tool.ainvoke(call)
-        assert result.artifact == {"connection_card": {"kind": "connect", "service_id": "gmail", "service_name": "Gmail"}}
+        assert result.artifact == {"connection_card": {"kind": "connect", "service_id": "sample-mail", "service_name": "Sample Mail"}}
         with bind_authenticated_user("ben"):
             assert (await tool.ainvoke(call)).artifact is None
         channel, _ = connection_suggestion("ana", product="Workspace", channel="telegram")
         result = await channel.ainvoke(call)
         assert result.artifact is None and "in Workspace on the web" in result.content
-        service.set_enabled("gmail", False, "admin")
+        service.set_enabled("sample-mail", False, "admin")
         result = await tool.ainvoke(call)
-        assert result.artifact is None and result.content == "gmail cannot be offered. Do not suggest it again in this run."
-        service.set_enabled("gmail", True, "admin")
+        assert result.artifact is None and result.content == "sample-mail cannot be offered. Do not suggest it again in this run."
+        service.set_enabled("sample-mail", True, "admin")
         with sessions.begin() as db:
             db.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject="ana", disabled_at=NOW))
         assert (await tool.ainvoke(call)).artifact is None

@@ -62,18 +62,18 @@ def test_operator_switches_the_named_service_and_receives_its_verdict(command, e
 def test_set_client_reads_only_standard_input_and_keeps_optional_secret(input_value, expected, service, monkeypatch, capsys):
     """Remove one trailing line break, preserve spaces and pass empty input as a request to retain the secret."""
     monkeypatch.setattr(sys, "stdin", StringIO(input_value))
-    service.set_client.return_value = {"client_key": "google", "client_id": "test-id", "services": ["calendar"], "connections": 0, "verdict": "set"}
-    result = invoke(["set-client", "google", "--client-id", "test-id"], capsys)
-    service.set_client.assert_called_once_with("google", "test-id", expected, actor="host:operator", operator=True)
+    service.set_client.return_value = {"client_key": "sample-suite", "client_id": "test-id", "services": ["calendar"], "connections": 0, "verdict": "set"}
+    result = invoke(["set-client", "sample-suite", "--client-id", "test-id"], capsys)
+    service.set_client.assert_called_once_with("sample-suite", "test-id", expected, actor="host:operator", operator=True)
     assert result["verdict"] == "set" and result["returncode"] == 0
     assert "private secret" not in json.dumps(result)
 
 
 def test_clear_client_returns_the_count_of_connections_affected(service, capsys):
     """Clearing an absent client returns the shared service's idempotent success."""
-    service.clear_client.return_value = {"client_key": "google", "services": ["calendar"], "verdict": "already_clear", "connections": 0}
-    result = invoke(["clear-client", "google"], capsys)
-    service.clear_client.assert_called_once_with("google", operator=True)
+    service.clear_client.return_value = {"client_key": "sample-suite", "services": ["calendar"], "verdict": "already_clear", "connections": 0}
+    result = invoke(["clear-client", "sample-suite"], capsys)
+    service.clear_client.assert_called_once_with("sample-suite", operator=True)
     assert result["verdict"] == "already_clear" and result["returncode"] == 0
 
 
@@ -81,13 +81,13 @@ def test_clear_client_returns_the_count_of_connections_affected(service, capsys)
 def test_invalid_client_input_is_refused_without_printing_or_saving_it(client_id, secret, service, monkeypatch, capsys):
     """Secrets and IDs must fit their single-line fields, before any database write."""
     monkeypatch.setattr(sys, "stdin", StringIO(secret))
-    result = invoke(["set-client", "google", "--client-id", client_id], capsys)
+    result = invoke(["set-client", "sample-suite", "--client-id", client_id], capsys)
     assert result["returncode"] == 1 and result["note"] == "refused; nothing was changed"
     assert "private secret" not in json.dumps(result)
     service.set_client.assert_not_called()
 
 
-@pytest.mark.parametrize("arguments", [[], ["private secret"], ["enable"], ["--help"], ["status", "private secret"], ["set-client", "google", "--client-id", "id", "--secret", "private secret"]])
+@pytest.mark.parametrize("arguments", [[], ["private secret"], ["enable"], ["--help"], ["status", "private secret"], ["set-client", "sample-suite", "--client-id", "id", "--secret", "private secret"]])
 def test_malformed_commands_print_one_refusal_without_echoing_values(arguments, service, capsys):
     """Unrecognized arguments, including a secret passed on the command line, never appear in diagnostics."""
     result = invoke(arguments, capsys)
@@ -100,7 +100,7 @@ def test_unexpected_failure_cannot_print_database_parameters_or_stdin(service, m
     """An exception from saving a secret may contain SQL parameters, which are never echoed."""
     service.set_client.side_effect = RuntimeError("database parameters included private secret")
     monkeypatch.setattr(sys, "stdin", StringIO("private secret"))
-    result = invoke(["set-client", "google", "--client-id", "id"], capsys)
+    result = invoke(["set-client", "sample-suite", "--client-id", "id"], capsys)
     assert result["returncode"] == 1 and result["note"] == "refused; nothing was changed"
     assert "private secret" not in json.dumps(result)
 

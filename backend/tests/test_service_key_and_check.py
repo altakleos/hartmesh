@@ -19,7 +19,7 @@ async def test_key_probe_before_storage_and_public_host_outage(installation, mon
 
     build, sessions, _ = installation
     service = build(host=None)
-    service.set_enabled("stripe", True, "ana")
+    service.set_enabled("sample-pay", True, "ana")
     for model in (UserRow, DisabledIdentityRow):
         model.__table__.create(sessions.kw["bind"], checkfirst=True)
     with sessions.begin() as db:
@@ -30,11 +30,11 @@ async def test_key_probe_before_storage_and_public_host_outage(installation, mon
     async def check(service_id, provided):
         with sessions() as db:
             seen.append(db.query(ServiceConnectionRow).count())
-        assert service_id == "stripe" and provided == values
+        assert service_id == "sample-pay" and provided == values
         return ["read"]
 
     monkeypatch.setattr(probes, "probe_service_key", check)
-    view = await probes.put_key(service, "stripe", "ana", values)
+    view = await probes.put_key(service, "sample-pay", "ana", values)
     assert seen == [0] and view["method"] == "key" and view["state"] == "connected"
     assert not any(v in json.dumps(view) for v in values.values())
     with sessions() as db:
@@ -49,15 +49,15 @@ async def test_check_selects_only_the_owner_and_verification_never_leaks_names(i
 
     build, sessions, _ = installation
     service = build(verification=True)
-    service.set_enabled("gmail", True, "admin")
+    service.set_enabled("sample-mail", True, "admin")
     with sessions.begin() as db:
         _seed(db, "a" * 32, owner="ana")
         _seed(db, "b" * 32, owner="ben")
     check = AsyncMock(return_value={"state": "connected", "tool_count": 2, "tool_names": ["read", "write"], "problem": None})
     monkeypatch.setattr(probes, "probe_connection", check)
-    result = await probes.check(service, "gmail", "personal", "ana")
+    result = await probes.check(service, "sample-mail", "personal", "ana")
     assert result["tool_names"] == ["read", "write"]
     check.assert_awaited_once_with("a" * 32, verification=True)
     with pytest.raises(ConnectionRefusal, match="connection") as missing:
-        await probes.check(service, "gmail", "personal", "other")
+        await probes.check(service, "sample-mail", "personal", "other")
     assert missing.value.reason == "not-connected"

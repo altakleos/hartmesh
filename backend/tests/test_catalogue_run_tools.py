@@ -10,8 +10,8 @@ from deerflow.agent_instances import connections
 from deerflow.config.extensions_config import McpServerConfig
 
 
-def definition(row_id="c" * 32, *, service="gmail", state=None, scope="company"):
-    name = "Gmail" if service == "gmail" else service
+def definition(row_id="c" * 32, *, service="sample-mail", state=None, scope="company"):
+    name = "Sample Mail" if service == "sample-mail" else service
     return McpServerConfig(
         type="http",
         url="https://example.test/mcp" if state != "no-longer-offered" else None,
@@ -27,12 +27,12 @@ def test_company_switch_follows_only_the_current_database_row(tmp_path, monkeypa
     file.write_text('{"mcpServers":{}}', encoding="utf-8")
     monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(file))
     current = definition()
-    monkeypatch.setattr(connections, "_stored_company_definitions", lambda: {"gmail": current})
+    monkeypatch.setattr(connections, "_stored_company_definitions", lambda: {"sample-mail": current})
     [item] = connections.list_connections("synth", manager=True)
-    assert item["service_name"] == "Gmail" and item["service_id"] == "gmail" and item["account_label"] is None
+    assert item["service_name"] == "Sample Mail" and item["service_id"] == "sample-mail" and item["account_label"] is None
     connections.change_grant("synth", item["id"], "owner", give=True)
     assert list(json.loads(file.read_text())["mcpServers"]) == []
-    assert connections.list_connections("synth", manager=False) == [{"name": "gmail", "service_name": "Gmail", "host": "example.test", "picture": None, "glyph": None}]
+    assert connections.list_connections("synth", manager=False) == [{"name": "sample-mail", "service_name": "Sample Mail", "host": "example.test", "picture": None, "glyph": None}]
     for state, grantable in [("needs-reconnect", True), ("switched-off", True), ("no-longer-offered", False)]:
         current = definition(state=state)
         [item] = connections.list_connections("synth", manager=True)
@@ -44,8 +44,8 @@ def test_company_switch_follows_only_the_current_database_row(tmp_path, monkeypa
 
 
 def test_by_address_names_take_precedence_and_stored_personal_rows_never_enter_company_grants(monkeypatch):
-    monkeypatch.setattr(connections, "_stored_company_definitions", lambda: {"gmail": definition()})
-    rows = list(connections._connections({"mcpServers": {"gmail": {"type": "http", "url": "https://legacy.example"}}}))
+    monkeypatch.setattr(connections, "_stored_company_definitions", lambda: {"sample-mail": definition()})
+    rows = list(connections._connections({"mcpServers": {"sample-mail": {"type": "http", "url": "https://legacy.example"}}}))
     assert len(rows) == 1 and rows[0].server.url == "https://legacy.example"
 
 
@@ -55,12 +55,12 @@ async def test_run_discovery_loads_both_scopes_without_crossing_a_file_name(monk
 
     company = definition()
     personal = definition("b" * 32, scope="personal")
-    tool = SimpleNamespace(name="my_gmail_read")
+    tool = SimpleNamespace(name="my_sample_mail_read")
     discover = AsyncMock(return_value=SimpleNamespace(tools=[tool], reason=None, definition=personal))
     monkeypatch.setattr(service_tools, "discover_service_connection", discover)
-    tools, config = await service_tools.discover_available({"gmail": company, "my_gmail": personal}, {"gmail"})
-    assert tools == [tool] and list(config.mcp_servers) == ["my_gmail"]
-    discover.assert_awaited_once_with("my_gmail", expected_definition=personal)
+    tools, config = await service_tools.discover_available({"sample-mail": company, "my_sample-mail": personal}, {"sample-mail"})
+    assert tools == [tool] and list(config.mcp_servers) == ["my_sample-mail"]
+    discover.assert_awaited_once_with("my_sample-mail", expected_definition=personal)
 
 
 def test_forged_file_metadata_does_not_issue_a_stored_connection(monkeypatch):

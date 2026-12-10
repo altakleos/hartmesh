@@ -390,11 +390,11 @@ def reply(body: dict[str, Any]) -> dict[str, Any]:
 
 
 def personal_sender_reply(phase, call_id, offered, tail):
-    name = "my_gmail_get_message"
+    name = "my_sample_mail_read_message"
     if phase == "withdrawn":
-        if tail or any(tool.startswith("my_gmail_") for tool in offered):
+        if tail or any(tool.startswith("my_sample_mail_") for tool in offered):
             raise ValueError("Withdrawn personal account still has tools")
-        return {"content": "Personal Gmail is unavailable."}
+        return {"content": "Personal Sample Mail is unavailable."}
     if name not in offered:
         raise ValueError("Sender's personal read tool is missing")
     if not tail:

@@ -6,7 +6,6 @@ import hashlib
 import json
 import logging
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
@@ -14,6 +13,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.orm import sessionmaker
 from support.service_endpoint_stub import Reply, ServiceEndpointStub, route_service_stubs
+from support.service_examples import EXAMPLE_PACK
 
 from app.connections.accounts import disconnect, read_connections
 from app.connections.cipher import connections_cipher
@@ -22,37 +22,36 @@ from app.connections.sign_in import callback, start
 from app.connections.store import ConnectionRefusal, ConnectionStore
 from deerflow.agent_instances.connections import catalogue_binding
 from deerflow.mcp.personal_network import personal_httpx_client_factory
-from deerflow.mcp.service_catalog import load_service_catalog
+from deerflow.mcp.service_catalog import load_service_pack
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
 from deerflow.persistence.user.access import DisabledIdentityRow
 from deerflow.persistence.user.model import UserRow
 
 RETURN = "https://workspace.example/api/connections/callback"
-PACKAGED = Path(__file__).resolve().parents[1] / "packages/harness/deerflow/mcp/service_catalog.json"
 
 
-@pytest.fixture(params=["notion", "gmail"])
+@pytest.fixture(params=["sample-notes", "sample-mail"])
 def install(request, tmp_path, monkeypatch):
     with ServiceEndpointStub(request.param) as provider:
         route_service_stubs(monkeypatch, provider)
-        entries = json.loads(PACKAGED.read_text(encoding="utf-8"))["services"]
-        entry = next(e for e in entries if e["id"] == request.param)
+        entry = json.loads((EXAMPLE_PACK / "services" / f"{request.param}.json").read_text(encoding="utf-8"))
         for field, endpoint in dict(mcp_url="mcp", authorization_endpoint="authorize", token_endpoint="token", registration_endpoint="register", revocation_endpoint="revoke", resource="mcp").items():
-            if entry[field] is not None:
+            if entry.get(field) is not None:
                 entry[field] = provider.endpoint(endpoint)
         entry["issuer"] = provider.origin
-        if request.param in {"gmail", "notion"}:
-            entry["account_label"] = {"from": "id-token", "claim": "email"}
-            entry["scopes"].append("openid")
-        file = tmp_path / "service_catalog.json"
-        file.write_text(json.dumps({"version": 1, "services": [entry]}), encoding="utf-8")
+        entry["account_label"] = {"from": "id-token", "claim": "email"}
+        entry.setdefault("scopes", []).append("openid")
+        pack = tmp_path / "product"
+        (pack / "services").mkdir(parents=True)
+        (pack / "pack.json").write_bytes((EXAMPLE_PACK / "pack.json").read_bytes())
+        (pack / "services" / f"{request.param}.json").write_text(json.dumps(entry), encoding="utf-8")
         engine = sa.create_engine(f"sqlite:///{tmp_path / 'app.db'}", connect_args={"timeout": 30})
         for row in [UserRow, DisabledIdentityRow, ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow]:
             row.__table__.create(engine)
         try:
             sessions = sessionmaker(engine)
             cipher = connections_cipher({"HARTMESH_PROVIDER_KEYS_SECRET": "A" * 40})
-            service = ConnectionService(ConnectionStore(sessions, cipher, load_service_catalog(path=file, verification=True)), verification=True, return_address=RETURN, secret="set", read_extensions=lambda: {})
+            service = ConnectionService(ConnectionStore(sessions, cipher, load_service_pack(pack, verification=True)), verification=True, return_address=RETURN, secret="set", read_extensions=lambda: {})
             with sessions.begin() as db:
                 db.add(UserRow(id="manager", email="manager@example.com", system_role="admin"))
                 db.add(ConnectionServiceRow(service_id=provider.profile, enabled=True, enabled_by="admin", enabled_at=datetime.now(UTC)))
@@ -122,7 +121,7 @@ async def test_sign_in_reconnect_and_disconnect_keep_the_proof_and_credentials_a
         assert read_connections(service, "ana", False, returned=True)["returned"] is None
     cancelled = await disconnect(service, install.slug, scope="personal", user="ana", administrator=False)
     requests = provider.bodies(urlsplit(provider.endpoint("revoke")).path)
-    if install.slug == "gmail":
+    if install.slug == "sample-mail":
         assert cancelled is None and not requests
     else:
         assert cancelled is True
@@ -135,8 +134,8 @@ async def test_sign_in_reconnect_and_disconnect_keep_the_proof_and_credentials_a
         assert all(secret.encode() not in contents for contents in files)
     with install.sessions() as db:
         assert db.scalars(sa.select(ServiceConnectionRow)).all() == []
-        if provider.profile == "notion":
-            assert db.get(ConnectionClientRow, "notion").client_secret_enc is None
+        if provider.profile == "sample-notes":
+            assert db.get(ConnectionClientRow, "sample-notes").client_secret_enc is None
             assert len(provider.bodies("/register")) == 1
 
 
@@ -171,7 +170,7 @@ async def test_wrong_user_expiry_role_loss_and_denial_do_not_exchange(install):
 async def test_refused_registration_or_replaced_client_never_creates_partial_access(install):
     """Only the administrator sees service details. A rejected client is tagged and its replacement starts with fresh registration."""
     provider, service = install.provider, install.service
-    if install.slug == "notion":
+    if install.slug == "sample-notes":
         for administrator, reply in (
             (False, Reply(401, {"error": "bad_registration", "error_description": "some details"})),
             (True, Reply(400, {"error": "bad_registration", "error_description": "some details"})),
@@ -200,11 +199,11 @@ async def test_refused_registration_or_replaced_client_never_creates_partial_acc
         assert registration.refused_at
         assert db.scalars(sa.select(ServiceConnectionRow)).all() == []
     provider.exchange_reply = None
-    if install.slug == "gmail":
+    if install.slug == "sample-mail":
         with pytest.raises(ConnectionRefusal) as refused:
             await begin(install)
         assert refused.value.reason == "setup-needed"
-        service.set_client("google", provider.client_id, provider.client_secret, "admin")
+        service.set_client("sample-suite", provider.client_id, provider.client_secret, "admin")
         assert await begin(install)
     else:
         assert await begin(install)
@@ -246,7 +245,7 @@ async def test_endpoint_redirects_and_transport_refusal_leave_existing_credentia
     assert not any("well-known" in path for _, path in provider.calls())
     provider.redirects.clear()
     provider.revocation_status = 500
-    assert await disconnect(service, install.slug, scope="personal", user="ana", administrator=False) is (None if install.slug == "gmail" else False)
+    assert await disconnect(service, install.slug, scope="personal", user="ana", administrator=False) is (None if install.slug == "sample-mail" else False)
     with install.sessions() as db:
         assert db.scalars(sa.select(ServiceConnectionRow)).all() == []
 
@@ -303,7 +302,7 @@ async def test_settings_and_direct_removal_only_reveal_the_callers_personal_conn
     path.write_text(json.dumps(raw), encoding="utf-8")
     svc.read_extensions = lambda: json.loads(path.read_text(encoding="utf-8"))
     assert read_connections(svc, "manager", True)["services"][0]["company"]["agent_count"] == 1
-    assert await disconnect(svc, install.slug, scope="company", user="manager", administrator=True) is (None if install.slug == "gmail" else True)
+    assert await disconnect(svc, install.slug, scope="company", user="manager", administrator=True) is (None if install.slug == "sample-mail" else True)
     remaining = path.read_text(encoding="utf-8")
     assert key not in remaining and unrelated in remaining
     assert read_connections(svc, "ana", False)["services"][0]["personal"]["state"] == "connected"
@@ -361,11 +360,11 @@ async def test_gateway_callback_always_redirects_and_only_exposes_server_recorde
         assert notice.json()["returned"] == {"outcome": "connected", "service_id": install.slug, "scope": "personal", "detail": None}
         assert (await browser.get(path, headers={"test-user": "ana"}, params={"returned": "1"})).json()["returned"] is None
         removed = await browser.delete(f"{path}/{install.slug}", params={"scope": "personal"}, headers={"test-user": "ana"})
-        assert removed.json() == {"revoked": None if install.slug == "gmail" else True}
+        assert removed.json() == {"revoked": None if install.slug == "sample-mail" else True}
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("install", ["gmail", "google-calendar", "hubspot", "notion", "atlassian", "linear", "canva"], indirect=True)
+@pytest.mark.parametrize("install", ["sample-mail", "sample-calendar", "sample-crm", "sample-notes", "sample-desk", "sample-board"], indirect=True)
 async def test_catalogued_sign_in_methods_exchange_and_only_use_their_own_configured_endpoints(install):
     """Each provided or automatically registered profile exchanges with its configured authentication, resource, scopes and cancellation policy."""
     svc, provider = install.service, install.provider
@@ -398,16 +397,16 @@ async def test_transport_failure_is_recorded_at_return_and_unreadable_setup_is_r
         await callback(service, user="ana", administrator=False, parameters=params)
     assert read_connections(service, "ana", False, returned=True)["returned"]["outcome"] == "unreachable"
     assert len(provider.bodies("/token")) == provider_count
-    if install.slug == "gmail":
+    if install.slug == "sample-mail":
         with install.sessions.begin() as db:
-            db.get(ConnectionClientRow, "google").client_secret_enc = "unreadable"
+            db.get(ConnectionClientRow, "sample-suite").client_secret_enc = "unreadable"
         with pytest.raises(ConnectionRefusal) as refused:
             await begin(install)
         assert refused.value.reason == "setup-needed" and refused.value.extra["cause"] == "secret-unreadable"
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("install", ["gmail"], indirect=True)
+@pytest.mark.parametrize("install", ["sample-mail"], indirect=True)
 async def test_missing_installation_secret_limits_the_service_list_and_removes_only_local_access(install):
     """Losing the installation secret hides other accounts and makes disconnect local-only."""
     svc, provider = install.service, install.provider
