@@ -80,7 +80,7 @@ async function keyboardFocus(page: Page, control: Locator) {
   ).toBe(true);
 }
 
-test("sign-in errors leave room for the logo and provider, and setup keeps the support line", async ({
+test("sign-in errors and setup keep the product mark and omit service support", async ({
   page,
 }) => {
   await page.route("**/api/v1/auth/providers", (route) =>
@@ -90,9 +90,10 @@ test("sign-in errors leave room for the logo and provider, and setup keeps the s
     route.fulfill({ json: { needs_setup: false } }),
   );
   await page.goto("/login?error=no_seats_left");
-  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.locator("main").getByRole("alert")).toBeVisible();
   await expect(page.getByRole("img", { name: "HartMesh logo" })).toBeVisible();
-  await expectSupport(page);
+  await expect(supportLink(page)).toHaveCount(0);
+  await expect(page.getByText("Example Provider")).toHaveCount(0);
   await expectBrandingFits(page);
 
   await page.route("**/api/v1/auth/setup-status", (route) =>
@@ -102,7 +103,10 @@ test("sign-in errors leave room for the logo and provider, and setup keeps the s
   await expect(
     page.getByRole("button", { name: "Create Admin Account" }),
   ).toBeVisible();
-  await expectSupport(page);
+  await expect(supportLink(page)).toHaveCount(0);
+  await expect(page.getByText("Example Provider")).toHaveCount(0);
+  await expect(page.getByRole("img", { name: "HartMesh logo" })).toBeVisible();
+  await expectBrandingFits(page);
 });
 
 test("an unreadable session offers support immediately below the notice", async ({
@@ -134,7 +138,7 @@ test("an unreadable session offers support immediately below the notice", async 
   await popup.close();
 });
 
-test("About keeps the configured support line", async ({
+test("About shows the configured support row only to administrators", async ({
   page,
   context,
   baseURL,
@@ -143,13 +147,49 @@ test("About keeps the configured support line", async ({
     { name: "access_token", value: "blocking-screen-session", url: baseURL! },
   ]);
   mockLangGraphAPI(page, { threads: [] });
+  let administrator = false;
+  await page.route("**/api/v1/auth/me", (route) =>
+    route.fulfill({
+      json: {
+        id: administrator ? "administrator" : "default",
+        email: administrator
+          ? "administrator@example.test"
+          : "member@example.test",
+        system_role: administrator ? "admin" : "user",
+      },
+    }),
+  );
   await page.goto("/workspace/chats/new?settings=about");
-  const support = await expectSupport(page);
+  const dialog = page.getByRole("dialog", { name: "About", exact: true });
   await expect(
-    page
-      .getByRole("dialog")
-      .getByRole("link", { name: "Example Provider support" }),
+    dialog.getByText("If something is wrong or missing, ask an administrator."),
   ).toBeVisible();
+  const support = dialog.getByRole("link", {
+    name: "Opens Example Provider's support page",
+    exact: true,
+  });
+  await expect(support).toHaveCount(0);
+  await expect(dialog.getByText(/Example Provider/)).toHaveCount(0);
+
+  administrator = true;
+  await context.addCookies([
+    {
+      name: "access_token",
+      value: "administrator-screen-session",
+      url: baseURL!,
+    },
+  ]);
+  await page.goto("/workspace/chats/new?settings=about");
+  await expect(
+    dialog.getByText("Provided to your company by Example Provider."),
+  ).toBeVisible();
+  await expect(support).toHaveCount(1);
+  await expect(support).toBeVisible();
+  await expect(support).toHaveText("Service and support");
+  await expect(support).toHaveAttribute(
+    "href",
+    "https://support.example.test/",
+  );
   await expect(support).toHaveAttribute("referrerpolicy", "no-referrer");
 });
 

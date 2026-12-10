@@ -26,7 +26,7 @@ test("a refused registration shows the seat remedy instead of server details", a
   await page.goto("/login");
   await page.getByRole("button", { name: enUS.login.noAccountSignUp }).click();
   await page
-    .getByLabel(enUS.login.email, { exact: true })
+    .getByLabel(enUS.login.signupEmail, { exact: true })
     .fill("new@test.local");
   await page
     .getByLabel(enUS.login.password, { exact: true })
@@ -59,6 +59,8 @@ for (const signOnOnly of [false, true]) {
       }),
     );
     await page.goto("/login?error=no_seats_left");
-    await expect(page.getByText(enUS.auth.noSeats)).toBeVisible();
+    await expect(page.locator("main").getByRole("alert")).toHaveText(
+      enUS.login.noSeats.join(" "),
+    );
   });
 }
