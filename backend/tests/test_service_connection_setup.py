@@ -18,6 +18,7 @@ from app.connections.service import ConnectionRefusal, build_service
 from app.connections.sign_in import _entry
 from deerflow.agent_instances.connection_tools import ConnectionRefused
 from deerflow.mcp.service_connections import ServiceConnectionUnavailable
+from deerflow.mcp.service_host_binding import connection_hosts
 from deerflow.persistence.postgres_schema import dsn_with_search_path
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
 
@@ -68,8 +69,10 @@ def _rows(service):
 
 def _seed(session, identifier, *, service="sample-mail", owner=None, secret=SECRET, reason=None, client_id="sample-suite-app"):
     cipher = connections_cipher({"HARTMESH_PROVIDER_KEYS_SECRET": secret})
+    entry = example_catalogue().entry(service)
     row = ServiceConnectionRow(
         id=identifier,
+        issued_hosts=connection_hosts(entry) if entry else None,
         service_id=service,
         scope="company" if owner is None else "personal",
         owner_user_id=owner,

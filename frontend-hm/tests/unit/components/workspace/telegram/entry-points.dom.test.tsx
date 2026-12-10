@@ -306,14 +306,18 @@ describe("the agent card's button", () => {
     );
   });
 
-  it("is disabled where a bot cannot be connected, and says why", async () => {
+  it("is hidden during company setup for a reader with no bots and keeps the disabled limit state", async () => {
     serve(OFF);
     renderWithClient(<TelegramAgentCardButton name="helper" />);
-    // On what surrounds the button: a disabled one takes no pointer to show a title.
-    const titled = await screen.findByTitle("Telegram: turned off");
-    expect(titled).not.toBe(await button());
-    expect(titled.contains(await button())).toBe(true);
-    expect((await button()).disabled).toBe(true);
+    await waitFor(() =>
+      expect(
+        rs
+          .mocked(fetch)
+          .mock.calls.some(([url]) => url === "/api/telegram-bots"),
+      ).toBe(true),
+    );
+    expect(screen.queryByTitle("Telegram: turned off")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
     cleanup();
     clearClients();
 

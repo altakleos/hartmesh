@@ -84,6 +84,7 @@ export const connectionsZh = {
     noLongerOffered: "不可用",
     needsReconnectHelp:
       "{service} 不再接受此连接。在你重新连接之前，不会使用它。请点击“重新连接”并重新登录。",
+    serviceMovedHelp: "{service} 的连接地址已更改。按“重新连接”并再次登录。",
     clientReplacedHelp:
       "本系统中 {service} 的设置已更改，因此需要重新建立此连接。请点击“重新连接”并重新登录。",
     keyRefusedHelpForAdmin:
@@ -219,6 +220,8 @@ export const connectionsZh = {
       registered: "已自动完成设置",
       unreadable:
         "{services} 的设置无法在本系统读取，因此任何人都无法连接它们。无需重新设置。请联系 {provider} 恢复保护连接的设置。",
+      "service-moved":
+        "{vendor} 更改了 {services} 的连接地址。打开“更改设置”，重新输入客户端密钥，然后按“保存”。",
       needed:
         "需要完成设置后才能连接。在此之前，尚未连接此服务的其他人看不到它。",
       done: "{person} 于 {date} 完成设置",

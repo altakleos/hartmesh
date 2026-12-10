@@ -23,6 +23,7 @@ from app.connections.store import ConnectionRefusal, ConnectionStore
 from deerflow.agent_instances.connections import catalogue_binding
 from deerflow.mcp.personal_network import personal_httpx_client_factory
 from deerflow.mcp.service_catalog import load_service_pack
+from deerflow.mcp.service_host_binding import client_hosts
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
 from deerflow.persistence.user.access import DisabledIdentityRow
 from deerflow.persistence.user.model import UserRow
@@ -62,6 +63,7 @@ def install(request, tmp_path, monkeypatch):
                             client_id=provider.client_id,
                             client_secret_enc=cipher.wrap(f"connection-client:{entry['client_key']}:secret", provider.client_secret),
                             source="provided",
+                            issued_hosts=client_hosts(service.catalog.entry(provider.profile)),
                             redirect_uri=RETURN,
                             set_by="admin",
                             set_at=datetime.now(UTC),

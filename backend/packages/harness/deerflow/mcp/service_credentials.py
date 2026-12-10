@@ -14,6 +14,7 @@ from sqlalchemy import select, update
 
 from deerflow.mcp.headers import illegal_header_value_reason
 from deerflow.mcp.service_connections import ConnectionNeedsReconnect, ServiceConnectionUnavailable, account_active, credentials_unreadable, http_status_of, key_headers
+from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, destination_allowed, hosts_changed
 from deerflow.mcp.service_http import ServiceTransportError, access_expiry, post_service_json
 from deerflow.persistence.channel_leases.sql import db_now
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow
@@ -42,6 +43,7 @@ class Access:
     state: str
     scope: str
     live_lease: bool
+    issued_hosts: tuple[str, ...]
 
     def headers(self):
         if self.method == "key":
@@ -58,7 +60,9 @@ def _needs(store, db, definition, row, entry, reason=None):
     user = db.get(UserRow, row.owner_user_id) if row.owner_user_id else None
     administrator = holds_admin_role(db, user)
     client = db.get(ConnectionClientRow, entry.client_key) if entry.client == "provided" and user else None
-    needs_setup = entry.client == "provided" and (not client or client.refused_at is not None or store.inspect_client(client) is None or getattr(store, "return_address", client.redirect_uri) != client.redirect_uri)
+    needs_setup = entry.client == "provided" and (
+        not client or client.refused_at is not None or store.inspect_client(client) is None or hosts_changed(client.issued_hosts, client_hosts(entry)) or getattr(store, "return_address", client.redirect_uri) != client.redirect_uri
+    )
     return ConnectionNeedsReconnect(definition, reason or row.state_reason, administrator=administrator, setup_needed=needs_setup)
 
 
@@ -93,11 +97,13 @@ def _read(definition, tool, user_id, *, check=False):
         secrets = store.open_connection_secrets(row, session=db)
         if credentials_unreadable(store, db, row, entry, row_open=secrets is not None):
             raise _needs(store, db, definition, row, entry, "secret-unreadable")
+        if hosts_changed(row.issued_hosts, connection_hosts(entry)) or not destination_allowed(row.issued_hosts, definition.url):
+            raise _needs(store, db, definition, row, entry, "service-moved")
         if row.state != "connected" and not check:
             raise _needs(store, db, definition, row, entry)
         db.refresh(row)
         live_lease = bool(row.refresh_lease_owner and row.refresh_lease_until and row.refresh_lease_until >= db.scalar(select(db_now(db.get_bind().dialect.name))))
-        return Access(row.id, row.version, row.method, secrets[0], secrets[1], row.access_expires_at, entry, row.client_id, row.state, row.scope, live_lease)
+        return Access(row.id, row.version, row.method, secrets[0], secrets[1], row.access_expires_at, entry, row.client_id, row.state, row.scope, live_lease, tuple(row.issued_hosts))
 
 
 def _repository(store, operation, *args, **kwargs):
@@ -122,6 +128,8 @@ def _reject(store, access, reason, lease=None, *, refused_client=False):
 
 
 def _refresh_form(store, access):
+    if not destination_allowed(access.issued_hosts, access.entry.token_endpoint):
+        raise ServiceConnectionUnavailable("service-moved")
     form = {"grant_type": "refresh_token", "refresh_token": access.refresh, "client_id": access.client_id}
     if access.entry.resource:
         form["resource"] = access.entry.resource
@@ -130,6 +138,8 @@ def _refresh_form(store, access):
             client = db.get(ConnectionClientRow, access.entry.client_key, with_for_update=True)
             if client is None or client.client_id != access.client_id:
                 return None
+            if hosts_changed(client.issued_hosts, client_hosts(access.entry)) or not destination_allowed(client.issued_hosts, access.entry.token_endpoint):
+                raise ServiceConnectionUnavailable("service-moved")
             secret = store.open_client_secret(client, session=db)
             if secret is None:
                 raise ServiceConnectionUnavailable("unreachable")

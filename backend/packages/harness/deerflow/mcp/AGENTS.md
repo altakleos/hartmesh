@@ -6,6 +6,12 @@ inspect the files in their own processes. Keep connection fields strict and
 display failures local. A missing or unreadable pack supplies an empty catalogue. Picture requests use a
 snapshot lookup by service ID.
 
+Catalogue credential writes persist the issued host and port set with each
+token or key and each provided client secret. Startup binds legacy rows to the
+first known catalogue. Discovery, tool calls, renewal, cancellation and
+authorization-code exchange check the relevant binding before sending. A
+computed `service-moved` leaves the stored credentials intact.
+
 Inline `AudioContent` raises `NotImplementedError`, matching the adapter's unsupported-audio behavior. Never stringify its base64 payload into text; `ToolErrorHandlingMiddleware` reports a recoverable tool error. Coverage: `tests/test_mcp_audio_content.py`.
 
 Poll and cancel snapshot writes rejected by the ownership fence log the discard;

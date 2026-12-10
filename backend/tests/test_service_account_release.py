@@ -16,11 +16,12 @@ from app.connections.service import build_service
 from app.gateway.auth.accounts import AccountsCommand
 from app.gateway.auth.models import User
 from deerflow.mcp.service_catalog import ServiceCatalog
+from deerflow.mcp.service_host_binding import client_hosts, connection_hosts
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ServiceConnectionRow, ServiceSignInRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
 
 
-def seed(db, *, owner, peer, cipher, provider):
+def seed(db, *, owner, peer, cipher, provider, entry):
     now = datetime.now(UTC)
     repo = ServiceConnectionRepository(db)
     db.add(
@@ -32,6 +33,7 @@ def seed(db, *, owner, peer, cipher, provider):
             redirect_uri="https://web.test/return",
             set_by=owner,
             set_at=now,
+            issued_hosts=client_hosts(entry),
         )
     )
     for scope, user, service, token in (("personal", owner, "sample-mail", "own-token"), ("personal", owner, "retired", "old-token"), ("personal", peer, "sample-mail", "peer-token"), ("company", None, "sample-mail", "company-token")):
@@ -39,6 +41,7 @@ def seed(db, *, owner, peer, cipher, provider):
             scope=scope,
             owner_user_id=user,
             service_id=service,
+            issued_hosts=connection_hosts(entry) if service == entry.id else None,
             method="sign-in",
             client_id=provider.client_id,
             connected_by=owner,
@@ -81,7 +84,7 @@ async def test_release_removes_personal_connections_and_all_pending_sign_ins_bef
         # All reads and writes here borrow the existing account transaction.
         command = AccountsCommand(users, tokens=None, schedules=None, connection_service=service)
         async with sf.begin() as db:
-            await db.run_sync(seed, owner=owner, peer=peer, cipher=connections_cipher(env), provider=provider)
+            await db.run_sync(seed, owner=owner, peer=peer, cipher=connections_cipher(env), provider=provider, entry=entry)
         await command.run("disable", account_id=owner)
         async with sf() as db:
             assert len((await db.scalars(select(ServiceConnectionRow))).all()) == 4

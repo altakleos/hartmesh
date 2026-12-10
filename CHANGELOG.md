@@ -7,11 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Workspace
+
+- Appearance supports named palettes and an account preference. The shipped palette retains the current light and dark colours and leaves the chooser hidden.
+
 ### Connections
 
 - Before upgrading with saved connections, switches, or client setups, place a pack that contains those services in `operator/product/` under `HARTMESH_DATA_DIR` (`/srv/hartmesh/operator/product` inside the Gateway). Check it on a Gateway that supports packs with `cn pack --candidate /srv/hartmesh/operator/product`.
 - The installation's pack supplies the service list, descriptions, setup steps, notes, and pictures. Without a pack the list is empty and **Add by address** still works.
 - Connections, switches, and saved setups for absent services are kept. Their connections read **Not available** until the service is restored in the pack and the Gateway is restarted.
+
+- Stored credentials are used only on their original service hosts. A changed host requires reconnecting or re-entering a client secret. The operator pack report lists the affected connections.
 
 ## [2.2.0+hartmesh.113] - 2026-12-09
 
