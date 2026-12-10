@@ -3,7 +3,7 @@
 import asyncio
 from typing import Literal
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict
 
@@ -12,6 +12,8 @@ from app.connections.sign_in import callback, start
 from app.connections.store import ConnectionRefusal, unavailable
 from app.gateway.deps import get_config, get_optional_user_from_request, is_admin_user
 from app.gateway.routers.product import get_product
+from deerflow.mcp.service_catalog import current_service_catalog
+from deerflow.mcp.service_pack import read_pack_picture
 from deerflow.utils.file_io import await_drained
 
 router = APIRouter()
@@ -58,8 +60,39 @@ async def list_connections(request: Request, response: Response, returned: str |
     response.headers["Cache-Control"] = "private, no-store"
     service = getattr(request.app.state, "connection_service", None)
     if service is None:
-        return {"sign_in": False, "reason": "no-database", "administrator": administrator, "return_address": None, "returned": None, "services": []}
+        result = {
+            "sign_in": False,
+            "reason": "no-database",
+            "administrator": administrator,
+            "return_address": None,
+            "returned": None,
+            "services": [],
+            "categories": [],
+        }
+        if administrator:
+            result["catalogue"] = current_service_catalog().catalogue_state
+        return result
     return await await_drained(asyncio.to_thread(read_connections, service, user, administrator, returned=returned == "1"))
+
+
+@router.get("/{service_id:path}/picture")
+async def service_picture(service_id: str, request: Request):
+    await _caller(request)
+    service = getattr(request.app.state, "connection_service", None)
+    picture = service.catalog.picture(service_id) if service is not None else None
+    data = await await_drained(asyncio.to_thread(read_pack_picture, picture)) if picture else None
+    if data is None:
+        raise HTTPException(404, "Picture not found")
+    return Response(
+        data,
+        media_type=picture.media_type,
+        headers={
+            "Cache-Control": "private, max-age=300",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+            "Cross-Origin-Resource-Policy": "same-origin",
+        },
+    )
 
 
 @router.post("/{service_id}/sign-in")

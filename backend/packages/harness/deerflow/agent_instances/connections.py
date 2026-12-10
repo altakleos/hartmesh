@@ -212,6 +212,9 @@ def granted_connections(instance):
 def list_connections(instance, *, manager, administrator=False):
     """The company connections as one person sees them: ``manager`` is True for the synth's owner,
     who sees every connection and its switch; everyone else sees only the ones switched on."""
+    from deerflow.mcp.service_catalog import current_service_catalog
+
+    catalogue = current_service_catalog()
     raw = _current()
     entries = _grants(raw, instance)
     result = []
@@ -239,8 +242,14 @@ def list_connections(instance, *, manager, administrator=False):
         except ValueError:
             host = ""
         view = {"name": item.name, "host": host, "service_name": item.catalogue["label"].removesuffix(" (company)") if item.catalogue else None}
+        service_id = item.catalogue["service_id"] if item.catalogue else None
+        service = catalogue.entry(service_id) if service_id else None
+        view.update(picture=catalogue.picture_url(service_id) if service_id else None, glyph=service.display.glyph if service else None)
         if manager:
+            note = service.display.limit_notes.get("company") if service else None
             view.update(
+                limited=bool(service and service.tools.company is not None),
+                limit_note=note.model_dump() if note else None,
                 id=item.selector,
                 service_id=item.catalogue["service_id"] if item.catalogue else None,
                 account_label=labels.get(item.catalogue["connection_id"]) if item.catalogue else None,

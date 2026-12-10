@@ -68,7 +68,7 @@ async def test_only_the_owner_switches_a_company_connection_on_or_off(instances,
     owner_app, shared_app = (application(agents, authority, threads, monkeypatch, actor) for actor in (ALICE, BOB))
     path = f"/api/agent-instances/{agent.id}/connections"
     [row] = (await ask(owner_app, "GET", path)).json()["connections"]
-    assert set(row) == {"id", "name", "host", "service_id", "service_name", "account_label", "description", "given", "given_at", "given_by", "can_give", "reason"} and not row["given"]
+    assert set(row) == {"id", "name", "host", "service_id", "service_name", "account_label", "description", "given", "given_at", "given_by", "can_give", "reason", "picture", "glyph", "limited", "limit_note"} and not row["given"]
 
     for method in ("PUT", "DELETE"):
         denied = await ask(shared_app, method, f"{path}/{row['id']}")
@@ -96,7 +96,7 @@ async def test_a_person_the_synth_is_shared_with_sees_which_connections_it_uses_
     [row] = (await ask(owner_app, "GET", path)).json()["connections"]
     await ask(owner_app, "PUT", f"{path}/{row['id']}")
     answer = (await ask(shared_app, "GET", path)).json()
-    assert answer == {"connections": [{"name": "records", "service_name": None, "host": "127.0.0.1"}]}
+    assert answer == {"connections": [{"name": "records", "service_name": None, "host": "127.0.0.1", "picture": None, "glyph": None}]}
     assert "chat_member_count" not in (await ask(owner_app, "GET", path)).json()
 
 
@@ -110,7 +110,7 @@ async def test_a_synth_without_an_owner_keeps_its_connections_for_its_people_and
     await ask(owner_app, "PUT", f"{path}/{row['id']}")
     await ownerless(sf, agent)
     shared_app = application(agents, authority, threads, monkeypatch, BOB)
-    assert (await ask(shared_app, "GET", path)).json() == {"connections": [{"name": "records", "service_name": None, "host": "127.0.0.1"}]}
+    assert (await ask(shared_app, "GET", path)).json() == {"connections": [{"name": "records", "service_name": None, "host": "127.0.0.1", "picture": None, "glyph": None}]}
     for method in ("PUT", "DELETE"):
         refused = await ask(shared_app, method, f"{path}/{row['id']}")
         assert (refused.status_code, refused.json()["reason"]) == (409, "ownerless")

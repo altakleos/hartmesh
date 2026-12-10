@@ -1320,14 +1320,22 @@ def _commit_mcp_config_write(
     The parsed candidate and the bytes on disk therefore describe the same
     transition even if another writer is waiting to re-add an identical server.
     """
+    from sqlalchemy import select
+
     from deerflow.agent_instances.connections import preserve_registry_bindings
-    from deerflow.mcp.service_catalog import load_service_catalog
+    from deerflow.mcp.service_catalog import reserved_catalogue
+    from deerflow.mcp.service_connections import get_connection_store
+    from deerflow.persistence.service_connections.model import ConnectionServiceRow, ServiceConnectionRow
 
     previous_servers = _raw_mcp_servers(previous_raw)
     servers = _raw_mcp_servers(raw_data)
     new_names = servers.keys() - previous_servers.keys()
     if new_names:
-        reserved = {entry.id for entry in load_service_catalog().valid_entries()}
+        reserved = {entry.id for entry in reserved_catalogue().valid_entries()}
+        if store := get_connection_store():
+            with store.transaction() as session:
+                reserved.update(session.scalars(select(ConnectionServiceRow.service_id)))
+                reserved.update(session.scalars(select(ServiceConnectionRow.service_id).distinct()))
         for name in sorted(new_names):
             if name.startswith("my_") or name in reserved:
                 raise HTTPException(409, f'A connection added by address is already called {name}. Remove it under "Add by address", or add it again under another name, then try again.')

@@ -326,6 +326,9 @@ telegram_bots:
 # content and new reports read the same customer name. Every file is
 # optional; a malformed one degrades its own field and is named in the log
 # and by `render_config.py --check` (README: "Tenant bundle").
+product_pack:
+  path: /srv/hartmesh/operator/product
+
 tenant_bundle:
   path: /srv/hartmesh/operator/tenant
 
