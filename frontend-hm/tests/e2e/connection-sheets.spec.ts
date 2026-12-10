@@ -537,11 +537,9 @@ test("a catalogue setup guide keeps its link and return address in the supplied 
   const step = guide.locator("ol > li");
   await expect(step).toHaveCount(3);
   await expect(step.nth(0).locator("strong")).toHaveText(["Apps", "New app"]);
-  const link = step
-    .nth(0)
-    .getByRole("link", {
-      name: "console.example.com/apps (opens in a new tab)",
-    });
+  const link = step.nth(0).getByRole("link", {
+    name: "console.example.com/apps (opens in a new tab)",
+  });
   await expect(link).toHaveText("console.example.com/apps");
   await expect(link).toHaveAttribute(
     "href",
