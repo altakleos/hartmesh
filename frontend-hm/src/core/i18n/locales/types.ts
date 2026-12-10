@@ -30,6 +30,8 @@ export interface Translations {
   };
   chat: {
     conversationLoadFailed: string;
+    earlierMessagesFailed: string;
+    retryEarlierMessages: string;
     reloadConversation: string;
     filesFull: (support: string) => string;
     filesPreparing: (support: string) => string;
@@ -2013,6 +2015,8 @@ export interface Translations {
     loadOlderChats: string;
     pinChat: string;
     unpinChat: string;
+    pinFailed: string;
+    unpinFailed: string;
     pinChatFailed: string;
   };
 
@@ -2107,6 +2111,7 @@ export interface Translations {
   };
 
   humanInput: {
+    submitFailed: string;
     answered: string;
     pending: string;
     readOnly: string;

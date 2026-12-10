@@ -219,12 +219,14 @@ export function HumanInputCard({
   request,
   disabled = false,
   pending = false,
+  showSubmitFailure = false,
   answeredResponse = null,
   onSubmit,
 }: {
   request: HumanInputRequest;
   disabled?: boolean;
   pending?: boolean;
+  showSubmitFailure?: boolean;
   answeredResponse?: HumanInputResponse | null;
   onSubmit?: (
     response: HumanInputResponse,
@@ -263,6 +265,8 @@ export function HumanInputCard({
         : null));
   const [text, setText] = useState("");
   const [error, setError] = useState("");
+  const [submitFailed, setSubmitFailed] = useState(false);
+  const [unsentOption, setUnsentOption] = useState<string | null>(null);
   const [isComposing, setIsComposing] = useState(false);
   const [formValues, setFormValues] = useState<
     Record<string, HumanInputFormValue>
@@ -297,6 +301,14 @@ export function HumanInputCard({
     }
     setError("");
     const result = await onSubmit(response);
+    if (showSubmitFailure) {
+      setSubmitFailed(result === false);
+      setUnsentOption(
+        result === false && response.response_kind === "option"
+          ? response.value
+          : null,
+      );
+    }
     if (result !== false && response.response_kind === "text") {
       setText("");
     }
@@ -555,7 +567,15 @@ export function HumanInputCard({
               {options.map((option) => (
                 <Button
                   key={option.id}
-                  className="min-h-11 w-full justify-start rounded-md px-3 py-2 text-left leading-5 whitespace-normal"
+                  className={cn(
+                    "min-h-11 w-full justify-start rounded-md px-3 py-2 text-left leading-5 whitespace-normal",
+                    unsentOption === option.value && "border-primary bg-accent",
+                  )}
+                  aria-pressed={
+                    unsentOption === null
+                      ? undefined
+                      : unsentOption === option.value
+                  }
                   disabled={isDisabled}
                   type="button"
                   variant="outline"
@@ -634,6 +654,11 @@ export function HumanInputCard({
               {answerText}
             </p>
           ) : null}
+          {submitFailed && !answeredResponse && (
+            <p className="text-destructive text-sm" role="alert">
+              {t.humanInput.submitFailed}
+            </p>
+          )}
         </div>
       </div>
     </section>

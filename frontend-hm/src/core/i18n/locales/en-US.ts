@@ -1743,6 +1743,8 @@ export function createEnUS(product: string): Translations {
 
     chat: {
       conversationLoadFailed: "This conversation could not be loaded.",
+      earlierMessagesFailed: "Earlier messages could not be loaded.",
+      retryEarlierMessages: "Try again",
       reloadConversation: "Reload conversation",
       filesFull: (support) =>
         `Your files are full, so a new conversation cannot start. Delete files in My files or delete old conversations, then start the conversation again. If that is not enough, ask ${support} for more room.`,
@@ -2536,6 +2538,8 @@ export function createEnUS(product: string): Translations {
       loadOlderChats: "Load older chats",
       pinChat: "Pin chat",
       unpinChat: "Unpin chat",
+      pinFailed: "This chat could not be pinned. Try again.",
+      unpinFailed: "This chat could not be unpinned. Try again.",
       pinChatFailed: "Failed to update pinned chat",
     },
 
@@ -2644,6 +2648,7 @@ export function createEnUS(product: string): Translations {
     },
 
     humanInput: {
+      submitFailed: "Your answer was not sent. Try again.",
       answered: "Answered",
       pending: "Sending...",
       readOnly: "Read only",

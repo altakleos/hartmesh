@@ -25,7 +25,6 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type ReactNode } from "react";
-import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -178,6 +177,7 @@ export function ConversationHeader({
   );
   const { available: canDownload, download } = useConversationExport(threadId);
   const pin = usePinThread();
+  const [pinFailure, setPinFailure] = useState<boolean | null>(null);
   const deleteThread = useThreadDeleteDialog();
   const canonicalTitle = metadata?.values?.title;
   const conversationTitle = canonicalTitle?.trim()
@@ -415,12 +415,24 @@ export function ConversationHeader({
                     onClick={() =>
                       pin.mutate(
                         { threadId, pinned: !pinned },
-                        { onError: (error) => toast.error(error.message) },
+                        {
+                          onSuccess: () => setPinFailure(null),
+                          onError: (_error, { pinned }) =>
+                            setPinFailure(pinned),
+                        },
                       )
                     }
                   >
                     {pinned ? t.chats.unpinChat : t.chats.pinChat}
                   </ConversationActionRow>
+                  {pinFailure !== null && (
+                    <p
+                      className="text-destructive px-3 pb-2 text-sm"
+                      role="alert"
+                    >
+                      {pinFailure ? t.chats.pinFailed : t.chats.unpinFailed}
+                    </p>
+                  )}
                 </>
               )}
               {sharing.allowed && (

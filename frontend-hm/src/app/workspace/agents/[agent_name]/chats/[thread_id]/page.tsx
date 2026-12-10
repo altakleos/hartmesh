@@ -188,6 +188,7 @@ export default function AgentChatPage() {
         },
         { agent_name },
         {
+          callerReportsAdmissionFailure: true,
           additionalKwargs: {
             hide_from_ui: true,
             human_input_response: response,
