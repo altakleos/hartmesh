@@ -207,5 +207,25 @@ test(
     await expect(
       page.getByTestId("scheduled-task-item-task-daily"),
     ).toContainText("Failing");
+
+    const pauseNotice: ScheduledTaskNotice = {
+      ...failureNotice,
+      id: "aaaaa22222bbbbb33333ccccc44444de",
+      failures: 0,
+      last_failure_at: null,
+      pause: { reason: "schedule_invalid", at: failureTime },
+    };
+    pending = [pauseNotice];
+    await page.clock.fastForward(15_001);
+    await expect(banner).toContainText("“Daily summary” was paused at");
+    await expect(banner).toContainText(
+      "The next run time could not be calculated. Fix the schedule before resuming.",
+    );
+    await page.getByTestId("scheduled-task-item-task-daily").click();
+    await expect(
+      detail.getByText("Daily summary", { exact: true }),
+    ).toBeVisible();
+    await expect(banner).toBeEmpty();
+    expect(acknowledged).toEqual([failureNotice.id, pauseNotice.id]);
   },
 );
