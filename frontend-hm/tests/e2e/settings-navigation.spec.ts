@@ -183,8 +183,8 @@ test("Back closes the dialog above the section before closing Settings @phone", 
     .getByRole("navigation", { name: sectionsLabel })
     .getByRole("button", { name: /^Memory/ })
     .click();
-  await page.getByRole("button", { name: "Add fact" }).click();
-  const dialog = page.getByRole("dialog", { name: /add memory fact/i });
+  await page.getByRole("button", { name: "Add a fact" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add a fact" });
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Tab");
   await expect(dialog.locator(":focus")).toHaveCount(1);

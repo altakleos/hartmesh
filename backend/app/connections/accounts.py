@@ -19,7 +19,11 @@ from deerflow.utils.file_io import await_drained
 
 def read_connections(service, user, administrator, *, returned=False):
     result = {"sign_in": service.reason is None, "reason": service.reason, "administrator": administrator, "return_address": service.return_address if administrator else None, "returned": None, "services": []}
+    result["categories"] = [category.model_dump() for category in service.catalog.categories]
+    if administrator:
+        result["catalogue"] = service.catalog.catalogue_state
     if service.store.sessions is None:
+        result["categories"] = []
         return result
     if returned:
         with service.store.transaction(write=True) as session:

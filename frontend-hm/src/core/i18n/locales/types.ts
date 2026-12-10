@@ -1777,6 +1777,7 @@ export interface Translations {
     skipToMessage: string;
     skipToContent: string;
     offlineHeading: string;
+    offlineUnknownHeading: string;
     offlineBody: string;
     offlineLastTried: (time: string, seconds: number) => string;
     offlineTryNow: string;
@@ -2254,47 +2255,40 @@ export interface Translations {
     memory: {
       title: string;
       description: string;
-      empty: string;
-      rawJson: string;
-      exportButton: string;
-      exportSuccess: string;
-      importButton: string;
-      importConfirmTitle: string;
-      importConfirmDescription: string;
-      importFileLabel: string;
-      importInvalidFile: string;
-      importSuccess: string;
-      manualFactSource: string;
+      inShort: string;
+      facts: string;
       addFact: string;
-      addFactTitle: string;
+      factTitle: string;
       editFactTitle: string;
       addFactSuccess: string;
       editFactSuccess: string;
       clearAll: string;
+      clearWarning: string;
       clearAllConfirmTitle: string;
-      clearAllConfirmDescription: string;
       clearAllSuccess: string;
       factDeleteConfirmTitle: string;
       factDeleteConfirmDescription: string;
       factDeleteSuccess: string;
       factContentLabel: string;
-      factCategoryLabel: string;
-      factConfidenceLabel: string;
-      factContentPlaceholder: string;
-      factCategoryPlaceholder: string;
-      factConfidenceHint: string;
-      factSave: string;
       factValidationContent: string;
-      factValidationConfidence: string;
       noFacts: string;
       summaryReadOnly: string;
       memoryFullyEmpty: string;
-      factPreviewLabel: string;
       searchPlaceholder: string;
-      filterAll: string;
-      filterFacts: string;
-      filterSummaries: string;
       noMatches: string;
+      loadFailed: string;
+      changeUnconfirmed: string;
+      addAction: string;
+      change: string;
+      deleteAction: string;
+      openConversation: string;
+      unknownDate: string;
+      clearAllConfirmDescription: (count: number) => string;
+      manualRow: (date: string) => string;
+      conversationRow: (date: string) => string;
+      manualOrigin: (date: string) => string;
+      conversationOrigin: (date: string) => string;
+      tryAgain: string;
       markdown: {
         overview: string;
         userContext: string;
@@ -2705,50 +2699,52 @@ export interface Translations {
     signInTitle: string;
     createAccountTitle: string;
     email: string;
-    emailPlaceholder: string;
     password: string;
-    passwordPlaceholder: string;
+    signupEmail: string;
+    signupEmailPlaceholder: string;
+    signupPasswordPlaceholder: string;
+    showPassword: string;
+    hidePassword: string;
     rememberMe: string;
     rememberMeDescription: string;
+    setupRememberMe: string;
+    setupRememberMeDescription: string;
     pleaseWait: string;
     signIn: string;
+    setupSignIn: string;
+    signingIn: string;
     createAccount: string;
     createAdminAccount: string;
     adminSetupRequiredTitle: string;
     adminSetupRequiredDescription: string;
     orContinueWith: string;
-    ssoHint: string;
-    signOnOnlyDescription: string;
-    signOnOnlyNoProvider: string;
-    continueWith: (provider: string) => string;
+    companyAccount: string;
+    continueWith: (name: string) => string;
+    opening: (name: string) => string;
+    troubleSigningIn: string;
+    signedOut: string;
     noAccountSignUp: string;
     haveAccountSignIn: string;
-    backToHome: string;
     networkError: string;
     serviceUnavailableTitle: string;
     serviceUnavailableDescription: string;
     retry: string;
-    authFailed: string;
-    errors: {
-      sso_failed: string;
-      sso_cancelled: string;
-      sso_account_exists: string;
-      sso_email_unusable: string;
-      sso_email_taken: string;
-      sso_not_allowed: string;
-      sso_no_access: string;
-      sso_access_off: string;
-    };
-    // The same failures where local passwords are no way in: nothing may
-    // suggest an email login or a password.
-    signOnOnlyErrors: {
-      sso_failed: string;
-      sso_account_exists: string;
-      sso_email_unusable: string;
-      sso_email_taken: string;
-      sso_no_access: string;
-      sso_access_off: string;
-    };
+    offlineBody: string;
+    offlineCountdown: (seconds: number) => string;
+    offlineTrying: string;
+    emailRequired: string;
+    passwordRequired: string;
+    invalidCredentials: [string, string];
+    tooManyTries: [string, string];
+    passwordsUnavailable: [string, string];
+    failed: [string, string];
+    accessOff: [string, string];
+    noAccess: [string, string];
+    noSeats: [string, string];
+    emailUnusable: [string, string];
+    emailTaken: [string, string];
+    companyAccountDenied: [string, string];
+    noSignInOffered: [string, string];
   };
   telegramBots: {
     policy: {
@@ -2779,8 +2775,8 @@ export interface Translations {
     sectionLabel: string;
     chatName: string;
     list: {
-      title: string;
       intro: string;
+      introWithCustomAgents: string;
       count: (values: { used: number; limit: number }) => string;
     };
     kind: {
@@ -2790,7 +2786,9 @@ export interface Translations {
       custom_agent: string;
     };
     row: {
-      lastUsed: (values: { time: string }) => string;
+      lastUsed: (values: { date: string; time: string }) => string;
+      lastToday: (values: { time: string }) => string;
+      menuTitle: (values: { name: string }) => string;
       neverUsed: string;
       menu: (values: { name: string }) => string;
     };
@@ -2813,7 +2811,7 @@ export interface Translations {
       settings: string;
       connect: string;
       open: string;
-      openChat: (values: { name: string }) => string;
+      openChat: string;
       newLink: string;
       reconnect: string;
       pasteToken: string;
@@ -2845,6 +2843,8 @@ export interface Translations {
     setup: {
       protected: (values: { name: string }) => string;
       title: (values: { name: string }) => string;
+      step: (values: { number: number }) => string;
+      continue: string;
       intro: (values: { name: string }) => string;
       fault: string;
       onPhone: string;
@@ -2853,7 +2853,7 @@ export interface Translations {
       before: {
         synth: (values: { name: string }) => string;
         title: string;
-        body: string;
+        points: readonly string[];
         voice: (values: { transcriber: string }) => string;
         again: string;
         show: string;
@@ -2861,6 +2861,9 @@ export interface Translations {
       step1: {
         title: string;
         open: string;
+        intro: string;
+        haveToken: string;
+        copiedMark: string;
         copied: (values: { username: string }) => string;
         a: string;
         b: (values: { botName: string }) => string;
@@ -2880,9 +2883,9 @@ export interface Translations {
         placeholder: string;
         paste: string;
         check: string;
+        back: string;
         hint: string;
         checking: string;
-        accepted: (values: { username: string }) => string;
       };
       timezone: {
         ask: string;
@@ -2891,7 +2894,7 @@ export interface Translations {
       step3: {
         title: string;
         qr: string;
-        why: string;
+        chatIntro: (values: { username: string }) => string;
         waiting: string;
         hint: string;
         expired: string;
@@ -3025,6 +3028,9 @@ export interface Translations {
     unavailable: {
       off: (values: { admin: boolean; provider: string }) => string;
       offKept: (values: { admin: boolean; provider: string }) => string;
+      notSetUp: string;
+      setupAskAdmin: string;
+      setupAskProvider: (values: { provider: string }) => string;
       secretMissing: string;
       secretInvalid: string;
       hostChanged: (values: { provider: string }) => string;

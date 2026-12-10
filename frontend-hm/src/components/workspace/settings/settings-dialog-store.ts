@@ -45,6 +45,7 @@ function write(
   } else {
     url.searchParams.delete("settings");
     url.searchParams.delete("telegram");
+    url.searchParams.delete("telegram_setup");
   }
   // Let the App Router wrap native history and update its search-param hooks.
   // Its private history state is copied by the App Router itself.

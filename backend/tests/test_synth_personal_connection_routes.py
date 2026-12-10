@@ -74,7 +74,7 @@ async def test_only_the_readers_own_connections_are_listed_and_granted_with_or_w
         listing = await http.get(path)
         assert listing.status_code == 200, listing.text
         rows = listing.json()["connections"]
-        assert rows == [{"service_id": "gmail", "name": "Gmail", "account_label": f"{world.peer}@example.com", "state": "connected", "granted": False, "granted_at": None, "limited": True}]
+        assert rows == [{"service_id": "gmail", "name": "Gmail", "account_label": f"{world.peer}@example.com", "state": "connected", "granted": False, "granted_at": None, "limited": True, "picture": None, "glyph": None, "limit_note": None}]
         assert (await http.put(path + "/linear")).json()["reason"] == "not-connected"
         assert (await http.put(path + "/gmail")).status_code == 204
         stamp = (await http.get(path)).json()["connections"][0]["granted_at"]

@@ -704,6 +704,9 @@ html:not([data-keyboard-focus])
 
 [data-slot="dialog-content"].settings-navigation {
   height: calc(100dvh - 24px - var(--notice-space, 0px));
+}
+
+[data-slot="dialog-content"]:is(.settings-navigation, .telegram-setup-dialog) {
   overflow: hidden;
   scrollbar-gutter: auto;
 }
@@ -711,6 +714,11 @@ html:not([data-keyboard-focus])
 [data-slot="dialog-content"].account-export-sheet {
   overflow: hidden;
   scrollbar-gutter: auto;
+}
+
+[data-slot="dialog-content"].telegram-setup-dialog
+  [data-telegram-step-title]:focus {
+  outline: none;
 }
 
 @media (width >= 768px) {

@@ -9,12 +9,17 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 const configured = process.env.E2E_CONFIGURED_PRODUCT_IDENTITY === "1";
 const logo =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX1sAAAAASUVORK5CYII=";
+const signInOutageFixture = process.env.E2E_SIGN_IN_OUTAGE_FIXTURE === "1";
+const longProductName = "North Coast Inventory and Planning Group";
+const productName = signInOutageFixture ? longProductName : "HartMesh";
+let outage = false;
+let owner;
 const identity = configured
   ? {
       schema_version: 1,
       mode: "configured",
-      name: "HartMesh",
-      product: { name: "HartMesh", logo, browser_icon: logo },
+      name: productName,
+      product: { name: productName, logo, browser_icon: logo },
       provider: {
         name: "Example Provider",
         logo,
@@ -24,13 +29,54 @@ const identity = configured
   : {
       schema_version: 1,
       mode: "default",
-      name: "HartMesh",
-      product: { name: "HartMesh", logo: null, browser_icon: null },
+      name: productName,
+      product: { name: productName, logo: null, browser_icon: null },
       provider: null,
     };
 const server = createServer((request, response) => {
   response.setHeader("Content-Type", "application/json");
   response.setHeader("Cache-Control", "no-store");
+  const url = new URL(request.url, "http://localhost");
+  if (
+    signInOutageFixture &&
+    request.method === "POST" &&
+    url.pathname === "/__test/auth-outage"
+  ) {
+    const lane = url.searchParams.get("lane");
+    if (owner && owner !== lane) {
+      response.writeHead(409).end();
+      return;
+    }
+    if (url.searchParams.get("state") === "release") {
+      owner = undefined;
+      outage = false;
+    } else {
+      owner = lane;
+      outage = url.searchParams.get("state") === "offline";
+    }
+    response.writeHead(204).end();
+    return;
+  }
+  if (outage) {
+    request.socket.destroy();
+    return;
+  }
+  if (signInOutageFixture && request.method === "GET") {
+    if (url.pathname === "/api/v1/auth/setup-status") {
+      response.end(JSON.stringify({ needs_setup: false, sign_on_only: true }));
+      return;
+    }
+    if (url.pathname === "/api/v1/auth/providers") {
+      response.end(
+        JSON.stringify({
+          providers: [
+            { id: "company", display_name: "Work Account", type: "oidc" },
+          ],
+        }),
+      );
+      return;
+    }
+  }
   if (
     request.method === "GET" &&
     request.url === "/api/v1/auth/product-identity"

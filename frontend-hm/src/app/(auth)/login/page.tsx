@@ -2,13 +2,15 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useTheme } from "next-themes";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type SubmitEvent } from "react";
+import { flushSync } from "react-dom";
 
+import { AuthPage } from "@/components/auth/auth-page";
 import { RememberSessionOption } from "@/components/auth/remember-session-option";
+import { SignInNotice } from "@/components/auth/sign-in-notice";
 import { Button } from "@/components/ui/button";
-import { FlickeringGrid } from "@/components/ui/flickering-grid";
 import { Input } from "@/components/ui/input";
+import { GatewayOfflineBanner } from "@/components/workspace/gateway-offline-banner";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { resolveAuthNextPath } from "@/core/auth/next-path";
 import {
@@ -26,146 +28,142 @@ import {
   type SignInProvider,
 } from "@/core/auth/sign-in-providers";
 import { parseAuthError } from "@/core/auth/types";
-import { useProductName } from "@/core/i18n/context";
 import { useI18n } from "@/core/i18n/hooks";
-import { useProductIdentity } from "@/core/product/context";
+
+const refusalCodes = {
+  sso_access_off: "accessOff",
+  sso_no_access: "noAccess",
+  no_seats_left: "noSeats",
+  sso_email_unusable: "emailUnusable",
+  sso_email_taken: "emailTaken",
+  sso_account_exists: "emailTaken",
+  sso_not_allowed: "companyAccountDenied",
+} as const;
+
+type Refusal =
+  | (typeof refusalCodes)[keyof typeof refusalCodes]
+  | "failed"
+  | "invalidCredentials"
+  | "tooManyTries"
+  | "passwordsUnavailable"
+  | "noSignInOffered";
+
+function companyRefusal(code: string | null): Refusal | null {
+  if (!code) return null;
+  return Object.hasOwn(refusalCodes, code)
+    ? refusalCodes[code as keyof typeof refusalCodes]
+    : "failed";
+}
 
 export default function LoginPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { isAuthenticated } = useAuth();
-  const { theme, resolvedTheme } = useTheme();
   const { t } = useI18n();
-  const productName = useProductName();
-  const identity = useProductIdentity();
+  const copy = t.login;
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [rememberMe, setRememberMe] = useState(true);
+  const [showPassword, setShowPassword] = useState(false);
+  const [attempted, setAttempted] = useState(false);
   const [isLogin, setIsLogin] = useState(true);
-  const [ssoProviders, setSsoProviders] = useState<SignInProvider[]>([]);
-  const [setupStatus, setSetupStatus] = useState<SetupStatusResponse | null>(
-    null,
+  const [providers, setProviders] = useState<SignInProvider[] | null>(null);
+  const [setupStatus, setSetupStatus] = useState<
+    SetupStatusResponse | "unavailable" | null
+  >(null);
+  const [refusal, setRefusal] = useState<Refusal | null>(() =>
+    companyRefusal(searchParams.get("error")),
   );
-  const [setupStatusPhase, setSetupStatusPhase] = useState<
-    "checking" | "ready" | "unavailable"
-  >("checking");
-  const [setupStatusAttempt, setSetupStatusAttempt] = useState(0);
-
-  // Extract error from query params (e.g., ?error=sso_failed)
-  const errorParam = searchParams.get("error");
-  const [noSeatsError, setNoSeatsError] = useState(
-    errorParam === "no_seats_left",
-  );
-  const [error, setError] = useState(
-    errorParam && errorParam !== "no_seats_left"
-      ? Object.hasOwn(t.login.errors, errorParam)
-        ? t.login.errors[errorParam as keyof typeof t.login.errors]
-        : t.login.authFailed
-      : "",
-  );
-  // Soft hint shown after a failed login when SSO is configured: an SSO-only
-  // account has no local password, so the backend returns a generic
-  // "incorrect email or password" (deliberately, to avoid account enumeration).
-  // Nudge the user toward the SSO buttons without confirming the account exists.
-  const [showSsoHint, setShowSsoHint] = useState(false);
+  const [registrationError, setRegistrationError] = useState("");
+  const [signedOut, setSignedOut] = useState(false);
+  const [opening, setOpening] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const submitting = useRef(false);
+  const openingProvider = useRef(false);
+  const asksAdministrator = (key: Refusal | null) =>
+    key !== null &&
+    (Object.values(refusalCodes).includes(
+      key as (typeof refusalCodes)[keyof typeof refusalCodes],
+    ) ||
+      key === "noSignInOffered");
+  const emailInput = useRef<HTMLInputElement>(null);
+  const passwordInput = useRef<HTMLInputElement>(null);
 
-  // Get next parameter for validated redirect
-  const nextParam = searchParams.get("next");
-  const redirectPath = resolveAuthNextPath(nextParam);
-  const regularSignupAllowed = canCreateRegularAccount({
-    // A failed probe must not expose registration while the system's setup
-    // state is unknown. Existing users can still sign in normally.
-    checked: setupStatusPhase === "ready",
-    status: setupStatus,
-  });
-  // Sign-on-only: the Gateway closed local passwords, so the page is the
-  // provider's sign-in and nothing else -- no form, no create-admin notice,
-  // no register link. Read from the same checked answer as the signup entry.
-  const signOnOnly = isSignOnOnly({
-    checked: setupStatusPhase === "ready",
-    status: setupStatus,
-  });
+  const redirectPath = resolveAuthNextPath(searchParams.get("next"));
+  const knownStatus = setupStatus === "unavailable" ? null : setupStatus;
+  const availability = { checked: knownStatus !== null, status: knownStatus };
+  const regularSignupAllowed = canCreateRegularAccount(availability);
+  const signOnOnly = isSignOnOnly(availability);
   const systemNeedsAdminSetup =
-    !signOnOnly && setupStatus?.needs_setup === true;
-  const showSetupStatusUnavailable =
-    setupStatusPhase === "unavailable" ||
-    (setupStatusAttempt > 0 && setupStatusPhase === "checking");
+    !signOnOnly && knownStatus?.needs_setup === true;
 
-  // Redirect if already authenticated (client-side, post-login)
   useEffect(() => {
-    if (isAuthenticated) {
-      router.push(redirectPath);
-    }
+    if (isAuthenticated) router.push(redirectPath);
   }, [isAuthenticated, redirectPath, router]);
 
   useEffect(() => {
     const preference = loadRememberLoginPreference();
     setRememberMe(preference.rememberMe);
-    if (preference.email) {
-      setEmail(preference.email);
-    }
+    if (preference.email) setEmail(preference.email);
   }, []);
 
-  // Fetch setup state independently so retrying a slow Gateway does not also
-  // refetch unrelated auth-provider configuration.
   useEffect(() => {
-    let cancelled = false;
-    setSetupStatusPhase("checking");
+    if (!knownStatus || searchParams.get("signed_out") !== "1") return;
+    setSignedOut(true);
+    const url = new URL(window.location.href);
+    url.searchParams.delete("signed_out");
+    window.history.replaceState(null, "", url);
+  }, [knownStatus, searchParams]);
 
-    void fetchSetupStatus()
-      .then((data) => {
-        if (cancelled) return;
-        setSetupStatus(data);
-        setSetupStatusPhase("ready");
-        if (data.needs_setup) {
-          setIsLogin(true);
-        }
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchSetupStatus(controller.signal)
+      .then((status) => {
+        if (!controller.signal.aborted) setSetupStatus(status);
       })
       .catch(() => {
-        if (!cancelled) {
-          setSetupStatus(null);
-          setSetupStatusPhase("unavailable");
-        }
+        if (!controller.signal.aborted) setSetupStatus("unavailable");
       });
+    return () => controller.abort();
+  }, []);
 
-    return () => {
-      cancelled = true;
-    };
-  }, [setupStatusAttempt]);
-
-  // SSO providers are static for the page lifetime and should not be coupled to
-  // setup-status retries.
+  const checkingProviders = setupStatus !== "unavailable";
   useEffect(() => {
+    if (!checkingProviders) return;
     let cancelled = false;
-
     void loadSignInProviders()
-      .then((providers) => {
-        if (!cancelled) setSsoProviders(providers);
+      .then((choices) => {
+        if (!cancelled) setProviders(choices);
       })
       .catch(() => {
-        // Ignore errors; no SSO providers shown
+        if (!cancelled) setProviders([]);
       });
-
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [checkingProviders]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError("");
-    setNoSeatsError(false);
-    setShowSsoHint(false);
-    setLoading(true);
-
+  const handleSubmit = async (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (submitting.current || openingProvider.current) return;
+    setRefusal(null);
+    setRegistrationError("");
+    setSignedOut(false);
+    setAttempted(true);
+    if (!email.trim() || !password) {
+      const firstEmpty = email.trim() ? passwordInput : emailInput;
+      firstEmpty.current?.focus();
+      return;
+    }
+    if (!event.currentTarget.reportValidity()) return;
     if (!isLogin && !regularSignupAllowed) {
-      setError(t.login.adminSetupRequiredDescription);
-      setLoading(false);
+      setRegistrationError(copy.adminSetupRequiredDescription);
       return;
     }
 
+    submitting.current = true;
+    setLoading(true);
     try {
       const endpoint = isLogin
         ? "/api/v1/auth/login/local"
@@ -177,243 +175,260 @@ export default function LoginPage() {
             username: email,
           })
         : JSON.stringify({ email, password, remember_me: rememberMe });
-
-      const headers: HeadersInit = isLogin
-        ? { "Content-Type": "application/x-www-form-urlencoded" }
-        : { "Content-Type": "application/json" };
-
-      const res = await fetch(endpoint, {
+      const response = await fetch(endpoint, {
         method: "POST",
-        headers,
+        headers: {
+          "Content-Type": isLogin
+            ? "application/x-www-form-urlencoded"
+            : "application/json",
+        },
         body,
-        credentials: "include", // Important: include HttpOnly cookie
+        credentials: "include",
       });
 
-      if (!res.ok) {
-        const data = await res.json();
-        const authError = parseAuthError(data);
-        setNoSeatsError(authError.code === "no_seats_left");
-        setError(authError.code === "no_seats_left" ? "" : authError.message);
-        // On a failed login with SSO configured, surface a hint pointing at the
-        // SSO buttons — the "wrong password" may really mean "this is an SSO account".
-        if (isLogin && ssoProviders.length > 0) {
-          setShowSsoHint(true);
+      if (!response.ok) {
+        if (!isLogin) {
+          const error = parseAuthError(await response.json());
+          setRegistrationError(
+            error.code === "no_seats_left" ? t.auth.noSeats : error.message,
+          );
+        } else if (response.status === 429) {
+          setRefusal("tooManyTries");
+        } else if (response.status === 503) {
+          setRefusal("passwordsUnavailable");
+        } else if (
+          response.status === 401 &&
+          parseAuthError(await response.json()).code === "invalid_credentials"
+        ) {
+          setRefusal("invalidCredentials");
+          setAttempted(false);
+          setPassword("");
+          passwordInput.current?.focus();
+        } else {
+          setRefusal("failed");
         }
         return;
       }
 
       saveRememberLoginPreference({ email, rememberMe });
-
-      // Load the destination with the new session so cached route segments
-      // from before sign-in cannot restore the unauthenticated page.
       window.location.replace(redirectPath);
     } catch {
-      setError(t.login.networkError);
+      if (isLogin) setRefusal("failed");
+      else setRegistrationError(copy.networkError);
     } finally {
+      submitting.current = false;
       setLoading(false);
     }
   };
 
-  const actualTheme = theme === "system" ? resolvedTheme : theme;
+  if (setupStatus === "unavailable") {
+    return (
+      <GatewayOfflineBanner
+        gatewayUnavailable
+        wholePage
+        onSignInAvailable={setSetupStatus}
+      />
+    );
+  }
+
+  const currentRefusal =
+    signOnOnly && providers?.length === 0 ? "noSignInOffered" : refusal;
+
+  const missingEmail = attempted && !email.trim();
+  const missingPassword = attempted && !password;
+  const title = isLogin ? copy.signInTitle : copy.createAccountTitle;
+  if (!knownStatus || (signOnOnly && providers === null)) {
+    return (
+      <AuthPage title={title}>
+        <p role="status">{t.common.loading}</p>
+      </AuthPage>
+    );
+  }
 
   return (
-    <div className="bg-background relative flex flex-1 items-center justify-center overflow-x-hidden p-4">
-      <FlickeringGrid
-        className={
-          identity?.mode === "configured"
-            ? "hidden"
-            : "absolute inset-0 z-0 mask-[url(/images/deer.svg)] mask-size-[100vw] mask-center mask-no-repeat md:mask-size-[72vh]"
-        }
-        squareSize={4}
-        gridGap={4}
-        color={actualTheme === "dark" ? "white" : "black"}
-        maxOpacity={0.3}
-        flickerChance={0.25}
-      />
-      <div className="border-border/20 bg-background/5 w-full max-w-md space-y-6 rounded-3xl border p-8 backdrop-blur-sm">
-        <div className="text-center">
-          <h1 className="text-foreground font-serif text-3xl">{productName}</h1>
-          <p className="text-muted-foreground mt-2">
-            {signOnOnly
-              ? t.login.signOnOnlyDescription
-              : isLogin
-                ? t.login.signInTitle
-                : t.login.createAccountTitle}
+    <AuthPage title={title}>
+      {systemNeedsAdminSetup && (
+        <div className="border-primary border-l-2 ps-3 text-sm">
+          <p className="font-medium">{copy.adminSetupRequiredTitle}</p>
+          <p className="text-muted-foreground mt-1">
+            {copy.adminSetupRequiredDescription}
           </p>
-        </div>
-
-        {showSetupStatusUnavailable && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="border-warn border-l-2 ps-3 text-sm"
+          <Link
+            href="/setup"
+            className="text-primary inline-flex min-h-11 items-center font-medium hover:underline pointer-fine:min-h-9"
           >
-            <p className="font-medium">{t.login.serviceUnavailableTitle}</p>
-            <p className="text-muted-foreground mt-1">
-              {t.login.serviceUnavailableDescription}
-            </p>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="mt-3"
-              disabled={setupStatusPhase === "checking"}
-              onClick={() => {
-                setSetupStatusPhase("checking");
-                setSetupStatusAttempt((attempt) => attempt + 1);
-              }}
-            >
-              {setupStatusPhase === "checking"
-                ? t.login.pleaseWait
-                : t.login.retry}
-            </Button>
+            {copy.createAdminAccount}
+          </Link>
+        </div>
+      )}
+      {currentRefusal && <SignInNotice message={copy[currentRefusal]} />}
+      {signOnOnly && !!providers?.length && (
+        <p className="text-[15px]">{copy.companyAccount}</p>
+      )}
+      {signedOut && (
+        <p role="status" className="text-muted-foreground text-sm">
+          {copy.signedOut}
+        </p>
+      )}
+
+      {!signOnOnly && (
+        <form
+          onSubmit={handleSubmit}
+          noValidate
+          className="space-y-4 sm:space-y-5"
+        >
+          <div className="space-y-1.5">
+            <label htmlFor="email" className="text-[15px] font-semibold">
+              {isLogin ? copy.email : copy.signupEmail}
+            </label>
+            <Input
+              ref={emailInput}
+              id="email"
+              className="min-h-11"
+              type="email"
+              autoComplete="username"
+              placeholder={isLogin ? undefined : copy.signupEmailPlaceholder}
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              aria-invalid={missingEmail || undefined}
+              aria-describedby={missingEmail ? "login-email-error" : undefined}
+              required
+            />
+            {missingEmail && (
+              <p
+                id="login-email-error"
+                role="alert"
+                className="text-bad text-sm"
+              >
+                {copy.emailRequired}
+              </p>
+            )}
           </div>
-        )}
-
-        {systemNeedsAdminSetup && (
-          <div className="border-primary border-l-2 ps-3 text-sm">
-            <p className="font-medium">{t.login.adminSetupRequiredTitle}</p>
-            <p className="text-muted-foreground mt-1">
-              {t.login.adminSetupRequiredDescription}
-            </p>
-            <Link
-              href="/setup"
-              className="text-primary mt-2 inline-block font-medium hover:underline"
-            >
-              {t.login.createAdminAccount}
-            </Link>
-          </div>
-        )}
-
-        {signOnOnly && ssoProviders.length === 0 && (
-          <p role="status" className="text-muted-foreground text-sm">
-            {t.login.signOnOnlyNoProvider}
-          </p>
-        )}
-
-        {signOnOnly && (error || noSeatsError) && (
-          <p role="alert" className="text-bad text-sm">
-            {noSeatsError
-              ? t.auth.noSeats
-              : ((errorParam &&
-                Object.hasOwn(t.login.signOnOnlyErrors, errorParam)
-                  ? t.login.signOnOnlyErrors[
-                      errorParam as keyof typeof t.login.signOnOnlyErrors
-                    ]
-                  : undefined) ?? error)}
-          </p>
-        )}
-
-        {!signOnOnly && (
-          <form onSubmit={handleSubmit} className="space-y-2">
-            <div className="flex flex-col space-y-1">
-              <label htmlFor="email" className="text-sm font-medium">
-                {t.login.email}
-              </label>
+          <div className="space-y-1.5">
+            <label htmlFor="password" className="text-[15px] font-semibold">
+              {copy.password}
+            </label>
+            <div className="flex items-start gap-2">
               <Input
-                id="email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder={t.login.emailPlaceholder}
-                required
-              />
-            </div>
-            <div className="flex flex-col space-y-1">
-              <label htmlFor="password" className="text-sm font-medium">
-                {t.login.password}
-              </label>
-              <Input
+                ref={passwordInput}
                 id="password"
-                type="password"
+                className="min-h-11 min-w-0"
+                type={isLogin && showPassword ? "text" : "password"}
+                placeholder={
+                  isLogin ? undefined : copy.signupPasswordPlaceholder
+                }
+                autoComplete={isLogin ? "current-password" : "new-password"}
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={t.login.passwordPlaceholder}
+                onChange={(event) => setPassword(event.target.value)}
+                aria-invalid={
+                  missingPassword ||
+                  refusal === "invalidCredentials" ||
+                  undefined
+                }
+                aria-describedby={
+                  missingPassword ? "login-password-error" : undefined
+                }
                 required
                 minLength={isLogin ? 6 : 8}
               />
+              {isLogin && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="min-h-11 font-semibold"
+                  aria-controls="password"
+                  onClick={() => setShowPassword(!showPassword)}
+                >
+                  {showPassword ? copy.hidePassword : copy.showPassword}
+                </Button>
+              )}
             </div>
-
-            <RememberSessionOption
-              checked={rememberMe}
-              onCheckedChange={setRememberMe}
-            />
-
-            {(error || noSeatsError) && (
-              <p className="text-bad text-sm">
-                {noSeatsError ? t.auth.noSeats : error}
-              </p>
-            )}
-
-            <Button type="submit" className="w-full" disabled={loading}>
-              {loading
-                ? t.login.pleaseWait
-                : isLogin
-                  ? t.login.signIn
-                  : t.login.createAccount}
-            </Button>
-          </form>
-        )}
-
-        {ssoProviders.length > 0 && (
-          <div className="space-y-2">
-            {isLogin && !signOnOnly && (
-              <div className="relative my-4">
-                <div className="absolute inset-0 flex items-center">
-                  <span className="w-full border-t" />
-                </div>
-                <div className="relative flex justify-center text-xs uppercase">
-                  <span className="bg-background text-muted-foreground px-2">
-                    {t.login.orContinueWith}
-                  </span>
-                </div>
-              </div>
-            )}
-            {showSsoHint && (
-              <p className="text-muted-foreground text-center text-sm">
-                {t.login.ssoHint}
-              </p>
-            )}
-            {ssoProviders.map((provider) => (
-              <Button
-                key={provider.id}
-                type="button"
-                variant="outline"
-                className="w-full"
-                disabled={loading}
-                onClick={() => {
-                  window.location.href = `/api/v1/auth/oauth/${provider.id}?next=${encodeURIComponent(redirectPath)}&remember_me=${String(rememberMe)}`;
-                }}
+            {missingPassword && (
+              <p
+                id="login-password-error"
+                role="alert"
+                className="text-bad text-sm"
               >
-                {t.login.continueWith(provider.display_name)}
-              </Button>
-            ))}
+                {copy.passwordRequired}
+              </p>
+            )}
           </div>
-        )}
+          <RememberSessionOption
+            setup={!isLogin}
+            checked={rememberMe}
+            onCheckedChange={setRememberMe}
+          />
+          {registrationError && (
+            <p role="alert" className="text-bad text-sm">
+              {registrationError}
+            </p>
+          )}
+          <Button
+            type="submit"
+            className="w-full font-semibold"
+            disabled={loading || opening !== null}
+          >
+            {isLogin
+              ? loading
+                ? copy.signingIn
+                : copy.signIn
+              : loading
+                ? copy.pleaseWait
+                : copy.createAccount}
+          </Button>
+        </form>
+      )}
 
-        {regularSignupAllowed && (
-          <div className="text-center text-sm">
-            <button
+      {!!providers?.length && (
+        <div className="space-y-2">
+          {isLogin && !signOnOnly && (
+            <div className="text-muted-foreground flex items-center gap-2 text-sm before:flex-1 before:border-t after:flex-1 after:border-t">
+              {copy.orContinueWith}
+            </div>
+          )}
+          {providers.map((provider) => (
+            <Button
+              key={provider.id}
               type="button"
+              variant={signOnOnly ? "default" : "outline"}
+              className="h-auto w-full break-words whitespace-normal"
+              disabled={loading || opening !== null}
               onClick={() => {
-                setIsLogin(!isLogin);
-                setError("");
-                setNoSeatsError(false);
-                setShowSsoHint(false);
+                if (submitting.current || openingProvider.current) return;
+                openingProvider.current = true;
+                flushSync(() => setOpening(provider.id));
+                window.location.href = `/api/v1/auth/oauth/${provider.id}?next=${encodeURIComponent(redirectPath)}&remember_me=${String(rememberMe)}`;
               }}
-              className="text-primary hover:underline"
             >
-              {isLogin ? t.login.noAccountSignUp : t.login.haveAccountSignIn}
-            </button>
-          </div>
-        )}
-
-        <div className="text-muted-foreground text-center text-xs">
-          <Link href="/" className="hover:underline">
-            {t.login.backToHome}
-          </Link>
+              {opening === provider.id
+                ? copy.opening(provider.display_name)
+                : copy.continueWith(provider.display_name)}
+            </Button>
+          ))}
         </div>
-      </div>
-    </div>
+      )}
+
+      {regularSignupAllowed && (
+        <Button
+          variant="link"
+          type="button"
+          className="px-0 text-start whitespace-normal"
+          onClick={() => {
+            setIsLogin(!isLogin);
+            setRefusal(null);
+            setRegistrationError("");
+            setAttempted(false);
+          }}
+        >
+          {isLogin ? copy.noAccountSignUp : copy.haveAccountSignIn}
+        </Button>
+      )}
+
+      {!asksAdministrator(currentRefusal) && (
+        <p className="text-muted-foreground mt-7 border-t pt-3 text-[13px] leading-relaxed sm:mt-8 sm:pt-4">
+          {copy.troubleSigningIn}
+        </p>
+      )}
+    </AuthPage>
   );
 }

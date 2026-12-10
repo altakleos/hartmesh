@@ -993,7 +993,6 @@ def render(
         except TenantBundleCompatibilityError as exc:
             raise RenderError(str(exc)) from None
 
-
     template_models = document.get("models") or []
     if not isinstance(template_models, list):
         raise RenderError("template `models` must be a list")
@@ -1154,6 +1153,15 @@ def bundle_report(document: Mapping[str, Any]) -> tuple[str, tuple[str, ...]]:
     return summary, bundle.problems
 
 
+def pack_report(document: Mapping[str, Any]) -> tuple[str, tuple[str, ...]]:
+    section = document.get("product_pack")
+    path = section.get("path") if isinstance(section, Mapping) else None
+    verification = document.get("connection_sign_in", {}).get("verification", False)
+    catalogue = import_module("deerflow.mcp.service_catalog").catalogue_with_fallback(path, verification=verification)
+    summary = import_module("deerflow.mcp.service_pack").pack_summary(catalogue)
+    return summary, catalogue.report.problems
+
+
 def render_text(template_text: str, fragments: tuple[Fragment, ...], environ: Mapping[str, str]) -> tuple[str, tuple[Fragment, ...]]:
     """Render from template text to YAML text."""
 
@@ -1186,6 +1194,9 @@ def main(argv: list[str] | None = None) -> int:
     bundle_line, bundle_problems = bundle_report(document)
     for problem in bundle_problems:
         print(f"render_config: warning: tenant bundle: {problem}", file=sys.stderr)
+    pack_line, pack_problems = pack_report(document)
+    for problem in pack_problems:
+        print(f"render_config: warning: {problem}", file=sys.stderr)
     removed = removed_keys_warning(os.environ)
     if removed is not None:
         print(f"render_config: warning: {removed}", file=sys.stderr)
@@ -1197,7 +1208,11 @@ def main(argv: list[str] | None = None) -> int:
         sign_in_line += f" (provider {SIGN_ON_PROVIDER_ID}, callback https://{os.environ[PUBLIC_HOST_ENV].strip()}/api/v1/auth/callback/{SIGN_ON_PROVIDER_ID}{membership})"
     else:
         sign_in_line += f" (registration {select_local_registration(os.environ)})"
-    summary = f"models from {source}; egress={select_egress(os.environ)}; {storage_summary(document)}{telegram_summary(document, os.environ)}{connection_summary(document, os.environ)}{sign_in_line}; provider keys found: {providers}; sandbox ready_timeout={budget}s, capacity_wait_timeout={slot_wait}s; {bundle_line}"
+    summary = (
+        f"models from {source}; egress={select_egress(os.environ)}; {storage_summary(document)}{telegram_summary(document, os.environ)}"
+        f"{connection_summary(document, os.environ)}{sign_in_line}; provider keys found: {providers}; "
+        f"sandbox ready_timeout={budget}s, capacity_wait_timeout={slot_wait}s; {bundle_line}; {pack_line}"
+    )
     if args.check:
         print(f"render_config: {args.template} renders ({summary})")
         return 0

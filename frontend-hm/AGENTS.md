@@ -339,10 +339,9 @@ provider names separate. Account reuses existing sign-in, password and export AP
 `useBranding` selects provider support from authenticated feature discovery and
 prefers the configured public provider identity. Workspace copy and the built-in
 About panel use the product identity.
-Sign-in and setup show the public product identity. Support links use validated
-HTTPS with no referrer. Sidebar names, logos, initials and menu labels use only
-the product identity. Client document titles show the page name until feature
-discovery answers, then append the deployment's product name.
+[Auth UI](../docs/repository-guidance-details.md#authentication-ui) shows public
+product identity. Support links use validated HTTPS without a referrer. Sidebar
+branding uses product identity. Titles append the product name after discovery.
 Keep session recovery and the index's pure route control outside private admission.
 Uncertain SSR auth keeps the provider path; new SSR scope conflicts retire it
 until a full reload, including when later SSR responses become uncertain again.

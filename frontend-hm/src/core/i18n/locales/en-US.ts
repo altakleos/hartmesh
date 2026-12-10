@@ -2258,6 +2258,7 @@ export function createEnUS(product: string): Translations {
       skipToMessage: "Skip to the message box",
       skipToContent: "Skip to the content",
       offlineHeading: `${product} cannot reach its server.`,
+      offlineUnknownHeading: "The server cannot be reached.",
       offlineBody:
         "This page cannot open until the server answers. It tries again by itself every few seconds.",
       offlineLastTried: (time, seconds) =>
@@ -2800,54 +2801,45 @@ export function createEnUS(product: string): Translations {
       },
       memory: {
         title: "Memory",
-        description: `${product} automatically learns from your conversations in the background. These memories help ${product} understand you better and deliver a more personalized experience.`,
-        empty: "No memory data to display.",
-        rawJson: "Raw JSON",
-        exportButton: "Export memory",
-        exportSuccess: "Memory exported",
-        importButton: "Import memory",
-        importConfirmTitle: "Import memory?",
-        importConfirmDescription:
-          "This will overwrite your current memory with the selected JSON backup.",
-        importFileLabel: "Selected file",
-        importInvalidFile:
-          "Failed to read the selected memory file. Please choose a valid JSON export.",
-        importSuccess: "Memory imported",
-        manualFactSource: "Manual",
-        addFact: "Add fact",
-        addFactTitle: "Add memory fact",
-        editFactTitle: "Edit memory fact",
-        addFactSuccess: "Fact created",
-        editFactSuccess: "Fact updated",
-        clearAll: "Clear all memory",
-        clearAllConfirmTitle: "Clear all memory?",
-        clearAllConfirmDescription:
-          "This will remove all saved summaries and facts. This action cannot be undone.",
-        clearAllSuccess: "All memory cleared",
+        description: `What ${product} has learned about you from your conversations. It uses this to answer you better.`,
+        inShort: "In short",
+        facts: "Facts",
+        addFact: "Add a fact",
+        factTitle: "A fact about you",
+        editFactTitle: "Change this fact",
+        addFactSuccess: "Added.",
+        editFactSuccess: "Saved.",
+        clearAll: "Forget everything",
+        clearWarning:
+          "Removes the summary and every fact. This cannot be undone.",
+        clearAllConfirmTitle: `Forget everything ${product} remembers about you?`,
+        clearAllSuccess: "Everything is forgotten.",
         factDeleteConfirmTitle: "Delete this fact?",
         factDeleteConfirmDescription:
-          "This fact will be removed from memory immediately. This action cannot be undone.",
-        factDeleteSuccess: "Fact deleted",
-        factContentLabel: "Content",
-        factCategoryLabel: "Category",
-        factConfidenceLabel: "Confidence",
-        factContentPlaceholder: "Describe the memory fact you want to save",
-        factCategoryPlaceholder: "context",
-        factConfidenceHint: "Use a number between 0 and 1.",
-        factSave: "Save fact",
-        factValidationContent: "Fact content cannot be empty.",
-        factValidationConfidence:
-          "Confidence must be a number between 0 and 1.",
-        noFacts: "No saved facts yet.",
-        summaryReadOnly:
-          "Summary sections are read-only for now. You can currently add, edit, or delete individual facts, or clear all memory.",
-        memoryFullyEmpty: "No memory saved yet.",
-        factPreviewLabel: "Fact to delete",
-        searchPlaceholder: "Search memory",
-        filterAll: "All",
-        filterFacts: "Facts",
-        filterSummaries: "Summaries",
-        noMatches: "No matching memory found.",
+          "It is removed at once and cannot be brought back.",
+        factDeleteSuccess: "Deleted.",
+        factContentLabel: `What ${product} should remember`,
+        factValidationContent: `Write what ${product} should remember.`,
+        noFacts: "No facts.",
+        summaryReadOnly: `${product} writes this summary itself, and it cannot be changed here. “Forget everything” removes it.`,
+        memoryFullyEmpty: `Nothing yet. ${product} adds to this as you use it. You can also add something yourself.`,
+        searchPlaceholder: "Search what is remembered",
+        noMatches: "Nothing matches.",
+        loadFailed: "Memory could not be loaded.",
+        changeUnconfirmed:
+          "It is not confirmed that the change was saved. Press Try again; nothing is done twice.",
+        addAction: "Add",
+        change: "Change",
+        deleteAction: "Delete fact",
+        openConversation: "Open the conversation",
+        unknownDate: "date unknown",
+        clearAllConfirmDescription: (count) =>
+          `This removes the summary and ${count} ${count === 1 ? "fact" : "facts"}. It cannot be undone. Your conversations, your files and what your synths remember are not touched.`,
+        manualRow: (date) => `Added by you · ${date}`,
+        conversationRow: (date) => `From a conversation · ${date}`,
+        manualOrigin: (date) => `Added by you on ${date}.`,
+        conversationOrigin: (date) => `From a conversation on ${date}.`,
+        tryAgain: "Try again",
         markdown: {
           overview: "Overview",
           userContext: "User context",
@@ -3426,66 +3418,87 @@ export function createEnUS(product: string): Translations {
       },
     },
     login: {
-      signInTitle: "Sign in to your account",
+      signInTitle: "Sign in",
       createAccountTitle: "Create a new account",
-      email: "Email",
-      emailPlaceholder: "you@example.com",
+      email: "Email address",
       password: "Password",
-      passwordPlaceholder: "•••••••",
-      rememberMe: "Keep me signed in",
-      rememberMeDescription: `Keep this browser session when possible. ${product} stores only your email, never your password.`,
+      signupEmail: "Email",
+      signupEmailPlaceholder: "you@example.com",
+      signupPasswordPlaceholder: "•••••••",
+      showPassword: "Show",
+      hidePassword: "Hide",
+      rememberMe: "Keep me signed in on this device",
+      rememberMeDescription: "Leave this off on a computer you share.",
+      setupRememberMe: "Keep me signed in",
+      setupRememberMeDescription: `Keep this browser session when possible. ${product} stores only your email, never your password.`,
       pleaseWait: "Please wait...",
-      signIn: "Sign In",
+      signIn: "Sign in",
+      setupSignIn: "Sign In",
+      signingIn: "Signing in…",
       createAccount: "Create Account",
       createAdminAccount: "Create admin account",
       adminSetupRequiredTitle: "Administrator setup is required",
       adminSetupRequiredDescription: `${product} needs an administrator account before new regular accounts can be created.`,
       orContinueWith: "Or continue with",
-      ssoHint:
-        "If your account uses single sign-on, sign in with the option below instead.",
-      signOnOnlyDescription:
-        "Sign in with your organization's account. Your access follows what your organization grants you.",
-      signOnOnlyNoProvider:
-        "Sign-in is through your organization's account, but no sign-in option is available right now. Contact your administrator.",
-      continueWith: (provider: string) => `Continue with ${provider}`,
+      companyAccount: "Use your company account.",
+      continueWith: (name: string) =>
+        name ? `Continue with ${name}` : "Continue",
+      opening: (name: string) => (name ? `Opening ${name}…` : "Opening…"),
+      troubleSigningIn:
+        "Trouble signing in? Ask an administrator at your company.",
+      signedOut: "You signed out.",
       noAccountSignUp: "Don't have an account? Sign up",
       haveAccountSignIn: "Already have an account? Sign in",
-      backToHome: "← Back to home",
       networkError: "Network error. Please try again.",
       serviceUnavailableTitle: "Service temporarily unavailable",
       serviceUnavailableDescription:
         "The Gateway is taking too long to respond. Check that it is running, then try again.",
       retry: "Try again",
-      authFailed: "Authentication failed.",
-      errors: {
-        sso_failed: "SSO login failed. Please try again or use email login.",
-        sso_cancelled: "SSO login was cancelled.",
-        sso_account_exists:
-          "An account with this email already exists. Please sign in with your password or contact your administrator.",
-        sso_email_unusable:
-          "Your organization's sign-in did not provide a usable email address. Ask your administrator to correct it.",
-        sso_email_taken:
-          "That email address belongs to another person's account here. Ask your administrator to release it.",
-        sso_not_allowed:
-          "SSO login is not allowed for your account. Contact your administrator.",
-        sso_no_access:
-          "You have no access to this workspace. Ask your administrator.",
-        sso_access_off:
-          "Your access to this workspace has been turned off. Ask your administrator.",
-      },
-      signOnOnlyErrors: {
-        sso_failed: "Sign-in did not complete. Please try again.",
-        sso_account_exists:
-          "An earlier account already holds this email address. Contact your administrator to have it cleared.",
-        sso_email_unusable:
-          "Your organization's sign-in did not provide a usable email address. Ask your administrator to correct it.",
-        sso_email_taken:
-          "That email address belongs to another person's account here. Ask your administrator to release it.",
-        sso_no_access:
-          "You have no access to this workspace. Ask your administrator.",
-        sso_access_off:
-          "Your access to this workspace has been turned off. Ask your administrator.",
-      },
+      offlineBody:
+        "You cannot sign in until the server answers. This page tries again by itself every few seconds.",
+      offlineCountdown: (seconds: number) =>
+        `Trying again in ${seconds} seconds.`,
+      offlineTrying: "Trying now…",
+      emailRequired: "Type your email address.",
+      passwordRequired: "Type your password.",
+      invalidCredentials: [
+        "That address and password do not match.",
+        "Check both and try again.",
+      ],
+      tooManyTries: ["Too many tries.", "Wait a few minutes, then try again."],
+      passwordsUnavailable: [
+        `${product} cannot sign anyone in right now.`,
+        "Try again in a minute.",
+      ],
+      failed: ["Sign-in did not finish.", "Try again."],
+      accessOff: [
+        `Your access to ${product} is turned off.`,
+        "Ask an administrator at your company if you need it back.",
+      ],
+      noAccess: [
+        `You have no access to ${product}.`,
+        "Ask an administrator at your company.",
+      ],
+      noSeats: [
+        "Every seat at your company is taken,",
+        "so a new account cannot sign in. Ask an administrator at your company.",
+      ],
+      emailUnusable: [
+        `Your company account did not give ${product} an email address it can use.`,
+        "Ask an administrator at your company.",
+      ],
+      emailTaken: [
+        "That email address already belongs to another account here.",
+        "Ask an administrator at your company.",
+      ],
+      companyAccountDenied: [
+        "This account cannot sign in with the company account.",
+        "Ask an administrator at your company.",
+      ],
+      noSignInOffered: [
+        `${product} has no way to sign you in right now.`,
+        "Ask an administrator at your company.",
+      ],
     },
     telegramBots: {
       policy: {
@@ -3531,8 +3544,8 @@ export function createEnUS(product: string): Translations {
       sectionLabel: "Telegram",
       chatName: `${product}`,
       list: {
-        title: "Your Telegram bots",
-        intro: `${product}, each synth and each custom agent can have a separate bot in your Telegram. A bot answers only you.`,
+        intro: `${product} and each of your synths can have a separate bot in your Telegram: a chat that answers only you.`,
+        introWithCustomAgents: `${product}, each of your synths and each custom agent can have a separate bot in your Telegram: a chat that answers only you.`,
         count: ({ used, limit }) =>
           `${used} of ${limit} ${limit === 1 ? "bot" : "bots"}`,
       },
@@ -3543,7 +3556,9 @@ export function createEnUS(product: string): Translations {
         custom_agent: "Custom agent",
       },
       row: {
-        lastUsed: ({ time }) => `Last message ${time}`,
+        lastUsed: ({ date, time }) => `Last message ${date} at ${time}`,
+        lastToday: ({ time }) => `Last message today at ${time}`,
+        menuTitle: ({ name }) => `${name}'s bot`,
         neverUsed: "No message yet",
         menu: ({ name }) => `More actions for ${name}'s bot`,
       },
@@ -3568,7 +3583,7 @@ export function createEnUS(product: string): Translations {
         settings: "Telegram settings",
         connect: "Connect Telegram",
         open: "Open in Telegram",
-        openChat: ({ name }) => `Open chat with ${name}`,
+        openChat: "Open the chat",
         newLink: "Get a new link",
         reconnect: "Reconnect",
         pasteToken: "Paste a new token",
@@ -3603,8 +3618,10 @@ export function createEnUS(product: string): Translations {
         protected: ({ name }) =>
           `${name}'s owner has switched off forwarding and saving for ${name} on Telegram. Messages ${name} sends first show their details only after a tap.`,
         title: ({ name }) => `Connect ${name} to Telegram`,
+        step: ({ number }) => `Step ${number} of 3`,
+        continue: "Continue",
         intro: ({ name }) =>
-          `${name} gets a bot in your Telegram: a chat that answers only you. You create the bot with BotFather, Telegram's own tool. This takes a few minutes.`,
+          `${name} gets a bot in your Telegram: a chat that answers only you. This takes a few minutes.`,
         fault:
           "This bot cannot connect right now. What it needs is in your Telegram settings.",
         onPhone: "Telegram only on your phone? Do this set-up there.",
@@ -3615,7 +3632,13 @@ export function createEnUS(product: string): Translations {
           synth: ({ name }) =>
             `Only you and ${name} can read this conversation, here and in ${product} on the web. Nobody can be added to it. Files ${name} saves to its library can be opened by everyone ${name} is shared with.`,
           title: "Before you connect",
-          body: `Telegram carries these chats. Everything you and ${product} send there, including files and voice notes, passes through Telegram's servers and stays in your Telegram account until you delete it. Bot chats are not end-to-end encrypted, so Telegram can read them, and ${product} cannot delete them for you. A notification can show the start of a message on a locked phone; Telegram and your phone can hide previews. Anyone who can open your Telegram can write to your bots as you. Use a screen lock. If you lose your phone, end its session from another device (Telegram, Settings, Devices) and disconnect your bots here.`,
+          points: [
+            `Everything you and ${product} send there, including files and voice notes, passes through Telegram's servers and stays in your Telegram account until you delete it.`,
+            `Bot chats are not end-to-end encrypted, so Telegram can read them, and ${product} cannot delete them for you.`,
+            "A notification can show the start of a message on a locked phone. Telegram and your phone can hide previews.",
+            "Anyone who can open your Telegram can write to your bots as you. Use a screen lock.",
+            "If you lose your phone, end its session from another device (Telegram, Settings, Devices) and disconnect your bots here.",
+          ],
           voice: ({ transcriber }) =>
             `Voice notes are turned into text by ${transcriber}, after you agree to that service in the chat. If the service changes, you are asked again. ${product} does not keep the recording.`,
           again:
@@ -3623,15 +3646,20 @@ export function createEnUS(product: string): Translations {
           show: "Read it",
         },
         step1: {
-          title: "1. Create the bot",
+          title: "Create the bot in Telegram",
+          intro:
+            "You create it with BotFather, Telegram's own tool. The button below copies a username for the bot and opens BotFather. There:",
+          haveToken: "I already have the token",
+          copiedMark: "Copied",
           open: "Copy username and open BotFather",
-          copied: ({ username }) => `Copied ${username}`,
-          a: "In BotFather's chat, press Start if you see it, then send /newbot.",
+          copied: ({ username }) =>
+            `Copied ${username}. BotFather opens in Telegram.`,
+          a: "Press Start if you see it, then send /newbot.",
           b: ({ botName }) =>
             `BotFather asks for a name. Type ${botName}. A typo does not matter: ${product} sets the final name and picture.`,
           c: ({ username }) =>
-            `BotFather asks for a username. Paste the one you copied: ${username}`,
-          copyAgain: "Copy again",
+            `BotFather asks for a username. Paste the one copied: ${username}`,
+          copyAgain: "Copy",
           another: "Another username",
           d: "BotFather answers with a token, a long code with a colon in it. Tap the token to copy it, then come back to this page.",
           public:
@@ -3645,27 +3673,27 @@ export function createEnUS(product: string): Translations {
             "If tapping the token does not copy it, press and hold the message and choose Copy. Pasting BotFather's whole message works too.",
         },
         step2: {
-          title: "2. Paste the token",
+          title: "Paste the token",
+          back: "See the BotFather steps again",
           label: "Bot token",
           placeholder: "123456789:AAE…",
           paste: "Paste",
           check: "Check",
           hint: `${product} keeps the token encrypted and never shows it again.`,
           checking: "Checking with Telegram…",
-          accepted: ({ username }) =>
-            `This is @${username}. Setting the name and picture…`,
         },
         timezone: {
           ask: "Your browser did not say which time zone you are in. Choose it:",
           label: "Time zone",
         },
         step3: {
-          title: "3. Open the chat and press Start",
+          title: "Open the chat and press Start",
           qr: "Or scan this with your phone to open the chat there.",
-          why: "Telegram lets a bot write to you only after you press Start once.",
+          chatIntro: ({ username }) =>
+            `This is @${username}. Telegram lets a bot write to you only after you press Start once.`,
           waiting: "Waiting for you to press Start in Telegram…",
           hint: "Nothing happening? Use the button on this page, not the link BotFather sent, then press Start at the bottom of the chat.",
-          expired: "This link has expired.",
+          expired: "This link has expired. Get a new one, then press Start.",
         },
         done: {
           title: ({ name }) => `${name} is on Telegram`,
@@ -3821,7 +3849,7 @@ export function createEnUS(product: string): Translations {
       },
       lost: {
         title: "Lost your phone?",
-        body: "Disconnect every bot now. Nothing is deleted, and you reconnect each one from this page.",
+        body: "Disconnect every bot now. Nothing is deleted, and you reconnect each one from here.",
         button: "Disconnect all bots",
       },
       toast: {
@@ -3842,6 +3870,9 @@ export function createEnUS(product: string): Translations {
           `Telegram is switched off for your company. Ask ${admin ? provider : "an administrator"} to switch Telegram on.`,
         offKept: ({ admin, provider }) =>
           `Telegram is switched off for your company. Your bots are kept and answer again when Telegram is switched on. Ask ${admin ? provider : "an administrator"} to switch Telegram on.`,
+        notSetUp: `Telegram is not set up for your company. With it, you chat with ${product} from the Telegram app on your phone.`,
+        setupAskAdmin: "Ask an administrator if you want it.",
+        setupAskProvider: ({ provider }) => `Ask ${provider} to set it up.`,
         secretMissing:
           "Telegram bots cannot be added right now: the setting that encrypts their tokens is missing.",
         secretInvalid:
@@ -3857,7 +3888,7 @@ export function createEnUS(product: string): Translations {
         limitPerson: ({ count }) =>
           `You have ${count} Telegram ${count === 1 ? "bot" : "bots"}, the most one person can have here. Remove one you no longer use to add another.`,
         limitAll: ({ admin, provider }) =>
-          `No more Telegram bots can be added here: the limit is reached. Remove one you no longer use, or ask ${admin ? provider : "an administrator"} to raise the limit.`,
+          `No more Telegram bots can be added here: the limit is reached. Remove one you no longer use, or ask ${admin ? `${provider} to raise the limit` : "an administrator"}.`,
         loadError:
           "Your Telegram bots could not be loaded. Check your connection and refresh.",
       },

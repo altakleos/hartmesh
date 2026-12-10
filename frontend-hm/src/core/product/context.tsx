@@ -23,12 +23,16 @@ export function RuntimeProductProvider({
   snapshot,
   initialLocale,
   children,
+  offlineFallback,
 }: {
   snapshot: ProductIdentity | null;
   initialLocale: Locale;
   children: ReactNode;
+  offlineFallback?: ReactNode;
 }) {
-  const [identity] = useState(snapshot);
+  const [identity, setIdentity] = useState(snapshot);
+  if (identity === null && snapshot !== null) setIdentity(snapshot);
+  const showingOutage = offlineFallback !== undefined;
   useEffect(() => {
     const existing = Array.from(
       document.querySelectorAll<HTMLLinkElement>('link[rel="icon"]'),
@@ -39,13 +43,13 @@ export function RuntimeProductProvider({
       identity?.product.browser_icon ?? (identity ? "/favicon.ico" : "data:,");
     existing.forEach((node) => node.remove());
     document.head.append(icon);
-    if (!identity) document.title = IDENTITY_UNAVAILABLE;
+    if (!identity) document.title = showingOutage ? "" : IDENTITY_UNAVAILABLE;
     return () => {
       icon.remove();
       existing.forEach((node) => document.head.append(node));
     };
-  }, [identity]);
-  if (!identity)
+  }, [identity, showingOutage]);
+  if (!identity && !offlineFallback)
     return (
       <main className="flex min-h-screen flex-col items-center justify-center gap-4 bg-white text-black">
         <h1>{IDENTITY_UNAVAILABLE}</h1>
@@ -60,14 +64,17 @@ export function RuntimeProductProvider({
     );
   return (
     <ProductContext.Provider value={identity}>
-      <I18nProvider initialLocale={initialLocale} productName={identity.name}>
-        {snapshot === null && (
+      <I18nProvider
+        initialLocale={initialLocale}
+        productName={identity?.name ?? ""}
+      >
+        {identity && snapshot === null && (
           <p role="status" className="bg-white p-2 text-black">
             Service identity reader unavailable. Retaining the verified identity
             for this page.
           </p>
         )}
-        {children}
+        {identity ? children : offlineFallback}
       </I18nProvider>
     </ProductContext.Provider>
   );

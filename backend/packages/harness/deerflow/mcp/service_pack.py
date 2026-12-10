@@ -1,0 +1,591 @@
+"""Read and report a startup snapshot of an operator's service pack."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import stat
+import struct
+from collections import defaultdict
+from contextlib import ExitStack
+from dataclasses import replace
+from pathlib import Path
+
+from pydantic import ValidationError
+
+from deerflow.mcp.service_catalog import (
+    _ID,
+    _REGISTRATION_FIELDS,
+    LocalizedText,
+    PackReport,
+    ServiceCatalog,
+    ServiceCategory,
+    ServiceClientDisplay,
+    ServiceDisplay,
+    ServiceEntry,
+    ServicePicture,
+    SetupGuide,
+    SetupStep,
+)
+
+SERVICE_GLYPHS = frozenset("mail calendar contacts document checklist board palette card megaphone chat folder table chart phone cart code".split())
+_ID_PATTERN = re.compile(_ID)
+_PICTURE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}\.(?:png|jpg|jpeg)")
+_FORBIDDEN = re.compile(r"[\x00-\x1f\x7f\x85\u200b\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff\ud800-\udfff]")
+_PLACEHOLDER = re.compile(r"\{([a-z_]{1,20})\}")
+_BOLD = re.compile(r"\*\*([^*]+)\*\*")
+_SERVICE_VALUES = frozenset({"service", "product"})
+_GUIDE_VALUES = frozenset({"product", "vendor", "services"})
+_KINDS = ("company", "personal", "shared_synth")
+_KNOWN_SERVICE_FIELDS = ServiceEntry.model_fields.keys() - {"category", "icon", "setup_guide"}
+_LEFT_OUT = "service left out"
+_GUIDE_HIDDEN = "the guide is not shown"
+_NOTE_HIDDEN = "the note is not shown"
+_GENERIC_LIMIT = "a general sentence is shown"
+_TOP_LEVEL = {"pack.json", "services", "clients", "pictures"}
+
+
+class _Problem(ValueError):
+    """One diagnostic with a fixed rule and a validated field path."""
+
+    def __init__(self, rule: str, field: str = ""):
+        super().__init__(rule)
+        self.rule = rule
+        self.field = field
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise _Problem("a key is written twice")
+        result[key] = value
+    return result
+
+
+def _invalid_constant(_value):
+    raise _Problem("not valid JSON")
+
+
+def _count(amount, noun):
+    return f"{amount} {noun}{'' if amount == 1 else 's'}"
+
+
+def _text(value, limit, field, *, allowed=frozenset(), bold=False):
+    if not isinstance(value, str):
+        raise _Problem("not text", field)
+    value = value.strip()
+    if not value:
+        raise _Problem("empty", field)
+    if len(value) > limit:
+        raise _Problem(f"longer than {limit} characters", field)
+    if _FORBIDDEN.search(value):
+        raise _Problem("more than one line, or a control or reordering character", field)
+    without_known = _PLACEHOLDER.sub(lambda match: "" if match[1] in allowed else match[0], value)
+    if "{" in without_known or "}" in without_known:
+        raise _Problem("unknown placeholder or stray brace", field)
+    if bold and "**" in _BOLD.sub(lambda match: "" if match[1].strip() else match[0], value):
+        raise _Problem("unbalanced bold mark", field)
+    return value
+
+
+def _localized(value, limit, field, *, allowed=frozenset(), bold=False):
+    if not isinstance(value, dict) or not all(lang in value for lang in ("en", "zh")):
+        raise _Problem("both en and zh are needed", field)
+    text = {lang: _text(value[lang], limit, f"{field}.{lang}", allowed=allowed, bold=bold) for lang in ("en", "zh")}
+    return LocalizedText(**text), len(value) - 2
+
+
+def _picture_dimensions(data, suffix):
+    if suffix == ".png":
+        if len(data) >= 24 and data[:16] == b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR":
+            return "image/png", struct.unpack_from(">II", data, 16)
+    elif data.startswith(b"\xff\xd8"):
+        offset = 2
+        while offset + 4 <= len(data) and data[offset] == 0xFF:
+            marker = data[offset + 1]
+            if marker == 0xFF:
+                offset += 1
+                continue
+            size = int.from_bytes(data[offset + 2 : offset + 4], "big")
+            if size < 2 or offset + size + 2 > len(data):
+                break
+            if marker in {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF} and size >= 8:
+                return "image/jpeg", struct.unpack_from(">HH", data, offset + 5)
+            if marker in {0xD9, 0xDA}:
+                break
+            offset += size + 2
+    raise _Problem("not a PNG or JPEG picture")
+
+
+def _open_pack_file(path: Path) -> int:
+    """Open a resolved regular file without following replaced path components."""
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+    if os.open not in os.supports_dir_fd or not hasattr(os, "O_NOFOLLOW"):
+        return os.open(path, flags)
+    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    with ExitStack() as opened:
+        directory = os.open(path.anchor, directory_flags)
+        opened.callback(os.close, directory)
+        for part in path.parts[1:-1]:
+            directory = os.open(part, directory_flags, dir_fd=directory)
+            opened.callback(os.close, directory)
+        return os.open(path.name, flags, dir_fd=directory)
+
+
+def read_pack_picture(picture: ServicePicture) -> bytes | None:
+    """Return the picture only while it matches the startup snapshot."""
+    try:
+        with os.fdopen(_open_pack_file(picture.path), "rb") as handle:
+            before = os.fstat(handle.fileno())
+            expected = (picture.size, picture.modified_ns, picture.device, picture.inode)
+            if not stat.S_ISREG(before.st_mode) or (before.st_size, before.st_mtime_ns, before.st_dev, before.st_ino) != expected:
+                return None
+            data = handle.read(picture.size + 1)
+            after = os.fstat(handle.fileno())
+            if after.st_size == len(data) == picture.size and after.st_mtime_ns == picture.modified_ns and hashlib.sha256(data).digest() == picture.digest:
+                return data
+    except OSError:
+        pass
+    return None
+
+
+class _PackReader:
+    def __init__(self, root, verification):
+        self.root = root
+        self.real_root = root.resolve()
+        self.verification = verification
+        self.hashes = {}
+        self.problems = []
+        self.left_out = []
+        self.stray = 0
+        self.categories = {}
+        self.clients = {}
+        self.pictures = {}
+
+    def problem(self, file, field, rule, effect=None):
+        prefix = ": ".join(part for part in ("product pack", file, field) if part)
+        text = f"{prefix}: {rule}"
+        self.problems.append((file, text if effect is None else f"{text}; {effect}"))
+
+    def unknown(self, file, field, amount):
+        if amount:
+            phrase = "1 field this release does not know was ignored" if amount == 1 else f"{amount} fields this release does not know were ignored"
+            self.problem(file, field, phrase)
+
+    def read(self, relative, limit, too_big):
+        try:
+            path = (self.root / relative).resolve(strict=True)
+            if not path.is_relative_to(self.real_root):
+                raise _Problem("resolves outside the pack")
+            with os.fdopen(_open_pack_file(path), "rb") as handle:
+                before = os.fstat(handle.fileno())
+                if not stat.S_ISREG(before.st_mode):
+                    raise _Problem("cannot be read")
+                data = handle.read(limit + 1)
+                after = os.fstat(handle.fileno())
+            if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+                raise _Problem("cannot be read")
+        except FileNotFoundError as exc:
+            raise _Problem("missing") from exc
+        except (OSError, RuntimeError) as exc:
+            raise _Problem("cannot be read") from exc
+        if len(data) > limit:
+            raise _Problem(too_big)
+        self.hashes[relative] = hashlib.sha256(data).digest()
+        return data, path, after
+
+    def read_json(self, relative):
+        data, _, _ = self.read(relative, 64 * 1024, "larger than 64 KiB")
+        try:
+            value = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=_invalid_constant)
+        except (UnicodeError, json.JSONDecodeError, RecursionError) as exc:
+            raise _Problem("not valid JSON") from exc
+        if not isinstance(value, dict):
+            raise _Problem("not a JSON object")
+        return value
+
+    def files(self, folder):
+        location = self.root / folder
+        try:
+            if not location.resolve().is_relative_to(self.real_root):
+                raise _Problem("resolves outside the pack")
+            files = sorted(location.iterdir())
+        except FileNotFoundError:
+            return []
+        except _Problem as exc:
+            self.problem(folder, "", exc.rule)
+            return []
+        except (OSError, RuntimeError):
+            self.problem(folder, "", "cannot be read")
+            return []
+        selected = []
+        for path in files:
+            if path.name.startswith("."):
+                continue
+            if path.suffix == ".json" and _ID_PATTERN.fullmatch(path.stem) and (path.is_symlink() or path.is_file()):
+                selected.append(path.stem)
+            else:
+                self.stray += 1
+        if len(selected) > 200:
+            self.problem(folder, "", "more than 200 files; the rest are not read")
+            if folder == "services":
+                self.left_out.extend((f"services/{stem}.json", "file") for stem in selected[200:])
+        return selected[:200]
+
+    def optional_text(self, file, field, value, limit, effect, **rules):
+        try:
+            return _text(value, limit, field, **rules)
+        except _Problem as exc:
+            self.problem(file, exc.field, exc.rule, effect)
+            return None
+
+    def optional_localized(self, file, field, value, effect, **rules):
+        try:
+            text, ignored = _localized(value, 600, field, **rules)
+        except _Problem as exc:
+            self.problem(file, exc.field, exc.rule, effect)
+            return None
+        self.unknown(file, field, ignored)
+        return text
+
+    def read_index(self):
+        doc = self.read_json("pack.json")
+        if type(doc.get("format")) is not int or doc["format"] != 1:
+            raise _Problem("format is not one this release reads")
+        revision = doc.get("revision")
+        if "revision" in doc and (not isinstance(revision, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", revision)):
+            self.problem("pack.json", "revision", "not a revision label", "the revision is unset")
+            revision = None
+        self.unknown("pack.json", "", len(doc.keys() - {"format", "revision", "categories"}))
+        categories = doc.get("categories", [])
+        if not isinstance(categories, list):
+            self.problem("pack.json", "categories", "not a list", "every service is uncategorised")
+            return revision
+        if len(categories) > 24:
+            self.problem("pack.json", "categories", "more than 24 categories", "the rest are not read")
+        for position, raw in enumerate(categories[:24], 1):
+            field = f"categories.{position}"
+            try:
+                identifier = raw.get("id") if isinstance(raw, dict) else None
+                if not isinstance(identifier, str) or not _ID_PATTERN.fullmatch(identifier):
+                    raise _Problem("not an identifier", f"{field}.id")
+                if identifier in self.categories:
+                    raise _Problem("used more than once", f"{field}.id")
+                name, ignored = _localized(raw.get("name"), 60, f"{field}.name")
+            except _Problem as exc:
+                self.problem("pack.json", exc.field, exc.rule, "the category is dropped")
+                continue
+            self.unknown("pack.json", field, ignored + len(raw.keys() - {"id", "name"}))
+            self.categories[identifier] = ServiceCategory(id=identifier, name=name)
+        return revision
+
+    def entry_model(self, raw, stem):
+        if raw.keys() - _KNOWN_SERVICE_FIELDS:
+            raise _Problem("a field this release does not know")
+        if raw.get("id") != stem:
+            raise _Problem("does not match the file's name", "id")
+        if stem in {"callback", "services", "clients"}:
+            raise _Problem("a name the routes use", "id")
+        body = {key: value for key, value in raw.items() if key != "display"}
+        body["name"] = _text(body.get("name"), 60, "name")
+        description, ignored = _localized(body.get("description"), 160, "description")
+        body["description"] = description.model_dump()
+        fields = body.get("key_fields")
+        if isinstance(fields, list):
+            for position, field in enumerate(fields, 1):
+                if isinstance(field, dict) and "label" in field:
+                    label, extra = _localized(field["label"], 160, f"key_fields.{position}.label")
+                    fields[position - 1] = {**field, "label": label.model_dump()}
+                    ignored += extra
+        try:
+            return ServiceEntry.model_validate(body), ignored
+        except ValidationError as exc:
+            error = exc.errors(include_input=False, include_url=False)[0]
+            location = error["loc"]
+            field = ".".join(str(part if isinstance(part, str) else part + 1) for part in location)
+            code = error["type"]
+            if code == "extra_forbidden":
+                raise _Problem("a field this release does not know", str(location[0]) if len(location) > 1 else "") from exc
+            if code == "inconsistent_field":
+                field = error["ctx"]["field"]
+                sign_in = "sign-in" in body["kinds"].values()
+                if field in {"client", "authorization_endpoint", "token_endpoint", "token_endpoint_auth_method"} and not sign_in:
+                    raise _Problem("must be null for a service without sign-in", field) from exc
+                if field == "authorize_params":
+                    raise _Problem("names a protected parameter", field) from exc
+                raise _Problem("does not agree with the connection kinds", field) from exc
+            message = error["msg"]
+            rule = {
+                "Expected a fixed HTTPS address": "not a fixed HTTPS address",
+                "Expected a DNS name": "not a DNS name",
+                "Invalid host or port": "not a DNS name",
+                "Unexpected query": "has a query",
+            }.get(message.removeprefix("Value error, "))
+            if field == "verified":
+                rule = "not a calendar date"
+            raise _Problem(rule or {"missing": "missing", "too_short": "empty"}.get(code, "is invalid"), field) from exc
+
+    def read_entries(self):
+        entries = {}
+        siblings = defaultdict(list)
+        for stem in self.files("services"):
+            file = f"services/{stem}.json"
+            try:
+                raw = self.read_json(file)
+                entry, ignored = self.entry_model(raw, stem)
+            except _Problem as exc:
+                effect = _LEFT_OUT
+                if exc.rule == "a field this release does not know":
+                    effect += " (the pack may be written for a newer release)"
+                self.problem(file, exc.field, exc.rule, effect)
+                self.left_out.append((file, exc.field or "entry"))
+                continue
+            entries[stem] = entry, raw.get("display", {}), ignored
+            siblings[entry.client_key].append(entry)
+        for group in siblings.values():
+            for field in _REGISTRATION_FIELDS:
+                if any(getattr(entry, field) != getattr(group[0], field) for entry in group[1:]):
+                    for entry in group:
+                        file = f"services/{entry.id}.json"
+                        self.problem(file, field, "differs among the services of one client_key", _LEFT_OUT)
+                        self.left_out.append((file, field))
+                        del entries[entry.id]
+                    break
+        return [self.read_display(entry, raw, ignored) for entry, raw, ignored in entries.values()]
+
+    def read_display(self, entry, raw, ignored):
+        file = f"services/{entry.id}.json"
+        self.unknown(file, "", ignored)
+        if not isinstance(raw, dict):
+            self.problem(file, "display", "not a JSON object", "the block is dropped")
+            raw = {}
+        self.unknown(file, "display", len(raw.keys() - ServiceDisplay.model_fields.keys()))
+        category = raw.get("category")
+        if "category" in raw and (not isinstance(category, str) or category not in self.categories):
+            self.problem(file, "display.category", "is not a category of pack.json", "the service is uncategorised")
+            category = None
+        glyph = raw.get("glyph")
+        if "glyph" in raw and (not isinstance(glyph, str) or glyph not in SERVICE_GLYPHS):
+            self.problem(file, "display.glyph", "is not a glyph this release draws", "not drawn")
+            glyph = None
+        note = self.optional_localized(file, "display.note", raw["note"], _NOTE_HIDDEN, allowed=_SERVICE_VALUES) if "note" in raw else None
+        limit_notes = self.limit_notes(entry, file, raw.get("limit_notes", {}))
+        key_help = self.key_help(entry, file, raw.get("key_help", {}))
+        picture = self.read_picture(file, raw["picture"]) if "picture" in raw else None
+        display = ServiceDisplay(category=category, glyph=glyph, note=note, limit_notes=limit_notes, key_help=key_help, picture=picture)
+        return entry.model_copy(update={"category": category, "display": display})
+
+    def limit_notes(self, entry, file, raw):
+        if not isinstance(raw, dict):
+            self.problem(file, "display.limit_notes", "not a JSON object", _GENERIC_LIMIT)
+            raw = {}
+        self.unknown(file, "display.limit_notes", len(raw.keys() - set(_KINDS)))
+        notes = {}
+        for kind in _KINDS:
+            field = f"display.limit_notes.{kind}"
+            limited = getattr(entry.tools, kind) is not None
+            if kind not in raw:
+                if limited:
+                    self.problem(file, field, "missing for a limited connection", _GENERIC_LIMIT)
+                continue
+            if not limited:
+                self.problem(file, field, "no such limit in tools", "the note is dropped")
+                continue
+            allowed = _SERVICE_VALUES | {"name"} if kind == "shared_synth" else _SERVICE_VALUES
+            if text := self.optional_localized(file, field, raw[kind], _GENERIC_LIMIT, allowed=allowed):
+                notes[kind] = text
+        return notes
+
+    def key_help(self, entry, file, raw):
+        if not isinstance(raw, dict):
+            self.problem(file, "display.key_help", "not a JSON object", "the fields have their labels only")
+            return {}
+        names = {field.name for field in entry.key_fields or ()}
+        for _ in raw.keys() - names:
+            self.problem(file, "display.key_help", "names no key field", "that help is dropped")
+        helps = {}
+        for name in sorted(raw.keys() & names):
+            if note := self.optional_localized(file, f"display.key_help.{name}", raw[name], "the field has its label only", allowed=_SERVICE_VALUES):
+                helps[name] = note
+        return helps
+
+    def read_picture(self, service_file, value):
+        fallback = "the glyph or the first letter is shown"
+        if not isinstance(value, str) or not _PICTURE_NAME.fullmatch(value):
+            self.problem(service_file, "display.picture", "names no usable file in pictures/", fallback)
+            return None
+        if value not in self.pictures:
+            relative = f"pictures/{value}"
+            try:
+                data, path, stats = self.read(relative, 1024 * 1024, "larger than 1 MiB")
+                media, dimensions = _picture_dimensions(data, path.suffix)
+                if min(dimensions) < 64:
+                    raise _Problem("smaller than 64 px")
+                if max(dimensions) > 4096:
+                    raise _Problem("larger than 4096 px")
+            except _Problem as exc:
+                if exc.rule == "missing":
+                    self.problem(service_file, "display.picture", "names no usable file in pictures/", fallback)
+                else:
+                    self.problem(relative, "", exc.rule, "not used")
+                return None
+            self.pictures[value] = ServicePicture(path, media, self.hashes[relative], stats.st_size, stats.st_mtime_ns, stats.st_dev, stats.st_ino)
+        return value
+
+    def read_clients(self, entries):
+        clients = {entry.client_key: entry.client for entry in entries}
+        files = self.files("clients")
+        for key in files:
+            file = f"clients/{key}.json"
+            try:
+                raw = self.read_json(file)
+                if raw.get("client_key") != key:
+                    raise _Problem("does not match the file's name", "client_key")
+            except _Problem as exc:
+                self.problem(file, exc.field, exc.rule, "the file is not used")
+                continue
+            if key not in clients:
+                self.problem(file, "", "names no service of the pack")
+                continue
+            self.unknown(file, "", len(raw.keys() - {"client_key", "vendor", "guide", "disconnect_note"}))
+            vendor = self.optional_text(file, "vendor", raw["vendor"], 60, "the service name is used") if "vendor" in raw else None
+            guide = None
+            if "guide" in raw:
+                if clients[key] == "provided":
+                    guide = self.read_guide(file, raw["guide"])
+                else:
+                    self.problem(file, "guide", "given for a client that is not set up by hand", _GUIDE_HIDDEN)
+            elif clients[key] == "provided":
+                self.problem(file, "guide", "missing for a client set up by hand")
+            disconnect = self.disconnect_notes(file, raw.get("disconnect_note", {}))
+            self.clients[key] = ServiceClientDisplay(vendor=vendor, guide=guide, disconnect_note=disconnect)
+        for key, kind in clients.items():
+            if kind == "provided" and key not in files:
+                self.problem(f"clients/{key}.json", "guide", "missing for a client set up by hand")
+
+    def disconnect_notes(self, file, raw):
+        if not isinstance(raw, dict):
+            self.problem(file, "disconnect_note", "not a JSON object", _NOTE_HIDDEN)
+            return {}
+        self.unknown(file, "disconnect_note", len(raw.keys() - {"personal", "company"}))
+        result = {}
+        for scope in ("personal", "company"):
+            if scope in raw:
+                if note := self.optional_localized(file, f"disconnect_note.{scope}", raw[scope], _NOTE_HIDDEN, allowed=_GUIDE_VALUES | {"service"}):
+                    result[scope] = note
+        return result
+
+    def read_guide(self, file, raw):
+        steps = []
+        marked = False
+        try:
+            raw_steps = raw.get("steps") if isinstance(raw, dict) else None
+            if not isinstance(raw_steps, list) or not raw_steps:
+                raise _Problem("needs at least one step", "guide.steps")
+            if len(raw_steps) > 12:
+                raise _Problem("more than 12 steps", "guide.steps")
+            for position, item in enumerate(raw_steps, 1):
+                field = f"guide.steps.{position}"
+                if not isinstance(item, dict):
+                    raise _Problem("not a JSON object", field)
+                text, ignored = _localized(item.get("text"), 600, f"{field}.text", allowed=_GUIDE_VALUES | {"scopes"}, bold=True)
+                address = item.get("return_address", False)
+                if type(address) is not bool:
+                    raise _Problem("not a boolean", f"{field}.return_address")
+                if address and marked:
+                    raise _Problem("marked on more than one step", f"{field}.return_address")
+                marked |= address
+                self.unknown(file, field, ignored + len(item.keys() - {"text", "return_address", "link"}))
+                link = item.get("link")
+                if "link" in item:
+                    try:
+                        if not isinstance(link, str) or len(link) > 200 or "{" in link or "}" in link:
+                            raise ValueError
+                        ServiceEntry.fixed_https_address(link, _LinkField())
+                    except ValueError:
+                        self.problem(file, f"{field}.link", "not an HTTPS address this release accepts", "the link is not shown")
+                        link = None
+                steps.append(SetupStep(text=text, return_address=address, link=link))
+        except _Problem as exc:
+            self.problem(file, exc.field, exc.rule, _GUIDE_HIDDEN)
+            return None
+        self.unknown(file, "guide", len(raw.keys() - {"steps", "note"}))
+        note = self.optional_localized(file, "guide.note", raw["note"], _NOTE_HIDDEN, allowed=_GUIDE_VALUES) if "note" in raw else None
+        return SetupGuide(steps=steps, note=note)
+
+    def load(self):
+        try:
+            revision = self.read_index()
+        except _Problem as exc:
+            self.problem("pack.json", exc.field, exc.rule, None if exc.rule == "missing" else "no service is offered")
+            catalogue = ServiceCatalog([], (), verification=self.verification)
+            catalogue.report = PackReport(str(self.root), "unreadable", problems=self.problem_lines())
+            return catalogue
+        self.stray += sum(not path.name.startswith(".") and path.name not in _TOP_LEVEL for path in self.root.iterdir())
+        entries = self.read_entries()
+        self.read_clients(entries)
+        if self.stray:
+            self.problem("", "", "1 file is not part of the pack" if self.stray == 1 else f"{self.stray} files are not part of the pack")
+        catalogue = ServiceCatalog(entries, tuple(Path(file).stem for file, _ in self.left_out), verification=self.verification)
+        catalogue.categories = tuple(self.categories.values())
+        catalogue._clients = self.clients
+        catalogue._pictures = {entry.id: self.pictures[entry.display.picture] for entry in catalogue.entries() if entry.display.picture}
+        digest = hashlib.sha256()
+        for name, hashed in sorted(self.hashes.items()):
+            digest.update(name.encode("utf-8") + b"\x00" + hashed)
+        catalogue.report = PackReport(str(self.root), "ready", revision, digest.hexdigest()[:12], tuple(sorted(self.left_out)), self.problem_lines(), tuple(catalogue._pictures))
+        return catalogue
+
+    def problem_lines(self):
+        order = {"": 0, "pack.json": 1, "services": 2, "clients": 3, "pictures": 4}
+        return tuple(text for _, text in sorted(self.problems, key=lambda entry: (order[entry[0].split("/", 1)[0]], entry[0])))
+
+
+class _LinkField:
+    field_name = "link"
+
+
+def read_service_pack(path, *, verification):
+    catalogue = ServiceCatalog([], (), verification=verification)
+    if path is None:
+        return catalogue
+    try:
+        root = Path(path)
+        catalogue.report = PackReport(str(root))
+        try:
+            root.stat()
+        except FileNotFoundError:
+            return catalogue
+        return _PackReader(root, verification).load()
+    except (OSError, RuntimeError, ValueError, RecursionError, OverflowError):
+        catalogue.report = replace(catalogue.report, state="unreadable", problems=("product pack: cannot be read",))
+        return catalogue
+
+
+def pack_summary(catalogue):
+    report = catalogue.report
+    if catalogue.packaged:
+        return "product pack: none; the list packaged with this release is used"
+    if report.state == "none":
+        reason = f"no directory at {report.source}" if report.source else "product_pack.path is not set"
+        return f"product pack: none ({reason})"
+    prefix = f"product pack at {report.source}: "
+    problem_count = _count(len(report.problems), "problem")
+    if report.state == "unreadable":
+        return f"{prefix}unreadable; {problem_count}"
+    entries = catalogue.valid_entries()
+    awaiting = sum(not entry.verified for entry in entries)
+    offered = len(catalogue.entries())
+    offered_summary = f"{offered} offered, {awaiting} awaiting test"
+    if awaiting and offered == len(entries):
+        offered_summary = f"{offered} offered ({awaiting} untested, VERIFICATION MODE)"
+    guides = sum(client.guide is not None for client in catalogue._clients.values())
+    picture_count = _count(len(report.pictures), "picture")
+    return (
+        f"{prefix}format 1, revision {report.revision or 'unset'}, sha256 {report.digest}; "
+        f"{_count(len(entries) + len(report.left_out), 'service')}: {offered_summary}, {len(report.left_out)} left out; "
+        f"{_count(guides, 'guide')}; {picture_count}; {problem_count}"
+    )
