@@ -1384,6 +1384,7 @@ export interface Translations {
     hideMenu: string;
     closeMenu: string;
     recentEmpty: string;
+    recentLoading: string;
     recentFailed: string;
     recentRetry: string;
     synths: string;

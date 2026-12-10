@@ -1771,6 +1771,7 @@ export function createEnUS(product: string): Translations {
       hideMenu: "Hide the menu",
       closeMenu: "Close the menu",
       recentEmpty: "No chats yet. Your conversations will be listed here.",
+      recentLoading: "Loading…",
       recentFailed: "Your chats could not be loaded.",
       recentRetry: "Try again",
       synths: "Synths",

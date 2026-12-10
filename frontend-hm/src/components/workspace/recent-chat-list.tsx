@@ -1,5 +1,6 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Download,
   FileJson,
@@ -56,10 +57,12 @@ import {
   type ThreadExportFormat,
 } from "@/core/threads/export";
 import {
+  recentThreadsQueryKey,
   useInfiniteThreads,
   usePinThread,
   useRenameThread,
 } from "@/core/threads/hooks";
+import { useRecentChatReadStatus } from "@/core/threads/recent-read-status";
 import { flattenThreadBranches } from "@/core/threads/thread-branch-tree";
 import { buildThreadListModel } from "@/core/threads/thread-list-model";
 import type { AgentThread } from "@/core/threads/types";
@@ -90,7 +93,8 @@ function ConversationWith({ id }: { id: string }) {
 
 export function RecentChatList() {
   const { t } = useI18n();
-  const { user } = useAuth();
+  const { user, connectionStatus } = useAuth();
+  const queryClient = useQueryClient();
   const pathname = usePathname();
   const { isMobile } = useSidebar();
   const { thread_id: threadIdFromPath } = useParams<{
@@ -104,8 +108,32 @@ export function RecentChatList() {
     isFetchingNextPage,
     isPending,
     isError,
+    failureCount,
+    fetchStatus,
     refetch,
   } = useInfiniteThreads();
+  const { readFailed, setFailed } = useRecentChatReadStatus();
+  const [retrying, setRetrying] = useState(false);
+  const showsFailure =
+    readFailed ||
+    failureCount > 0 ||
+    fetchStatus === "paused" ||
+    (!retrying && (isError || connectionStatus === "unreachable"));
+  const showsLoading = !showsFailure && (isPending || retrying);
+
+  async function retryRead() {
+    setRetrying(true);
+    try {
+      await queryClient.cancelQueries({
+        queryKey: recentThreadsQueryKey,
+        exact: true,
+      });
+      setFailed(false);
+      await refetch();
+    } finally {
+      setRetrying(false);
+    }
+  }
   const threadListModel = useMemo(
     () => buildThreadListModel(infiniteThreads?.pages ?? []),
     [infiniteThreads?.pages],
@@ -268,26 +296,28 @@ export function RecentChatList() {
       <SidebarGroup>
         <SidebarGroupLabel>{listLabel}</SidebarGroupLabel>
         <SidebarGroupContent className="group-data-[collapsible=icon]:pointer-events-none group-data-[collapsible=icon]:-mt-8 group-data-[collapsible=icon]:opacity-0">
-          {isPending && (
+          {showsLoading && (
             <p role="status" className="p-2 text-sm">
-              {t.common.loading}
+              {t.sidebar.recentLoading}
             </p>
           )}
-          {isError && (
+          {showsFailure && (
             <div className="p-2">
               <p role="alert" className="text-sm">
                 {t.sidebar.recentFailed}
               </p>
-              <Button variant="outline" onClick={() => void refetch()}>
+              <Button variant="outline" onClick={() => void retryRead()}>
                 {t.sidebar.recentRetry}
               </Button>
             </div>
           )}
-          {!isPending && !isError && branchList.threads.length === 0 && (
-            <p className="text-muted-foreground p-2 text-sm">
-              {t.sidebar.recentEmpty}
-            </p>
-          )}
+          {!showsLoading &&
+            !showsFailure &&
+            branchList.threads.length === 0 && (
+              <p className="text-muted-foreground p-2 text-sm">
+                {t.sidebar.recentEmpty}
+              </p>
+            )}
           <div className="w-full min-w-0">
             {/* Keep pagination at the old list boundary when this switches to virtual rows. */}
             <div

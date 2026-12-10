@@ -33,6 +33,7 @@ import {
   submissionErrorOrigin,
   type SubmissionOrigin,
 } from "../api/submission-lifecycle";
+import { observeThreadSearchFailure } from "../api/thread-search-observation";
 import {
   parseArtifactDeliveryFailure,
   parseArtifactDeliveryUnverified,
@@ -81,6 +82,7 @@ import {
   type ThreadMetadataPatch,
 } from "./api";
 import { useFirstReply } from "./first-reply";
+import { recentChatReadStatus } from "./recent-read-status";
 import { runFlagsForThread } from "./run-context";
 import {
   fetchRunInputState,
@@ -4133,6 +4135,7 @@ export async function fetchInfiniteThreadsPage(
   params: InfiniteThreadsParams,
   pageParam: number,
   pageSize: number = INFINITE_THREADS_PAGE_SIZE,
+  signal?: AbortSignal,
 ): Promise<AgentThread[]> {
   const threads: AgentThread[] = [];
   let offset = pageParam;
@@ -4144,6 +4147,7 @@ export async function fetchInfiniteThreadsPage(
       ...params,
       limit: currentLimit,
       offset,
+      ...(signal && { signal }),
     })) as AgentThread[];
 
     threads.push(...filterThreadSearchResults(response, params));
@@ -4297,14 +4301,20 @@ export function setThreadTitleInCaches(
   );
 }
 
-export function useInfiniteThreads(
-  params: InfiniteThreadsParams = {
-    sortBy: "updated_at",
-    sortOrder: "desc",
-    select: ["thread_id", "updated_at", "values", "metadata"],
-  },
-) {
+const recentThreadsParams: InfiniteThreadsParams = {
+  sortBy: "updated_at",
+  sortOrder: "desc",
+  select: ["thread_id", "updated_at", "values", "metadata"],
+};
+
+export const recentThreadsQueryKey = [
+  ...INFINITE_THREADS_QUERY_KEY_PREFIX,
+  recentThreadsParams,
+] as const;
+
+export function useInfiniteThreads(params = recentThreadsParams) {
   const apiClient = getAPIClient();
+  const queryClient = useQueryClient();
   return useInfiniteQuery<
     AgentThread[],
     Error,
@@ -4314,13 +4324,32 @@ export function useInfiniteThreads(
   >({
     queryKey: [...INFINITE_THREADS_QUERY_KEY_PREFIX, params],
     initialPageParam: 0,
-    queryFn: async ({ pageParam }) =>
-      fetchInfiniteThreadsPage(
-        apiClient,
-        params,
-        pageParam,
-        INFINITE_THREADS_PAGE_SIZE,
-      ),
+    queryFn: async (context) => {
+      const { pageParam } = context;
+      if (params !== recentThreadsParams || pageParam !== 0) {
+        return fetchInfiniteThreadsPage(apiClient, params, pageParam);
+      }
+
+      const { signal } = context;
+      const status = recentChatReadStatus(queryClient);
+      // An HTTP failure can be hidden inside the SDK's existing retry cycle.
+      const stopObserving = observeThreadSearchFailure(signal, () =>
+        status.setFailed(true),
+      );
+      try {
+        const page = await fetchInfiniteThreadsPage(
+          apiClient,
+          params,
+          pageParam,
+          INFINITE_THREADS_PAGE_SIZE,
+          signal,
+        );
+        if (!signal.aborted) status.setFailed(false);
+        return page;
+      } finally {
+        stopObserving();
+      }
+    },
     getNextPageParam: (lastPage, allPages) =>
       getInfiniteThreadsNextPageParam(lastPage, allPages),
     refetchOnWindowFocus: false,

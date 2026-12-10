@@ -1631,6 +1631,7 @@ export function createZhCN(product: string): Translations {
       hideMenu: "隐藏菜单",
       closeMenu: "关闭菜单",
       recentEmpty: "还没有聊天。你的对话将显示在这里。",
+      recentLoading: "加载中…",
       recentFailed: "无法加载你的聊天。",
       recentRetry: "重试",
       synths: "Synth",
