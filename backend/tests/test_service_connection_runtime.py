@@ -308,7 +308,8 @@ def test_separate_processes_renew_one_rotating_grant(installation):
         for worker in workers:
             worker.join(60)
             assert worker.exitcode == 0
-        assert [result.get(timeout=3) for _ in workers] == [(None, 2), (None, 2)]
+        expected = (None, len(env.entry.tools.company))
+        assert [result.get(timeout=3) for _ in workers] == [expected, expected]
         assert len(env.stub.bodies("/token")) == 1
         with env.store.transaction() as db:
             row = db.get(ServiceConnectionRow, env.id)

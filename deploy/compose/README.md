@@ -5015,7 +5015,7 @@ Rolling back to the earlier release is a restore of the snapshot taken before th
 ### A pack that changes the list
 
 Check a replacement with `cn pack --candidate`, place it as described under
-[The product pack](#the-product-pack), and restart the Gateway.
+**The product pack**, and restart the Gateway.
 
 - **Changed entry.** Changed scopes take effect when the account reconnects. If an address moves to a different host, arrange new credentials for that host and reconnect. A setup made by hand also needs replacing.
 - **Removed entry.** Stored connections, switches, and client setups stay. Affected connections read **Not available** and are unused until an entry with the same ID returns. Review the retained counts in the startup log and `cn pack`.

@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 OWNER = "sqlite-rehearsal-owner"
 INSTANCE = "3" * 32
+FIXTURE_ENV = {"HARTMESH_PROVIDER_KEYS_SECRET": "fixture-only-sqlite-upgrade-wrapping-secret"}
 
 
 def backup(source, target):
@@ -71,7 +72,7 @@ def snapshot(engine, cipher):
         return {"revision": db.scalar(sa.text("SELECT version_num FROM alembic_version")), "legacy_token_row_sha256": digest(dict(rows[0])), "tables": tables}
 
 
-def pack_projection(engine, preserved):
+def pack_projection(engine, preserved, installed_pack=Path("/srv/hartmesh/operator/product")):
     from types import SimpleNamespace
 
     from sqlalchemy.orm import sessionmaker
@@ -81,13 +82,13 @@ def pack_projection(engine, preserved):
     from deerflow.mcp.service_catalog import load_service_pack
 
     results = {}
-    candidates = {"installed": Path("/srv/hartmesh/operator/product"), "none": None}
+    candidates = {"installed": installed_pack, "none": None}
     for mode, path in candidates.items():
         catalogue = load_service_pack(path)
         assert catalogue.report.state == ("ready" if path else "none")
         service = build_service(
             SimpleNamespace(connection_sign_in=SimpleNamespace(public_base_url="https://fixture.example")),
-            environ={"HARTMESH_PROVIDER_KEYS_SECRET": "fixture-only-sqlite-upgrade-wrapping-secret"},
+            environ=FIXTURE_ENV,
             sessions=sessionmaker(engine),
             catalog=catalogue,
             read_extensions=dict,
@@ -130,7 +131,7 @@ def rehearse(phase, directory, way_back):
         if schema_tables(engine):
             from app.connections.cipher import connections_cipher
 
-            cipher = connections_cipher({"HARTMESH_PROVIDER_KEYS_SECRET": "fixture-only-sqlite-upgrade-wrapping-secret"})
+            cipher = connections_cipher(FIXTURE_ENV)
         if phase == "older":
             with engine.begin() as db:
                 db.execute(sa.text("INSERT INTO mcp_oauth_tokens (scope,owner_user_id,server_key,config_fingerprint,version,updated_at) VALUES ('deployment','','sqlite-rehearsal','preserve',1,0)"))

@@ -91,6 +91,22 @@ def test_signed_default_profile_uses_release_dates_and_real_reader_projections(i
             default_catalogue_evidence(*observed, fresh=True)
 
 
+def test_candidate_pack_modes_keep_seeded_connections_switches_and_client(installation):
+    from _signed_sqlite_connection_upgrade import FIXTURE_ENV, OWNER, pack_projection
+    from support.service_examples import EXAMPLE_PACK
+
+    _, sessions, _ = installation
+    engine = sessions.kw["bind"]
+    cipher = connections_cipher(FIXTURE_ENV)
+    seed_accounts(engine, cipher, OWNER)
+    preserved = stored_snapshot(engine, cipher)
+    reports = pack_projection(engine, True, EXAMPLE_PACK)
+    assert reports["installed"]["state"] == "ready"
+    assert reports["none"]["state"] == "none"
+    assert stored_snapshot(engine, cipher) == preserved
+    assert pack_projection(engine, True, EXAMPLE_PACK) == reports
+
+
 def test_a_schema_transition_preserves_existing_tables_and_adds_only_empty_tables():
     old = {"files": "file-one", "tables": {}}
     empty = {name: {"count": 0, "digest": "empty"} for name in CONNECTION_TABLES}
