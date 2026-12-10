@@ -1802,21 +1802,19 @@ export interface Translations {
     description: string;
     onlyYours: string;
     closeAnytime: string;
+    keepsGoing: string;
     start: string;
     preparing: string;
-    conversationsProgress: (done: number, total: number) => string;
-    filesProgress: (done: number, total: number) => string;
     stop: string;
-    ready: string;
-    includesUpTo: (time: string) => string;
+    stopped: string;
+    deleted: string;
+    singleFile: string;
     download: string;
-    downloadPart: (number: number, count: number) => string;
     downloaded: string;
-    multiPart: string;
-    availableUntil: (time: string) => string;
+    lessThanMB: string;
     keptWhileDownloading: string;
     allDownloaded: string;
-    skipped: (count: number) => string;
+    whatIsInside: string;
     deleteNow: string;
     deleteFailed: string;
     gone: string;
@@ -1826,6 +1824,18 @@ export interface Translations {
     busy: string;
     unavailable: string;
     loadFailed: string;
+    conversationsProgress: (done: number, total: number) => string;
+    filesProgress: (done: number, total: number) => string;
+    ready: (time: string) => string;
+    part: (number: number, count: number) => string;
+    downloadPart: (number: number, count: number) => string;
+    multiPart: (count: number) => string;
+    megabytes: (amount: string) => string;
+    gigabytes: (amount: string) => string;
+    availableUntil: (time: string) => string;
+    todayAt: (time: string) => string;
+    skipped: (count: number) => string;
+    noSpaceAdmin: (provider: string) => string;
   };
 
   // Conversation

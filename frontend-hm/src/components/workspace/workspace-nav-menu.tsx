@@ -57,6 +57,7 @@ export function WorkspaceAccountMenu({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const triggerRef = useRef<HTMLElement | null>(null);
+  const exportTrigger = useRef<HTMLButtonElement>(null);
   const row = "min-h-12 w-full justify-start px-3";
 
   return (
@@ -96,13 +97,11 @@ export function WorkspaceAccountMenu({ children }: { children: ReactNode }) {
             </Button>
             {!isStaticWebsiteOnly() && (
               <Button
+                ref={exportTrigger}
                 type="button"
                 variant="ghost"
                 className={row}
-                onClick={() => {
-                  setOpen(false);
-                  setExportOpen(true);
-                }}
+                onClick={() => setExportOpen(true)}
               >
                 <DownloadIcon />
                 {t.accountExport.menuItem}
@@ -136,7 +135,14 @@ export function WorkspaceAccountMenu({ children }: { children: ReactNode }) {
           </div>
         </DialogContent>
       </Dialog>
-      {exportOpen && <AccountExportDialog open onOpenChange={setExportOpen} />}
+      {exportOpen && (
+        <AccountExportDialog
+          open
+          onOpenChange={setExportOpen}
+          returnFocus={exportTrigger}
+          standaloneHistory
+        />
+      )}
     </AccountMenuContext.Provider>
   );
 }

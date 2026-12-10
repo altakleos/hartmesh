@@ -9,6 +9,17 @@ import {
   within,
 } from "@testing-library/react";
 
+const reader = rs.hoisted(() => ({ role: "user" }));
+rs.mock("@/core/auth/AuthProvider", () => ({
+  useAuth: () => ({ user: { system_role: reader.role } }),
+}));
+rs.mock("@/core/features/hooks", () => ({
+  useBranding: () => ({
+    providerName: "Example Provider",
+    supportURL: "https://support.example.test/",
+  }),
+}));
+
 import { AccountExportDialog } from "@/components/workspace/account-export-dialog";
 import { I18nProvider } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales";
@@ -19,6 +30,7 @@ const t = enUS.accountExport;
 const MARK = "\u0000";
 const [untilHead = "", untilTail = ""] = t.availableUntil(MARK).split(MARK);
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const READY = /^Your download is ready\. It has everything up to .+\.$/;
 const AVAILABLE_UNTIL = new RegExp(
   `^${escape(untilHead)}.+${escape(untilTail)}$`,
 );
@@ -82,6 +94,7 @@ function open() {
 
 afterEach(() => {
   cleanup();
+  reader.role = "user";
   rs.restoreAllMocks();
 });
 
@@ -107,7 +120,7 @@ describe("Download all my data", () => {
     });
     open();
 
-    expect(screen.getByText(t.description)).toBeTruthy();
+    expect(await screen.findByText(t.description)).toBeTruthy();
     expect(screen.getByText(t.onlyYours)).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: t.start }));
 
@@ -131,6 +144,9 @@ describe("Download all my data", () => {
 
     await waitFor(() => expect(calls).toContain("DELETE /api/account/export"));
     expect(await screen.findByRole("button", { name: t.start })).toBeTruthy();
+    expect((await screen.findByText(t.stopped)).getAttribute("role")).toBe(
+      "status",
+    );
   });
 
   it("links each part for the browser to save, and says what was left out", async () => {
@@ -138,8 +154,8 @@ describe("Download all my data", () => {
       GET: json(
         status({
           parts: [
-            { number: 1, size: 2 * 1024 ** 3, downloaded: true },
-            { number: 2, size: 1024 ** 2, downloaded: false },
+            { number: 1, size: 2_000_000_000, downloaded: true },
+            { number: 2, size: 400_000, downloaded: false },
           ],
           skipped: 3,
         }),
@@ -154,10 +170,12 @@ describe("Download all my data", () => {
     expect(first.getAttribute("href")).toBe("/api/account/export/parts/1");
     expect(second.getAttribute("href")).toBe("/api/account/export/parts/2");
     expect(second.hasAttribute("download")).toBe(true);
-    expect(screen.getByText(t.multiPart)).toBeTruthy();
+    expect(screen.getByText(t.multiPart(2))).toBeTruthy();
     expect(screen.getByText(t.skipped(3))).toBeTruthy();
     expect(screen.getByText(t.downloaded)).toBeTruthy();
-    expect(screen.getByText("2 GiB")).toBeTruthy();
+    expect(screen.getByText("2 GB")).toBeTruthy();
+    expect(screen.getByText("less than 1 MB")).toBeTruthy();
+    expect(screen.queryByText(/MiB|GiB/)).toBeNull();
   });
 
   it("offers one download for a single part, and says when it is downloaded", async () => {
@@ -186,10 +204,28 @@ describe("Download all my data", () => {
     open();
 
     expect(await screen.findByText(t.noSpace)).toBeTruthy();
+    expect(screen.queryByText("Example Provider")).toBeNull();
+    expect(screen.queryByText("not enough free space")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: t.tryAgain }));
 
     expect(await screen.findByText(t.preparing)).toBeTruthy();
     expect(calls).toContain("POST /api/account/export");
+  });
+
+  it("names the provider and offers support to an administrator when out of room", async () => {
+    reader.role = "admin";
+    gateway({
+      GET: json(status({ state: "failed", error: { code: "no_space" } })),
+    });
+    open();
+    await screen.findByText(t.noSpaceAdmin("Example Provider"));
+    expect(
+      screen
+        .getByRole("link", { name: /Example Provider/ })
+        .getAttribute("href"),
+    ).toBe("https://support.example.test/");
+    expect(screen.queryByText(t.noSpace)).toBeNull();
+    screen.getByRole("button", { name: t.tryAgain });
   });
 
   it("says when the Gateway is busy with other people's", async () => {
@@ -263,7 +299,7 @@ describe("Download all my data, each moment", () => {
     expect(screen.queryByText(t.noSpace)).toBeNull();
   });
 
-  it("counts only conversations when there are no files, and shows the percent", async () => {
+  it("counts no files and shows the conversation progress and its percent", async () => {
     gateway({
       GET: json(
         status({
@@ -281,9 +317,14 @@ describe("Download all my data, each moment", () => {
       ),
     });
     open();
-    expect(await screen.findByText(t.conversationsProgress(1, 4))).toBeTruthy();
-    // The shared Progress keeps `value` off the Radix root (no aria-valuenow),
-    // so the only trace of the percent is the indicator's offset.
+    expect(
+      await screen.findByText(
+        `${t.conversationsProgress(1, 4)} · ${t.filesProgress(0, 0)}`,
+      ),
+    ).toBeTruthy();
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe(
+      "25",
+    );
     const indicator = screen
       .getByRole("progressbar")
       .querySelector<HTMLElement>('[data-slot="progress-indicator"]')!;
@@ -293,9 +334,9 @@ describe("Download all my data, each moment", () => {
   it("says a single ready part is ready, with no talk of parts, nothing left out, and until when", async () => {
     gateway({ GET: json(status({})) });
     open();
-    expect(await screen.findByText(t.ready)).toBeTruthy();
+    expect(await screen.findByText(READY)).toBeTruthy();
     expect(screen.queryByText(t.allDownloaded)).toBeNull();
-    expect(screen.queryByText(t.multiPart)).toBeNull();
+    expect(screen.queryByText(t.multiPart(2))).toBeNull();
     expect(screen.queryByText(/could not be included/)).toBeNull();
     expect(screen.getByText(AVAILABLE_UNTIL)).toBeTruthy();
     expect(screen.queryByText(t.keptWhileDownloading)).toBeNull();
@@ -350,6 +391,9 @@ describe("Download all my data, each moment", () => {
     fireEvent.click(await screen.findByRole("button", { name: t.deleteNow }));
     await waitFor(() => expect(calls).toContain("DELETE /api/account/export"));
     expect(await screen.findByRole("button", { name: t.start })).toBeTruthy();
+    expect((await screen.findByText(t.deleted)).getAttribute("role")).toBe(
+      "status",
+    );
   });
 });
 
@@ -368,7 +412,7 @@ describe("Download all my data, when something goes wrong", () => {
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: t.tryAgain }));
 
-    expect(await screen.findByText(t.ready)).toBeTruthy();
+    expect(await screen.findByText(READY)).toBeTruthy();
   });
 
   it("offers no retry where the deployment cannot prepare one", async () => {
@@ -397,7 +441,7 @@ describe("Download all my data, when something goes wrong", () => {
         </QueryClientProvider>
       </I18nProvider>,
     );
-    expect(await screen.findByText(t.ready)).toBeTruthy();
+    expect(await screen.findByText(READY)).toBeTruthy();
 
     gone = true;
     await client.refetchQueries();
@@ -426,7 +470,7 @@ describe("Download all my data, when something goes wrong", () => {
     expect(await screen.findByText(t.closeAnytime)).toBeTruthy();
   });
 
-  it("counts nothing before the Gateway has found what to export", async () => {
+  it("shows zero counts before the Gateway has found what to export", async () => {
     gateway({
       GET: json(
         status({
@@ -446,6 +490,10 @@ describe("Download all my data, when something goes wrong", () => {
     open();
 
     expect(await screen.findByText(t.preparing)).toBeTruthy();
-    expect(screen.queryByText(/Conversations:/)).toBeNull();
+    expect(
+      screen.getByText(
+        `${t.conversationsProgress(0, 0)} · ${t.filesProgress(0, 0)}`,
+      ),
+    ).toBeTruthy();
   });
 });

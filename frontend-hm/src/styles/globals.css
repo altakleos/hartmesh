@@ -708,6 +708,11 @@ html:not([data-keyboard-focus])
   scrollbar-gutter: auto;
 }
 
+[data-slot="dialog-content"].account-export-sheet {
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+
 @media (width >= 768px) {
   [data-slot="dialog-content"].settings-navigation {
     height: min(640px, calc(100dvh - 24px));
