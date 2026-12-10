@@ -594,10 +594,15 @@ describe("Connections settings", () => {
 });
 describe("changed service destinations", () => {
   const mail: ServiceView = {
-    ...gmail,
     name: "Sample Mail",
     service_id: "sample-mail",
+    icon: null,
+    category: null,
     description: null,
+    status: "on",
+    offered: { personal: "sign-in", company: "sign-in" },
+    limited: { personal: false, company: false, shared_synth: false },
+    company: null,
     personal: {
       ...c,
       state: "needs-reconnect",
