@@ -19,6 +19,11 @@ export default defineConfig({
       name: "webkit-phone",
       use: { ...devices["iPhone SE"], viewport: { width: 360, height: 640 } },
     },
+    {
+      name: "webkit-desktop",
+      testMatch: /native-menus\.spec\.ts$/,
+      use: { ...devices["Desktop Safari"] },
+    },
   ],
   webServer:
     process.env.PLAYWRIGHT_SKIP_WEB_SERVER === "1"
