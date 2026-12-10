@@ -196,8 +196,10 @@ test(
   async ({ page }) => {
     await mockExport(page, baseStatus);
     await page.goto("/workspace/chats/new?settings=account");
-    const settings = page.getByRole("dialog", { name: "Account", exact: true });
-    const entry = settings.getByRole("button", { name: title, exact: true });
+    const settings = page.getByRole("dialog", { name: /^(Account|Settings)$/ });
+    const entry = settings.getByRole("button", {
+      name: /^Download all my data\b/,
+    });
     await entry.click();
     const download = page.getByRole("dialog", { name: title, exact: true });
     await expect(
