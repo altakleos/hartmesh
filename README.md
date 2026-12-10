@@ -343,7 +343,10 @@ actions. Older page/action contracts remain supported. See the
 [extension storage contract](docs/STORAGE_SPACES.md#extension-storage-contract).
 
 In an ordinary conversation, Tab to a returned file's name and press Enter or
-Space to open its preview. Closing the preview returns focus to that file.
+Space to open its preview. On wide screens, keyboard focus moves to the preview's
+Close button. Closing the preview returns focus to the file. Canceling the
+conversation's delete question returns focus to the menu opener. Deleting the
+open conversation moves focus to the New chat message box.
 
 Editable artifact previews capture at most 2 MiB so their SHA-256 and byte ranges
 describe the same bytes. Larger artifacts stream from one opened file without a
