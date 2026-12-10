@@ -935,7 +935,7 @@ async def test_company_connection_routes_follow_live_grants_and_provider_switch(
         response = await manager.put(give)
         assert response.status_code == 204, response.text
         assert installation_id("records", json.loads(file.read_text())["mcpServers"]["records"]) == installation_id("records", server)
-        assert (await member.get(path)).json() == {"connections": [{"name": "records", "host": "example.test", "service_name": None}]}
+        assert (await member.get(path)).json() == {"connections": [{"name": "records", "host": "example.test", "service_name": None, "picture": None, "glyph": None}]}
         assert (await member.delete(give)).json()["reason"] == "not-owner"
         give = path + "/" + (await manager.get(path)).json()["connections"][0]["id"]
         enabled = False

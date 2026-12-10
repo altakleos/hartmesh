@@ -1,0 +1,38 @@
+{
+  "id": "sample-crm",
+  "name": "Sample CRM",
+  "description": {
+    "en": "Work with contacts and deals in Sample CRM.",
+    "zh": "在 Sample CRM 中处理联系人和交易。"
+  },
+  "mcp_url": "https://crm.example.com/mcp",
+  "client_key": "sample-crm",
+  "client": "provided",
+  "authorization_endpoint": "https://crm.example.com/oauth/authorize",
+  "token_endpoint": "https://crm.example.com/oauth/token",
+  "token_endpoint_auth_method": "client_secret_post",
+  "resource": "https://crm.example.com/mcp",
+  "kinds": {
+    "personal": "sign-in",
+    "company": "sign-in"
+  },
+  "tools": {
+    "personal": [
+      "find_contact",
+      "read_deal"
+    ],
+    "company": null,
+    "shared_synth": null
+  },
+  "verified": null,
+  "display": {
+    "category": "customers",
+    "glyph": "contacts",
+    "limit_notes": {
+      "personal": {
+        "en": "Your {service} connection can look up contacts and read deals. It cannot change them.",
+        "zh": "你的 {service} 连接可以查找联系人和读取交易，但不能修改它们。"
+      }
+    }
+  }
+}

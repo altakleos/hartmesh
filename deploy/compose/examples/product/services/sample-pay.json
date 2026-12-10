@@ -1,0 +1,42 @@
+{
+  "id": "sample-pay",
+  "name": "Sample Pay",
+  "description": {
+    "en": "Look up payments and invoices in Sample Pay.",
+    "zh": "在 Sample Pay 中查询付款和发票。"
+  },
+  "mcp_url": "https://pay.example.com/mcp",
+  "client_key": "sample-pay",
+  "kinds": {
+    "personal": null,
+    "company": "key"
+  },
+  "key_fields": [
+    {
+      "name": "api_key",
+      "label": {
+        "en": "API key",
+        "zh": "API 密钥"
+      },
+      "header": "Authorization",
+      "prefix": "Bearer ",
+      "secret": true
+    }
+  ],
+  "tools": {
+    "personal": null,
+    "company": null,
+    "shared_synth": null
+  },
+  "verified": null,
+  "display": {
+    "category": "money",
+    "glyph": "card",
+    "key_help": {
+      "api_key": {
+        "en": "In {service}, create a key for {product} and paste it here.",
+        "zh": "在 {service} 中为 {product} 创建密钥并粘贴到此处。"
+      }
+    }
+  }
+}
