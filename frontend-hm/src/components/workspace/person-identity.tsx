@@ -6,6 +6,14 @@ import { cn } from "@/lib/utils";
 
 type Identity = { email: string; name?: string | null };
 
+export function personInitials(value: string): string {
+  return value
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((word) => Array.from(word)[0]?.toUpperCase() ?? "")
+    .join("");
+}
+
 export function PersonIdentity({
   person,
   className,

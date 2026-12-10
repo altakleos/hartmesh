@@ -119,17 +119,13 @@ test("tenant branding stays out of the interface while the product name and prov
   ).toBeVisible();
   await expect(about).not.toContainText(company);
   const supportLink = about.getByRole("link", {
-    name: configuredProvider
-      ? `${configuredProvider} support`
-      : `Contact ${provider} support`,
+    name: `Opens ${configuredProvider ?? provider}'s support page`,
     exact: true,
   });
   await expect(supportLink).toHaveAttribute("href", support);
   await expect(supportLink).toHaveAttribute("referrerpolicy", "no-referrer");
   await expect(
-    about.getByText(
-      configuredProvider ? /HartMesh component version/ : /Workspace version/,
-    ),
+    about.getByRole("heading", { name: "Version", exact: true }),
   ).toBeVisible();
   await about.getByRole("button", { name: "Close", exact: true }).click();
 

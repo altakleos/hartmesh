@@ -60,19 +60,19 @@ const server = createServer((request, response) => {
       return;
     }
   }
+  const cookies = request.headers.cookie?.split(/;\s*/) ?? [];
+  const admin = cookies.includes("access_token=administrator-screen-session");
   if (
     configured &&
     request.method === "GET" &&
     request.url === "/api/v1/auth/me" &&
-    request.headers.cookie
-      ?.split(/;\s*/)
-      .includes("access_token=blocking-screen-session")
+    (admin || cookies.includes("access_token=blocking-screen-session"))
   ) {
     response.end(
       JSON.stringify({
-        id: "default",
-        email: "member@example.test",
-        system_role: "user",
+        id: admin ? "administrator" : "default",
+        email: admin ? "administrator@example.test" : "member@example.test",
+        system_role: admin ? "admin" : "user",
       }),
     );
     return;
