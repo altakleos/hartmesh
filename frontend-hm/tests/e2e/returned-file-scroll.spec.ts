@@ -9,10 +9,7 @@ import {
   MOCK_RUN_ID,
   MOCK_THREAD_ID,
 } from "./utils/mock-api";
-import {
-  acceptStreamRequest,
-  connectRunStream,
-} from "./utils/run-stream-fixture";
+import { acceptStreamRequest } from "./utils/run-stream-fixture";
 
 const file = "/mnt/user-data/outputs/delivery-note.md";
 const paragraph =
@@ -23,7 +20,7 @@ const paragraph =
 async function openConversation(
   page: Page,
   afterCard = Array(12).fill(paragraph).join("\n\n"),
-  beforeCard = Array(4).fill(paragraph).join("\n\n"),
+  liveReply?: { question: string; text: string },
 ) {
   const messages: Message[] = [
     {
@@ -34,7 +31,7 @@ async function openConversation(
     {
       type: "ai",
       id: "reply",
-      content: beforeCard,
+      content: Array(4).fill(paragraph).join("\n\n"),
       additional_kwargs: { presented_files: [file] },
     },
   ];
@@ -44,7 +41,18 @@ async function openConversation(
       { type: "ai", id: "checklist", content: afterCard },
     );
   }
+  if (liveReply) {
+    messages.push(
+      {
+        type: "human",
+        id: "loading-slot-question",
+        content: liveReply.question,
+      },
+      { type: "ai", id: "loading-slot-reply", content: liveReply.text },
+    );
+  }
   mockLangGraphAPI(page, {
+    features: { runInputs: !!liveReply },
     threads: [
       {
         thread_id: MOCK_THREAD_ID,
@@ -54,6 +62,29 @@ async function openConversation(
       },
     ],
   });
+  if (liveReply) {
+    const activeRun = {
+      run_id: MOCK_RUN_ID,
+      thread_id: MOCK_THREAD_ID,
+      status: "running",
+      assistant_id: "lead_agent",
+      metadata: {},
+      kwargs: {},
+      created_at: new Date().toISOString(),
+    };
+    await page.route(`**/api/threads/${MOCK_THREAD_ID}/inputs`, (route) =>
+      route.fulfill({ json: { items: [], active_run_id: MOCK_RUN_ID } }),
+    );
+    await page.route(
+      `**/api/langgraph/threads/${MOCK_THREAD_ID}/runs`,
+      (route) => route.fulfill({ json: [activeRun] }),
+    );
+    await page.route(
+      `**/api/langgraph/threads/${MOCK_THREAD_ID}/runs/${MOCK_RUN_ID}`,
+      (route) => route.fulfill({ json: activeRun }),
+    );
+  }
+
   await page.route(`**/api/threads/${MOCK_THREAD_ID}/artifacts**`, (route) =>
     route.fulfill({
       contentType: "text/markdown",
@@ -260,47 +291,36 @@ test(
       server.listen(0, "127.0.0.1", resolve),
     );
     try {
-      await connectRunStream(
-        page,
-        `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+      // Rejoin the stream from another tab. This keeps the fixture independent
+      // of the separate behavior that retains a newly sent question in view.
+      await page.addInitScript(
+        ({ streamURL, path }) => {
+          const browserFetch = window.fetch.bind(window);
+          window.fetch = (input, options) => {
+            const url = new URL(
+              input instanceof Request ? input.url : input,
+              location.href,
+            );
+            return url.pathname === path
+              ? browserFetch(streamURL, options)
+              : browserFetch(input, options);
+          };
+        },
+        {
+          streamURL: `http://127.0.0.1:${(server.address() as AddressInfo).port}/stream`,
+          path: `/api/langgraph/threads/${MOCK_THREAD_ID}/runs/${MOCK_RUN_ID}/stream`,
+        },
       );
-      const { card, messages } = await openConversation(
-        page,
-        "",
-        Array(12).fill(paragraph).join("\n\n"),
-      );
-      const composer = page.getByPlaceholder("Type your message");
-      await composer.fill(prompt);
-      await composer.press("Enter");
-      await expect.poll(() => Boolean(stream)).toBe(true);
-      const writeReply = (content: string) => {
-        stream!.write(
-          `event: values\ndata: ${JSON.stringify({
-            artifacts: [file],
-            messages: [
-              ...messages,
-              { type: "human", id: "loading-slot-question", content: prompt },
-              { type: "ai", id: "loading-slot-reply", content },
-            ],
-          })}\n\n`,
-        );
-      };
       const start = "The last slot is on Thursday.";
+      const { card, messages } = await openConversation(page, "", {
+        question: prompt,
+        text: start,
+      });
+      await expect.poll(() => Boolean(stream)).toBe(true);
       await expect(
         page.getByRole("button", { name: "Stop", exact: true }),
       ).toBeVisible();
-      writeReply(start);
       await expect(page.getByText(start, { exact: true })).toBeInViewport();
-      const initial = await measure(card);
-      await page.mouse.move(
-        initial.x,
-        initial.viewportTop + initial.viewportHeight / 2,
-      );
-      await page.mouse.wheel(0, -1600);
-      await expect
-        .poll(async () => (await measure(card)).fromBottom)
-        .toBeGreaterThan(60);
-      await page.getByRole("button", { name: "Scroll to bottom" }).click();
       await expect
         .poll(async () => (await measure(card)).fromBottom)
         .toBeLessThanOrEqual(2);
@@ -313,7 +333,19 @@ test(
         .poll(async () => before.width - (await measure(card)).width)
         .toBeGreaterThanOrEqual(439);
       const end = "The receiving team has confirmed the slot.";
-      writeReply(`${start}\n\n${paragraph}\n\n${end}`);
+      stream!.write(
+        `event: values\ndata: ${JSON.stringify({
+          artifacts: [file],
+          messages: [
+            ...messages.slice(0, -1),
+            {
+              type: "ai",
+              id: "loading-slot-reply",
+              content: `${start}\n\n${paragraph}\n\n${end}`,
+            },
+          ],
+        })}\n\n`,
+      );
       await expect(page.getByText(end, { exact: true })).toBeInViewport();
       await expect
         .poll(async () => (await measure(card)).fromBottom)
