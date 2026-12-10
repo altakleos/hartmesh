@@ -124,7 +124,9 @@ async def test_schedule_occurrence_saves_connection_refusal(capture_environment,
                 await asyncio.sleep(0.1)
         assert occurrence["status"] == "success", (occurrence, wire.errors)
         async with capture_environment.sf() as reader:
-            assert occurrence["summary"] == await _saved_result(reader, occurrence["run_id"])
+            refusal = await _saved_result(reader, occurrence["run_id"])
+            assert len(refusal) > 160
+            assert occurrence["summary"] == refusal[:159].rstrip() + "…"
 
 
 @pytest.mark.asyncio
