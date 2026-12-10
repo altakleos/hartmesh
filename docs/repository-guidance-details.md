@@ -45,6 +45,20 @@ changing to that project. The no-selector form retains `frontend/` for upstream
 compatibility. `make frontend-config` initializes the product's ignored `.env`,
 preserving an existing destination or migrating the old app's settings.
 
+## Authentication UI
+
+Sign-in, initial setup and the return from company sign-in share the plain
+`AuthPage` wrapper. Translate sign-in refusal codes in the UI. Password login
+maps the HTTP status and credential code to user-facing copy. Keep form payloads,
+session cookies and the validated destination path on the existing auth flow.
+
+The shared outage uses the existing setup-status check on sign-in and existing
+session probes inside the workspace. The verified public identity is the only
+source of the product name. During a cold outage an unavailable identity leaves
+the heading and title unnamed. See `frontend-hm/playwright.auth.config.ts` for
+the production-mode fixtures for known and unknown identity states. The latter
+uses a separate loopback Gateway so a cold outage can run alongside other tests.
+
 ## Scheduled-task notes
 
 - `scheduler.tool_enabled` (default off) offers owner-bound schedule tools only

@@ -26,13 +26,7 @@ Use this when reviewing the Memory Settings add/edit flow locally with the fewes
    - App: `http://localhost:2026`
    - Local frontend-only fallback: `http://localhost:3000`
 
-3. Click **Import memory** and select:
-
-   ```text
-   backend/docs/memory-settings-sample.json
-   ```
-
-   The browser imports the fixture into the currently signed-in user's memory.
+3. Add a few sample facts from Settings or load the optional fixture into a disposable local store with the command below.
 
 ## Bulk Local Review
 
@@ -54,26 +48,13 @@ Bulk loading replaces every registered user's memory. Do not run it against an e
 
 ## Minimal Manual Test
 
-1. Click `Add fact`.
-2. Create a new fact with:
-   - Content: `Reviewer-added memory fact`
-   - Category: `testing`
-   - Confidence: `0.88`
-3. Confirm the new fact appears immediately and shows `Manual` as the source.
-4. Edit the sample fact `This sample fact is intended for edit testing.` and change it to:
-   - Content: `This sample fact was edited during manual review.`
-   - Category: `testing`
-   - Confidence: `0.91`
-5. Confirm the edited fact updates immediately.
-6. Refresh the page and confirm both the newly added fact and the edited fact still persist.
+1. Click **Add a fact** and enter `Reviewer-added memory fact`. Press **Add**.
+2. Confirm the fact appears first with **Added by you** below it and takes focus.
+3. Open the new row, press **Change**, edit the text, and press **Save**.
+4. Refresh the page and confirm the changed fact is still present.
+5. Open a disposable sample fact, press **Delete** and confirm. Then try **Forget everything** and check that Settings returns to the empty state.
 
-## Optional Sanity Checks
-
-- Search `Reviewer-added` and confirm the new fact is matched.
-- Search `workflow` and confirm category text is searchable.
-- Switch between `All`, `Facts`, and `Summaries`.
-- Delete the disposable sample fact `Delete fact testing can target this disposable sample entry.` and confirm the list updates immediately.
-- Clear all memory and confirm the page enters the empty state.
+When there are at least ten facts, try searching for part of a fact's text.
 
 ## Fixture Files
 

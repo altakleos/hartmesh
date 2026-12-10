@@ -450,9 +450,7 @@ such a checkout, use `bash ./scripts/<name>.sh ...`.
 
 5. **Access**: http://localhost:2026
 
-6. **(Optional) Load sample memory data for local review**: open `Settings > Memory`, click **Import memory**, and select `backend/docs/memory-settings-sample.json`. The browser imports into the signed-in user's memory.
-
-   To replace memory for every registered user in a disposable review environment:
+6. **(Optional) Load sample memory data for local review.** To replace memory for every registered user in a disposable review environment:
 
    ```bash
    cd backend

@@ -80,7 +80,7 @@ async function keyboardFocus(page: Page, control: Locator) {
   ).toBe(true);
 }
 
-test("sign-in errors leave room for the logo and provider, and setup keeps the support line", async ({
+test("sign-in errors and setup keep the product mark and omit service support", async ({
   page,
 }) => {
   await page.route("**/api/v1/auth/providers", (route) =>
@@ -90,9 +90,10 @@ test("sign-in errors leave room for the logo and provider, and setup keeps the s
     route.fulfill({ json: { needs_setup: false } }),
   );
   await page.goto("/login?error=no_seats_left");
-  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.locator("main").getByRole("alert")).toBeVisible();
   await expect(page.getByRole("img", { name: "HartMesh logo" })).toBeVisible();
-  await expectSupport(page);
+  await expect(supportLink(page)).toHaveCount(0);
+  await expect(page.getByText("Example Provider")).toHaveCount(0);
   await expectBrandingFits(page);
 
   await page.route("**/api/v1/auth/setup-status", (route) =>
@@ -102,7 +103,10 @@ test("sign-in errors leave room for the logo and provider, and setup keeps the s
   await expect(
     page.getByRole("button", { name: "Create Admin Account" }),
   ).toBeVisible();
-  await expectSupport(page);
+  await expect(supportLink(page)).toHaveCount(0);
+  await expect(page.getByText("Example Provider")).toHaveCount(0);
+  await expect(page.getByRole("img", { name: "HartMesh logo" })).toBeVisible();
+  await expectBrandingFits(page);
 });
 
 test("an unreadable session offers support immediately below the notice", async ({

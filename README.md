@@ -518,8 +518,11 @@ Provider support and feature controls share one settings request. Direct page
 fetching keeps its four concurrent slots until extraction finishes, even after
 cancellation, and converts HTML to Markdown off the Gateway's event loop.
 
-**Settings and more → Download all my data** includes owned active and archived
-project definitions, their conversation membership and active shelf documents,
+**Download all my data** is available from the account menu and from **Settings → Account**.
+You can close the sheet while it prepares your download, return to download each
+part, or delete the prepared download without deleting anything from your account.
+It includes owned active and archived project definitions, their conversation
+membership and active shelf documents,
 plus saved server-side notification, model, chat-mode and reasoning preferences.
 These accompany conversations, personal files, custom skills, memory, schedules
 and agents. If you used Telegram, `telegram.json` holds your settings, your bots
@@ -1579,7 +1582,13 @@ When fine-grained authorization is enabled, Live Browser connections require `th
 
 The bundled Docker, local and Helm nginx configs proxy Live Browser WebSocket upgrades with a 600-second read timeout for quiet streams. Helm uses nginx's default connection and send timeouts for the in-cluster Gateway. Any additional Ingress or reverse proxy must also allow WebSocket upgrades.
 
-Browser login uses `HttpOnly` session cookies. The login page offers a "keep me signed in" option that extends the browser session when the request is HTTPS (including trusted `X-Forwarded-Proto: https`) or localhost HTTP. The localhost exception uses the direct request `Host` and ignores forwarded host headers. Public HTTP deployments, including many temporary sandbox URLs, fall back to session cookies by default. DeerFlow never stores the password in browser storage; the UI may remember only the email address.
+The sign-in page shows the installation's password form, company sign-in
+buttons, or both. It explains a refusal in the selected language. When the
+server is away, the page offers a retry and returns to sign-in automatically
+when it can connect. The sign-in, setup and sign-in return pages show the product
+identity without service-provider branding.
+
+Browser login uses `HttpOnly` session cookies. The login page offers a "Keep me signed in on this device" option that extends the browser session when the request is HTTPS (including trusted `X-Forwarded-Proto: https`) or localhost HTTP. The localhost exception uses the direct request `Host` and ignores forwarded host headers. Public HTTP deployments, including many temporary sandbox URLs, fall back to session cookies by default. DeerFlow never stores the password in browser storage; the UI may remember only the email address.
 
 Local password changes invalidate prior browser sessions using an atomic database version increment. If credentials change during a password request, it returns a conflict and asks the user to sign in again. Login hash upgrades preserve concurrent account changes and session revocations.
 
@@ -1778,9 +1787,7 @@ such a checkout, use `bash ./scripts/<name>.sh ...`.
 
 5. **Access**: http://localhost:2026
 
-6. **(Optional) Load sample memory data for local review**: open `Settings > Memory`, click **Import memory**, and select `backend/docs/memory-settings-sample.json`. The browser imports into the signed-in user's memory.
-
-   To replace memory for every registered user in a disposable review environment:
+6. **(Optional) Load sample memory data for local review.** To replace memory for every registered user in a disposable review environment:
 
    ```bash
    cd backend
@@ -2278,8 +2285,10 @@ cleanup when migrating from legacy metadata credentials.
 
 ##### Telegram bots
 
-A fresh installation offers **Connect Telegram** before it has a bot. Its first
-successful connection records the local Docker engine when its ID is available. An unused
+When Telegram is ready, **Connect Telegram** opens a step-by-step setup. The
+current bot and step are restored when you return from the Telegram app. If
+your company has not set up Telegram and you have no bots, Settings explains
+what to do. The first successful connection records the local Docker engine when its ID is available. An unused
 template can start on a new engine. An installation with current or previous
 bot connections keeps its host protection. See the [Compose operator guide](deploy/compose/README.md#a-copy-of-a-deployment).
 
@@ -5009,9 +5018,11 @@ scores, categories, and metadata. `fail_open` returns an empty result;
 `fail_closed` reports a read error. A malformed later record never returns a
 partial memory list.
 
-Settings > Memory keeps successful clear, import, and fact edits visible even
-when an older background read finishes afterward. Later reads still refresh
-the view normally; failed actions preserve the existing cached memory.
+Settings > Memory shows a summary and individual facts. Open a fact to read
+its source, change it or delete it. Add a fact from the list, or use
+**Forget everything** to clear the summary and facts. Confirmed edits stay
+visible if an older read finishes afterward. Failed edits keep the draft
+and leave the cached memory intact.
 
 DeerMem debounces pending updates independently per conversation, user, and agent.
 `memory.backend_config.debounce_seconds` sets the quiet period (default 30 seconds),

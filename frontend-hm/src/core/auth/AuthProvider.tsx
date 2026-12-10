@@ -293,7 +293,7 @@ export function AuthProvider({
 
     // Leave the workspace layout: its cached root redirect could otherwise
     // return to this deliberately unmounted subtree instead of the login page.
-    router.push("/login");
+    router.push("/login?signed_out=1");
   }, [staticMode, router, applyUser]);
 
   /**
