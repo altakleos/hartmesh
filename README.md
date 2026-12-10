@@ -340,7 +340,10 @@ actions. Older page/action contracts remain supported. See the
 [extension storage contract](docs/STORAGE_SPACES.md#extension-storage-contract).
 
 In an ordinary conversation, Tab to a returned file's name and press Enter or
-Space to open its preview. Closing the preview returns focus to that file.
+Space to open its preview. On wide screens, keyboard focus moves to the preview's
+Close button. Closing the preview returns focus to the file. Canceling the
+conversation's delete question returns focus to the menu opener. Deleting the
+open conversation moves focus to the New chat message box.
 
 Editable artifact previews capture at most 2 MiB so their SHA-256 and byte ranges
 describe the same bytes. Larger artifacts stream from one opened file without a
@@ -3998,6 +4001,9 @@ Updating a subgraph checkpoint's title through the state API keeps the root conv
 Streaming Markdown responses animate only newly arrived words; text that is already visible is not faded out and replayed when the next chunk extends the same block.
 
 Checkboxes and radio buttons keep compact marks in the web interface, with pressable labels and larger targets on touch screens. Settings sections use the same target sizing. The sidebar exposes recent chats as a single list for assistive technology.
+
+Recent synth chats show the conversation title above the synth's name. A
+colleague's conversation also shows their display name or sign-in address.
 
 When Recent chats cannot load, it shows a message and a Try again button while
 the existing background retries continue.

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 
 const state = rs.hoisted(() => ({
   threads: [] as AgentThread[],
@@ -87,7 +87,7 @@ beforeEach(() => {
       users: ids.map((id) => ({
         id,
         email: `${id}@example.com`,
-        name: null,
+        name: id === "lee" ? "Lee Patton" : null,
         active: true,
       })),
     }));
@@ -150,7 +150,7 @@ test("keeps ordinary chat titles and makes no directory request for them", () =>
   expect(screen.queryByRole("img", { name: "Synth" })).toBeNull();
   expect(getPeople).not.toHaveBeenCalled();
 });
-test("shows the bound agent and its qualified badge before the title", () => {
+test("shows the bound synth below the title and keeps its qualified avatar", () => {
   state.threads = [
     {
       ...thread("bound", "Quarterly review"),
@@ -164,7 +164,7 @@ test("shows the bound agent and its qualified badge before the title", () => {
   ];
   show();
   const link = screen.getByRole("link", {
-    name: /Researcher.*Quarterly review/,
+    name: "Quarterly review, with Researcher",
   });
   expect(link.getAttribute("href")).toBe("/workspace/chats/bound");
   expect(screen.getByRole("img", { name: "Synth" })).toBeDefined();
@@ -181,10 +181,14 @@ test("resolves colleagues across visible rows in one batch without granting agen
     },
   }));
   show();
-  await waitFor(() =>
-    expect(screen.getByText("with lee@example.com")).toBeDefined(),
-  );
-  expect(screen.getByText("with sam@example.com")).toBeDefined();
+  const named = await screen.findByRole("link", {
+    name: "lee conversation, with Researcher, Lee Patton's conversation",
+  });
+  expect(named.textContent).toContain("Researcher · with Lee Patton");
+  const byAddress = screen.getByRole("link", {
+    name: "sam conversation, with Researcher, sam@example.com's conversation",
+  });
+  expect(byAddress.textContent).toContain("Researcher · with sam@example.com");
   expect(getPeople).toHaveBeenCalledTimes(1);
   expect(rs.mocked(getPeople).mock.calls[0]![0].sort()).toEqual(["lee", "sam"]);
   expect(screen.queryByRole("link", { name: "Researcher" })).toBeNull();

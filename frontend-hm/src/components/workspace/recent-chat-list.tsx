@@ -14,7 +14,15 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useParams, usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -71,6 +79,7 @@ import {
   isThreadPinned,
   pathOfThread,
   titleOfThread,
+  type ChannelThreadSource,
 } from "@/core/threads/utils";
 import { env } from "@/env";
 import { isIMEComposing } from "@/lib/ime";
@@ -81,13 +90,45 @@ import { ThreadChannelIcon } from "./thread-channel-source";
 import { useThreadDeleteDialog } from "./thread-delete-dialog";
 import { VirtualThreadList } from "./thread-list-virtualizer";
 
-function ConversationWith({ id }: { id: string }) {
+function SynthRecentChatLink({
+  synth,
+  ownerId,
+  chatTitle,
+  channel,
+  pin,
+  children,
+  ...props
+}: ComponentProps<typeof Link> & {
+  synth: NonNullable<AgentThread["agent_instance"]>;
+  ownerId: string;
+  chatTitle: string;
+  channel: ChannelThreadSource | null;
+  pin: ReactNode;
+}) {
   const { t } = useI18n();
-  const person = usePersonName(id, true);
+  const person = usePersonName(ownerId, true) ?? "…";
+  const label = ownerId
+    ? t.sidebar.colleagueSynthChat(chatTitle, synth.name, person)
+    : t.sidebar.synthChat(chatTitle, synth.name);
+
   return (
-    <span className="text-muted-foreground min-w-0 truncate text-xs">
-      {t.agentInstances.conversations.with(person ?? "…")}
-    </span>
+    <Link {...props} aria-label={label}>
+      {children}
+      <AgentAvatar instance={synth} className="size-6 text-[9px]" />
+      <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 items-start gap-1.5">
+          {pin}
+          <span className="line-clamp-2 min-w-0 flex-1 [overflow-wrap:anywhere]">
+            {chatTitle}
+          </span>
+          <ThreadChannelIcon source={channel} className="mt-0.5" />
+        </div>
+        <div className="text-muted-foreground truncate text-xs">
+          {synth.name}
+          {ownerId && ` · ${t.agentInstances.conversations.with(person)}`}
+        </div>
+      </div>
+    </Link>
   );
 }
 
@@ -344,6 +385,39 @@ export function RecentChatList() {
                   const branchLabel = parentTitle
                     ? t.chats.branchLabel(title, parentTitle)
                     : undefined;
+                  const hasMore =
+                    !isMobile && env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true";
+                  const linkProps = {
+                    "aria-current": isActive ? ("page" as const) : undefined,
+                    className:
+                      "text-foreground data-[active=true]:border-primary data-[active=true]:bg-surface h-auto min-w-0 whitespace-normal data-[active=true]:border-l-2 [&>span:last-child]:text-clip [&>span:last-child]:whitespace-normal",
+                    "data-branch-depth":
+                      branchEntry && branchEntry.depth > 0
+                        ? branchEntry.depth
+                        : undefined,
+                    "data-branch-parent-id":
+                      branchEntry?.parentThread?.thread_id,
+                    href: pathOfThread(thread),
+                    title: branchLabel,
+                  };
+                  const branchStem = branchEntry && branchEntry.depth > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className="text-muted-foreground/70 shrink-0 font-mono text-[10px] leading-none"
+                      data-testid="thread-branch-stem"
+                      style={{
+                        marginLeft: `${Math.min(branchEntry.depth - 1, 1) * 8}px`,
+                      }}
+                    >
+                      {branchEntry.isLastSibling ? "└─" : "├─"}
+                    </span>
+                  );
+                  const pin = pinned && (
+                    <Pin
+                      aria-hidden="true"
+                      className="text-muted-foreground size-3.5 shrink-0"
+                    />
+                  );
                   return (
                     <SidebarMenuItem
                       key={thread.thread_id}
@@ -351,173 +425,141 @@ export function RecentChatList() {
                       className={cn("group/side-menu-item", layout?.className)}
                     >
                       <SidebarMenuButton isActive={isActive} asChild>
-                        <Link
-                          aria-label={
-                            thread.agent_instance ? undefined : branchLabel
-                          }
-                          aria-current={isActive ? "page" : undefined}
-                          className="text-foreground data-[active=true]:border-primary data-[active=true]:bg-surface h-auto min-w-0 whitespace-normal data-[active=true]:border-l-2 [&>span:last-child]:text-clip [&>span:last-child]:whitespace-normal"
-                          data-branch-depth={
-                            branchEntry && branchEntry.depth > 0
-                              ? branchEntry.depth
-                              : undefined
-                          }
-                          data-branch-parent-id={
-                            branchEntry?.parentThread?.thread_id
-                          }
-                          href={pathOfThread(thread)}
-                          title={branchLabel}
-                        >
-                          {branchEntry && branchEntry.depth > 0 && (
-                            <span
-                              aria-hidden="true"
-                              className="text-muted-foreground/70 shrink-0 font-mono text-[10px] leading-none"
-                              data-testid="thread-branch-stem"
-                              style={{
-                                marginLeft: `${Math.min(branchEntry.depth - 1, 1) * 8}px`,
-                              }}
-                            >
-                              {branchEntry.isLastSibling ? "└─" : "├─"}
-                            </span>
-                          )}
-                          <ThreadChannelIcon source={channelSource} />
-                          {thread.agent_instance && (
-                            <>
-                              <AgentAvatar
-                                instance={thread.agent_instance}
-                                className="size-6 text-[9px]"
-                              />
-                              <span className="min-w-0 truncate font-medium">
-                                {thread.agent_instance.name}
-                              </span>
-                              <span aria-hidden>·</span>
-                            </>
-                          )}
-                          {pinned && (
-                            <Pin
-                              aria-hidden="true"
-                              className="text-muted-foreground size-3.5 shrink-0"
-                            />
-                          )}
-                          <span className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]">
-                            {title}
-                          </span>
-                          {thread.agent_instance &&
-                            thread.agent_instance.requester_id !== user?.id && (
-                              <ConversationWith
-                                id={thread.agent_instance.requester_id}
-                              />
+                        {thread.agent_instance ? (
+                          <SynthRecentChatLink
+                            {...linkProps}
+                            className={cn(
+                              linkProps.className,
+                              hasMore && "pe-[var(--control-target-size)]",
                             )}
-                          {channelSource && (
-                            <span
-                              className="bg-muted text-muted-foreground ml-auto inline-flex h-5 max-w-14 shrink-0 items-center rounded-md px-1.5 text-[10px] font-medium"
-                              title={`${channelSource.label} channel`}
-                            >
-                              <span className="truncate">
-                                {channelSource.label}
-                              </span>
+                            synth={thread.agent_instance}
+                            ownerId={
+                              thread.agent_instance.requester_id === user?.id
+                                ? ""
+                                : thread.agent_instance.requester_id
+                            }
+                            chatTitle={title}
+                            channel={channelSource}
+                            pin={pin}
+                          >
+                            {branchStem}
+                          </SynthRecentChatLink>
+                        ) : (
+                          <Link {...linkProps} aria-label={branchLabel}>
+                            {branchStem}
+                            <ThreadChannelIcon source={channelSource} />
+                            {pin}
+                            <span className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]">
+                              {title}
                             </span>
-                          )}
-                        </Link>
-                      </SidebarMenuButton>
-                      {!isMobile &&
-                        env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
-                          <DropdownMenu modal={false}>
-                            <DropdownMenuTrigger asChild>
-                              <SidebarMenuAction
-                                showOnHover
-                                className="bg-background/50 hover:bg-background after:left-0!"
+                            {channelSource && (
+                              <span
+                                className="bg-muted text-muted-foreground ml-auto inline-flex h-5 max-w-14 shrink-0 items-center rounded-md px-1.5 text-[10px] font-medium"
+                                title={`${channelSource.label} channel`}
                               >
-                                <MoreHorizontal />
-                                <span className="sr-only">{t.common.more}</span>
-                              </SidebarMenuAction>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent
-                              className="w-48 rounded-lg"
-                              side={"right"}
-                              align={"start"}
-                            >
-                              <DropdownMenuItem
-                                onSelect={() => handleTogglePin(thread)}
-                              >
-                                {pinned ? (
-                                  <PinOff className="text-muted-foreground" />
-                                ) : (
-                                  <Pin className="text-muted-foreground" />
-                                )}
-                                <span>
-                                  {pinned ? t.chats.unpinChat : t.chats.pinChat}
+                                <span className="truncate">
+                                  {channelSource.label}
                                 </span>
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onSelect={() =>
-                                  handleRenameClick(
-                                    thread.thread_id,
-                                    titleOfThread(thread),
-                                  )
-                                }
-                              >
-                                <Pencil className="text-muted-foreground" />
-                                <span>{t.common.rename}</span>
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onSelect={() => handleShare(thread)}
-                              >
-                                <Share2 className="text-muted-foreground" />
-                                <span>{t.common.share}</span>
-                              </DropdownMenuItem>
-                              <DropdownMenuSub>
-                                <DropdownMenuSubTrigger>
-                                  <Download className="text-muted-foreground" />
-                                  <span>{t.common.export}</span>
-                                </DropdownMenuSubTrigger>
-                                <DropdownMenuSubContent>
-                                  <DropdownMenuItem
-                                    onSelect={() =>
-                                      handleExport(thread, "markdown")
-                                    }
-                                  >
-                                    <FileText className="text-muted-foreground" />
-                                    <span>{t.common.exportAsMarkdown}</span>
-                                  </DropdownMenuItem>
-                                  <DropdownMenuItem
-                                    onSelect={() =>
-                                      handleExport(thread, "json")
-                                    }
-                                  >
-                                    <FileJson className="text-muted-foreground" />
-                                    <span>{t.common.exportAsJSON}</span>
-                                  </DropdownMenuItem>
-                                </DropdownMenuSubContent>
-                              </DropdownMenuSub>
-                              <ConversationExtensionActions
-                                context={{ thread }}
-                              />
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem
-                                onSelect={() =>
-                                  thread.agent_instance
-                                    ? setRemoving({
-                                        synth: thread.agent_instance,
-                                        threadId: thread.thread_id,
-                                        path: pathOfThread(thread),
-                                      })
-                                    : requestDelete({
-                                        thread,
-                                        recentThreadId: threads[0]?.thread_id,
-                                      })
-                                }
-                              >
-                                <Trash2 className="text-muted-foreground" />
-                                <span>
-                                  {thread.agent_instance
-                                    ? t.synths.conversation.removeFromList
-                                    : t.common.delete}
-                                </span>
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
+                              </span>
+                            )}
+                          </Link>
                         )}
+                      </SidebarMenuButton>
+                      {hasMore && (
+                        <DropdownMenu modal={false}>
+                          <DropdownMenuTrigger asChild>
+                            <SidebarMenuAction
+                              showOnHover
+                              className="bg-background/50 hover:bg-background after:left-0!"
+                            >
+                              <MoreHorizontal />
+                              <span className="sr-only">{t.common.more}</span>
+                            </SidebarMenuAction>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent
+                            className="w-48 rounded-lg"
+                            side={"right"}
+                            align={"start"}
+                          >
+                            <DropdownMenuItem
+                              onSelect={() => handleTogglePin(thread)}
+                            >
+                              {pinned ? (
+                                <PinOff className="text-muted-foreground" />
+                              ) : (
+                                <Pin className="text-muted-foreground" />
+                              )}
+                              <span>
+                                {pinned ? t.chats.unpinChat : t.chats.pinChat}
+                              </span>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onSelect={() =>
+                                handleRenameClick(
+                                  thread.thread_id,
+                                  titleOfThread(thread),
+                                )
+                              }
+                            >
+                              <Pencil className="text-muted-foreground" />
+                              <span>{t.common.rename}</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onSelect={() => handleShare(thread)}
+                            >
+                              <Share2 className="text-muted-foreground" />
+                              <span>{t.common.share}</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuSub>
+                              <DropdownMenuSubTrigger>
+                                <Download className="text-muted-foreground" />
+                                <span>{t.common.export}</span>
+                              </DropdownMenuSubTrigger>
+                              <DropdownMenuSubContent>
+                                <DropdownMenuItem
+                                  onSelect={() =>
+                                    handleExport(thread, "markdown")
+                                  }
+                                >
+                                  <FileText className="text-muted-foreground" />
+                                  <span>{t.common.exportAsMarkdown}</span>
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  onSelect={() => handleExport(thread, "json")}
+                                >
+                                  <FileJson className="text-muted-foreground" />
+                                  <span>{t.common.exportAsJSON}</span>
+                                </DropdownMenuItem>
+                              </DropdownMenuSubContent>
+                            </DropdownMenuSub>
+                            <ConversationExtensionActions
+                              context={{ thread }}
+                            />
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              onSelect={() =>
+                                thread.agent_instance
+                                  ? setRemoving({
+                                      synth: thread.agent_instance,
+                                      threadId: thread.thread_id,
+                                      path: pathOfThread(thread),
+                                    })
+                                  : requestDelete({
+                                      thread,
+                                      recentThreadId: threads[0]?.thread_id,
+                                    })
+                              }
+                            >
+                              <Trash2 className="text-muted-foreground" />
+                              <span>
+                                {thread.agent_instance
+                                  ? t.synths.conversation.removeFromList
+                                  : t.common.delete}
+                              </span>
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      )}
                     </SidebarMenuItem>
                   );
                 }}

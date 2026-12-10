@@ -1784,6 +1784,9 @@ export function createEnUS(product: string): Translations {
       chats: "Chats",
       channels: "Channels",
       recentChats: "Recent chats",
+      synthChat: (title, synth) => `${title}, with ${synth}`,
+      colleagueSynthChat: (title, synth, person) =>
+        `${title}, with ${synth}, ${person}'s conversation`,
       demoChats: "Demo chats",
       scheduledTasks: "Scheduled tasks",
       files: "Files",
