@@ -610,7 +610,7 @@ export default function ChatPage() {
                   ) : null
                 }
               />
-              <main className="flex min-h-0 max-w-full grow flex-col">
+              <div className="flex min-h-0 max-w-full grow flex-col">
                 {conversationLoad === "failed" ? (
                   <ConversationLoadNotice />
                 ) : (
@@ -953,7 +953,7 @@ export default function ChatPage() {
                     </div>
                   </>
                 )}
-              </main>
+              </div>
             </div>
           </ChatBox>
         </SidecarProvider>
