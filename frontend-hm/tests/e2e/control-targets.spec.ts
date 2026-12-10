@@ -1,11 +1,10 @@
-import { expect, test, type Page } from "@playwright/test";
-
-import { exampleService } from "../fixtures/connection-catalogue";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import {
   AGENT_ID,
   setupAgents,
 } from "../e2e-real-backend/utils/compose-agents";
+import { exampleService } from "../fixtures/connection-catalogue";
 
 import {
   chooseConversationAction,
@@ -310,6 +309,13 @@ for (const { width, touch, minimum } of [
       async ({ page }) => {
         const supportURL = "https://help.example.test/contact";
         const linkName = "Contact Example Hosting support";
+        const checkSupportLink = async (link: Locator) => {
+          await expect(link).toHaveAttribute("href", supportURL);
+          await expectPressableTarget(link, minimum);
+          const box = (await link.boundingBox())!;
+          expect(box.width).toBeGreaterThanOrEqual(minimum);
+          expect(box.height).toBeGreaterThanOrEqual(minimum);
+        };
         mockLangGraphAPI(page, {
           features: {
             branding: {
@@ -361,8 +367,7 @@ for (const { width, touch, minimum } of [
               hasText: "connections-list-unreadable",
             });
             const link = warning.getByRole("link", { name: linkName });
-            await expect(link).toHaveAttribute("href", supportURL);
-            await expectPressableTarget(link, minimum);
+            await checkSupportLink(link);
           }
           await services.click();
           const catalogueSheet = page.getByRole("dialog", {
@@ -372,8 +377,7 @@ for (const { width, touch, minimum } of [
           const catalogueLink = catalogueSheet.getByRole("link", {
             name: linkName,
           });
-          await expect(catalogueLink).toHaveAttribute("href", supportURL);
-          await expectPressableTarget(catalogueLink, minimum);
+          await checkSupportLink(catalogueLink);
           await catalogueSheet
             .getByRole("button", { name: "Close", exact: true })
             .click();
@@ -387,8 +391,7 @@ for (const { width, touch, minimum } of [
           const addressLink = addressSheet.getByRole("link", {
             name: linkName,
           });
-          await expect(addressLink).toHaveAttribute("href", supportURL);
-          await expectPressableTarget(addressLink, minimum);
+          await checkSupportLink(addressLink);
         }
       },
     );
