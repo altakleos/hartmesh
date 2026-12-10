@@ -71,6 +71,13 @@ diagnostics on stderr, success URLs on stdout; test offline.
 
 ## Workspace UI
 
+Settings rows reuse section queries and permissions. Connections and chat
+reconnect cards share account and role queries. Only the workspace return
+handler consumes sign-in outcomes. Read service details and category order
+from the catalogue response. Split setup emphasis before filling placeholders.
+Use the shared service tile and example pack for tests. Add by address uses
+the MCP config API.
+
 Shared workspace chrome uses the theme tokens in `frontend-hm/src/styles/globals.css`. Use the
 semantic surface, text and status colors and the shared control target. Use Dialog
 for modal forms and confirmations and keep the footer in view as content scrolls.
