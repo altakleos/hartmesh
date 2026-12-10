@@ -1,8 +1,8 @@
 "use client";
 
-import { useTheme } from "next-themes";
 import { useEffect, useRef, useState } from "react";
 
+import { useAppearanceGround } from "@/core/appearance/context";
 import {
   isArtifactViewContentHash,
   parseArtifactView,
@@ -52,8 +52,8 @@ export function PluginArtifactPresentation(props: Props) {
 
 function PresentationSession(props: Props) {
   const { t, locale } = useI18n();
-  const { resolvedTheme } = useTheme();
-  const theme = resolvedTheme === "dark" ? "dark" : "light";
+  const ground = useAppearanceGround();
+  const theme = ground === "dark" ? "dark" : "light";
   const root = useRef<HTMLDivElement>(null);
   const services = useFrontendServices();
   const current = useRef({ services, onUnavailable: props.onUnavailable });

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Workspace
+
+- Appearance supports named palettes and an account preference. The shipped palette retains the current light and dark colours and leaves the chooser hidden.
+
 ### Connections
 
 - Operators can load a service catalogue from disk, check a candidate pack against stored connections, and review its revision and problems at startup. Installations without a pack continue to use the packaged catalogue.

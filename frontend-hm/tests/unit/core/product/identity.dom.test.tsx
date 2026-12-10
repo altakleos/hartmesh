@@ -9,7 +9,13 @@ import {
 
 const route = rs.hoisted(() => ({ pathname: "/workspace" }));
 rs.mock("next/navigation", () => ({ usePathname: () => route.pathname }));
-const session = rs.hoisted(() => ({ connectionStatus: "online" }));
+const session = rs.hoisted(() => ({
+  connectionStatus: "online",
+  user: { id: "account", system_role: "admin" } as {
+    id: string;
+    system_role: string;
+  } | null,
+}));
 rs.mock("@/core/auth/AuthProvider", () => ({ useAuth: () => session }));
 const aboutState = rs.hoisted(() => ({
   answered: true,
@@ -72,6 +78,7 @@ import {
   DEFAULT_IDENTITY,
   type ProductIdentity,
 } from "@/core/product/identity";
+import { APP_VERSION } from "@/version";
 
 const png = "data:image/png;base64,iVBORw0KGgo=";
 function profile(number: string): ProductIdentity {
@@ -108,6 +115,7 @@ afterEach(() => {
   cleanup();
   route.pathname = "/workspace";
   session.connectionStatus = "online";
+  session.user = { id: "account", system_role: "admin" };
   document.title = "";
   aboutState.answered = true;
   aboutState.error = false;
@@ -115,6 +123,7 @@ afterEach(() => {
 });
 
 test("a loading workspace offers support after five seconds", () => {
+  session.user = null;
   rs.useFakeTimers();
   route.pathname = "/workspace/chats/new";
   try {
@@ -218,11 +227,11 @@ test("tenant cannot replace configured shell or product information", () => {
   expect(
     screen.getByRole("heading", { name: "Example Product One" }),
   ).toBeTruthy();
-  expect(screen.getByText(/HartMesh component version/)).toBeTruthy();
+  expect(screen.getByText(APP_VERSION, { exact: true })).toBeTruthy();
 });
 
 test.each([DEFAULT_IDENTITY, profile("One")])(
-  "operator Markdown replaces the entire About panel with $mode identity",
+  "operator Markdown appears above the version for an administrator with $mode identity",
   (identity) => {
     aboutState.markdown = [
       "# Example Suite",
@@ -255,12 +264,16 @@ test.each([DEFAULT_IDENTITY, profile("One")])(
       screen.getByRole("link", { name: "Support portal" }).getAttribute("href"),
     ).toBe("https://help.example.test/");
     expect(screen.queryByRole("img")).toBeNull();
+    const provider =
+      identity.mode === "configured"
+        ? "Example Provider One"
+        : "Tenant Provider";
     expect(
-      screen.queryByRole("link", { name: /provider.*support/i }),
-    ).toBeNull();
-    expect(
-      screen.queryByText(/HartMesh|Workspace version|Private Tenant/),
-    ).toBeNull();
+      screen.getByRole("link", { name: `Opens ${provider}'s support page` }),
+    ).toBeTruthy();
+    expect(screen.getByRole("heading", { name: identity.name })).toBeTruthy();
+    expect(screen.getByText(APP_VERSION, { exact: true })).toBeTruthy();
+    expect(screen.queryByText(/Workspace version|Private Tenant/)).toBeNull();
     expect(container.querySelector("iframe, [href^='javascript:']")).toBeNull();
   },
 );
@@ -274,7 +287,7 @@ test("the built-in About waits for an answer before displaying default content",
   );
   const { rerender } = render(panel);
   expect(screen.getByRole("status").textContent).toBe("Loading...");
-  expect(screen.queryByText(/HartMesh component version/)).toBeNull();
+  expect(screen.queryByText(APP_VERSION, { exact: true })).toBeNull();
 
   aboutState.answered = true;
   rerender(
@@ -282,9 +295,11 @@ test("the built-in About waits for an answer before displaying default content",
       <AboutSettingsPage />
     </RuntimeProductProvider>,
   );
-  expect(screen.getByText(/HartMesh component version/)).toBeTruthy();
+  expect(screen.getByText(APP_VERSION, { exact: true })).toBeTruthy();
   expect(
-    screen.getByRole("link", { name: "Example Provider One support" }),
+    screen.getByRole("link", {
+      name: "Opens Example Provider One's support page",
+    }),
   ).toBeTruthy();
 });
 
@@ -299,19 +314,24 @@ test("an unavailable features response does not reveal the default About panel",
   expect(screen.getByRole("status").textContent).toBe(
     "Gateway is temporarily unavailable.",
   );
-  expect(screen.queryByText(/HartMesh component version/)).toBeNull();
+  expect(screen.queryByText(APP_VERSION, { exact: true })).toBeNull();
 });
 
-test("an explicitly empty About replaces the built-in panel", () => {
+test("an explicitly empty About adds no provider Markdown", () => {
   aboutState.markdown = "";
-  const { container } = render(
+  render(
     <RuntimeProductProvider snapshot={profile("One")} initialLocale="en-US">
       <AboutSettingsPage />
     </RuntimeProductProvider>,
   );
-  expect(container.textContent).toBe("");
+  expect(screen.getByText(APP_VERSION, { exact: true })).toBeTruthy();
   expect(screen.queryByRole("img")).toBeNull();
-  expect(screen.queryByRole("link")).toBeNull();
+  expect(screen.getAllByRole("link")).toHaveLength(1);
+  expect(
+    screen.getByRole("link", {
+      name: "Opens Example Provider One's support page",
+    }),
+  ).toBeTruthy();
 });
 
 test("fresh unavailable page has no invented identity or children", () => {

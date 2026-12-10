@@ -11,9 +11,12 @@ import { useDialogHistory } from "./dialog-history";
 import { isNoticeButton } from "./notice-button";
 
 function Dialog({
+  standaloneHistory,
   ...props
-}: React.ComponentProps<typeof DialogPrimitive.Root>) {
-  useDialogHistory(props.open, props.onOpenChange);
+}: React.ComponentProps<typeof DialogPrimitive.Root> & {
+  standaloneHistory?: boolean;
+}) {
+  useDialogHistory(props.open, props.onOpenChange, standaloneHistory);
   return <DialogPrimitive.Root data-slot="dialog" {...props} />;
 }
 

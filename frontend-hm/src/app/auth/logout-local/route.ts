@@ -19,7 +19,7 @@ export function POST(request: Request) {
   // expire the same browser session while the Gateway cannot answer.
   const response = new NextResponse(null, {
     status: 303,
-    headers: { Location: "/login", "Cache-Control": "no-store" },
+    headers: { Location: "/login?signed_out=1", "Cache-Control": "no-store" },
   });
   const expiry = {
     path: "/",

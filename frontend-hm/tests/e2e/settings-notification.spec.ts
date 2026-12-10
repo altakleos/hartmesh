@@ -64,47 +64,52 @@ async function refuseNotificationConstruction(page: Page) {
   });
 }
 
-async function openNotificationSettings(page: Page) {
-  await page.goto("/workspace/chats/new");
-  const sidebar = page.locator("[data-sidebar='sidebar']");
-  await sidebar.getByRole("button", { name: /Settings and more/ }).click();
-  await page.getByRole("button", { name: "Settings" }).click();
-  const dialog = page.getByRole("dialog", { name: "Settings" });
+async function openNotificationSettings(page: Page, navigate = true) {
+  if (navigate) await page.goto("/workspace/chats/new");
+  if ((page.viewportSize()?.width ?? 1280) < 1024) {
+    await page.locator("[data-sidebar='trigger']:visible").first().click();
+  }
+  await page.getByRole("button", { name: "Settings and more" }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
-  await dialog
-    .getByRole("button", { name: "Notifications", exact: true })
-    .click();
+  await dialog.getByRole("button", { name: /^Notifications/ }).click();
   return dialog;
 }
 
 test.describe("Notification settings", () => {
-  test("can request permission and send the first test notification immediately", async ({
+  test("can request permission and send the first test notification immediately @phone", async ({
     page,
   }) => {
     mockLangGraphAPI(page);
     await installNotificationMock(page);
 
     const dialog = await openNotificationSettings(page);
+    const control = dialog.getByRole("switch", {
+      name: "Tell me when an answer is ready",
+    });
+    await expect(control).not.toBeChecked();
+    await expect(control).toBeEnabled();
+    await control.click();
+    await expect(control).toBeChecked();
+    const mark = control.locator(":scope > span");
+    await expect(mark).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(mark.locator(":scope > span")).not.toHaveCSS(
+      "background-color",
+      "rgba(0, 0, 0, 0)",
+    );
+    const received = () =>
+      page.evaluate(() => window.__deerflowNotifications ?? []);
+    const notice = { title: "HartMesh", body: "This is a test notification." };
+    await expect.poll(received).toEqual([notice]);
     await dialog
-      .getByRole("button", { name: "Request notification permission" })
+      .getByRole("button", { name: "Send a test notification" })
       .click();
-
     await expect(
-      dialog.getByRole("switch", { name: "Notification", exact: true }),
-    ).toBeChecked();
+      dialog.getByText("Sent. It shows outside this window."),
+    ).toBeVisible();
 
-    await dialog
-      .getByRole("button", { name: "Send test notification" })
-      .click();
-
-    await expect
-      .poll(() => page.evaluate(() => window.__deerflowNotifications ?? []))
-      .toEqual([
-        {
-          title: "HartMesh",
-          body: "This is a test notification.",
-        },
-      ]);
+    await expect.poll(received).toEqual([notice, notice]);
   });
 
   test("sends a completion notification when chat finishes while the page is unfocused", async ({
@@ -168,4 +173,76 @@ test.describe("Notification settings", () => {
     await expect(page.getByText("Hello from DeerFlow!")).toBeVisible();
     await expect(page.locator("[data-sonner-toast]")).toHaveCount(0);
   });
+});
+
+test("a denied or unavailable browser has an explanation and no switch @phone", async ({
+  page,
+}) => {
+  mockLangGraphAPI(page);
+  await page.addInitScript(() => {
+    if (location.search.includes("unsupported")) {
+      Reflect.deleteProperty(window, "Notification");
+    } else {
+      Object.defineProperty(window, "Notification", {
+        configurable: true,
+        value: { permission: "denied" },
+      });
+    }
+  });
+  for (const [suffix, explanation] of [
+    ["", /This browser is blocking notifications/],
+    ["&unsupported=1", /This browser cannot show notifications/],
+  ] as const) {
+    await page.goto("/workspace/chats/new?settings=notification" + suffix);
+    const settings = page.getByRole("dialog");
+    await expect(settings.getByText(explanation)).toBeVisible();
+    await expect(settings.getByRole("switch")).toHaveCount(0);
+    await expect(
+      settings.getByText(/This setting is kept in this browser/),
+    ).toBeVisible();
+  }
+});
+
+test("notification construction failure persists until a reload and resets the preference @phone", async ({
+  page,
+}) => {
+  mockLangGraphAPI(page);
+  await page.addInitScript(() => {
+    const key = "deerflow.local-settings";
+    if (localStorage.getItem(key) === null)
+      localStorage.setItem(
+        key,
+        JSON.stringify({ notification: { enabled: false } }),
+      );
+    class Notifying {
+      static permission = "granted";
+      constructor() {
+        throw new Error("No document notifications");
+      }
+    }
+    Object.defineProperty(window, "Notification", {
+      configurable: true,
+      value: Notifying,
+    });
+  });
+  await page.goto("/workspace/chats/new?settings=notification");
+  const dialog = page.getByRole("dialog");
+  const control = dialog.getByRole("switch", {
+    name: "Tell me when an answer is ready",
+  });
+  await expect(control).not.toBeChecked();
+  await control.click();
+  await expect(
+    dialog.getByText(/This browser cannot show notifications/),
+  ).toBeVisible();
+  await expect(control).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await openNotificationSettings(page, false);
+  await expect(
+    dialog.getByText(/This browser cannot show notifications/),
+  ).toBeVisible();
+  await page.reload();
+  await expect(control).toBeVisible();
+  await expect(control).not.toBeChecked();
 });

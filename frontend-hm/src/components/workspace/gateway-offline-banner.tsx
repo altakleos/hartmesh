@@ -2,12 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { AuthPage } from "@/components/auth/auth-page";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { AUTH_REQUEST_TIMEOUT_MS } from "@/core/auth/constants";
+import { fetchSetupStatus, type SetupStatusResponse } from "@/core/auth/setup";
 import { userSchema, type User } from "@/core/auth/types";
 import { useI18n } from "@/core/i18n/hooks";
-import { ProviderIdentity } from "@/core/product/context";
+import { ProviderIdentity, useProductIdentity } from "@/core/product/context";
 
 import {
   OFFLINE_BANNER_RETRY_INTERVAL_MS,
@@ -25,14 +27,19 @@ interface GatewayOfflineBannerProps {
   gatewayUnavailable: boolean;
   showSupport?: boolean;
   wholePage?: boolean;
+  onSignInAvailable?: (status: SetupStatusResponse) => void;
+  refreshOnRecovery?: () => void;
 }
 
 export function GatewayOfflineBanner({
   gatewayUnavailable,
   showSupport = false,
   wholePage = false,
+  onSignInAvailable,
+  refreshOnRecovery,
 }: GatewayOfflineBannerProps) {
   const { t, locale } = useI18n();
+  const identity = useProductIdentity();
 
   const manualProbe = useRef<(() => Promise<void>) | null>(null);
   const [clock, setClock] = useState<{ last: number; remaining: number }>();
@@ -64,6 +71,19 @@ export function GatewayOfflineBanner({
         setProbing(true);
         setClock({ last, remaining: OFFLINE_BANNER_RETRY_INTERVAL_MS / 1000 });
       }
+      if (onSignInAvailable) {
+        try {
+          const status = await fetchSetupStatus(controller.signal);
+          if (!disposed) onSignInAvailable(status);
+        } catch {
+          // The next scheduled probe or Try now can recover this page.
+        } finally {
+          inFlight = false;
+          if (!disposed) setProbing(false);
+        }
+        return;
+      }
+
       let res: Response | null = null;
       let errored = false;
       let parsedUser: User | null = null;
@@ -110,10 +130,15 @@ export function GatewayOfflineBanner({
 
       if (action.type === "apply-user") {
         authFailuresRef.current = 0;
-        applyUser(action.user);
+        if (refreshOnRecovery) refreshOnRecovery();
+        else applyUser(action.user);
         return;
       }
       if (action.type === "delegate-refresh") {
+        if (refreshOnRecovery) {
+          refreshOnRecovery();
+          return;
+        }
         // Hand off to AuthProvider, which on 401 will /login-redirect.
         authFailuresRef.current = 0;
         await refreshUser();
@@ -123,7 +148,14 @@ export function GatewayOfflineBanner({
     };
 
     manualProbe.current = probe;
-    void probe();
+    if (onSignInAvailable) {
+      last = Date.now();
+      next = last + OFFLINE_BANNER_RETRY_INTERVAL_MS;
+      const remaining = OFFLINE_BANNER_RETRY_INTERVAL_MS / 1000;
+      setClock({ last, remaining });
+    } else {
+      void probe();
+    }
     const handle = window.setInterval(() => {
       const remaining = Math.max(0, Math.ceil((next - Date.now()) / 1000));
       if (remaining === 0) void probe();
@@ -135,13 +167,46 @@ export function GatewayOfflineBanner({
       controller.abort();
       window.clearInterval(handle);
     };
-  }, [gatewayUnavailable, user, applyUser, refreshUser, wholePage]);
+  }, [
+    gatewayUnavailable,
+    user,
+    applyUser,
+    refreshUser,
+    wholePage,
+    onSignInAvailable,
+    refreshOnRecovery,
+  ]);
 
   if (!shouldShowOfflineBanner(user, gatewayUnavailable)) {
     return null;
   }
 
   if (wholePage) {
+    const heading = identity
+      ? t.workspace.offlineHeading
+      : t.workspace.offlineUnknownHeading;
+    if (onSignInAvailable) {
+      return (
+        <AuthPage title={heading}>
+          <p className="text-[15px] leading-normal">{t.login.offlineBody}</p>
+          <p className="text-muted-foreground text-[13px]">
+            {probing || !clock
+              ? t.login.offlineTrying
+              : t.login.offlineCountdown(clock.remaining)}
+          </p>
+          <Button
+            className="font-semibold"
+            disabled={probing}
+            onClick={() => void manualProbe.current?.()}
+          >
+            {t.workspace.offlineTryNow}
+          </Button>
+          <p className="text-muted-foreground mt-8 border-t pt-4 text-[13px] leading-relaxed">
+            {t.login.troubleSigningIn}
+          </p>
+        </AuthPage>
+      );
+    }
     const triedAt = clock
       ? new Intl.DateTimeFormat(locale, {
           hour: "numeric",
@@ -159,12 +224,12 @@ export function GatewayOfflineBanner({
           className="grid min-h-dvh place-items-center p-6"
         >
           <section className="w-full max-w-[472px] space-y-4">
-            <div className="font-serif text-lg font-semibold">
-              {t.pages.appName}
-            </div>
-            <h1 className="text-xl leading-tight font-semibold">
-              {t.workspace.offlineHeading}
-            </h1>
+            {identity && (
+              <div className="font-serif text-lg font-semibold">
+                {identity.name}
+              </div>
+            )}
+            <h1 className="text-xl leading-tight font-semibold">{heading}</h1>
             <p>{t.workspace.offlineBody}</p>
             <div className="space-y-3">
               <p className="text-muted-foreground text-sm">

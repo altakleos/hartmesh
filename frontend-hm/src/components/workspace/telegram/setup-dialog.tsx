@@ -1,14 +1,23 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
+import { CheckIcon, ExternalLinkIcon, TriangleAlertIcon } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
 
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -22,6 +31,7 @@ import {
 import { hasCeiling } from "@/core/agent-instances/presentation";
 import { useAgents } from "@/core/agents/hooks";
 import { useAuth } from "@/core/auth/AuthProvider";
+import { writeTextToClipboard } from "@/core/clipboard";
 import type { ExecutionReason } from "@/core/features/api";
 import { useAgentInstances, useTelegram } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
@@ -79,6 +89,8 @@ import {
   closeTelegramSetup,
   holdTelegramConnect,
   openTelegramSetup,
+  rememberTelegramSetup,
+  telegramSetupAfterBotFather,
   requestTelegramSettingsFocus,
   telegramConnectEpoch,
   useTelegramPageState,
@@ -119,110 +131,204 @@ interface DialogRefusal {
   execution?: { reason: ExecutionReason | null };
 }
 
-function TheParagraph({ hasBot }: { hasBot: boolean }) {
+function BeforeDetails() {
   const { t } = useI18n();
-  const strings = t.telegramBots;
   const { voice, voiceProvider } = useTelegram();
-  const [open, setOpen] = useState(!hasBot);
-  if (!open) {
-    return (
-      <p className="text-muted-foreground text-sm">
-        {strings.setup.before.again}{" "}
-        <Button
-          type="button"
-          variant="link"
-          className="h-auto p-0"
-          onClick={() => setOpen(true)}
-        >
-          {strings.setup.before.show}
-        </Button>
-      </p>
-    );
-  }
+  const { before } = t.telegramBots.setup;
   return (
-    <section className="space-y-2 rounded-lg border p-3 text-sm">
-      <h3 className="font-medium">{strings.setup.before.title}</h3>
-      <p>{strings.setup.before.body}</p>
-      {voice === "available" && voiceProvider ? (
-        <p>
-          {strings.setup.before.voice({
-            transcriber: strings.transcriber[voiceProvider],
+    <>
+      <ul className="list-outside list-disc space-y-2 pl-5 text-sm">
+        {before.points.map((point) => (
+          <li key={point}>{point}</li>
+        ))}
+      </ul>
+      {voice === "available" && voiceProvider && (
+        <p className="text-sm">
+          {before.voice({
+            transcriber: t.telegramBots.transcriber[voiceProvider],
           })}
         </p>
-      ) : null}
-    </section>
+      )}
+    </>
   );
 }
 
-function StepOne({ target, name }: { target: AgentTarget; name: string }) {
+function StageAction({
+  footer,
+  children,
+}: {
+  footer: HTMLElement | null;
+  children: ReactNode;
+}) {
+  return footer ? createPortal(children, footer) : null;
+}
+
+function StepHeading({ number, title }: { number?: number; title: string }) {
   const { t } = useI18n();
-  const strings = t.telegramBots.setup.step1;
+  return (
+    <div className="space-y-1">
+      {number && (
+        <p className="text-muted-foreground text-xs">
+          {t.telegramBots.setup.step({ number })}
+        </p>
+      )}
+      <h3
+        className="font-semibold focus:outline-none"
+        data-telegram-step-title
+        tabIndex={-1}
+      >
+        {title}
+      </h3>
+    </div>
+  );
+}
+
+function StepOne({
+  target,
+  name,
+  footer,
+  onPaste,
+  onBotFather,
+  onCopied,
+  phoneLink,
+  extra,
+  hasBot,
+}: {
+  target: AgentTarget;
+  name: string;
+  footer: HTMLElement | null;
+  onPaste: () => void;
+  onBotFather: () => void;
+  onCopied: (username: string) => void;
+  phoneLink: string;
+  extra: ReactNode;
+  hasBot: boolean;
+}) {
+  const { t } = useI18n();
+  const setup = t.telegramBots.setup;
+  const strings = setup.step1;
   const [username, setUsername] = useState(() => suggestUsername(target));
   const [copied, setCopied] = useState(false);
+  const [phoneCode, setPhoneCode] = useState(false);
+  const [beforeDetails, setBeforeDetails] = useState(false);
+  const mobile = useIsMobile();
 
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(username);
-      setCopied(true);
-    } catch {
-      // The username stands in the text below, to copy by hand.
-    }
-  };
+  async function openBotFather() {
+    // The external tab opens while the browser still recognizes this press.
+    const copying = writeTextToClipboard(username);
+    onBotFather();
+    window.open(BOT_FATHER, "_blank", "noopener,noreferrer");
+    if (await copying) onCopied(username);
+  }
 
   return (
-    <section className="space-y-2">
-      <h3 className="font-medium">{strings.title}</h3>
-      <Button
-        type="button"
-        onClick={() => {
-          void copy();
-          window.open(BOT_FATHER, "_blank", "noopener,noreferrer");
-        }}
-      >
-        {strings.open}
-      </Button>
-      {copied ? (
-        <p className="text-muted-foreground text-xs">
-          {strings.copied({ username })}
-        </p>
-      ) : null}
-      <ol className="list-inside list-disc space-y-1 text-sm">
+    <section className="space-y-3">
+      <StepHeading number={1} title={strings.title} />
+      <p className="text-sm">{strings.intro}</p>
+      <ol className="list-outside list-decimal space-y-2 pl-5 text-sm">
         <li>{strings.a}</li>
         <li>{strings.b({ botName: displayNameOf(name) })}</li>
         <li>
           {strings.c({ username: "" })}
-          <code className="font-mono">{username}</code>{" "}
-          <Button
-            type="button"
-            variant="link"
-            className="h-auto p-0"
-            onClick={() => void copy()}
-          >
-            {strings.copyAgain}
-          </Button>{" "}
-          <Button
-            type="button"
-            variant="link"
-            className="h-auto p-0"
-            onClick={() => {
-              setCopied(false);
-              setUsername(suggestUsername(target));
-            }}
-          >
-            {strings.another}
-          </Button>
+          <div className="mt-1 space-y-1">
+            <code className="block font-mono [overflow-wrap:anywhere]">
+              {username}
+            </code>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                className={WRAPS}
+                onClick={() =>
+                  void writeTextToClipboard(username).then(setCopied)
+                }
+              >
+                {copied ? strings.copiedMark : strings.copyAgain}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                className={WRAPS}
+                onClick={() => {
+                  setCopied(false);
+                  setUsername(suggestUsername(target));
+                }}
+              >
+                {strings.another}
+              </Button>
+            </div>
+          </div>
         </li>
         <li>{strings.d}</li>
       </ol>
       <p className="text-muted-foreground text-xs">{strings.public}</p>
       <details className="text-sm">
-        <summary className="cursor-pointer">{strings.helpTitle}</summary>
+        <summary className="control-target flex cursor-pointer items-center">
+          {strings.helpTitle}
+        </summary>
         <ul className="mt-1 list-inside list-disc space-y-1">
           <li>{strings.helpTaken}</li>
           <li>{strings.helpTooMany}</li>
           <li>{strings.helpCopy}</li>
         </ul>
       </details>
+      {hasBot && (
+        <div className="space-y-2 text-sm">
+          <p>
+            {setup.before.again}{" "}
+            <Button
+              type="button"
+              variant="link"
+              className="h-auto p-0"
+              aria-expanded={beforeDetails}
+              onClick={() => setBeforeDetails((open) => !open)}
+            >
+              {setup.before.show}
+            </Button>
+          </p>
+          {beforeDetails && (
+            <>
+              <BeforeDetails />
+              {extra}
+            </>
+          )}
+        </div>
+      )}
+      {!mobile && (
+        <div className="hidden space-y-2 md:block">
+          <p className="text-muted-foreground text-sm">
+            {setup.onPhone}{" "}
+            <Button
+              type="button"
+              variant="link"
+              className="h-auto p-0"
+              onClick={() => setPhoneCode(true)}
+            >
+              {setup.onPhoneLink}
+            </Button>
+          </p>
+          {phoneCode && (
+            <TelegramQrCode value={phoneLink} label={setup.onPhoneQr} />
+          )}
+        </div>
+      )}
+      <Button
+        type="button"
+        variant="link"
+        className="h-auto p-0"
+        onClick={onPaste}
+      >
+        {strings.haveToken}
+      </Button>
+      <StageAction footer={footer}>
+        <Button
+          type="button"
+          onClick={() => void openBotFather()}
+          className={WRAPS}
+        >
+          {strings.open}
+        </Button>
+      </StageAction>
     </section>
   );
 }
@@ -233,12 +339,18 @@ function StepTwo({
   needsZone,
   isFirst,
   onAdded,
+  footer,
+  onBack,
+  copied,
 }: {
   target: AgentTarget;
   name: string;
   needsZone: boolean;
   isFirst: boolean;
   onAdded: (first: boolean) => void;
+  footer: HTMLElement | null;
+  onBack: () => void;
+  copied: string | null;
 }) {
   const { t, locale } = useI18n();
   const strings = t.telegramBots;
@@ -328,9 +440,53 @@ function StepTwo({
   const { data } = useTelegramBots();
   const linked = data?.bots.find((bot) => bot.id === refusal?.linkId);
 
+  const feedback = refusal ? (
+    <div className="space-y-2" role="alert">
+      {refusal.execution ? (
+        <TelegramExecutionNotice
+          reason={refusal.execution.reason}
+          name={name}
+        />
+      ) : (
+        <p className="text-destructive flex items-start gap-1.5 text-sm">
+          <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+          {telegramText(strings, refusal.key, {
+            ...values,
+            other: refusal.other,
+          })}
+        </p>
+      )}
+      {refusal.reason === "webhook-set" ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            consent.agree();
+            setRefusal(null);
+          }}
+        >
+          {strings.action.useHere}
+        </Button>
+      ) : null}
+      {linked ? (
+        <Button asChild variant="outline" size="sm">
+          <a href={linked.url} target="_blank" rel="noopener noreferrer">
+            {strings.action.open}
+          </a>
+        </Button>
+      ) : null}
+    </div>
+  ) : null;
+
   return (
     <section className="space-y-2">
-      <h3 className="font-medium">{strings.setup.step2.title}</h3>
+      <StepHeading number={2} title={strings.setup.step2.title} />
+      {copied && (
+        <p className="text-muted-foreground text-sm" role="status">
+          {strings.setup.step1.copied({ username: copied })}
+        </p>
+      )}
       {askZone ? (
         <div className="space-y-1">
           <p className="text-sm">{strings.setup.timezone.ask}</p>
@@ -355,6 +511,10 @@ function StepTwo({
       ) : null}
       <TelegramTokenField
         disabled={checking || (askZone && !zone)}
+        setupFooter={footer}
+        checking={checking}
+        refused={refusal !== null}
+        feedback={feedback}
         onToken={(token) => void send(token)}
         onNoToken={() =>
           setRefusal({
@@ -365,53 +525,26 @@ function StepTwo({
           })
         }
       />
-      {checking ? (
-        <p className="text-muted-foreground text-sm">
-          {strings.setup.step2.checking}
-        </p>
-      ) : null}
-      {consent.agreed && !checking && !refusal ? (
-        <p className="text-muted-foreground text-sm">
-          {strings.token.pasteOnceMore}
-        </p>
-      ) : null}
-      {refusal ? (
-        <div className="space-y-2" role="alert">
-          {refusal.execution ? (
-            <TelegramExecutionNotice
-              reason={refusal.execution.reason}
-              name={name}
-            />
-          ) : (
-            <p className="text-destructive text-sm">
-              {telegramText(strings, refusal.key, {
-                ...values,
-                other: refusal.other,
-              })}
-            </p>
-          )}
-          {refusal.reason === "webhook-set" ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                consent.agree();
-                setRefusal(null);
-              }}
-            >
-              {strings.action.useHere}
-            </Button>
-          ) : null}
-          {linked ? (
-            <Button asChild variant="outline" size="sm">
-              <a href={linked.url} target="_blank" rel="noopener noreferrer">
-                {strings.action.open}
-              </a>
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
+      <Button
+        type="button"
+        variant="link"
+        className="h-auto p-0"
+        onClick={onBack}
+      >
+        {strings.setup.step2.back}
+      </Button>
+      <p
+        aria-live="polite"
+        className={
+          consent.agreed && !checking && !refusal
+            ? "text-muted-foreground text-sm"
+            : "sr-only"
+        }
+      >
+        {consent.agreed && !checking && !refusal
+          ? strings.token.pasteOnceMore
+          : null}
+      </p>
     </section>
   );
 }
@@ -421,18 +554,20 @@ function StepThree({
   name,
   connect,
   expired,
+  footer,
 }: {
   bot: Bot;
   name: string;
   connect: Connect | undefined;
   expired: boolean;
+  footer: HTMLElement | null;
 }) {
   const { t } = useI18n();
   const strings = t.telegramBots;
-  const isMobile = useIsMobile();
   const failure = useTelegramFailure();
   const values = useTelegramValues(name);
   const [hint, setHint] = useState(false);
+  const mobile = useIsMobile();
   const [line, setLine] = useState<TelegramKey | null>(null);
   const fresh = useTelegramConnect(bot, (error) => {
     const refusal = error instanceof TelegramRefusal ? error : null;
@@ -454,53 +589,56 @@ function StepThree({
 
   return (
     <section className="space-y-2">
-      {bot.profile_synced ? null : (
-        <p className="text-muted-foreground text-sm">
-          {strings.setup.step2.accepted({ username: bot.bot_username })}
+      <StepHeading number={3} title={strings.setup.step3.title} />
+      <p className="text-sm">
+        {strings.setup.step3.chatIntro({ username: bot.bot_username })}
+      </p>
+      {expired && (
+        <p className="bg-warn-bg text-warn flex items-start gap-2 rounded-lg p-3 text-sm">
+          <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+          {strings.setup.step3.expired}
         </p>
       )}
-      <h3 className="font-medium">{strings.setup.step3.title}</h3>
-      {expired ? (
-        <>
-          <p className="text-sm">{strings.setup.step3.expired}</p>
+      {connect && !expired && !mobile && (
+        <div className="hidden md:block">
+          <TelegramQrCode value={connect.url} label={strings.setup.step3.qr} />
+        </div>
+      )}
+      <StageAction footer={footer}>
+        {expired ? (
           <Button
             type="button"
-            variant="outline"
             disabled={fresh.busy}
             onClick={() => request(false)}
           >
             {strings.action.newLink}
           </Button>
-        </>
-      ) : (
-        <>
-          {connect ? (
-            <Button asChild className={WRAPS}>
-              <a href={connect.url} target="_blank" rel="noopener noreferrer">
-                {strings.action.openChat({ name })}
-              </a>
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              className={WRAPS}
-              disabled={fresh.busy}
-              onClick={() => request(true)}
-            >
-              {strings.action.openChat({ name })}
-            </Button>
-          )}
-          {connect && !isMobile ? (
-            <TelegramQrCode
-              value={connect.url}
-              label={strings.setup.step3.qr}
-            />
-          ) : null}
-        </>
-      )}
-      <p className="text-muted-foreground text-sm">{strings.setup.step3.why}</p>
+        ) : connect ? (
+          <Button asChild className={WRAPS}>
+            <a href={connect.url} target="_blank" rel="noopener noreferrer">
+              {strings.action.openChat}
+              <ExternalLinkIcon aria-hidden />
+            </a>
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            className={WRAPS}
+            disabled={fresh.busy}
+            onClick={() => request(true)}
+          >
+            {strings.action.openChat}
+          </Button>
+        )}
+      </StageAction>
       {expired ? null : (
-        <p className="text-sm">{strings.setup.step3.waiting}</p>
+        <p className="flex items-center gap-2 text-sm" aria-live="polite">
+          <span
+            className="bg-primary/45 size-2 shrink-0 rounded-full"
+            aria-hidden
+          />
+          {strings.setup.step3.waiting}
+        </p>
       )}
       {!expired && hint ? (
         <p className="text-muted-foreground text-sm">
@@ -544,10 +682,9 @@ function SetupFault({ view, target }: { view: RowView; target: AgentTarget }) {
       <Button
         type="button"
         onClick={() => {
-          closeTelegramSetup();
-          if (href) {
-            router.push(href);
-          }
+          closeTelegramSetup(() => {
+            if (href) router.push(href);
+          });
         }}
       >
         {strings.webPage.telegram}
@@ -595,16 +732,20 @@ function NextTarget({ rows }: { rows: TargetRow[] }) {
         }
       : row.target;
   return (
-    <Button
-      type="button"
-      variant="outline"
-      className={WRAPS}
-      onClick={() => openTelegramSetup(target)}
+    <a
+      href={`?settings=channels&telegram=${encodeURIComponent(telegramTargetOf(target))}&telegram_setup=1`}
+      className="control-target text-primary inline-flex items-center underline"
+      onClick={(event) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+          return;
+        event.preventDefault();
+        openTelegramSetup(target);
+      }}
     >
       {t.telegramBots.setup.done.next({
         nextName: target.kind === "chat" ? row.name : target.name,
       })}
-    </Button>
+    </a>
   );
 }
 
@@ -612,10 +753,12 @@ function DoneScreen({
   bot,
   name,
   firstBot,
+  footer,
 }: {
   bot: Bot;
   name: string;
   firstBot: boolean;
+  footer: HTMLElement | null;
 }) {
   const { t } = useI18n();
   const strings = t.telegramBots;
@@ -643,8 +786,8 @@ function DoneScreen({
 
   return (
     <section className="space-y-3">
-      <h3 className="font-medium">{strings.setup.done.title({ name })}</h3>
-      <p className="text-sm">
+      <p className="bg-ok-bg text-ok flex items-start gap-2 rounded-lg p-3 text-sm">
+        <CheckIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
         {strings.setup.done.body({ telegramName: bot.connected_as ?? "" })}
       </p>
       <p className="text-muted-foreground text-sm">
@@ -659,7 +802,7 @@ function DoneScreen({
           {strings.action.disconnect}
         </Button>
       </p>
-      {firstBot && settings ? (
+      {settings ? (
         <p className="text-sm">
           {strings.setup.done.locale({
             language,
@@ -670,9 +813,10 @@ function DoneScreen({
             variant="link"
             className="h-auto p-0"
             onClick={() => {
-              closeTelegramSetup();
-              requestTelegramSettingsFocus();
-              openSettingsDialog("channels");
+              closeTelegramSetup(() => {
+                requestTelegramSettingsFocus();
+                openSettingsDialog("channels");
+              });
             }}
           >
             {strings.setup.done.change}
@@ -700,9 +844,11 @@ function DoneScreen({
           key={next[0]?.target ? telegramTargetOf(next[0].target) : "none"}
           rows={next}
         />
-        <Button type="button" onClick={closeTelegramSetup}>
-          {strings.setup.done.close}
-        </Button>
+        <StageAction footer={footer}>
+          <Button type="button" onClick={() => closeTelegramSetup()}>
+            {strings.setup.done.close}
+          </Button>
+        </StageAction>
       </div>
     </section>
   );
@@ -711,7 +857,6 @@ function DoneScreen({
 export function TelegramSetupDialog({ target }: { target: AgentTarget }) {
   const { t } = useI18n();
   const strings = t.telegramBots;
-  const isMobile = useIsMobile();
   const feature = useTelegram();
   const agentsFeature = useAgentInstances();
   const { user } = useAuth();
@@ -721,9 +866,17 @@ export function TelegramSetupDialog({ target }: { target: AgentTarget }) {
       : undefined,
   );
   const reader = useTelegramReader();
-  const { connects } = useTelegramPageState();
+  const { connects, opener } = useTelegramPageState();
+  const returnFocus = useRef<HTMLElement | null>(opener);
+  const account = user?.id ?? "";
   const [firstBot, setFirstBot] = useState(false);
-  const [phoneCode, setPhoneCode] = useState(false);
+  const [continueSetup, setContinueSetup] = useState(false);
+  const [pasteStep, setPasteStep] = useState(() =>
+    telegramSetupAfterBotFather(account, target),
+  );
+  const [copied, setCopied] = useState<string | null>(null);
+  const [footer, setFooter] = useState<HTMLDivElement | null>(null);
+  const content = useRef<HTMLDivElement>(null);
   const { data, isPending, isError } = useTelegramBots({
     refetchInterval: (query) => {
       const seen = botOf(query.state.data?.bots, target);
@@ -805,16 +958,109 @@ export function TelegramSetupDialog({ target }: { target: AgentTarget }) {
     [target],
   );
 
+  const step =
+    isPending ||
+    (isError && !data) ||
+    blocking ||
+    (bot && view && stopsSetup(view.row))
+      ? "status"
+      : stage !== "steps"
+        ? stage
+        : pasteStep
+          ? "paste"
+          : !continueSetup && data?.bots.length === 0
+            ? "before"
+            : "create";
+
+  const announcement = {
+    before: strings.setup.before.title,
+    create: strings.setup.step1.title,
+    paste: strings.setup.step2.title,
+    waiting: strings.setup.step3.title,
+    expired: strings.setup.step3.title,
+    done: strings.setup.done.title({ name }),
+    status: "",
+  }[step];
+
+  useEffect(() => {
+    if (stage === "done") rememberTelegramSetup(account, target, false);
+  }, [account, stage, target]);
+
+  const lastStep = useRef(step);
+  lastStep.current = step;
+  useLayoutEffect(() => {
+    const container = content.current;
+    if (!container) return;
+    container.scrollTop = 0;
+    container
+      .closest('[data-slot="dialog-content"]')
+      ?.querySelector<HTMLElement>("[data-telegram-step-title]")
+      ?.focus({ preventScroll: true });
+  }, [step]);
+  useEffect(
+    () => () => {
+      if (lastStep.current === "create")
+        rememberTelegramSetup(account, target, false);
+    },
+    [account, target],
+  );
+
+  const extra = (
+    <>
+      {target.kind === "agent" && detail.data && (
+        <p className="text-sm">
+          {detail.data.sharing === "private"
+            ? t.synths.privateNotice(name)
+            : strings.setup.before.synth({ name })}
+        </p>
+      )}
+      {target.kind === "agent" &&
+        data?.policies.some(
+          (policy) =>
+            policy.instance_id === target.id && policy.policy === "protected",
+        ) && <p className="text-sm">{strings.setup.protected({ name })}</p>}
+    </>
+  );
+
   return (
-    <Dialog open onOpenChange={(open) => !open && closeTelegramSetup()}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto [overflow-wrap:anywhere]">
-        <DialogHeader>
-          <DialogTitle>{strings.setup.title({ name })}</DialogTitle>
-          <DialogDescription>{strings.setup.intro({ name })}</DialogDescription>
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) closeTelegramSetup();
+      }}
+    >
+      <DialogContent
+        returnFocus={returnFocus}
+        aria-describedby={undefined}
+        className="telegram-setup-dialog flex min-w-0 flex-col gap-0 [overflow-wrap:anywhere]"
+        onOpenAutoFocus={(event) => {
+          const heading = content.current
+            ?.closest('[data-slot="dialog-content"]')
+            ?.querySelector<HTMLElement>("[data-telegram-step-title]");
+          if (heading) {
+            event.preventDefault();
+            heading.focus({ preventScroll: true });
+          }
+        }}
+      >
+        <DialogHeader className="min-h-11 shrink-0 justify-center border-b">
+          <DialogTitle
+            className="text-base focus:outline-none"
+            data-telegram-step-title={step === "done" ? "" : undefined}
+            tabIndex={step === "done" ? -1 : undefined}
+          >
+            {step === "done"
+              ? strings.setup.done.title({ name })
+              : strings.setup.title({ name })}
+          </DialogTitle>
         </DialogHeader>
-        {/* The stages change by themselves, above all to Done, with the person away in
-            Telegram. One region stays through all of them, as a live region must. */}
-        <div role="status">
+        <div role="status" className="sr-only">
+          {announcement && `${announcement}.`}
+        </div>
+        <div
+          ref={content}
+          className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain py-3"
+        >
           {isPending ? (
             <p className="text-muted-foreground text-sm">{t.common.loading}</p>
           ) : isError && !data ? (
@@ -826,13 +1072,18 @@ export function TelegramSetupDialog({ target }: { target: AgentTarget }) {
           ) : stage !== "steps" && bot && view ? (
             stage === "done" ? (
               <>
-                {view.execution ? (
+                {view.execution && (
                   <TelegramExecutionNotice
                     reason={view.execution.reason}
                     name={name}
                   />
-                ) : null}
-                <DoneScreen bot={bot} name={name} firstBot={firstBot} />
+                )}
+                <DoneScreen
+                  bot={bot}
+                  name={name}
+                  firstBot={firstBot}
+                  footer={footer}
+                />
               </>
             ) : (
               <StepThree
@@ -841,58 +1092,57 @@ export function TelegramSetupDialog({ target }: { target: AgentTarget }) {
                 name={name}
                 connect={connect}
                 expired={stage === "expired"}
+                footer={footer}
               />
             )
+          ) : step === "before" ? (
+            <section className="space-y-3">
+              <p className="text-sm">{strings.setup.intro({ name })}</p>
+              <StepHeading title={strings.setup.before.title} />
+              <BeforeDetails />
+              {extra}
+              <StageAction footer={footer}>
+                <Button type="button" onClick={() => setContinueSetup(true)}>
+                  {strings.setup.continue}
+                </Button>
+              </StageAction>
+            </section>
+          ) : step === "paste" ? (
+            <StepTwo
+              target={target}
+              name={name}
+              needsZone={data?.settings === null && !browserTimeZone()}
+              isFirst={data?.settings === null}
+              onAdded={setFirstBot}
+              footer={footer}
+              copied={copied}
+              onBack={() => {
+                setPasteStep(false);
+                setContinueSetup(true);
+              }}
+            />
           ) : (
-            <div className="space-y-4">
-              {isMobile ? null : (
-                <div className="space-y-2">
-                  <p className="text-muted-foreground text-sm">
-                    {strings.setup.onPhone}{" "}
-                    <Button
-                      type="button"
-                      variant="link"
-                      className="h-auto p-0"
-                      onClick={() => setPhoneCode(true)}
-                    >
-                      {strings.setup.onPhoneLink}
-                    </Button>
-                  </p>
-                  {phoneCode ? (
-                    <TelegramQrCode
-                      value={ownAddress}
-                      label={strings.setup.onPhoneQr}
-                    />
-                  ) : null}
-                </div>
-              )}
-              <TheParagraph hasBot={(data?.bots.length ?? 0) > 0} />
-              {target.kind === "agent" && detail.data ? (
-                <p className="text-sm">
-                  {detail.data.sharing === "private"
-                    ? t.synths.privateNotice(name)
-                    : strings.setup.before.synth({ name })}
-                </p>
-              ) : null}
-              {target.kind === "agent" &&
-              data?.policies.some(
-                (policy) =>
-                  policy.instance_id === target.id &&
-                  policy.policy === "protected",
-              ) ? (
-                <p className="text-sm">{strings.setup.protected({ name })}</p>
-              ) : null}
-              <StepOne target={target} name={name} />
-              <StepTwo
-                target={target}
-                name={name}
-                needsZone={data?.settings === null && !browserTimeZone()}
-                isFirst={data?.settings === null}
-                onAdded={setFirstBot}
-              />
-            </div>
+            <StepOne
+              target={target}
+              name={name}
+              footer={footer}
+              extra={extra}
+              hasBot={!!data?.bots.length}
+              phoneLink={ownAddress}
+              onPaste={() => setPasteStep(true)}
+              onBotFather={() => {
+                rememberTelegramSetup(account, target, true);
+                setCopied(null);
+                setPasteStep(true);
+              }}
+              onCopied={setCopied}
+            />
           )}
         </div>
+        <DialogFooter
+          ref={setFooter}
+          className="shrink-0 border-t [&:empty]:hidden [&>*]:w-full md:[&>*]:w-auto"
+        />
       </DialogContent>
     </Dialog>
   );
