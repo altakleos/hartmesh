@@ -3,6 +3,7 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { AuthPage } from "@/components/auth/auth-page";
 import { resolveAuthNextPath } from "@/core/auth/next-path";
 
 export default function AuthCallbackPage() {
@@ -41,23 +42,21 @@ export default function AuthCallbackPage() {
   }, [doAuthCheck]);
 
   return (
-    <div className="bg-background relative flex flex-1 items-center justify-center p-4">
-      <div className="text-center">
-        {status === "loading" && (
-          <>
-            <div className="mx-auto mb-4 h-8 w-8 animate-spin rounded-full border-2 border-current border-t-transparent" />
-            <p className="text-muted-foreground">Signing you in...</p>
-          </>
-        )}
-        {status === "success" && (
-          <p className="text-muted-foreground">Redirecting...</p>
-        )}
-        {status === "error" && (
-          <p className="text-muted-foreground">
-            Authentication failed. Redirecting to login...
-          </p>
-        )}
-      </div>
-    </div>
+    <AuthPage
+      title={
+        status === "loading"
+          ? "Signing you in..."
+          : status === "success"
+            ? "Redirecting..."
+            : "Authentication failed. Redirecting to login..."
+      }
+    >
+      {status === "loading" && (
+        <div
+          aria-hidden="true"
+          className="size-8 animate-spin rounded-full border-2 border-current border-t-transparent"
+        />
+      )}
+    </AuthPage>
   );
 }

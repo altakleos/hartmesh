@@ -23,9 +23,11 @@ async function signIn(page: Page) {
   }
   await page.goto("/login");
   await expect(page.locator("body")).not.toContainText(company);
-  await page.getByLabel("Email", { exact: true }).fill(credentials.email);
+  await page
+    .getByLabel("Email address", { exact: true })
+    .fill(credentials.email);
   await page.getByLabel("Password", { exact: true }).fill(credentials.password);
-  await page.getByRole("button", { name: "Sign In", exact: true }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page).toHaveURL(/\/workspace\/chats\/new/);
 }
 

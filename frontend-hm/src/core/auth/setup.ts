@@ -20,14 +20,18 @@ export const setupStatusFetchInit = {
   credentials: "include",
 } satisfies RequestInit;
 
-export async function fetchSetupStatus(): Promise<SetupStatusResponse> {
+export async function fetchSetupStatus(
+  signal?: AbortSignal,
+): Promise<SetupStatusResponse> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), AUTH_REQUEST_TIMEOUT_MS);
 
   try {
     const response = await fetch("/api/v1/auth/setup-status", {
       ...setupStatusFetchInit,
-      signal: controller.signal,
+      signal: signal
+        ? AbortSignal.any([signal, controller.signal])
+        : controller.signal,
     });
     if (!response.ok) {
       throw new Error(`setup-status failed: ${response.status}`);
