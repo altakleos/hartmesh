@@ -457,13 +457,6 @@ section queries and permissions. Connections and chat reconnect cards share
 account and role queries. Only the workspace return handler consumes sign-in
 outcomes. Render service details as text. Add by address keeps the MCP config API.
 
-Named palettes live in `src/core/appearance/themes.json`. The inline appearance
-script applies a remembered palette before hydration; theme consumers read the
-palette ground through `useAppearanceGround`. The browser's light/dark choice
-continues to use next-themes. A single shipped theme keeps the existing
-Appearance UI. Run `pnpm exec playwright test -c playwright.themes.config.ts`
-to exercise the chooser against the test-only catalogue.
-
 PeoplePicker follows the discovery mode for its hint, keyboard and debounce.
 Directory reads stay scoped to the active browser account and its permissions.
 
