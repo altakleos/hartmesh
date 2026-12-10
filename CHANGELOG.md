@@ -7,9 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.114] - 2026-12-10
+
 ### Connections
 
 - Operators can load a service catalogue from disk, check a candidate pack against stored connections, and review its revision and problems at startup. Installations without a pack continue to use the packaged catalogue.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.113.
 
 ## [2.2.0+hartmesh.113] - 2026-12-09
 
