@@ -54,15 +54,15 @@ async def _worker_with_refusal(environment, install, monkeypatch, tmp_path):
     env.stub.renewal_reply = Reply(400, {"error": "invalid_grant"})
 
     def call():
-        assert "sample_mail_read_message" in {tool["function"]["name"] for tool in json.loads(wire.lead_bodies[-1])["tools"]}
+        assert "sample-mail_read_message" in {tool["function"]["name"] for tool in json.loads(wire.lead_bodies[-1])["tools"]}
         # Discovery succeeded. Expire the bearer between assembly and the actual call.
         with env.store.transaction(write=True) as db:
             db.get(ServiceConnectionRow, env.id).access_expires_at = time.time() - 1
-        return chat_completions_stream(tool=("sample_mail_read_message", {}), identity="chatcmpl-read-mail")
+        return chat_completions_stream(tool=("sample-mail_read_message", {}), identity="chatcmpl-read-mail")
 
     def refused():
         messages = json.loads(wire.lead_bodies[-1])["messages"]
-        prefix = "Error: Tool 'sample_mail_read_message' failed: "
+        prefix = "Error: Tool 'sample-mail_read_message' failed: "
         [text] = [_tool_text(message) for message in messages if message["role"] == "tool" and prefix in _tool_text(message)]
         return text.split(prefix, 1)[1]
 
@@ -82,7 +82,7 @@ async def _saved_result(reader, run_id):
     run = await reader.get(RunRow, run_id)
     assert run.status == "success", run.error
     events = await reader.scalars(select(RunEventRow.content).where(RunEventRow.run_id == run_id, RunEventRow.event_type == "llm.tool.result"))
-    [refusal] = [message for message in map(json.loads, events) if message["name"] == "sample_mail_read_message"]
+    [refusal] = [message for message in map(json.loads, events) if message["name"] == "sample-mail_read_message"]
     assert refusal["status"] == "error"
     assert refusal["artifact"] == {"connection_card": {"kind": "reconnect", "service_id": "sample-mail", "service_name": "Sample Mail", "scope": "company", "owner_user_id": None}}
     result = run.last_ai_message

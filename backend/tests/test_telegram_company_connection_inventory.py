@@ -97,7 +97,7 @@ async def test_shared_telegram_synth_uses_only_senders_limited_sample_mail_and_d
     await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={"OPENAI_API_KEY": "sk-synthetic", "HARTMESH_AGENT_CONNECTIONS": "on"}, tweak=lambda config: config.setdefault("agent_connections", {"enabled": True}))
     (tmp_path / "extensions_config.json").write_text('{"mcpServers":{}}', encoding="utf-8")
     final = "The requested message has been read."
-    wire = WorkerProviderWire([chat_completions_stream(tool=("my_sample_mail_read_message", {})), chat_completions_stream(text_value=final, identity="chatcmpl-done")], chat_completions_stream(text_value="Reading"))
+    wire = WorkerProviderWire([chat_completions_stream(tool=("my_sample-mail_read_message", {})), chat_completions_stream(text_value=final, identity="chatcmpl-done")], chat_completions_stream(text_value="Reading"))
     loop = asyncio.get_running_loop()
     offered = loop.create_future()
     release_reply = loop.create_future()
@@ -159,7 +159,7 @@ async def test_shared_telegram_synth_uses_only_senders_limited_sample_mail_and_d
                         turn_task = tasks.create_task(finish_turn(worker))
                         try:
                             async with asyncio.timeout(45):
-                                assert "my_sample_mail_read_message" in await offered
+                                assert "my_sample-mail_read_message" in await offered
                                 # Only this event loop can release the outstanding SQLite writer.
                                 async with env.sf() as holder:
                                     if env.dialect == "sqlite":
@@ -189,7 +189,7 @@ async def test_shared_telegram_synth_uses_only_senders_limited_sample_mail_and_d
                     changes = [json.loads(content)["changes"] for content in receipts]
                 inventory = {tool["function"]["name"] for tool in json.loads(wire.lead_bodies[0])["tools"]}
                 assert not wire.errors, wire.errors
-                assert "my_sample_mail_read_message" in inventory and not inventory.intersection({"my_sample_mail_send_message", "my_sample_mail_reply", "my_sample_mail_forward"})
+                assert "my_sample-mail_read_message" in inventory and not inventory.intersection({"my_sample-mail_send_message", "my_sample-mail_reply", "my_sample-mail_forward"})
                 delivered = [call.parameters.get("text", "") for call in worker.normal.calls if call.endpoint in {"sendMessage", "editMessageText"}]
                 if disable_sender:
                     assert row.status in {"success", "error", "timeout", "interrupted"}, row.status
@@ -199,7 +199,7 @@ async def test_shared_telegram_synth_uses_only_senders_limited_sample_mail_and_d
                     assert row.status == "success", row.error
                     assert [(e["outcome"], e["scope"], e["owner_user_id"]) for e in changes] == [("sending", "personal", owner), ("made", "personal", owner)]
                     assert any(final in message for message in delivered)
-                assert all("Sample Mail" not in message and "my_sample_mail_" not in message for message in delivered)
+                assert all("Sample Mail" not in message and "my_sample-mail_" not in message for message in delivered)
             finally:
                 set_connection_store(previous)
                 engine.dispose()

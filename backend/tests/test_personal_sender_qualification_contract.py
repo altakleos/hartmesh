@@ -25,7 +25,7 @@ def module(name):
 
 def test_scripted_reply_requires_a_real_call_result_and_withheld_tool_when_absent():
     reply = runpy.run_path(str(ROOT / "docker/acceptance/provider.py"))["reply"]
-    name = "my_sample_mail_read_message"
+    name = "my_sample-mail_read_message"
     nonce = uuid4().hex
 
     def ask(phase, tools, tail=()):

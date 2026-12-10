@@ -7,7 +7,7 @@ from urllib.parse import parse_qs
 import pytest
 from sqlalchemy import select
 from support.service_endpoint_stub import ServiceEndpointStub, route_service_stubs
-from support.service_examples import example_catalogue
+from support.service_examples import example_entry
 from test_compose_user_assignment import account_storage as account_storage
 from test_compose_user_assignment import seated_accounts as seated_accounts
 
@@ -71,10 +71,11 @@ async def test_release_removes_personal_connections_and_all_pending_sign_ins_bef
     _, users, sf, *_ = account_storage
     owner = str((await users.create_user(User(email="owner@example.com", password_hash="fixture"))).id)
     peer = str((await users.create_user(User(email="peer@example.com", password_hash="fixture"))).id)
-    with ServiceEndpointStub("sample-mail") as provider:
+    input_entry = example_entry("sample-mail").model_copy(update={"revocation_endpoint": "https://id.example.com/revoke"})
+    with ServiceEndpointStub(input_entry.id, entry=input_entry) as provider:
         provider.revocation_status = provider_status
         route_service_stubs(monkeypatch, provider)
-        entry = example_catalogue().entry("sample-mail").model_copy(update={"revocation_endpoint": provider.endpoint("revoke")})
+        entry = input_entry.model_copy(update={"revocation_endpoint": provider.endpoint("revoke")})
         env = {"HARTMESH_PROVIDER_KEYS_SECRET": "secret" * 8}
         service = build_service(SimpleNamespace(), environ=env, catalog=ServiceCatalog([entry], (), verification=True))
         # All reads and writes here borrow the existing account transaction.

@@ -33,7 +33,7 @@ async def test_telegram_delivers_the_web_reconnect_instructions_after_a_company_
     def withdraw_and_call():
         company.stub.authority.access.clear()
         company.stub.authority.refresh.clear()
-        return chat_completions_stream(tool=("sample_mail_read_message", {}))
+        return chat_completions_stream(tool=("sample-mail_read_message", {}))
 
     def report_tool_result():
         # The model fixture can repeat only the guidance it actually received.

@@ -693,8 +693,8 @@ def test_reconnect_card_stays_in_the_tool_artifact_and_only_guidance_reaches_the
     def refuse(_request):
         raise Reconnect("refused")
 
-    message = ToolErrorHandlingMiddleware().wrap_tool_call(_request(name="my_sample_mail_read"), refuse)
-    assert message.content == "Error: Tool 'my_sample_mail_read' failed: Sample Mail needs reconnecting."
+    message = ToolErrorHandlingMiddleware().wrap_tool_call(_request(name="my_sample-mail_read"), refuse)
+    assert message.content == "Error: Tool 'my_sample-mail_read' failed: Sample Mail needs reconnecting."
     assert message.artifact == {"connection_card": card}
     assert message.status == "error"
 

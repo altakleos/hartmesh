@@ -49,20 +49,20 @@ def test_ordinary_and_custom_chat_tools_use_stable_ids_and_only_their_owners_cre
     def get(user, selected=None):
         identity = set_current_user(SimpleNamespace(id=user))
         try:
-            return {tool.name: tool for tool in get_available_tools(app_config=config, mcp_plugins=selected) if tool.name.startswith(("sample_mail_", "my_sample_mail_"))}
+            return {tool.name: tool for tool in get_available_tools(app_config=config, mcp_plugins=selected) if tool.name.startswith(("sample-mail_", "my_sample-mail_"))}
         finally:
             reset_current_user(identity)
 
     all_tools = get("ana")
-    assert {"sample_mail_write_draft", "my_sample_mail_write_draft", "my_sample_mail_send_message", "my_sample_mail_reply", "my_sample_mail_forward"} <= all_tools.keys()
-    assert not {"sample_mail_send_message", "sample_mail_reply", "sample_mail_forward"} & all_tools.keys()
-    assert all_tools["sample_mail_write_draft"].description.startswith("Company Sample Mail: ")
-    assert all_tools["my_sample_mail_write_draft"].description.startswith("Your Sample Mail: ")
+    assert {"sample-mail_write_draft", "my_sample-mail_write_draft", "my_sample-mail_send_message", "my_sample-mail_reply", "my_sample-mail_forward"} <= all_tools.keys()
+    assert not {"sample-mail_send_message", "sample-mail_reply", "sample-mail_forward"} & all_tools.keys()
+    assert all_tools["sample-mail_write_draft"].description.startswith("Company Sample Mail: ")
+    assert all_tools["my_sample-mail_write_draft"].description.startswith("Your Sample Mail: ")
     assert set(get("ana", [f"service-connection:{row_id}"])) == {name for name in all_tools if name.startswith("my_")}
     assert not get("ben", [f"service-connection:{row_id}"])
-    assert set(get("ben")) == {name for name in all_tools if name.startswith("sample_mail_")}
+    assert set(get("ben")) == {name for name in all_tools if name.startswith("sample-mail_")}
     file.write_text("invalid file", encoding="utf-8")
-    assert get("ana", [f"service-connection:{env.id}"]).keys() == {name for name in all_tools if name.startswith("sample_mail_")}
+    assert get("ana", [f"service-connection:{env.id}"]).keys() == {name for name in all_tools if name.startswith("sample-mail_")}
 
 
 @pytest.mark.asyncio
@@ -82,7 +82,7 @@ async def test_only_a_current_synth_grant_may_send_and_produce_a_catalogue_recei
     connections.change_grant(bound.instance.id, row["id"], "owner", give=True)
     tools, names = await connection_tools.issue_connection_tools(bound)
     assert names == [("sample-mail", True)]
-    action = next(tool for tool in tools if tool.name == "sample_mail_write_draft")
+    action = next(tool for tool in tools if tool.name == "sample-mail_write_draft")
     events = []
 
     class Journal(RunJournal):
@@ -179,7 +179,7 @@ async def test_synth_reports_the_classified_failure_from_discovery_or_dispatch(i
     [row] = connections.list_connections(bound.instance.id, manager=True)
     connections.change_grant(bound.instance.id, row["id"], "owner", give=True)
     tools, _ = await connection_tools.issue_connection_tools(bound)
-    action = next(t for t in tools if t.name == "sample_mail_write_draft")
+    action = next(t for t in tools if t.name == "sample-mail_write_draft")
     events = []
 
     class Journal(RunJournal):

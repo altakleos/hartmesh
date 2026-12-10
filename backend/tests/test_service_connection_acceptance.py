@@ -323,10 +323,11 @@ async def test_shared_sample_suite_client_keeps_the_other_local_connection(gatew
         remaining = calendar if removed == sample_mail.id else sample_mail
         tool = await ordinary_tool(remaining, env.providers[remaining.id])
         assert (await client.delete(f"{ROOT}/{removed}?scope=company")).json() == {"revoked": None}
-        assert not mail.bodies("/revoke")
+        assert not any(provider.bodies("/revoke") for provider in env.providers.values())
         mail.authority.access.clear()
         assert await tool.ainvoke({}) is not None
-        refreshes = [parse_qs(body.decode()).get("grant_type") for body in mail.bodies("/token")]
+        token_provider = next(provider for provider in env.providers.values() if provider.endpoint("token") == remaining.token_endpoint)
+        refreshes = [parse_qs(body.decode()).get("grant_type") for body in token_provider.bodies("/token")]
         assert refreshes.count(["refresh_token"]) == 1
         states = {row["service_id"]: row["company"] for row in (await client.get(ROOT)).json()["services"]}
         assert states[removed] is None

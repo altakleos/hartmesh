@@ -66,8 +66,12 @@ def test_unavailable_installation_refuses_browser_writes(installation):
 def test_all_company_writes_reserve_new_catalogue_names_but_preserve_old_ones(tmp_path, name, monkeypatch):
     """A colliding file name is blocked at the common write boundary."""
     from fastapi import HTTPException
+    from support.service_examples import example_catalogue
 
     from app.gateway.routers.mcp import _commit_mcp_config_write
+    from deerflow.mcp import service_catalog
+
+    monkeypatch.setattr(service_catalog, "_current", example_catalogue())
 
     definition = {"type": "http", "url": "https://old.example/mcp"}
     with pytest.raises(HTTPException) as caught:

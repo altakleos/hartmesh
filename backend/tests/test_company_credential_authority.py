@@ -10,6 +10,7 @@ import pytest_asyncio
 import sqlalchemy as sa
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
+from support.service_examples import example_catalogue
 from test_compose_user_assignment import account_storage as account_storage
 from test_compose_user_assignment import seated_accounts as seated_accounts
 from test_synth_account_commands import world as world
@@ -33,7 +34,7 @@ async def connected(world):
     for model in (ConnectionServiceRow, ServiceConnectionRow, ConnectionClientRow, ServiceSignInRow):
         model.__table__.create(engine, checkfirst=True)
     cfg = SimpleNamespace(database=SimpleNamespace(backend="sqlite" if engine.dialect.name == "sqlite" else "postgres"), connection_sign_in=SimpleNamespace(public_base_url="https://app.example.org", verification=True))
-    service = build_service(cfg, environ={"HARTMESH_PROVIDER_KEYS_SECRET": "s" * 40}, sessions=sessionmaker(engine), read_extensions=lambda: {})
+    service = build_service(cfg, environ={"HARTMESH_PROVIDER_KEYS_SECRET": "s" * 40}, sessions=sessionmaker(engine), read_extensions=lambda: {}, catalog=example_catalogue())
     try:
         yield service
     finally:

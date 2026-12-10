@@ -100,7 +100,7 @@ async def synth_receipts(world, monkeypatch):
     connections.change_grant(synth.id, sample_mail["id"], world.owner, give=True)
     monkeypatch.setattr(connection_tools, "connections_enabled", lambda: True)
     tools, _ = await connection_tools.issue_connection_tools(bound)
-    action = next(tool for tool in tools if tool.name == "sample_mail_write_draft")
+    action = next(tool for tool in tools if tool.name == "sample-mail_write_draft")
     async with world.sf.kw["bind"].begin() as db:
         for model in (RunEventRow, RunEventThreadSeqRow):
             await db.run_sync(lambda conn: model.__table__.create(conn, checkfirst=True))

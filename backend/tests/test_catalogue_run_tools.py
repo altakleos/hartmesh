@@ -55,7 +55,7 @@ async def test_run_discovery_loads_both_scopes_without_crossing_a_file_name(monk
 
     company = definition()
     personal = definition("b" * 32, scope="personal")
-    tool = SimpleNamespace(name="my_sample_mail_read")
+    tool = SimpleNamespace(name="my_sample-mail_read")
     discover = AsyncMock(return_value=SimpleNamespace(tools=[tool], reason=None, definition=personal))
     monkeypatch.setattr(service_tools, "discover_service_connection", discover)
     tools, config = await service_tools.discover_available({"sample-mail": company, "my_sample-mail": personal}, {"sample-mail"})

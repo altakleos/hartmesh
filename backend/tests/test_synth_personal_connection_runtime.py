@@ -104,8 +104,8 @@ async def test_sender_bound_tools_and_journal_for_each_person(conversation):
         tools, inventory = await connection_tools.issue_connection_tools(bound)
         assert inventory == [("my_sample-mail", True)]
         assert inventory.personal_names == ["my_sample-mail"]
-        assert not {"my_sample_mail_send_message", "my_sample_mail_reply", "my_sample_mail_forward"} & {t.name for t in tools}
-        tool = next(t for t in tools if t.name == "my_sample_mail_read_message")
+        assert not {"my_sample-mail_send_message", "my_sample-mail_reply", "my_sample-mail_forward"} & {t.name for t in tools}
+        tool = next(t for t in tools if t.name == "my_sample-mail_read_message")
         connection_tools.verify_connection_inventory(bound, tools, [])
         await tool.ainvoke({"id": user, "name": tool.name, "args": {}, "type": "tool_call"})
         assert (c.events[-1]["scope"], c.events[-1]["owner_user_id"], c.events[-1]["service_name"]) == ("personal", user, "Sample Mail")
@@ -153,7 +153,7 @@ async def test_revocation_before_next_call_sends_nothing(conversation, change, r
 async def test_private_foreground_has_personal_tools_and_background_origins_have_none(conversation, monkeypatch):
     c = conversation
     tools, _ = await connection_tools.issue_connection_tools(c.bound)
-    assert {"my_sample_mail_send_message", "my_sample_mail_forward", "my_sample_mail_reply"} <= {t.name for t in tools}
+    assert {"my_sample-mail_send_message", "my_sample-mail_forward", "my_sample-mail_reply"} <= {t.name for t in tools}
     for origin in (ConnectionOrigin("assignment"), ConnectionOrigin("package", "sample"), ConnectionOrigin("batch_followup"), None):
         assert not (await connection_tools.issue_connection_tools(replace(c.bound, connection_origin=origin)))[0]
     for scoped in (replace(c.bound, work=object()), replace(c.bound, batch_mode="results"), replace(c.bound, execution_allowed=False)):
@@ -303,7 +303,7 @@ async def test_grant_withdrawn_during_renewal_blocks_tool_dispatch(conversation)
 
     c = conversation
     tools, _ = await connection_tools.issue_connection_tools(c.bound)
-    tool = next(t for t in tools if t.name == "my_sample_mail_read_message")
+    tool = next(t for t in tools if t.name == "my_sample-mail_read_message")
     with c.env.store.transaction(write=True) as db:
         row = db.get(ServiceConnectionRow, c.ids["ana"])
         row.refresh_token_enc = c.env.store.cipher.wrap(f"service-connection:{row.id}:refresh", "ana-refresh")

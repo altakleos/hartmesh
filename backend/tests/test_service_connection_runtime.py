@@ -154,7 +154,7 @@ async def test_parallel_401s_use_one_rotating_refresh_and_apply_catalogue_limit(
     env.stub.renewal_delay = 0.15
     results = await asyncio.gather(*(runtime.discover_service_connection("sample-mail", expected_definition=definition, fresh=True) for _ in range(2)))
     assert all(result.tools for result in results)
-    assert "sample_mail_send_message" not in {tool.name for tool in results[0].tools}
+    assert "sample-mail_send_message" not in {tool.name for tool in results[0].tools}
     assert len(env.stub.bodies("/token")) == 1
     with env.store.transaction() as db:
         row = db.get(ServiceConnectionRow, env.id)
@@ -258,7 +258,7 @@ async def test_forbidden_action_preserves_connection_and_allowlist_is_enforced_b
     env = installation("sample-mail")
     definition = runtime.stored_definitions()["sample-mail"]
     discovery = await runtime.discover_service_connection("sample-mail", expected_definition=definition)
-    tool = next(t for t in discovery.tools if t.name == "sample_mail_read_message")
+    tool = next(t for t in discovery.tools if t.name == "sample-mail_read_message")
     env.stub.forbidden_tool = "read_message"
     with pytest.raises(Exception) as refused:
         await tool.ainvoke({})
@@ -522,7 +522,7 @@ async def test_cached_call_renews_retries_once_and_records_success(installation)
     env = installation("sample-mail")
     definition = runtime.stored_definitions()["sample-mail"]
     discovery = await runtime.discover_service_connection("sample-mail", expected_definition=definition)
-    tool = next(t for t in discovery.tools if t.name == "sample_mail_read_message")
+    tool = next(t for t in discovery.tools if t.name == "sample-mail_read_message")
     env.stub.expire_access("access-seed")
     assert await tool.ainvoke({}) is not None
     assert len(env.stub.bodies("/token")) == 1
