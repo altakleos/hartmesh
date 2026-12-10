@@ -1393,7 +1393,11 @@ export interface Translations {
     synthsUnavailable: string;
     recentChats: string;
     synthChat: (title: string, synth: string) => string;
-    colleagueSynthChat: (title: string, synth: string, person: string) => string;
+    colleagueSynthChat: (
+      title: string,
+      synth: string,
+      person: string,
+    ) => string;
     newChat: string;
     chats: string;
     demoChats: string;
