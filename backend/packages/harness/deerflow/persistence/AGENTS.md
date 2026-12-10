@@ -97,6 +97,10 @@ numbers to BIGINT or NUMERIC. Preserve integer/float/boolean/string distinctions
 with `DEERFLOW_TEST_POSTGRES_URL` and uses connection-local temporary tables.
 ## Scheduled-task lifecycle
 
+Web notices accumulate under the task lock. Acknowledgment matches the owner,
+task and exact notice ID. List status uses settled scheduled run history and the
+sequence of failures without a run row. Old history creates no unread notices.
+
 A launch failure or overlap requeue must carry both the lease owner and the
 `attempt_count` returned by the claim. Reclaiming an occurrence can keep the
 same owner while advancing its generation.

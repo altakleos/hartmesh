@@ -13,12 +13,13 @@ from deerflow.persistence.run import RunRepository
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.scheduled_task_runs.finalization import FinalizationObserver, automatic_runs_used, end_condition_reached, finalize_occurrence, finish_task_at_end_condition, is_host_pause_marker, utc
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
+from deerflow.persistence.scheduled_task_runs.notices import changes_failure_mark, record_failure, record_pause
 from deerflow.persistence.scheduled_task_runs.projection import account_launch, can_project, keeps_pause
 from deerflow.persistence.scheduled_task_runs.retirement import EXECUTION_RETIREMENT_PENDING, holds_occurrence, retirement_pending
 from deerflow.persistence.scheduled_tasks.model import ACTIVE_RUN_STATUSES, LIVE_TASK_STATUSES, ONCE_TASK_STATUS_BY_RUN_STATUS, TERMINAL_RUN_STATUSES, TERMINAL_TASK_STATUSES, ScheduledTaskRow
 from deerflow.runtime.events.terminal import RecoveryTerminalPublisher, RecoveryTerminalTarget
 from deerflow.scheduler.host_notes import RUN_ERROR_END_REACHED, RUN_ERROR_INTERRUPTED
-from deerflow.scheduler.schedules import canonical_once_run_at
+from deerflow.scheduler.schedules import UNSCHEDULABLE_ERROR_PREFIX, canonical_once_run_at
 from deerflow.scheduler.schedules import next_run_at as compute_next_run_at
 from deerflow.utils.goal_objective import normalize_goal_objective
 from deerflow.utils.time import coerce_iso
@@ -122,7 +123,7 @@ class ScheduledTaskRepository:
 
     @staticmethod
     def _row_to_dict(row: ScheduledTaskRow) -> dict[str, Any]:
-        data = row.to_dict(exclude={"last_occurrence_seq", "unmet_streak_after_seq"})
+        data = row.to_dict(exclude={"last_occurrence_seq", "unmet_streak_after_seq", "web_notice", "unrecorded_scheduled_failure"})
         data["schedule_spec"] = _canonical_schedule_spec(row.schedule_type, row.schedule_spec)
         for key in _TIMESTAMP_KEYS:
             if data.get(key) is not None:
@@ -521,6 +522,59 @@ class ScheduledTaskRepository:
             await session.commit()
             return [self._row_to_dict(row) for row in rows]
 
+    async def list_web_notices(self, user_id: str) -> list[dict[str, Any]]:
+        async with self._sf() as session:
+            rows = (
+                await session.execute(select(ScheduledTaskRow.id, ScheduledTaskRow.title, ScheduledTaskRow.web_notice).where(ScheduledTaskRow.user_id == user_id, ScheduledTaskRow.web_notice.is_not(None)).order_by(ScheduledTaskRow.id))
+            ).all()
+        return [{**notice, "task_id": task_id, "title": title} for task_id, title, notice in rows if notice]
+
+    async def acknowledge_web_notice(self, user_id: str, task_id: str, notice_id: str) -> bool:
+        """Clear only the version the owner saw, even if another run just ended."""
+        task = ScheduledTaskRow
+        async with self._sf() as session:
+            result = await session.execute(update(task).where(task.id == task_id, task.user_id == user_id, task.web_notice["id"].as_string() == notice_id).values(web_notice=None, updated_at=task.updated_at))
+            await session.commit()
+            return result.rowcount == 1
+
+    async def latest_scheduled_run_for(self, task_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        if not task_ids:
+            return {}
+        run = ScheduledTaskRunRow
+        ranked = (
+            select(
+                run.task_id,
+                run.occurrence_seq,
+                run.status,
+                run.error,
+                run.finished_at,
+                func.row_number()
+                .over(
+                    partition_by=run.task_id,
+                    order_by=(run.occurrence_seq.desc().nulls_last(), run.finished_at.desc().nulls_last(), run.created_at.desc(), run.id.desc()),
+                )
+                .label("rank"),
+            )
+            .where(run.task_id.in_(task_ids), changes_failure_mark())
+            .subquery()
+        )
+        task = ScheduledTaskRow
+        async with self._sf() as session:
+            results = (
+                await session.execute(
+                    select(task.id, task.unrecorded_scheduled_failure, ranked.c.occurrence_seq, ranked.c.status, ranked.c.error, ranked.c.finished_at)
+                    .outerjoin(ranked, and_(ranked.c.task_id == task.id, ranked.c.rank == 1))
+                    .where(task.id.in_(task_ids))
+                )
+            ).all()
+        latest = {}
+        for task_id, unrecorded, seq, status, error, finished_at in results:
+            if unrecorded and unrecorded["sequence"] > (seq or 0):
+                latest[task_id] = {"status": "failed", "error": unrecorded["error"], "finished_at": unrecorded["finished_at"]}
+            elif status is not None:
+                latest[task_id] = {"status": status, "error": error, "finished_at": coerce_iso(finished_at) or None}
+        return latest
+
     async def release_dispatch_lease(
         self,
         task_id: str,
@@ -587,6 +641,7 @@ class ScheduledTaskRepository:
         protect_terminal: bool = False,
         expected_lease_owner: str | None = None,
         task_run_id: str | None = None,
+        unrecorded_scheduled_failure: bool = False,
     ) -> bool:
         async with self._sf() as session:
             row = await self._lock_task(session, task_id)
@@ -625,6 +680,7 @@ class ScheduledTaskRepository:
                 if not can_project(row, occurrence):
                     await session.commit()
                     return True
+            previous_status = row.status
             if protect_terminal and (row.status in TERMINAL_TASK_STATUSES or (occurrence is not None and occurrence.status in TERMINAL_RUN_STATUSES)):
                 # A fast-failing run can reach handle_run_completion (which
                 # finalizes a `once` task) before this launch-path write
@@ -646,6 +702,17 @@ class ScheduledTaskRepository:
                     row.last_error = last_error
             row.next_run_at = _coerce_datetime(next_run_at)
             row.last_run_at = _coerce_datetime(last_run_at)
+            if unrecorded_scheduled_failure:
+                finished_at = row.last_run_at or datetime.now(UTC)
+                row.last_occurrence_seq += 1
+                row.unrecorded_scheduled_failure = {
+                    "sequence": row.last_occurrence_seq,
+                    "error": last_error,
+                    "finished_at": coerce_iso(finished_at),
+                }
+                record_failure(row, when=finished_at)
+            if previous_status != "paused" and row.status == "paused" and last_error and last_error.startswith(UNSCHEDULABLE_ERROR_PREFIX) and (unrecorded_scheduled_failure or (occurrence is not None and occurrence.trigger == "scheduled")):
+                record_pause(row, reason="schedule_invalid", when=row.last_run_at or datetime.now(UTC))
             row.last_run_id = last_run_id
             row.last_thread_id = last_thread_id
             if should_increment_run_count:

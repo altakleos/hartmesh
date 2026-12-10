@@ -193,6 +193,10 @@ class ScheduledTaskResumeRequest(BaseModel):
     end_at: datetime | None = None
 
 
+class ScheduledTaskNoticeAcknowledgment(BaseModel):
+    notice_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
 class CronPreviewRequest(BaseModel):
     cron: str = Field(min_length=1, max_length=256)
     timezone: str = Field(min_length=1, max_length=128)
@@ -249,7 +253,27 @@ async def list_scheduled_tasks(request: Request):
     user = await get_optional_user_from_request(request)
     if user is None:
         return []
-    return await _with_run_state(repo, await repo.list_by_user(str(user.id)))
+    tasks = await _with_run_state(repo, await repo.list_by_user(str(user.id)))
+    latest = await repo.latest_scheduled_run_for([task["id"] for task in tasks])
+    return [{**task, "latest_scheduled_run": latest.get(task["id"])} for task in tasks]
+
+
+@router.get("/scheduled-tasks/notices")
+@require_permission("threads", "read")
+async def list_scheduled_task_notices(request: Request):
+    user = await get_optional_user_from_request(request)
+    if user is None:
+        raise _authentication_required()
+    return await get_scheduled_task_repo(request).list_web_notices(str(user.id))
+
+
+@router.post("/scheduled-tasks/{task_id}/notice/read", status_code=204)
+@require_permission("threads", "read")
+async def acknowledge_scheduled_task_notice(task_id: str, request: Request, body: ScheduledTaskNoticeAcknowledgment):
+    user = await get_optional_user_from_request(request)
+    if user is None:
+        raise _authentication_required()
+    await get_scheduled_task_repo(request).acknowledge_web_notice(str(user.id), task_id, body.notice_id)
 
 
 @router.post("/scheduled-tasks")

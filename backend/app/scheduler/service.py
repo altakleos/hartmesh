@@ -636,6 +636,7 @@ class ScheduledTaskService:
                 last_error=last_error,
                 increment_run_count=False,
                 expected_lease_owner=expected_lease_owner,
+                unrecorded_scheduled_failure=trigger == "scheduled",
             )
             return {
                 "outcome": "failed",

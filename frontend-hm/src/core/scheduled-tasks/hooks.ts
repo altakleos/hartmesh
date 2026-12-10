@@ -1,12 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
+import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
 
 import {
+  acknowledgeScheduledTaskNotice,
   createScheduledTask,
   deleteScheduledTask,
   fetchScheduledTaskRuns,
+  fetchScheduledTaskNotices,
   fetchScheduledTasks,
   fetchSchedulerState,
   fetchThreadScheduledTasks,
@@ -16,6 +19,40 @@ import {
   updateScheduledTask,
   type ScheduledTaskPayload,
 } from "./api";
+import type { ScheduledTaskNotice } from "./types";
+
+const noticeQueryKey = (userId: string | undefined) =>
+  ["scheduled-tasks", "notices", userId] as const;
+
+export function useScheduledTaskNotices() {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: noticeQueryKey(user?.id),
+    queryFn: ({ signal }) => fetchScheduledTaskNotices(signal),
+    enabled: Boolean(user?.id),
+    refetchInterval: 15000,
+    refetchIntervalInBackground: false,
+    staleTime: 15000,
+    retry: false,
+  });
+}
+
+export function useAcknowledgeScheduledTaskNotice() {
+  const { user } = useAuth();
+  const { t } = useI18n();
+  const client = useQueryClient();
+  const queryKey = noticeQueryKey(user?.id);
+  return useMutation({
+    mutationFn: acknowledgeScheduledTaskNotice,
+    onSuccess: (_result, notice) => {
+      client.setQueryData<ScheduledTaskNotice[]>(queryKey, (previous) =>
+        previous?.filter((item) => item.id !== notice.id),
+      );
+      void client.invalidateQueries({ queryKey, exact: true });
+    },
+    onError: () => toast.error(t.scheduledTasks.notice.dismissFailed),
+  });
+}
 
 export function useScheduledTasks() {
   return useQuery({

@@ -50,6 +50,8 @@ rs.mock("@/core/scheduled-tasks/hooks", () => {
     }),
     useThreadScheduledTasks: query,
     useScheduledTaskRuns: query,
+    useScheduledTaskNotices: query,
+    useAcknowledgeScheduledTaskNotice: mutation,
     useCreateScheduledTask: mutation,
     useUpdateScheduledTask: mutation,
     useDeleteScheduledTask: mutation,

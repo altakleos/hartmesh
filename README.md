@@ -5387,6 +5387,11 @@ in Trash for retry. Permissions on symlink targets are preserved.
 
 ## Scheduled Tasks
 
+In the web workspace, scheduled failures and automatic pauses appear above the
+current page with a link to the task. Opening that task or dismissing the notice
+clears it across browsers. The Scheduled tasks list still shows which recurring
+tasks are failing, and run history links to conversations that started.
+
 DeerFlow now includes a first-class scheduled-task MVP in the workspace.
 
 Editing a one-time task's title or prompt preserves its original execution time, including seconds and the selected occurrence during a daylight-saving clock rollback. Changing its date, time, or timezone recalculates the execution time. Switching tasks while editing loads the selected task's own title, prompt, and schedule.

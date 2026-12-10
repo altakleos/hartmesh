@@ -1,6 +1,7 @@
 "use client";
 
 import { CopyIcon, TriangleAlertIcon } from "lucide-react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
@@ -30,23 +31,30 @@ import { useDocumentTitle } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
 import { storedScheduleSpec } from "@/core/scheduled-tasks/cron";
 import {
+  useAcknowledgeScheduledTaskNotice,
   useCreateScheduledTask,
   useUpdateScheduledTask,
   useDeleteScheduledTask,
   usePauseScheduledTask,
   useResumeScheduledTask,
   useScheduledTaskRuns,
+  useScheduledTaskNotices,
   useScheduledTasks,
   useSchedulerState,
   useTriggerScheduledTask,
   useThreadScheduledTasks,
 } from "@/core/scheduled-tasks/hooks";
+import {
+  formatScheduledTimestamp as formatTimestamp,
+  scheduledTaskError,
+} from "@/core/scheduled-tasks/presentation";
 import { RECIPES, type Recipe } from "@/core/scheduled-tasks/recipes";
 import type {
   ScheduledTask,
   ScheduledTaskRun,
   SchedulerState,
 } from "@/core/scheduled-tasks/types";
+import { pathOfThread } from "@/core/threads/utils";
 import { cn } from "@/lib/utils";
 
 const NONE = "—";
@@ -111,24 +119,22 @@ function SchedulerOffNotice({
   );
 }
 
-function formatTimestamp(value: string | null, locale: string): string {
-  if (!value) {
-    return NONE;
-  }
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-  // Use a locale-aware short format like "2026-07-03 09:00". Future timestamps
-  // (next_run_at) render as an absolute time, not a relative "ago" string.
-  const intlLocale = locale === "zh-CN" ? "zh-CN" : "en-US";
-  return new Intl.DateTimeFormat(intlLocale, {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
+function TaskError({ error }: { error: string }) {
+  const { t } = useI18n();
+  const { sentence, detail } = scheduledTaskError(error, t);
+  return (
+    <>
+      <p>{sentence}</p>
+      {detail && (
+        <details>
+          <summary className="cursor-pointer underline">
+            {t.scheduledTasks.outcome.details}
+          </summary>
+          <p className="break-words">{detail}</p>
+        </details>
+      )}
+    </>
+  );
 }
 
 /** A scheduled time already behind us. Shown beside the time itself, because
@@ -151,13 +157,17 @@ export default function ScheduledTasksPage() {
   const developerSurfacesVisible = useDeveloperSurfacesVisible();
   const searchParams = useSearchParams();
   const threadId = searchParams.get("thread_id");
+  const addressedTaskId = searchParams.get("task_id");
+  const addressedNoticeId = searchParams.get("notice_id");
   const allTasksQuery = useScheduledTasks();
   const schedulerQuery = useSchedulerState();
   const threadTasksQuery = useThreadScheduledTasks(threadId);
   const data = threadId ? threadTasksQuery.data : allTasksQuery.data;
   const queryError = threadId ? threadTasksQuery.error : allTasksQuery.error;
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(
+    addressedTaskId,
+  );
   const [contextMode, setContextMode] = useState<
     "fresh_thread_per_run" | "reuse_thread"
   >(threadId ? "reuse_thread" : "fresh_thread_per_run");
@@ -185,6 +195,8 @@ export default function ScheduledTasksPage() {
   const [createNonce, setCreateNonce] = useState(0);
   const createFormRef = useRef<HTMLDivElement>(null);
   const createTitleRef = useRef<HTMLInputElement>(null);
+  const taskDetailRef = useRef<HTMLDivElement>(null);
+  const openedAddress = useRef<string | null>(null);
   const filteredData = (data ?? []).filter((task) => {
     const statusPass = statusFilter === "all" || task.status === statusFilter;
     const typePass = typeFilter === "all" || task.schedule_type === typeFilter;
@@ -193,6 +205,8 @@ export default function ScheduledTasksPage() {
   const selectedTask =
     filteredData.find((task) => task.id === selectedTaskId) ?? filteredData[0];
   const taskRunsQuery = useScheduledTaskRuns(selectedTask?.id);
+  const noticesQuery = useScheduledTaskNotices();
+  const { mutate: acknowledgeNotice } = useAcknowledgeScheduledTaskNotice();
   const createTask = useCreateScheduledTask();
   const updateTask = useUpdateScheduledTask(selectedTask?.id ?? "");
   const pauseTask = usePauseScheduledTask();
@@ -218,8 +232,20 @@ export default function ScheduledTasksPage() {
     (st.runTrigger as Record<string, string>)[v] ?? v;
   const runStatusLabel = (v: string) =>
     (st.runStatus as Record<string, string>)[v] ?? v;
-  const taskSummary = (task: ScheduledTask) =>
-    `${scheduleTypeLabel(task.schedule_type)} · ${statusLabel(task.status)}`;
+  const latestByTask = new Map(
+    allTasksQuery.data?.map((task) => [task.id, task.latest_scheduled_run]),
+  );
+  const selectedTaskError = selectedTask
+    ? (selectedTask.last_error ?? latestByTask.get(selectedTask.id)?.error)
+    : null;
+  const isFailing = (task: ScheduledTask) => {
+    const latest = latestByTask.get(task.id);
+    return (
+      task.status === "enabled" &&
+      task.schedule_type !== "once" &&
+      (latest?.status === "failed" || latest?.status === "interrupted")
+    );
+  };
   const runSummary = (run: ScheduledTaskRun) =>
     `${runTriggerLabel(run.trigger)} · ${runStatusLabel(run.status)}`;
   const applyRecipe = (recipe: Recipe) => {
@@ -252,7 +278,41 @@ export default function ScheduledTasksPage() {
   useDocumentTitle(t.sidebar.scheduledTasks, t.pages.appName);
 
   useEffect(() => {
-    if (!selectedTaskId) {
+    openedAddress.current = null;
+    if (addressedTaskId) {
+      setSelectedTaskId(addressedTaskId);
+      setStatusFilter("all");
+      setTypeFilter("all");
+    }
+  }, [addressedNoticeId, addressedTaskId]);
+
+  useEffect(() => {
+    if (
+      !addressedTaskId ||
+      selectedTask?.id !== addressedTaskId ||
+      openedAddress.current === addressedTaskId
+    ) {
+      return;
+    }
+    taskDetailRef.current?.scrollIntoView({ block: "nearest" });
+    if (!noticesQuery.isSuccess || noticesQuery.isFetching) return;
+    openedAddress.current = addressedTaskId;
+    const notice = noticesQuery.data?.find(
+      (item) => item.task_id === addressedTaskId,
+    );
+    if (notice) acknowledgeNotice(notice);
+  }, [
+    acknowledgeNotice,
+    addressedNoticeId,
+    addressedTaskId,
+    noticesQuery.data,
+    noticesQuery.isFetching,
+    noticesQuery.isSuccess,
+    selectedTask?.id,
+  ]);
+
+  useEffect(() => {
+    if (!selectedTaskId || !data) {
       return;
     }
     const stillVisible = filteredData.some(
@@ -262,7 +322,7 @@ export default function ScheduledTasksPage() {
       setSelectedTaskId(filteredData[0]?.id ?? null);
       setEditing(false);
     }
-  }, [filteredData, selectedTaskId]);
+  }, [data, filteredData, selectedTaskId]);
 
   useEffect(() => {
     if (!selectedTask) {
@@ -510,8 +570,15 @@ export default function ScheduledTasksPage() {
                 return (
                   <button
                     type="button"
+                    aria-pressed={isSelected}
                     key={task.id}
-                    onClick={() => setSelectedTaskId(task.id)}
+                    onClick={() => {
+                      setSelectedTaskId(task.id);
+                      const notice = noticesQuery.data?.find(
+                        (item) => item.task_id === task.id,
+                      );
+                      if (notice) acknowledgeNotice(notice);
+                    }}
                     data-testid={`scheduled-task-item-${task.id}`}
                     className={cn(
                       "rounded-lg border p-4 text-left",
@@ -520,13 +587,21 @@ export default function ScheduledTasksPage() {
                   >
                     <div className="font-medium">{task.title}</div>
                     <div className="text-muted-foreground text-sm">
-                      {taskSummary(task)}
+                      {scheduleTypeLabel(task.schedule_type)} ·{" "}
+                      {isFailing(task) ? (
+                        <span className="text-warn font-medium">
+                          {st.outcome.failing}
+                        </span>
+                      ) : (
+                        statusLabel(task.status)
+                      )}
                     </div>
                   </button>
                 );
               })}
             </div>
             <div
+              ref={taskDetailRef}
               className="rounded-lg border p-4"
               data-testid="scheduled-task-detail"
             >
@@ -584,7 +659,12 @@ export default function ScheduledTasksPage() {
                     {st.detail.lastRunId}: {selectedTask.last_run_id ?? NONE}
                   </div>
                   <div className="text-muted-foreground text-sm">
-                    {st.detail.lastError}: {selectedTask.last_error ?? NONE}
+                    {st.detail.lastError}
+                    {selectedTaskError ? (
+                      <TaskError error={selectedTaskError} />
+                    ) : (
+                      <p>{NONE}</p>
+                    )}
                   </div>
                   {editing ? (
                     <div className="flex flex-col gap-2 rounded-lg border p-3">
@@ -687,15 +767,29 @@ export default function ScheduledTasksPage() {
                           className="rounded-md border p-3 text-sm"
                         >
                           <div className="font-medium">{runSummary(run)}</div>
-                          <div className="text-muted-foreground text-xs">
-                            {run.run_id ?? NONE}
-                          </div>
+                          {run.run_id ? (
+                            <>
+                              <Link
+                                className="text-primary underline"
+                                href={pathOfThread(run.thread_id)}
+                              >
+                                {st.outcome.openConversation}
+                              </Link>
+                              <p className="text-muted-foreground text-xs">
+                                {run.run_id}
+                              </p>
+                            </>
+                          ) : (
+                            <p className="text-muted-foreground text-xs">
+                              {st.outcome.noConversation}
+                            </p>
+                          )}
                           <div className="text-muted-foreground text-xs">
                             {formatTimestamp(run.scheduled_for, locale)}
                           </div>
                           {run.error && (
                             <div className="text-destructive text-xs">
-                              {run.error}
+                              <TaskError error={run.error} />
                             </div>
                           )}
                         </div>

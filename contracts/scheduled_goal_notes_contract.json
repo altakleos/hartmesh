@@ -36,6 +36,19 @@
     "end_reached": "schedule end condition reached",
     "interrupted": "run was interrupted before completion"
   },
+  "web_outcome_errors": {
+    "stopped_early": "the task stopped before it finished",
+    "sandbox_capacity_exceeded": "no sandbox was free when the task ran, so its tools did not run",
+    "loop_capped": "the task kept repeating the same action, so it was stopped before it finished",
+    "token_capped": "the task used up the amount of text it is allowed, so it stopped before it finished",
+    "safety_capped": "the model declined to go on, so the task stopped before it finished",
+    "model_length_capped": "the model's answer was cut off at its length limit, so the task stopped before it finished",
+    "subagent_limit_capped": "the task asked for more helpers than it is allowed, so the work they would have done was not done"
+  },
+  "web_outcome_error_prefixes": {
+    "schedule_invalid": "schedule can no longer be computed: ",
+    "time_limit": "the task did not finish within "
+  },
   "lifecycle_events": ["task_stopped", "task_paused", "task_finished"],
   "lifecycle_reasons": {
     "task_stopped": ["agent_stop"],
