@@ -332,11 +332,9 @@ and provider slots never use tenant fields. Default mode retains `ui.product_nam
 and the legacy name API. Keep strict and legacy name validation separate. Retain admitted identity on
 failure; fresh failures show unavailable. See [contract](../docs/RUNTIME_PRODUCT_IDENTITY.md).
 
-About waits for the current reader and authenticated feature discovery. It
-always shows the product version and renders provider support and optional
-Markdown only for administrators. Keep the sign-in provider name separate
-from this branding. Account reuses the sign-in list, password endpoint, and
-the existing data download dialog.
+About waits for the reader and feature discovery, shows the version, and
+shows provider support and Markdown only to administrators. Keep sign-in
+provider names separate. Account reuses existing sign-in, password and export APIs.
 
 `useBranding` selects provider support from authenticated feature discovery and
 prefers the configured public provider identity. Workspace copy and the built-in
@@ -436,10 +434,9 @@ tokens. Stop captures its attempt and blocks new sends. A failed cancellation
 remains uncertain. Propagate text/file admission errors to PromptInput. Clear
 drafts/references and release captured browser Files only on confirmed admission.
 
-About includes the support link for administrators of configured and legacy providers. Browser-mocked Playwright suites use
-`tests/fixtures/product-gateway.mjs` for product identity and explicit legacy selection (other routes 503);
-retain real-service outage checks. See the
-[runtime contract](../docs/RUNTIME_PRODUCT_IDENTITY.md).
+Browser-mocked Playwright suites use `tests/fixtures/product-gateway.mjs` for
+identity and legacy selection (other routes 503). Retain real outage checks per
+the [runtime contract](../docs/RUNTIME_PRODUCT_IDENTITY.md).
 
 An admitted composer send anchors its visible human row until reader input.
 History, replay and busy-run inputs never initiate that anchor.
