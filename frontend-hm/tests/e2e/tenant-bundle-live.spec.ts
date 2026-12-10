@@ -23,9 +23,11 @@ async function signIn(page: Page) {
   }
   await page.goto("/login");
   await expect(page.locator("body")).not.toContainText(company);
-  await page.getByLabel("Email", { exact: true }).fill(credentials.email);
+  await page
+    .getByLabel("Email address", { exact: true })
+    .fill(credentials.email);
   await page.getByLabel("Password", { exact: true }).fill(credentials.password);
-  await page.getByRole("button", { name: "Sign In", exact: true }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page).toHaveURL(/\/workspace\/chats\/new/);
 }
 
@@ -119,17 +121,13 @@ test("tenant branding stays out of the interface while the product name and prov
   ).toBeVisible();
   await expect(about).not.toContainText(company);
   const supportLink = about.getByRole("link", {
-    name: configuredProvider
-      ? `${configuredProvider} support`
-      : `Contact ${provider} support`,
+    name: `Opens ${configuredProvider ?? provider}'s support page`,
     exact: true,
   });
   await expect(supportLink).toHaveAttribute("href", support);
   await expect(supportLink).toHaveAttribute("referrerpolicy", "no-referrer");
   await expect(
-    about.getByText(
-      configuredProvider ? /HartMesh component version/ : /Workspace version/,
-    ),
+    about.getByRole("heading", { name: "Version", exact: true }),
   ).toBeVisible();
   await about.getByRole("button", { name: "Close", exact: true }).click();
 

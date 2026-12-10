@@ -23,9 +23,9 @@ test("login, SSR session, CSRF, and logout work through the Hartmesh proxy", asy
   expect((await context.request.get("/api/v1/auth/me")).status()).toBe(401);
   await page.goto("/workspace/chats/new");
   await expect(page).toHaveURL(/\/login(?:\?|$)/);
-  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByLabel("Email address", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Sign In", exact: true }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByPlaceholder("Type your message")).toBeVisible();
 
   const cookies = await context.cookies();

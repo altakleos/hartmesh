@@ -7,7 +7,7 @@ import {
   OctagonXIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { useTheme } from "next-themes";
+import { useAppearanceGround } from "@/core/appearance/context";
 import { useEffect, useRef } from "react";
 import { Toaster as Sonner } from "sonner";
 
@@ -17,7 +17,7 @@ const frontNotice =
   '[data-sonner-toast][data-front="true"][data-mounted="true"][data-removed="false"]';
 
 function Toaster() {
-  const { resolvedTheme } = useTheme();
+  const ground = useAppearanceGround();
   const { t } = useI18n();
   const container = useRef<HTMLDivElement>(null);
 
@@ -63,7 +63,7 @@ function Toaster() {
     <div ref={container}>
       <Sonner
         className="workspace-notices"
-        theme={resolvedTheme === "dark" ? "dark" : "light"}
+        theme={ground === "dark" ? "dark" : "light"}
         position="bottom-center"
         visibleToasts={1}
         closeButton

@@ -11,8 +11,10 @@ import {
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 
+import { AccountRow } from "@/components/workspace/connections/account-row";
 import { ServiceTile } from "@/components/workspace/connections/parts";
 import { ReconnectCards } from "@/components/workspace/connections/reconnect-cards";
+import { ServiceAdminRow } from "@/components/workspace/connections/service-admin-row";
 import { ConnectionsSettingsPage } from "@/components/workspace/connections/settings-page";
 import { SuggestedConnection } from "@/components/workspace/connections/suggested-connection";
 import type {
@@ -583,6 +585,95 @@ describe("Connections settings", () => {
       ),
     );
   });
+});
+describe("changed service destinations", () => {
+  const mail: ServiceView = {
+    name: "Sample Mail",
+    service_id: "sample-mail",
+    icon: null,
+    category: null,
+    description: null,
+    status: "on",
+    offered: { personal: "sign-in", company: "sign-in" },
+    limited: { personal: false, company: false, shared_synth: false },
+    company: null,
+    personal: {
+      ...c,
+      state: "needs-reconnect",
+      state_reason: "service-moved",
+      can_cancel_at_service: false,
+    },
+  };
+
+  it.each([
+    [
+      "en-US",
+      "Sample Mail changed where it is reached. Press Reconnect and sign in again.",
+    ],
+    ["zh-CN", "Sample Mail 的连接地址已更改。按“重新连接”并再次登录。"],
+  ] as const)(
+    "shows why the account needs reconnecting in %s",
+    async (locale, text) => {
+      mount(
+        <AccountRow
+          row={mail}
+          scope="personal"
+          reason={null}
+          admin={false}
+          person={(id) => id ?? ""}
+          notify={() => undefined}
+          sheet={{ close: () => undefined, opener: { current: null } }}
+        />,
+        locale,
+      );
+      expect(await screen.findByText(text)).toBeDefined();
+    },
+  );
+
+  it.each([
+    [
+      "en-US",
+      "Change setup",
+      "Save",
+      "Sample Suite changed where Sample Mail are reached. Open Change setup, enter the client secret again and press Save.",
+    ],
+    [
+      "zh-CN",
+      "更改设置",
+      "保存",
+      "Sample Suite 更改了 Sample Mail 的连接地址。打开“更改设置”，重新输入客户端密钥，然后按“保存”。",
+    ],
+  ] as const)(
+    "requires the provided secret again in %s",
+    async (locale, change, save, text) => {
+      const row: ServiceView = {
+        ...mail,
+        status: "being-set-up",
+        setup: {
+          ...setup.setup!,
+          client_key: "sample-suite",
+          setup_guide: null,
+          vendor: "Sample Suite",
+          state: "service-moved",
+        },
+      };
+      mount(
+        <ServiceAdminRow
+          row={row}
+          others={[row]}
+          address="https://app.example.com/callback"
+          person={(id) => id ?? ""}
+          notify={() => undefined}
+        />,
+        locale,
+      );
+      expect(await screen.findByText(text)).toBeDefined();
+      fireEvent.click(screen.getByRole("button", { name: change }));
+      fireEvent.click(screen.getByRole("button", { name: save }));
+      expect(screen.getByRole("alert")).toBeDefined();
+      expect(mock.saveClient).not.toHaveBeenCalled();
+    },
+  );
 });
 describe("conversation reconnect cards", () => {
   const card: ReconnectCard = {

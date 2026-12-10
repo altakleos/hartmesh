@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -48,8 +49,16 @@ export function TelegramTokenField({
   disabled,
   onToken,
   onNoToken,
+  setupFooter,
+  checking = false,
+  refused = false,
+  feedback,
 }: {
   disabled: boolean;
+  setupFooter?: HTMLElement | null;
+  checking?: boolean;
+  refused?: boolean;
+  feedback?: ReactNode;
   onToken: (token: string) => void;
   onNoToken: () => void;
 }) {
@@ -57,6 +66,8 @@ export function TelegramTokenField({
   const strings = t.telegramBots;
   const id = useId();
   const hintId = useId();
+  const feedbackId = useId();
+  const formId = useId();
   const field = useRef<HTMLInputElement>(null);
   const mounted = useRef(true);
   const [text, setText] = useState("");
@@ -67,6 +78,10 @@ export function TelegramTokenField({
       mounted.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (refused && !disabled) field.current?.focus();
+  }, [disabled, refused]);
 
   const search = (value: string) => {
     const token = findToken(value);
@@ -92,14 +107,28 @@ export function TelegramTokenField({
     }
   };
 
+  const action = (
+    <Button
+      type={text ? "submit" : "button"}
+      form={formId}
+      variant={setupFooter === undefined ? "outline" : "default"}
+      disabled={disabled}
+      onClick={text ? undefined : () => void pasteFromClipboard()}
+    >
+      {checking
+        ? strings.setup.step2.checking
+        : text
+          ? strings.setup.step2.check
+          : strings.setup.step2.paste}
+    </Button>
+  );
   return (
     <form
+      id={formId}
       className="flex flex-col gap-2"
       onSubmit={(event) => {
         event.preventDefault();
-        if (text) {
-          search(text);
-        }
+        if (text && !disabled) search(text);
       }}
     >
       <label className="text-sm font-medium" htmlFor={id}>
@@ -111,9 +140,14 @@ export function TelegramTokenField({
           id={id}
           type="password"
           autoComplete="new-password"
-          aria-describedby={hintId}
+          aria-describedby={feedback ? `${feedbackId} ${hintId}` : hintId}
+          aria-invalid={refused || undefined}
           spellCheck={false}
-          placeholder={strings.setup.step2.placeholder}
+          placeholder={
+            setupFooter === undefined
+              ? strings.setup.step2.placeholder
+              : undefined
+          }
           value={text}
           disabled={disabled}
           onChange={(event) => setText(event.target.value)}
@@ -122,22 +156,11 @@ export function TelegramTokenField({
             search(event.clipboardData.getData("text"));
           }}
         />
-        {/* A phone's keyboard can put text in without a paste, and has no Enter to speak of. */}
-        {text ? (
-          <Button type="submit" variant="outline" disabled={disabled}>
-            {strings.setup.step2.check}
-          </Button>
-        ) : (
-          <Button
-            type="button"
-            variant="outline"
-            disabled={disabled}
-            onClick={() => void pasteFromClipboard()}
-          >
-            {strings.setup.step2.paste}
-          </Button>
-        )}
+        {setupFooter === undefined
+          ? action
+          : setupFooter && createPortal(action, setupFooter)}
       </div>
+      {feedback && <div id={feedbackId}>{feedback}</div>}
       <p id={hintId} className="text-muted-foreground text-xs">
         {strings.setup.step2.hint}
       </p>

@@ -46,6 +46,7 @@ class ServiceConnectionRepository:
         scopes_granted: list[str],
         access_expires_at: float | None,
         wrap_for_id: Callable[[str], tuple[str, str | None]],
+        issued_hosts: list[str] | None = None,
     ) -> tuple[str, bool]:
         """Save new access, returning (persistent id, reconnected).
 
@@ -71,6 +72,7 @@ class ServiceConnectionRepository:
             connected_at=connected_at,
             scopes_granted=scopes_granted,
             account_label=account_label,
+            issued_hosts=issued_hosts,
             state="connected",
             state_reason=None,
             state_since=connected_at,
@@ -159,7 +161,7 @@ class ServiceConnectionRepository:
     def register_client(self, client_key: str, *, client_id: str, redirect_uri: str, set_at: datetime, expected_client_id: str | None = None) -> str | None:
         """Adopt the winner of a first registration or a replacement; a concurrent clear stays cleared."""
         row = ConnectionClientRow.__table__
-        values = dict(client_id=client_id, client_secret_enc=None, source="registered", redirect_uri=redirect_uri, set_at=set_at, set_by="system:registration", refused_at=None)
+        values = dict(client_id=client_id, client_secret_enc=None, issued_hosts=None, source="registered", redirect_uri=redirect_uri, set_at=set_at, set_by="system:registration", refused_at=None)
         if expected_client_id is None:
             statement = self._insert(row).values(client_key=client_key, **values).on_conflict_do_nothing(index_elements=[row.c.client_key])
         else:

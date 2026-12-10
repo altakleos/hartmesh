@@ -22,6 +22,7 @@ from app.connections.store import ConnectionRefusal, ConnectionStore, unavailabl
 from app.gateway.provider_keys.cipher import WrappingKeyInvalid
 from deerflow.config.extensions_config import ExtensionsConfig, read_raw_extensions_config
 from deerflow.mcp.service_catalog import ServiceEntry, configured_service_catalog, load_service_catalog
+from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, hosts_changed
 from deerflow.mcp.service_pack import pack_summary
 from deerflow.persistence.agents.sql import get_sync_sessionmaker
 from deerflow.persistence.json_compat import dumps_json_safe
@@ -29,7 +30,7 @@ from deerflow.persistence.service_connections.model import ConnectionClientRow, 
 from deerflow.utils.time import coerce_iso
 
 logger = logging.getLogger("app.connections")
-_BLOCKED_SETUP = frozenset({"needed", "unreadable", "refused", "address-changed"})
+_BLOCKED_SETUP = frozenset({"needed", "unreadable", "service-moved", "refused", "address-changed"})
 
 
 def _iso(value):
@@ -155,6 +156,8 @@ class ConnectionService:
             return "needed"
         if snap.client_keys.get(entry.client_key) not in {"current", "previous"}:
             return "unreadable"
+        if hosts_changed(row.issued_hosts, client_hosts(entry)):
+            return "service-moved"
         if row.refused_at:
             return "refused"
         if row.redirect_uri != self.return_address:
@@ -177,8 +180,11 @@ class ConnectionService:
         if row.method == "sign-in" and entry and entry.client == "provided":
             client = snap.clients.get(entry.client_key)
             unreadable |= bool(client and client.client_id == row.client_id and snap.client_keys.get(entry.client_key) == "unreadable")
-        reason = "secret-unreadable" if unreadable else row.state_reason
-        state = "needs-reconnect" if unreadable else row.state
+        reason, state = row.state_reason, row.state
+        if unreadable:
+            reason, state = "secret-unreadable", "needs-reconnect"
+        elif entry and hosts_changed(row.issued_hosts, connection_hosts(entry)):
+            reason, state = "service-moved", "needs-reconnect"
         switch = snap.switches.get(row.service_id)
         if entry is None:
             state = "no-longer-offered"
@@ -233,7 +239,7 @@ class ConnectionService:
             "account_label": row.account_label,
             "connected_by": row.connected_by if is_company else None,
             "method": row.method,
-            "can_cancel_at_service": bool(entry and entry.revocation_endpoint),
+            "can_cancel_at_service": bool(entry and entry.revocation_endpoint and not hosts_changed(row.issued_hosts, connection_hosts(entry))),
             "agent_count": self._agent_count(row) if is_company else None,
         }
 
@@ -452,6 +458,7 @@ class ConnectionService:
                 "invalid-input", "The client ID and the client secret must each be one line of printable characters.", status=422, operator_message="the client ID and the client secret must each be one line of printable characters"
             )
         variable = f"connection-client:{client_key}:secret"
+        hosts = client_hosts(entries[0])
         with self.store.transaction(write=True) as session:
             now = datetime.now(UTC)
             created = False
@@ -459,14 +466,20 @@ class ConnectionService:
                 encrypted = self.store.cipher.wrap(variable, client_secret)
                 insert = (
                     _insert(session, ConnectionClientRow)
-                    .values(client_key=client_key, client_id=client_id, client_secret_enc=encrypted, source="provided", redirect_uri=self.return_address, set_by=actor, set_at=now, refused_at=None)
+                    .values(client_key=client_key, client_id=client_id, client_secret_enc=encrypted, issued_hosts=hosts, source="provided", redirect_uri=self.return_address, set_by=actor, set_at=now, refused_at=None)
                     .on_conflict_do_nothing(index_elements=["client_key"])
                 )
                 created = session.scalar(insert.returning(ConnectionClientRow.client_key)) is not None
             row = session.scalar(select(ConnectionClientRow).where(ConnectionClientRow.client_key == client_key).with_for_update())
             opened = self.store.inspect_client(row) if row else None
-            if client_secret is None and (not row or row.client_id != client_id or not opened):
-                cause = {"cause": "secret-unreadable"} if row and row.client_id == client_id and not opened else {}
+            moved = row is not None and hosts_changed(row.issued_hosts, hosts)
+            if client_secret is None and (not row or row.client_id != client_id or not opened or moved):
+                cause = {}
+                if row and row.client_id == client_id:
+                    if not opened:
+                        cause = {"cause": "secret-unreadable"}
+                    elif moved:
+                        cause = {"cause": "service-moved"}
                 raise ConnectionRefusal(
                     "setup-needed",
                     f"{entries[0].name} is not set up on this installation right now. An administrator can set it up in Settings, Connections.",
@@ -474,11 +487,13 @@ class ConnectionService:
                     **cause,
                 )
             affected = self._affected(session, entries, row.client_id) if row.client_id != client_id else 0
-            same = row.client_id == client_id and row.redirect_uri == self.return_address and not row.refused_at and opened is not None and (client_secret is None or opened.key == client_secret)
+            same = not moved and row.client_id == client_id and row.redirect_uri == self.return_address and not row.refused_at and opened is not None and (client_secret is None or opened.key == client_secret)
             verdict = "set" if created else "unchanged" if same else "replaced"
             if not created and (not operator or not same or opened.under_previous):
                 row.client_id, row.redirect_uri, row.set_by, row.set_at, row.refused_at = client_id, self.return_address, actor, now, None
                 row.client_secret_enc = self.store.cipher.wrap(variable, client_secret if client_secret is not None else opened.key)
+                if client_secret is not None:
+                    row.issued_hosts = hosts
             if operator:
                 return {"client_key": client_key, "services": [e.id for e in entries], "client_id": client_id, "verdict": verdict, "connections": affected}
             return {"client_key": client_key, "client_id": client_id, "source": "provided", "set_by": row.set_by, "set_at": _iso(row.set_at), "redirect_uri": row.redirect_uri}
@@ -516,11 +531,24 @@ class ConnectionService:
             for identifier in sorted(identifiers | old_clients)
         ]
 
+    def _pack_moved(self, catalogue, snap):
+        moved = []
+        for entry in sorted(catalogue.valid_entries(), key=lambda item: item.id):
+            expected = connection_hosts(entry)
+            connections = sum(row.issued_hosts is not None and hosts_changed(row.issued_hosts, expected) for row in snap.by_service.get(entry.id, ()))
+            saved = snap.clients.get(entry.client_key)
+            client = bool(entry.client == "provided" and saved and saved.issued_hosts is not None and hosts_changed(saved.issued_hosts, client_hosts(entry)))
+            if connections or client:
+                moved.append({"service_id": entry.id, "connections": connections, "client": client})
+        return moved
+
     def pack(self, catalogue=None):
         if catalogue is None:
             catalogue = self.catalog
         report = catalogue.report
-        orphans = self._pack_orphans(catalogue, self._snapshot(operator=True))
+        snap = self._snapshot(operator=True)
+        orphans = self._pack_orphans(catalogue, snap)
+        moved = self._pack_moved(catalogue, snap)
         names = self.read_extensions().get("mcpServers", {})
         return {
             **self._pack_identity(catalogue),
@@ -533,16 +561,19 @@ class ConnectionService:
                 "problems": [line for line in report.problems if line.startswith("product pack: pictures/") or ": display.picture:" in line],
             },
             "orphans": orphans,
-            "moved": [],
+            "moved": moved,
             "name_taken": [{"service_id": entry.id, "by": name} for entry in sorted(catalogue.valid_entries(), key=lambda item: item.id) for name in (entry.id, "my_" + entry.id) if name in names],
-            "verdict": "attention" if report.left_out or any(sum(row["connections"].values()) for row in orphans) else "clean",
+            "verdict": "attention" if report.left_out or moved or any(sum(row["connections"].values()) for row in orphans) else "clean",
         }
 
     def startup(self):
         logger.info("connections: %s", pack_summary(self.catalog))
         for problem in self.catalog.report.problems:
             logger.warning("connections: %s", problem)
+        bound_connections, bound_clients = self.store.bind_legacy_credentials()
         changed = self.store.sweep()
+        if bound_connections or bound_clients:
+            logger.info("connections: bound %s and %s to their services' hosts", _count(bound_connections, "connection"), _count(bound_clients, "client"))
         if changed:
             logger.info("connections: rewrapped %d value(s) under HARTMESH_PROVIDER_KEYS_SECRET", changed)
         unverified = ", ".join(entry.id for entry in self._valid.values() if not entry.verified)
@@ -562,6 +593,19 @@ class ConnectionService:
                 _count(switches, "switch"),
                 _count(clients, "client"),
                 ", ".join(row["service_id"] for row in orphans),
+            )
+        for moved in self._pack_moved(self.catalog, snap):
+            count = moved["connections"]
+            affected = _count(count, "connection") if count else "its client"
+            if count and moved["client"]:
+                affected += " and its client"
+            plural = count + int(moved["client"]) > 1
+            logger.warning(
+                "connections: %s: %s %s made for a host this entry no longer has; %s reconnecting",
+                moved["service_id"],
+                affected,
+                "were" if plural else "was",
+                "they need" if plural else "it needs",
             )
         status = self._status(snap)
         total = sum(status["connections"].values())

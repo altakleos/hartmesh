@@ -85,6 +85,7 @@ const adminOnlyMessages = new Set([
   "connections.setup.removeBody",
   "connections.setup.wait",
   "connections.setup.refused",
+  "connections.services.setup.service-moved",
 ]);
 const implementationTerms =
   /\b(?:mcp|oauth|tokens?|servers?|clients?)\b|令牌|服务器|客户端/i;

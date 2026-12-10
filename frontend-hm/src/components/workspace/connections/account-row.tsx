@@ -67,6 +67,7 @@ export function stateHelp(
       : copy.state.secretUnreadableHelp;
   if (row.status === "being-set-up" && !admin)
     return refusal(copy, "setup-needed", false);
+  if (c.state_reason === "service-moved") return copy.state.serviceMovedHelp;
   if (c.state_reason === "client-replaced")
     return copy.state.clientReplacedHelp;
   if (c.state_reason === "key-refused")

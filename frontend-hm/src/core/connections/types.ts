@@ -18,6 +18,7 @@ export interface Connection {
     | "key-refused"
     | "client-replaced"
     | "secret-unreadable"
+    | "service-moved"
     | null;
   account_label: string | null;
   connected_by: string | null;
@@ -42,6 +43,7 @@ export interface GuideStep {
 export interface ClientSetup {
   client_key: string;
   client: "registered" | "provided";
+  vendor?: string;
   state:
     | "ready"
     | "registers"
@@ -49,6 +51,7 @@ export interface ClientSetup {
     | "needed"
     | "refused"
     | "unreadable"
+    | "service-moved"
     | "address-changed";
   client_id?: string | null;
   set_by: string | null;

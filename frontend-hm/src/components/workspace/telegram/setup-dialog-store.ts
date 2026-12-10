@@ -2,12 +2,17 @@
 
 import { useSyncExternalStore } from "react";
 
+import { safeLocalStorage } from "@/core/settings/local";
 import type { Connect } from "@/core/telegram-bots/api";
-import type { AgentTarget } from "@/core/telegram-bots/web-pages";
+import {
+  type AgentTarget,
+  telegramTargetOf,
+} from "@/core/telegram-bots/web-pages";
 
 interface TelegramPageState {
   /** The target whose set-up dialog is open. */
   setup: AgentTarget | null;
+  opener: HTMLElement | null;
   /** The connect addresses this page received; only a `Connect` holds a code. */
   connects: ReadonlyMap<string, Connect>;
   /** Links that are the answer to a pasted token of another bot. */
@@ -19,6 +24,7 @@ interface TelegramPageState {
 const listeners = new Set<() => void>();
 const EMPTY: TelegramPageState = {
   setup: null,
+  opener: null,
   connects: new Map(),
   replaced: new Set(),
   focusSettings: false,
@@ -46,12 +52,97 @@ export function useTelegramPageState(): TelegramPageState {
   );
 }
 
-export function openTelegramSetup(target: AgentTarget) {
-  update({ setup: target });
+const SETUP_PARAM = "telegram_setup";
+const HISTORY_KEY = "telegramSetup";
+let closingSetup = false;
+
+export function telegramHistoryState(): Record<string, unknown> {
+  const history = { ...window.history.state };
+  // Next reattaches its own fields while updating the active search params.
+  delete history.__NA;
+  delete history._N;
+  delete history.__PRIVATE_NEXTJS_INTERNALS_TREE;
+  return history;
 }
 
-export function closeTelegramSetup() {
-  update({ setup: null });
+export function openTelegramSetup(
+  target: AgentTarget,
+  opener?: HTMLElement | null,
+) {
+  const url = new URL(window.location.href);
+  const layerIsOpen = url.searchParams.has(SETUP_PARAM) && state.setup !== null;
+  const history = telegramHistoryState();
+  url.searchParams.set("telegram", telegramTargetOf(target));
+  url.searchParams.set(SETUP_PARAM, "1");
+  if (layerIsOpen) window.history.replaceState(history, "", url);
+  else window.history.pushState({ ...history, [HISTORY_KEY]: true }, "", url);
+  update({
+    setup: target,
+    opener:
+      state.opener ??
+      opener ??
+      (document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null),
+  });
+}
+
+export function restoreTelegramSetup(target: AgentTarget) {
+  if (closingSetup) return;
+  if (
+    !state.setup ||
+    telegramTargetOf(state.setup) !== telegramTargetOf(target)
+  ) {
+    update({ setup: target, opener: null });
+  }
+}
+
+export function closeTelegramSetup(after?: () => void) {
+  const url = new URL(window.location.href);
+  const history = telegramHistoryState();
+  update({ setup: null, opener: null });
+  if (url.searchParams.has(SETUP_PARAM) && history?.[HISTORY_KEY] === true) {
+    closingSetup = true;
+    window.addEventListener(
+      "popstate",
+      () => {
+        closingSetup = false;
+        after?.();
+      },
+      { once: true },
+    );
+    window.history.back();
+    return;
+  }
+  url.searchParams.delete("telegram");
+  url.searchParams.delete(SETUP_PARAM);
+  window.history.replaceState(history, "", url);
+  after?.();
+}
+
+export function retireTelegramSetup() {
+  if (state.setup) update({ setup: null, opener: null });
+}
+
+function stepStorageKey(account: string, target: AgentTarget) {
+  return `telegram-setup:${JSON.stringify([account, telegramTargetOf(target)])}`;
+}
+
+export function telegramSetupAfterBotFather(
+  account: string,
+  target: AgentTarget,
+) {
+  return safeLocalStorage.getItem(stepStorageKey(account, target)) === "token";
+}
+
+export function rememberTelegramSetup(
+  account: string,
+  target: AgentTarget,
+  remember: boolean,
+) {
+  const key = stepStorageKey(account, target);
+  if (remember) safeLocalStorage.setItem(key, "token");
+  else safeLocalStorage.removeItem(key);
 }
 
 export function requestTelegramSettingsFocus() {

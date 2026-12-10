@@ -21,6 +21,7 @@ import {
   ItemTitle,
 } from "@/components/ui/item";
 import { TelegramBotsSection } from "@/components/workspace/telegram/bots-section";
+import { TelegramSetupFromSettings } from "@/components/workspace/telegram/setup-host";
 import {
   useConfigureChannelProvider,
   useChannelConnections,
@@ -356,7 +357,12 @@ export function ChannelsSettingsPage() {
   // One tree shape: the section stays mounted when the providers arrive.
   return (
     <div className="space-y-8">
-      {telegramKnown ? <TelegramBotsSection /> : null}
+      {telegramKnown && (
+        <>
+          <TelegramBotsSection />
+          <TelegramSetupFromSettings />
+        </>
+      )}
       {telegramOnly ? null : (
         <SettingsSection
           title={t.settings.channels.title}

@@ -1,187 +1,123 @@
 "use client";
 
-import { MonitorSmartphoneIcon, MoonIcon, SunIcon } from "lucide-react";
-import { useTheme } from "next-themes";
-import { useMemo, type ComponentType, type SVGProps } from "react";
+import { useId, useRef, useState } from "react";
 
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Separator } from "@/components/ui/separator";
+import { Button } from "@/components/ui/button";
+import { useAppearance } from "@/core/appearance/context";
+import { COLOURS } from "@/core/appearance/themes";
+import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
-import { isLocale, type Locale } from "@/core/i18n/locale";
-import { cn } from "@/lib/utils";
+import { isLocale } from "@/core/i18n/locale";
 
-import { SettingsSection } from "./settings-section";
-
-const languageOptions: { value: Locale; label: string }[] = [
-  { value: "en-US", label: "English" },
-  { value: "zh-CN", label: "中文" },
-];
+import { ThemeChooser, ThemePreview } from "./theme-chooser";
 
 export function AppearanceSettingsPage() {
   const { t, locale, changeLocale } = useI18n();
-  const { theme, setTheme, systemTheme } = useTheme();
-  const currentTheme = (theme ?? "light") as "system" | "light" | "dark";
-
-  const themeOptions = useMemo(
-    () => [
-      {
-        id: "system",
-        label: t.settings.appearance.system,
-        description: t.settings.appearance.systemDescription,
-        icon: MonitorSmartphoneIcon,
-      },
-      {
-        id: "light",
-        label: t.settings.appearance.light,
-        description: t.settings.appearance.lightDescription,
-        icon: SunIcon,
-      },
-      {
-        id: "dark",
-        label: t.settings.appearance.dark,
-        description: t.settings.appearance.darkDescription,
-        icon: MoonIcon,
-      },
-    ],
-    [
-      t.settings.appearance.dark,
-      t.settings.appearance.darkDescription,
-      t.settings.appearance.light,
-      t.settings.appearance.lightDescription,
-      t.settings.appearance.system,
-      t.settings.appearance.systemDescription,
-    ],
-  );
+  const { user } = useAuth();
+  const { enabled, current, catalogue, choice, version, setChoice, choose } =
+    useAppearance();
+  const [chooserOpen, setChooserOpen] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const category = catalogue.categories.find(
+    ({ id }) => id === current.category,
+  )!;
+  const sameVersions =
+    current.versions.light.ground === current.versions.dark.ground &&
+    COLOURS.every(
+      (colour) =>
+        current.versions.light.colours[colour] ===
+        current.versions.dark.colours[colour],
+    );
+  const copy = t.settings.appearance;
+  const modeGroup = useId();
+  const language = useId();
 
   return (
-    <div className="space-y-8">
-      <SettingsSection
-        title={t.settings.appearance.themeTitle}
-        description={t.settings.appearance.themeDescription}
-      >
-        <div className="grid gap-3 lg:grid-cols-3">
-          {themeOptions.map((option) => (
-            <ThemePreviewCard
-              key={option.id}
-              icon={option.icon}
-              label={option.label}
-              description={option.description}
-              active={currentTheme === option.id}
-              mode={option.id as "system" | "light" | "dark"}
-              systemTheme={systemTheme}
-              onSelect={(value) => setTheme(value)}
+    <section className="space-y-5">
+      {enabled && (
+        <section className="space-y-2">
+          <h3 className="text-sm font-semibold">{copy.namedTheme}</h3>
+          <div className="space-y-2 rounded-xl border p-2">
+            <ThemePreview theme={current} version={version} large />
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+              <div className="min-w-0">
+                <bdi className="block font-semibold [overflow-wrap:anywhere]">
+                  {current.name[locale]}
+                </bdi>
+                <p className="text-muted-foreground text-sm [overflow-wrap:anywhere]">
+                  {current.default
+                    ? copy.defaultCategory(category.name[locale])
+                    : category.name[locale]}
+                </p>
+              </div>
+              <Button
+                ref={opener}
+                variant="outline"
+                onClick={() => setChooserOpen(true)}
+              >
+                {copy.chooseTheme}
+              </Button>
+            </div>
+          </div>
+          {chooserOpen && choose && (
+            <ThemeChooser
+              catalogue={catalogue}
+              current={current}
+              version={version}
+              choose={(id) => choose(id, user?.id)}
+              onClose={() => setChooserOpen(false)}
+              opener={opener}
             />
+          )}
+        </section>
+      )}
+      <fieldset className="min-w-0">
+        <legend className="mb-1.5 text-sm font-semibold">
+          {copy.themeTitle}
+        </legend>
+        <div className="rounded-xl border px-2 py-1">
+          {(["system", "light", "dark"] as const).map((mode) => (
+            <label
+              key={mode}
+              className="hover:bg-muted flex items-center gap-1 rounded-md text-sm font-medium"
+            >
+              <input
+                type="radio"
+                name={modeGroup}
+                value={mode}
+                checked={choice === mode}
+                onChange={() => setChoice(mode)}
+              />
+              {copy[mode]}
+            </label>
           ))}
         </div>
-      </SettingsSection>
-
-      <Separator />
-
-      <SettingsSection
-        title={t.settings.appearance.languageTitle}
-        description={t.settings.appearance.languageDescription}
-      >
-        <Select
+        {enabled && sameVersions && (
+          <p className="text-muted-foreground mt-2 text-sm">
+            {copy.sameVersions}
+          </p>
+        )}
+      </fieldset>
+      <div className="space-y-1.5">
+        <label htmlFor={language} className="block text-sm font-semibold">
+          {copy.languageTitle}
+        </label>
+        <select
+          id={language}
+          className="control-target border-control bg-surface w-full rounded-lg border px-3 text-sm"
           value={locale}
-          onValueChange={(value) => {
-            if (isLocale(value)) {
-              changeLocale(value);
-            }
+          onChange={(event) => {
+            const value = event.target.value;
+            if (isLocale(value)) changeLocale(value);
           }}
         >
-          <SelectTrigger className="w-[220px]">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {languageOptions.map((item) => (
-              <SelectItem key={item.value} value={item.value}>
-                {item.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </SettingsSection>
-    </div>
-  );
-}
-
-function ThemePreviewCard({
-  icon: Icon,
-  label,
-  description,
-  active,
-  mode,
-  systemTheme,
-  onSelect,
-}: {
-  icon: ComponentType<SVGProps<SVGSVGElement>>;
-  label: string;
-  description: string;
-  active: boolean;
-  mode: "system" | "light" | "dark";
-  systemTheme?: string;
-  onSelect: (mode: "system" | "light" | "dark") => void;
-}) {
-  const previewMode =
-    mode === "system" ? (systemTheme === "dark" ? "dark" : "light") : mode;
-  return (
-    <button
-      type="button"
-      onClick={() => onSelect(mode)}
-      className={cn(
-        "group flex h-full flex-col gap-3 rounded-lg border p-4 text-left transition-all",
-        active
-          ? "border-primary ring-primary/30 shadow-sm ring-2"
-          : "hover:border-border hover:shadow-sm",
-      )}
-    >
-      <div className="flex items-start gap-3">
-        <div className="bg-muted rounded-md p-2">
-          <Icon className="size-4" />
-        </div>
-        <div className="space-y-1">
-          <div className="text-sm leading-none font-semibold">{label}</div>
-          <p className="text-muted-foreground text-xs leading-snug">
-            {description}
-          </p>
-        </div>
+          <option value="en-US">English</option>
+          <option value="zh-CN">中文</option>
+        </select>
       </div>
-      <div
-        data-theme-preview={previewMode}
-        className="relative overflow-hidden rounded-md border text-xs transition-colors"
-      >
-        <div className="flex items-center gap-2 border-b px-3 py-2">
-          <div className="size-2 rounded-full bg-current/60" />
-          <div className="h-2 w-10 rounded-full bg-current/20" />
-          <div className="h-2 w-6 rounded-full bg-current/15" />
-        </div>
-        <div className="grid grid-cols-2 gap-3 px-3 py-3 sm:grid-cols-[1fr_240px]">
-          <div className="space-y-2">
-            <div className="h-3 w-3/4 rounded-full bg-current/15" />
-            <div className="h-3 w-1/2 rounded-full bg-current/10" />
-            <div className="h-[90px] rounded-md border border-current/10 bg-current/5" />
-          </div>
-          <div className="space-y-2">
-            <div className="flex items-center gap-2">
-              <div className="h-8 w-8 rounded-md bg-current/10" />
-              <div className="space-y-2">
-                <div className="h-2 w-14 rounded-full bg-current/15" />
-                <div className="h-2 w-10 rounded-full bg-current/10" />
-              </div>
-            </div>
-            <div className="flex flex-col gap-1 rounded-md border border-dashed border-current/15 p-2">
-              <div className="h-2 w-3/5 rounded-full bg-current/15" />
-              <div className="h-2 w-2/5 rounded-full bg-current/10" />
-            </div>
-          </div>
-        </div>
-      </div>
-    </button>
+      <p className="text-muted-foreground text-sm">
+        {enabled ? copy.syncHint : copy.browserHint}
+      </p>
+    </section>
   );
 }

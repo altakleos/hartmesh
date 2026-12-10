@@ -27,7 +27,12 @@ const features = {
   },
 };
 const account = rs.hoisted(() => ({
-  user: null as { id: string; name: string | null; email: string } | null,
+  user: null as {
+    id: string;
+    name: string | null;
+    email: string;
+    system_role?: "admin";
+  } | null,
 }));
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => account,
@@ -57,7 +62,10 @@ const clients = new Set<QueryClient>();
 function renderWithFeatures(children: ReactNode) {
   const client = new QueryClient();
   clients.add(client);
-  client.setQueryData(["features", null, null], features);
+  client.setQueryData(
+    ["features", account.user?.id ?? null, account.user?.system_role ?? null],
+    features,
+  );
   return render(
     <QueryClientProvider client={client}>
       <I18nProvider initialLocale="en-US">{children}</I18nProvider>
@@ -129,26 +137,43 @@ it("keeps About in the menu and provider support off the sidebar", async () => {
 });
 
 describe("provider support in About", () => {
-  it.each([
-    ["Hosting", "Contact Hosting support"],
-    [null, "Contact support"],
-  ] as const)(
-    "opens the configured destination with provider name %s",
-    (provider, name) => {
-      features.branding.provider.display_name = provider;
-      features.branding.provider.support_url = "https://help.example.test/";
+  it("opens the named provider's configured destination", async () => {
+    account.user = {
+      id: "reader",
+      name: null,
+      email: "reader@example.test",
+      system_role: "admin",
+    };
+    features.branding.provider.display_name = "Hosting";
+    features.branding.provider.support_url = "https://help.example.test/";
+    renderWithFeatures(<AboutSettingsPage />);
+    const link = await screen.findByRole("link", {
+      name: "Opens Hosting's support page",
+    });
+    expect(link.getAttribute("href")).toBe(
+      features.branding.provider.support_url,
+    );
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(link.getAttribute("referrerpolicy")).toBe("no-referrer");
+  });
+
+  it.each(["unnamed provider", "no destination"])(
+    "omits the link with %s",
+    async (caseName) => {
+      account.user = {
+        id: "reader",
+        name: null,
+        email: "reader@example.test",
+        system_role: "admin",
+      };
+      features.branding.provider.display_name =
+        caseName === "no destination" ? "Hosting" : null;
+      features.branding.provider.support_url =
+        caseName === "unnamed provider" ? "https://help.example.test/" : null;
       renderWithFeatures(<AboutSettingsPage />);
-      const link = screen.getByRole("link", { name });
-      expect(link.getAttribute("href")).toBe(
-        features.branding.provider.support_url,
-      );
-      expect(link.getAttribute("target")).toBe("_blank");
-      expect(link.getAttribute("rel")).toBe("noopener noreferrer");
-      expect(link.getAttribute("referrerpolicy")).toBe("no-referrer");
+      await screen.findByRole("heading", { name: "Version" });
+      expect(screen.queryByRole("link")).toBeNull();
     },
   );
-  it("omits the link when no destination is configured", () => {
-    renderWithFeatures(<AboutSettingsPage />);
-    expect(screen.queryByRole("link")).toBeNull();
-  });
 });

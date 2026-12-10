@@ -15,6 +15,7 @@ from sqlalchemy import delete, select
 from app.connections.authority import hold_person, lock_company_administrator
 from app.connections.store import ConnectionRefusal, unavailable
 from deerflow.mcp.service_catalog import ServiceEntry
+from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, destination_allowed, hosts_changed
 from deerflow.mcp.service_http import ServiceTransportError, access_expiry, post_service_json
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
@@ -104,6 +105,8 @@ def _client(service, entry, row, session):
         secret = service.store.open_client_secret(row, session=session)
         if secret is None:
             raise _setup_needed(entry, unreadable=True)
+        if hosts_changed(row.issued_hosts, client_hosts(entry)) or not destination_allowed(row.issued_hosts, entry.token_endpoint):
+            raise _setup_needed(entry)
     if row.source != entry.client or row.redirect_uri != service.return_address or row.refused_at is not None:
         raise _setup_needed(entry)
     return Client(row.client_id, secret)
@@ -122,6 +125,18 @@ class NeedRegistration:
     previous: str | None
 
 
+def _registered_connection_moved(session, entry, row, scope, user):
+    connection = session.scalar(
+        select(ServiceConnectionRow).where(
+            ServiceConnectionRow.service_id == entry.id,
+            ServiceConnectionRow.scope == scope,
+            ServiceConnectionRow.owner_user_id == (user if scope == "personal" else None),
+            ServiceConnectionRow.client_id == row.client_id,
+        )
+    )
+    return connection is not None and hosts_changed(connection.issued_hosts, connection_hosts(entry))
+
+
 def _start(service, service_id, scope, user, administrator, return_to, registration):
     if service.reason is not None:
         raise unavailable(service.reason)
@@ -136,7 +151,7 @@ def _start(service, service_id, scope, user, administrator, return_to, registrat
             if winner is None:
                 raise _setup_needed(entry)
             row = session.get(ConnectionClientRow, entry.client_key, populate_existing=True)
-        if registration is None and entry.client == "registered" and (row is None or row.redirect_uri != service.return_address or row.refused_at is not None):
+        if registration is None and entry.client == "registered" and (row is None or row.redirect_uri != service.return_address or row.refused_at is not None or _registered_connection_moved(session, entry, row, scope, user)):
             return NeedRegistration(entry, row.client_id if row else None)
         client = _client(service, entry, row, session)
         state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(64)
@@ -286,6 +301,7 @@ def _finish(service, hashed, user, administrator, exchange, outcome, detail, inv
                 seconds = tokens.get("expires_in")
                 granted = tokens.get("scope")
                 _, reconnected = repo.save_connection(
+                    issued_hosts=connection_hosts(entry),
                     service_id=pending.service_id,
                     scope=pending.scope,
                     owner_user_id=user if pending.scope == "personal" else None,

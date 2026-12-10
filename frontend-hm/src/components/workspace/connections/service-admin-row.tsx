@@ -75,6 +75,11 @@ export function ServiceAdminRow({
   };
   const stepValues = { ...noteValues, scopes: args.scopes };
   const saved = !!setup && setup.state !== "needed";
+  const requiresSecret =
+    !saved ||
+    id !== setup?.client_id ||
+    setup.state === "unreadable" ||
+    setup.state === "service-moved";
   let stateLine = "";
   if (setup) {
     if (setup.state === "refused") stateLine = copy.setup.refused;
@@ -191,7 +196,16 @@ export function ServiceAdminRow({
           />
         )}
       </div>
-      {stateLine && <p>{fmt(stateLine, args)}</p>}
+      {stateLine && (
+        <p>
+          {fmt(
+            stateLine,
+            setup?.state === "service-moved"
+              ? { ...args, vendor: setup.vendor ?? args.vendor }
+              : args,
+          )}
+        </p>
+      )}
       {setup?.state === "ready" && setup.set_by && setup.set_at && (
         <p>
           {fmt(
@@ -254,10 +268,7 @@ export function ServiceAdminRow({
           busy={busy}
           onClose={close}
           onConfirm={() => {
-            if (
-              !secret &&
-              (!saved || id !== setup.client_id || setup.state === "unreadable")
-            ) {
+            if (!secret && requiresSecret) {
               setError(copy.setup.secretNeeded);
               return;
             }
@@ -343,7 +354,9 @@ export function ServiceAdminRow({
               onChange={(e) => setSecret(e.target.value)}
             />
           </label>
-          <p>{saved ? copy.setup.secretSaved : copy.setup.secretHelp}</p>
+          <p>
+            {requiresSecret ? copy.setup.secretHelp : copy.setup.secretSaved}
+          </p>
           {error && <p role="alert">{error}</p>}
           {saved && (
             <Button

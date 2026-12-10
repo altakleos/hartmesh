@@ -57,19 +57,24 @@ test.describe("auth setup-status recovery", () => {
 
     await page.goto("/login");
 
-    await expect(page.getByText(SERVICE_UNAVAILABLE_TITLE)).toBeVisible();
-    await expect(page.getByRole("button", { name: "Sign In" })).toBeEnabled();
+    await expect(
+      page.getByRole("heading", { name: "HartMesh cannot reach its server." }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sign in" })).toHaveCount(0);
+    await expect(page.getByLabel("Email address")).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: /Don't have an account/i }),
     ).toHaveCount(0);
     expect(getRequestCount()).toBe(1);
 
-    await page.getByRole("button", { name: "Try again" }).click();
+    await page.getByRole("button", { name: "Try now" }).click();
 
     await expect
       .poll(getRequestCount, { message: "setup-status should be retried" })
       .toBe(2);
-    await expect(page.getByText(SERVICE_UNAVAILABLE_TITLE)).toBeHidden();
+    await expect(
+      page.getByRole("heading", { name: "HartMesh cannot reach its server." }),
+    ).toBeHidden();
     await expect(
       page.getByRole("button", { name: /Don't have an account/i }),
     ).toBeVisible();
