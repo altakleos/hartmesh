@@ -1773,9 +1773,7 @@ such a checkout, use `bash ./scripts/<name>.sh ...`.
 
 5. **Access**: http://localhost:2026
 
-6. **(Optional) Load sample memory data for local review**: open `Settings > Memory`, click **Import memory**, and select `backend/docs/memory-settings-sample.json`. The browser imports into the signed-in user's memory.
-
-   To replace memory for every registered user in a disposable review environment:
+6. **(Optional) Load sample memory data for local review.** To replace memory for every registered user in a disposable review environment:
 
    ```bash
    cd backend
@@ -5004,9 +5002,11 @@ scores, categories, and metadata. `fail_open` returns an empty result;
 `fail_closed` reports a read error. A malformed later record never returns a
 partial memory list.
 
-Settings > Memory keeps successful clear, import, and fact edits visible even
-when an older background read finishes afterward. Later reads still refresh
-the view normally; failed actions preserve the existing cached memory.
+Settings > Memory shows a summary and individual facts. Open a fact to read
+its source, change it or delete it. Add a fact from the list, or use
+**Forget everything** to clear the summary and facts. Confirmed edits stay
+visible if an older read finishes afterward. Failed edits keep the draft
+and leave the cached memory intact.
 
 DeerMem debounces pending updates independently per conversation, user, and agent.
 `memory.backend_config.debounce_seconds` sets the quiet period (default 30 seconds),
