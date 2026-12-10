@@ -1643,6 +1643,9 @@ export function createZhCN(product: string): Translations {
       chats: "对话",
       channels: "渠道",
       recentChats: "最近的对话",
+      synthChat: (title, synth) => `${title}，与 ${synth} 的对话`,
+      colleagueSynthChat: (title, synth, person) =>
+        `${title}，与 ${synth} 的对话，属于 ${person}`,
       demoChats: "演示对话",
       scheduledTasks: "定时任务",
       files: "文件",
