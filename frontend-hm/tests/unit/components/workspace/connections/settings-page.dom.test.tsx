@@ -12,9 +12,9 @@ import {
 import type { ReactNode } from "react";
 
 import { AccountRow } from "@/components/workspace/connections/account-row";
-import { ServiceAdminRow } from "@/components/workspace/connections/service-admin-row";
 import { ServiceTile } from "@/components/workspace/connections/parts";
 import { ReconnectCards } from "@/components/workspace/connections/reconnect-cards";
+import { ServiceAdminRow } from "@/components/workspace/connections/service-admin-row";
 import { ConnectionsSettingsPage } from "@/components/workspace/connections/settings-page";
 import { SuggestedConnection } from "@/components/workspace/connections/suggested-connection";
 import type {
