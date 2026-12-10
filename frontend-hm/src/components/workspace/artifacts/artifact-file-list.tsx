@@ -3,6 +3,7 @@ import { DownloadIcon, LoaderIcon, PackageIcon } from "lucide-react";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
 
+import { useConversationScroll } from "@/components/ai-elements/conversation";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useConversationFiles } from "@/components/workspace/chats/conversation-files";
@@ -56,6 +57,7 @@ export function ArtifactFileList({
   const moving = !!conversation.detail && filesBlocked(conversation.detail);
   const { localSkillManagement: canInstallSkill } = useCustomerAdministration();
   const { openPreviewFrom } = useArtifacts();
+  const scroll = useConversationScroll();
   const canOpenPreview = !conversation.locked && !conversation.agent;
   const [downloadingArchive, setDownloadingArchive] = useState(false);
   const [installingFile, setInstallingFile] = useState<string | null>(null);
@@ -189,6 +191,7 @@ export function ArtifactFileList({
                           file,
                           event.currentTarget,
                           event.detail === 0 ? "keyboard" : "pointer",
+                          ...(scroll ? [scroll] : []),
                         );
                       else if (conversation.agent) {
                         window.open(

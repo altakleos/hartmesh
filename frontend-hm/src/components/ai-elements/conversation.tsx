@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext } from "react";
+import { createContext, useContext } from "react";
 
 import { I18nContext } from "@/core/i18n/context";
 import { Button } from "@/components/ui/button";
@@ -8,7 +8,19 @@ import { cn } from "@/lib/utils";
 import { ArrowDownIcon } from "lucide-react";
 import type { ComponentProps } from "react";
 import { useCallback } from "react";
-import { StickToBottom, useStickToBottomContext } from "use-stick-to-bottom";
+import {
+  StickToBottom,
+  useStickToBottomContext,
+  type StickToBottomContext,
+} from "use-stick-to-bottom";
+
+const ConversationScrollContext = createContext<StickToBottomContext | null>(
+  null,
+);
+
+export function useConversationScroll() {
+  return useContext(ConversationScrollContext);
+}
 
 export type ConversationProps = ComponentProps<typeof StickToBottom>;
 
@@ -28,6 +40,7 @@ export type ConversationContentProps = ComponentProps<
 
 export const ConversationContent = ({
   className,
+  children,
   ...props
 }: ConversationContentProps) => {
   const label =
@@ -39,7 +52,13 @@ export const ConversationContent = ({
       aria-label={label}
       className={cn("flex flex-col gap-8 p-4", className)}
       {...props}
-    />
+    >
+      {(scroll) => (
+        <ConversationScrollContext.Provider value={scroll}>
+          {typeof children === "function" ? children(scroll) : children}
+        </ConversationScrollContext.Provider>
+      )}
+    </StickToBottom.Content>
   );
 };
 

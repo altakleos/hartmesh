@@ -39,7 +39,7 @@ export default defineConfig({
     },
     {
       name: "webkit-desktop",
-      grep: /@workspace-smoke\b/,
+      grep: /@(?:workspace-smoke|file-dock)\b/,
       use: { ...devices["Desktop Safari"] },
     },
   ],

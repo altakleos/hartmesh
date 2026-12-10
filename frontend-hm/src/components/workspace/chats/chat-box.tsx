@@ -1,7 +1,14 @@
 import { FilesIcon, XIcon } from "lucide-react";
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   type Layout,
   type PanelSize,
@@ -29,6 +36,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 
 import { useArtifacts } from "../artifacts/context";
+import { keepFileCardPosition } from "../artifacts/file-card-position";
 import { useMaybeBrowserView } from "../browser-view/context";
 import { useThread } from "../messages/context";
 import { useMaybeSidecar } from "../sidecar/context";
@@ -100,6 +108,7 @@ const ChatBox: React.FC<{
   const {
     artifacts,
     restorePreviewFocus,
+    takeFileCardPosition,
     open: artifactsOpen,
     setOpen: setArtifactsOpen,
     setArtifacts,
@@ -253,6 +262,16 @@ const ChatBox: React.FC<{
     ],
   );
 
+  const fileCardScrollRef = useRef<
+    ReturnType<typeof keepFileCardPosition> | undefined
+  >(undefined);
+  useLayoutEffect(() => {
+    if (!animatingRightPanel) {
+      fileCardScrollRef.current?.finish();
+      fileCardScrollRef.current = undefined;
+    }
+  }, [animatingRightPanel]);
+
   const dockedFileRef = useRef(dockedFile);
   useEffect(() => {
     const dockedChanged = dockedFileRef.current !== dockedFile;
@@ -262,6 +281,12 @@ const ChatBox: React.FC<{
     }
     rightPanelOpenRef.current = rightPanelOpen;
 
+    const cardPosition = takeFileCardPosition();
+    const fileCardScroll =
+      dockedFile && cardPosition
+        ? keepFileCardPosition(cardPosition)
+        : undefined;
+    fileCardScrollRef.current = fileCardScroll;
     setAnimatingRightPanel(true);
     if (!rightPanelOpen && !dockedChanged) {
       // Remember the width now: the closing animation reports shrinking sizes,
@@ -296,8 +321,9 @@ const ChatBox: React.FC<{
 
     return () => {
       window.clearTimeout(timeout);
+      fileCardScroll?.cancel();
     };
-  }, [dockedFile, rightPanelOpen, sidePanelRef]);
+  }, [dockedFile, rightPanelOpen, sidePanelRef, takeFileCardPosition]);
 
   useEffect(() => {
     if (!dockedFile || !groupElement.current) return;
