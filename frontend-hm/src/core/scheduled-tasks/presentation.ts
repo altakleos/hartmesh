@@ -1,3 +1,4 @@
+import { GatewayApiError } from "@/core/api/errors";
 import type { Translations } from "@/core/i18n/locales/types";
 
 const errorReasons = new Map([
@@ -62,6 +63,27 @@ export function scheduledTaskError(error: string, t: Translations) {
   return sentence
     ? { sentence, detail: undefined }
     : { sentence: copy.unknownFailure, detail: error };
+}
+
+export function scheduledTaskRefusal(
+  error: Error,
+  strings: Translations["scheduledTasks"]["refusals"],
+) {
+  if (!(error instanceof GatewayApiError)) return null;
+  if (error.code === "task_quota_exceeded") {
+    const limit = error.params.limit;
+    return {
+      sentence:
+        typeof limit === "number"
+          ? strings.quota(limit)
+          : strings.quotaWithoutLimit,
+      detail: undefined,
+    };
+  }
+  const timeCopy = strings.times[error.code as keyof typeof strings.times];
+  return Object.hasOwn(strings.times, error.code) && timeCopy
+    ? { sentence: timeCopy, detail: undefined }
+    : { sentence: strings.generic, detail: error.detail };
 }
 
 export function scheduledTaskAutoPauseReason(

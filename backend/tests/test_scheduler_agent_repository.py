@@ -16,7 +16,7 @@ from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.scheduled_task_events import ScheduledTaskEventRow
 from deerflow.persistence.scheduled_task_runs import ScheduledTaskAdmissionRejected, ScheduledTaskRunRepository
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
-from deerflow.persistence.scheduled_tasks import ScheduledTaskLimitsExhausted, ScheduledTaskRepository
+from deerflow.persistence.scheduled_tasks import ScheduledTaskLimitsExhausted, ScheduledTaskQuotaExceeded, ScheduledTaskRepository
 from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
 from deerflow.persistence.scheduled_tasks.sql import ActiveScheduledTaskMutationConflict
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
@@ -59,10 +59,10 @@ async def database(tmp_path, *, backend="sqlite"):
         await engine.dispose()
 
 
-async def task(repo, task_id="task", **extra):
+async def task(repo, task_id="task", *, user_id="owner", origin_thread_id="origin", **extra):
     return await repo.create(
         task_id=task_id,
-        user_id="owner",
+        user_id=user_id,
         thread_id=None,
         context_mode="fresh_thread_per_run",
         assistant_id=None,
@@ -72,7 +72,7 @@ async def task(repo, task_id="task", **extra):
         schedule_spec={"every_seconds": 3600},
         timezone="UTC",
         next_run_at=NOW,
-        origin_thread_id="origin",
+        origin_thread_id=origin_thread_id,
         **extra,
     )
 
@@ -106,14 +106,50 @@ async def test_origin_scope_notes_and_serialized_deadline(tmp_path, database_bac
 
 
 @pytest.mark.asyncio
-async def test_owner_quota_serializes_concurrent_creates_and_counts_paused(tmp_path, database_backend):
+@pytest.mark.parametrize("origin_thread_id", [None, "origin"])
+async def test_owner_quota_serializes_concurrent_creates_and_excludes_paused(tmp_path, database_backend, origin_thread_id):
     async with database(tmp_path, backend=database_backend) as (_sf, tasks, _runs):
-        for index in range(19):
+        for index in range(20):
             await task(tasks, f"task-{index}")
         await tasks.update("task-0", user_id="owner", updates={"status": "paused"})
-        results = await asyncio.gather(task(tasks, "a"), task(tasks, "b"), return_exceptions=True)
+        results = await asyncio.gather(task(tasks, "a", origin_thread_id=origin_thread_id), task(tasks, "b", origin_thread_id=origin_thread_id), return_exceptions=True)
         assert sum(isinstance(result, dict) for result in results) == 1
         assert "20" in str(next(result for result in results if isinstance(result, Exception)))
+
+
+@pytest.mark.asyncio
+async def test_lower_limit_preserves_existing_tasks_and_is_local_to_each_owner(tmp_path, database_backend):
+    async with database(tmp_path, backend=database_backend) as (sf, tasks, _runs):
+        for index in range(5):
+            await task(tasks, f"existing-{index}", origin_thread_id=None)
+        limited = ScheduledTaskRepository(sf, max_active_tasks_per_user=3)
+        assert all(row["status"] == "enabled" for row in await limited.list_by_user("owner"))
+        claims = await limited.claim_due_tasks(now=NOW, lease_owner="worker", lease_seconds=60, limit=5)
+        assert {row["id"] for row in claims} == {f"existing-{index}" for index in range(5)}
+        for index in range(3):
+            with pytest.raises(ScheduledTaskQuotaExceeded) as refusal:
+                await task(limited, "new")
+            assert refusal.value.limit == 3
+            await limited.update(f"existing-{index}", user_id="owner", updates={"status": "paused"})
+        assert (await task(limited, "new"))["status"] == "enabled"
+        assert (await task(limited, "someone-elses-task", user_id="other"))["status"] == "enabled"
+
+
+@pytest.mark.asyncio
+async def test_system_restoration_preserves_the_next_run_even_at_the_owner_limit(tmp_path, database_backend):
+    async with database(tmp_path, backend=database_backend) as (sf, _tasks, _runs):
+        limited = ScheduledTaskRepository(sf, max_active_tasks_per_user=1)
+        await task(limited, "held")
+        assert await limited.hold("held", user_id="owner", now=NOW)
+        await task(limited, "replacement", origin_thread_id=None)
+        assert await limited.restore_held("held", user_id="owner", now=NOW) == "restored"
+        restored = await limited.get("held", user_id="owner")
+        assert restored["status"] == "enabled"
+        assert restored["next_run_at"] == (NOW + timedelta(hours=1)).isoformat()
+        claims = await limited.claim_due_tasks(now=NOW + timedelta(hours=1), lease_owner="worker", lease_seconds=60, limit=3)
+        assert "held" in {row["id"] for row in claims}
+        with pytest.raises(ScheduledTaskQuotaExceeded):
+            await task(limited, "new")
 
 
 @pytest.mark.asyncio
@@ -335,7 +371,7 @@ async def test_queued_dispatch_checks_deadline_under_parent_lock(tmp_path, datab
 
 
 @pytest.mark.asyncio
-async def test_notes_bounds_and_tool_quota_excludes_terminal_and_legacy_tasks(tmp_path, database_backend):
+async def test_notes_bounds_and_quota_exclude_terminal_but_count_every_origin(tmp_path, database_backend):
     async with database(tmp_path, backend=database_backend) as (_sf, tasks, _runs):
         for index in range(20):
             await task(tasks, f"task-{index}")
@@ -345,20 +381,8 @@ async def test_notes_bounds_and_tool_quota_excludes_terminal_and_legacy_tasks(tm
             await tasks.append_standing_note("replacement", user_id="owner", origin_thread_id="origin", note="extra")
         with pytest.raises(ValueError, match="500"):
             await tasks.append_standing_note("replacement", user_id="owner", origin_thread_id="origin", note="x" * 501)
-        # Existing REST callers retain their unbounded quota behavior.
-        await tasks.create(
-            task_id="legacy",
-            user_id="owner",
-            thread_id=None,
-            context_mode="fresh_thread_per_run",
-            assistant_id=None,
-            title="legacy",
-            prompt="test",
-            schedule_type="interval",
-            schedule_spec={"every_seconds": 3600},
-            timezone="UTC",
-            next_run_at=NOW,
-        )
+        with pytest.raises(ScheduledTaskQuotaExceeded):
+            await task(tasks, "legacy", origin_thread_id=None)
 
 
 @pytest.mark.asyncio
@@ -408,45 +432,37 @@ async def test_postgres_owner_quota_serializes_separate_sessions():
 
 
 @pytest.mark.asyncio
-async def test_reactivation_and_creation_share_atomic_owner_quota(tmp_path, database_backend):
+@pytest.mark.parametrize("origin_thread_id", [None, "origin"])
+@pytest.mark.parametrize("previous_status", ["paused", "completed"])
+async def test_reactivation_and_creation_share_atomic_owner_quota(tmp_path, database_backend, origin_thread_id, previous_status):
     async with database(tmp_path, backend=database_backend) as (_sf, tasks, _runs):
-        await task(tasks, "old-terminal")
-        await tasks.update("old-terminal", user_id="owner", updates={"status": "completed"})
+        await task(tasks, "inactive", origin_thread_id=origin_thread_id)
+        await tasks.update("inactive", user_id="owner", updates={"status": previous_status})
         for index in range(19):
             await task(tasks, f"active-{index}")
-        results = await asyncio.gather(tasks.update("old-terminal", user_id="owner", updates={"status": "enabled"}, require_mutable=True), task(tasks, "new"), return_exceptions=True)
+        results = await asyncio.gather(tasks.update("inactive", user_id="owner", updates={"status": "enabled"}, require_mutable=True), task(tasks, "new", origin_thread_id=origin_thread_id), return_exceptions=True)
         assert sum(isinstance(result, dict) for result in results) == 1
         assert type(next(result for result in results if isinstance(result, Exception))).__name__ == "ScheduledTaskQuotaExceeded"
-        assert sum(row["status"] in {"enabled", "running", "paused"} for row in await tasks.list_by_origin_thread("owner", "origin")) == 20
+        assert sum(row["status"] in {"enabled", "running"} for row in await tasks.list_by_user("owner")) == 20
 
 
 @pytest.mark.asyncio
-async def test_full_quota_blocks_terminal_reactivation_but_preserves_paused_and_legacy(tmp_path, database_backend):
+async def test_full_quota_blocks_reactivation_from_every_origin(tmp_path, database_backend):
     async with database(tmp_path, backend=database_backend) as (_sf, tasks, _runs):
         await task(tasks, "old-terminal")
         await tasks.update("old-terminal", user_id="owner", updates={"status": "completed"})
+        await task(tasks, "legacy", origin_thread_id=None)
+        await tasks.update("legacy", user_id="owner", updates={"status": "completed"})
         for index in range(20):
             await task(tasks, f"active-{index}")
         with pytest.raises(ValueError, match="20"):
             await tasks.update("old-terminal", user_id="owner", updates={"status": "enabled"}, require_mutable=True)
         assert (await tasks.get("old-terminal", user_id="owner"))["status"] == "completed"
         await tasks.update("active-0", user_id="owner", updates={"status": "paused"})
-        assert (await tasks.update("active-0", user_id="owner", updates={"status": "enabled"}, require_mutable=True))["status"] == "enabled"
-        await tasks.create(
-            task_id="legacy",
-            user_id="owner",
-            thread_id=None,
-            context_mode="fresh_thread_per_run",
-            assistant_id=None,
-            title="legacy",
-            prompt="test",
-            schedule_type="interval",
-            schedule_spec={"every_seconds": 3600},
-            timezone="UTC",
-            next_run_at=NOW,
-        )
-        await tasks.update("legacy", user_id="owner", updates={"status": "completed"})
         assert (await tasks.update("legacy", user_id="owner", updates={"status": "enabled"}, require_mutable=True))["status"] == "enabled"
+        with pytest.raises(ScheduledTaskQuotaExceeded):
+            await tasks.update("active-0", user_id="owner", updates={"status": "enabled"}, require_mutable=True)
+        assert (await tasks.get("active-0", user_id="owner"))["status"] == "paused"
 
 
 @pytest.mark.asyncio
@@ -524,26 +540,14 @@ async def test_terminal_pause_is_finished_and_takes_no_quota_slot(tmp_path, data
     async with database(tmp_path, backend=database_backend) as (_sf, tasks, _runs):
         await task(tasks, "terminal")
         await tasks.update("terminal", user_id="owner", updates={"status": "completed"})
+        await task(tasks, "legacy", origin_thread_id=None)
+        await tasks.update("legacy", user_id="owner", updates={"status": "completed"})
         for index in range(live_count):
             await task(tasks, f"live-{index}")
         before = await tasks.get("terminal", user_id="owner")
         assert await tasks.pause_with_queue_cancellation("terminal", user_id="owner", error="pause", now=NOW) == "finished"
         assert await tasks.get("terminal", user_id="owner") == before
         assert sum(row["status"] in {"enabled", "running", "paused"} for row in await tasks.list_by_origin_thread("owner", "origin")) == live_count
-        await tasks.create(
-            task_id="legacy",
-            user_id="owner",
-            thread_id=None,
-            context_mode="fresh_thread_per_run",
-            assistant_id=None,
-            title="legacy",
-            prompt="test",
-            schedule_type="interval",
-            schedule_spec={"every_seconds": 3600},
-            timezone="UTC",
-            next_run_at=NOW,
-        )
-        await tasks.update("legacy", user_id="owner", updates={"status": "completed"})
         assert await tasks.pause_with_queue_cancellation("legacy", user_id="owner", error="legacy pause", now=NOW) == "finished"
 
 

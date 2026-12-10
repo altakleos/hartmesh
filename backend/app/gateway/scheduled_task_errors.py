@@ -125,7 +125,7 @@ def repository_error(exc: Exception) -> HTTPException:
     if isinstance(exc, ScheduledTaskChanged):
         return scheduler_error(409, "task_changed", str(exc))
     if isinstance(exc, ScheduledTaskQuotaExceeded):
-        return scheduler_error(409, "task_quota_exceeded", str(exc), limit=20)
+        return scheduler_error(409, "task_quota_exceeded", str(exc), limit=exc.limit)
     if isinstance(exc, ScheduledTaskLimitsExhausted):
         return limits_exhausted_error(exc)
     message = str(exc)

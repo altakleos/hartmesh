@@ -5387,6 +5387,11 @@ in Trash for retry. Permissions on symlink targets are preserved.
 
 ## Scheduled Tasks
 
+The Scheduled tasks page shows your enabled and running tasks against the
+per-person limit. The same limit applies when you add a task on the page or
+through a chat, and when you resume or reschedule an inactive task. If you
+reach the limit, pause or delete a task, or wait for one to finish.
+
 In the web workspace, scheduled failures and automatic pauses appear above the
 current page with a link to the task. Opening that task or dismissing the notice
 clears it across browsers. The Scheduled tasks list still shows which recurring

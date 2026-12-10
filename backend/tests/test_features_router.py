@@ -136,7 +136,7 @@ def test_features_reports_agents_api_enabled(monkeypatch) -> None:
         "branding": NO_BRANDING,
         "telegram": None,
         "connection_sign_in": {"enabled": False, "reason": "no-database", "attention": 0, "verification": False},
-        "scheduled_tasks": {"available": False, "running": False, "tool_enabled": False, "min_interval_seconds": 60, "group_notifications": False},
+        "scheduled_tasks": {"available": False, "running": False, "tool_enabled": False, "min_interval_seconds": 60, "max_active_tasks_per_user": 20, "group_notifications": False},
         "thread_activity": {"available": False},
     }
 
@@ -398,7 +398,7 @@ def test_features_reports_agents_api_disabled(monkeypatch) -> None:
         "branding": NO_BRANDING,
         "telegram": None,
         "connection_sign_in": {"enabled": False, "reason": "no-database", "attention": 0, "verification": False},
-        "scheduled_tasks": {"available": False, "running": False, "tool_enabled": False, "min_interval_seconds": 60, "group_notifications": False},
+        "scheduled_tasks": {"available": False, "running": False, "tool_enabled": False, "min_interval_seconds": 60, "max_active_tasks_per_user": 20, "group_notifications": False},
         "thread_activity": {"available": False},
     }
 
@@ -649,7 +649,16 @@ def test_features_reports_scheduled_tasks_process_state(repo: bool, running: boo
     with TestClient(app) as client:
         response = client.get("/api/features")
     assert response.status_code == 200
-    assert response.json()["scheduled_tasks"] == {**expected, "min_interval_seconds": 60, "group_notifications": False}
+    assert response.json()["scheduled_tasks"] == {**expected, "min_interval_seconds": 60, "max_active_tasks_per_user": 20, "group_notifications": False}
+
+
+def test_features_reports_the_scheduler_limit_used_by_the_repository() -> None:
+    app = _app_with_config(agents_api_enabled=True, scheduled_task_repo_available=True)
+    app.state.scheduled_task_repo = SimpleNamespace(max_active_tasks_per_user=3)
+    with TestClient(app) as client:
+        response = client.get("/api/features")
+    assert response.status_code == 200
+    assert response.json()["scheduled_tasks"]["max_active_tasks_per_user"] == 3
 
 
 @pytest.mark.parametrize("repo", [False, True])

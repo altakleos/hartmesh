@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import and_, case, exists, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from deerflow.config.scheduler_config import DEFAULT_MAX_ACTIVE_TASKS_PER_USER
 from deerflow.persistence.run import RunRepository
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.scheduled_task_runs.finalization import FinalizationObserver, automatic_runs_used, end_condition_reached, finalize_occurrence, finish_task_at_end_condition, is_host_pause_marker, utc
@@ -16,7 +17,7 @@ from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_task_runs.notices import changes_failure_mark, record_failure, record_pause
 from deerflow.persistence.scheduled_task_runs.projection import account_launch, can_project, keeps_pause
 from deerflow.persistence.scheduled_task_runs.retirement import EXECUTION_RETIREMENT_PENDING, holds_occurrence, retirement_pending
-from deerflow.persistence.scheduled_tasks.model import ACTIVE_RUN_STATUSES, LIVE_TASK_STATUSES, ONCE_TASK_STATUS_BY_RUN_STATUS, TERMINAL_RUN_STATUSES, TERMINAL_TASK_STATUSES, ScheduledTaskRow
+from deerflow.persistence.scheduled_tasks.model import ACTIVE_RUN_STATUSES, ONCE_TASK_STATUS_BY_RUN_STATUS, TERMINAL_RUN_STATUSES, TERMINAL_TASK_STATUSES, ScheduledTaskRow
 from deerflow.runtime.events.terminal import RecoveryTerminalPublisher, RecoveryTerminalTarget
 from deerflow.scheduler.host_notes import RUN_ERROR_END_REACHED, RUN_ERROR_INTERRUPTED
 from deerflow.scheduler.schedules import UNSCHEDULABLE_ERROR_PREFIX, canonical_once_run_at
@@ -36,10 +37,11 @@ def _canonical_schedule_spec(schedule_type: str, spec: dict[str, Any]) -> dict[s
 
 
 class ScheduledTaskQuotaExceeded(ValueError):
-    """A tool-created task would exceed its owner's live schedule quota."""
+    """An admission would exceed the owner's active scheduled-task limit."""
 
-    def __init__(self) -> None:
-        super().__init__("at most 20 live conversation-created scheduled tasks per user")
+    def __init__(self, limit: int = DEFAULT_MAX_ACTIVE_TASKS_PER_USER) -> None:
+        self.limit = limit
+        super().__init__(f"The limit is {limit} active scheduled tasks per person.")
 
 
 class ScheduledTaskLimitsExhausted(ValueError):
@@ -110,10 +112,12 @@ class ScheduledTaskRepository:
         self,
         session_factory: async_sessionmaker[AsyncSession],
         *,
+        max_active_tasks_per_user: int = DEFAULT_MAX_ACTIVE_TASKS_PER_USER,
         run_repository: RunRepository | None = None,
         recovery_terminal_publisher: RecoveryTerminalPublisher | None = None,
     ) -> None:
         self._sf = session_factory
+        self.max_active_tasks_per_user = max_active_tasks_per_user
         self._run_repository = run_repository or RunRepository(session_factory)
         self._recovery_terminal_publisher = recovery_terminal_publisher
         self._finalization_observer: FinalizationObserver | None = None
@@ -148,11 +152,10 @@ class ScheduledTaskRepository:
             key = int.from_bytes(digest[:8], "big") & 0x7FFFFFFFFFFFFFFF
             await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
 
-    @staticmethod
-    async def _check_owner_quota(session: AsyncSession, user_id: str) -> None:
-        count = await session.scalar(select(func.count()).select_from(ScheduledTaskRow).where(ScheduledTaskRow.user_id == user_id, ScheduledTaskRow.origin_thread_id.is_not(None), ScheduledTaskRow.status.in_(LIVE_TASK_STATUSES)))
-        if int(count or 0) >= 20:
-            raise ScheduledTaskQuotaExceeded()
+    async def _check_owner_quota(self, session: AsyncSession, user_id: str) -> None:
+        count = await session.scalar(select(func.count()).select_from(ScheduledTaskRow).where(ScheduledTaskRow.user_id == user_id, ScheduledTaskRow.status.in_(ACTIVE_TASK_STATUSES)))
+        if int(count or 0) >= self.max_active_tasks_per_user:
+            raise ScheduledTaskQuotaExceeded(self.max_active_tasks_per_user)
 
     async def create(
         self,
@@ -208,9 +211,8 @@ class ScheduledTaskRepository:
             updated_at=now,
         )
         async with self._sf() as session:
-            if origin_thread_id is not None:
-                await self._serialize_owner_quota(session, user_id)
-                await self._check_owner_quota(session, user_id)
+            await self._serialize_owner_quota(session, user_id)
+            await self._check_owner_quota(session, user_id)
             session.add(row)
             await session.commit()
             await session.refresh(row)
@@ -387,15 +389,11 @@ class ScheduledTaskRepository:
         if updates.get("goal_objective") is not None:
             normalize_goal_objective(updates["goal_objective"])
         async with self._sf() as session:
-            quota_transition = False
-            if updates.get("status") in LIVE_TASK_STATUSES:
-                # Read only the provenance first, without an ORM identity-map
-                # snapshot. Acquire the owner mutex before the parent lock so
-                # create and terminal reactivation share one admission order.
-                origin = await session.scalar(select(ScheduledTaskRow.origin_thread_id).where(ScheduledTaskRow.id == task_id, ScheduledTaskRow.user_id == user_id))
-                if origin is not None:
-                    await self._serialize_owner_quota(session, user_id)
-                    quota_transition = True
+            quota_transition = updates.get("status") in ACTIVE_TASK_STATUSES
+            if quota_transition:
+                # Acquire the owner mutex before the task lock. All admissions
+                # share this order, including a paused task returning to active.
+                await self._serialize_owner_quota(session, user_id)
             definition_changed = bool({"context_mode", "goal_objective", "prompt", "stop_condition"} & updates.keys())
             reactivation_requested = updates.get("status") == "enabled"
             lock_required = require_mutable or expected_schedule is not None or quota_transition or definition_changed or reactivation_requested
@@ -411,8 +409,6 @@ class ScheduledTaskRepository:
             effective_context = updates.get("context_mode", row.context_mode)
             if effective_goal is not None and effective_context != "fresh_thread_per_run":
                 raise ValueError("goal-backed schedules require fresh_thread_per_run")
-            if quota_transition and row.origin_thread_id is not None and row.status in TERMINAL_TASK_STATUSES:
-                await self._check_owner_quota(session, user_id)
             if require_mutable:
                 if row.status == "running":
                     await session.rollback()
@@ -434,6 +430,8 @@ class ScheduledTaskRepository:
                 current = self._row_to_dict(row)
                 if any(current[key] != expected_schedule[key] for key in ("schedule_type", "schedule_spec", "timezone", "status", "next_run_at", "end_at", "max_runs")):
                     raise ScheduledTaskChanged("Scheduled task changed during validation. Refresh and try again.")
+            if quota_transition and row.status not in ACTIVE_TASK_STATUSES:
+                await self._check_owner_quota(session, user_id)
             for key, value in updates.items():
                 if hasattr(row, key):
                     if key == "schedule_spec":

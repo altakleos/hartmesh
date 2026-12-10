@@ -81,6 +81,7 @@ export function selectVoiceInput(
 }
 
 export interface FeaturesResponse {
+  scheduled_tasks?: { max_active_tasks_per_user?: number };
   voice_input?: VoiceInputFeature;
   connection_sign_in?: {
     enabled: boolean;
@@ -156,6 +157,16 @@ export interface FeaturesResponse {
     has_logo?: unknown;
     provider?: { display_name?: unknown; support_url?: unknown };
   };
+}
+
+export function selectScheduledTaskLimit(features: FeaturesResponse) {
+  const limit = features.scheduled_tasks?.max_active_tasks_per_user;
+  return typeof limit === "number" &&
+    Number.isInteger(limit) &&
+    limit >= 1 &&
+    limit <= 100
+    ? limit
+    : null;
 }
 
 /** Optional provider support details supplied by the authenticated Gateway. */
