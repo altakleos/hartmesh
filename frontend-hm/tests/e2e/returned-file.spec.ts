@@ -292,6 +292,16 @@ test(
         expect(
           (await page.locator("#chat").boundingBox())!.width,
         ).toBeGreaterThanOrEqual(320);
+      } else {
+        const dialog = page.getByRole("dialog");
+        await expect(dialog).toBeVisible();
+        await expect
+          .poll(() =>
+            dialog.evaluate((element) =>
+              element.contains(document.activeElement),
+            ),
+          )
+          .toBe(true);
       }
       await page.keyboard.press("Escape");
       await expect(viewer).toBeHidden();
@@ -302,3 +312,68 @@ test(
     }
   },
 );
+
+test("keyboard opens a docked file at Close and reaches its other actions before its contents", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await setup(page);
+  const card = page.getByRole("button", { name: /^Open delivery-note\.md,/ });
+  const view = page.getByTestId("returned-file-view");
+  const close = view.getByRole("button", { name: "Close", exact: true });
+  for (const activation of ["Enter", "Space"]) {
+    await card.press(activation);
+    await expect(close).toBeFocused();
+    await expect(view.getByText("Hello,", { exact: true })).toBeVisible();
+    const controls = [
+      view.getByRole("link", { name: "Download" }),
+      view.getByRole("button", { name: "Save to My files" }),
+      view.getByRole("button", { name: "More for this file" }),
+    ];
+    for (const control of controls) {
+      await page.keyboard.press("Tab");
+      await expect(control).toBeFocused();
+    }
+    await page.keyboard.press("Tab");
+    const contents = view.getByRole("region", { name: "Contents of the file" });
+    await expect(contents).toBeFocused();
+    if (activation === "Enter") await page.keyboard.press("Escape");
+    else await close.press("Enter");
+    await expect(view).toBeHidden();
+    await expect(card).toBeFocused();
+  }
+});
+
+test("a mouse opens the docked file without moving focus or scrolling the page", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await setup(page);
+  const card = page.getByRole("button", { name: /^Open delivery-note\.md,/ });
+  await card.scrollIntoViewIfNeeded();
+  await card.evaluate((button) => {
+    button.addEventListener(
+      "click",
+      () => {
+        button.toggleAttribute(
+          "data-natively-focused",
+          document.activeElement === button,
+        );
+      },
+      { capture: true, once: true },
+    );
+  });
+  const position = await page.evaluate(() => ({ x: scrollX, y: scrollY }));
+  await card.click();
+  await expect(page.getByTestId("returned-file-view")).toBeVisible();
+  expect(
+    await card.evaluate(
+      (button) =>
+        (document.activeElement === button) ===
+        button.hasAttribute("data-natively-focused"),
+    ),
+  ).toBe(true);
+  expect(await page.evaluate(() => ({ x: scrollX, y: scrollY }))).toEqual(
+    position,
+  );
+});
