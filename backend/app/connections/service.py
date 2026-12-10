@@ -403,9 +403,7 @@ class ConnectionService:
                 elif not count:
                     raise _unknown(service_id)
                 elif enabled:
-                    raise ConnectionRefusal(
-                        "no-longer-offered", f"{service_id} is no longer offered. You can only disconnect it.", operator_message=f"no-longer-offered: {service_id} is not in this release's catalogue; its connections can only be disconnected"
-                    )
+                    raise ConnectionRefusal("no-longer-offered", "This service is not available right now.", operator_message=f"no-longer-offered: {service_id} is not in this release's catalogue; its connections can only be disconnected")
             now = datetime.now(UTC)
             if enabled:
                 names = self.read_extensions().get("mcpServers", {})

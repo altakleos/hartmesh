@@ -14,7 +14,7 @@ from app.gateway.routers import connections as setup_routes
 from app.gateway.routers import product
 from deerflow.agent_instances.contract import Refusal
 from deerflow.mcp import service_connections as runtime
-from deerflow.mcp.service_catalog import ServiceCatalog, load_service_catalog
+from deerflow.mcp.service_catalog import ServiceCatalog, load_service_catalog, load_service_pack
 from deerflow.persistence.user.access import DisabledIdentityRow
 from deerflow.persistence.user.model import UserRow
 from support.service_endpoint_stub import ServiceAuthority, ServiceEndpointStub, route_service_stubs
@@ -25,7 +25,7 @@ PROFILES = ("gmail", "google-calendar", "hubspot", "notion", "atlassian", "linea
 
 
 @contextmanager
-def local_gateway(sessions, cipher, tmp_path, monkeypatch, *, actor_id="admin"):
+def local_gateway(sessions, cipher, tmp_path, monkeypatch, *, actor_id="admin", example=None):
     """Supply the browser fixture's actor, or resolve real session cookies when actor_id is None."""
     with sessions.begin() as db:
         for model in (UserRow, DisabledIdentityRow):
@@ -54,16 +54,29 @@ def local_gateway(sessions, cipher, tmp_path, monkeypatch, *, actor_id="admin"):
 
     with ExitStack() as stack:
         stack.callback(runtime.set_connection_store, previous)
-        authority = ServiceAuthority()
 
         def configure(*profiles):
-            providers = {p: stack.enter_context(ServiceEndpointStub(p, authority=authority if p in {"gmail", "google-calendar"} else None)) for p in profiles}
+            source = example or load_service_catalog(verification=True)
+            entries = [source.entry(name) for name in profiles]
+            authorities = {}
+            providers = {
+                entry.id: stack.enter_context(
+                    ServiceEndpointStub(
+                        entry.id,
+                        authority=authorities.setdefault(entry.client_key, ServiceAuthority()),
+                        entry=entry if example else None,
+                    )
+                )
+                for entry in entries
+            }
             route_service_stubs(monkeypatch, *providers.values())
-            entries = []
-            for name, provider in providers.items():
-                entry = load_service_catalog(verification=True).entry(name)
-                # The two Google services use one authorization server and client, with independent MCP endpoints.
-                auth = providers.get("gmail", provider) if entry.client_key == "google" else provider
+            installed = []
+            auth_by_client = {}
+            for entry in sorted(entries, key=lambda item: item.id):
+                auth_by_client.setdefault(entry.client_key, providers[entry.id])
+            for entry in entries:
+                provider = providers[entry.id]
+                auth = auth_by_client[entry.client_key]
                 updates = {"mcp_url": provider.endpoint("mcp"), "verified": None}
                 for field, endpoint in (("authorization_endpoint", "authorize"), ("registration_endpoint", "register"), ("token_endpoint", "token"), ("revocation_endpoint", "revoke")):
                     if getattr(entry, field):
@@ -72,15 +85,23 @@ def local_gateway(sessions, cipher, tmp_path, monkeypatch, *, actor_id="admin"):
                     updates["issuer"] = auth.origin
                 if entry.resource:
                     updates["resource"] = provider.endpoint("mcp")
-                entries.append(entry.model_copy(update=updates))
+                installed.append(entry.model_copy(update=updates))
 
             def mode(verification):
-                store = ConnectionStore(sessions, cipher, ServiceCatalog(entries, (), verification=verification))
+                catalogue = ServiceCatalog(installed, (), verification=verification)
+                if example:
+                    catalogue.categories = example.categories
+                    catalogue._clients = {entry.client_key: example.client_display(entry.client_key) for entry in installed}
+                    catalogue._pictures = {entry.id: picture for entry in installed if (picture := example.picture(entry.id)) is not None}
+                    catalogue.report = example.report
+                else:
+                    catalogue.packaged = True
+                store = ConnectionStore(sessions, cipher, catalogue)
                 app.state.connection_service = ConnectionService(store, verification=verification, secret="set", return_address=ORIGIN + ROOT + "/callback", read_extensions=lambda: {})
                 runtime.set_connection_store(store)
 
             mode(True)
-            return SimpleNamespace(app=app, providers=providers, entries=entries, mode=mode, sessions=sessions, client=httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN))
+            return SimpleNamespace(app=app, providers=providers, entries=installed, mode=mode, sessions=sessions, client=httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN))
 
         yield configure
 
@@ -128,6 +149,8 @@ def attach_browser_probe(env):
             raise HTTPException(409, "Missing tool response")
         return {"service": profile, "scope": "company", "tool": name}
 
+    return allowed
+
 
 def main():
     """Serve the dedicated browser acceptance configuration, binding only to loopback."""
@@ -152,9 +175,14 @@ def main():
                 model.__table__.create(engine)
             sessions = sessionmaker(engine)
             cipher = connections_cipher({"HARTMESH_PROVIDER_KEYS_SECRET": "a" * 40})
-            with local_gateway(sessions, cipher, root, patches) as configure:
-                env = configure(*PROFILES)
-                attach_browser_probe(env)
+            example = None
+            if os.environ.get("CONNECTION_FIXTURE_EXAMPLE") == "1":
+                example = load_service_pack(Path(__file__).resolve().parents[3] / "deploy/compose/examples/product", verification=True)
+            with local_gateway(sessions, cipher, root, patches, example=example) as configure:
+                env = configure(*(entry.id for entry in example.entries())) if example else configure(*PROFILES)
+                proof = {"sign-in": PROFILES[0], "key": PROFILES[-2]} if not example else {}
+                suggestion = "sample-mail" if example else PROFILES[0]
+                probe_tools = attach_browser_probe(env) if proof else {}
                 service = env.app.state.connection_service
                 for entry in env.entries:
                     provider = env.providers[entry.id]
@@ -166,7 +194,25 @@ def main():
                 async def browser_services():
                     return {provider.host: provider.port for provider in env.providers.values()}
 
-                with saved_suggestion_chats(env, root / "chats.db"):
+                @env.app.get("/fixture/profiles")
+                async def browser_profiles():
+                    return {
+                        "suggestion": suggestion,
+                        "proof": proof,
+                        "profiles": {
+                            entry.id: {
+                                "id": entry.id,
+                                "name": entry.name,
+                                "kind": entry.kinds.company if entry.kinds.company == "key" else entry.client,
+                                "keys": [{"label": field.label.en, "value": env.providers[entry.id].key if field.secret else env.providers[entry.id].location} for field in entry.key_fields or ()],
+                                "revokes": bool(entry.revocation_endpoint),
+                                "tool": probe_tools.get(entry.id, (entry.tools.company or env.providers[entry.id].tools)[0]),
+                            }
+                            for entry in env.entries
+                        },
+                    }
+
+                with saved_suggestion_chats(env, root / "chats.db", service_id=suggestion):
                     uvicorn.run(env.app, host="127.0.0.1", port=int(os.environ.get("CONNECTION_FIXTURE_PORT", "3913")), access_log=False)
         finally:
             engine.dispose()

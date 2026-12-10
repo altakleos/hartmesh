@@ -84,7 +84,7 @@ def _entry(session, service, service_id, scope, user, administrator, *, returnin
         # A tombstone can be revealed only through a connection visible to this caller.
         requested = select(ServiceConnectionRow.id).where(ServiceConnectionRow.service_id == service_id, ServiceConnectionRow.scope == scope, ServiceConnectionRow.owner_user_id == (user if scope == "personal" else None)).limit(1)
         if returning or ((scope == "personal" or administrator) and session.scalar(requested)):
-            raise ConnectionRefusal("no-longer-offered", f"{service_id} is no longer offered. You can only disconnect it.")
+            raise ConnectionRefusal("no-longer-offered", "This service is not available right now.")
         raise ConnectionRefusal("service-unknown", "This service is not on the list of services.", status=404)
     switch = session.get(ConnectionServiceRow, service_id, with_for_update=True)
     if not switch or not switch.enabled:

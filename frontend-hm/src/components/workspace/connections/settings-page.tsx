@@ -27,7 +27,7 @@ import {
   useConnectionCopy,
   useConnections,
 } from "@/core/connections/hooks";
-import { serviceGroups, valueIn } from "@/core/connections/presentation";
+import { entryText, serviceGroups } from "@/core/connections/presentation";
 import type { Connections, ServiceView } from "@/core/connections/types";
 import { usePeople } from "@/core/people/hooks";
 
@@ -35,6 +35,48 @@ import { AccountRow } from "./account-row";
 import { ServiceTile } from "./parts";
 import { ServiceAdminRow } from "./service-admin-row";
 import { returnNoticeKey, type ConnectionNotice } from "./workspace-return";
+
+function catalogueIssue(data: Connections | undefined) {
+  if (data?.catalogue === "unreadable") return "connections-list-unreadable";
+  if (data?.catalogue === "none") return "connections-no-list";
+  if (
+    data?.catalogue === "ready" &&
+    data.reason !== "no-database" &&
+    !data.services.some((row) => row.status !== "no-longer-offered")
+  )
+    return "connections-list-empty";
+  return null;
+}
+
+function CatalogueNotice({
+  reference,
+  warning = false,
+}: {
+  reference: NonNullable<ReturnType<typeof catalogueIssue>>;
+  warning?: boolean;
+}) {
+  const { copy, fmt, t, providerName, supportURL } = useConnectionCopy();
+  return (
+    <aside
+      role={warning ? "alert" : undefined}
+      className={
+        warning
+          ? "bg-warn-bg text-warn space-y-1 rounded-lg border p-3"
+          : "bg-muted space-y-1 rounded-lg border p-3"
+      }
+    >
+      <p>
+        {fmt(
+          reference === "connections-list-unreadable"
+            ? copy.catalogue.unreadable
+            : copy.catalogue.none,
+        )}
+      </p>
+      <ProviderSupportLink provider={providerName} supportURL={supportURL} />
+      <p>{t.agentInstances.unavailable.reference(reference)}</p>
+    </aside>
+  );
+}
 
 export function ConnectionsSettingsPage() {
   const { user } = useAuth();
@@ -104,6 +146,11 @@ function Page({ id, role }: { id: string; role: string }) {
             )}
           </aside>
         )}
+        {admin &&
+          hasConnection &&
+          catalogueIssue(data) === "connections-list-unreadable" && (
+            <CatalogueNotice reference="connections-list-unreadable" warning />
+          )}
         {data || offerToolSettings ? (
           <Catalogue
             data={data}
@@ -204,10 +251,21 @@ function Catalogue({
   const shown = new Set(
     [...own, ...available, ...readonlyCompany].map((item) => item.service_id),
   );
-  const categories = shown.size > 12;
-  const availableGroups: [string, ServiceView[]][] = categories
-    ? serviceGroups(available, "personal", data?.reason ?? null)
-    : [["", available]];
+  const categories = data?.categories ?? [];
+  const issue = admin ? catalogueIssue(data) : null;
+  const availableGroups: [string, ServiceView[]][] =
+    shown.size > 12 && categories.length > 0
+      ? serviceGroups(
+          available,
+          "personal",
+          data?.reason ?? null,
+          categories,
+          locale,
+        )
+      : [["", available]];
+  const categoryNames = new Map(
+    categories.map(({ id, name }) => [id, entryText(name, language)]),
+  );
   const selected =
     service &&
     (ordered.find((row) => row.service_id === service.service_id) ?? service);
@@ -241,7 +299,13 @@ function Catalogue({
         <NavigationRow
           label={row.name}
           detail={detail}
-          leading={<ServiceTile name={row.name} icon={row.icon} />}
+          leading={
+            <ServiceTile
+              name={row.name}
+              picture={row.picture}
+              glyph={row.glyph}
+            />
+          }
           warning={warning}
           lineOnly={lineOnly}
           buttonRef={(element) => {
@@ -273,7 +337,7 @@ function Catalogue({
   }
 
   const adminSections = [
-    admin && data && data.reason !== "no-database"
+    admin && data && (issue || data.reason !== "no-database")
       ? groupButton(
           "company",
           copy.company.heading,
@@ -284,14 +348,18 @@ function Catalogue({
       : null,
     admin &&
     data &&
-    data.reason !== "no-database" &&
-    data.reason !== "no-secret"
+    (issue || (data.reason !== "no-database" && data.reason !== "no-secret"))
       ? groupButton(
           "services",
           copy.services.heading,
-          switchedOn
-            ? fmt(copy.sheets.switchedOn, { n: switchedOn, m: ordered.length })
-            : copy.sheets.noneSwitchedOn,
+          issue
+            ? copy.services.noneAvailable
+            : switchedOn
+              ? fmt(copy.sheets.switchedOn, {
+                  n: switchedOn,
+                  m: ordered.length,
+                })
+              : copy.sheets.noneSwitchedOn,
         )
       : null,
     toolSettings ? groupButton("address", copy.byAddress.heading) : null,
@@ -340,12 +408,17 @@ function Catalogue({
             <Fragment key={category}>
               {category && (
                 <h4 className="text-muted-foreground text-sm font-medium">
-                  {valueIn(copy.category, category) ?? category}
+                  {categoryNames.get(category)}
                 </h4>
               )}
               <ul className="divide-y">
                 {entries.map((row) =>
-                  rowButton(row, row.description?.[language], false, true),
+                  rowButton(
+                    row,
+                    entryText(row.description, language),
+                    false,
+                    true,
+                  ),
                 )}
               </ul>
             </Fragment>
@@ -369,7 +442,11 @@ function Catalogue({
                 key={row.service_id}
                 className="flex min-h-12 items-center gap-3 py-2"
               >
-                <ServiceTile name={row.name} icon={row.icon} />
+                <ServiceTile
+                  name={row.name}
+                  picture={row.picture}
+                  glyph={row.glyph}
+                />
                 <span className="min-w-0">
                   <bdi className="block font-medium">{row.name}</bdi>
                   <span className="text-muted-foreground text-sm">
@@ -433,7 +510,9 @@ function Catalogue({
             </DialogHeader>
             {group === "company" && (
               <section className="space-y-3">
-                <p>{copy.company.help}</p>
+                <p>
+                  {issue ? copy.catalogue.noneToConnect : copy.company.help}
+                </p>
                 {company.length > 0 ? (
                   <ul className="space-y-2">
                     {company.map((row) => (
@@ -448,14 +527,18 @@ function Catalogue({
                       />
                     ))}
                   </ul>
-                ) : (
+                ) : issue ? null : (
                   <p>{copy.company.empty}</p>
                 )}
               </section>
             )}
             {group === "services" && (
               <section className="space-y-3">
-                <p>{copy.services.help}</p>
+                {issue ? (
+                  <CatalogueNotice reference={issue} />
+                ) : (
+                  <p>{copy.services.help}</p>
+                )}
                 <ul className="divide-y">
                   {ordered.map((row) => (
                     <ServiceAdminRow
@@ -473,6 +556,7 @@ function Catalogue({
             {group === "address" && (
               <ToolSettingsPage
                 serviceIds={data?.services.map((entry) => entry.service_id)}
+                noCatalogue={!!issue}
               />
             )}
           </DialogContent>

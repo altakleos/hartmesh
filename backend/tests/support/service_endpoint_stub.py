@@ -75,19 +75,33 @@ class ServiceAuthority:
 
 
 class ServiceEndpointStub(EndpointStub):
-    def __init__(self, profile: str, *, authority: ServiceAuthority | None = None):
+    def __init__(self, profile: str, *, authority: ServiceAuthority | None = None, entry=None):
         self.profile = profile
-        self.tools = _TOOLS[profile]
+        self.registered = entry.client == "registered" if entry else profile in _REGISTERED
+        self.typed_key = entry.kinds.company == "key" if entry else profile in _KEYS
+        self.example_entry = entry
+        self.tools = tuple(dict.fromkeys((*(entry.tools.company or ()), *(entry.tools.personal or ())))) if entry else _TOOLS[profile]
+        if entry and not self.tools:
+            self.tools = ("read_record",)
         self.tool_results: dict[str, str] = {}
         self.host = f"{profile}.provider.test"
         self.origin = f"https://{self.host}"
         family = "google" if profile in {"gmail", "google-calendar"} else profile
+        if entry:
+            family = entry.client_key
         self.client_id = f"{family}-test-client"
         self.client_secret = f"{family}-test-secret"
         self.key = f"{profile}-test-key"
         self.location = "test-location"
         self.authority = authority if authority is not None else ServiceAuthority()
-        if profile not in _REGISTERED | _KEYS:
+        self.key_values = {}
+        self.expected_headers = {}
+        if entry and self.typed_key:
+            from deerflow.mcp.service_connections import key_headers
+
+            self.key_values = {field.name: self.key if field.secret else self.location for field in entry.key_fields}
+            self.expected_headers = key_headers(entry, self.key_values)
+        if not self.registered and not self.typed_key:
             self.authority.clients[self.client_id] = self.client_secret
 
         self.returned_issuer: str | None = self.origin
@@ -109,7 +123,7 @@ class ServiceEndpointStub(EndpointStub):
 
     def endpoint(self, operation: str) -> str:
         """Dynamically registered profiles also accept revocation at the token URL."""
-        if operation == "revoke" and self.profile in _REGISTERED:
+        if operation == "revoke" and self.registered:
             operation = "token"
         return f"{self.origin}/{operation}"
 
@@ -129,7 +143,7 @@ class ServiceEndpointStub(EndpointStub):
                 target = urlsplit(self.path)
                 if self._scripted(mcp_request=False):
                     return
-                if target.path == "/authorize" and stub.profile not in _KEYS:
+                if target.path == "/authorize" and not stub.typed_key:
                     form = {key: values[0] for key, values in parse_qs(target.query).items()}
                     self._reply(stub._authorize(form))
                 elif target.path == "/.well-known/oauth-authorization-server":
@@ -142,9 +156,9 @@ class ServiceEndpointStub(EndpointStub):
                 path = urlsplit(self.path).path
                 if self._scripted(mcp_request=path == "/mcp"):
                     return
-                if path == "/register" and stub.profile in _REGISTERED:
+                if path == "/register" and stub.registered:
                     self._reply(stub._register(json.loads(body)))
-                elif path in {"/token", "/revoke"} and stub.profile not in _KEYS:
+                elif path in {"/token", "/revoke"} and not stub.typed_key:
                     form = {key: values[0] for key, values in parse_qs(body.decode()).items()}
                     self._reply(stub._token_request(path, form))
                 elif path == "/mcp":
@@ -189,9 +203,10 @@ class ServiceEndpointStub(EndpointStub):
             clients = self.authority.clients
             if client_id not in clients or form.get("client_secret") != clients[client_id]:
                 return Reply(401, {"error": "invalid_client"})
-            if path == "/revoke" or (self.profile in _REGISTERED and "token" in form):
+            if path == "/revoke" or (self.registered and "token" in form):
                 if self.profile == "hubspot":
-                    return Reply(404)
+                    if self.example_entry is None:
+                        return Reply(404)
                 return self._revoke(client_id, form["token"])
             if form.get("grant_type") == "authorization_code":
                 if self.exchange_reply is not None:
@@ -240,11 +255,16 @@ class ServiceEndpointStub(EndpointStub):
     def _mcp(self, headers, message) -> Reply:
         bearer = headers.get("Authorization", "").removeprefix("Bearer ")
         with self.authority.lock:
-            accepted = bearer == self.key if self.profile in _KEYS else bearer in self.authority.access
-        if not headers.get("Authorization", "").startswith("Bearer ") or not bearer or not accepted:
+            accepted = bearer == self.key if self.typed_key else bearer in self.authority.access
+        if self.expected_headers:
+            accepted = all(headers.get(name) == value for name, value in self.expected_headers.items())
+        elif not headers.get("Authorization", "").startswith("Bearer ") or not bearer:
+            accepted = False
+        if not accepted:
             return Reply(401, headers={"WWW-Authenticate": f'Bearer resource_metadata="{self.lure}"'})
         if self.profile == "highlevel" and headers.get("locationId") != self.location:
-            return Reply(403)
+            if self.example_entry is None:
+                return Reply(403)
         method = message.get("method")
         if method == "tools/list":
             result = {"tools": [{"name": name, "description": name, "inputSchema": {"type": "object", "properties": {}}} for name in self.tools]}

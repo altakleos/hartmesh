@@ -408,7 +408,7 @@ test.each(["shared", "private"] as const)(
   async (sharing) => {
     let granted = false;
     rs.mocked(api.request).mockImplementation(async (url, init) => {
-      if (String(url).endsWith("/my-connections/gmail")) {
+      if (String(url).endsWith("/my-connections/sample-mail")) {
         granted = init?.method === "PUT";
         return undefined;
       }
@@ -416,12 +416,16 @@ test.each(["shared", "private"] as const)(
         return {
           connections: [
             {
-              service_id: "gmail",
-              name: "Gmail",
+              service_id: "sample-mail",
+              name: "Sample Mail",
               state: "connected",
               granted,
               account_label: "reader@example.test",
               limited: sharing === "shared",
+              limit_note: {
+                en: "In {name}, your {service} connection can only read.",
+                zh: "",
+              },
             },
           ],
         };
@@ -429,7 +433,7 @@ test.each(["shared", "private"] as const)(
     });
     show({ sharing, access: sharing === "shared" ? "shared" : "owner" });
     const toggle = await screen.findByRole("switch", {
-      name: "Let Researcher use your Gmail",
+      name: "Let Researcher use your Sample Mail",
     });
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     expect(
@@ -439,9 +443,9 @@ test.each(["shared", "private"] as const)(
         ),
       ),
     ).toBe(sharing === "shared");
-    expect(Boolean(screen.queryByText(/cannot send, reply or forward/))).toBe(
-      sharing === "shared",
-    );
+    expect(
+      Boolean(screen.queryByText(/your Sample Mail connection can only read/)),
+    ).toBe(sharing === "shared");
     expect(screen.getByText("reader@example.test")).toBeTruthy();
     fireEvent.click(toggle);
     await waitFor(() =>
@@ -453,7 +457,7 @@ test.each(["shared", "private"] as const)(
 test("switches belonging to a reader remain removable during an installation hold", async () => {
   state.connections = false;
   const row = {
-    name: "Gmail",
+    name: "Sample Mail",
     state: "connected",
     granted: true,
     account_label: null,
@@ -462,14 +466,14 @@ test("switches belonging to a reader remain removable during an installation hol
   rs.mocked(api.request).mockImplementation(async (url) => ({
     connections: String(url).endsWith("/my-connections")
       ? [
-          { ...row, service_id: "gmail" },
-          { ...row, name: "Notes", service_id: "notion", granted: false },
+          { ...row, service_id: "sample-mail" },
+          { ...row, name: "Notes", service_id: "sample-notes", granted: false },
         ]
       : [],
   }));
   show({ access: "shared", owner_id: null });
   const mine = await screen.findByRole("switch", {
-    name: "Let Researcher use your Gmail",
+    name: "Let Researcher use your Sample Mail",
   });
   expect(mine.hasAttribute("disabled")).toBe(false);
   expect(
@@ -483,12 +487,12 @@ test.each([
   [
     "user",
     "not-connected",
-    "There is no Gmail connection to change. The page now shows the current state.",
+    "There is no Sample Mail connection to change. The page now shows the current state.",
   ],
   [
     "admin",
     "service-off",
-    "Gmail is switched off. Switch it on under Services first.",
+    "Sample Mail is switched off. Switch it on under Services first.",
   ],
   ["user", "unexpected", enUS.connections.actionFailed],
 ])(
@@ -506,8 +510,8 @@ test.each([
           String(url).endsWith("/my-connections") && exists
             ? [
                 {
-                  name: "Gmail",
-                  service_id: "gmail",
+                  name: "Sample Mail",
+                  service_id: "sample-mail",
                   account_label: null,
                   state: "connected",
                   limited: false,
@@ -518,7 +522,7 @@ test.each([
       };
     });
     show({ access: "shared" });
-    const control = { name: "Let Researcher use your Gmail" };
+    const control = { name: "Let Researcher use your Sample Mail" };
     fireEvent.click(await screen.findByRole("switch", control));
     expect(await screen.findByText(message)).toBeTruthy();
     if (reason === "not-connected")

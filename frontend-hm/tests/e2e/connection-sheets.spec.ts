@@ -5,6 +5,10 @@ import type {
   Connections,
   ServiceView,
 } from "../../src/core/connections/types";
+import {
+  exampleService,
+  sampleCategories,
+} from "../fixtures/connection-catalogue";
 
 import { mockLangGraphAPI } from "./utils/mock-api";
 
@@ -37,12 +41,12 @@ function services(): ServiceView[] {
   return names.map((name, index) => ({
     service_id: "sample-" + name.toLowerCase(),
     name: "Sample " + name,
-    icon: name === "Mail" ? "sample-mail" : null,
+    picture: name === "Mail" ? exampleService("sample-mail").picture : null,
     description: {
       en: `Read and organize records in Sample ${name}.`,
       zh: "读取和整理记录。",
     },
-    category: index <= 1 ? "mail-and-calendar" : "documents",
+    category: exampleService("sample-" + name.toLowerCase()).category,
     status: index < 7 ? "on" : "off",
     offered: { personal: "sign-in", company: "sign-in" },
     limited: { personal: false, company: false, shared_synth: false },
@@ -79,6 +83,8 @@ async function start(
   mockLangGraphAPI(page, { threads: [] });
   const settings: Connections = {
     administrator: options.admin ?? false,
+    ...(options.admin ? { catalogue: "ready" as const } : {}),
+    categories: sampleCategories,
     reason: options.reason ?? null,
     sign_in: !options.reason,
     return_address: "https://workspace.example.org/api/connections/callback",
@@ -86,12 +92,6 @@ async function start(
     services: options.services ?? services(),
   };
   const calls: { path: string; method: string; body?: unknown }[] = [];
-  await page.route("**/images/services/sample-mail.svg", (route) =>
-    route.fulfill({
-      contentType: "image/svg+xml",
-      body: sampleLogo,
-    }),
-  );
   await page.route("**/api/mcp/**", (route) =>
     route.fulfill({ json: { mcp_servers: {} } }),
   );
@@ -100,6 +100,10 @@ async function start(
     const url = new URL(request.url());
     const path = url.pathname;
     const method = request.method();
+    if (path === exampleService("sample-mail").picture && method === "GET") {
+      await route.fulfill({ contentType: "image/svg+xml", body: sampleLogo });
+      return;
+    }
     if (path === "/api/connections" && method === "GET") {
       const returned = url.searchParams.get("returned")
         ? settings.returned
@@ -174,7 +178,7 @@ test("personal rows sort by name and company rows are read only @phone", async (
     }),
   ).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Documents and notes" }),
+    page.getByRole("heading", { name: "Writing and planning" }),
   ).toHaveCount(0);
   const samples = settings.services.filter((row) => row.status === "on");
   settings.services = [
@@ -189,7 +193,7 @@ test("personal rows sort by name and company rows are read only @phone", async (
   await page.reload();
   await expect(
     group(page, "Add a connection").getByRole("heading", {
-      name: "Documents and notes",
+      name: "Writing and planning",
     }),
   ).toBeVisible();
 });
@@ -510,5 +514,145 @@ for (const width of [320, 360, 375, 768, 1280]) {
       await page.goBack();
       await expect(row).toBeFocused();
     }
+  });
+}
+
+test("a catalogue setup guide keeps its link and return address in the supplied steps @phone @webkit", async ({
+  page,
+}) => {
+  const mail = exampleService("sample-mail");
+  const calendar = exampleService("sample-calendar");
+  await start(page, { admin: true, services: [mail, calendar] });
+  await page.goto(settingsPath);
+  await page.getByRole("button", { name: "Services", exact: true }).click();
+  const servicesPanel = page.getByRole("dialog", { name: "Services" });
+  await servicesPanel
+    .getByRole("listitem")
+    .filter({ has: page.getByText(mail.name, { exact: true }) })
+    .getByRole("button", { name: "Set up" })
+    .click();
+  const guide = page.getByRole("dialog", {
+    name: "Set up Sample Calendar and Sample Mail",
+  });
+  const step = guide.locator("ol > li");
+  await expect(step).toHaveCount(3);
+  await expect(step.nth(0).locator("strong")).toHaveText(["Apps", "New app"]);
+  const link = step
+    .nth(0)
+    .getByRole("link", {
+      name: "console.example.com/apps (opens in a new tab)",
+    });
+  await expect(link).toHaveText("console.example.com/apps");
+  await expect(link).toHaveAttribute(
+    "href",
+    "https://console.example.com/apps",
+  );
+  await expect(link).toHaveAttribute("target", "_blank");
+  await expect(
+    step.nth(1).getByRole("textbox", { name: "Return address" }),
+  ).toHaveValue("https://workspace.example.org/api/connections/callback");
+  await expect(step.nth(1).getByRole("button", { name: "Copy" })).toBeVisible();
+  await expect(guide.getByRole("button", { name: "Copy" })).toHaveCount(1);
+  await expect(
+    guide.getByText(
+      "Only accounts of your company at Sample Suite can connect Sample Calendar and Sample Mail.",
+    ),
+  ).toBeVisible();
+});
+
+for (const administrator of [false, true]) {
+  test(`a removed service offers only disconnection for the ${administrator ? "administrator" : "member"} @phone`, async ({
+    page,
+  }) => {
+    const mail = exampleService("sample-mail");
+    await start(page, {
+      admin: administrator,
+      services: [
+        {
+          ...mail,
+          picture: null,
+          glyph: null,
+          status: "no-longer-offered",
+          personal: { ...connected, state: "no-longer-offered" },
+        },
+      ],
+    });
+    await page.goto(settingsPath);
+    const entry = page.getByRole("button", { name: mail.name, exact: true });
+    await expect(entry.getByText("Not available")).toBeVisible();
+    await entry.click();
+    const panel = page.getByRole("dialog", { name: mail.name });
+    await expect(
+      panel.getByText(
+        administrator
+          ? /is not in this installation.s list of services.*connection. It is kept/
+          : /is not available here right now.*connection. It is kept. Ask an administrator\./,
+      ),
+    ).toBeVisible();
+    await expect(
+      panel.getByRole("button", { name: "Disconnect" }),
+    ).toBeVisible();
+    await expect(
+      panel.getByRole("button", { name: /Reconnect|Check/ }),
+    ).toHaveCount(0);
+    if (!administrator)
+      await expect(panel.getByText(/list of services|provider/)).toHaveCount(0);
+  });
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test(`the shared service tiles keep their dimensions and fallbacks in ${theme} @phone`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme: theme });
+    const mail = exampleService("sample-mail");
+    const pay = exampleService("sample-pay");
+    const board = exampleService("sample-board");
+    const notes = exampleService("sample-notes");
+    const calendar = exampleService("sample-calendar");
+    await start(page, {
+      services: [
+        mail,
+        { ...pay, offered: { ...pay.offered, personal: "sign-in" } },
+        board,
+        { ...notes, name: "§ Sample Notes", picture: null, glyph: null },
+        {
+          ...calendar,
+          picture: "/api/connections/services/unreadable/picture",
+        },
+      ],
+    });
+    await page.route(
+      "**/api/connections/services/unreadable/picture",
+      (request) => request.fulfill({ status: 404 }),
+    );
+    await page.goto(settingsPath);
+    const tile = (name: string) =>
+      page
+        .getByRole("button", { name, exact: true })
+        .locator("span[aria-hidden=true]")
+        .first();
+    const image = tile(mail.name).locator("img");
+    await expect(image).toHaveCSS("object-fit", "contain");
+    await expect(image).toHaveCSS("width", "20px");
+    await expect(image).toHaveCSS("height", "20px");
+    await expect(tile(mail.name)).toHaveCSS("width", "36px");
+    await expect(tile(mail.name)).toHaveCSS("height", "36px");
+    await expect(tile(mail.name)).toHaveCSS(
+      "background-color",
+      "rgb(255, 255, 255)",
+    );
+    await expect(tile(pay.name).locator(".lucide-credit-card")).toBeVisible();
+    await expect(tile(board.name)).toHaveText("S");
+    await expect(tile("§ Sample Notes").locator(".lucide-plug")).toBeVisible();
+    await expect(
+      tile(calendar.name).locator(".lucide-calendar-days"),
+    ).toBeVisible();
+    await expect(tile(calendar.name).locator("img")).toHaveCount(0);
+    await page.getByRole("button", { name: mail.name, exact: true }).click();
+    const detail = page.getByRole("dialog", { name: mail.name });
+    const detailImage = detail.locator("img[alt='']");
+    await expect(detailImage).toHaveCSS("width", "32px");
+    await expect(detailImage.locator("..")).toHaveCSS("width", "48px");
   });
 }

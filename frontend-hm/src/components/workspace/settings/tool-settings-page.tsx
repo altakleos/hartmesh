@@ -57,8 +57,10 @@ function isLocalDefinition(server: MCPServerConfig) {
 
 export function ToolSettingsPage({
   serviceIds,
+  noCatalogue = false,
 }: {
   serviceIds?: readonly string[];
+  noCatalogue?: boolean;
 }) {
   const { t } = useI18n();
   const { user } = useAuth();
@@ -71,7 +73,11 @@ export function ToolSettingsPage({
       title={t.connections.byAddress.heading}
       description={
         <>
-          <p>{t.connections.byAddress.help}</p>
+          <p>
+            {noCatalogue
+              ? t.connections.byAddress.helpNoList
+              : t.connections.byAddress.help}
+          </p>
           {feature.connections && (
             <p className="mt-2">{t.settings.tools.agentGrantScope}</p>
           )}

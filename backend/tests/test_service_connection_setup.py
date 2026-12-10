@@ -12,8 +12,12 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
 from app.connections.cipher import connections_cipher
+from app.connections.probes import _check_target
 from app.connections.service import ConnectionRefusal, build_service
+from app.connections.sign_in import _entry
+from deerflow.agent_instances.connection_tools import ConnectionRefused
 from deerflow.mcp.service_catalog import load_service_catalog
+from deerflow.mcp.service_connections import ServiceConnectionUnavailable
 from deerflow.persistence.postgres_schema import dsn_with_search_path
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
 
@@ -323,3 +327,25 @@ async def test_offer_rechecks_current_person_setup_and_switches_at_each_call(ins
             db.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject="ana", disabled_at=NOW))
         assert (await tool.ainvoke(call)).artifact is None
         assert connection_suggestion("absent", product="Workspace", channel=None) == (None, "")
+
+
+def test_missing_service_sends_neutral_web_and_model_refusals(installation):
+    build, sessions, _ = installation
+    service = build()
+    unavailable = "This service is not available right now."
+    with sessions.begin() as session:
+        _seed(session, "retained-connection", service="retired", owner="ana")
+    with pytest.raises(ConnectionRefusal) as refused:
+        service.set_enabled("retired", True, "host:operator", operator=True)
+    assert refused.value.reason == "no-longer-offered"
+    assert str(refused.value) == unavailable
+    with pytest.raises(ConnectionRefusal) as refused:
+        _check_target(service, "retired", "personal", "ana")
+    assert refused.value.reason == "no-longer-offered"
+    assert str(refused.value) == unavailable
+    with sessions() as session, pytest.raises(ConnectionRefusal) as refused:
+        _entry(session, service, "retired", "personal", "ana", False)
+    assert refused.value.reason == "no-longer-offered"
+    assert str(refused.value) == unavailable
+    assert str(ConnectionRefused("no-longer-offered")) == unavailable
+    assert str(ServiceConnectionUnavailable("no-longer-offered")) == unavailable

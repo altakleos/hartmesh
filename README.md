@@ -49,6 +49,7 @@ and company connections. Open a service to connect, check, reconnect or
 disconnect it. Administrators open service switches and company connections
 from the same section. Installation operators can supply the
 [service catalogue](deploy/compose/README.md#connections-by-sign-in) from disk.
+Services use the pictures, setup instructions and help supplied by the installation’s service catalogue.
 
 The workspace starts in light mode. Settings → Appearance also offers dark mode
 and a theme that follows your device.

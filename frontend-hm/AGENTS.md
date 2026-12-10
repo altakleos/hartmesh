@@ -456,7 +456,10 @@ answerer. Retry the same transport request. A new answerer needs a new click.
 Settings uses scoped URL history for sections and nested dialogs. Rows reuse
 section queries and permissions. Connections and chat reconnect cards share
 account and role queries. Only the workspace return handler consumes sign-in
-outcomes. Render service details as text. Add by address keeps the MCP config API.
+outcomes. Read service details and category order from the catalogue response. Render
+provider text as text nodes, splitting setup emphasis before filling its placeholders.
+Use the shared service tile and test against the example pack. Add by address keeps
+the MCP config API.
 
 PeoplePicker follows the discovery mode for its hint, keyboard and debounce.
 Directory reads stay scoped to the active browser account and its permissions.

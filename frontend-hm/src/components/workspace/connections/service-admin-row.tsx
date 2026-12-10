@@ -16,25 +16,13 @@ import {
   useConnectionAction,
   useConnectionCopy,
 } from "@/core/connections/hooks";
+import { entryText, fillEntry } from "@/core/connections/presentation";
 import type { ServiceView } from "@/core/connections/types";
 
+
+import { EntryStep, guideLink } from "./entry-step";
 import { ActionDialog, ServiceTile } from "./parts";
 
-function Step({ text }: { text: string }) {
-  return (
-    <>
-      {text
-        .split(/(\*\*[^*]+\*\*)/g)
-        .map((part, i) =>
-          part.startsWith("**") ? (
-            <strong key={i}>{part.slice(2, -2)}</strong>
-          ) : (
-            part
-          ),
-        )}
-    </>
-  );
-}
 export function ServiceAdminRow({
   row,
   others,
@@ -68,27 +56,36 @@ export function ServiceAdminRow({
   const peers = setup
     ? others.filter((s) => s.setup?.client_key === setup.client_key)
     : [];
-  const guide = setup?.setup_guide;
+  const guide = setup?.guide;
+  const steps = guide?.steps ?? [];
+  const addressStep = steps.findIndex((step) => step.return_address);
   const args = {
-    services: list.format(peers.map((s) => s.name)),
-    vendor:
-      guide === "google"
-        ? "Google"
-        : guide === "hubspot"
-          ? "HubSpot"
-          : row.name,
-    step: guide === "google" ? 5 : 2,
+    services: list.format(
+      row.shared?.services ??
+        (peers.length ? peers.map((item) => item.name) : [row.name]),
+    ),
+    vendor: setup?.vendor ?? row.name,
+    step: addressStep + 1,
     scopes: setup?.scopes.join(", ") ?? "",
   };
+  const note = entryText(guide?.note, language);
+  const noteValues = {
+    product: t.pages.appName,
+    vendor: args.vendor,
+    services: args.services,
+  };
+  const stepValues = { ...noteValues, scopes: args.scopes };
   const saved = !!setup && setup.state !== "needed";
   let stateLine = "";
   if (setup) {
     if (setup.state === "refused") stateLine = copy.setup.refused;
     else if (setup.state === "address-changed")
-      stateLine = copy.services.setup.addressChanged;
+      stateLine =
+        addressStep >= 0
+          ? copy.services.setup.addressChanged
+          : copy.services.setup.addressChangedNoStep;
     else stateLine = copy.services.setup[setup.state];
   }
-  const steps = guide ? copy.setup[guide] : null;
   const off = row.status === "off";
   function close() {
     if (dialog === "off") restoreSwitch.current = true;
@@ -100,10 +97,37 @@ export function ServiceAdminRow({
   function change(enabled: boolean) {
     void run((signal) => switchService(row.service_id, enabled, signal), close);
   }
+  const returnAddress = (
+    <div className="space-y-2">
+      <label className="grid gap-1">
+        {copy.setup.returnAddress}
+        <Input value={address ?? ""} readOnly />
+      </label>
+      <p>
+        {addressStep >= 0
+          ? copy.setup.returnAddressHelp
+          : copy.setup.returnAddressHelpNoGuide}
+      </p>
+      <Button
+        type="button"
+        variant="outline"
+        disabled={!address}
+        onClick={() => {
+          if (address)
+            void navigator.clipboard.writeText(address).then(
+              () => toast(t.clipboard.copiedToClipboard),
+              () => setError(copy.actionFailed),
+            );
+        }}
+      >
+        {copy.setup.copy}
+      </Button>
+    </div>
+  );
   return (
     <li className="space-y-2 py-3 text-sm">
       <div className="flex items-center gap-3">
-        <ServiceTile name={row.name} icon={row.icon} />
+        <ServiceTile name={row.name} picture={row.picture} glyph={row.glyph} />
         <div className="min-w-0 flex-1 space-y-1">
           <bdi className="block font-semibold [overflow-wrap:anywhere]">
             {row.name}
@@ -248,41 +272,60 @@ export function ServiceAdminRow({
             );
           }}
         >
-          <p>{fmt(copy.setup.intro, args)}</p>
-          {steps && (
-            <>
-              <ol className="list-decimal space-y-2 pl-6">
-                {Object.entries(steps)
-                  .filter(([key]) => key !== "note")
-                  .map(([key, text]) => (
-                    <li key={key}>
-                      <Step text={fmt(text, args)} />
-                    </li>
-                  ))}
-              </ol>
-              <p>{steps.note}</p>
-              <p>{fmt(copy.setup.wait, args)}</p>
-            </>
+          <p>{fmt(guide ? copy.setup.intro : copy.setup.introNoGuide, args)}</p>
+          {!guide && args.scopes && (
+            <p className="[overflow-wrap:anywhere]">
+              {fmt(copy.setup.scopesNoGuide, args)}
+            </p>
           )}
-          <label className="grid gap-1">
-            {copy.setup.returnAddress}
-            <Input value={address ?? ""} readOnly />
-          </label>
-          <p>{copy.setup.returnAddressHelp}</p>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={!address}
-            onClick={() => {
-              if (address)
-                void navigator.clipboard.writeText(address).then(
-                  () => toast(t.clipboard.copiedToClipboard),
-                  () => setError(copy.actionFailed),
+          {steps.length > 0 && (
+            <ol className="list-decimal space-y-3 pl-6">
+              {steps.map((step, index) => {
+                const href = step.link && guideLink(step.link);
+                return (
+                  <li
+                    key={index}
+                    className="space-y-2 [overflow-wrap:anywhere]"
+                  >
+                    <p>
+                      <EntryStep
+                        text={entryText(step.text, language) ?? ""}
+                        values={stepValues}
+                      />
+                    </p>
+                    {step.link && (
+                      <p>
+                        {href ? (
+                          <a
+                            href={href}
+                            aria-label={fmt(copy.setup.linkNewTab, {
+                              address: step.link.replace(/^https:\/\//i, ""),
+                            })}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            referrerPolicy="no-referrer"
+                            className="control-target text-primary inline-flex items-center underline"
+                          >
+                            {step.link.replace(/^https:\/\//i, "")}
+                          </a>
+                        ) : (
+                          step.link
+                        )}
+                      </p>
+                    )}
+                    {step.return_address && returnAddress}
+                  </li>
                 );
-            }}
-          >
-            {copy.setup.copy}
-          </Button>
+              })}
+            </ol>
+          )}
+          {note && (
+            <p className="[overflow-wrap:anywhere]">
+              {fillEntry(note, noteValues)}
+            </p>
+          )}
+          <p>{fmt(copy.setup.wait, args)}</p>
+          {addressStep < 0 && returnAddress}
           <label className="grid gap-1">
             {copy.setup.clientId}
             <Input

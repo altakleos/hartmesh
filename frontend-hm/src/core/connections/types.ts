@@ -26,6 +26,19 @@ export interface Connection {
   can_cancel_at_service: boolean;
   agent_count: number | null;
 }
+export interface ServiceMark {
+  picture?: string | null;
+  glyph?: string | null;
+}
+export interface ServiceCategory {
+  id: string;
+  name: Localized;
+}
+export interface GuideStep {
+  text: Localized;
+  return_address: boolean;
+  link: string | null;
+}
 export interface ClientSetup {
   client_key: string;
   client: "registered" | "provided";
@@ -40,20 +53,31 @@ export interface ClientSetup {
   client_id?: string | null;
   set_by: string | null;
   set_at: string | null;
-  setup_guide: "google" | "hubspot" | null;
+  vendor?: string;
+  guide?: { steps: GuideStep[]; note: Localized | null } | null;
   scopes: string[];
 }
-export interface ServiceView {
+export interface ServiceView extends ServiceMark {
   service_id: string;
   name: string;
   category: string | null;
-  icon: string | null;
   description: Localized | null;
+  note?: Localized | null;
+  limit_notes?: Record<Scope | "shared_synth", Localized | null>;
+  disconnect_note?: Record<Scope, Localized | null>;
+  shared?: { vendor: string; services: string[] };
   status: "on" | "off" | "being-set-up" | "no-longer-offered";
   offered: { personal: "sign-in" | null; company: "sign-in" | "key" | null };
   limited: Record<Scope | "shared_synth", boolean>;
   setup?: ClientSetup | null;
-  key_fields?: { name: string; label: Localized; secret: boolean }[] | null;
+  key_fields?:
+    | {
+        name: string;
+        label: Localized;
+        secret: boolean;
+        help?: Localized | null;
+      }[]
+    | null;
   unverified?: boolean;
   enabled_by?: string | null;
   enabled_at?: string | null;
@@ -61,6 +85,8 @@ export interface ServiceView {
   company: Connection | Pick<Connection, "state"> | null;
 }
 export interface Connections {
+  catalogue?: "ready" | "none" | "unreadable" | null;
+  categories?: ServiceCategory[];
   services: ServiceView[];
   administrator: boolean;
   sign_in: boolean;

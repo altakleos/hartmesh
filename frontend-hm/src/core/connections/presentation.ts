@@ -1,43 +1,41 @@
 import type {
   Connection,
+  Localized,
+  ServiceCategory,
   ReconnectCard,
   Scope,
   ServiceView,
   Unavailability,
 } from "./types";
 
-const categories = [
-  "mail-and-calendar",
-  "crm",
-  "documents",
-  "projects",
-  "design",
-  "payments",
-  "marketing",
-];
 export function serviceGroups(
   services: ServiceView[],
   scope: Scope | "services",
   reason: Unavailability,
+  categories: ServiceCategory[] = [],
+  locale = "en-US",
 ) {
+  const categoryOrder = new Map(categories.map(({ id }, index) => [id, index]));
   const available = new Map<string, ServiceView[]>();
   const retained = new Map<string, ServiceView[]>();
-  for (const row of services) {
+  for (const row of [...services].sort((a, b) =>
+    a.name.localeCompare(b.name, locale),
+  )) {
     if (
       scope !== "services" &&
       !row[scope] &&
       (reason === "no-secret" || row.status !== "on" || !row.offered[scope])
     )
       continue;
-    const key = row.category ?? "";
+    const key =
+      row.category && categoryOrder.has(row.category) ? row.category : "";
     const groups =
       scope === "company" && row.status !== "on" ? retained : available;
     const group = groups.get(key) ?? [];
     group.push(row);
     groups.set(key, group);
   }
-  const rank = (key: string) =>
-    categories.includes(key) ? categories.indexOf(key) : categories.length;
+  const rank = (key: string) => categoryOrder.get(key) ?? categories.length;
   return [available, retained].flatMap((groups) =>
     Array.from(groups).sort(([a], [b]) => rank(a) - rank(b)),
   );
@@ -141,11 +139,23 @@ export function signInReturnPath(
   const suffix = query.toString();
   return suffix ? pathname + "?" + suffix : pathname;
 }
-export function fill(template: string, args: Record<string, string | number>) {
+export function entryText(
+  value: Localized | null | undefined,
+  language: keyof Localized,
+) {
+  return value?.[language] ?? value?.en;
+}
+
+export function fillEntry(
+  template: string,
+  args: Record<string, string | number>,
+) {
   return template.replace(/\{(\w+)\}/g, (placeholder, key: string) =>
     Object.hasOwn(args, key) ? String(args[key]) : placeholder,
   );
 }
+export const fill = fillEntry;
+
 export function valueIn<T>(
   map: Record<string, T>,
   key: string | null | undefined,

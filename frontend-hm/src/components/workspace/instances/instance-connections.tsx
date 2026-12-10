@@ -29,7 +29,7 @@ import { hasCeiling } from "@/core/agent-instances/presentation";
 import { synthRefusal } from "@/core/agent-instances/refusals";
 import type { SynthView } from "@/core/agent-instances/synths";
 import { useAuth } from "@/core/auth/AuthProvider";
-import { fill } from "@/core/connections/presentation";
+import { entryText, fill, fillEntry } from "@/core/connections/presentation";
 import { useI18n } from "@/core/i18n/hooks";
 import { usePeople } from "@/core/people/hooks";
 
@@ -237,7 +237,8 @@ function ConnectionControls({
                       <ServiceName
                         row={{
                           name: row.service_name,
-                          icon: row.service_id ?? null,
+                          picture: row.picture,
+                          glyph: row.glyph,
                         }}
                       />
                     ) : (
@@ -269,8 +270,19 @@ function ConnectionControls({
                     </p>
                   )}
                   {row.description && <p>{row.description}</p>}
-                  {row.service_id === "gmail" && (
-                    <p>{t.connections.limits.gmail.company}</p>
+                  {row.limited && (
+                    <p className="[overflow-wrap:anywhere]">
+                      {fillEntry(
+                        entryText(
+                          row.limit_note,
+                          locale === "zh-CN" ? "zh" : "en",
+                        ) ?? t.connections.limit.company,
+                        {
+                          service: row.service_name ?? row.name,
+                          product: t.pages.appName,
+                        },
+                      )}
+                    </p>
                   )}
                   {row.given && date && (
                     <p>{by ? copy.givenBy(by, date) : copy.givenOn(date)}</p>
