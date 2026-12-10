@@ -197,7 +197,7 @@ function Alert({
 
 function AdministratorSpaceNotice() {
   const { t } = useI18n();
-  const { providerName, supportURL } = useBranding();
+  const { providerName, supportURL } = useBranding({ enabled: false });
   return (
     <>
       <p>
@@ -205,7 +205,11 @@ function AdministratorSpaceNotice() {
           providerName ?? t.agentInstances.providerFallback,
         )}
       </p>
-      <ProviderSupportLink provider={providerName} supportURL={supportURL} />
+      <ProviderSupportLink
+        provider={providerName}
+        supportURL={supportURL}
+        className="control-target inline-flex items-center"
+      />
     </>
   );
 }

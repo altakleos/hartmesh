@@ -61,12 +61,16 @@ async function mockExport(page: Page, status: AccountExportStatus | null) {
   return state;
 }
 
-async function openFromMenu(page: Page) {
+async function openAccountMenu(page: Page) {
   await page.goto("/workspace/chats/new");
   if ((page.viewportSize()?.width ?? 1280) < 1024) {
     await page.locator("[data-sidebar='trigger']:visible").first().click();
   }
   await page.getByRole("button", { name: /Settings and more/ }).click();
+}
+
+async function openFromMenu(page: Page) {
+  await openAccountMenu(page);
   const entry = page.getByRole("button", { name: title, exact: true });
   await entry.click();
   await expect(
@@ -210,6 +214,53 @@ test(
     await expect(settings).toBeVisible();
     await expect(entry).toBeFocused();
     await expect(page).toHaveURL(/settings=account/);
+  },
+);
+
+test(
+  "keeps the administrator support link pressable without another feature request",
+  { tag: "@phone" },
+  async ({ page }) => {
+    await mockExport(page, {
+      ...baseStatus,
+      state: "failed",
+      error: { code: "no_space", detail: "synthetic server detail" },
+      parts: [],
+    });
+    let featureReads = 0;
+    await page.route("**/api/features", (route) => {
+      featureReads += 1;
+      return route.fulfill({
+        json: {
+          agents_api: { enabled: false },
+          branding: {
+            provider: {
+              display_name: "Example Provider",
+              support_url: "https://support.example.test/",
+            },
+          },
+        },
+      });
+    });
+    await openAccountMenu(page);
+    const entry = page.getByRole("button", { name: title, exact: true });
+    await expect.poll(() => featureReads).toBeGreaterThan(0);
+    await expect(entry).toBeVisible();
+    const before = featureReads;
+    await entry.click();
+    const sheet = page.getByRole("dialog", { name: title, exact: true });
+    const link = sheet.getByRole("link", { name: /Example Provider/ });
+    await expect(link).toHaveAttribute("href", "https://support.example.test/");
+    await expect(link).toBeVisible();
+    expect(
+      await link.evaluate((node) => {
+        const minimum = matchMedia("(width < 768px), (pointer: coarse)").matches
+          ? 44
+          : 36;
+        return node.getBoundingClientRect().height >= minimum;
+      }),
+    ).toBe(true);
+    expect(featureReads).toBe(before);
   },
 );
 
