@@ -43,7 +43,6 @@ export interface GuideStep {
 export interface ClientSetup {
   client_key: string;
   client: "registered" | "provided";
-  vendor?: string;
   state:
     | "ready"
     | "registers"

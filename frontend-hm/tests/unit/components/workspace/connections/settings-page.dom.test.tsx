@@ -590,7 +590,8 @@ describe("changed service destinations", () => {
   const mail: ServiceView = {
     name: "Sample Mail",
     service_id: "sample-mail",
-    icon: null,
+    picture: null,
+    glyph: null,
     category: null,
     description: null,
     status: "on",
@@ -652,7 +653,7 @@ describe("changed service destinations", () => {
         setup: {
           ...setup.setup!,
           client_key: "sample-suite",
-          setup_guide: null,
+          guide: null,
           vendor: "Sample Suite",
           state: "service-moved",
         },
