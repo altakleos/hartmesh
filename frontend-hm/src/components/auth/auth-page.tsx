@@ -26,7 +26,7 @@ export function AuthPage({
       >
         <section className="mx-auto w-full max-w-[352px] space-y-4">
           {t.pages.appName && (
-            <div className="mb-6 flex min-w-0 items-center gap-3">
+            <div className="mb-6 flex min-w-0 items-center gap-3 [&_img]:size-8 [&_img]:shrink-0">
               <ProductLogo />
               <p className="min-w-0 font-serif text-2xl leading-tight font-bold wrap-anywhere">
                 {t.pages.appName}
