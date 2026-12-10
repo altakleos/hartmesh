@@ -72,7 +72,11 @@ function CatalogueNotice({
             : copy.catalogue.none,
         )}
       </p>
-      <ProviderSupportLink provider={providerName} supportURL={supportURL} />
+      <ProviderSupportLink
+        provider={providerName}
+        supportURL={supportURL}
+        className="control-target inline-flex items-center"
+      />
       <p>{t.agentInstances.unavailable.reference(reference)}</p>
     </aside>
   );
