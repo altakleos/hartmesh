@@ -21,7 +21,7 @@ from app.connections.cipher import connections_cipher
 from app.connections.store import ConnectionRefusal, ConnectionStore, unavailable
 from app.gateway.provider_keys.cipher import WrappingKeyInvalid
 from deerflow.config.extensions_config import ExtensionsConfig, read_raw_extensions_config
-from deerflow.mcp.service_catalog import ServiceEntry, configured_service_catalog
+from deerflow.mcp.service_catalog import ServiceEntry, configured_service_catalog, load_service_catalog
 from deerflow.mcp.service_pack import pack_summary
 from deerflow.persistence.agents.sql import get_sync_sessionmaker
 from deerflow.persistence.json_compat import dumps_json_safe
@@ -625,7 +625,7 @@ def build_service(config, *, environ=None, sessions=None, catalog=None, read_ext
     from deerflow.config.product_identity import identity_for
 
     return ConnectionService(
-        ConnectionStore(sessions, cipher, catalog or configured_service_catalog(config, verification=verification)),
+        ConnectionStore(sessions, cipher, catalog or configured_service_catalog(config, verification=verification, packaged_loader=load_service_catalog)),
         verification=verification,
         return_address=_return_address(getattr(settings, "public_base_url", None)),
         secret=secret,

@@ -89,7 +89,7 @@ def test_unknown_grant_entries_are_inert_and_preserved(tmp_path, monkeypatch):
     assert stored["agentConnections"]["agents"]["employee"][key] == entries[key]
     connections.change_grant("employee", a["id"], "alice", give=False)
     assert key not in json.loads(file.read_text())["agentConnections"]["agents"]["employee"]
-    assert connections.list_connections("employee", manager=False) == [{"name": "b", "service_name": None, "host": "b.example.com"}]
+    assert connections.list_connections("employee", manager=False) == [{"name": "b", "service_name": None, "host": "b.example.com", "picture": None, "glyph": None}]
 
 
 def test_embedded_registry_writes_mask_only_binding_and_retire_replacements(tmp_path, monkeypatch):

@@ -308,16 +308,16 @@ _current: ServiceCatalog | None = None
 _catalogue_lock = Lock()
 
 
-def configured_service_catalog(config, *, verification: bool) -> ServiceCatalog:
+def configured_service_catalog(config, *, verification: bool, packaged_loader) -> ServiceCatalog:
     path = getattr(getattr(config, "product_pack", None), "path", None)
     # Utility and test configurations without a pack can still select either
     # verification view. The Gateway publishes the one it actually uses.
     if path is None:
-        return catalogue_with_fallback(None, verification=verification)
+        return catalogue_with_fallback(None, verification=verification, packaged_loader=packaged_loader)
     global _configured
     with _catalogue_lock:
         if _configured is None:
-            _configured = catalogue_with_fallback(path, verification=verification)
+            _configured = catalogue_with_fallback(path, verification=verification, packaged_loader=packaged_loader)
         return _configured
 
 
@@ -343,11 +343,11 @@ def reset_configured_service_catalog() -> None:
         _configured = None
 
 
-def catalogue_with_fallback(path: str | Path | None, *, verification: bool) -> ServiceCatalog:
+def catalogue_with_fallback(path: str | Path | None, *, verification: bool, packaged_loader=load_service_catalog) -> ServiceCatalog:
     catalogue = load_service_pack(path, verification=verification)
     if catalogue.report.state != "none":
         return catalogue
-    legacy = load_service_catalog(verification=verification)
+    legacy = packaged_loader(verification=verification)
     catalogue = ServiceCatalog(list(legacy.valid_entries()), legacy.invalid_ids, verification=verification)
     catalogue.report = PackReport(str(path) if path else None)
     catalogue.packaged = True
