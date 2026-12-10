@@ -395,11 +395,13 @@ row. Newly added connection or grant tables must start empty. Use
 `way_back=snapshot` when either schema is introduced. The candidate then writes
 new credential data and, where applicable, a personal synth grant. The restored
 older image must recover exactly the saved rows, definitions and grants. The
-evidence includes counts and digests. On an image with a service catalogue,
-the rehearsal compares its packaged bytes with the selected candidate commit,
-checks operator, administrator and member views, and attempts to enable each
-undated service on the running Gateway. Its normal configuration must refuse
-every undated service and keep newly introduced switches off.
+evidence includes counts and digests. The rehearsal installs the example pack
+from the selected candidate commit and compares its digest with the installed
+Gateway's `cn pack` report. It checks operator, administrator and member views
+and attempts to enable each undated entry. The Gateway must refuse each of them
+and leave newly introduced switches off. The rehearsal then restarts the
+candidate without the pack, checks retained rows and saves a connection by
+address. It restores the example pack and checks that the earlier view returns.
 
 The `agents` job also opens a separate populated SQLite database using the
 older, candidate, then older backend image. Each runs its installed migrations
