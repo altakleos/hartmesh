@@ -174,6 +174,19 @@ async def test_key_binding_preserves_path_changes_and_refuses_a_different_host(p
         await service_credentials.authorized_operation(runtime.stored_definitions()[PAY], operation)
     operation.assert_not_awaited()
 
+    restored = install(sessions, pack)
+    assert restored.service_view(PAY, ACTOR, True)["company"]["state"] == "connected"
+    await service_credentials.authorized_operation(runtime.stored_definitions()[PAY], operation)
+    operation.assert_awaited_once()
+
+    moved = install(sessions, moved_pack)
+    await probes.put_key(moved, PAY, ACTOR, values)
+    assert connection(sessions, PAY).issued_hosts == connection_hosts(moved.catalog.entry(PAY))
+    assert moved.service_view(PAY, ACTOR, True)["company"]["state"] == "connected"
+    operation.reset_mock()
+    await service_credentials.authorized_operation(runtime.stored_definitions()[PAY], operation)
+    operation.assert_awaited_once()
+
 
 @pytest.mark.asyncio
 async def test_registered_clients_remain_unbound_and_register_again_after_a_move(pack, sessions, fake_provider, tmp_path):
