@@ -134,7 +134,7 @@ test("an unreadable session offers support immediately below the notice", async 
   await popup.close();
 });
 
-test("About keeps the configured support line", async ({
+test("About shows the configured support row only to administrators", async ({
   page,
   context,
   baseURL,
@@ -143,13 +143,49 @@ test("About keeps the configured support line", async ({
     { name: "access_token", value: "blocking-screen-session", url: baseURL! },
   ]);
   mockLangGraphAPI(page, { threads: [] });
+  let administrator = false;
+  await page.route("**/api/v1/auth/me", (route) =>
+    route.fulfill({
+      json: {
+        id: administrator ? "administrator" : "default",
+        email: administrator
+          ? "administrator@example.test"
+          : "member@example.test",
+        system_role: administrator ? "admin" : "user",
+      },
+    }),
+  );
   await page.goto("/workspace/chats/new?settings=about");
-  const support = await expectSupport(page);
+  const dialog = page.getByRole("dialog", { name: "About", exact: true });
   await expect(
-    page
-      .getByRole("dialog")
-      .getByRole("link", { name: "Example Provider support" }),
+    dialog.getByText("If something is wrong or missing, ask an administrator."),
   ).toBeVisible();
+  const support = dialog.getByRole("link", {
+    name: "Opens Example Provider's support page",
+    exact: true,
+  });
+  await expect(support).toHaveCount(0);
+  await expect(dialog.getByText(/Example Provider/)).toHaveCount(0);
+
+  administrator = true;
+  await context.addCookies([
+    {
+      name: "access_token",
+      value: "administrator-screen-session",
+      url: baseURL!,
+    },
+  ]);
+  await page.goto("/workspace/chats/new?settings=about");
+  await expect(
+    dialog.getByText("Provided to your company by Example Provider."),
+  ).toBeVisible();
+  await expect(support).toHaveCount(1);
+  await expect(support).toBeVisible();
+  await expect(support).toHaveText("Service and support");
+  await expect(support).toHaveAttribute(
+    "href",
+    "https://support.example.test/",
+  );
   await expect(support).toHaveAttribute("referrerpolicy", "no-referrer");
 });
 
