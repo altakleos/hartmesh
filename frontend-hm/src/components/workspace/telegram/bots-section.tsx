@@ -1,6 +1,7 @@
 "use client";
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { InfoIcon } from "lucide-react";
+import { useSearchParams } from "next/navigation";
 import { Fragment, useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -25,6 +26,7 @@ import {
   MESSAGE_SETTINGS_SHOWN,
   rowOf,
   sectionNoticeOf,
+  telegramNeedsCompanySetup,
   targetRowsOf,
 } from "@/core/telegram-bots/rows";
 import { telegramText } from "@/core/telegram-bots/text";
@@ -36,7 +38,11 @@ import { TelegramInstanceSettingsRow } from "./instance-settings-row";
 import { TelegramRemovedNotices } from "./removed-notices";
 import { TelegramRowDialog, type TelegramRowDialogState } from "./row-dialogs";
 import { TelegramSettingsBlock } from "./settings-block";
-import { openTelegramSetup, useTelegramPageState } from "./setup-dialog-store";
+import {
+  openTelegramSetup,
+  telegramHistoryState,
+  useTelegramPageState,
+} from "./setup-dialog-store";
 import { TelegramTokenDialog } from "./token-dialog";
 
 const LIST_INTERVAL_MS = 10_000;
@@ -54,9 +60,9 @@ export function TelegramBotsSection() {
   const list = useTelegramBots({ refetchInterval: LIST_INTERVAL_MS });
   const now = useTelegramClock();
   const { replaced } = useTelegramPageState();
+  const [status, setStatus] = useState("");
+  const [focusTarget, setFocusTarget] = useState<string | null>(null);
   const [dialog, setDialog] = useState<TelegramRowDialogState | null>(null);
-  const router = useRouter();
-  const pathname = usePathname();
   const searchParams = useSearchParams();
   const data = list.data;
   const missingList = data === undefined;
@@ -76,7 +82,9 @@ export function TelegramBotsSection() {
     bots,
     instances: discovery.instances,
   });
-  const wanted = searchParams.get("telegram");
+  const wanted = searchParams.has("telegram_setup")
+    ? null
+    : searchParams.get("telegram");
   const wantedRow = rows.find(
     ({ target }) => target !== null && telegramTargetOf(target) === wanted,
   );
@@ -101,10 +109,14 @@ export function TelegramBotsSection() {
       )
         return;
     }
+    const cleared = new URL(window.location.href);
+    if (cleared.searchParams.has("telegram_setup")) return;
+    cleared.searchParams.delete("telegram");
+    window.history.replaceState(telegramHistoryState(), "", cleared);
     if (row?.bot) {
-      const element = document.querySelector<HTMLElement>(
-        `[data-telegram-target="${wanted}"]`,
-      );
+      const element = [
+        ...document.querySelectorAll<HTMLElement>("[data-telegram-target]"),
+      ].find((element) => element.dataset.telegramTarget === wanted);
       element?.scrollIntoView();
       element?.focus();
     } else if (row?.target && blocked === null) {
@@ -127,12 +139,6 @@ export function TelegramBotsSection() {
         });
       }
     }
-    const next = new URLSearchParams(searchParams);
-    next.delete("telegram");
-    const suffix = next.toString();
-    router.replace(suffix ? `${pathname}?${suffix}` : pathname, {
-      scroll: false,
-    });
     // Runs when the address or the first answer arrives, and only then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -143,8 +149,56 @@ export function TelegramBotsSection() {
     wantedDetail.status,
   ]);
 
+  useEffect(() => {
+    if (!focusTarget) return;
+    const card = [
+      ...document.querySelectorAll<HTMLElement>("[data-telegram-target]"),
+    ].find((element) => element.dataset.telegramTarget === focusTarget);
+    const connect = card?.querySelector<HTMLButtonElement>(
+      "[data-telegram-connect]",
+    );
+    if (connect) {
+      connect.focus();
+      setFocusTarget(null);
+    }
+  }, [focusTarget, data]);
+
   if (!feature.known) {
     return null;
+  }
+
+  const setupNeeded = telegramNeedsCompanySetup(feature);
+  if (setupNeeded && !data && !list.isError) {
+    return <p className="text-muted-foreground text-sm">{t.common.loading}</p>;
+  }
+  if (data && !bots.length && setupNeeded) {
+    return (
+      <div
+        className="bg-accent flex items-start gap-2 rounded-lg p-3 text-sm"
+        data-testid="telegram-notice"
+        role="status"
+      >
+        <InfoIcon className="text-primary mt-0.5 size-4 shrink-0" aria-hidden />
+        <div className="space-y-2">
+          <p>{strings.unavailable.notSetUp}</p>
+          {reader.admin ? (
+            <>
+              <p>
+                {strings.unavailable.setupAskProvider({
+                  provider: reader.provider,
+                })}
+              </p>
+              <ProviderSupportLink
+                provider={providerName}
+                supportURL={supportURL}
+              />
+            </>
+          ) : (
+            <p>{strings.unavailable.setupAskAdmin}</p>
+          )}
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -177,10 +231,14 @@ export function TelegramBotsSection() {
           ) : null}
         </div>
       ) : null}
-      <header className="space-y-2">
-        <h2 className="text-lg font-semibold">{strings.list.title}</h2>
-        <p className="text-muted-foreground text-sm">{strings.list.intro}</p>
-      </header>
+      <p className="text-sm">
+        {agents.length
+          ? strings.list.introWithCustomAgents
+          : strings.list.intro}
+      </p>
+      <p aria-live="polite" className={status ? "text-ok text-sm" : "sr-only"}>
+        {status}
+      </p>
       <TelegramRemovedNotices events={data?.removed_bots ?? []} />
       {data === undefined && !list.isError ? (
         <p className="text-muted-foreground text-sm">{t.common.loading}</p>
@@ -216,6 +274,7 @@ export function TelegramBotsSection() {
                   now={now}
                   replaced={row.bot ? replaced.has(row.bot.id) : false}
                   onDialog={setDialog}
+                  onStatus={setStatus}
                 />
               </Fragment>
             ) : (
@@ -225,6 +284,7 @@ export function TelegramBotsSection() {
                 disabledBecause={blocked}
                 now={now}
                 onDialog={setDialog}
+                onStatus={setStatus}
                 view={rowOf({
                   name: row.name,
                   bot: row.bot,
@@ -299,6 +359,15 @@ export function TelegramBotsSection() {
         <TelegramRowDialog
           dialog={dialog}
           onClose={() => closeDialog(dialog)}
+          onSuccess={(message, bot) => {
+            setStatus(message);
+            if (dialog.kind === "remove" && bot) {
+              const row = rows.find(
+                (candidate) => candidate.bot?.id === bot.id,
+              );
+              if (row?.target) setFocusTarget(telegramTargetOf(row.target));
+            }
+          }}
           onPasteToken={(bot: Bot, name: string) =>
             setDialog({ kind: "token", bot, name })
           }

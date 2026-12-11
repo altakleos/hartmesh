@@ -15,6 +15,7 @@ import {
   rowOf,
   sectionNoticeOf,
   shortStateOf,
+  telegramNeedsCompanySetup,
 } from "@/core/telegram-bots/rows";
 import { telegramText } from "@/core/telegram-bots/text";
 import { telegramTargetOf } from "@/core/telegram-bots/web-pages";
@@ -62,6 +63,8 @@ export function TelegramAgentCardButton({ name }: { name: string }) {
     );
   }
 
+  if (!data?.bots.length && telegramNeedsCompanySetup(feature)) return null;
+
   const blocked =
     sectionNoticeOf(feature, false) !== null ||
     (data !== undefined && data.limits.used >= data.limits.per_person);
@@ -77,7 +80,7 @@ export function TelegramAgentCardButton({ name }: { name: string }) {
         className="h-8 w-8"
         aria-label={title}
         disabled={blocked}
-        onClick={() => openTelegramSetup(target)}
+        onClick={(event) => openTelegramSetup(target, event.currentTarget)}
       >
         <ChannelProviderIcon provider="telegram" className="size-3.5" />
       </Button>
