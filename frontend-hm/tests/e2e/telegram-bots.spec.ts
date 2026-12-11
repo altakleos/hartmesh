@@ -13,7 +13,7 @@ import { mockLangGraphAPI, type MockThread } from "./utils/mock-api";
 const strings = enUS.telegramBots;
 const READY = { enabled: true, bots: "ready", reason: null };
 const NAME = strings.chatName;
-const OPEN_CHAT = strings.action.openChat({ name: NAME });
+const OPEN_CHAT = strings.action.openChat;
 const DEEP_LINK = "/workspace?settings=channels";
 // Built at run time: no tracked file may hold text of a token's shape.
 const TOKEN = `${"1".repeat(9)}:${"A".repeat(35)}`;
@@ -172,7 +172,9 @@ async function mockTelegram(
 }
 
 const section = (page: Page) =>
-  page.getByRole("heading", { name: strings.list.title });
+  page
+    .getByText(strings.list.intro, { exact: true })
+    .or(page.getByText(strings.list.introWithCustomAgents, { exact: true }));
 const paste = (page: Page, text: string) =>
   page.getByLabel(strings.setup.step2.label).evaluate((input, value) => {
     const data = new DataTransfer();
@@ -195,6 +197,16 @@ async function openSetup(page: Page) {
     .click();
 }
 
+async function openCreateStep(page: Page) {
+  await page
+    .getByRole("button", { name: strings.setup.continue, exact: true })
+    .click();
+}
+
+async function openPasteStep(page: Page) {
+  await page.getByText(strings.setup.step1.haveToken, { exact: true }).click();
+}
+
 test.describe("Telegram bots", () => {
   test("first bot: paste to Done, with the paragraph shown once", async ({
     page,
@@ -210,10 +222,17 @@ test.describe("Telegram bots", () => {
       },
     });
     await openSetup(page);
-    await expect(page.getByText(strings.setup.before.title)).toBeVisible();
+    await expect(
+      page.getByRole("heading", {
+        name: strings.setup.before.title,
+        exact: true,
+      }),
+    ).toBeVisible();
     await expect(
       page.getByText(/after you agree to that service/),
     ).toBeVisible();
+    await openCreateStep(page);
+    await openPasteStep(page);
 
     await paste(page, `Use this token: ${TOKEN}`);
     await expect(page.getByRole("link", { name: OPEN_CHAT })).toHaveAttribute(
@@ -244,6 +263,8 @@ test.describe("Telegram bots", () => {
     const answers: Telegram["answers"] = {};
     await mockTelegram(page, { answers });
     await openSetup(page);
+    await openCreateStep(page);
+    await openPasteStep(page);
 
     await paste(page, "not a token");
     await expect(page.getByText(strings.refusal.format)).toBeVisible();
@@ -273,6 +294,8 @@ test.describe("Telegram bots", () => {
     };
     const state = await mockTelegram(page, { answers });
     await openSetup(page);
+    await openCreateStep(page);
+    await openPasteStep(page);
     await paste(page, TOKEN);
     await page.getByRole("button", { name: strings.action.useHere }).click();
     await expect(page.getByText(strings.token.pasteOnceMore)).toBeVisible();
@@ -302,6 +325,8 @@ test.describe("Telegram bots", () => {
     });
     await mockTelegram(page);
     await openSetup(page);
+    await openCreateStep(page);
+    await openPasteStep(page);
     await expect(page.getByText(strings.setup.timezone.ask)).toBeVisible();
     await expect(page.getByLabel(strings.setup.step2.label)).toBeDisabled();
   });
@@ -325,6 +350,66 @@ test.describe("Telegram bots", () => {
     );
   });
 
+  test(
+    "closing completed setup focuses the connected bot's first action",
+    { tag: "@phone" },
+    async ({ page }) => {
+      const state = await mockTelegram(page, {
+        answers: {
+          "POST ": () => {
+            state.bots = [bot({ ...WAITING })];
+            state.settings = SETTINGS;
+            return [201, { bot: state.bots[0], connect: CONNECT }];
+          },
+        },
+      });
+      await openSetup(page);
+      await openCreateStep(page);
+      await openPasteStep(page);
+      await paste(page, TOKEN);
+      const setup = page.locator(".telegram-setup-dialog");
+      await expect(setup.getByRole("link", { name: OPEN_CHAT })).toBeVisible();
+      state.bots = [bot()];
+      await expect(
+        setup.getByRole("heading", {
+          name: strings.setup.done.title({ name: NAME }),
+        }),
+      ).toBeFocused({ timeout: 10_000 });
+      await page.keyboard.press("Escape");
+      await expect(setup).toHaveCount(0);
+      await expect(
+        page.locator('[data-telegram-target="chat"]').getByRole("link", {
+          name: strings.action.open,
+          exact: true,
+        }),
+      ).toBeFocused();
+    },
+  );
+
+  test(
+    "replacing an expired setup link focuses Open the chat",
+    { tag: "@phone" },
+    async ({ page }) => {
+      const state = await mockTelegram(page, {
+        bots: [bot({ ...WAITING, connect_expires_at: "2020-01-01T00:00:00Z" })],
+        answers: {
+          "POST /link-a/connect": () => {
+            state.bots = [bot({ ...WAITING })];
+            return [200, CONNECT];
+          },
+        },
+      });
+      await page.goto(`${DEEP_LINK}&telegram=chat&telegram_setup=1`);
+      const setup = page.locator(".telegram-setup-dialog");
+      const renew = setup.getByRole("button", { name: strings.action.newLink });
+      await renew.click();
+      const link = setup.getByRole("link", { name: OPEN_CHAT });
+      await expect(link).toHaveAttribute("href", CONNECT.url);
+      await expect(link).toBeFocused();
+      await expect(renew).toHaveCount(0);
+    },
+  );
+
   test("QR codes at desktop width only", async ({ page }) => {
     const images: string[] = [];
     page.on("request", (request) => {
@@ -341,10 +426,12 @@ test.describe("Telegram bots", () => {
       },
     });
     await openSetup(page);
+    await openCreateStep(page);
     await page.getByRole("button", { name: strings.setup.onPhoneLink }).click();
     await expect(
       page.getByRole("img", { name: strings.setup.onPhoneQr }),
     ).toBeVisible();
+    await openPasteStep(page);
     await paste(page, TOKEN);
     await expect(
       page.getByRole("img", { name: strings.setup.step3.qr }),
@@ -556,7 +643,7 @@ test.describe("Telegram bots", () => {
 
     await menu.click();
     await page
-      .getByRole("menuitem", { name: strings.action.otherAccount })
+      .getByRole("button", { name: strings.action.otherAccount })
       .click();
     await page
       .getByRole("button", { name: strings.confirm.otherAccount.button })
@@ -576,7 +663,7 @@ test.describe("Telegram bots", () => {
     await expect(page.getByRole("link", { name: OPEN_CHAT })).toHaveCount(0);
 
     await menu.click();
-    await page.getByRole("menuitem", { name: strings.action.remove }).click();
+    await page.getByRole("button", { name: strings.action.remove }).click();
     await page
       .getByRole("alertdialog")
       .getByRole("button", { name: strings.confirm.remove.button })
@@ -694,38 +781,185 @@ test.describe("Telegram bots", () => {
     }).toPass();
   });
 
-  test("off, secret missing, moved, copy running: notice and no button", async ({
-    page,
-  }) => {
-    for (const [telegram, sentence] of [
-      [
-        { enabled: false, bots: "unavailable", reason: "off" },
-        /Telegram is switched off for your company/,
-      ],
-      [
-        { enabled: true, bots: "unavailable", reason: "secret-missing" },
-        strings.unavailable.secretMissing,
-      ],
-      [
-        { enabled: true, bots: "unavailable", reason: "host-changed" },
-        /confirms which server should connect to Telegram/,
-      ],
-      [
-        { enabled: true, bots: "unavailable", reason: "polled-elsewhere" },
-        strings.unavailable.polledElsewhere,
-      ],
-    ] as const) {
-      await page.unrouteAll({ behavior: "ignoreErrors" });
-      await mockTelegram(page, { telegram });
+  test(
+    "off, secret missing, moved, copy running: notice and no button",
+    { tag: "@phone" },
+    async ({ page }) => {
+      for (const [telegram, sentence] of [
+        [
+          { enabled: false, bots: "unavailable", reason: "off" },
+          strings.unavailable.notSetUp,
+        ],
+        [
+          { enabled: true, bots: "unavailable", reason: "secret-missing" },
+          strings.unavailable.notSetUp,
+        ],
+        [
+          { enabled: true, bots: "unavailable", reason: "host-changed" },
+          /confirms which server should connect to Telegram/,
+        ],
+        [
+          { enabled: true, bots: "unavailable", reason: "polled-elsewhere" },
+          strings.unavailable.polledElsewhere,
+        ],
+      ] as const) {
+        await page.unrouteAll({ behavior: "ignoreErrors" });
+        await mockTelegram(page, { telegram });
+        await page.goto(DEEP_LINK);
+        await expect(page.getByTestId("telegram-notice")).toContainText(
+          sentence,
+        );
+        const connect = page.getByRole("button", {
+          name: strings.action.connect,
+          exact: true,
+        });
+        if (telegram.reason === "off" || telegram.reason === "secret-missing") {
+          await expect(connect).toHaveCount(0);
+          await expect(section(page)).toHaveCount(0);
+          await expect(page.getByText(/Reference for support/)).toHaveCount(0);
+        } else {
+          await expect(connect.first()).toBeDisabled();
+        }
+      }
+    },
+  );
+
+  test(
+    "shows a full card with a local time and a lasting removal announcement",
+    { tag: "@phone" },
+    async ({ page }) => {
+      await page.setViewportSize({ width: 360, height: 640 });
+      const message = new Date();
+      message.setHours(16, 0, 0, 0);
+      const state = await mockTelegram(page, {
+        bots: [bot({ last_update_at: message.toISOString() })],
+        answers: {
+          "DELETE /link-a": () => {
+            state.bots = [];
+            return [204, undefined];
+          },
+        },
+      });
       await page.goto(DEEP_LINK);
-      await expect(page.getByTestId("telegram-notice")).toContainText(sentence);
+      const card = page.locator('[data-telegram-target="chat"]');
+      const chat = card.getByRole("link", { name: strings.action.open });
+      const menu = card.getByRole("button", {
+        name: strings.row.menu({ name: NAME }),
+      });
+      await expect(
+        card.getByText(strings.state.connected({ telegramName: "Rosa" })),
+      ).toBeVisible();
+      const localTime = await page.evaluate(
+        (value) =>
+          new Intl.DateTimeFormat("en-US", {
+            hour: "numeric",
+            minute: "2-digit",
+          }).format(new Date(value)),
+        message.toISOString(),
+      );
+      await expect(
+        card.getByText(strings.row.lastToday({ time: localTime })),
+      ).toBeVisible();
+      const bounds = (await card.boundingBox())!;
+      const chatBounds = (await chat.boundingBox())!;
+      const menuBounds = (await menu.boundingBox())!;
+      expect(chatBounds.width + menuBounds.width).toBeGreaterThan(
+        bounds.width - 48,
+      );
+      expect(chatBounds.height).toBeGreaterThanOrEqual(44);
+      expect(menuBounds.height).toBeGreaterThanOrEqual(44);
+
+      const earlier = new Date(message);
+      earlier.setMonth(earlier.getMonth() - 2, 5);
+      state.bots = [bot({ last_update_at: earlier.toISOString() })];
+      await page.reload();
+      const localDate = await page.evaluate(
+        (value) =>
+          new Intl.DateTimeFormat("en-US", {
+            month: "short",
+            day: "numeric",
+          }).format(new Date(value)),
+        earlier.toISOString(),
+      );
+      await expect(
+        card.getByText(
+          strings.row.lastUsed({ date: localDate, time: localTime }),
+        ),
+      ).toBeVisible();
+      await menu.click();
+      const actions = page.getByRole("dialog", {
+        name: strings.row.menuTitle({ name: NAME }),
+      });
+      const names = await actions.getByRole("button").allTextContents();
+      expect(names.filter((name) => name !== "Close")).toEqual([
+        strings.action.pasteToken,
+        strings.action.applyProfile,
+        strings.action.otherAccount,
+        strings.action.remove,
+      ]);
+      await actions
+        .getByRole("button", { name: strings.action.remove })
+        .click();
+      await page
+        .getByRole("alertdialog")
+        .getByRole("button", { name: strings.confirm.remove.button })
+        .click();
       await expect(
         page
-          .getByRole("button", { name: strings.action.connect, exact: true })
-          .first(),
-      ).toBeDisabled();
-    }
-  });
+          .locator('[aria-live="polite"]')
+          .filter({ hasText: strings.toast.removed }),
+      ).toBeVisible();
+      await expect(
+        card.getByRole("button", { name: strings.action.connect }),
+      ).toBeFocused();
+    },
+  );
+
+  test(
+    "keeps setup within the window at compact widths and in both themes",
+    { tag: "@phone" },
+    async ({ page }) => {
+      await mockTelegram(page);
+      for (const [width, height] of [
+        [320, 640],
+        [360, 480],
+        [375, 640],
+        [768, 800],
+        [1280, 800],
+      ]) {
+        await page.setViewportSize({ width: width!, height: height! });
+        for (const theme of ["light", "dark"]) {
+          await page.emulateMedia({ colorScheme: theme as "light" | "dark" });
+          await openSetup(page);
+          const sheet = page.locator(".telegram-setup-dialog");
+          const foot = sheet.locator('[data-slot="dialog-footer"]');
+          const check = async (name: string) => {
+            const control = foot.getByRole("button", { name, exact: true });
+            await expect(control).toBeInViewport({ ratio: 1 });
+            const size = (await control.boundingBox())!;
+            expect(size.height).toBeGreaterThanOrEqual(36);
+            const geometry = await sheet.evaluate((element) => ({
+              width: element.getBoundingClientRect().width,
+              height: element.getBoundingClientRect().height,
+              overflow: element.scrollWidth - element.clientWidth,
+            }));
+            expect(geometry.width).toBeLessThanOrEqual(width!);
+            expect(geometry.height).toBeLessThanOrEqual(height! - 23.9);
+            expect(geometry.overflow).toBeLessThanOrEqual(1);
+          };
+          await check(strings.setup.continue);
+          await openCreateStep(page);
+          await check(strings.setup.step1.open);
+          await openPasteStep(page);
+          await check(strings.setup.step2.paste);
+          await page.goBack();
+          await expect(sheet).toHaveCount(0);
+          await expect(page).not.toHaveURL(/telegram=/);
+          await expect(section(page)).toBeVisible();
+        }
+      }
+    },
+  );
 
   test("administrator sees counts and no username", async ({ page }) => {
     await mockTelegram(page, { bots: [bot()] });
@@ -830,7 +1064,163 @@ test.describe("Telegram bots", () => {
     await expect(card).toHaveCount(0);
   });
 
-  test("a link that names a row opens its set-up and leaves the address clean", async ({
+  test(
+    "keeps one setup step, focus and the Telegram target through reloads",
+    { tag: "@phone" },
+    async ({ page }) => {
+      await page.setViewportSize({ width: 360, height: 640 });
+      await page.addInitScript((token) => {
+        Object.defineProperty(navigator, "clipboard", {
+          configurable: true,
+          value: {
+            writeText: async (text: string) => {
+              localStorage.setItem("test-copied-username", text);
+            },
+            readText: async () => token,
+          },
+        });
+      }, TOKEN);
+      const opened: string[] = [];
+      await page.context().route("https://t.me/**", async (route) => {
+        opened.push(route.request().url());
+        await route.fulfill({ body: "Telegram fixture" });
+      });
+      const state = await mockTelegram(page, {
+        answers: {
+          "POST ": () => {
+            state.bots = [bot({ ...WAITING })];
+            state.settings = SETTINGS;
+            return [201, { bot: state.bots[0], connect: CONNECT }];
+          },
+        },
+      });
+      const step = (title: string) =>
+        page.getByRole("heading", { name: title, exact: true });
+      const foot = page.locator(
+        '[data-slot="dialog-content"].telegram-setup-dialog > [data-slot="dialog-footer"]',
+      );
+      const close = page
+        .locator(".telegram-setup-dialog")
+        .getByRole("button", { name: "Close", exact: true });
+
+      await openSetup(page);
+      await expect(step(strings.setup.before.title)).toBeFocused();
+      await expect(
+        page.locator(".telegram-setup-dialog").getByRole("listitem"),
+      ).toHaveCount(5);
+      await expect(
+        foot.getByRole("button", { name: strings.setup.continue }),
+      ).toBeInViewport();
+      await expect(page).toHaveURL(/telegram=chat/);
+      await openCreateStep(page);
+      await expect(step(strings.setup.step1.title)).toBeFocused();
+      await expect(page.locator(".telegram-setup-dialog ol > li")).toHaveCount(
+        4,
+      );
+      await expect(
+        page.getByRole("img", { name: strings.setup.onPhoneQr }),
+      ).toHaveCount(0);
+      const copy = await page
+        .getByRole("button", {
+          name: strings.setup.step1.copyAgain,
+          exact: true,
+        })
+        .boundingBox();
+      const another = await page
+        .getByRole("button", { name: strings.setup.step1.another })
+        .boundingBox();
+      expect(another!.x - copy!.x - copy!.width).toBeGreaterThanOrEqual(7.9);
+      await page.reload();
+      await expect(step(strings.setup.before.title)).toBeFocused();
+      await openCreateStep(page);
+      await foot
+        .getByRole("button", { name: strings.setup.step1.open })
+        .click();
+      await expect.poll(() => opened).toContain("https://t.me/BotFather");
+      const copied = await page.evaluate(() =>
+        localStorage.getItem("test-copied-username"),
+      );
+      expect(copied).toMatch(/_bot$/);
+      await expect(
+        page.getByText(strings.setup.step1.copied({ username: copied! })),
+      ).toBeVisible();
+      await expect(step(strings.setup.step2.title)).toBeFocused();
+
+      await page.reload();
+      await expect(step(strings.setup.step2.title)).toBeFocused();
+      const token = page.getByLabel(strings.setup.step2.label);
+      await expect(token).not.toHaveAttribute("placeholder");
+      await token.fill("no token");
+      await foot
+        .getByRole("button", { name: strings.setup.step2.check })
+        .click();
+      await expect(token).toBeFocused();
+      await expect(page.getByText(strings.refusal.format)).toBeVisible();
+      await token.clear();
+      await foot
+        .getByRole("button", { name: strings.setup.step2.paste, exact: true })
+        .click();
+      await expect(step(strings.setup.step3.title)).toBeFocused();
+      await expect(page.getByText(strings.setup.step3.waiting)).toBeVisible();
+      await expect(
+        foot.getByRole("link", { name: OPEN_CHAT }),
+      ).toBeInViewport();
+      await expect(
+        page.getByRole("img", { name: strings.setup.step3.qr }),
+      ).toHaveCount(0);
+
+      await page.reload();
+      await expect(step(strings.setup.step3.title)).toBeFocused();
+      await expect(page).toHaveURL(/telegram=chat/);
+      state.bots = [bot()];
+      const done = step(strings.setup.done.title({ name: NAME }));
+      await expect(done).toBeFocused({ timeout: 10_000 });
+      await page.reload();
+      await expect(done).toBeFocused();
+      await close.click();
+      await expect(page).not.toHaveURL(/telegram=/);
+      await expect(
+        page.getByRole("link", { name: strings.action.open }),
+      ).toBeVisible();
+      expect(state.calls.filter(({ method }) => method !== "GET")).toHaveLength(
+        1,
+      );
+    },
+  );
+
+  test(
+    "the setup traps Tab and returns focus after Escape",
+    { tag: "@phone" },
+    async ({ page }) => {
+      await mockTelegram(page);
+      await page.goto(DEEP_LINK);
+      await expect(section(page)).toBeVisible();
+      const opener = page
+        .getByRole("button", { name: strings.action.connect, exact: true })
+        .first();
+      await opener.focus();
+      await page.keyboard.press("Enter");
+      const dialog = page.getByRole("dialog", {
+        name: strings.setup.title({ name: NAME }),
+      });
+      await expect(
+        dialog.getByRole("heading", { name: strings.setup.before.title }),
+      ).toBeFocused();
+      for (let presses = 0; presses < 5; presses++) {
+        await page.keyboard.press("Tab");
+        expect(
+          await dialog.evaluate((node) =>
+            node.contains(document.activeElement),
+          ),
+        ).toBe(true);
+      }
+      await page.keyboard.press("Escape");
+      await expect(page).not.toHaveURL(/telegram=/);
+      await expect(opener).toBeFocused();
+    },
+  );
+
+  test("a link opens its named set-up and clears the target when closed", async ({
     page,
   }) => {
     await mockTelegram(page);
@@ -838,8 +1228,9 @@ test.describe("Telegram bots", () => {
     await expect(
       page.getByRole("heading", { name: strings.setup.title({ name: NAME }) }),
     ).toBeVisible();
-    await expect(page).not.toHaveURL(/telegram=/);
+    await expect(page).toHaveURL(/telegram=chat/);
     await page.keyboard.press("Escape");
+    await expect(page).not.toHaveURL(/telegram=/);
     await expect(section(page)).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(section(page)).toHaveCount(0);
@@ -877,7 +1268,7 @@ test.describe("Telegram bots", () => {
       expect(box!.x + box!.width).toBeLessThanOrEqual(390);
       await menu.click();
       await expect(
-        page.getByRole("menuitem", { name: strings.action.remove }),
+        page.getByRole("button", { name: strings.action.remove }),
       ).toBeVisible();
     },
   );

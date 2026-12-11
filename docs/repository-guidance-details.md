@@ -12,6 +12,15 @@ plugins. Manage them with `deerflow extensions` or `make extension-*`; restart
 required. See [the extensions guide](../backend/packages/harness/deerflow/extensions/AGENTS.md).
 The upstream reference manual is under `frontend/src/content/{en,zh}/harness/extensions/`.
 
+## Estate CI pilot
+
+The frontend unit-test workflow accepts an optional `runner` label and defaults
+to `ubuntu-latest`. An estate caller must arrange worker provisioning and retirement.
+Checkout credentials are not persisted; the test workflow grants `contents: read`.
+Infra work item `estate/O472` qualified this path with a disposable 4 CPU / 4 GiB
+VM registered for one job: [3,950 tests passed](https://github.com/altakleos/hartmesh/actions/runs/48683374396/attempts/4).
+The initial pilot's runner and VM were removed after evidence collection.
+
 ## Skill review and CI waivers
 
 Skill review: `skills/public/skill-reviewer/` is the read-only reviewer using
@@ -45,6 +54,20 @@ changing to that project. The no-selector form retains `frontend/` for upstream
 compatibility. `make frontend-config` initializes the product's ignored `.env`,
 preserving an existing destination or migrating the old app's settings.
 
+## Authentication UI
+
+Sign-in, initial setup and the return from company sign-in share the plain
+`AuthPage` wrapper. Translate sign-in refusal codes in the UI. Password login
+maps the HTTP status and credential code to user-facing copy. Keep form payloads,
+session cookies and the validated destination path on the existing auth flow.
+
+The shared outage uses the existing setup-status check on sign-in and existing
+session probes inside the workspace. The verified public identity is the only
+source of the product name. During a cold outage an unavailable identity leaves
+the heading and title unnamed. See `frontend-hm/playwright.auth.config.ts` for
+the production-mode fixtures for known and unknown identity states. The latter
+uses a separate loopback Gateway so a cold outage can run alongside other tests.
+
 ## Scheduled-task notes
 
 - `scheduler.tool_enabled` (default off) offers owner-bound schedule tools only
@@ -71,6 +94,13 @@ diagnostics on stderr, success URLs on stdout; test offline.
 
 ## Workspace UI
 
+Settings rows reuse section queries and permissions. Connections and chat
+reconnect cards share account and role queries. Only the workspace return
+handler consumes sign-in outcomes. Read service details and category order
+from the catalogue response. Split setup emphasis before filling placeholders.
+Use the shared service tile and example pack for tests. Add by address uses
+the MCP config API.
+
 Shared workspace chrome uses the theme tokens in `frontend-hm/src/styles/globals.css`. Use the
 semantic surface, text and status colors and the shared control target. Use Dialog
 for modal forms and confirmations and keep the footer in view as content scrolls.
@@ -79,3 +109,12 @@ Workspace navigation owns its 1024px breakpoint and persists the desktop open
 state. Only Recent chats scrolls. Keep the account dialog outside the mobile
 sheet so navigation dismissal cannot retire it. The initial outage page uses
 the existing auth probe and browser-local logout.
+
+### Appearance themes
+
+Named palettes live in `frontend-hm/src/core/appearance/themes.json`. The inline appearance
+script applies a remembered palette before hydration; theme consumers read the
+palette ground through `useAppearanceGround`. The browser's light/dark choice
+continues to use next-themes. A single shipped theme keeps the existing
+Appearance UI. Run `pnpm exec playwright test -c playwright.themes.config.ts`
+to exercise the chooser against the test-only catalogue.

@@ -1,18 +1,15 @@
 import { expect, test } from "@playwright/test";
 
-import { dismissSavedOffer, gmailOffer } from "./utils/connection-offer";
+import {
+  exampleService,
+  sampleCategories,
+} from "../fixtures/connection-catalogue";
+
+import { dismissSavedOffer, savedOffer } from "./utils/connection-offer";
 import { mockLangGraphAPI } from "./utils/mock-api";
 
-const gmail = {
-  service_id: "gmail",
-  name: "Gmail",
-  category: "mail-and-calendar",
-  icon: "gmail",
-  description: { en: "Mail and drafts.", zh: "邮件和草稿。" },
-  status: "on",
-  limited: { personal: false, company: true, shared_synth: true },
-  offered: { personal: "sign-in", company: "sign-in" },
-  personal: null,
+const sampleMail = {
+  ...exampleService("sample-mail"),
   company: { state: "needs-reconnect" },
 };
 const ready = {
@@ -21,7 +18,9 @@ const ready = {
   sign_in: true,
   return_address: null,
   returned: null,
-  services: [gmail],
+  services: [sampleMail],
+  catalogue: "ready",
+  categories: sampleCategories,
 };
 
 test("a saved chat offer signs in to the same conversation and dismisses only that offer", async ({
@@ -46,30 +45,30 @@ test("a saved chat offer signs in to the same conversation and dismisses only th
             content: "",
             tool_calls: [
               {
-                id: "offer-gmail",
+                id: "offer-sample-mail",
                 name: "suggest_connection",
-                args: { service_id: "gmail" },
+                args: { service_id: "sample-mail" },
               },
             ],
           },
           {
             type: "tool",
             id: "offer-result",
-            tool_call_id: "offer-gmail",
+            tool_call_id: "offer-sample-mail",
             name: "suggest_connection",
-            content: "Offer Gmail.",
+            content: "Offer Sample Mail.",
             artifact: {
               connection_card: {
                 kind: "connect",
-                service_id: "gmail",
-                service_name: "Gmail",
+                service_id: "sample-mail",
+                service_name: "Sample Mail",
               },
             },
           },
           {
             type: "ai",
             id: "answer",
-            content: "Connect Gmail and ask me again.",
+            content: "Connect Sample Mail and ask me again.",
           },
         ],
       },
@@ -78,18 +77,18 @@ test("a saved chat offer signs in to the same conversation and dismisses only th
   await page.route("**/api/connections", (route) =>
     route.fulfill({ json: ready }),
   );
-  await page.route("**/api/connections/gmail/sign-in", (route) =>
+  await page.route("**/api/connections/sample-mail/sign-in", (route) =>
     route.fulfill({ status: 409, json: { reason: "setup-needed" } }),
   );
   await page.goto(path);
-  const offer = gmailOffer(page);
-  const start = page.waitForRequest("**/api/connections/gmail/sign-in");
+  const offer = savedOffer(page, "Sample Mail");
+  const start = page.waitForRequest("**/api/connections/sample-mail/sign-in");
   await offer.getByRole("button", { name: "Connect", exact: true }).click();
   expect((await start).postDataJSON()).toEqual({
     scope: "personal",
     return_to: path,
   });
-  await dismissSavedOffer(page);
+  await dismissSavedOffer(page, "Sample Mail");
 });
 
 for (const lang of [
@@ -119,9 +118,6 @@ for (const lang of [
       mockLangGraphAPI(page);
       const service = {
         ...ready.services[0]!,
-        service_id: "sample-mail",
-        name: "Sample Mail",
-        icon: null,
       };
       const signInPath = "**/api/connections/sample-mail/sign-in";
       let privateReads = 0;
@@ -177,7 +173,7 @@ test("claims one sign-in return and renders administrator service detail as plai
         administrator: true,
         returned: returned
           ? {
-              service_id: "gmail",
+              service_id: "sample-mail",
               scope: "company",
               outcome: "declined",
               detail: "<a href='https://outside.invalid'>failure</a>",
@@ -192,11 +188,11 @@ test("claims one sign-in return and renders administrator service detail as plai
   await page.goto(
     "/workspace/chats/new?settings=connections&connection_return=1&display=keep",
   );
-  await expect(page.getByText(/Gmail said: <a href=/)).toBeVisible();
+  await expect(page.getByText(/Sample Mail said: <a href=/)).toBeVisible();
   await expect(page).toHaveURL(/settings=connections&display=keep$/);
   expect(consumed).toBe(1);
   await expect(page.getByRole("link", { name: "failure" })).toHaveCount(0);
   await page.reload();
-  await expect(page.getByText(/Gmail said: <a href=/)).toHaveCount(0);
+  await expect(page.getByText(/Sample Mail said: <a href=/)).toHaveCount(0);
   expect(consumed).toBe(1);
 });

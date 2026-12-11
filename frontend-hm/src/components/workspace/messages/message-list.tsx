@@ -221,22 +221,30 @@ type SelectionToolbarState = {
   placement: "top" | "bottom";
 };
 
-function LoadMoreHistoryIndicator({
+export function LoadMoreHistoryIndicator({
   isLoading,
   hasMore,
   loadMore,
 }: {
   isLoading?: boolean;
   hasMore?: boolean;
-  loadMore?: () => void;
+  loadMore?: () => void | Promise<boolean>;
 }) {
   const { t } = useI18n();
+  const [loadFailed, setLoadFailed] = useState(false);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastLoadRef = useRef(0);
 
+  const loadPage = useCallback(() => {
+    void Promise.resolve(loadMore?.()).then(
+      (loaded) => setLoadFailed(loaded === false),
+      () => setLoadFailed(true),
+    );
+  }, [loadMore]);
+
   const throttledLoadMore = useCallback(() => {
-    if (!hasMore || isLoading) {
+    if (!hasMore || isLoading || loadFailed) {
       return;
     }
 
@@ -246,7 +254,7 @@ function LoadMoreHistoryIndicator({
 
     if (remaining <= 0) {
       lastLoadRef.current = now;
-      loadMore?.();
+      loadPage();
       return;
     }
 
@@ -260,9 +268,9 @@ function LoadMoreHistoryIndicator({
         return;
       }
       lastLoadRef.current = Date.now();
-      loadMore?.();
+      loadPage();
     }, remaining);
-  }, [hasMore, isLoading, loadMore]);
+  }, [hasMore, isLoading, loadFailed, loadPage]);
 
   useEffect(() => {
     const element = sentinelRef.current;
@@ -290,11 +298,28 @@ function LoadMoreHistoryIndicator({
 
   useEffect(() => {
     return () => {
-      if (timeoutRef.current) {
-        clearTimeout(timeoutRef.current);
-      }
+      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+      timeoutRef.current = null;
     };
-  }, []);
+  }, [throttledLoadMore]);
+
+  if (loadFailed) {
+    return (
+      <div className="flex flex-wrap items-center justify-center gap-2">
+        <p className="text-destructive text-sm" role="alert">
+          {t.chat.earlierMessagesFailed}
+        </p>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={isLoading}
+          onClick={loadPage}
+        >
+          {t.chat.retryEarlierMessages}
+        </Button>
+      </div>
+    );
+  }
 
   if (!hasMore && !isLoading) {
     return null;
@@ -360,6 +385,7 @@ export function MessageList({
   enableSidecarActions = true,
   enableConversationOutline = false,
   replyIssues,
+  stoppedBeforeReply,
   sidecarSurface = false,
   initialScroll = "smooth",
   resizeScroll = "smooth",
@@ -380,7 +406,7 @@ export function MessageList({
   paddingBottom?: number;
   tokenUsageInlineMode?: TokenUsageInlineMode;
   hasMoreHistory?: boolean;
-  loadMoreHistory?: () => void;
+  loadMoreHistory?: () => void | Promise<boolean>;
   isHistoryLoading?: boolean;
   onRegenerateMessage?: (
     messageId: string,
@@ -415,6 +441,7 @@ export function MessageList({
   enableSidecarActions?: boolean;
   enableConversationOutline?: boolean;
   replyIssues?: readonly ReplyIssue[];
+  stoppedBeforeReply?: { messageId: string; again?: () => void };
   sidecarSurface?: boolean;
   initialScroll?: ConversationProps["initial"];
   resizeScroll?: ConversationProps["resize"];
@@ -864,11 +891,12 @@ export function MessageList({
         return result;
       } catch (error) {
         clearPendingHumanInput(request.request_id);
-        toast.error(error instanceof Error ? error.message : String(error));
+        if (!showReplyDetails)
+          toast.error(error instanceof Error ? error.message : String(error));
         return false;
       }
     },
-    [clearPendingHumanInput, onSubmitHumanInput],
+    [clearPendingHumanInput, onSubmitHumanInput, showReplyDetails],
   );
 
   const latestAssistantGroupId = useMemo(() => {
@@ -1444,12 +1472,19 @@ export function MessageList({
             : undefined))
         : undefined;
     const latestReply = showReplyDetails && groupIndex === latestActionIndex;
+    const stoppedBeforeThisReply =
+      stoppedBeforeReply &&
+      !thread.isLoading &&
+      groupIndex === groupedMessages.length - 1 &&
+      group.type === "human" &&
+      stoppedBeforeReply.messageId === group.messages.at(-1)?.id;
     if (
       !content &&
       !links &&
       (showReplyDetails || displays.length === 0) &&
       !additions &&
       !replyIssue &&
+      !stoppedBeforeThisReply &&
       !latestReply
     ) {
       return null;
@@ -1468,6 +1503,12 @@ export function MessageList({
           </div>
         ))}
         {links}
+        {stoppedBeforeThisReply && (
+          <ReplyStatus
+            issue="stoppedBeforeReply"
+            again={stoppedBeforeReply.again}
+          />
+        )}
         {replyIssue && (
           <ReplyStatus
             issue={replyIssue}
@@ -1517,6 +1558,7 @@ export function MessageList({
           )}
         >
           <LoadMoreHistoryIndicator
+            key={threadId}
             isLoading={isHistoryLoading}
             hasMore={hasMoreHistory}
             loadMore={loadMoreHistory}
@@ -1718,6 +1760,7 @@ export function MessageList({
                     <div className="w-full">
                       <HumanInputCard
                         answeredResponse={answeredResponse}
+                        showSubmitFailure={showReplyDetails}
                         disabled={
                           thread.isLoading ||
                           pending ||

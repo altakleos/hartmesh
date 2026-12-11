@@ -9,10 +9,13 @@ import {
 } from "@/core/connections/presentation";
 import type { ServiceView } from "@/core/connections/types";
 
+import {
+  exampleService,
+  sampleCategories,
+} from "../../../fixtures/connection-catalogue";
+
 const service = {
-  service_id: "gmail",
-  name: "Gmail",
-  category: "mail-and-calendar",
+  ...exampleService("sample-mail"),
   status: "being-set-up",
   offered: { personal: "sign-in", company: "sign-in" },
   personal: { state: "needs-reconnect", state_reason: "token-refused" },
@@ -26,8 +29,8 @@ describe("account connections", () => {
       artifact: {
         connection_card: {
           kind: "connect",
-          service_id: "gmail",
-          service_name: "Gmail",
+          service_id: "sample-mail",
+          service_name: "Sample Mail",
         },
       },
     };
@@ -39,21 +42,31 @@ describe("account connections", () => {
         { ...result, tool_call_id: undefined },
       ]).values(),
     ]).toEqual([
-      { callId: "offer-1", serviceId: "gmail", serviceName: "Gmail" },
+      {
+        callId: "offer-1",
+        serviceId: "sample-mail",
+        serviceName: "Sample Mail",
+      },
     ]);
   });
   it("groups available company accounts before retained accounts, even in the same category", () => {
     const active = {
-      ...service,
+      ...exampleService("sample-calendar"),
       status: "on" as const,
-      service_id: "calendar",
     };
     const retained = { ...service, company: { state: "connected" as const } };
-    const other = { ...active, service_id: "linear", category: "projects" };
-    expect(serviceGroups([retained, active, other], "company", null)).toEqual([
-      ["mail-and-calendar", [active]],
-      ["projects", [other]],
-      ["mail-and-calendar", [retained]],
+    const other = exampleService("sample-crm");
+    expect(
+      serviceGroups(
+        [retained, active, other],
+        "company",
+        null,
+        sampleCategories,
+      ),
+    ).toEqual([
+      ["writing", [active]],
+      ["customers", [other]],
+      ["writing", [retained]],
     ]);
   });
   it("keeps an existing account during service setup without offering a new one", () => {
@@ -70,8 +83,8 @@ describe("account connections", () => {
   it("collects each confirmed artifact candidate once and ignores text and other people's accounts", () => {
     const card = {
       kind: "reconnect",
-      service_id: "gmail",
-      service_name: "Gmail",
+      service_id: "sample-mail",
+      service_name: "Sample Mail",
       scope: "personal",
       owner_user_id: "ana",
     };

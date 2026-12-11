@@ -1,12 +1,21 @@
 import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 
-const state = rs.hoisted(() => ({ threads: [] as AgentThread[] }));
+const state = rs.hoisted(() => ({
+  threads: [] as AgentThread[],
+  pending: false,
+  paused: false,
+  unreachable: false,
+  failures: 0,
+}));
 rs.mock("@/core/threads/hooks", () => ({
   useInfiniteThreads: () => ({
-    data: { pages: [state.threads] },
+    data: state.pending ? undefined : { pages: [state.threads] },
     hasNextPage: false,
+    isPending: state.pending,
+    failureCount: state.failures,
+    fetchStatus: state.paused ? "paused" : "fetching",
   }),
   usePinThread: () => ({ mutate: rs.fn() }),
   useRenameThread: () => ({ mutate: rs.fn() }),
@@ -14,6 +23,7 @@ rs.mock("@/core/threads/hooks", () => ({
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({
     user: { id: "reader", email: "reader@example.com", system_role: "user" },
+    connectionStatus: state.unreachable ? "unreachable" : "online",
   }),
 }));
 rs.mock("@/core/people/api", () => ({ getPeople: rs.fn() }));
@@ -35,6 +45,7 @@ import { SidebarProvider } from "@/components/ui/sidebar";
 import { RecentChatList } from "@/components/workspace/recent-chat-list";
 import { I18nProvider } from "@/core/i18n/context";
 import { getPeople } from "@/core/people/api";
+import { recentChatReadStatus } from "@/core/threads/recent-read-status";
 import type { AgentThread } from "@/core/threads/types";
 
 const clients: QueryClient[] = [];
@@ -49,30 +60,81 @@ function thread(id: string, title: string): AgentThread {
     interrupts: {},
   };
 }
-function show() {
-  const client = new QueryClient();
-  clients.push(client);
-  return render(
+function recentList(client: QueryClient) {
+  return (
     <QueryClientProvider client={client}>
       <I18nProvider initialLocale="en-US">
         <SidebarProvider>
           <RecentChatList />
         </SidebarProvider>
       </I18nProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
 }
+function show() {
+  const client = new QueryClient();
+  clients.push(client);
+  return render(recentList(client));
+}
 beforeEach(() => {
+  state.pending = false;
+  state.paused = false;
+  state.unreachable = false;
+  state.failures = 0;
   rs.mocked(getPeople)
     .mockReset()
     .mockImplementation(async (ids) => ({
       users: ids.map((id) => ({
         id,
         email: `${id}@example.com`,
-        name: null,
+        name: id === "lee" ? "Lee Patton" : null,
         active: true,
       })),
     }));
+});
+
+test("shows a loading failure for a paused connection, unreachable server or failed query attempt", () => {
+  state.pending = true;
+  state.paused = true;
+  const view = show();
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Your chats could not be loaded.",
+  );
+  expect(screen.getByRole("button", { name: "Try again" })).toBeDefined();
+  expect(screen.queryByText("Loading…")).toBeNull();
+  state.paused = false;
+  state.unreachable = true;
+  view.rerender(recentList(clients.at(-1)!));
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Your chats could not be loaded.",
+  );
+  state.unreachable = false;
+  state.failures = 1;
+  view.rerender(recentList(clients.at(-1)!));
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Your chats could not be loaded.",
+  );
+  expect(screen.queryByText("Loading…")).toBeNull();
+});
+
+test("reports a failed read before the query settles and shows chats on automatic recovery", () => {
+  state.pending = true;
+  const view = show();
+  const client = clients.at(-1)!;
+  expect(screen.getByRole("status").textContent).toBe("Loading…");
+  act(() => recentChatReadStatus(client).setFailed(true));
+  const alert = screen.getByRole("alert");
+  expect(alert.textContent).toBe("Your chats could not be loaded.");
+  act(() => recentChatReadStatus(client).setFailed(true));
+  expect(screen.getByRole("alert")).toBe(alert);
+  state.pending = false;
+  state.threads = [thread("shift-notes", "Warehouse shift notes")];
+  act(() => recentChatReadStatus(client).setFailed(false));
+  view.rerender(recentList(client));
+  expect(
+    screen.getByRole("link", { name: "Warehouse shift notes" }),
+  ).toBeDefined();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 afterEach(() => {
   cleanup();
@@ -88,7 +150,7 @@ test("keeps ordinary chat titles and makes no directory request for them", () =>
   expect(screen.queryByRole("img", { name: "Synth" })).toBeNull();
   expect(getPeople).not.toHaveBeenCalled();
 });
-test("shows the bound agent and its qualified badge before the title", () => {
+test("shows the bound synth below the title and keeps its qualified avatar", () => {
   state.threads = [
     {
       ...thread("bound", "Quarterly review"),
@@ -102,7 +164,7 @@ test("shows the bound agent and its qualified badge before the title", () => {
   ];
   show();
   const link = screen.getByRole("link", {
-    name: /Researcher.*Quarterly review/,
+    name: "Quarterly review, with Researcher",
   });
   expect(link.getAttribute("href")).toBe("/workspace/chats/bound");
   expect(screen.getByRole("img", { name: "Synth" })).toBeDefined();
@@ -119,10 +181,14 @@ test("resolves colleagues across visible rows in one batch without granting agen
     },
   }));
   show();
-  await waitFor(() =>
-    expect(screen.getByText("with lee@example.com")).toBeDefined(),
-  );
-  expect(screen.getByText("with sam@example.com")).toBeDefined();
+  const named = await screen.findByRole("link", {
+    name: "lee conversation, with Researcher, Lee Patton's conversation",
+  });
+  expect(named.textContent).toContain("Researcher · with Lee Patton");
+  const byAddress = screen.getByRole("link", {
+    name: "sam conversation, with Researcher, sam@example.com's conversation",
+  });
+  expect(byAddress.textContent).toContain("Researcher · with sam@example.com");
   expect(getPeople).toHaveBeenCalledTimes(1);
   expect(rs.mocked(getPeople).mock.calls[0]![0].sort()).toEqual(["lee", "sam"]);
   expect(screen.queryByRole("link", { name: "Researcher" })).toBeNull();

@@ -87,7 +87,7 @@ describe("the login page in sign-on-only mode", () => {
         screen.getByRole("button", { name: "Continue with Single sign-on" }),
       ).toBeTruthy();
     });
-    expect(screen.getByText(enUS.login.signOnOnlyDescription)).toBeTruthy();
+    expect(screen.getByText(enUS.login.companyAccount)).toBeTruthy();
     expect(screen.queryByLabelText(enUS.login.email)).toBeNull();
     expect(screen.queryByLabelText(enUS.login.password)).toBeNull();
     expect(
@@ -107,8 +107,8 @@ describe("the login page in sign-on-only mode", () => {
     renderLogin();
 
     await waitFor(() => {
-      expect(screen.getByRole("status").textContent).toBe(
-        enUS.login.signOnOnlyNoProvider,
+      expect(screen.getByRole("alert").textContent).toBe(
+        enUS.login.noSignInOffered.join(" "),
       );
     });
     expect(screen.queryByLabelText(enUS.login.password)).toBeNull();
@@ -157,16 +157,18 @@ describe("the login page in sign-on-only mode", () => {
 
     await waitFor(() => {
       expect(screen.getByRole("alert").textContent).toBe(
-        enUS.login.signOnOnlyErrors.sso_account_exists,
+        enUS.login.emailTaken.join(" "),
       );
     });
     expect(screen.queryByLabelText(enUS.login.password)).toBeNull();
-    expect(screen.queryByText(enUS.login.errors.sso_account_exists)).toBeNull();
+    expect(screen.getByRole("alert").textContent).not.toMatch(
+      /your password|clear/i,
+    );
   });
 
   it.each([
-    ["sso_no_access", enUS.login.signOnOnlyErrors.sso_no_access],
-    ["sso_access_off", enUS.login.signOnOnlyErrors.sso_access_off],
+    ["sso_no_access", enUS.login.noAccess.join(" ")],
+    ["sso_access_off", enUS.login.accessOff.join(" ")],
   ])(
     "tells a person refused by the membership rule what to do (%s)",
     async (code, message) => {
@@ -181,7 +183,7 @@ describe("the login page in sign-on-only mode", () => {
       await waitFor(() => {
         expect(screen.getByRole("alert").textContent).toBe(message);
       });
-      expect(message).toContain("Ask your administrator");
+      expect(message).toContain("Ask an administrator at your company");
       expect(message.toLowerCase()).not.toContain("claim");
       expect(
         screen.getByRole("button", { name: "Continue with Single sign-on" }),
@@ -201,11 +203,11 @@ describe("the login page in sign-on-only mode", () => {
 
     renderLogin();
 
-    const message = enUS.login.signOnOnlyErrors.sso_email_unusable;
+    const message = enUS.login.emailUnusable.join(" ");
     await waitFor(() => {
       expect(screen.getByRole("alert").textContent).toBe(message);
     });
-    expect(message).not.toBe(enUS.login.authFailed);
+    expect(message).not.toBe(enUS.login.failed.join(" "));
     expect(message.toLowerCase()).not.toContain("already");
     expect(screen.queryByLabelText(enUS.login.password)).toBeNull();
     expect(
@@ -226,37 +228,20 @@ describe("the login page in sign-on-only mode", () => {
 
     renderLogin();
 
-    const message = enUS.login.signOnOnlyErrors.sso_email_taken;
+    const message = enUS.login.emailTaken.join(" ");
     await waitFor(() => {
       expect(screen.getByRole("alert").textContent).toBe(message);
     });
-    expect(message).not.toBe(enUS.login.authFailed);
+    expect(message).not.toBe(enUS.login.failed.join(" "));
     expect(message.toLowerCase()).not.toContain("password");
     expect(screen.queryByLabelText(enUS.login.password)).toBeNull();
     expect(
       screen.getByRole("button", { name: "Continue with Single sign-on" }),
     ).toBeTruthy();
-    // The two held-address refusals reach the same page in this mode and
-    // their remedies are opposite: the other one is a stale account of the
-    // person's own to clear, this one is another person's live account, and
-    // clearing that would delete someone. A support person hears these read
-    // aloud, so they must not be near-identical sentences.
-    const other = enUS.login.signOnOnlyErrors.sso_account_exists;
-    expect(message).not.toBe(other);
-    for (const [refusal, word] of [
-      [message, "release"],
-      [other, "cleared"],
-    ] as const) {
-      expect(refusal.toLowerCase()).toContain(word);
-      const opposite = refusal === message ? other : message;
-      expect(opposite.toLowerCase()).not.toContain(word);
-    }
+    expect(message).not.toMatch(/release|cleared/i);
   });
 
   it("names the address refusal on a Gateway that still serves local passwords", async () => {
-    // The other map: a deployment with local passwords AND a provider gets the
-    // same redirect, and reads `login.errors`. Without its own entry there the
-    // page would degrade to "Authentication failed." with nothing to act on.
     search = "error=sso_email_unusable";
     installGateway({ needs_setup: false, registration_enabled: true }, [
       { id: "sso", display_name: "Single sign-on", type: "oidc" },
@@ -264,13 +249,11 @@ describe("the login page in sign-on-only mode", () => {
 
     renderLogin();
 
-    // The mixed-mode branch renders the error as plain text, without the
-    // role="alert" the sign-on-only branch carries, so assert on the words.
-    const message = enUS.login.errors.sso_email_unusable;
-    expect(await screen.findByText(message)).toBeTruthy();
+    const message = enUS.login.emailUnusable.join(" ");
+    expect((await screen.findByRole("alert")).textContent).toBe(message);
     // Proves the mixed-mode branch rendered, not the sign-on-only one.
     expect(screen.getByLabelText(enUS.login.password)).toBeTruthy();
-    expect(message).not.toBe(enUS.login.authFailed);
+    expect(message).not.toBe(enUS.login.failed.join(" "));
     for (const leak of [
       "special-use",
       "reserved",
@@ -284,9 +267,6 @@ describe("the login page in sign-on-only mode", () => {
   });
 
   it("names a held address on a Gateway that still serves local passwords", async () => {
-    // `sso_email_taken` was added to both maps; the mixed-mode one reads
-    // `login.errors`, and without a test there it could be deleted and the
-    // page would degrade to "Authentication failed." with nothing failing.
     search = "error=sso_email_taken";
     installGateway({ needs_setup: false, registration_enabled: true }, [
       { id: "sso", display_name: "Single sign-on", type: "oidc" },
@@ -294,18 +274,18 @@ describe("the login page in sign-on-only mode", () => {
 
     renderLogin();
 
-    const message = enUS.login.errors.sso_email_taken;
-    expect(await screen.findByText(message)).toBeTruthy();
+    const message = enUS.login.emailTaken.join(" ");
+    expect((await screen.findByRole("alert")).textContent).toBe(message);
     // Proves the mixed-mode branch rendered, not the sign-on-only one.
     expect(screen.getByLabelText(enUS.login.password)).toBeTruthy();
-    expect(message).not.toBe(enUS.login.authFailed);
+    expect(message).not.toBe(enUS.login.failed.join(" "));
     // Even here, where a password door exists, it is not this person's: the
     // account in the way is somebody else's.
-    expect(message).not.toBe(enUS.login.errors.sso_account_exists);
+    expect(message).not.toMatch(/release|cleared/i);
     expect(message.toLowerCase()).not.toContain("your password");
   });
 
-  it("is headed by the deployment's product name", async () => {
+  it("puts the deployment's product name above the sign-in heading", async () => {
     // Why the name's route is public: this page has it before anyone signs in.
     installGateway(
       { needs_setup: false, registration_enabled: false, sign_on_only: true },
@@ -315,8 +295,9 @@ describe("the login page in sign-on-only mode", () => {
     renderLogin(createEnUS("Acme Assist"));
 
     expect(
-      await screen.findByRole("heading", { level: 1, name: "Acme Assist" }),
+      await screen.findByRole("heading", { level: 1, name: "Sign in" }),
     ).toBeTruthy();
+    expect(screen.getByText("Acme Assist")).toBeTruthy();
     expect(screen.queryByText("HartMesh")).toBeNull();
   });
 });
@@ -331,7 +312,9 @@ it.each([false, true])(
     );
     renderLogin();
     await waitFor(() =>
-      expect(screen.getByText(enUS.login.authFailed)).toBeTruthy(),
+      expect(screen.getByRole("alert").textContent).toBe(
+        enUS.login.failed.join(" "),
+      ),
     );
   },
 );

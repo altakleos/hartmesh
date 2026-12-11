@@ -9,6 +9,7 @@ from app.connections.authority import lock_company_administrator
 from app.connections.store import ConnectionRefusal, unavailable
 from app.gateway.persistent_writes import run_drained_write
 from deerflow.mcp.service_connections import ServiceConnectionUnavailable, probe_connection, probe_service_key
+from deerflow.mcp.service_host_binding import connection_hosts
 from deerflow.persistence.service_connections.model import ConnectionServiceRow, ServiceConnectionRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
 from deerflow.utils.file_io import run_file_io
@@ -20,7 +21,7 @@ class InvalidConnectionFields(ValueError):
 
 def _refusal(reason, name):
     if reason in {"no-longer-offered", "removed"}:
-        return ConnectionRefusal("no-longer-offered", f"{name} is no longer offered. You can only disconnect it.")
+        return ConnectionRefusal("no-longer-offered", "This service is not available right now.")
     if reason in {"service-off", "switched-off"}:
         return ConnectionRefusal("service-off", f"{name} is switched off for this company. Ask an administrator to switch it on.")
     if reason in {"service-refused", "refused"}:
@@ -57,8 +58,9 @@ def _save_key(service, service_id, actor, values):
     with service.store.transaction(write=True) as db:
         if not lock_company_administrator(db, actor):
             raise ConnectionRefusal("not-administrator", "Only an administrator can do this.", status=403)
-        _key_target(service, db, service_id, writing=True)
+        entry = _key_target(service, db, service_id, writing=True)
         ServiceConnectionRepository(db).save_connection(
+            issued_hosts=connection_hosts(entry),
             service_id=service_id,
             scope="company",
             owner_user_id=None,

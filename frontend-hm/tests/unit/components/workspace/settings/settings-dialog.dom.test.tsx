@@ -33,6 +33,10 @@ rs.mock("@/core/features", () => ({
   }),
 }));
 
+rs.mock("@/components/workspace/settings/account-settings-page", () => ({
+  AccountSettingsPage: () => <p>Account settings</p>,
+}));
+
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({ user: null }),
 }));

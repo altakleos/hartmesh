@@ -1,6 +1,6 @@
 "use client";
 import { TriangleAlertIcon } from "lucide-react";
-import { useState, type RefObject } from "react";
+import { useId, useState, type RefObject } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -25,7 +25,11 @@ import {
   useConnectionCopy,
   refusal,
 } from "@/core/connections/hooks";
-import { canReconnect, valueIn } from "@/core/connections/presentation";
+import {
+  canReconnect,
+  entryText,
+  fillEntry,
+} from "@/core/connections/presentation";
 import type {
   Connection,
   Scope,
@@ -52,7 +56,10 @@ export function stateHelp(
     return admin
       ? copy.state.switchedOffHelpForAdmin
       : copy.state.switchedOffHelp;
-  if (c.state === "no-longer-offered") return copy.state.noLongerOfferedHelp;
+  if (c.state === "no-longer-offered")
+    return admin
+      ? copy.state.noLongerOfferedHelpForAdmin
+      : copy.state.noLongerOfferedHelp;
   if (c.state !== "needs-reconnect") return "";
   if (c.state_reason === "secret-unreadable")
     return admin
@@ -60,6 +67,7 @@ export function stateHelp(
       : copy.state.secretUnreadableHelp;
   if (row.status === "being-set-up" && !admin)
     return refusal(copy, "setup-needed", false);
+  if (c.state_reason === "service-moved") return copy.state.serviceMovedHelp;
   if (c.state_reason === "client-replaced")
     return copy.state.clientReplacedHelp;
   if (c.state_reason === "key-refused")
@@ -94,6 +102,7 @@ export function AccountRow({
   const [dialog, setDialog] = useState<"company" | "key" | "disconnect" | null>(
     null,
   );
+  const fieldPrefix = useId();
   const [fields, setFields] = useState<Record<string, string>>({});
   const [message, setMessage] = useState("");
   const c = row[scope];
@@ -127,13 +136,20 @@ export function AccountRow({
   const reconnect = c && canReconnect(row, c, admin);
   const help = c ? stateHelp(copy, row, c, admin) : "";
   const connectHelp = c ? copy.reconnectHelp : copy.connectHelp;
-  let removalGuidance = copy.disconnect.removeThere;
-  if (row.service_id === "gmail" || row.service_id === "google-calendar") {
-    removalGuidance =
-      scope === "company"
-        ? copy.company.removeAtGoogle
-        : copy.disconnect.removeAtGoogle;
-  }
+  const values = { service: row.name, product: t.pages.appName };
+  const sharedServices = new Intl.ListFormat(locale).format(
+    row.shared?.services ?? [row.name],
+  );
+  const note = entryText(row.note, language);
+  const removalGuidance = fillEntry(
+    entryText(row.disconnect_note?.[scope], language) ??
+      copy.disconnect.removeThere,
+    {
+      ...values,
+      vendor: row.shared?.vendor ?? row.name,
+      services: sharedServices,
+    },
+  );
   const label = c
     ? copy.reconnect
     : method === "key"
@@ -176,7 +192,14 @@ export function AccountRow({
           )}
         </div>
       )}
-      {row.description && <p>{row.description[language]}</p>}
+      {row.description && (
+        <p className="[overflow-wrap:anywhere]">
+          {entryText(row.description, language)}
+        </p>
+      )}
+      {sheet && note && (
+        <p className="[overflow-wrap:anywhere]">{fillEntry(note, values)}</p>
+      )}
       <ServiceLimit row={row} scope={scope} />
       {!sheet && c?.state === "connected" && (
         <>
@@ -307,7 +330,7 @@ export function AccountRow({
                     revoked === false
                       ? fmt(copy.disconnect.notConfirmed)
                       : revoked === null
-                        ? fmt(removalGuidance)
+                        ? removalGuidance
                         : "",
                   ]
                     .filter(Boolean)
@@ -365,15 +388,14 @@ export function AccountRow({
         >
           <p>{fmt(copy.key.intro)}</p>
           {row.key_fields?.map((field) => {
-            const helpMap = valueIn<Record<string, string>>(
-              { stripe: copy.key.stripe, highlevel: copy.key.highlevel },
-              row.service_id,
-            );
-            const hint = helpMap && valueIn(helpMap, field.name + "Help");
+            const hint = entryText(field.help, language);
+            const id = `${fieldPrefix}-${field.name}`;
             return (
-              <label className="grid gap-1" key={field.name}>
-                {field.label[language]}
+              <div className="grid gap-1" key={field.name}>
+                <label htmlFor={id}>{entryText(field.label, language)}</label>
                 <Input
+                  id={id}
+                  aria-describedby={hint ? `${id}-help` : undefined}
                   type={field.secret ? "password" : "text"}
                   autoComplete={field.secret ? "new-password" : "off"}
                   required
@@ -384,9 +406,14 @@ export function AccountRow({
                   }
                 />
                 {hint && (
-                  <span className="text-muted-foreground">{fmt(hint)}</span>
+                  <p
+                    id={`${id}-help`}
+                    className="text-muted-foreground [overflow-wrap:anywhere]"
+                  >
+                    {fillEntry(hint, values)}
+                  </p>
                 )}
-              </label>
+              </div>
             );
           })}
           {error && <p role="alert">{error}</p>}
@@ -417,7 +444,12 @@ export function AccountRow({
         </DialogHeader>
         <div className="min-w-0 space-y-4 text-sm">
           <div className="flex items-center gap-3">
-            <ServiceTile name={row.name} icon={row.icon} large />
+            <ServiceTile
+              name={row.name}
+              picture={row.picture}
+              glyph={row.glyph}
+              large
+            />
             <div className="min-w-0">
               <p className="font-semibold">{row.name}</p>
               <p className="text-muted-foreground">{status}</p>

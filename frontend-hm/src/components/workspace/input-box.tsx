@@ -105,7 +105,10 @@ import { useComposerImports } from "@/core/threads/composer-imports";
 import { useComposerReferences } from "@/core/threads/composer-references";
 import { useComposerStorageRefusal } from "@/core/threads/composer-storage";
 import type { ImportDestination } from "@/core/threads/conversation-file-import";
-import { useThreadTokenUsage } from "@/core/threads/hooks";
+import {
+  ThreadSubmissionStoppedBeforeReply,
+  useThreadTokenUsage,
+} from "@/core/threads/hooks";
 import type {
   AgentThreadRunRefusal,
   ComposerSendFailure,
@@ -1486,6 +1489,13 @@ export function InputBox({
       const quoteIds = quotes.map((quote) => quote.id);
       const quoteContexts = quotes.map((quote) => quote.context);
       pendingDraftSubmissionKeyRef.current = draftKey;
+      const draftOwner = draftRenderRef.current.owner;
+      const submittedRevision = editRevision.current;
+      const submittedText = textInput.value;
+      let hidSubmittedText = false;
+      const ownsDraft = () => draftRenderRef.current.owner === draftOwner;
+      const ownsSubmittedDraft = () =>
+        ownsDraft() && editRevision.current === submittedRevision;
       const selectedReferences = references.references;
       const submitOptions: InputBoxSubmitOptions = {
         ...(selectedReferences.length
@@ -1515,6 +1525,22 @@ export function InputBox({
               ],
             }
           : {}),
+        onVisible: () => {
+          if (
+            !ownsSubmittedDraft() ||
+            latestInputText.current !== submittedText
+          )
+            return;
+          const draft = {
+            text: submittedText,
+            skillName: draftRenderRef.current.skillName ?? null,
+          };
+          invalidateDraftSaveTimer();
+          latestDraftRef.current = { key: draftKey, draft };
+          writeComposerDraft(getSessionComposerDraftStorage(), draftKey, draft);
+          hidSubmittedText = true;
+          setTextInput("");
+        },
         // Clear one-time state only once the send genuinely proceeds. If the
         // send is dropped by the in-flight guard, `onSent` never fires.
         onSent: () => {
@@ -1538,11 +1564,32 @@ export function InputBox({
         editRevision.current,
       );
       agentRefused.capture(message.text, textInput.value, editRevision.current);
-      return onSubmit?.(message, submitOptions);
+      return Promise.resolve(onSubmit?.(message, submitOptions)).catch(
+        (error: unknown) => {
+          if (hidSubmittedText && ownsDraft()) {
+            if (error instanceof ThreadSubmissionStoppedBeforeReply) {
+              if (draftThreadId !== "new" && ownsSubmittedDraft()) {
+                pendingDraftSubmissionKeyRef.current = null;
+                latestDraftRef.current = null;
+                clearComposerDraft(getSessionComposerDraftStorage(), draftKey);
+              }
+            } else {
+              const newerText = latestInputText.current;
+              if (!newerText) {
+                setTextInput(submittedText);
+              } else if (submittedText && newerText !== submittedText) {
+                setTextInput(`${submittedText}\n\n${newerText}`);
+              }
+            }
+          }
+          throw error;
+        },
+      );
     },
     [
       context,
       draftKey,
+      draftThreadId,
       invalidateDraftSaveTimer,
       onSubmit,
       agentAttachments,
@@ -1554,6 +1601,7 @@ export function InputBox({
       agentRefused,
       references,
       textInput.value,
+      setTextInput,
       attachmentParts,
       reportUploadLimitViolations,
       modelSubmitError,
@@ -2705,7 +2753,7 @@ export function InputBox({
         </div>
       )}
       {newChatHeading && (
-        <div className="flex grow flex-col justify-end px-2 md:justify-center md:px-5">
+        <div className="flex min-h-0 grow flex-col justify-end-safe overflow-y-auto px-2 md:justify-center-safe md:px-5">
           <h1 className="text-[22px] font-semibold">{newChatHeading}</h1>
           {earlyComposer && (
             <p className="text-muted-foreground mt-3 pb-4" role="status">
@@ -2810,6 +2858,7 @@ export function InputBox({
       <PromptInput
         className={cn(
           "bg-surface relative z-10 rounded-[var(--composer-radius)] transition-all duration-300 ease-out *:data-[slot='input-group']:rounded-[var(--composer-radius)]",
+          isWelcomeMode && "shrink-0",
           !composerLocked && "cursor-text",
           polishingInput &&
             "shadow-primary/10 ring-primary/25 shadow-lg ring-1",

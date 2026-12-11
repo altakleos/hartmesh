@@ -23,6 +23,7 @@ import {
 } from "./reconnect-pointer";
 import { forceChatRunStreamOptions } from "./stream-mode";
 import { submissionCreated, submissionFailed } from "./submission-lifecycle";
+import { reportThreadSearchFailure } from "./thread-search-observation";
 
 /**
  * SDK ``onRequest`` hook that mints the ``X-CSRF-Token`` header from the
@@ -374,10 +375,18 @@ async function fetchWithThreadReadRetry(
     // Its history lookup is a read even though it posts a checkpoint filter.
     const signal =
       init?.signal ?? (input instanceof Request ? input.signal : undefined);
-    if (!(error instanceof TypeError) || signal?.aborted) throw error;
+    if (!(error instanceof TypeError) && !signal?.aborted) throw error;
     const path = new URL(input instanceof Request ? input.url : input).pathname;
     const method =
       init?.method ?? (input instanceof Request ? input.method : "GET");
+    if (signal?.aborted && method === "POST" && path.endsWith("/runs/stream")) {
+      // The SDK's admission retry recognizes this abort by its message prefix.
+      throw new DOMException(
+        "AbortError: run submission stopped",
+        "AbortError",
+      );
+    }
+    if (!(error instanceof TypeError) || signal?.aborted) throw error;
     if (method === "POST" && path.endsWith("/runs/stream")) {
       // The write may have reached the Gateway. Use the SDK's terminal
       // network-error path on browsers that report transport errors differently.
@@ -415,7 +424,14 @@ function createCompatibleClient(isMock?: boolean): LangGraphClient {
     onRequest: injectCsrfHeader,
     callerOptions: {
       async fetch(input, init) {
-        const response = await fetchWithThreadReadRetry(input, init);
+        let response: Response;
+        try {
+          response = await fetchWithThreadReadRetry(input, init);
+        } catch (error) {
+          reportThreadSearchFailure(init?.signal);
+          throw error;
+        }
+        if (!response.ok) reportThreadSearchFailure(init?.signal);
         if (response.status === 507 || response.status === 503) {
           const failure = await readFileAreaFailure(response.clone(), "");
           if (failure.refusal) admissionRefusals.set(response, failure.refusal);

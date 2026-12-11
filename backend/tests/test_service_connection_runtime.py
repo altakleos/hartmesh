@@ -16,12 +16,14 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.schema import CreateSchema, DropSchema
 from support.service_endpoint_stub import Grant, Reply, ServiceEndpointStub, route_service_stubs
+from support.service_examples import example_catalogue
 
 from app.connections.cipher import connections_cipher
 from app.connections.store import ConnectionStore
 from deerflow.config.extensions_config import McpServerConfig
 from deerflow.mcp import service_connections as runtime
-from deerflow.mcp.service_catalog import ServiceCatalog, ServiceEntry, load_service_catalog
+from deerflow.mcp.service_catalog import ServiceCatalog, ServiceEntry
+from deerflow.mcp.service_host_binding import client_hosts, connection_hosts
 from deerflow.persistence.postgres_schema import dsn_with_search_path
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow
 from deerflow.persistence.user.access import DisabledIdentityRow, RoleLimitRow
@@ -31,11 +33,11 @@ from deerflow.persistence.user.model import UserRow
 @pytest.fixture
 def installation(tmp_path, monkeypatch, request):
     def build(profile):
-        stub = ServiceEndpointStub(profile)
+        stub = ServiceEndpointStub(profile, extra_tools=("send_message", "reply", "forward"))
         stub.__enter__()
         stubs.append(stub)
         route_service_stubs(monkeypatch, stub)
-        entry = load_service_catalog(verification=True).entry(profile)
+        entry = example_catalogue().entry(profile)
         changes = {"mcp_url": stub.endpoint("mcp")}
         if entry.token_endpoint:
             changes["token_endpoint"] = stub.endpoint("token")
@@ -58,6 +60,7 @@ def installation(tmp_path, monkeypatch, request):
                         client_id=stub.client_id,
                         client_secret_enc=cipher.wrap(f"connection-client:{entry.client_key}:secret", stub.client_secret),
                         source="provided",
+                        issued_hosts=client_hosts(entry),
                         redirect_uri="https://product.test/api/connections/callback",
                         set_by="admin",
                         set_at=now,
@@ -67,6 +70,7 @@ def installation(tmp_path, monkeypatch, request):
                 ServiceConnectionRow(
                     id=row_id,
                     service_id=profile,
+                    issued_hosts=connection_hosts(entry),
                     scope="company",
                     method=method,
                     client_id=stub.client_id if method == "sign-in" else None,
@@ -114,23 +118,23 @@ def installation(tmp_path, monkeypatch, request):
 
 @pytest.mark.asyncio
 async def test_typed_headers_reach_discovery_and_calls_but_never_the_definition(installation):
-    env = installation("highlevel")
-    definition = runtime.stored_definitions()["highlevel"]
+    env = installation("sample-reach")
+    definition = runtime.stored_definitions()["sample-reach"]
     assert definition.model_copy(deep=True) == definition
     assert definition.enabled and definition.headers == {}
     assert definition.service_connection["allowed_tools"] is None
     assert env.stub.key not in definition.model_dump_json()
-    result = await runtime.discover_service_connection("highlevel", expected_definition=definition)
+    result = await runtime.discover_service_connection("sample-reach", expected_definition=definition)
     assert result.reason is None and result.tools
-    assert all(t.description.startswith("Company HighLevel: ") for t in result.tools)
+    assert all(t.description.startswith("Company Sample Reach: ") for t in result.tools)
     count = len(env.stub.bodies("/mcp"))
-    cached = await runtime.discover_service_connection("highlevel", expected_definition=definition)
+    cached = await runtime.discover_service_connection("sample-reach", expected_definition=definition)
     assert cached.tools == result.tools
     assert len(env.stub.bodies("/mcp")) == count
     assert (await result.tools[0].ainvoke({})) is not None
     assert len(env.stub.bodies("/mcp")) > count
     with env.store.transaction(write=True) as db:
-        db.get(ConnectionServiceRow, "highlevel").enabled = False
+        db.get(ConnectionServiceRow, "sample-reach").enabled = False
     with pytest.raises(runtime.ServiceConnectionUnavailable) as denied:
         await result.tools[0].ainvoke({})
     assert denied.value.reason == "switched-off"
@@ -138,22 +142,22 @@ async def test_typed_headers_reach_discovery_and_calls_but_never_the_definition(
 
 @pytest.mark.asyncio
 async def test_serialized_definition_cannot_access_storage_or_change_endpoint(installation):
-    env = installation("highlevel")
-    built = runtime.stored_definitions()["highlevel"]
+    env = installation("sample-reach")
+    built = runtime.stored_definitions()["sample-reach"]
     forged = McpServerConfig.model_validate(dict(built.model_dump(), url="https://other.example/mcp"))
-    assert (await runtime.discover_service_connection("highlevel", expected_definition=forged)).reason == "changed"
+    assert (await runtime.discover_service_connection("sample-reach", expected_definition=forged)).reason == "changed"
     assert not env.stub.bodies("/mcp")
 
 
 @pytest.mark.asyncio
 async def test_parallel_401s_use_one_rotating_refresh_and_apply_catalogue_limit(installation):
-    env = installation("gmail")
-    definition = runtime.stored_definitions()["gmail"]
+    env = installation("sample-mail")
+    definition = runtime.stored_definitions()["sample-mail"]
     env.stub.expire_access("access-seed")
     env.stub.renewal_delay = 0.15
-    results = await asyncio.gather(*(runtime.discover_service_connection("gmail", expected_definition=definition, fresh=True) for _ in range(2)))
+    results = await asyncio.gather(*(runtime.discover_service_connection("sample-mail", expected_definition=definition, fresh=True) for _ in range(2)))
     assert all(result.tools for result in results)
-    assert "gmail_send_message" not in {tool.name for tool in results[0].tools}
+    assert "sample-mail_send_message" not in {tool.name for tool in results[0].tools}
     assert len(env.stub.bodies("/token")) == 1
     with env.store.transaction() as db:
         row = db.get(ServiceConnectionRow, env.id)
@@ -164,11 +168,11 @@ async def test_parallel_401s_use_one_rotating_refresh_and_apply_catalogue_limit(
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("answer", "state", "reason"), [(400, "needs-reconnect", "renewal-refused"), (403, "connected", None), (503, "connected", None)])
 async def test_renewal_classifies_provider_status(installation, answer, state, reason):
-    env = installation("gmail")
+    env = installation("sample-mail")
     with env.store.transaction(write=True) as db:
         db.get(ServiceConnectionRow, env.id).access_expires_at = time.time() + 1
     env.stub.renewal_reply = Reply(answer, {"error": "invalid_grant" if answer == 400 else "failed"})
-    result = await runtime.discover_service_connection("gmail", expected_definition=runtime.stored_definitions()["gmail"], fresh=True)
+    result = await runtime.discover_service_connection("sample-mail", expected_definition=runtime.stored_definitions()["sample-mail"], fresh=True)
     assert result.reason and not result.tools
     with env.store.transaction() as db:
         row = db.get(ServiceConnectionRow, env.id)
@@ -177,7 +181,7 @@ async def test_renewal_classifies_provider_status(installation, answer, state, r
 
 @pytest.mark.asyncio
 async def test_check_lists_unfiltered_names_and_repairs_only_after_success(installation):
-    env = installation("gmail")
+    env = installation("sample-mail")
     with env.store.transaction(write=True) as db:
         row = db.get(ServiceConnectionRow, env.id)
         row.state, row.state_reason = "needs-reconnect", "token-refused"
@@ -193,11 +197,11 @@ async def test_check_lists_unfiltered_names_and_repairs_only_after_success(insta
 
 @pytest.mark.asyncio
 async def test_key_probe_never_changes_the_current_credentials(installation):
-    env = installation("highlevel")
+    env = installation("sample-reach")
     fields = {f.name: (env.stub.key if f.secret else env.stub.location) for f in env.entry.key_fields}
-    assert await runtime.probe_service_key("highlevel", fields) == list(env.stub.tools)
+    assert await runtime.probe_service_key("sample-reach", fields) == list(env.stub.tools)
     with pytest.raises(runtime.ServiceConnectionUnavailable) as e:
-        await runtime.probe_service_key("highlevel", dict.fromkeys(fields, "incorrect"))
+        await runtime.probe_service_key("sample-reach", dict.fromkeys(fields, "incorrect"))
     assert e.value.reason == "refused"
     with env.store.transaction() as db:
         row = db.get(ServiceConnectionRow, env.id)
@@ -207,11 +211,11 @@ async def test_key_probe_never_changes_the_current_credentials(installation):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mutation", ["reconnect", "delete"])
 async def test_inflight_refresh_yields_to_reconnect_or_delete(installation, mutation):
-    env = installation("gmail")
-    definition = runtime.stored_definitions()["gmail"]
+    env = installation("sample-mail")
+    definition = runtime.stored_definitions()["sample-mail"]
     env.stub.renewal_delay = 0.5
     env.stub.expire_access("access-seed")
-    task = asyncio.create_task(runtime.discover_service_connection("gmail", expected_definition=definition))
+    task = asyncio.create_task(runtime.discover_service_connection("sample-mail", expected_definition=definition))
     async with asyncio.timeout(5):
         while not env.stub.bodies("/token"):
             await asyncio.sleep(0.01)
@@ -237,11 +241,11 @@ async def test_inflight_refresh_yields_to_reconnect_or_delete(installation, muta
 
 @pytest.mark.asyncio
 async def test_double_401_marks_token_refused_and_does_not_expose_credentials(installation, caplog):
-    env = installation("gmail")
-    definition = runtime.stored_definitions()["gmail"]
+    env = installation("sample-mail")
+    definition = runtime.stored_definitions()["sample-mail"]
     env.stub.expire_access("access-seed")
     env.stub.renewal_reply = Reply(200, {"access_token": "token-that-is-not-valid", "token_type": "Bearer", "refresh_token": "other-secret"})
-    result = await runtime.discover_service_connection("gmail", expected_definition=definition)
+    result = await runtime.discover_service_connection("sample-mail", expected_definition=definition)
     assert result.reason == "needs-reconnect"
     with env.store.transaction() as db:
         row = db.get(ServiceConnectionRow, env.id)
@@ -254,11 +258,11 @@ async def test_double_401_marks_token_refused_and_does_not_expose_credentials(in
 async def test_forbidden_action_preserves_connection_and_allowlist_is_enforced_before_contact(installation):
     from types import SimpleNamespace
 
-    env = installation("gmail")
-    definition = runtime.stored_definitions()["gmail"]
-    discovery = await runtime.discover_service_connection("gmail", expected_definition=definition)
-    tool = next(t for t in discovery.tools if t.name == "gmail_get_message")
-    env.stub.forbidden_tool = "get_message"
+    env = installation("sample-mail")
+    definition = runtime.stored_definitions()["sample-mail"]
+    discovery = await runtime.discover_service_connection("sample-mail", expected_definition=definition)
+    tool = next(t for t in discovery.tools if t.name == "sample-mail_read_message")
+    env.stub.forbidden_tool = "read_message"
     with pytest.raises(Exception) as refused:
         await tool.ainvoke({})
     assert runtime.http_status_of(refused.value) == 403
@@ -282,10 +286,10 @@ def _independent_worker(db_url, entry, port, gate, result):
     previous = runtime.set_connection_store(store)
     try:
         with pytest.MonkeyPatch.context() as monkeypatch:
-            route_service_stubs(monkeypatch, SimpleNamespace(host="gmail.provider.test", port=port))
-            definition = runtime.stored_definitions()["gmail"]
+            route_service_stubs(monkeypatch, SimpleNamespace(host="sample-mail.provider.test", port=port))
+            definition = runtime.stored_definitions()["sample-mail"]
             gate.wait(timeout=45)
-            discovered = asyncio.run(runtime.discover_service_connection("gmail", expected_definition=definition))
+            discovered = asyncio.run(runtime.discover_service_connection("sample-mail", expected_definition=definition))
             result.put((discovered.reason, len(discovered.tools)))
     finally:
         runtime.set_connection_store(previous)
@@ -294,7 +298,7 @@ def _independent_worker(db_url, entry, port, gate, result):
 
 @pytest.mark.parametrize("installation", ["sqlite", "postgres"], indirect=True)
 def test_separate_processes_renew_one_rotating_grant(installation):
-    env = installation("gmail")
+    env = installation("sample-mail")
     env.stub.expire_access("access-seed")
     env.stub.renewal_delay = 0.4
     ctx = get_context("spawn")
@@ -307,7 +311,8 @@ def test_separate_processes_renew_one_rotating_grant(installation):
         for worker in workers:
             worker.join(60)
             assert worker.exitcode == 0
-        assert [result.get(timeout=3) for _ in workers] == [(None, 2), (None, 2)]
+        expected = (None, len(env.entry.tools.company))
+        assert [result.get(timeout=3) for _ in workers] == [expected, expected]
         assert len(env.stub.bodies("/token")) == 1
         with env.store.transaction() as db:
             row = db.get(ServiceConnectionRow, env.id)
@@ -324,24 +329,24 @@ def test_separate_processes_renew_one_rotating_grant(installation):
 async def test_personal_ownership_is_read_again_for_cached_tools(installation):
     from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 
-    env = installation("gmail")
+    env = installation("sample-mail")
     with env.store.transaction(write=True) as db:
         db.add(UserRow(id="alice", email="alice@example.test"))
         row = db.get(ServiceConnectionRow, env.id)
         row.scope, row.owner_user_id = "personal", "alice"
-    assert "my_gmail" not in runtime.stored_definitions(owner_user_id="bob")
-    definition = runtime.stored_definitions(owner_user_id="alice")["my_gmail"]
+    assert "my_sample-mail" not in runtime.stored_definitions(owner_user_id="bob")
+    definition = runtime.stored_definitions(owner_user_id="alice")["my_sample-mail"]
     assert definition.service_connection["allowed_tools"] is None
-    shared = runtime.stored_definitions(owner_user_id="alice", shared_synth=True)["my_gmail"]
+    shared = runtime.stored_definitions(owner_user_id="alice", shared_synth=True)["my_sample-mail"]
     assert "send_message" not in shared.service_connection["allowed_tools"]
-    discovered = await runtime.discover_service_connection("my_gmail", expected_definition=definition)
+    discovered = await runtime.discover_service_connection("my_sample-mail", expected_definition=definition)
     assert discovered.tools
     with pytest.raises(runtime.ServiceConnectionUnavailable) as denied:
         await discovered.tools[0].ainvoke({})
     assert denied.value.reason == "not-owner"
     with env.store.transaction(write=True) as db:
         db.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject="alice", disabled_at=datetime.now(UTC)))
-    assert not runtime.stored_definitions(owner_user_id="alice")["my_gmail"].enabled
+    assert not runtime.stored_definitions(owner_user_id="alice")["my_sample-mail"].enabled
     from deerflow.mcp.service_credentials import authorized_operation
 
     async def must_not_send(_):
@@ -356,7 +361,7 @@ async def test_personal_ownership_is_read_again_for_cached_tools(installation):
 async def test_waiting_on_a_live_lease_runs_out_without_provider_traffic(installation, monkeypatch):
     from deerflow.mcp import service_credentials as credentials
 
-    env = installation("gmail")
+    env = installation("sample-mail")
     with env.store.transaction(write=True) as db:
         row = db.get(ServiceConnectionRow, env.id)
         row.access_expires_at = time.time()
@@ -364,7 +369,7 @@ async def test_waiting_on_a_live_lease_runs_out_without_provider_traffic(install
         row.refresh_lease_until = time.time() + 60
     monkeypatch.setattr(credentials, "LEASE_WAIT_SECONDS", 0.08)
     monkeypatch.setattr(credentials, "LEASE_POLL_SECONDS", 0.01)
-    result = await runtime.discover_service_connection("gmail", expected_definition=runtime.stored_definitions()["gmail"])
+    result = await runtime.discover_service_connection("sample-mail", expected_definition=runtime.stored_definitions()["sample-mail"])
     assert result.reason == "busy"
     assert not env.stub.bodies("/mcp") and not env.stub.bodies("/token")
     with env.store.transaction() as db:
@@ -373,33 +378,33 @@ async def test_waiting_on_a_live_lease_runs_out_without_provider_traffic(install
 
 
 def test_needing_reconnect_reports_what_this_owner_can_do(installation):
-    env = installation("gmail")
+    env = installation("sample-mail")
     with env.store.transaction(write=True) as db:
         db.add(UserRow(id="ana", email="ana@example.test"))
         row = db.get(ServiceConnectionRow, env.id)
         row.scope, row.owner_user_id, row.state, row.state_reason = "personal", "ana", "needs-reconnect", "token-refused"
     assert runtime.needing_reconnect("other") == []
-    assert runtime.needing_reconnect("ana") == [("Gmail", "personal", False)]
+    assert runtime.needing_reconnect("ana") == [("Sample Mail", "personal", False)]
     with env.store.transaction(write=True) as db:
         db.get(ConnectionClientRow, env.entry.client_key).refused_at = datetime.now(UTC)
-    assert runtime.needing_reconnect("ana") == [("Gmail", "personal", True)]
+    assert runtime.needing_reconnect("ana") == [("Sample Mail", "personal", True)]
     with env.store.transaction(write=True) as db:
         db.get(UserRow, "ana").system_role = "admin"
-    assert runtime.needing_reconnect("ana") == [("Gmail", "personal", False)]
+    assert runtime.needing_reconnect("ana") == [("Sample Mail", "personal", False)]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("mode", "refused"), [("retired", False), ("invalid-client", True)])
 async def test_old_client_and_refused_client_have_distinct_setup_effects(installation, mode, refused):
-    env = installation("gmail")
+    env = installation("sample-mail")
     with env.store.transaction(write=True) as db:
         db.get(ServiceConnectionRow, env.id).access_expires_at = time.time()
         if mode == "retired":
             db.get(ConnectionClientRow, env.entry.client_key).client_id = "replacement"
     env.stub.renewal_reply = Reply(400, {"error": "invalid_client"})
-    result = await runtime.discover_service_connection("gmail", expected_definition=runtime.stored_definitions()["gmail"])
+    result = await runtime.discover_service_connection("sample-mail", expected_definition=runtime.stored_definitions()["sample-mail"])
     assert result.reason == "needs-reconnect" and isinstance(result.unavailable, runtime.ConnectionNeedsReconnect)
-    assert result.unavailable.tool_artifact["connection_card"]["service_name"] == "Gmail"
+    assert result.unavailable.tool_artifact["connection_card"]["service_name"] == "Sample Mail"
     assert len(env.stub.bodies("/token")) == int(refused)
     with env.store.transaction() as db:
         assert db.get(ServiceConnectionRow, env.id).state_reason == "client-replaced"
@@ -408,21 +413,21 @@ async def test_old_client_and_refused_client_have_distinct_setup_effects(install
 
 @pytest.mark.asyncio
 async def test_without_refresh_expiry_is_ignored_until_access_itself_is_refused(installation):
-    env = installation("gmail")
+    env = installation("sample-mail")
     with env.store.transaction(write=True) as db:
         row = db.get(ServiceConnectionRow, env.id)
         row.refresh_token_enc = None
         row.access_expires_at = time.time() - 100
-    definition = runtime.stored_definitions()["gmail"]
-    assert (await runtime.discover_service_connection("gmail", expected_definition=definition)).tools
+    definition = runtime.stored_definitions()["sample-mail"]
+    assert (await runtime.discover_service_connection("sample-mail", expected_definition=definition)).tools
     env.stub.expire_access("access-seed")
-    assert (await runtime.discover_service_connection("gmail", expected_definition=definition, fresh=True)).reason == "needs-reconnect"
+    assert (await runtime.discover_service_connection("sample-mail", expected_definition=definition, fresh=True)).reason == "needs-reconnect"
     assert not env.stub.bodies("/token")
 
 
 @pytest.mark.asyncio
 async def test_discovery_budget_also_covers_the_authenticated_retry(installation, monkeypatch):
-    env = installation("gmail")
+    env = installation("sample-mail")
     env.stub.expire_access("access-seed")
     original = runtime._list_tools
     attempts = 0
@@ -444,7 +449,7 @@ async def test_discovery_budget_also_covers_the_authenticated_retry(installation
 
     monkeypatch.setattr(runtime, "_list_tools", list_tools)
     monkeypatch.setattr(runtime, "asyncio", SimpleNamespace(timeout=discovery_timeout, to_thread=asyncio.to_thread))
-    result = await runtime.discover_service_connection("gmail", expected_definition=runtime.stored_definitions()["gmail"])
+    result = await runtime.discover_service_connection("sample-mail", expected_definition=runtime.stored_definitions()["sample-mail"])
     assert attempts == 2 and budget.expired() and result.reason == "busy"
     with env.store.transaction() as db:
         row = db.get(ServiceConnectionRow, env.id)
@@ -456,7 +461,7 @@ async def test_lease_heartbeat_and_transient_failure_preserve_connection(install
     from deerflow.mcp import service_credentials as credentials
     from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
 
-    env = installation("gmail")
+    env = installation("sample-mail")
     with env.store.transaction(write=True) as db:
         db.get(ServiceConnectionRow, env.id).access_expires_at = time.time()
     env.stub.renewal_delay = 0.18
@@ -471,7 +476,7 @@ async def test_lease_heartbeat_and_transient_failure_preserve_connection(install
 
     monkeypatch.setattr(ServiceConnectionRepository, "renew_refresh", renew)
     monkeypatch.setattr(credentials, "LEASE_RENEW_SECONDS", 0.04)
-    result = await runtime.discover_service_connection("gmail", expected_definition=runtime.stored_definitions()["gmail"])
+    result = await runtime.discover_service_connection("sample-mail", expected_definition=runtime.stored_definitions()["sample-mail"])
     assert result.reason == "unreachable" and extended and all(extended)
     with env.store.transaction() as db:
         row = db.get(ServiceConnectionRow, env.id)
@@ -482,46 +487,46 @@ async def test_lease_heartbeat_and_transient_failure_preserve_connection(install
 def test_unreadable_matching_client_secret_can_recover_without_reconnect(installation):
     from deerflow.mcp.service_credentials import _read
 
-    env = installation("gmail")
+    env = installation("sample-mail")
     with env.store.transaction(write=True) as db:
         db.add(UserRow(id="ana", email="ana@example.test"))
         row = db.get(ServiceConnectionRow, env.id)
         row.scope, row.owner_user_id = "personal", "ana"
-    definition = runtime.stored_definitions(owner_user_id="ana")["my_gmail"]
+    definition = runtime.stored_definitions(owner_user_id="ana")["my_sample-mail"]
     with env.store.transaction(write=True) as db:
         client = db.get(ConnectionClientRow, env.entry.client_key)
         wrapped = client.client_secret_enc
         client.client_secret_enc = "unreadable"
-    assert not runtime.stored_definitions(owner_user_id="ana")["my_gmail"].enabled
-    assert runtime.needing_reconnect("ana") == [("Gmail", "personal", True)]
+    assert not runtime.stored_definitions(owner_user_id="ana")["my_sample-mail"].enabled
+    assert runtime.needing_reconnect("ana") == [("Sample Mail", "personal", True)]
     with pytest.raises(runtime.ConnectionNeedsReconnect) as denied:
-        _read(definition, "get_message", "ana")
-    assert "cannot read your Gmail connection" in denied.value.guidance
+        _read(definition, "read_message", "ana")
+    assert "cannot read your Sample Mail connection" in denied.value.guidance
     with env.store.transaction(write=True) as db:
         assert db.get(ServiceConnectionRow, env.id).state == "connected"
         db.get(ConnectionClientRow, env.entry.client_key).client_secret_enc = wrapped
-    assert runtime.stored_definitions(owner_user_id="ana")["my_gmail"].enabled
+    assert runtime.stored_definitions(owner_user_id="ana")["my_sample-mail"].enabled
     assert not runtime.needing_reconnect("ana")
 
 
 @pytest.mark.asyncio
 async def test_changed_public_client_renews_under_its_own_registration(installation):
-    env = installation("notion")
+    env = installation("sample-notes")
     env.stub.authority.clients[env.stub.client_id] = None
     with env.store.transaction(write=True) as db:
         db.get(ServiceConnectionRow, env.id).access_expires_at = time.time()
         db.add(ConnectionClientRow(client_key=env.entry.client_key, client_id="next-registration", source="registered", redirect_uri="https://new.example/callback", set_by="admin", set_at=datetime.now(UTC)))
-    result = await runtime.discover_service_connection("notion", expected_definition=runtime.stored_definitions()["notion"])
+    result = await runtime.discover_service_connection("sample-notes", expected_definition=runtime.stored_definitions()["sample-notes"])
     assert result.tools
     assert parse_qs(env.stub.bodies("/token")[0].decode())["client_id"] == [env.stub.client_id]
 
 
 @pytest.mark.asyncio
 async def test_cached_call_renews_retries_once_and_records_success(installation):
-    env = installation("gmail")
-    definition = runtime.stored_definitions()["gmail"]
-    discovery = await runtime.discover_service_connection("gmail", expected_definition=definition)
-    tool = next(t for t in discovery.tools if t.name == "gmail_get_message")
+    env = installation("sample-mail")
+    definition = runtime.stored_definitions()["sample-mail"]
+    discovery = await runtime.discover_service_connection("sample-mail", expected_definition=definition)
+    tool = next(t for t in discovery.tools if t.name == "sample-mail_read_message")
     env.stub.expire_access("access-seed")
     assert await tool.ainvoke({}) is not None
     assert len(env.stub.bodies("/token")) == 1
@@ -540,8 +545,8 @@ async def test_cached_call_renews_retries_once_and_records_success(installation)
 async def test_call_result_survives_an_unavailable_last_ok_write(installation, monkeypatch):
     from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
 
-    env = installation("gmail")
-    discovered = await runtime.discover_service_connection("gmail", expected_definition=runtime.stored_definitions()["gmail"])
+    env = installation("sample-mail")
+    discovered = await runtime.discover_service_connection("sample-mail", expected_definition=runtime.stored_definitions()["sample-mail"])
 
     def fail_after_send(self, row_id, now):
         raise OSError("database unavailable")

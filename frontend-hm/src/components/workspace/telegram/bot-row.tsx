@@ -1,16 +1,23 @@
 "use client";
 
-import { EllipsisVerticalIcon } from "lucide-react";
-import { useId, useState, type ReactNode } from "react";
+import {
+  CheckIcon,
+  EllipsisIcon,
+  ExternalLinkIcon,
+  MessageSquareIcon,
+  PencilIcon,
+  TrashIcon,
+} from "lucide-react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   ExecutionNotice,
   ProviderSupportLink,
@@ -45,10 +52,17 @@ import { useTelegramConnect, useTelegramFailure } from "./use-telegram-failure";
 
 const NAME_MAX = 64;
 const MENU_HIDDEN_ROWS = new Set([1, 5]);
+const menuIcons = {
+  "action.pasteToken": PencilIcon,
+  "action.applyProfile": CheckIcon,
+  "action.otherAccount": MessageSquareIcon,
+  "action.remove": TrashIcon,
+};
 /** A button holds its words on one line, and a name can be long enough to leave the row. */
-const WRAPS = "h-auto min-h-8 max-w-full py-1 whitespace-normal";
+const WRAPS =
+  "h-auto min-h-[var(--control-target-size)] max-w-full py-1 whitespace-normal";
 
-function menuOf(bot: Bot, row: number): TelegramKey[] {
+function menuOf(bot: Bot, row: number): (keyof typeof menuIcons)[] {
   const live = !MENU_HIDDEN_ROWS.has(row);
   return [
     ...(live ? (["action.pasteToken"] as const) : []),
@@ -66,6 +80,7 @@ export function TelegramBotRow({
   disabledBecause,
   now,
   onDialog,
+  onStatus,
 }: {
   row: TargetRow;
   view: RowView;
@@ -73,8 +88,9 @@ export function TelegramBotRow({
   disabledBecause: ReactNode;
   now: number;
   onDialog: (dialog: TelegramRowDialogState) => void;
+  onStatus?: (message: string) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const strings = t.telegramBots;
   const { target, name, bot } = row;
   const { connects } = useTelegramPageState();
@@ -84,6 +100,8 @@ export function TelegramBotRow({
   const connect = useTelegramConnect(bot, (error) => failure.show(error, name));
   const [busy, setBusy] = useState(false);
   const blockedId = useId();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menu = useRef<HTMLButtonElement>(null);
 
   const liveConnect = liveConnectOf(
     bot ? connects.get(bot.id) : undefined,
@@ -91,9 +109,9 @@ export function TelegramBotRow({
     now,
   );
 
-  const run = async (key: TelegramKey) => {
+  const run = async (key: TelegramKey, opener?: HTMLElement) => {
     if (key === "action.connect") {
-      if (target) openTelegramSetup(target);
+      if (target) openTelegramSetup(target, opener);
       return;
     }
     if (!bot) {
@@ -122,7 +140,8 @@ export function TelegramBotRow({
         await refresh();
       } else if (key === "action.applyProfile") {
         await applyTelegramProfile(bot.id);
-        toast.success(strings.toast.profileApplied);
+        if (onStatus) onStatus(strings.toast.profileApplied);
+        else toast.success(strings.toast.profileApplied);
         await refresh();
       }
     } catch (error) {
@@ -143,16 +162,36 @@ export function TelegramBotRow({
   };
 
   const label = (key: TelegramKey) => telegramText(strings, key, { name });
+  const lastMessage = bot?.last_update_at ? new Date(bot.last_update_at) : null;
+  const messageTime =
+    lastMessage && !Number.isNaN(lastMessage.getTime())
+      ? new Intl.DateTimeFormat(locale, {
+          hour: "numeric",
+          minute: "2-digit",
+        }).format(lastMessage)
+      : null;
+  const lastUsed =
+    lastMessage && messageTime
+      ? lastMessage.toDateString() === new Date(now).toDateString()
+        ? strings.row.lastToday({ time: messageTime })
+        : strings.row.lastUsed({
+            date: new Intl.DateTimeFormat(locale, {
+              month: "short",
+              day: "numeric",
+            }).format(lastMessage),
+            time: messageTime,
+          })
+      : strings.row.neverUsed;
 
   return (
     <li
-      className="flex flex-wrap items-start gap-3 rounded-lg border p-3 [overflow-wrap:anywhere]"
+      className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-3 rounded-lg border p-3 [overflow-wrap:anywhere] min-[1024px]:grid-cols-[auto_minmax(0,1fr)_auto]"
       data-telegram-row={view.row}
       data-telegram-target={target ? telegramTargetOf(target) : undefined}
       tabIndex={-1}
     >
       {target ? <BotPicture target={target} /> : null}
-      <div className="min-w-32 flex-1 space-y-1">
+      <div className="col-start-2 min-w-0 space-y-1">
         <div className="font-medium break-words">{name}</div>
         {Array.from(name).length > NAME_MAX ? (
           <p className="text-muted-foreground text-xs">
@@ -183,13 +222,7 @@ export function TelegramBotRow({
           />
         ) : null}
         {bot?.state === "connected" ? (
-          <p className="text-muted-foreground text-xs">
-            {bot.last_update_at
-              ? strings.row.lastUsed({
-                  time: new Date(bot.last_update_at).toLocaleString(),
-                })
-              : strings.row.neverUsed}
-          </p>
+          <p className="text-muted-foreground text-xs">{lastUsed}</p>
         ) : null}
         {disabledBecause && !bot ? (
           <div id={blockedId} className="text-muted-foreground text-xs">
@@ -197,7 +230,7 @@ export function TelegramBotRow({
           </div>
         ) : null}
       </div>
-      <div className="flex max-w-full flex-wrap items-center gap-2">
+      <div className="col-span-2 flex max-w-full flex-wrap items-center gap-2 min-[1024px]:col-span-1 min-[1024px]:justify-end">
         {view.buttons.map((key) => {
           const href = linkOf(key);
           return href ? (
@@ -205,11 +238,17 @@ export function TelegramBotRow({
               key={key}
               asChild
               size="sm"
-              variant="outline"
-              className={WRAPS}
+              variant={key === "action.openChat" ? "default" : "outline"}
+              className={`${WRAPS} flex-1 min-[1024px]:flex-none`}
             >
-              <a href={href} target="_blank" rel="noopener noreferrer">
+              <a
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-telegram-open={key === "action.open" ? "" : undefined}
+              >
                 {label(key)}
+                <ExternalLinkIcon aria-hidden />
               </a>
             </Button>
           ) : (
@@ -217,40 +256,69 @@ export function TelegramBotRow({
               key={key}
               type="button"
               size="sm"
-              variant="outline"
-              className={WRAPS}
+              variant={key === "action.openChat" ? "default" : "outline"}
+              className={`${WRAPS} flex-1 min-[1024px]:flex-none`}
               disabled={busy || (key === "action.connect" && !!disabledBecause)}
               aria-describedby={
                 key === "action.connect" && disabledBecause
                   ? blockedId
                   : undefined
               }
-              onClick={() => void run(key)}
+              data-telegram-connect={key === "action.connect" ? "" : undefined}
+              onClick={(event) => void run(key, event.currentTarget)}
             >
               {label(key)}
             </Button>
           );
         })}
         {bot ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                type="button"
-                size="icon-sm"
-                variant="ghost"
-                aria-label={strings.row.menu({ name })}
+          <>
+            <Button
+              ref={menu}
+              type="button"
+              size="icon-sm"
+              variant="outline"
+              aria-label={strings.row.menu({ name })}
+              onClick={() => setMenuOpen(true)}
+            >
+              <EllipsisIcon className="size-4" aria-hidden />
+            </Button>
+            {menuOpen && (
+              <Dialog
+                open
+                onOpenChange={(open) => {
+                  if (!open) setMenuOpen(false);
+                }}
               >
-                <EllipsisVerticalIcon className="size-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {menuOf(bot, view.row).map((key) => (
-                <DropdownMenuItem key={key} onSelect={() => void run(key)}>
-                  {label(key)}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                <DialogContent returnFocus={menu} aria-describedby={undefined}>
+                  <DialogHeader>
+                    <DialogTitle>{strings.row.menuTitle({ name })}</DialogTitle>
+                  </DialogHeader>
+                  <div className="grid gap-1">
+                    {menuOf(bot, view.row).map((key) => {
+                      const Icon = menuIcons[key];
+                      const remove = key === "action.remove";
+                      return (
+                        <Button
+                          key={key}
+                          type="button"
+                          variant="ghost"
+                          className={`justify-start text-left whitespace-normal ${remove ? "text-destructive hover:text-destructive mt-2 rounded-t-none border-t" : ""}`}
+                          onClick={() => {
+                            setMenuOpen(false);
+                            void run(key);
+                          }}
+                        >
+                          <Icon aria-hidden />
+                          {label(key)}
+                        </Button>
+                      );
+                    })}
+                  </div>
+                </DialogContent>
+              </Dialog>
+            )}
+          </>
         ) : null}
       </div>
     </li>

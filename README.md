@@ -49,9 +49,15 @@ and company connections. Open a service to connect, check, reconnect or
 disconnect it. Administrators open service switches and company connections
 from the same section. Installation operators can supply the
 [service catalogue](deploy/compose/README.md#connections-by-sign-in) from disk.
+Services use the pictures, setup instructions and help supplied by the installation’s service catalogue.
 
-The workspace starts in light mode. Settings → Appearance also offers dark mode
-and a theme that follows your device.
+Appearance keeps the light or dark choice and language in this browser. Named themes can follow an account across browsers when the catalogue offers more than one. The shipped palette is the current look.
+
+The workspace starts in light mode. Settings → Appearance lets you choose light,
+dark, or the device setting, and set the browser language. Account shows how
+you sign in and opens your data download. Notifications reflects this browser’s
+permission. About shows a copyable version and includes provider support for
+administrators.
 
 This distribution builds its authenticated workspace from `frontend-hm/`.
 The sibling `frontend/` is the pinned upstream reference. HartMesh's routes and
@@ -517,8 +523,17 @@ Provider support and feature controls share one settings request. Direct page
 fetching keeps its four concurrent slots until extraction finishes, even after
 cancellation, and converts HTML to Markdown off the Gateway's event loop.
 
-**Settings and more → Download all my data** includes owned active and archived
-project definitions, their conversation membership and active shelf documents,
+Connections keep their credentials bound to the service hosts in use when they
+were issued. When a catalogue update introduces a different destination, the
+affected connection needs reconnecting. For a manually configured client, enter
+its secret again in Change setup. Restoring the previous catalogue makes its
+existing credentials usable again if they have been kept.
+
+**Download all my data** is available from the account menu and from **Settings → Account**.
+You can close the sheet while it prepares your download, return to download each
+part, or delete the prepared download without deleting anything from your account.
+It includes owned active and archived project definitions, their conversation
+membership and active shelf documents,
 plus saved server-side notification, model, chat-mode and reasoning preferences.
 These accompany conversations, personal files, custom skills, memory, schedules
 and agents. If you used Telegram, `telegram.json` holds your settings, your bots
@@ -1578,7 +1593,13 @@ When fine-grained authorization is enabled, Live Browser connections require `th
 
 The bundled Docker, local and Helm nginx configs proxy Live Browser WebSocket upgrades with a 600-second read timeout for quiet streams. Helm uses nginx's default connection and send timeouts for the in-cluster Gateway. Any additional Ingress or reverse proxy must also allow WebSocket upgrades.
 
-Browser login uses `HttpOnly` session cookies. The login page offers a "keep me signed in" option that extends the browser session when the request is HTTPS (including trusted `X-Forwarded-Proto: https`) or localhost HTTP. The localhost exception uses the direct request `Host` and ignores forwarded host headers. Public HTTP deployments, including many temporary sandbox URLs, fall back to session cookies by default. DeerFlow never stores the password in browser storage; the UI may remember only the email address.
+The sign-in page shows the installation's password form, company sign-in
+buttons, or both. It explains a refusal in the selected language. When the
+server is away, the page offers a retry and returns to sign-in automatically
+when it can connect. The sign-in, setup and sign-in return pages show the product
+identity without service-provider branding.
+
+Browser login uses `HttpOnly` session cookies. The login page offers a "Keep me signed in on this device" option that extends the browser session when the request is HTTPS (including trusted `X-Forwarded-Proto: https`) or localhost HTTP. The localhost exception uses the direct request `Host` and ignores forwarded host headers. Public HTTP deployments, including many temporary sandbox URLs, fall back to session cookies by default. DeerFlow never stores the password in browser storage; the UI may remember only the email address.
 
 Local password changes invalidate prior browser sessions using an atomic database version increment. If credentials change during a password request, it returns a conflict and asks the user to sign in again. Login hash upgrades preserve concurrent account changes and session revocations.
 
@@ -2071,6 +2092,8 @@ remote MCP service’s HTTPS address and optional service-account token.
 **Save and check** reports how many tools the service offers. A failed check
 leaves the connection saved for editing. Use **Check** to try again, or
 **Paste a JSON definition instead** for advanced configurations.
+When the service list is missing, unreadable or empty, support links in
+Connections use the same touch and pointer target sizes as its controls.
 
 Tool steps mark explicit execution failures. Scheduled-task steps show completed
 operations only after a valid response, rather than when the request is issued.
@@ -2136,7 +2159,7 @@ its tools to finish loading.
 
 While signed in, you can leave a synth’s Files tab during an upload and return to its original folder to see the result. If the connection drops, HartMesh checks the original operation and shows the filename the Home saved. Changing accounts or losing access clears the transfer from view.
 
-A connected service supplies separate tools for your own account and the company's account. Custom agents can select a specific connection. A synth can use a company connection only when its owner has switched it on for that synth. Reconnecting the account keeps that switch. Disconnecting it ends the synth's grant. Disconnecting Gmail or Google Calendar in HartMesh leaves the other connection in place. Removing HartMesh from the Google account that granted access ends access to both services for that Google account. For a company connection, the holder of the Google account used for company sign-in can do this. If an administrator loses access while the service is checking a replacement company key or completing sign-in, the company keeps its existing connection.
+A connected service supplies separate tools for your own account and the company's account. Custom agents can select a specific connection. A synth can use a company connection only when its owner has switched it on for that synth. Reconnecting the account keeps that switch. Disconnecting it ends the synth's grant. Where two services share one sign-in at the company that runs them, disconnecting one here leaves the other in place. The note on **Disconnect** says what removing access there ends. If an administrator loses access while the service is checking a replacement company key or completing sign-in, the company keeps its existing connection.
 
 Personal chats, custom agents and schedules use their configured MCP connections. When company connections are enabled, a synth’s owner can switch selected company connections on under **Settings**. Everyone with access sees the connection names and hosts. The synth can use a company connection without asking first, using the service account configured for it. A person who uses the synth can ask it to send information it can read to the connected service. Each person can also switch their own services on under **Settings → Your connections**. A synth uses those accounts only when replying to that person’s message. Helpers, packages and assignments have no personal connections. Open the conversation on the web to see whose account each action used.
 
@@ -2193,7 +2216,7 @@ downloading a partial transcript. Public demos export their bundled messages.
 Capability Center groups plugins by office collaboration, documents and knowledge, search and research, business and data, and development and operations. The directory includes setup references alongside existing MCP configurations and Lark. Recommended integrations and built-in support do not imply an installed or verified connection; the Installed filter shows configured MCP entries and installed Lark only.
 
 Personal MCP connections configured in the web interface are persisted per user.
-For catalogue services, an operator can inspect the installation with
+Without an installed service pack, Connections has no listed services. **Add by address** still works. Operators can check the current pack or a candidate with `cn pack`. For catalogue services, an operator can inspect the installation with
 `python -m app.connections.cli status` or list the services with
 `python -m app.connections.cli services` from the Gateway's backend directory.
 The commands report the HTTPS return address, service switches and client setup.
@@ -2275,8 +2298,14 @@ cleanup when migrating from legacy metadata credentials.
 
 ##### Telegram bots
 
-A fresh installation offers **Connect Telegram** before it has a bot. Its first
-successful connection records the local Docker engine when its ID is available. An unused
+Closing a completed Telegram setup focuses **Open in Telegram** on the bot card
+when it has replaced the setup button. Renewing an expired link focuses
+**Open the chat**.
+
+When Telegram is ready, **Connect Telegram** opens a step-by-step setup. The
+current bot and step are restored when you return from the Telegram app. If
+your company has not set up Telegram and you have no bots, Settings explains
+what to do. The first successful connection records the local Docker engine when its ID is available. An unused
 template can start on a new engine. An installation with current or previous
 bot connections keeps its host protection. See the [Compose operator guide](deploy/compose/README.md#a-copy-of-a-deployment).
 
@@ -3963,6 +3992,11 @@ Backend response cleanup preserves unrelated tag names such as `<think-tank>` an
 
 Click or tap an empty part of the message box to focus the draft, including when a slash skill is selected.
 
+If you press Stop before a reply begins, the conversation offers Ask again under
+your message. Reloading a stopped New chat restores the text as a draft.
+If a send fails while you are typing a new draft, the message box puts the
+failed message first and keeps the new text below it.
+
 The Web UI composer can polish draft input before sending. The rewrite runs as a short Gateway LLM request using the `input_polish` model configuration, keeps slash skill prefixes such as `/data-analysis`, and only replaces the local draft after the user clicks the polish button; it does not create a thread run or persist a message.
 
 Input polishing, follow-up suggestions, background project-file summaries, the
@@ -4002,6 +4036,12 @@ Streaming Markdown responses animate only newly arrived words; text that is alre
 
 Checkboxes and radio buttons keep compact marks in the web interface, with pressable labels and larger targets on touch screens. Settings sections use the same target sizing. The sidebar exposes recent chats as a single list for assistive technology.
 
+Recent synth chats show the conversation title above the synth's name. A
+colleague's conversation also shows their display name or sign-in address.
+
+When Recent chats cannot load, it shows a message and a Try again button while
+the existing background retries continue.
+
 In the Web UI, completed assistant turns can be branched into a new main conversation. Automatically inherited branch titles use the next free language-neutral numeric suffix (`Title (2)`, then `Title (3)` for another sibling or a branch of the numbered conversation) so generated sibling titles remain distinct without persisting a locale-specific label; matching explicit or renamed sibling titles also reserve their displayed suffix even though they carry no generated sequence metadata. An explicit API title is preserved. Renaming a branch clears its generated sequence, so its next automatic branch starts from the renamed title at `(2)`. Recent chats also groups loaded branches directly beneath a loaded parent with subtle tree connectors. Missing parents, malformed or cyclic lineage, and branches in a different pinned state stay visible at the top level instead of being hidden or moved across the pinned boundary. The new thread starts from that turn's checkpoint and keeps the preceding replay checkpoint, so the branched response can be regenerated immediately. The latest response can also be regenerated after an interruption, even when its streamed partial text never reached a checkpoint. Stopping mid-answer retains the assistant text that was already streamed in the thread's message feed, so refreshing no longer discards visible progress; that partial text remains outside authoritative completed checkpoint state. Regenerating the latest response preserves the thread's current title, including a title you renamed manually after the original response. Legacy or imported histories without checkpoint parent links use a bounded chronological fallback; if no earlier replay checkpoint exists, branching still succeeds with the legacy single-checkpoint shape, while regeneration remains unavailable for that inherited response. Existing single-checkpoint branches are left unchanged rather than attempting an unsafe checkpoint copy. Because workspace files are not checkpointed, the branch only receives a best-effort copy of the current workspace when you branch from the latest turn; branching from an older turn keeps just the restored message history so the branch never inherits files that were created in a later part of the conversation.
 
 Branches preserve the source conversation's valid agent selection. A branch of a legacy conversation with an invalid agent ID uses the lead agent instead.
@@ -4012,6 +4052,9 @@ Copy and a More menu for asking again, editing your message and branching.
 Use Show the steps to see the work behind an answer. Wide tables keep their
 first column in view, and returned files have separate open and download controls.
 A conversation that fails to load offers a reload action in place of the message box.
+If an earlier page fails to load, try again above the messages you can already
+read. Pinning failures stay in the conversation menu. A failed answer stays
+beside its question with your choices and text preserved.
 
 While a response streams, reasoning-only messages stay in the processing panel, including Anthropic thinking blocks. Once answer content arrives alongside reasoning, it appears in an assistant bubble.
 
@@ -5390,6 +5433,11 @@ in Trash for retry. Permissions on symlink targets are preserved.
 
 ## Scheduled Tasks
 
+In the web workspace, scheduled failures and automatic pauses appear above the
+current page with a link to the task. Opening that task or dismissing the notice
+clears it across browsers. The Scheduled tasks list still shows which recurring
+tasks are failing, and run history links to conversations that started.
+
 DeerFlow now includes a first-class scheduled-task MVP in the workspace.
 
 Editing a one-time task's title or prompt preserves its original execution time, including seconds and the selected occurrence during a daylight-saving clock rollback. Changing its date, time, or timezone recalculates the execution time. Switching tasks while editing loads the selected task's own title, prompt, and schedule.
@@ -5418,6 +5466,7 @@ Current MVP capabilities:
 - Search task titles or prompts, combined with status/type filters and the current thread scope.
 - Execute scheduled work through the normal DeerFlow run lifecycle
 - When `channel_connections.enabled: true`, send scheduled task updates to the task owner's connected IM identities (outbox + delivery worker) on apps that support proactive push, which today is WeCom, Feishu/Lark, WeChat and QQ private chat; Settings → Notifications controls proactive updates per connected app, independently of browser notifications and ordinary chat replies. Each occurrence queues at most one message per target: a finished, failed or goal-missed run, the automatic pause after three missed goals, a pause by the agent (its stop condition was met) or the task finishing (all `max_runs` done, `end_at` reached); when several apply, the pause or finish wins and still says how the last run went. A one-time task sends only its run's outcome. The message is queued in the same database transaction that records the outcome, so runs finalized after a crash or a lost lease do not enqueue a duplicate notice for the same target. It reads on its own, in your web UI language (else `channel_connections.notification_locale`): the task title, what happened, a one-line result when the agent replied, and "Open DeerFlow → Scheduled tasks for details.", with no IDs and no links. Plain manual "run now" trials and interrupted runs stay silent, and so do occurrences that end without a finished run (launch error, queue timeout, interrupted by a restart). Channel/transport outages park deliveries without exhausting retries, for up to about a day; platform rejections retry for roughly 15 minutes before settling as `failed`. An identity you disconnect while a delivery is waiting is never pushed to: the row is dropped as `failed`.
+- Dismissing a task notice moves keyboard focus to the next notice or the workspace skip destination. Following a notice focuses the task name. On a small window, the New chat starters scroll so the message box and Send stay visible with notices open.
 - Browse execution history in pages of 50; older pages pause automatic refresh, with an explicit return to the latest runs. Counts appear only after a successful read; loading and failed reads are not reported as zero runs.
 
 Derived run summaries omit leading inline `<think>` reasoning before limiting the text, so a long thought does not replace the actual answer in previews or scheduled notices. Original response history and literal tags in the answer are unchanged; previously stored run summaries are not rewritten.

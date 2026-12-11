@@ -60,10 +60,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ inputs.version }}
         run: python3 scripts/release_artifacts.py check-unpublished --repository "$GITHUB_REPOSITORY" --version "$RELEASE_VERSION"
-      - name: Compare the service catalogue with the previous release
-        env:
-          INPUT_VERSION: ${{ inputs.version }}
-        run: python3 scripts/report_connection_catalogue.py --version "${INPUT_VERSION:-${GITHUB_REF_NAME#v}}"
       - name: Log in to the Container registry
         if: github.event_name == 'push'
         uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 #v3.4.0

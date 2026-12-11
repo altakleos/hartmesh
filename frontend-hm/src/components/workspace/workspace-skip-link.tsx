@@ -10,26 +10,35 @@ export function findWorkspaceMessageBox(content: HTMLElement) {
   );
 }
 
+function workspaceHasComposer(pathname: string) {
+  return /^\/workspace\/(?:agents\/[^/]+\/)?chats\/[^/]+\/?$/.test(pathname);
+}
+
+export function focusWorkspaceSkipDestination(pathname: string) {
+  const content = document.getElementById("workspace-content");
+  if (!content) return false;
+  const composer = workspaceHasComposer(pathname)
+    ? findWorkspaceMessageBox(content)
+    : null;
+  (composer ?? content).focus();
+  return true;
+}
+
 export function WorkspaceSkipLink() {
   const { t } = useI18n();
   const pathname = usePathname();
-  const hasComposer = /^\/workspace\/(?:agents\/[^/]+\/)?chats\/[^/]+\/?$/.test(
-    pathname,
-  );
 
   return (
     <a
       className="workspace-skip-link"
       href="#workspace-content"
       onClick={(event) => {
-        const content = document.getElementById("workspace-content");
-        if (!content) return;
-        const composer = hasComposer ? findWorkspaceMessageBox(content) : null;
-        event.preventDefault();
-        (composer ?? content).focus();
+        if (focusWorkspaceSkipDestination(pathname)) event.preventDefault();
       }}
     >
-      {hasComposer ? t.workspace.skipToMessage : t.workspace.skipToContent}
+      {workspaceHasComposer(pathname)
+        ? t.workspace.skipToMessage
+        : t.workspace.skipToContent}
     </a>
   );
 }

@@ -399,7 +399,7 @@ describe("authenticated query cache isolation", () => {
       response.resolve(new Response(null, { status: 204 }));
       await logout;
     });
-    expect(router.push).toHaveBeenCalledWith("/login");
+    expect(router.push).toHaveBeenCalledWith("/login?signed_out=1");
   });
 
   it("keeps the cache during a successful refresh of the same identity", async () => {

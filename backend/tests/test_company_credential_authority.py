@@ -10,6 +10,7 @@ import pytest_asyncio
 import sqlalchemy as sa
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
+from support.service_examples import example_catalogue
 from test_compose_user_assignment import account_storage as account_storage
 from test_compose_user_assignment import seated_accounts as seated_accounts
 from test_synth_account_commands import world as world
@@ -33,7 +34,7 @@ async def connected(world):
     for model in (ConnectionServiceRow, ServiceConnectionRow, ConnectionClientRow, ServiceSignInRow):
         model.__table__.create(engine, checkfirst=True)
     cfg = SimpleNamespace(database=SimpleNamespace(backend="sqlite" if engine.dialect.name == "sqlite" else "postgres"), connection_sign_in=SimpleNamespace(public_base_url="https://app.example.org", verification=True))
-    service = build_service(cfg, environ={"HARTMESH_PROVIDER_KEYS_SECRET": "s" * 40}, sessions=sessionmaker(engine), read_extensions=lambda: {})
+    service = build_service(cfg, environ={"HARTMESH_PROVIDER_KEYS_SECRET": "s" * 40}, sessions=sessionmaker(engine), read_extensions=lambda: {}, catalog=example_catalogue())
     try:
         yield service
     finally:
@@ -45,7 +46,7 @@ async def connected(world):
 @pytest.mark.parametrize("kind", ["key", "sign-in"])
 async def test_lost_administrator_cannot_replace_a_company_credential_after_the_provider_answers(world, connected, monkeypatch, loss, kind):
     service = connected
-    slug = "stripe" if kind == "key" else "gmail"
+    slug = "sample-pay" if kind == "key" else "sample-mail"
     service.set_enabled(slug, True, world.owner)
     if loss == "demote":
         world.person.oauth_provider = "test"
@@ -67,7 +68,7 @@ async def test_lost_administrator_cannot_replace_a_company_credential_after_the_
         async def submit():
             return await probes.put_key(service, slug, world.owner, {"api_key": "new-key" if complete else "prior-key"})
     else:
-        service.set_client("google", "example-client", "example-secret", world.owner)
+        service.set_client("sample-suite", "example-client", "example-secret", world.owner)
         monkeypatch.setattr(sign_in, "post_service", provider)
 
         async def submit():

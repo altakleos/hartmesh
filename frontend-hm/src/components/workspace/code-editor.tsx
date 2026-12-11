@@ -1,10 +1,10 @@
 "use client";
 
 import CodeMirror from "@uiw/react-codemirror";
-import { useTheme } from "next-themes";
 import { useEffect, useState } from "react";
 
 import { Textarea } from "@/components/ui/textarea";
+import { useAppearanceGround } from "@/core/appearance/context";
 import { cn } from "@/lib/utils";
 
 import { loadCodeEditorExtensions } from "./code-editor-extensions";
@@ -44,7 +44,7 @@ export function CodeEditor({
   const {
     thread: { isLoading },
   } = useThread();
-  const { resolvedTheme } = useTheme();
+  const ground = useAppearanceGround();
   const [loaded, setLoaded] = useState<
     Awaited<ReturnType<typeof loadCodeEditorExtensions>> | undefined
   >();
@@ -54,14 +54,14 @@ export function CodeEditor({
     setLoaded(undefined);
     void loadCodeEditorExtensions(
       language,
-      resolvedTheme === "dark" ? "dark" : "light",
+      ground === "dark" ? "dark" : "light",
     ).then((extensions) => {
       if (!cancelled) setLoaded(extensions);
     });
     return () => {
       cancelled = true;
     };
-  }, [language, resolvedTheme]);
+  }, [language, ground]);
 
   return (
     <div

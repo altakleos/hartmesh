@@ -21,6 +21,8 @@ cleanup() {
 trap cleanup EXIT
 gateway=$(docker run -d --pull never --network none --cap-drop ALL --security-opt no-new-privileges \
   --mount "type=bind,src=$PWD/backend/tests/support,dst=/fixture/support,readonly" \
+  --mount "type=bind,src=$PWD/deploy/compose/examples/product,dst=/fixture/product,readonly" \
+  -e CONNECTION_FIXTURE_EXAMPLE_PATH=/fixture/product \
   --workdir /app/backend -e PYTHONPATH=/fixture:/app/backend -e CONNECTION_FIXTURE_PORT=8001 \
   --entrypoint /app/backend/.venv/bin/python "$BACKEND_IMAGE" -B -m support.service_gateway)
 frontend=$(docker run -d --pull never --network container:"$gateway" --cap-drop ALL --security-opt no-new-privileges \
@@ -39,21 +41,21 @@ done
   "${namespace[@]}" env -i PATH="$PATH" HOME="$HOME" CONNECTION_FIXTURE_PORT=8001 E2E_FRONTEND_PORT=3000 \
     CONNECTION_CANDIDATE_EVIDENCE="$scratch" ./node_modules/.bin/playwright test \
     -c playwright.service-connections.config.ts --output="$scratch/browser" --reporter=json \
-    --grep '(Gmail|Stripe) connects, checks and disconnects a company account in Settings$|Saved chat dismisses one offer and returns to the other after Gmail sign-in$' \
+    --grep 'Company (sign-in|key) lifecycle in Settings$|Saved chat dismisses one service offer and returns to the other after sign-in$' \
     > "$scratch/browser.json" 2> "$scratch/browser.log"
 ) || {
   echo 'Signed catalogue browser lifecycle failed.' >&2
   # Publish the fixed profile name and source line. Keep URLs, browser logs and test data on the ephemeral runner.
   jq -r '.. | objects | select(has("tests") and has("title")) |
-    (if (.title | startswith("Gmail ")) then "Gmail" elif (.title | startswith("Stripe ")) then "Stripe" elif (.title | startswith("Saved chat ")) then "Saved chat" else empty end) as $service |
+    (if (.title | startswith("Company sign-in ")) then "Company sign-in" elif (.title | startswith("Company key ")) then "Company key" elif (.title | startswith("Saved chat ")) then "Saved chat" else empty end) as $service |
     .tests[].results[] | select(.status != "passed" and .status != "skipped") |
     "\($service) failed; reported source line \(.errors[0].location.line // "unknown")"' "$scratch/browser.json" >&2 || true
   exit 1
 }
 
 jq -es --arg revision "$GITHUB_SHA" --arg backend "$BACKEND_IMAGE" --arg frontend "$FRONTEND_IMAGE" \
-  'select(length == 3 and .[:2] == [{"service":"gmail","scope":"company","tool":"get_message"},{"service":"stripe","scope":"company","tool":"get_stripe_account_info"}]
-     and .[2] == {service:"gmail",scope:"personal",dismissed:true,returned_to_chat:true,eligible_after_connect:false}) |
+  'select(length == 3 and .[:2] == [{"service":"sample-mail","scope":"company","tool":"search_messages"},{"service":"sample-pay","scope":"company","tool":"read_record"}]
+     and .[2] == {service:"sample-mail",scope:"personal",dismissed:true,returned_to_chat:true,eligible_after_connect:false}) |
    {complete:true, revision:$revision, backend:$backend, frontend:$frontend, operations:.[:2], suggestion:.[2]}' \
-  "$scratch/gmail.json" "$scratch/stripe.json" "$scratch/suggestion.json" > "$scratch/receipt.json"
+  "$scratch/sample-mail.json" "$scratch/sample-pay.json" "$scratch/suggestion.json" > "$scratch/receipt.json"
 install -m 0644 "$scratch/receipt.json" "$EVIDENCE/catalogue-lifecycle.json"

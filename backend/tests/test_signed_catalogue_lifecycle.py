@@ -10,7 +10,7 @@ from test_service_connection_setup import installation as installation
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("profile", "tool"), [("gmail", "get_message"), ("stripe", "get_stripe_account_info")])
+@pytest.mark.parametrize(("profile", "tool"), [("sample-mail", "search_messages"), ("sample-pay", "read_record")])
 async def test_browser_operation_requires_a_current_credential_and_one_observed_call(gateway, profile, tool):
     from support.service_gateway import attach_browser_probe
 

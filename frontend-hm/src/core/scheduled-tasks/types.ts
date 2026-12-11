@@ -19,6 +19,11 @@ export type ScheduledTask = {
   last_run_id: string | null;
   last_thread_id: string | null;
   last_error: string | null;
+  latest_scheduled_run?: {
+    status: "success" | "failed" | "interrupted";
+    error: string | null;
+    finished_at: string | null;
+  } | null;
   run_count: number;
   created_at: string;
   updated_at: string;
@@ -36,6 +41,7 @@ export type ScheduledTaskRun = {
     | "launching"
     | "running"
     | "success"
+    | "unmet"
     | "failed"
     | "skipped"
     | "interrupted";
@@ -44,6 +50,16 @@ export type ScheduledTaskRun = {
   started_at: string | null;
   finished_at: string | null;
   created_at: string;
+};
+
+export type ScheduledTaskNotice = {
+  id: string;
+  task_id: string;
+  title: string;
+  timezone: string;
+  failures: number;
+  last_failure_at: string | null;
+  pause?: { reason: "consecutive_unmet" | "schedule_invalid"; at: string };
 };
 
 /**

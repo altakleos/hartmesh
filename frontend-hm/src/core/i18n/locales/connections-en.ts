@@ -30,7 +30,7 @@ export const connectionsEn = {
       "switched-off":
         "{person}'s {service} was not used: an administrator switched {service} off for the company.",
       "no-longer-offered":
-        "{person}'s {service} was not used: {product} no longer offers {service}.",
+        "{person}'s {service} was not used: {service} is not available here right now.",
       busy: "{person}'s {service} was not used: it was being renewed and the wait ran out, so nothing was sent. Try again in a moment.",
       other:
         "{person}'s {service} did not give a result {name} could use. Check the service before trying again.",
@@ -45,7 +45,7 @@ export const connectionsEn = {
       "switched-off":
         "Your {service} was not used: an administrator switched {service} off for the company.",
       "no-longer-offered":
-        "Your {service} was not used: {product} no longer offers {service}.",
+        "Your {service} was not used: {service} is not available here right now.",
       busy: "Your {service} was not used: it was being renewed and the wait ran out, so nothing was sent. Try again in a moment.",
       other:
         "Your {service} did not give a result {name} could use. Check the service before trying again.",
@@ -61,19 +61,37 @@ export const connectionsEn = {
     unavailable: "{service} cannot be connected right now.",
   },
   byAddress: {
+    helpNoList:
+      "Type the address of a service's MCP server and a token. Every person's chats can use what you add here.",
     reservedName:
-      "This name is kept for a service of the list above, or starts with my_. Choose another name.",
+      "This name is kept for a service of the list, or starts with my_. Choose another name.",
     heading: "Add by address",
-    help: "For a service that is not in the list above: type the address of its MCP server and a token. Every person's chats can use what you add here. For a service of the list, use Connect instead.",
+    help: "For a service that is not in the list of services: type the address of its MCP server and a token. Every person's chats can use what you add here. For a service of the list, use Connect instead.",
+  },
+  limit: {
+    company:
+      "The company's {service} connection can use only part of what {service} offers.",
+    personal:
+      "Your {service} connection can use only part of what {service} offers.",
+    sharedSynth:
+      "In {name}, your {service} connection can use only part of what {service} offers.",
+  },
+  catalogue: {
+    none: "This installation has no list of services yet, so there is nothing to switch on or connect here. Ask {provider} to add the services your company needs.",
+    unreadable:
+      "The list of services of this installation cannot be read, so no service of the list can be switched on or connected, and the connections already made are not used. They are kept. Ask {provider} to fix this.",
+    noneToConnect: "No service is available to connect.",
   },
   state: {
     connected: "Connected",
     needsReconnect: "Needs reconnecting",
     switchedOff: "Switched off by an administrator",
     beingSetUp: "Being set up",
-    noLongerOffered: "No longer offered",
+    noLongerOffered: "Not available",
     needsReconnectHelp:
       "{service} stopped accepting this connection. Nothing uses it until you reconnect. Press Reconnect and sign in again.",
+    serviceMovedHelp:
+      "{service} changed where it is reached. Press Reconnect and sign in again.",
     clientReplacedHelp:
       "The setup of {service} on this installation was changed, so this connection must be made again. Press Reconnect and sign in again.",
     keyRefusedHelpForAdmin:
@@ -86,23 +104,16 @@ export const connectionsEn = {
       "Nothing uses this connection while {service} is switched off. It works again when an administrator switches {service} on.",
     switchedOffHelpForAdmin:
       "Nothing uses this connection while {service} is switched off. Switch {service} on under Services to use it again.",
+    noLongerOfferedHelpForAdmin:
+      "{service} is not in this installation's list of services right now, so nothing uses this connection. It is kept, and works again when {provider} restores {service}. If {service} was withdrawn, disconnect it.",
     noLongerOfferedHelp:
-      "{product} no longer offers {service}, so this connection is not used. You can only disconnect it.",
+      "{service} is not available here right now, so nothing uses this connection. It is kept. Ask an administrator.",
   },
   section: "Connections",
   page: {
     title: "Connections",
     description:
       "Connect the services you work with, so that {product} can use them for you in your chats, with your custom agents, and with each synth you switch them on for. You sign in at the service; you never type a password here.",
-  },
-  category: {
-    "mail-and-calendar": "Mail and calendar",
-    crm: "Customers and sales",
-    documents: "Documents and notes",
-    projects: "Projects and tasks",
-    design: "Design",
-    payments: "Payments",
-    marketing: "Marketing",
   },
   sheets: {
     done: "Done",
@@ -146,8 +157,6 @@ export const connectionsEn = {
     revokes: "{product} also asks {service} to cancel the access you gave it.",
     removeThere:
       "{service} keeps a record that you allowed {product}. To remove it there too, open your {service} account's settings for connected apps and remove {product}.",
-    removeAtGoogle:
-      "Disconnecting here leaves your other Google connection working. Removing {product} from your Google account ends access to both Gmail and Google Calendar for that account.",
     notConfirmed:
       "{service} is disconnected here, but {service} did not confirm that it cancelled the access. To be sure, remove {product} in your {service} account's settings for connected apps.",
     done: "{service} is disconnected.",
@@ -168,14 +177,6 @@ export const connectionsEn = {
       "Your installation is missing the setting that protects connections, so nothing can be connected, keys cannot be entered, and the connections already made cannot be used. They are kept.",
     noDatabaseForAdmin:
       "Your installation does not keep its data in a database that connections can use, so nothing can be connected and no connection is used.",
-  },
-  limits: {
-    gmail: {
-      company:
-        "The company's Gmail connection can read mail, label it and write drafts. It cannot send, reply or forward.",
-      sharedSynth:
-        "In {name}, your Gmail connection cannot send, reply or forward.",
-    },
   },
   companyView: {
     heading: "Company connections",
@@ -207,8 +208,6 @@ export const connectionsEn = {
     continue: "Continue to {service}",
     disconnectBody:
       "{product} deletes the company's {service} connection. Nobody's chats can use it any more.",
-    removeAtGoogle:
-      "Disconnecting here leaves the other Google connection working. To revoke access at Google, ask the holder of the Google account used to connect {service} for the company to remove {product} from that account. This ends access to both Gmail and Google Calendar for that account.",
     disconnectAgents: "{count} synths lose it now.",
     disconnectAgentsOne: "1 synth loses it now.",
   },
@@ -218,20 +217,11 @@ export const connectionsEn = {
     intro:
       "{service} does not offer sign-in for a company connection. Create a key in {service} and paste it here. It is stored encrypted and never shown again.",
     save: "Save and check",
-    stripe: {
-      api_keyHelp:
-        "In the Stripe Dashboard, create an agent API key for {product} and paste it here. From 11 January 2027 Stripe accepts only agent keys.",
-    },
-    highlevel: {
-      tokenHelp:
-        "In HighLevel, create a private integration for the location to connect and paste its token here.",
-      location_idHelp:
-        "The ID of the HighLevel location (sub-account) to connect.",
-    },
   },
   services: {
     heading: "Services",
     help: "A service can be connected only after you switch it on. Switching one off stops every connection to it at once, the company's and each person's, and keeps them; switching it on again brings them back.",
+    noneAvailable: "None available",
     kinds: {
       both: "For each person and for the company",
       personal: "For each person only",
@@ -244,9 +234,13 @@ export const connectionsEn = {
       registered: "Set up automatically",
       unreadable:
         "The setup of {services} cannot be read on this installation, so nobody can connect them. Nothing needs to be set up again. Ask {provider} to restore the setting that protects connections.",
+      "service-moved":
+        "{vendor} changed where {services} are reached. Open Change setup, enter the client secret again and press Save.",
       needed:
         "Needs setup before anyone can connect it. People who have not connected it do not see it until then.",
       done: "Set up by {person} on {date}",
+      addressChangedNoStep:
+        "The return address of this installation changed, so nobody can connect {services} until it is changed at {vendor} too. Enter the new return address as the app's redirect address at {vendor}, then open Change setup and press Save. You can leave the secret empty.",
       addressChanged:
         "The return address of this installation changed, so nobody can connect {services} until it is changed at {vendor} too. Enter the new return address at {vendor} where step {step} says, then open Change setup and press Save. You can leave the secret empty.",
       shared: "Shares its setup with {services}.",
@@ -264,8 +258,15 @@ export const connectionsEn = {
     off: "Switch off",
   },
   setup: {
+    introNoGuide:
+      "This is done once for your company. {service} needs an app (an OAuth client) made in your company's own {vendor} account. When you make it, give it the return address below as its redirect address. Then paste the client ID and the client secret it gives you.",
+    scopesNoGuide:
+      "If {vendor} asks which permissions (scopes) the app needs, give it these: {scopes}",
+    returnAddressHelpNoGuide:
+      "Paste this exactly as the app's redirect address. It must match letter for letter.",
+    linkNewTab: "{address} (opens in a new tab)",
     refused:
-      "{vendor} no longer accepts the client saved for {services}, so nobody can connect or reconnect them. Make a new client at {vendor} with the steps under Change setup, and save its ID and secret.",
+      "{vendor} no longer accepts the client saved for {services}, so nobody can connect or reconnect them. Make a new client at {vendor}, then open Change setup and save its ID and secret.",
     title: "Set up {services}",
     intro:
       "This is done once for your company. {service} needs an app made in your company's own {vendor} account. Follow these steps, then paste the two values it gives you.",
@@ -286,23 +287,7 @@ export const connectionsEn = {
     removeTitle: "Remove the setup of {services}?",
     removeBody:
       "Nobody can connect {services} until they are set up again. Connections already made keep working until their access next renews; from then they need reconnecting, which works after a new setup.",
-    wait: "Changes at {vendor} can take from a few minutes to a few hours to work. If connecting fails right after setup, try again later.",
-    google: {
-      "1": "Open console.cloud.google.com and sign in with an account of your company's Google Workspace. Create a new project that belongs to your company's organization.",
-      "2": "In the project's API library, enable each of these: gmail.googleapis.com, gmailmcp.googleapis.com, calendar-json.googleapis.com, calendarmcp.googleapis.com.",
-      "3": "Open **Google Auth Platform**, then **Branding**, and press **Get Started**. Enter {product} as the app's name and your email for support. Under **Audience** choose **Internal**.",
-      "4": "Open **Data Access** and add each of these scopes, then save: {scopes}",
-      "5": "Open **Clients** and press **Create Client**. Choose **Web application** and name it {product}. Under **Authorized redirect URIs** add the return address below, exactly. Tick **Use this client for an AI-powered agent**. Create the client.",
-      "6": "Google now shows the client ID and the client secret. Copy both into the fields below. Google shows the secret only this once.",
-      "7": "A Google Workspace administrator opens admin.google.com, then **Security**, **Access and data control**, **API controls**, and chooses **Trust internal apps**, or marks the {product} client as **Trusted**. Without this, Gmail cannot be connected.",
-      note: "Only accounts of your company's Google Workspace can connect. Google deletes a client that nobody used for six months; then set it up again.",
-    },
-    hubspot: {
-      "1": "Sign in to your company's HubSpot account. In the main navigation click **Development**, then in the left sidebar click **MCP Connectors**.",
-      "2": "Click **Create MCP connector**. **Name**: {product}. **Redirect URL**: paste the return address below, exactly. Click **Create**.",
-      "3": "HubSpot opens the connector's page. Copy the **Client ID** and the **Client secret** into the fields below.",
-      note: "People connect to the HubSpot account they choose when they sign in. Ask them to choose the company's.",
-    },
+    wait: "A change at {vendor} can take a while to work. If connecting fails right after setup, try again later.",
   },
   return: {
     connected: "{service} is connected.",

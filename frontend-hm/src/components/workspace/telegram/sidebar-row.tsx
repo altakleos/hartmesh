@@ -17,6 +17,7 @@ import {
   rowOf,
   sectionNoticeOf,
   shortStateOf,
+  telegramNeedsCompanySetup,
 } from "@/core/telegram-bots/rows";
 import { cn } from "@/lib/utils";
 
@@ -58,6 +59,8 @@ export function TelegramSidebarRow() {
   // A connected bot stays connected through an outage, which is no one's to fix.
   const connected = bots.filter((bot) => bot.state === "connected").length;
   const waiting = rows.some((row) => shortStateOf(row) === "short.waiting");
+
+  if (!bots.length && telegramNeedsCompanySetup(feature)) return null;
 
   return (
     <SidebarMenuItem>

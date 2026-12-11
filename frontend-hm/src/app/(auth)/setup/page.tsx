@@ -1,12 +1,11 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useTheme } from "next-themes";
 import { useEffect, useState } from "react";
 
+import { AuthPage } from "@/components/auth/auth-page";
 import { RememberSessionOption } from "@/components/auth/remember-session-option";
 import { Button } from "@/components/ui/button";
-import { FlickeringGrid } from "@/components/ui/flickering-grid";
 import { Input } from "@/components/ui/input";
 import { getCsrfHeaders } from "@/core/api/fetcher";
 import { useAuth } from "@/core/auth/AuthProvider";
@@ -16,19 +15,14 @@ import {
   isSystemAlreadyInitializedError,
 } from "@/core/auth/setup";
 import { parseAuthError } from "@/core/auth/types";
-import { useProductName } from "@/core/i18n/context";
 import { useI18n } from "@/core/i18n/hooks";
-import { useProductIdentity } from "@/core/product/context";
 
 type SetupMode = "loading" | "init_admin" | "change_password" | "unavailable";
 
 export default function SetupPage() {
   const router = useRouter();
   const { user, isAuthenticated } = useAuth();
-  const { theme, resolvedTheme } = useTheme();
   const { t } = useI18n();
-  const productName = useProductName();
-  const identity = useProductIdentity();
   const [mode, setMode] = useState<SetupMode>("loading");
   const [setupStatusAttempt, setSetupStatusAttempt] = useState(0);
 
@@ -167,128 +161,102 @@ export default function SetupPage() {
     }
   };
 
-  const actualTheme = theme === "system" ? resolvedTheme : theme;
-
   if (mode === "loading") {
     return (
-      <div className="flex flex-1 items-center justify-center">
+      <AuthPage>
         <p className="text-muted-foreground text-sm">Loading…</p>
-      </div>
+      </AuthPage>
     );
   }
 
   if (mode === "unavailable") {
     return (
-      <div className="flex flex-1 items-center justify-center px-4">
-        <div className="w-full max-w-md space-y-4 text-center">
-          <div>
-            <h1 className="text-xl font-semibold">
-              {t.login.serviceUnavailableTitle}
-            </h1>
-            <p className="text-muted-foreground mt-2 text-sm">
-              {t.login.serviceUnavailableDescription}
-            </p>
-          </div>
-          <div className="flex justify-center gap-3">
-            <Button
-              type="button"
-              onClick={() => {
-                setMode("loading");
-                setSetupStatusAttempt((attempt) => attempt + 1);
-              }}
-            >
-              {t.login.retry}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => router.replace("/login")}
-            >
-              {t.login.signIn}
-            </Button>
-          </div>
+      <AuthPage title={t.login.serviceUnavailableTitle}>
+        <p className="text-muted-foreground text-sm">
+          {t.login.serviceUnavailableDescription}
+        </p>
+        <div className="flex gap-3">
+          <Button
+            type="button"
+            onClick={() => {
+              setMode("loading");
+              setSetupStatusAttempt((attempt) => attempt + 1);
+            }}
+          >
+            {t.login.retry}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => router.replace("/login")}
+          >
+            {t.login.setupSignIn}
+          </Button>
         </div>
-      </div>
+      </AuthPage>
     );
   }
 
   // ── Admin initialization form ──────────────────────────────────────
   if (mode === "init_admin") {
     return (
-      <div className="bg-background relative flex flex-1 items-center justify-center p-4">
-        <FlickeringGrid
-          className={
-            identity?.mode === "configured"
-              ? "hidden"
-              : "absolute inset-0 z-0 mask-[url(/images/deer.svg)] mask-size-[100vw] mask-center mask-no-repeat md:mask-size-[72vh]"
-          }
-          squareSize={4}
-          gridGap={4}
-          color={actualTheme === "dark" ? "white" : "black"}
-          maxOpacity={0.3}
-          flickerChance={0.25}
-        />
-        <div className="border-border/20 bg-background/5 w-full max-w-md space-y-6 rounded-3xl border p-8 backdrop-blur-sm">
-          <div className="text-center">
-            <h1 className="font-serif text-3xl">{productName}</h1>
-            <p className="text-muted-foreground mt-2">Create admin account</p>
-            <p className="text-muted-foreground mt-1 text-xs">
-              Set up the administrator account to get started.
-            </p>
-          </div>
-          <form onSubmit={handleInitAdmin} className="space-y-2">
-            <div className="flex flex-col space-y-1">
-              <label htmlFor="email" className="text-sm font-medium">
-                Email
-              </label>
-              <Input
-                id="email"
-                type="email"
-                placeholder="you@example.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-              />
-            </div>
-            <div className="flex flex-col space-y-1">
-              <label htmlFor="password" className="text-sm font-medium">
-                Password
-              </label>
-              <Input
-                id="password"
-                type="password"
-                placeholder="Password (min. 8 characters)"
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                required
-                minLength={8}
-              />
-            </div>
-            <div className="flex flex-col space-y-1">
-              <label htmlFor="confirmPassword" className="text-sm font-medium">
-                Confirm Password
-              </label>
-              <Input
-                id="confirmPassword"
-                type="password"
-                placeholder="Confirm password"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                required
-                minLength={8}
-              />
-            </div>
-            <RememberSessionOption
-              checked={rememberMe}
-              onCheckedChange={setRememberMe}
+      <AuthPage title="Create admin account">
+        <p className="text-muted-foreground mt-1 text-xs">
+          Set up the administrator account to get started.
+        </p>
+        <form onSubmit={handleInitAdmin} className="space-y-2">
+          <div className="flex flex-col space-y-1">
+            <label htmlFor="email" className="text-sm font-medium">
+              Email
+            </label>
+            <Input
+              id="email"
+              type="email"
+              placeholder="you@example.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              required
             />
-            {error && <p className="text-bad ms-1 text-sm">{error}</p>}
-            <Button type="submit" className="w-full" disabled={loading}>
-              {loading ? "Creating account…" : "Create Admin Account"}
-            </Button>
-          </form>
-        </div>
-      </div>
+          </div>
+          <div className="flex flex-col space-y-1">
+            <label htmlFor="password" className="text-sm font-medium">
+              Password
+            </label>
+            <Input
+              id="password"
+              type="password"
+              placeholder="Password (min. 8 characters)"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              required
+              minLength={8}
+            />
+          </div>
+          <div className="flex flex-col space-y-1">
+            <label htmlFor="confirmPassword" className="text-sm font-medium">
+              Confirm Password
+            </label>
+            <Input
+              id="confirmPassword"
+              type="password"
+              placeholder="Confirm password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              required
+              minLength={8}
+            />
+          </div>
+          <RememberSessionOption
+            setup
+            checked={rememberMe}
+            onCheckedChange={setRememberMe}
+          />
+          {error && <p className="text-bad ms-1 text-sm">{error}</p>}
+          <Button type="submit" className="w-full" disabled={loading}>
+            {loading ? "Creating account…" : "Create Admin Account"}
+          </Button>
+        </form>
+      </AuthPage>
     );
   }
 
@@ -297,77 +265,62 @@ export default function SetupPage() {
   // with a one-time password: the same form, in words that fit each.
   const addedPerson = user?.system_role !== "admin";
   return (
-    <div className="bg-background relative flex flex-1 items-center justify-center p-4">
-      <FlickeringGrid
-        className={
-          identity?.mode === "configured"
-            ? "hidden"
-            : "absolute inset-0 z-0 mask-[url(/images/deer.svg)] mask-size-[100vw] mask-center mask-no-repeat md:mask-size-[72vh]"
-        }
-        squareSize={4}
-        gridGap={4}
-        color={actualTheme === "dark" ? "white" : "black"}
-        maxOpacity={0.3}
-        flickerChance={0.25}
-      />
-      <div className="border-border/20 bg-background/5 w-full max-w-md space-y-6 rounded-3xl border p-8 backdrop-blur-sm">
-        <div className="text-center">
-          <h1 className="font-serif text-3xl">{productName}</h1>
-          <p className="text-muted-foreground mt-2">
-            {addedPerson
-              ? "Finish setting up your account"
-              : "Complete admin account setup"}
-          </p>
-          <p className="text-muted-foreground mt-1 text-xs">
-            {addedPerson
-              ? "Enter the one-time password you were given, then choose your own."
-              : "Set your real email and a new password."}
-          </p>
-        </div>
-        <form onSubmit={handleChangePassword} className="space-y-4">
-          <Input
-            type="email"
-            placeholder="Your email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            // The address the administrator added the person under; only a
-            // reset administrator corrects theirs here.
-            readOnly={addedPerson}
-            required
-          />
-          <Input
-            type="password"
-            placeholder={addedPerson ? "One-time password" : "Current password"}
-            value={currentPassword}
-            onChange={(e) => setCurrentPassword(e.target.value)}
-            required
-          />
-          <Input
-            type="password"
-            placeholder="New password"
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
-            required
-            minLength={8}
-          />
-          <Input
-            type="password"
-            placeholder="Confirm new password"
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-            required
-            minLength={8}
-          />
-          <RememberSessionOption
-            checked={rememberMe}
-            onCheckedChange={setRememberMe}
-          />
-          {error && <p className="text-bad text-sm">{error}</p>}
-          <Button type="submit" className="w-full" disabled={loading}>
-            {loading ? "Setting up…" : "Complete Setup"}
-          </Button>
-        </form>
-      </div>
-    </div>
+    <AuthPage
+      title={
+        addedPerson
+          ? "Finish setting up your account"
+          : "Complete admin account setup"
+      }
+    >
+      <p className="text-muted-foreground mt-1 text-xs">
+        {addedPerson
+          ? "Enter the one-time password you were given, then choose your own."
+          : "Set your real email and a new password."}
+      </p>
+      <form onSubmit={handleChangePassword} className="space-y-4">
+        <Input
+          type="email"
+          placeholder="Your email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          // The address the administrator added the person under; only a
+          // reset administrator corrects theirs here.
+          readOnly={addedPerson}
+          required
+        />
+        <Input
+          type="password"
+          placeholder={addedPerson ? "One-time password" : "Current password"}
+          value={currentPassword}
+          onChange={(e) => setCurrentPassword(e.target.value)}
+          required
+        />
+        <Input
+          type="password"
+          placeholder="New password"
+          value={newPassword}
+          onChange={(e) => setNewPassword(e.target.value)}
+          required
+          minLength={8}
+        />
+        <Input
+          type="password"
+          placeholder="Confirm new password"
+          value={confirmPassword}
+          onChange={(e) => setConfirmPassword(e.target.value)}
+          required
+          minLength={8}
+        />
+        <RememberSessionOption
+          setup
+          checked={rememberMe}
+          onCheckedChange={setRememberMe}
+        />
+        {error && <p className="text-bad text-sm">{error}</p>}
+        <Button type="submit" className="w-full" disabled={loading}>
+          {loading ? "Setting up…" : "Complete Setup"}
+        </Button>
+      </form>
+    </AuthPage>
   );
 }

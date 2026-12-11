@@ -3,9 +3,14 @@
 The service pack is read at Gateway startup. Catalogue readers use the
 registered snapshot. The renderer and the local `cn` command independently
 inspect the files in their own processes. Keep connection fields strict and
-display failures local. A missing pack uses the packaged fallback, and an
-unreadable pack supplies an empty catalogue. Picture requests use a
+display failures local. A missing or unreadable pack supplies an empty catalogue. Picture requests use a
 snapshot lookup by service ID.
+
+Catalogue credential writes persist the issued host and port set with each
+token or key and each provided client secret. Startup binds legacy rows to the
+first known catalogue. Discovery, tool calls, renewal, cancellation and
+authorization-code exchange check the relevant binding before sending. A
+computed `service-moved` leaves the stored credentials intact.
 
 Inline `AudioContent` raises `NotImplementedError`, matching the adapter's unsupported-audio behavior. Never stringify its base64 payload into text; `ToolErrorHandlingMiddleware` reports a recoverable tool error. Coverage: `tests/test_mcp_audio_content.py`.
 
@@ -109,8 +114,8 @@ enabled declaration order and warn when dropping a later duplicate; never
 publish two declarations whose bound names match.
 ## Catalogue service connections
 
-The packaged `service_catalog.json` pins catalogue service addresses, allowed scopes,
-connection kinds and tool limits. Load it through `load_service_catalog()`.
+The installed service pack pins addresses, scopes, connection kinds and tool limits.
+Load it through `load_service_pack()`. With no configured pack the catalogue is empty.
 Normal lookups return entries with a verification date. The operator's verification
 installation can include undated entries. Invalid definitions are omitted with
 a diagnostic naming just the service and field. The capability catalogue and

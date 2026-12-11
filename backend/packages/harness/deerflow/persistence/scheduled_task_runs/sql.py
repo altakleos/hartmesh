@@ -15,6 +15,7 @@ from deerflow.persistence.run import RunRepository
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.scheduled_task_runs.finalization import FinalizationObserver, end_condition_reached, finalize_occurrence, finish_task_at_end_condition, is_host_pause_marker
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
+from deerflow.persistence.scheduled_task_runs.notices import record_scheduled_run_failure
 from deerflow.persistence.scheduled_task_runs.projection import account_launch, can_project, keeps_pause, once_run_still_scheduled, pause_unschedulable
 from deerflow.persistence.scheduled_task_runs.retirement import EXECUTION_RETIREMENT_PENDING, blocks_thread, holds_execution, holds_occurrence, retirement_pending
 from deerflow.persistence.scheduled_tasks.model import (
@@ -264,7 +265,7 @@ class ScheduledTaskRunRepository:
         elif not (row.trigger == "manual" and task.status == "paused"):
             task.status = "enabled"
             task.last_error = candidate.error if candidate.status in {"error", "timeout", "interrupted"} else None
-        pause_unschedulable(task, schedule_error)
+        pause_unschedulable(task, schedule_error, notice_at=launched_at if row.trigger == "scheduled" else None)
 
     async def create(
         self,
@@ -800,6 +801,8 @@ class ScheduledTaskRunRepository:
                     row.lease_owner = None
                     row.lease_expires_at = None
 
+                    if task is not None:
+                        record_scheduled_run_failure(task, row, when=now)
                     if task is not None and can_project(task, row):
                         if task.status == "paused":
                             # A concurrent/later pause owns the parent presentation.
@@ -824,7 +827,7 @@ class ScheduledTaskRunRepository:
                             task.last_error = error
                             task.lease_owner = None
                             task.lease_expires_at = None
-                            pause_unschedulable(task, schedule_error)
+                            pause_unschedulable(task, schedule_error, notice_at=now if row.trigger == "scheduled" else None)
                         task.updated_at = datetime.now(UTC)
 
                     await session.commit()
@@ -870,6 +873,8 @@ class ScheduledTaskRunRepository:
             row.lease_owner = None
             row.lease_expires_at = None
 
+            if task is not None:
+                record_scheduled_run_failure(task, row, when=now)
             if task is not None and can_project(task, row):
                 schedule_error = None
                 if row.trigger == "manual":
@@ -897,7 +902,7 @@ class ScheduledTaskRunRepository:
                 task.lease_owner = None
                 task.lease_expires_at = None
                 task.updated_at = datetime.now(UTC)
-                pause_unschedulable(task, schedule_error)
+                pause_unschedulable(task, schedule_error, notice_at=now if row.trigger == "scheduled" else None)
 
             await session.commit()
             return True

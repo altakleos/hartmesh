@@ -189,6 +189,7 @@ export default function ChatPage() {
     isHistoryLoading,
     historyLoadFailed,
     replyIssues,
+    stoppedBeforeReply,
     messageTimes,
     hasMoreHistory,
     loadMoreHistory,
@@ -450,6 +451,7 @@ export default function ChatPage() {
         },
         undefined,
         {
+          callerReportsAdmissionFailure: true,
           additionalKwargs: {
             hide_from_ui: true,
             human_input_response: response,
@@ -686,6 +688,7 @@ export default function ChatPage() {
                                 thread={thread}
                                 enableConversationOutline
                                 replyIssues={replyIssues}
+                                stoppedBeforeReply={stoppedBeforeReply}
                                 hasMoreHistory={hasMoreHistory}
                                 loadMoreHistory={loadMoreHistory}
                                 isHistoryLoading={isHistoryLoading}
@@ -753,8 +756,8 @@ export default function ChatPage() {
                     <div
                       className={cn(
                         "right-0 bottom-0 left-0 z-30 flex justify-center px-3 sm:px-4",
-                        "relative shrink-0 pb-4",
-                        isWelcomeMode && "grow pb-2",
+                        "relative",
+                        isWelcomeMode ? "min-h-0 flex-1 pb-2" : "shrink-0 pb-4",
                       )}
                     >
                       <div

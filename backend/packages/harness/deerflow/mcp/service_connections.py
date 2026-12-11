@@ -20,6 +20,7 @@ from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.config.extensions_config import ExtensionsConfig, McpServerConfig
 from deerflow.mcp.headers import apply_header_overrides, illegal_header_value_reason
 from deerflow.mcp.service_catalog import ServiceCatalog
+from deerflow.mcp.service_host_binding import connection_hosts, hosts_changed
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow
 from deerflow.persistence.user.access import DisabledIdentityRow, issuer_key, local_account
 from deerflow.persistence.user.model import UserRow
@@ -61,7 +62,7 @@ def set_connection_store(store: ConnectionStore | None) -> ConnectionStore | Non
 
 _GUIDANCE = {
     "switched-off": "An administrator switched this service off for the company.",
-    "no-longer-offered": "This service is no longer offered.",
+    "no-longer-offered": "This service is not available right now.",
     "removed": "This connection was disconnected.",
     "tool-not-offered": "This connection does not offer that action.",
     "unreachable": "The service could not be reached. Check whether the action completed before repeating it.",
@@ -185,7 +186,7 @@ def _build(store, db, row, *, shared_synth=False):
         unusable = "no-longer-offered"
     elif not store.cipher or not (switch and switch.enabled):
         unusable = "switched-off"
-    elif row.state != "connected" or credentials_unreadable(store, db, row, entry):
+    elif row.state != "connected" or hosts_changed(row.issued_hosts, connection_hosts(entry)) or credentials_unreadable(store, db, row, entry):
         unusable = "needs-reconnect"
     name = entry.name if entry else row.service_id
     personal = row.scope == "personal"
@@ -545,6 +546,11 @@ def needing_reconnect(owner_user_id):
                 continue
             entry = store.catalog.entry(row.service_id)
             unreadable = credentials_unreadable(store, db, row, entry)
-            detail = _needs(store, db, definition, row, entry, "secret-unreadable" if unreadable else row.state_reason)
+            reason = row.state_reason
+            if unreadable:
+                reason = "secret-unreadable"
+            elif hosts_changed(row.issued_hosts, connection_hosts(entry)):
+                reason = "service-moved"
+            detail = _needs(store, db, definition, row, entry, reason)
             result.append((entry.name, row.scope, detail.ask_admin))
     return sorted(result)

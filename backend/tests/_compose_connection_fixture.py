@@ -39,12 +39,12 @@ def seed_accounts(engine, cipher, owner):
     now = datetime.now(UTC)
     assert cipher is not None, "the wrapping secret must be available in the signed Gateway"
     with engine.begin() as db:
-        db.execute(ConnectionServiceRow.__table__.insert(), [dict(service_id=service, enabled=enabled, enabled_by=owner, enabled_at=now) for service, enabled in (("linear", True), ("gmail", False))])
+        db.execute(ConnectionServiceRow.__table__.insert(), [dict(service_id=service, enabled=enabled, enabled_by=owner, enabled_at=now) for service, enabled in (("sample-board", True), ("sample-mail", True))])
         db.execute(
             ConnectionClientRow.__table__.insert().values(
-                client_key="google",
+                client_key="sample-suite",
                 client_id="fixture-client",
-                client_secret_enc=cipher.wrap("connection-client:google:secret", "fixture-client-secret"),
+                client_secret_enc=cipher.wrap("connection-client:sample-suite:secret", "fixture-client-secret"),
                 source="provided",
                 redirect_uri="https://fixture.example/api/connections/callback",
                 set_by=owner,
@@ -55,7 +55,7 @@ def seed_accounts(engine, cipher, owner):
             values = dict(id=row_id, scope=scope, owner_user_id=owner if scope == "personal" else None, connected_by=owner, connected_at=now, state_since=now, scopes_granted=[], version=3)
             if scope == "personal":
                 values.update(
-                    service_id="gmail",
+                    service_id="sample-mail",
                     method="sign-in",
                     client_id="fixture-client",
                     state="connected",
@@ -64,18 +64,18 @@ def seed_accounts(engine, cipher, owner):
                 )
             else:
                 values.update(
-                    service_id="highlevel",
+                    service_id="sample-reach",
                     method="key",
                     state="needs-reconnect",
                     state_reason="key-refused",
-                    access_token_enc=cipher.wrap(f"service-connection:{row_id}:key", json.dumps({"token": "fixture-key", "location_id": "fixture-location"})),
+                    access_token_enc=cipher.wrap(f"service-connection:{row_id}:key", json.dumps({"token": "fixture-key", "account_id": "fixture-location"})),
                 )
             db.execute(ServiceConnectionRow.__table__.insert().values(**values))
         db.execute(
             ServiceSignInRow.__table__.insert().values(
                 state_hash=STATE,
                 user_id=owner,
-                service_id="gmail",
+                service_id="sample-mail",
                 scope="personal",
                 client_id="fixture-client",
                 code_verifier_enc=cipher.wrap(f"service-sign-in:{STATE}:verifier", "fixture-verifier"),
@@ -88,7 +88,7 @@ def seed_accounts(engine, cipher, owner):
 
 def verify_ciphertext(name, row, cipher):
     if name == "connection_clients":
-        assert cipher.unwrap("connection-client:google:secret", row["client_secret_enc"]).key == "fixture-client-secret"
+        assert cipher.unwrap("connection-client:sample-suite:secret", row["client_secret_enc"]).key == "fixture-client-secret"
     if name == "service_sign_ins":
         assert cipher.unwrap(f"service-sign-in:{STATE}:verifier", row["code_verifier_enc"]).key == "fixture-verifier"
     if name == "service_connections":
@@ -97,7 +97,7 @@ def verify_ciphertext(name, row, cipher):
                 expected = f"fixture-{field}" + ("-after-upgrade" if row["version"] == 4 else "")
                 assert cipher.unwrap(f"service-connection:{PERSONAL_ID}:{field}", row[f"{field}_token_enc"]).key == expected
         elif row["id"] == COMPANY_ID:
-            assert json.loads(cipher.unwrap(f"service-connection:{COMPANY_ID}:key", row["access_token_enc"]).key) == {"token": "fixture-key", "location_id": "fixture-location"}
+            assert json.loads(cipher.unwrap(f"service-connection:{COMPANY_ID}:key", row["access_token_enc"]).key) == {"token": "fixture-key", "account_id": "fixture-location"}
 
 
 def stored_snapshot(engine, cipher):
@@ -108,6 +108,9 @@ def stored_snapshot(engine, cipher):
             rows = [dict(row) for row in db.execute(sa.select(table).order_by(*table.primary_key.columns)).mappings()]
             for row in rows:
                 verify_ciphertext(name, row, cipher)
+                # An upgrade may add this nullable column to a credential issued earlier.
+                if "issued_hosts" in row and row["issued_hosts"] is None:
+                    del row["issued_hosts"]
             snapshot[name] = {"count": len(rows), "digest": digest(rows)}
             if name == GRANTS:
                 snapshot[name]["bindings_sha256"] = digest([[row["agent_instance_id"], row["connection_id"], row["user_id"]] for row in rows])

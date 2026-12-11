@@ -364,7 +364,7 @@ export function createZhCN(product: string): Translations {
           "needs-reconnect": (name) =>
             `需要重新连接。在管理员于“设置 > 连接”中重新连接之前，${name}无法使用它。`,
           "no-longer-offered": (name) =>
-            `已不再提供。${name}无法使用它；管理员只能在“设置 > 连接”中断开它。`,
+            `目前不可用，因此 ${name} 无法使用。管理员可在“设置 > 连接”中查看原因。`,
 
           "switched-off": "管理员已关闭此连接。",
           "not-remote": "此连接会启动程序而不是连接到服务，因此无法开启。",
@@ -895,7 +895,7 @@ export function createZhCN(product: string): Translations {
         companyNone: (name) => `${name} 未使用任何公司连接。`,
         callRefused: {
           noLongerOffered: (connection) =>
-            `未使用 ${connection}：${product} 已不再提供该服务。`,
+            `未使用 ${connection}：此处目前无法使用这项服务。`,
           busy: (connection) =>
             `未使用 ${connection}：该连接正在续期且等待超时，因此未发送任何内容。请稍后重试。`,
           toolNotOffered: (connection) =>
@@ -1606,6 +1606,8 @@ export function createZhCN(product: string): Translations {
 
     chat: {
       conversationLoadFailed: "无法加载此对话。",
+      earlierMessagesFailed: "无法加载更早的消息。",
+      retryEarlierMessages: "重试",
       reloadConversation: "重新加载对话",
       filesFull: (support) =>
         `您的文件存储已满，无法开始新对话。请删除“我的文件”中的文件或旧对话，然后重新开始对话。如果仍然不够，请联系${support}增加存储。`,
@@ -1631,6 +1633,7 @@ export function createZhCN(product: string): Translations {
       hideMenu: "隐藏菜单",
       closeMenu: "关闭菜单",
       recentEmpty: "还没有聊天。你的对话将显示在这里。",
+      recentLoading: "加载中…",
       recentFailed: "无法加载你的聊天。",
       recentRetry: "重试",
       synths: "Synth",
@@ -1643,6 +1646,9 @@ export function createZhCN(product: string): Translations {
       chats: "对话",
       channels: "渠道",
       recentChats: "最近的对话",
+      synthChat: (title, synth) => `${title}，与 ${synth} 的对话`,
+      colleagueSynthChat: (title, synth, person) =>
+        `${title}，与 ${synth} 的对话，属于 ${person}`,
       demoChats: "演示对话",
       scheduledTasks: "定时任务",
       files: "文件",
@@ -1856,6 +1862,47 @@ export function createZhCN(product: string): Translations {
 
     // 定时任务
     scheduledTasks: {
+      notice: {
+        failed: (title, at) => `“${title}”于 ${at} 运行失败。`,
+        failures: (title, count, at) =>
+          `“${title}”已失败 ${count} 次，最近一次是在 ${at}。`,
+        paused: (title, at) => `“${title}”于 ${at} 暂停。`,
+        summary: (count) => `${count} 条未读任务通知`,
+        open: "查看任务",
+        dismiss: "关闭通知",
+        dismissNamed: (title) => `关闭“${title}”的通知`,
+        dismissFailed: "无法清除任务通知，请重试。",
+      },
+      outcome: {
+        failing: "运行失败",
+        openConversation: "打开对话",
+        details: "错误详情",
+        unknownFailure: "任务未能完成。请查看详情后重试。",
+        noConversation: "本次运行未启动对话。",
+        errors: {
+          restarted: "任务完成前服务器已重启。请重试。",
+          lease_lost: "任务运行期间服务器停止响应。请重试。",
+          queue_timeout: "任务等待启动的时间过长。请稍后重试。",
+          paused_while_queued: "任务在启动前已暂停。准备好后可以恢复。",
+          deleted_while_queued:
+            "任务在启动前已删除。如仍有需要，请创建新任务。",
+          end_reached:
+            "任务已达到预定的结束条件。如需再次运行，请设置新的计划。",
+          interrupted: "任务在完成前已停止。如有需要，可以再次运行。",
+          agent_stop: "任务已达到停止条件。请检查该条件后再恢复。",
+          consecutive_unmet: "任务连续三次未达到目标。请检查目标后再恢复。",
+          schedule_invalid: "无法计算下次运行时间。请修正计划后再恢复。",
+          stopped_early: "任务在完成前停止。请检查任务后重试。",
+          sandbox_capacity_exceeded: "没有可用的任务执行空间。请稍后重试。",
+          loop_capped: "任务反复执行相同操作后停止。请修改指令后重试。",
+          token_capped: "任务用完了可用的文本额度。请缩短指令后重试。",
+          safety_capped: "模型拒绝继续。请检查指令后再试。",
+          model_length_capped: "回答超过长度限制。请缩短回答要求后重试。",
+          subagent_limit_capped:
+            "任务需要的协作者超过可用数量。请将其拆成较小的任务后重试。",
+          time_limit: "任务超过了运行时限。请尝试更短的任务。",
+        },
+      },
       scheduleType: {
         cron: "重复",
         once: "单次",
@@ -1975,6 +2022,7 @@ export function createZhCN(product: string): Translations {
       },
       runTrigger: { scheduled: "定时", manual: "手动" },
       runStatus: {
+        unmet: "未达到目标",
         queued: "排队中",
         launching: "启动中",
         running: "运行中",
@@ -2092,6 +2140,7 @@ export function createZhCN(product: string): Translations {
       skipToMessage: "跳到消息输入框",
       skipToContent: "跳到内容",
       offlineHeading: `${product} 无法连接到服务器。`,
+      offlineUnknownHeading: "无法连接到服务器。",
       offlineBody: "服务器响应后才能打开此页面。系统每隔几秒会自动重试。",
       offlineLastTried: (time, seconds) =>
         `上次尝试时间为 ${time}。将在 ${seconds} 秒后重试。`,
@@ -2115,42 +2164,53 @@ export function createZhCN(product: string): Translations {
     accountExport: {
       menuItem: "下载我的全部数据",
       title: "下载我的全部数据",
-      description:
-        "包含你的对话、上传或助手生成的文件、“我的文件”、技能、记忆、定时任务、自定义智能体、使用中及已归档项目的设置、现有项目文档和已保存的偏好设置。不包含已删除的项目和回收站中的项目文档。",
+      description: `${product} 中你的数据副本，包括对话和其中的文件、我的文件、${product} 对你的记忆、计划任务和设置。下载中附有完整清单。`,
       onlyYours:
-        "仅包含你自己的内容：不含他人的任何数据，也不含已保存的密码、密钥或连接设置。",
-      closeAnytime:
-        "账户数据较多时，准备可能需要一段时间。期间你可以关闭此窗口，稍后回到这里下载。",
-      start: "准备下载",
-      preparing: "正在准备下载…",
-      conversationsProgress: (done: number, total: number) =>
-        `对话 ${done} / ${total}`,
-      filesProgress: (done: number, total: number) => `文件 ${done} / ${total}`,
+        "只包含你自己的内容，不含他人的内容，也不含你保存的密码、密钥或连接设置。",
+      closeAnytime: "准备可能需要一些时间。你可以关闭后再回来。",
+      keepsGoing: "你可以关闭后再回来。准备工作将继续进行。",
+      start: "准备我的下载",
+      preparing: "正在准备你的下载…",
       stop: "停止准备",
-      ready: "下载内容已准备好。",
-      includesUpTo: (time: string) => `包含截至 ${time} 的全部内容。`,
+      stopped: "已停止。未生成下载。",
+      deleted: "下载已删除。你账户中的内容未被删除。",
+      singleFile: "你的下载",
       download: "下载",
-      downloadPart: (number: number, count: number) =>
-        `下载第 ${number} 部分（共 ${count} 部分）`,
       downloaded: "已下载",
-      multiPart:
-        "下载内容分为多个部分。请逐一下载，然后全部解压到同一个文件夹。",
-      availableUntil: (time: string) =>
-        `可下载至 ${time}。开始下载会延长保留时间。`,
-      keptWhileDownloading: "正在下载，下载期间会一直保留。",
+      lessThanMB: "小于 1 MB",
+      keptWhileDownloading: "文件下载期间会保留此副本。",
       allDownloaded:
-        "全部内容已下载。此下载副本将在几分钟后删除，在此之前可以重新下载任一部分。你账户中的数据不会被删除。",
-      skipped: (count: number) =>
-        `有 ${count} 项未能包含在内。下载中的 README.md 列出了具体项目和原因。`,
+        "全部文件已下载。此副本将在几分钟后删除，在此之前可以再次下载任意文件。你账户中的内容不会被删除。",
+      whatIsInside: "包含哪些内容",
       deleteNow: "删除此下载",
-      deleteFailed: "无法删除此下载，请重试。",
-      gone: "之前的下载已被删除。你可以重新准备一个。",
-      noSpace: "可用空间不足，无法准备下载。请联系管理员腾出空间。",
-      failed: "下载未能准备完成，请重试。",
+      deleteFailed: "无法删除此下载。请重试。",
+      gone: "之前的下载已删除。你可以重新准备。",
+      noSpace: `${product} 的空间不足，无法准备下载。请联系管理员。`,
+      failed: "无法准备你的下载。请重试。",
       tryAgain: "重试",
-      busy: "其他人的下载正在准备中，请几分钟后再试。",
-      unavailable: "此工作区不支持下载全部数据。",
-      loadFailed: "无法获取下载状态。",
+      busy: "正在为其他人准备下载。请几分钟后重试。",
+      unavailable: "此处不提供下载全部数据的功能。",
+      loadFailed: `${product} 无法检查你的下载。`,
+      conversationsProgress: (done: number, total: number) =>
+        `对话：${done}/${total}`,
+      filesProgress: (done: number, total: number) => `文件：${done}/${total}`,
+      ready: (time: string) =>
+        `你的下载已准备好，包含截至 ${time} 的所有内容。`,
+      part: (number: number, count: number) =>
+        `第 ${number} 部分，共 ${count} 部分`,
+      downloadPart: (number: number, count: number) =>
+        `下载第 ${number} 部分，共 ${count} 部分`,
+      multiPart: (count: number) =>
+        `共 ${count} 个文件。请全部下载，然后在同一个文件夹中打开。`,
+      megabytes: (amount: string) => `${amount} MB`,
+      gigabytes: (amount: string) => `${amount} GB`,
+      availableUntil: (time: string) =>
+        `保留至 ${time}。开始下载后，保留时间会延长。`,
+      todayAt: (time: string) => `今天 ${time}`,
+      skipped: (count: number) =>
+        `有 ${count} 项未能包含在内。下载中的说明列出了这些项目及原因。`,
+      noSpaceAdmin: (provider: string) =>
+        `${product} 的空间不足，无法准备下载。请联系 ${provider} 增加空间。`,
     },
 
     // Conversation
@@ -2166,6 +2226,7 @@ export function createZhCN(product: string): Translations {
       branchDetail: "从此回复创建你自己的新对话，并复制其中的文件",
       stopped: "你停止了此回复。",
       stoppedDetail: "回复尚未完成。",
+      stoppedBeforeReply: "回复开始前，你停止了这次请求。",
       reconnecting: "此回复尚未完成。",
       reconnectingDetail: (product) =>
         `撰写回复时连接中断。${product} 正在尝试获取剩余内容。`,
@@ -2347,6 +2408,8 @@ export function createZhCN(product: string): Translations {
       loadOlderChats: "加载更早的对话",
       pinChat: "置顶对话",
       unpinChat: "取消置顶",
+      pinFailed: "无法置顶此对话。请重试。",
+      unpinFailed: "无法取消置顶此对话。请重试。",
       pinChatFailed: "更新对话置顶状态失败",
     },
 
@@ -2453,6 +2516,7 @@ export function createZhCN(product: string): Translations {
     },
 
     humanInput: {
+      submitFailed: "你的回答未发送。请重试。",
       answered: "已回答",
       pending: "发送中...",
       readOnly: "只读",
@@ -2592,7 +2656,7 @@ export function createZhCN(product: string): Translations {
         seats: (n: number, m: number) => `已使用 ${n} 个席位，共 ${m} 个`,
       },
       customAgents: {
-        body: "自定义智能体是一组保存好的指令、模型和工具，供你自己的对话使用。它没有自己的文件或记忆，只有你能使用。这是高级功能，大多数人只需要 Synth。",
+        body: "自定义智能体是一组保存好的指令、模型和工具，供你自己的对话使用。它没有自己的文件或记忆，只有你能使用。大多数人只需要 Synth。",
         open: "打开自定义智能体",
       },
       memory: {
@@ -2664,16 +2728,41 @@ export function createZhCN(product: string): Translations {
         },
       },
       appearance: {
-        themeTitle: "主题",
-        themeDescription: "跟随系统或选择固定的界面模式。",
-        system: "系统",
+        namedTheme: "主题",
+        chooseTheme: "选择主题",
+        sameVersions: "这个主题在浅色和深色下看起来相同。",
+        syncHint:
+          "无论在哪里登录，都会使用同一个主题。浅色或深色和语言设置保存在此浏览器中。",
+        category: "类别",
+        categoryCount: (category: string, count: number) =>
+          `${category}（${count}）`,
+        themesIn: (category: string) => `${category}中的主题`,
+        defaultCategory: (category: string) => `${category} · 默认主题`,
+        theDefault: "默认主题",
+        using: (theme: string) => `正在使用 ${theme}。`,
+        usingChanged: (theme: string, original: string) =>
+          `现在使用 ${theme}。之前使用 ${original}。`,
+        undo: "撤销",
+        done: "完成",
+        themeTitle: "浅色或深色",
+        system: "与此设备相同",
         light: "浅色",
         dark: "深色",
-        systemDescription: "自动跟随系统主题。",
-        lightDescription: "更明亮的配色，适合日间使用。",
-        darkDescription: "更暗的配色，减少眩光方便专注。",
         languageTitle: "语言",
-        languageDescription: "在不同语言之间切换。",
+        browserHint: "浅色或深色外观和语言设置都保存在此浏览器中。",
+      },
+      about: {
+        askAdministrator: "如果有问题或缺少内容，请询问管理员。",
+        providedBy: (provider) => `由 ${provider} 为您的公司提供。`,
+        support: "服务和支持",
+        opensSupport: (provider) => `打开 ${provider} 的支持页面`,
+        version: "版本",
+        copy: "复制",
+        copied: "已复制",
+        copyFailed: "无法复制版本号。",
+        versionHint: "管理员可能会请您提供版本号。",
+        providerVersionHint: (provider) => `${provider} 可能会请您提供版本号。`,
+        unnamedProviderVersionHint: "您的服务提供商可能会请您提供版本号。",
       },
       tools: {
         connection: {
@@ -3031,16 +3120,19 @@ export function createZhCN(product: string): Translations {
         installFailed: "安装技能包失败。",
       },
       notification: {
-        title: "通知",
-        description: `${product} 只会在窗口不活跃时发送完成通知，特别适合长时间任务：你可以先去做别的事，完成后会收到提醒。`,
-        requestPermission: "请求通知权限",
-        deniedHint:
-          "通知权限已被拒绝。可在浏览器的网站设置中重新开启，以接收完成提醒。",
+        title: "回答准备好时通知我",
+        description: "仅当您在查看其他内容时，此浏览器才会发出通知。",
+        requestPermission: "第一次开启时，浏览器会询问您是否允许通知。",
+        denied: `此浏览器正在阻止来自 ${product} 的通知。`,
+        deniedHint: "请在浏览器设置中允许此网站发送通知，然后返回此处。",
         testButton: "发送测试通知",
         testTitle: product,
         testBody: "这是一条测试通知。",
-        notSupported: "当前浏览器不支持通知功能。",
-        disableNotification: "关闭通知",
+        notSupported: "此浏览器无法显示通知。",
+        notSupportedHint: "无需在此开启。",
+        sent: "已发送。通知显示在此窗口之外。",
+        browserHint:
+          "此设置保存在此浏览器中。您使用的其他浏览器和设备有各自的设置。",
       },
       account: {
         seats: (count, max) =>
@@ -3051,24 +3143,28 @@ export function createZhCN(product: string): Translations {
           `全部${max === null ? "" : " " + max.toLocaleString() + " 个"}席位都已使用，无法添加账号。请联系 ${provider} 增加席位，或告知 ${provider} 哪些人的账号已不再需要。`,
         noSeatsSignOn: (max, provider) =>
           `全部 ${max.toLocaleString()} 个席位都已使用，新用户无法登录。请联系 ${provider} 增加席位，或告知 ${provider} 哪些人的账号已不再需要。`,
-        profileTitle: "个人信息",
-        email: "邮箱",
-        role: "角色",
-        ssoProvider: "SSO",
-        changePasswordTitle: "修改密码",
-        changePasswordDescription: "更新你的账号密码。",
-        ssoPasswordDescription: "密码由你的 SSO 提供商管理。",
-        ssoPasswordMessage: `此账号通过 {provider} 登录，${product} 无法在此管理或修改密码。请前往你的 SSO 提供商账号设置中进行操作。`,
+        companySignInNamed: (name) =>
+          `您使用公司账号（${name}）登录。您的姓名和密码保存在该账号中，不在 ${product} 中。`,
+        companySignIn: `您使用公司账号登录。您的姓名和密码保存在该账号中，不在 ${product} 中。`,
+        passwordSignIn: "您使用此邮箱地址和密码登录。",
+        administrator: "您是公司的管理员。",
+        downloadHint: `您在 ${product} 中的数据副本`,
+        changePasswordTitle: "更改密码",
         currentPassword: "当前密码",
         newPassword: "新密码",
-        confirmNewPassword: "确认新密码",
-        passwordMismatch: "两次输入的新密码不一致",
-        passwordTooShort: "密码长度至少为 8 个字符",
-        passwordChangedSuccess: "密码修改成功",
+        passwordHint: "至少 8 个字符。",
+        showPasswords: "显示密码",
+        passwordSessions: "更改密码会让您在所有其他浏览器中退出登录。",
+        passwordCurrentRequired: "请输入当前密码。",
+        passwordTooShort: "请使用至少 8 个字符。",
+        passwordCurrentWrong: "这不是您的当前密码。",
+        passwordTooCommon: "此密码过于常见，请另选一个。",
+        passwordFailed: "无法更改密码，请重试。",
+        passwordChangedSuccess:
+          "密码已更改。您已在其他登录过的浏览器中退出登录。",
         networkError: "网络错误，请重试。",
-        updating: "更新中...",
-        updatePassword: "修改密码",
         signOut: "退出登录",
+        signOutHint: "仅在此浏览器中退出登录。其他浏览器和设备仍保持登录。",
         addPersonTitle: "添加成员",
         addPersonDescription:
           "为团队成员创建账号。对方先用一次性密码登录一次，然后设置自己的密码。",
@@ -3145,59 +3241,80 @@ export function createZhCN(product: string): Translations {
       },
     },
     login: {
-      signInTitle: "登录你的账号",
+      signInTitle: "登录",
       createAccountTitle: "创建新账号",
-      email: "邮箱",
-      emailPlaceholder: "you@example.com",
+      email: "电子邮箱地址",
       password: "密码",
-      passwordPlaceholder: "•••••••",
-      rememberMe: "保持登录",
-      rememberMeDescription: `下次打开 ${product} 时尽量保持当前会话，仅保存邮箱，不保存密码。`,
+      signupEmail: "邮箱",
+      signupEmailPlaceholder: "you@example.com",
+      signupPasswordPlaceholder: "•••••••",
+      showPassword: "显示",
+      hidePassword: "隐藏",
+      rememberMe: "在此设备上保持登录",
+      rememberMeDescription: "在多人共用的电脑上请勿勾选。",
+      setupRememberMe: "保持登录",
+      setupRememberMeDescription: `下次打开 ${product} 时尽量保持当前会话，仅保存邮箱，不保存密码。`,
       pleaseWait: "请稍候...",
       signIn: "登录",
+      setupSignIn: "登录",
+      signingIn: "正在登录…",
       createAccount: "创建账号",
       createAdminAccount: "创建管理员账号",
       adminSetupRequiredTitle: "需要先完成管理员初始化",
       adminSetupRequiredDescription: `${product} 需要先创建管理员账号，然后才能创建新的普通账号。`,
       orContinueWith: "或使用以下方式登录",
-      ssoHint: "如果你的账号使用单点登录（SSO），请改用下方的选项登录。",
-      signOnOnlyDescription:
-        "使用你所在组织的账号登录。你的访问权限由组织授予。",
-      signOnOnlyNoProvider:
-        "本部署通过组织账号登录，但当前没有可用的登录方式。请联系管理员。",
-      continueWith: (provider: string) => `使用 ${provider} 登录`,
+      companyAccount: "请使用你的公司账号。",
+      continueWith: (name: string) => (name ? `使用 ${name} 继续` : "继续"),
+      opening: (name: string) => (name ? `正在打开 ${name}…` : "正在打开…"),
+      troubleSigningIn: "无法登录？请联系你所在公司的管理员。",
+      signedOut: "你已退出登录。",
       noAccountSignUp: "还没有账号？立即注册",
       haveAccountSignIn: "已有账号？立即登录",
-      backToHome: "← 返回首页",
       networkError: "网络错误，请重试。",
       serviceUnavailableTitle: "服务暂时不可用",
       serviceUnavailableDescription:
         "网关响应时间过长。请确认服务正在运行，然后重试。",
       retry: "重试",
-      authFailed: "身份验证失败。",
-      errors: {
-        sso_failed: "SSO 登录失败，请重试或使用邮箱登录。",
-        sso_cancelled: "SSO 登录已取消。",
-        sso_account_exists:
-          "该邮箱对应的账号已存在。请使用密码登录或联系管理员。",
-        sso_email_unusable:
-          "你所在组织的登录未提供可用的邮箱地址。请联系管理员更正。",
-        sso_email_taken:
-          "该邮箱地址属于本工作区中另一个人的账号。请联系管理员释放该地址。",
-        sso_not_allowed: "你的账号不允许使用 SSO 登录。请联系管理员。",
-        sso_no_access: "你没有此工作区的访问权限。请联系管理员。",
-        sso_access_off: "你对此工作区的访问已被关闭。请联系管理员。",
-      },
-      signOnOnlyErrors: {
-        sso_failed: "登录未完成，请重试。",
-        sso_account_exists: "该邮箱已被一个早先的账号占用。请联系管理员清理。",
-        sso_email_unusable:
-          "你所在组织的登录未提供可用的邮箱地址。请联系管理员更正。",
-        sso_email_taken:
-          "该邮箱地址属于本工作区中另一个人的账号。请联系管理员释放该地址。",
-        sso_no_access: "你没有此工作区的访问权限。请联系管理员。",
-        sso_access_off: "你对此工作区的访问已被关闭。请联系管理员。",
-      },
+      offlineBody: "服务器响应后才能登录。此页面每隔几秒会自动重试。",
+      offlineCountdown: (seconds: number) => `${seconds} 秒后重试。`,
+      offlineTrying: "正在重试…",
+      emailRequired: "请输入你的电子邮箱地址。",
+      passwordRequired: "请输入你的密码。",
+      invalidCredentials: ["邮箱地址和密码不匹配。", "请检查后重试。"],
+      tooManyTries: ["尝试次数过多。", "请等几分钟后再试。"],
+      passwordsUnavailable: [
+        `${product} 目前无法处理任何登录请求。`,
+        "请稍后再试。",
+      ],
+      failed: ["登录未完成。", "请重试。"],
+      accessOff: [
+        `你使用 ${product} 的权限已被关闭。`,
+        "如需恢复，请联系你所在公司的管理员。",
+      ],
+      noAccess: [
+        `你没有使用 ${product} 的权限。`,
+        "请联系你所在公司的管理员。",
+      ],
+      noSeats: [
+        "你所在公司的席位已满，",
+        "新账号无法登录。请联系你所在公司的管理员。",
+      ],
+      emailUnusable: [
+        `你的公司账号未向 ${product} 提供可用的邮箱地址。`,
+        "请联系你所在公司的管理员。",
+      ],
+      emailTaken: [
+        "这个邮箱地址已属于此处的另一个账号。",
+        "请联系你所在公司的管理员。",
+      ],
+      companyAccountDenied: [
+        "此账号无法使用公司账号登录。",
+        "请联系你所在公司的管理员。",
+      ],
+      noSignInOffered: [
+        `${product} 目前没有可用的登录方式。`,
+        "请联系你所在公司的管理员。",
+      ],
     },
     telegramBots: {
       policy: {
@@ -3242,8 +3359,8 @@ export function createZhCN(product: string): Translations {
       sectionLabel: "Telegram",
       chatName: `${product}`,
       list: {
-        title: "你的 Telegram 机器人",
-        intro: `${product}、每个 Synth 和每个自定义智能体都可以在你的 Telegram 中拥有单独的机器人。机器人只回答你。`,
+        intro: `${product} 和您的每个 Synth 都可以在 Telegram 中有一个单独的机器人，只回答您。`,
+        introWithCustomAgents: `${product}、您的每个 Synth 和每个自定义智能体，都可以在 Telegram 中有一个单独的机器人，只回答您。`,
         count: ({ used, limit }) => `${used} / ${limit} 个机器人`,
       },
       kind: {
@@ -3253,7 +3370,9 @@ export function createZhCN(product: string): Translations {
         custom_agent: "自定义智能体",
       },
       row: {
-        lastUsed: ({ time }) => `最后一条消息：${time}`,
+        lastUsed: ({ date, time }) => `最后一条消息：${date} ${time}`,
+        lastToday: ({ time }) => `最后一条消息：今天 ${time}`,
+        menuTitle: ({ name }) => `${name} 的机器人`,
         neverUsed: "还没有消息",
         menu: ({ name }) => `${name} 的机器人的更多操作`,
       },
@@ -3278,7 +3397,7 @@ export function createZhCN(product: string): Translations {
         settings: "Telegram 设置",
         connect: "连接 Telegram",
         open: "在 Telegram 中打开",
-        openChat: ({ name }) => `打开与 ${name} 的聊天`,
+        openChat: "打开聊天",
         newLink: "获取新链接",
         reconnect: "重新连接",
         pasteToken: "粘贴新令牌",
@@ -3313,8 +3432,10 @@ export function createZhCN(product: string): Translations {
         protected: ({ name }) =>
           `${name} 的所有者已为 ${name} 在 Telegram 上关闭转发和保存。${name} 主动发送的消息需要点按后才显示详情。`,
         title: ({ name }) => `将 ${name} 连接到 Telegram`,
+        step: ({ number }) => `第 ${number} 步，共 3 步`,
+        continue: "继续",
         intro: ({ name }) =>
-          `${name} 会在你的 Telegram 中拥有一个机器人：一个只回答你的聊天。你需要用 Telegram 自己的工具 BotFather 创建这个机器人，大约需要几分钟。`,
+          `${name} 会在您的 Telegram 中获得一个机器人，只回答您。设置需要几分钟。`,
         fault: "此机器人目前无法连接。可在 Telegram 设置中处理。",
         onPhone: "只在手机上使用 Telegram？请在手机上完成此设置。",
         onPhoneLink: "在手机上继续",
@@ -3323,22 +3444,33 @@ export function createZhCN(product: string): Translations {
           synth: ({ name }) =>
             `只有你和 ${name} 可以阅读此对话，无论在这里还是在 ${product} 网页版。任何人都无法被添加到此对话。${name} 保存到资料库的文件，共享给 ${name} 的每个人都可以打开。`,
           title: "连接之前",
-          body: `这些聊天由 Telegram 传输。你和 ${product} 在那里发送的所有内容，包括文件和语音消息，都会经过 Telegram 的服务器，并保留在你的 Telegram 账号中，直到你删除。机器人聊天并非端到端加密，因此 Telegram 可以读取内容，${product} 无法代你删除。锁屏通知可能显示消息开头；Telegram 和手机都可以隐藏预览。任何能打开你的 Telegram 的人都可以以你的身份给机器人发消息。请使用屏幕锁。如果手机丢失，请在其他设备上结束该会话（Telegram、设置、设备），并在这里断开机器人的连接。`,
+          points: [
+            `您和 ${product} 发送的内容（包括文件和语音消息）经过 Telegram 的服务器，并保存在您的 Telegram 账号中，直到您删除它们。`,
+            `机器人聊天没有端到端加密，Telegram 可以读取，${product} 无法代您删除。`,
+            "通知可能会在手机锁屏时显示消息开头。您可以在 Telegram 和手机设置中隐藏预览。",
+            "能打开您 Telegram 的人都可以冒用您的身份给机器人发消息。请使用屏幕锁。",
+            "如果手机丢失，请在另一台设备的 Telegram 设置中进入「设备」以结束该会话，并在此断开机器人。",
+          ],
           voice: ({ transcriber }) =>
             `语音消息由 ${transcriber} 转换为文字，你需要先在聊天中同意使用该服务。如果服务更换，会再次询问你。${product} 不保留录音。`,
           again: "Telegram 能读取哪些内容，请参阅“连接之前”。",
           show: "查看",
         },
         step1: {
-          title: "1. 创建机器人",
+          title: "在 Telegram 中创建机器人",
+          intro:
+            "使用 Telegram 自己的工具 BotFather 创建机器人。下方按钮会复制机器人的用户名并打开 BotFather。请在其中按以下步骤操作：",
+          haveToken: "我已有令牌",
+          copiedMark: "已复制",
           open: "复制用户名并打开 BotFather",
-          copied: ({ username }) => `已复制 ${username}`,
-          a: "在 BotFather 的聊天中，如果看到 Start 就按下它，然后发送 /newbot。",
+          copied: ({ username }) =>
+            `已复制 ${username}。BotFather 将在 Telegram 中打开。`,
+          a: "如果看到「开始」，请点击，然后发送 /newbot。",
           b: ({ botName }) =>
             `BotFather 会询问名称。请输入 ${botName}。打错也没关系：${product} 会设置最终的名称和头像。`,
           c: ({ username }) =>
             `BotFather 会询问用户名。请粘贴你复制的用户名：${username}`,
-          copyAgain: "再次复制",
+          copyAgain: "复制",
           another: "换一个用户名",
           d: "BotFather 会回复一个令牌，这是一串带冒号的长代码。点按令牌进行复制，然后回到此页面。",
           public: "在 Telegram 上找到此机器人的任何人都能看到它的名称和头像。",
@@ -3351,26 +3483,27 @@ export function createZhCN(product: string): Translations {
             "如果点按令牌无法复制，请长按消息并选择“复制”。粘贴 BotFather 的整条消息也可以。",
         },
         step2: {
-          title: "2. 粘贴令牌",
+          title: "粘贴令牌",
+          back: "再次查看 BotFather 步骤",
           label: "机器人令牌",
           placeholder: "123456789:AAE…",
           paste: "粘贴",
           check: "检查",
           hint: `${product} 会加密保存令牌，并且不再显示。`,
           checking: "正在向 Telegram 确认…",
-          accepted: ({ username }) => `这是 @${username}。正在设置名称和头像…`,
         },
         timezone: {
           ask: "你的浏览器没有提供所在时区。请选择：",
           label: "时区",
         },
         step3: {
-          title: "3. 打开聊天并按 Start",
-          qr: "或用手机扫描，在手机上打开聊天。",
-          why: "你按一次 Start 之后，Telegram 才允许机器人给你发消息。",
+          title: "打开聊天并点击「开始」",
+          qr: "也可以用手机扫描此二维码，在手机上打开聊天。",
+          chatIntro: ({ username }) =>
+            `这是 @${username}。您需要在 Telegram 中点击一次「开始」，机器人才可以给您发消息。`,
           waiting: "正在等待你在 Telegram 中按 Start…",
           hint: "没有反应？请使用此页面上的按钮，而不是 BotFather 发送的链接，然后按聊天底部的 Start。",
-          expired: "此链接已过期。",
+          expired: "此链接已过期。请获取新链接，然后点击「开始」。",
         },
         done: {
           title: ({ name }) => `${name} 已在 Telegram 上`,
@@ -3538,6 +3671,9 @@ export function createZhCN(product: string): Translations {
           `你的公司已关闭 Telegram。请联系${admin ? ` ${provider} ` : "管理员"}开启 Telegram。`,
         offKept: ({ admin, provider }) =>
           `你的公司已关闭 Telegram。你的机器人会保留，在 Telegram 开启后恢复回答。请联系${admin ? ` ${provider} ` : "管理员"}开启 Telegram。`,
+        notSetUp: `您的公司尚未设置 Telegram。设置后，您可以在手机的 Telegram 应用中与 ${product} 聊天。`,
+        setupAskAdmin: "如需使用，请询问管理员。",
+        setupAskProvider: ({ provider }) => `请联系 ${provider} 设置。`,
         secretMissing: "目前无法添加 Telegram 机器人：缺少用于加密令牌的设置。",
         secretInvalid: "目前无法添加 Telegram 机器人：用于加密令牌的设置无效。",
         hostChanged: ({ provider }) =>
@@ -3551,7 +3687,7 @@ export function createZhCN(product: string): Translations {
         limitPerson: ({ count }) =>
           `你有 ${count} 个 Telegram 机器人，已达到这里每人的上限。请移除一个不再使用的机器人后再添加。`,
         limitAll: ({ admin, provider }) =>
-          `这里无法再添加 Telegram 机器人：已达到上限。请移除一个不再使用的机器人，或联系${admin ? ` ${provider} ` : "管理员"}提高上限。`,
+          `这里无法再添加 Telegram 机器人：已达到上限。请移除一个不再使用的机器人，或联系${admin ? ` ${provider} 提高上限` : "管理员"}。`,
         loadError: "无法加载你的 Telegram 机器人。请检查网络并刷新。",
       },
       prefs: {
