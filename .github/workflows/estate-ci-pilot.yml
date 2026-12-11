@@ -1,0 +1,96 @@
+name: Estate CI pilot
+
+on:
+  push:
+    branches: [ci/estate-o473]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: estate-o473-shard1
+  cancel-in-progress: true
+
+jobs:
+  backend-unit-tests:
+    runs-on: [self-hosted, linux, x64, estate-o473-shard1]
+    # Collection, tests and cleanup share this deadline. The twelve-shard
+    # qualification run reached 95% before one job timed out, and another
+    # finished with six seconds left. Sixteen duration-balanced shards restore
+    # headroom without dropping tests or extending their execution limit.
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: deerflow
+          POSTGRES_PASSWORD: deerflow
+          POSTGRES_DB: deerflow_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      TEST_POSTGRES_URI: postgresql://deerflow:deerflow@localhost:5432/deerflow_test?sslmode=disable
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          # Must match backend/Dockerfile's UV_IMAGE tag; pinned by backend/tests/test_ci_uv_version_pin.py
+          version: "0.11.1"
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: uv sync --group dev --extra postgres
+
+      - name: Verify fixture scratch and Docker tools
+        run: |
+          test "$(findmnt --noheadings --output FSTYPE --mountpoint /run/estate-o473-pytest)" = tmpfs
+          test -w /run/estate-o473-pytest
+          docker version --format '{{.Server.Version}}'
+          docker compose version
+
+      - name: Run unit tests of backend (shard 1 of 16)
+        working-directory: backend
+        env:
+          # Expose the job's Postgres service to the cross-pod dedupe integration
+          # tests (issue #4120), which read DEDUPE_TEST_POSTGRES_URL. Without this
+          # mapping those tests silently skip and the headline capability is never
+          # exercised in CI.
+          DEERFLOW_TEST_WORKFLOW_POSTGRES: ${{ env.TEST_POSTGRES_URI }}
+          DEDUPE_TEST_POSTGRES_URL: ${{ env.TEST_POSTGRES_URI }}
+          PYTEST_ADDOPTS: --junitxml=test-results/backend-unit-shard-1.xml --basetemp=/run/estate-o473-pytest/shard-1
+        run: make test-shard SPLITS=16 GROUP=1
+
+      - name: Upload backend unit test results (shard 1)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-unit-shard-1-${{ github.run_attempt }}
+          path: backend/test-results/backend-unit-shard-1.xml
+          if-no-files-found: warn
+          retention-days: 7
