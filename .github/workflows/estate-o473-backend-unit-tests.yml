@@ -15,7 +15,7 @@ jobs:
     # The main job installs --extra postgres; this job proves the documented
     # contributor path (uv sync --group dev, no extras) still collects the
     # whole suite, so optional-dependency imports must stay lazy.
-    if: github.repository == 'altakleos/hartmesh' && github.event_name == 'push' && github.ref == 'refs/heads/ci/estate-o473-pr742-repeat'
+    if: github.repository == 'altakleos/hartmesh' && github.event_name == 'push' && github.ref == 'refs/heads/ci/estate-o473-pr742-pinned'
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -43,11 +43,11 @@ jobs:
         run: uv run pytest --collect-only -q
 
   backend-unit-tests:
-    if: github.repository == 'altakleos/hartmesh' && github.event_name == 'push' && github.ref == 'refs/heads/ci/estate-o473-pr742-repeat'
+    if: github.repository == 'altakleos/hartmesh' && github.event_name == 'push' && github.ref == 'refs/heads/ci/estate-o473-pr742-pinned'
     env:
       ESTATE_SHARD: ${{ contains(fromJSON('[2,6,7,14]'), matrix.shard) }}
       TEST_POSTGRES_URI: postgresql://deerflow:deerflow@localhost:5432/deerflow_test?sslmode=disable
-    runs-on: ${{ (github.repository == 'altakleos/hartmesh' && github.event_name == 'push' && github.ref == 'refs/heads/ci/estate-o473-pr742-repeat' && contains(fromJSON('[2,6,7,14]'), matrix.shard)) && fromJSON(format('["self-hosted","linux","x64","estate-o473-pr742-repeat-shard-{0}"]', matrix.shard)) || 'ubuntu-latest' }}
+    runs-on: ${{ (github.repository == 'altakleos/hartmesh' && github.event_name == 'push' && github.ref == 'refs/heads/ci/estate-o473-pr742-pinned' && contains(fromJSON('[2,6,7,14]'), matrix.shard)) && fromJSON(format('["self-hosted","linux","x64","estate-o473-pr742-pinned-shard-{0}"]', matrix.shard)) || 'ubuntu-latest' }}
     # Collection, tests and cleanup share this deadline. The twelve-shard
     # qualification run reached 95% before one job timed out, and another
     # finished with six seconds left. Sixteen duration-balanced shards restore

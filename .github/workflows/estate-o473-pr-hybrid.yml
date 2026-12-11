@@ -1,11 +1,11 @@
-name: PR 742 hybrid repeat
+name: PR 742 hybrid pinned uv
 
 on:
   push:
-    branches: [ci/estate-o473-pr742-repeat]
+    branches: [ci/estate-o473-pr742-pinned]
 
 concurrency:
-  group: estate-o473-pr742-repeat
+  group: estate-o473-pr742-pinned
   cancel-in-progress: true
 
 permissions:
@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   scope:
-    if: github.repository == 'altakleos/hartmesh' && github.event_name == 'push' && github.ref == 'refs/heads/ci/estate-o473-pr742-repeat'
+    if: github.repository == 'altakleos/hartmesh' && github.event_name == 'push' && github.ref == 'refs/heads/ci/estate-o473-pr742-pinned'
     uses: ./.github/workflows/estate-o473-pr-check-scope.yml
 
   lint:
@@ -132,7 +132,7 @@ jobs:
 
   gate:
     name: Shadow PR gate
-    if: always() && github.repository == 'altakleos/hartmesh' && github.event_name == 'push' && github.ref == 'refs/heads/ci/estate-o473-pr742-repeat'
+    if: always() && github.repository == 'altakleos/hartmesh' && github.event_name == 'push' && github.ref == 'refs/heads/ci/estate-o473-pr742-pinned'
     needs:
       - scope
       - lint
