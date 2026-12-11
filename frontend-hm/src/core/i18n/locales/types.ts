@@ -2332,6 +2332,19 @@ export interface Translations {
       };
     };
     appearance: {
+      namedTheme: string;
+      chooseTheme: string;
+      sameVersions: string;
+      syncHint: string;
+      category: string;
+      categoryCount: (category: string, count: number) => string;
+      themesIn: (category: string) => string;
+      defaultCategory: (category: string) => string;
+      theDefault: string;
+      using: (theme: string) => string;
+      usingChanged: (theme: string, original: string) => string;
+      undo: string;
+      done: string;
       themeTitle: string;
       system: string;
       light: string;

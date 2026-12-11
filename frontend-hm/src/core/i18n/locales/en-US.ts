@@ -2880,6 +2880,22 @@ export function createEnUS(product: string): Translations {
         },
       },
       appearance: {
+        namedTheme: "Theme",
+        chooseTheme: "Choose a theme",
+        sameVersions: "This theme looks the same in light and dark.",
+        syncHint:
+          "Your theme is the same wherever you sign in. Light or dark, and the language, are kept in this browser.",
+        category: "Category",
+        categoryCount: (category: string, count: number) =>
+          `${category} (${count})`,
+        themesIn: (category: string) => `Themes in ${category}`,
+        defaultCategory: (category: string) => `${category} · the default`,
+        theDefault: "The default",
+        using: (theme: string) => `Using ${theme}.`,
+        usingChanged: (theme: string, original: string) =>
+          `Now using ${theme}. Before: ${original}.`,
+        undo: "Undo",
+        done: "Done",
         themeTitle: "Light or dark",
         system: "Same as this device",
         light: "Light",

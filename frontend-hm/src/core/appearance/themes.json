@@ -1,0 +1,70 @@
+{
+  "categories": [
+    {
+      "id": "calm",
+      "name": {
+        "en-US": "Calm",
+        "zh-CN": "柔和"
+      }
+    }
+  ],
+  "themes": [
+    {
+      "id": "paper",
+      "name": {
+        "en-US": "Paper",
+        "zh-CN": "纸白"
+      },
+      "category": "calm",
+      "default": true,
+      "versions": {
+        "light": {
+          "ground": "light",
+          "colours": {
+            "page": "#faf9f6",
+            "surface": "#ffffff",
+            "sunken": "#f1efea",
+            "bubble": "#ece9e2",
+            "text": "#1c1b19",
+            "quiet-text": "#5b5953",
+            "placeholder": "#6a6862",
+            "line": "#ddd9d1",
+            "control": "#8a877f",
+            "action": "#0b5d5e",
+            "on-action": "#ffffff",
+            "action-soft": "#e3f0ef",
+            "ok": "#1b6637",
+            "ok-bg": "#e5f2e9",
+            "warn": "#7a4e00",
+            "warn-bg": "#fbf0d6",
+            "bad": "#a3211b",
+            "bad-bg": "#fbe8e6"
+          }
+        },
+        "dark": {
+          "ground": "dark",
+          "colours": {
+            "page": "#171614",
+            "surface": "#201f1c",
+            "sunken": "#121110",
+            "bubble": "#2b2a26",
+            "text": "#eceae4",
+            "quiet-text": "#aba8a0",
+            "placeholder": "#9a978f",
+            "line": "#34322e",
+            "control": "#7c7971",
+            "action": "#74cfcb",
+            "on-action": "#0c2b2b",
+            "action-soft": "#17302f",
+            "ok": "#7fd19b",
+            "ok-bg": "#16291d",
+            "warn": "#e6b75a",
+            "warn-bg": "#2e2410",
+            "bad": "#f29a93",
+            "bad-bg": "#331917"
+          }
+        }
+      }
+    }
+  ]
+}
