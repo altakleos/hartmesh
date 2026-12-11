@@ -2017,15 +2017,29 @@ export function createEnUS(product: string): Translations {
     // Scheduled tasks
     scheduledTasks: {
       notice: {
-        failed: (title, at) => `“${title}” failed at ${at}.`,
-        failures: (title, count, at) =>
-          `“${title}” failed ${count} times. The last failure was at ${at}.`,
-        paused: (title, at) => `“${title}” was paused at ${at}.`,
-        summary: (count) =>
-          count === 1 ? "1 unread task notice" : `${count} unread task notices`,
-        open: "View task",
+        failed: (title, day, time) =>
+          `“${title}” did not finish ${day} at ${time}.`,
+        failures: (title, count, day, time) =>
+          `“${title}” did not finish ${count} times. The last was ${day} at ${time}.`,
+        paused: (product, title, day) => `${product} paused “${title}” ${day}.`,
+        failedTasks: (count) => `${count} scheduled tasks did not finish.`,
+        pausedTasks: (count) => `${count} scheduled tasks were paused.`,
+        mixedTasks: (count, failed, paused) =>
+          `${count} scheduled tasks need a look: ${failed} did not finish, ${paused} ${paused === 1 ? "was" : "were"} paused.`,
+        failedMark: (count) =>
+          count === 1
+            ? "Scheduled tasks: 1 task did not finish"
+            : `Scheduled tasks: ${count} tasks did not finish`,
+        pausedMark: (count) =>
+          count === 1
+            ? "Scheduled tasks: 1 task was paused"
+            : `Scheduled tasks: ${count} tasks were paused`,
+        mixedMark: (count) => `Scheduled tasks: ${count} tasks need a look`,
+        timeInZone: (time, zone) =>
+          `${time}, ${zone === "UTC" ? zone : `${zone} time`}`,
+        open: "Open the task",
+        openList: "Open Scheduled tasks",
         dismiss: "Dismiss",
-        dismissNamed: (title) => `Dismiss notice for “${title}”`,
         dismissFailed: "The task notice could not be cleared. Try again.",
       },
       outcome: {
