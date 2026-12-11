@@ -2264,6 +2264,7 @@ export function createEnUS(product: string): Translations {
       skipToMessage: "Skip to the message box",
       skipToContent: "Skip to the content",
       offlineHeading: `${product} cannot reach its server.`,
+      offlineUnknownHeading: "The server cannot be reached.",
       offlineBody:
         "This page cannot open until the server answers. It tries again by itself every few seconds.",
       offlineLastTried: (time, seconds) =>
@@ -2798,7 +2799,7 @@ export function createEnUS(product: string): Translations {
         seats: (n: number, m: number) => `${n} of ${m} seats in use`,
       },
       customAgents: {
-        body: "A custom agent is a saved set of instructions, a model and tools for your own chats. It has no files or memory of its own, and only you use it. It is an advanced feature; most people need only synths.",
+        body: "A custom agent is a saved set of instructions, a model and tools for your own chats. It has no files or memory of its own, and only you use it. Most people need only synths.",
         open: "Open custom agents",
       },
       memory: {
@@ -2872,18 +2873,28 @@ export function createEnUS(product: string): Translations {
         },
       },
       appearance: {
-        themeTitle: "Theme",
-        themeDescription:
-          "Choose how the interface follows your device or stays fixed.",
-        system: "System",
+        themeTitle: "Light or dark",
+        system: "Same as this device",
         light: "Light",
         dark: "Dark",
-        systemDescription:
-          "Match the operating system preference automatically.",
-        lightDescription: "Bright palette with higher contrast for daytime.",
-        darkDescription: "Dim palette that reduces glare for focus.",
         languageTitle: "Language",
-        languageDescription: "Switch between languages.",
+        browserHint:
+          "Light or dark, and the language, are kept in this browser.",
+      },
+      about: {
+        askAdministrator:
+          "If something is wrong or missing, ask an administrator.",
+        providedBy: (provider) => `Provided to your company by ${provider}.`,
+        support: "Service and support",
+        opensSupport: (provider) => `Opens ${provider}'s support page`,
+        version: "Version",
+        copy: "Copy",
+        copied: "Copied",
+        copyFailed: "Could not copy the version.",
+        versionHint: "They may ask you for this.",
+        providerVersionHint: (provider) => `${provider} may ask you for this.`,
+        unnamedProviderVersionHint:
+          "Your service provider may ask you for this.",
       },
       tools: {
         connection: {
@@ -3279,16 +3290,22 @@ export function createEnUS(product: string): Translations {
         installFailed: "Failed to install the skill archive.",
       },
       notification: {
-        title: "Notification",
-        description: `${product} only sends a completion notification when the window is not active. This is especially useful for long-running tasks so you can switch to other work and get notified when done.`,
-        requestPermission: "Request notification permission",
+        title: "Tell me when an answer is ready",
+        description:
+          "A notification from this browser, only while you are looking at something else.",
+        requestPermission:
+          "The first time you switch this on, the browser asks you to allow notifications.",
+        denied: `This browser is blocking notifications from ${product}.`,
         deniedHint:
-          "Notification permission was denied. You can enable it in your browser's site settings to receive completion alerts.",
-        testButton: "Send test notification",
+          "Allow them for this site in the browser's settings, then come back here.",
+        testButton: "Send a test notification",
         testTitle: product,
         testBody: "This is a test notification.",
-        notSupported: "Your browser does not support notifications.",
-        disableNotification: "Disable notification",
+        notSupported: "This browser cannot show notifications.",
+        notSupportedHint: "There is nothing to switch on here.",
+        sent: "Sent. It shows outside this window.",
+        browserHint:
+          "This setting is kept in this browser. Other browsers and devices you use have their own.",
       },
       account: {
         seats: (count, max) =>
@@ -3299,24 +3316,29 @@ export function createEnUS(product: string): Translations {
           `All ${max === null ? "" : max.toLocaleString() + " "}seats are in use, so no account can be added. Ask ${provider} for more seats, or tell ${provider} whose account is no longer needed.`,
         noSeatsSignOn: (max, provider) =>
           `All ${max.toLocaleString()} seats are in use, so nobody new can sign in. Ask ${provider} for more seats, or tell ${provider} whose account is no longer needed.`,
-        profileTitle: "Profile",
-        email: "Email",
-        role: "Role",
-        ssoProvider: "SSO",
-        changePasswordTitle: "Change Password",
-        changePasswordDescription: "Update your account password.",
-        ssoPasswordDescription: "Password is managed by your SSO provider.",
-        ssoPasswordMessage: `This account signs in with {provider}, so ${product} cannot manage or change its password here. Use your SSO provider's account settings instead.`,
+        companySignInNamed: (name) =>
+          `You sign in with your company account (${name}). Your name and your password are kept there, not in ${product}.`,
+        companySignIn: `You sign in with your company account. Your name and your password are kept there, not in ${product}.`,
+        passwordSignIn: "You sign in with this address and a password.",
+        administrator: "You are an administrator at your company.",
+        downloadHint: `A copy of what you have in ${product}`,
+        changePasswordTitle: "Change password",
         currentPassword: "Current password",
         newPassword: "New password",
-        confirmNewPassword: "Confirm new password",
-        passwordMismatch: "New passwords do not match",
-        passwordTooShort: "Password must be at least 8 characters",
-        passwordChangedSuccess: "Password changed successfully",
+        passwordHint: "At least 8 characters.",
+        showPasswords: "Show the passwords",
+        passwordSessions: "Changing it signs you out in every other browser.",
+        passwordCurrentRequired: "Type your current password.",
+        passwordTooShort: "Use at least 8 characters.",
+        passwordCurrentWrong: "That is not your current password.",
+        passwordTooCommon: "That password is too common. Choose another.",
+        passwordFailed: "Your password could not be changed. Try again.",
+        passwordChangedSuccess:
+          "Your password is changed. Other browsers where you were signed in are signed out.",
         networkError: "Network error. Please try again.",
-        updating: "Updating...",
-        updatePassword: "Update Password",
         signOut: "Sign out",
+        signOutHint:
+          "Signs you out in this browser. Other browsers and devices stay signed in.",
         addPersonTitle: "Add a person",
         addPersonDescription:
           "Create an account for someone on your team. They sign in once with a one-time password and then choose their own.",
@@ -3399,66 +3421,87 @@ export function createEnUS(product: string): Translations {
       },
     },
     login: {
-      signInTitle: "Sign in to your account",
+      signInTitle: "Sign in",
       createAccountTitle: "Create a new account",
-      email: "Email",
-      emailPlaceholder: "you@example.com",
+      email: "Email address",
       password: "Password",
-      passwordPlaceholder: "•••••••",
-      rememberMe: "Keep me signed in",
-      rememberMeDescription: `Keep this browser session when possible. ${product} stores only your email, never your password.`,
+      signupEmail: "Email",
+      signupEmailPlaceholder: "you@example.com",
+      signupPasswordPlaceholder: "•••••••",
+      showPassword: "Show",
+      hidePassword: "Hide",
+      rememberMe: "Keep me signed in on this device",
+      rememberMeDescription: "Leave this off on a computer you share.",
+      setupRememberMe: "Keep me signed in",
+      setupRememberMeDescription: `Keep this browser session when possible. ${product} stores only your email, never your password.`,
       pleaseWait: "Please wait...",
-      signIn: "Sign In",
+      signIn: "Sign in",
+      setupSignIn: "Sign In",
+      signingIn: "Signing in…",
       createAccount: "Create Account",
       createAdminAccount: "Create admin account",
       adminSetupRequiredTitle: "Administrator setup is required",
       adminSetupRequiredDescription: `${product} needs an administrator account before new regular accounts can be created.`,
       orContinueWith: "Or continue with",
-      ssoHint:
-        "If your account uses single sign-on, sign in with the option below instead.",
-      signOnOnlyDescription:
-        "Sign in with your organization's account. Your access follows what your organization grants you.",
-      signOnOnlyNoProvider:
-        "Sign-in is through your organization's account, but no sign-in option is available right now. Contact your administrator.",
-      continueWith: (provider: string) => `Continue with ${provider}`,
+      companyAccount: "Use your company account.",
+      continueWith: (name: string) =>
+        name ? `Continue with ${name}` : "Continue",
+      opening: (name: string) => (name ? `Opening ${name}…` : "Opening…"),
+      troubleSigningIn:
+        "Trouble signing in? Ask an administrator at your company.",
+      signedOut: "You signed out.",
       noAccountSignUp: "Don't have an account? Sign up",
       haveAccountSignIn: "Already have an account? Sign in",
-      backToHome: "← Back to home",
       networkError: "Network error. Please try again.",
       serviceUnavailableTitle: "Service temporarily unavailable",
       serviceUnavailableDescription:
         "The Gateway is taking too long to respond. Check that it is running, then try again.",
       retry: "Try again",
-      authFailed: "Authentication failed.",
-      errors: {
-        sso_failed: "SSO login failed. Please try again or use email login.",
-        sso_cancelled: "SSO login was cancelled.",
-        sso_account_exists:
-          "An account with this email already exists. Please sign in with your password or contact your administrator.",
-        sso_email_unusable:
-          "Your organization's sign-in did not provide a usable email address. Ask your administrator to correct it.",
-        sso_email_taken:
-          "That email address belongs to another person's account here. Ask your administrator to release it.",
-        sso_not_allowed:
-          "SSO login is not allowed for your account. Contact your administrator.",
-        sso_no_access:
-          "You have no access to this workspace. Ask your administrator.",
-        sso_access_off:
-          "Your access to this workspace has been turned off. Ask your administrator.",
-      },
-      signOnOnlyErrors: {
-        sso_failed: "Sign-in did not complete. Please try again.",
-        sso_account_exists:
-          "An earlier account already holds this email address. Contact your administrator to have it cleared.",
-        sso_email_unusable:
-          "Your organization's sign-in did not provide a usable email address. Ask your administrator to correct it.",
-        sso_email_taken:
-          "That email address belongs to another person's account here. Ask your administrator to release it.",
-        sso_no_access:
-          "You have no access to this workspace. Ask your administrator.",
-        sso_access_off:
-          "Your access to this workspace has been turned off. Ask your administrator.",
-      },
+      offlineBody:
+        "You cannot sign in until the server answers. This page tries again by itself every few seconds.",
+      offlineCountdown: (seconds: number) =>
+        `Trying again in ${seconds} seconds.`,
+      offlineTrying: "Trying now…",
+      emailRequired: "Type your email address.",
+      passwordRequired: "Type your password.",
+      invalidCredentials: [
+        "That address and password do not match.",
+        "Check both and try again.",
+      ],
+      tooManyTries: ["Too many tries.", "Wait a few minutes, then try again."],
+      passwordsUnavailable: [
+        `${product} cannot sign anyone in right now.`,
+        "Try again in a minute.",
+      ],
+      failed: ["Sign-in did not finish.", "Try again."],
+      accessOff: [
+        `Your access to ${product} is turned off.`,
+        "Ask an administrator at your company if you need it back.",
+      ],
+      noAccess: [
+        `You have no access to ${product}.`,
+        "Ask an administrator at your company.",
+      ],
+      noSeats: [
+        "Every seat at your company is taken,",
+        "so a new account cannot sign in. Ask an administrator at your company.",
+      ],
+      emailUnusable: [
+        `Your company account did not give ${product} an email address it can use.`,
+        "Ask an administrator at your company.",
+      ],
+      emailTaken: [
+        "That email address already belongs to another account here.",
+        "Ask an administrator at your company.",
+      ],
+      companyAccountDenied: [
+        "This account cannot sign in with the company account.",
+        "Ask an administrator at your company.",
+      ],
+      noSignInOffered: [
+        `${product} has no way to sign you in right now.`,
+        "Ask an administrator at your company.",
+      ],
     },
     telegramBots: {
       policy: {

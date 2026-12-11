@@ -35,19 +35,12 @@ import { isStaticWebsiteOnly } from "@/core/static-mode";
 
 import { AccountExportDialog } from "./account-export-dialog";
 import { ConnectionAttention } from "./connections/attention";
+import { personInitials } from "./person-identity";
 import { useSettingsDialog } from "./settings";
 
 const AccountMenuContext = createContext<
   ((trigger: HTMLButtonElement) => void) | null
 >(null);
-
-function initials(value: string): string {
-  return value
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((word) => Array.from(word)[0]?.toUpperCase() ?? "")
-    .join("");
-}
 
 export function WorkspaceAccountMenu({ children }: { children: ReactNode }) {
   const { openSettings } = useSettingsDialog();
@@ -166,7 +159,7 @@ export function WorkspaceNavMenu() {
               aria-hidden="true"
               className="bg-primary text-primary-foreground grid size-8 shrink-0 place-items-center rounded-full text-xs font-semibold"
             >
-              {initials(name)}
+              {personInitials(name)}
             </span>
           )}
           <span className="flex min-w-0 flex-1 flex-col">

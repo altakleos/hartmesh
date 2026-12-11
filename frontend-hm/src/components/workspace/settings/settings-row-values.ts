@@ -8,6 +8,7 @@ import { useSeats, useTelegram } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
 import { useMemory } from "@/core/memory/hooks";
 import { type useNotification } from "@/core/notification/hooks";
+import { useTestNotificationFailure } from "@/core/notification/test-notification";
 import { useLocalSettings } from "@/core/settings";
 import { useTelegramBots } from "@/core/telegram-bots/hooks";
 
@@ -23,6 +24,7 @@ export function useSettingsRowValues({
   const { user } = useAuth();
   const { theme } = useTheme();
   const [preferences] = useLocalSettings();
+  const notificationFailed = useTestNotificationFailure();
   const telegram = useTelegram();
   const bots = useTelegramBots();
   const { memory, error: memoryError } = useMemory();
@@ -34,13 +36,14 @@ export function useSettingsRowValues({
     theme === "system"
       ? copy.system
       : t.settings.appearance[theme === "dark" ? "dark" : "light"];
-  const notification = !isSupported
-    ? copy.notificationsUnavailable
-    : permission === "denied"
-      ? copy.notificationsBlocked
-      : preferences.notification.enabled && permission === "granted"
-        ? copy.on
-        : copy.off;
+  const notification =
+    !isSupported || notificationFailed
+      ? copy.notificationsUnavailable
+      : permission === "denied"
+        ? copy.notificationsBlocked
+        : preferences.notification.enabled && permission === "granted"
+          ? copy.on
+          : copy.off;
 
   let telegramValue: string | undefined;
   if (!bots.isError && bots.data) {

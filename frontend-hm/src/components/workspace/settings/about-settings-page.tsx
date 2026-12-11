@@ -1,73 +1,115 @@
 "use client";
 
+import { ChevronRightIcon, CopyIcon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import { useAuth } from "@/core/auth/AuthProvider";
+import { writeTextToClipboard } from "@/core/clipboard";
 import { selectAboutMarkdown, useBranding, useFeatures } from "@/core/features";
 import { useProductName } from "@/core/i18n/context";
 import { useI18n } from "@/core/i18n/hooks";
-import {
-  ProductLogo,
-  ProviderIdentity,
-  useProductIdentity,
-} from "@/core/product/context";
 import { SafeStreamdown } from "@/core/streamdown/components";
 import { streamdownPluginsWithoutRawHtml } from "@/core/streamdown/plugins";
 import { APP_VERSION } from "@/version";
 
-import { aboutMarkdown } from "./about-content";
-
 export function AboutSettingsPage() {
+  const { user } = useAuth();
   const { isLoading, providerName, supportURL } = useBranding();
   const { data: about, isError } = useFeatures(selectAboutMarkdown);
   const { t } = useI18n();
+  const copy = t.settings.about;
   const productName = useProductName();
-  const identity = useProductIdentity();
-  if (about === undefined) {
+  const administrator = user?.system_role === "admin";
+  const [copyStatus, setCopyStatus] = useState<"copied" | "failed" | null>(
+    null,
+  );
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    [],
+  );
+
+  async function copyVersion() {
+    const copied = await writeTextToClipboard(APP_VERSION);
+    if (timer.current) clearTimeout(timer.current);
+    setCopyStatus(copied ? "copied" : "failed");
+    timer.current = setTimeout(() => setCopyStatus(null), 2200);
+  }
+
+  if (!user || about === undefined || isLoading) {
     return (
       <p role="status" className="text-muted-foreground text-sm">
         {isError ? t.workspace.gatewayUnavailable : t.common.loading}
       </p>
     );
   }
-  if (about !== null) {
-    return about.trim() ? (
-      <SafeStreamdown
-        {...streamdownPluginsWithoutRawHtml}
-        mode="static"
-        controls={false}
-        linkSafety={{ enabled: false }}
-      >
-        {about}
-      </SafeStreamdown>
-    ) : null;
-  }
-  if (identity?.mode === "configured") {
-    return (
-      <section className="space-y-4">
-        <ProductLogo />
-        <h1>{identity?.name ?? productName}</h1>
-        <ProviderIdentity />
-        <p>HartMesh component version {APP_VERSION}.</p>
-      </section>
-    );
-  }
-  if (isLoading) {
-    return null;
-  }
+
+  const provider = administrator ? providerName : null;
   return (
-    <>
-      <SafeStreamdown>{aboutMarkdown(productName)}</SafeStreamdown>
-      {supportURL && (
+    <section className="space-y-4 [overflow-wrap:anywhere]">
+      <h3 className="font-serif text-2xl font-semibold">{productName}</h3>
+      {provider && <p className="text-sm">{copy.providedBy(provider)}</p>}
+      {!administrator && <p className="text-sm">{copy.askAdministrator}</p>}
+      {provider && supportURL && (
         <a
           href={supportURL}
           target="_blank"
           rel="noopener noreferrer"
           referrerPolicy="no-referrer"
-          className="text-sm underline"
+          aria-label={copy.opensSupport(provider)}
+          className="control-target hover:bg-muted flex min-w-0 items-center justify-between gap-2 border-b py-2 text-sm font-semibold"
         >
-          {providerName
-            ? t.workspace.providerSupport(providerName)
-            : t.workspace.contactSupport}
+          {copy.support}
+          <ChevronRightIcon className="size-4 shrink-0" aria-hidden />
         </a>
       )}
-    </>
+      {administrator && about?.trim() && (
+        <SafeStreamdown
+          {...streamdownPluginsWithoutRawHtml}
+          mode="static"
+          controls={false}
+          linkSafety={{ enabled: false }}
+        >
+          {about}
+        </SafeStreamdown>
+      )}
+      <div className="space-y-1.5">
+        <h4 className="text-sm font-semibold">{copy.version}</h4>
+        <div className="flex flex-wrap items-center gap-2">
+          <code className="bg-muted min-w-0 rounded-md px-2 py-1 text-sm">
+            {APP_VERSION}
+          </code>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => void copyVersion()}
+          >
+            <CopyIcon aria-hidden />
+            {copyStatus === "copied" ? copy.copied : copy.copy}
+          </Button>
+        </div>
+        <p className="text-muted-foreground text-sm">
+          {provider
+            ? copy.providerVersionHint(provider)
+            : administrator
+              ? copy.unnamedProviderVersionHint
+              : copy.versionHint}
+        </p>
+        <span
+          role="status"
+          className={copyStatus === "failed" ? "text-bad text-sm" : "sr-only"}
+        >
+          {copyStatus === "copied"
+            ? copy.copied
+            : copyStatus === "failed"
+              ? copy.copyFailed
+              : ""}
+        </span>
+      </div>
+    </section>
   );
 }

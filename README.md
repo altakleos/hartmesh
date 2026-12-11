@@ -50,8 +50,11 @@ disconnect it. Administrators open service switches and company connections
 from the same section. Installation operators can supply the
 [service catalogue](deploy/compose/README.md#connections-by-sign-in) from disk.
 
-The workspace starts in light mode. Settings → Appearance also offers dark mode
-and a theme that follows your device.
+The workspace starts in light mode. Settings → Appearance lets you choose light,
+dark, or the device setting, and set the browser language. Account shows how
+you sign in and opens your data download. Notifications reflects this browser’s
+permission. About shows a copyable version and includes provider support for
+administrators.
 
 This distribution builds its authenticated workspace from `frontend-hm/`.
 The sibling `frontend/` is the pinned upstream reference. HartMesh's routes and
@@ -1578,7 +1581,13 @@ When fine-grained authorization is enabled, Live Browser connections require `th
 
 The bundled Docker, local and Helm nginx configs proxy Live Browser WebSocket upgrades with a 600-second read timeout for quiet streams. Helm uses nginx's default connection and send timeouts for the in-cluster Gateway. Any additional Ingress or reverse proxy must also allow WebSocket upgrades.
 
-Browser login uses `HttpOnly` session cookies. The login page offers a "keep me signed in" option that extends the browser session when the request is HTTPS (including trusted `X-Forwarded-Proto: https`) or localhost HTTP. The localhost exception uses the direct request `Host` and ignores forwarded host headers. Public HTTP deployments, including many temporary sandbox URLs, fall back to session cookies by default. DeerFlow never stores the password in browser storage; the UI may remember only the email address.
+The sign-in page shows the installation's password form, company sign-in
+buttons, or both. It explains a refusal in the selected language. When the
+server is away, the page offers a retry and returns to sign-in automatically
+when it can connect. The sign-in, setup and sign-in return pages show the product
+identity without service-provider branding.
+
+Browser login uses `HttpOnly` session cookies. The login page offers a "Keep me signed in on this device" option that extends the browser session when the request is HTTPS (including trusted `X-Forwarded-Proto: https`) or localhost HTTP. The localhost exception uses the direct request `Host` and ignores forwarded host headers. Public HTTP deployments, including many temporary sandbox URLs, fall back to session cookies by default. DeerFlow never stores the password in browser storage; the UI may remember only the email address.
 
 Local password changes invalidate prior browser sessions using an atomic database version increment. If credentials change during a password request, it returns a conflict and asks the user to sign in again. Login hash upgrades preserve concurrent account changes and session revocations.
 

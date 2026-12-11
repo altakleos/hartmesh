@@ -156,8 +156,10 @@ function Alert({ children }: { children: ReactNode }) {
 export function AccountExportDialog({
   open,
   onOpenChange,
+  returnFocus,
 }: {
   open: boolean;
+  returnFocus?: React.RefObject<HTMLElement | null>;
   onOpenChange: (open: boolean) => void;
 }) {
   const { t: all, locale } = useI18n();
@@ -263,7 +265,7 @@ export function AccountExportDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[480px]">
+      <DialogContent className="sm:max-w-[480px]" returnFocus={returnFocus}>
         <DialogHeader>
           <DialogTitle>{t.title}</DialogTitle>
           <DialogDescription>{t.description}</DialogDescription>
