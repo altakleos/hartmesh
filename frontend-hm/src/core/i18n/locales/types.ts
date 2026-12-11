@@ -30,6 +30,8 @@ export interface Translations {
   };
   chat: {
     conversationLoadFailed: string;
+    earlierMessagesFailed: string;
+    retryEarlierMessages: string;
     reloadConversation: string;
     filesFull: (support: string) => string;
     filesPreparing: (support: string) => string;
@@ -1392,6 +1394,12 @@ export interface Translations {
     synthsOff: string;
     synthsUnavailable: string;
     recentChats: string;
+    synthChat: (title: string, synth: string) => string;
+    colleagueSynthChat: (
+      title: string,
+      synth: string,
+      person: string,
+    ) => string;
     newChat: string;
     chats: string;
     demoChats: string;
@@ -1811,6 +1819,7 @@ export interface Translations {
     skipToMessage: string;
     skipToContent: string;
     offlineHeading: string;
+    offlineUnknownHeading: string;
     offlineBody: string;
     offlineLastTried: (time: string, seconds: number) => string;
     offlineTryNow: string;
@@ -1836,21 +1845,19 @@ export interface Translations {
     description: string;
     onlyYours: string;
     closeAnytime: string;
+    keepsGoing: string;
     start: string;
     preparing: string;
-    conversationsProgress: (done: number, total: number) => string;
-    filesProgress: (done: number, total: number) => string;
     stop: string;
-    ready: string;
-    includesUpTo: (time: string) => string;
+    stopped: string;
+    deleted: string;
+    singleFile: string;
     download: string;
-    downloadPart: (number: number, count: number) => string;
     downloaded: string;
-    multiPart: string;
-    availableUntil: (time: string) => string;
+    lessThanMB: string;
     keptWhileDownloading: string;
     allDownloaded: string;
-    skipped: (count: number) => string;
+    whatIsInside: string;
     deleteNow: string;
     deleteFailed: string;
     gone: string;
@@ -1860,6 +1867,18 @@ export interface Translations {
     busy: string;
     unavailable: string;
     loadFailed: string;
+    conversationsProgress: (done: number, total: number) => string;
+    filesProgress: (done: number, total: number) => string;
+    ready: (time: string) => string;
+    part: (number: number, count: number) => string;
+    downloadPart: (number: number, count: number) => string;
+    multiPart: (count: number) => string;
+    megabytes: (amount: string) => string;
+    gigabytes: (amount: string) => string;
+    availableUntil: (time: string) => string;
+    todayAt: (time: string) => string;
+    skipped: (count: number) => string;
+    noSpaceAdmin: (provider: string) => string;
   };
 
   // Conversation
@@ -1875,6 +1894,7 @@ export interface Translations {
     branchDetail: string;
     stopped: string;
     stoppedDetail: string;
+    stoppedBeforeReply: string;
     reconnecting: string;
     reconnectingDetail: (product: string) => string;
     interrupted: string;
@@ -2047,6 +2067,8 @@ export interface Translations {
     loadOlderChats: string;
     pinChat: string;
     unpinChat: string;
+    pinFailed: string;
+    unpinFailed: string;
     pinChatFailed: string;
   };
 
@@ -2141,6 +2163,7 @@ export interface Translations {
   };
 
   humanInput: {
+    submitFailed: string;
     answered: string;
     pending: string;
     readOnly: string;
@@ -2342,16 +2365,38 @@ export interface Translations {
       };
     };
     appearance: {
+      namedTheme: string;
+      chooseTheme: string;
+      sameVersions: string;
+      syncHint: string;
+      category: string;
+      categoryCount: (category: string, count: number) => string;
+      themesIn: (category: string) => string;
+      defaultCategory: (category: string) => string;
+      theDefault: string;
+      using: (theme: string) => string;
+      usingChanged: (theme: string, original: string) => string;
+      undo: string;
+      done: string;
       themeTitle: string;
-      themeDescription: string;
       system: string;
       light: string;
       dark: string;
-      systemDescription: string;
-      lightDescription: string;
-      darkDescription: string;
       languageTitle: string;
-      languageDescription: string;
+      browserHint: string;
+    };
+    about: {
+      askAdministrator: string;
+      providedBy: (provider: string) => string;
+      support: string;
+      opensSupport: (provider: string) => string;
+      version: string;
+      copy: string;
+      copied: string;
+      copyFailed: string;
+      versionHint: string;
+      providerVersionHint: (provider: string) => string;
+      unnamedProviderVersionHint: string;
     };
     tools: {
       connection: {
@@ -2610,35 +2655,40 @@ export interface Translations {
       title: string;
       description: string;
       requestPermission: string;
+      denied: string;
       deniedHint: string;
       testButton: string;
       testTitle: string;
       testBody: string;
       notSupported: string;
-      disableNotification: string;
+      notSupportedHint: string;
+      sent: string;
+      browserHint: string;
     };
     account: {
       seats: (count: number, max: number) => string;
       noSeats: (max: number | null, provider: string) => string;
       noSeatsSignOn: (max: number, provider: string) => string;
-      profileTitle: string;
-      email: string;
-      role: string;
+      companySignInNamed: (name: string) => string;
+      companySignIn: string;
+      passwordSignIn: string;
+      administrator: string;
+      downloadHint: string;
       changePasswordTitle: string;
-      changePasswordDescription: string;
-      ssoProvider: string;
-      ssoPasswordDescription: string;
-      ssoPasswordMessage: string;
       currentPassword: string;
       newPassword: string;
-      confirmNewPassword: string;
-      passwordMismatch: string;
+      passwordHint: string;
+      showPasswords: string;
+      passwordSessions: string;
+      passwordCurrentRequired: string;
       passwordTooShort: string;
+      passwordCurrentWrong: string;
+      passwordTooCommon: string;
+      passwordFailed: string;
       passwordChangedSuccess: string;
       networkError: string;
-      updating: string;
-      updatePassword: string;
       signOut: string;
+      signOutHint: string;
       addPersonTitle: string;
       addPersonDescription: string;
       addPersonEmail: string;
@@ -2708,50 +2758,52 @@ export interface Translations {
     signInTitle: string;
     createAccountTitle: string;
     email: string;
-    emailPlaceholder: string;
     password: string;
-    passwordPlaceholder: string;
+    signupEmail: string;
+    signupEmailPlaceholder: string;
+    signupPasswordPlaceholder: string;
+    showPassword: string;
+    hidePassword: string;
     rememberMe: string;
     rememberMeDescription: string;
+    setupRememberMe: string;
+    setupRememberMeDescription: string;
     pleaseWait: string;
     signIn: string;
+    setupSignIn: string;
+    signingIn: string;
     createAccount: string;
     createAdminAccount: string;
     adminSetupRequiredTitle: string;
     adminSetupRequiredDescription: string;
     orContinueWith: string;
-    ssoHint: string;
-    signOnOnlyDescription: string;
-    signOnOnlyNoProvider: string;
-    continueWith: (provider: string) => string;
+    companyAccount: string;
+    continueWith: (name: string) => string;
+    opening: (name: string) => string;
+    troubleSigningIn: string;
+    signedOut: string;
     noAccountSignUp: string;
     haveAccountSignIn: string;
-    backToHome: string;
     networkError: string;
     serviceUnavailableTitle: string;
     serviceUnavailableDescription: string;
     retry: string;
-    authFailed: string;
-    errors: {
-      sso_failed: string;
-      sso_cancelled: string;
-      sso_account_exists: string;
-      sso_email_unusable: string;
-      sso_email_taken: string;
-      sso_not_allowed: string;
-      sso_no_access: string;
-      sso_access_off: string;
-    };
-    // The same failures where local passwords are no way in: nothing may
-    // suggest an email login or a password.
-    signOnOnlyErrors: {
-      sso_failed: string;
-      sso_account_exists: string;
-      sso_email_unusable: string;
-      sso_email_taken: string;
-      sso_no_access: string;
-      sso_access_off: string;
-    };
+    offlineBody: string;
+    offlineCountdown: (seconds: number) => string;
+    offlineTrying: string;
+    emailRequired: string;
+    passwordRequired: string;
+    invalidCredentials: [string, string];
+    tooManyTries: [string, string];
+    passwordsUnavailable: [string, string];
+    failed: [string, string];
+    accessOff: [string, string];
+    noAccess: [string, string];
+    noSeats: [string, string];
+    emailUnusable: [string, string];
+    emailTaken: [string, string];
+    companyAccountDenied: [string, string];
+    noSignInOffered: [string, string];
   };
   telegramBots: {
     policy: {
@@ -2782,8 +2834,8 @@ export interface Translations {
     sectionLabel: string;
     chatName: string;
     list: {
-      title: string;
       intro: string;
+      introWithCustomAgents: string;
       count: (values: { used: number; limit: number }) => string;
     };
     kind: {
@@ -2793,7 +2845,9 @@ export interface Translations {
       custom_agent: string;
     };
     row: {
-      lastUsed: (values: { time: string }) => string;
+      lastUsed: (values: { date: string; time: string }) => string;
+      lastToday: (values: { time: string }) => string;
+      menuTitle: (values: { name: string }) => string;
       neverUsed: string;
       menu: (values: { name: string }) => string;
     };
@@ -2816,7 +2870,7 @@ export interface Translations {
       settings: string;
       connect: string;
       open: string;
-      openChat: (values: { name: string }) => string;
+      openChat: string;
       newLink: string;
       reconnect: string;
       pasteToken: string;
@@ -2848,6 +2902,8 @@ export interface Translations {
     setup: {
       protected: (values: { name: string }) => string;
       title: (values: { name: string }) => string;
+      step: (values: { number: number }) => string;
+      continue: string;
       intro: (values: { name: string }) => string;
       fault: string;
       onPhone: string;
@@ -2856,7 +2912,7 @@ export interface Translations {
       before: {
         synth: (values: { name: string }) => string;
         title: string;
-        body: string;
+        points: readonly string[];
         voice: (values: { transcriber: string }) => string;
         again: string;
         show: string;
@@ -2864,6 +2920,9 @@ export interface Translations {
       step1: {
         title: string;
         open: string;
+        intro: string;
+        haveToken: string;
+        copiedMark: string;
         copied: (values: { username: string }) => string;
         a: string;
         b: (values: { botName: string }) => string;
@@ -2883,9 +2942,9 @@ export interface Translations {
         placeholder: string;
         paste: string;
         check: string;
+        back: string;
         hint: string;
         checking: string;
-        accepted: (values: { username: string }) => string;
       };
       timezone: {
         ask: string;
@@ -2894,7 +2953,7 @@ export interface Translations {
       step3: {
         title: string;
         qr: string;
-        why: string;
+        chatIntro: (values: { username: string }) => string;
         waiting: string;
         hint: string;
         expired: string;
@@ -3028,6 +3087,9 @@ export interface Translations {
     unavailable: {
       off: (values: { admin: boolean; provider: string }) => string;
       offKept: (values: { admin: boolean; provider: string }) => string;
+      notSetUp: string;
+      setupAskAdmin: string;
+      setupAskProvider: (values: { provider: string }) => string;
       secretMissing: string;
       secretInvalid: string;
       hostChanged: (values: { provider: string }) => string;

@@ -1,13 +1,13 @@
 "use client";
 
-import { useTheme } from "next-themes";
-
+import { useAppearance } from "@/core/appearance/context";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useConnections } from "@/core/connections/hooks";
 import { useSeats, useTelegram } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
 import { useMemory } from "@/core/memory/hooks";
 import { type useNotification } from "@/core/notification/hooks";
+import { useTestNotificationFailure } from "@/core/notification/test-notification";
 import { useLocalSettings } from "@/core/settings";
 import { useTelegramBots } from "@/core/telegram-bots/hooks";
 
@@ -21,8 +21,9 @@ export function useSettingsRowValues({
 > {
   const { t, locale } = useI18n();
   const { user } = useAuth();
-  const { theme } = useTheme();
+  const { choice, current, enabled: themesEnabled } = useAppearance();
   const [preferences] = useLocalSettings();
+  const notificationFailed = useTestNotificationFailure();
   const telegram = useTelegram();
   const bots = useTelegramBots();
   const { memory, error: memoryError } = useMemory();
@@ -31,16 +32,17 @@ export function useSettingsRowValues({
   const copy = t.settings.navigation;
   const language = locale === "zh-CN" ? "中文" : "English";
   const appearance =
-    theme === "system"
+    choice === "system"
       ? copy.system
-      : t.settings.appearance[theme === "dark" ? "dark" : "light"];
-  const notification = !isSupported
-    ? copy.notificationsUnavailable
-    : permission === "denied"
-      ? copy.notificationsBlocked
-      : preferences.notification.enabled && permission === "granted"
-        ? copy.on
-        : copy.off;
+      : t.settings.appearance[choice === "dark" ? "dark" : "light"];
+  const notification =
+    !isSupported || notificationFailed
+      ? copy.notificationsUnavailable
+      : permission === "denied"
+        ? copy.notificationsBlocked
+        : preferences.notification.enabled && permission === "granted"
+          ? copy.on
+          : copy.off;
 
   let telegramValue: string | undefined;
   if (!bots.isError && bots.data) {
@@ -87,7 +89,7 @@ export function useSettingsRowValues({
   const facts = memory?.facts?.length ?? 0;
   return {
     account: user?.name?.trim() ? user.name : user?.email,
-    appearance: `${appearance} · ${language}`,
+    appearance: `${themesEnabled ? `${current.name[locale]}, ${appearance.toLocaleLowerCase(locale)}` : appearance} · ${language}`,
     notification,
     channels: telegramValue,
     memory:

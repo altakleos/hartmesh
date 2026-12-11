@@ -10,6 +10,7 @@ import {
 const state = rs.hoisted(() => ({
   t: {} as unknown,
   known: true,
+  reason: null as "off" | "secret-missing" | null,
   push: rs.fn(),
   user: {
     id: "alice",
@@ -24,9 +25,9 @@ rs.mock("@/core/i18n/hooks", () => ({ useI18n: () => ({ t: state.t }) }));
 rs.mock("@/core/features/hooks", () => ({
   useTelegram: () => ({
     known: state.known,
-    enabled: true,
-    bots: "ready",
-    reason: null,
+    enabled: state.reason !== "off",
+    bots: state.reason ? "unavailable" : "ready",
+    reason: state.reason,
   }),
   useAgentInstances: () => ({
     known: true,
@@ -81,6 +82,8 @@ const render = (part: React.ReactNode) =>
 beforeEach(() => {
   state.t = createEnUS("HartMesh");
   state.known = true;
+  state.reason = null;
+  state.user.system_role = "user";
   state.user.permissions = ["agents:read", "agents:write"];
   bots = listOf([]);
   connected = 2;
@@ -194,6 +197,35 @@ it("reads the owner's counts for the rename/delete notes without needing an own 
       ),
   ).toHaveLength(1);
 });
+it.each(["user", "admin"])(
+  "hides connecting and its explanation during company setup for %s",
+  async (role) => {
+    state.user.system_role = role;
+    for (const reason of ["off", "secret-missing"] as const) {
+      state.reason = reason;
+      render(
+        <>
+          <TelegramInstanceConnect instance={instance} />
+          <TelegramInstanceTip instance={instance} />
+        </>,
+      );
+      await waitFor(() =>
+        expect(
+          rs
+            .mocked(fetch)
+            .mock.calls.some(([url]) => url === "/api/telegram-bots"),
+        ).toBe(true),
+      );
+      expect(screen.queryByRole("button")).toBeNull();
+      expect(
+        screen.queryByText(/Telegram is switched off|tokens is missing/),
+      ).toBeNull();
+      cleanup();
+      clearClients();
+    }
+  },
+);
+
 it("does not offer Telegram when feature discovery is unknown", async () => {
   state.known = false;
   render(

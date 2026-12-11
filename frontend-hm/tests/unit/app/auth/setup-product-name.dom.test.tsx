@@ -48,14 +48,17 @@ afterEach(() => {
   auth = { isAuthenticated: false, user: null };
 });
 
-describe("the setup page is headed by the deployment's product name", () => {
+describe("setup shows the product name above its page heading", () => {
   it("when the first administrator is created", async () => {
     renderSetup();
 
     expect(
-      await screen.findByRole("heading", { level: 1, name: "Acme Assist" }),
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "Create admin account",
+      }),
     ).toBeTruthy();
-    expect(screen.getByText("Create admin account")).toBeTruthy();
+    expect(screen.getByText("Acme Assist")).toBeTruthy();
     expect(screen.queryByText("HartMesh")).toBeNull();
   });
 
@@ -72,9 +75,12 @@ describe("the setup page is headed by the deployment's product name", () => {
     renderSetup();
 
     expect(
-      await screen.findByRole("heading", { level: 1, name: "Acme Assist" }),
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "Finish setting up your account",
+      }),
     ).toBeTruthy();
-    expect(screen.getByText("Finish setting up your account")).toBeTruthy();
+    expect(screen.getByText("Acme Assist")).toBeTruthy();
     expect(screen.queryByText("HartMesh")).toBeNull();
   });
 });

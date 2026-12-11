@@ -5,7 +5,7 @@ import sqlalchemy as sa
 from deerflow.persistence.migrations._helpers import safe_add_column, safe_drop_column
 
 revision = "0065_scheduled_task_web_notices"
-down_revision = "0063_directory_name_search"
+down_revision = "0064_connection_issued_hosts"
 branch_labels = None
 depends_on = None
 

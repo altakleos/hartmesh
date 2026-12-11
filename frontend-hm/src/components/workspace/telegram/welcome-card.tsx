@@ -65,7 +65,9 @@ export function TelegramWelcomeCard() {
           type="button"
           size="sm"
           disabled={blocked !== null}
-          onClick={() => openTelegramSetup({ kind: "chat" })}
+          onClick={(event) =>
+            openTelegramSetup({ kind: "chat" }, event.currentTarget)
+          }
         >
           {strings.action.connect}
         </Button>

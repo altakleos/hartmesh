@@ -380,6 +380,12 @@ export interface SectionNotice {
   next: boolean;
 }
 
+export function telegramNeedsCompanySetup(
+  feature: Pick<TelegramFeature, "enabled" | "reason">,
+): boolean {
+  return !feature.enabled || feature.reason === "secret-missing";
+}
+
 /** The notice for the whole section, or null when Telegram can run. */
 export function sectionNoticeOf(
   feature: Pick<TelegramFeature, "enabled" | "bots" | "reason">,

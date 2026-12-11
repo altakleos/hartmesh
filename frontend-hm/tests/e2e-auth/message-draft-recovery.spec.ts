@@ -70,7 +70,7 @@ test("the sign-in action returns to the same conversation with its draft", async
   expect(new URL(page.url()).searchParams.get("next")).toBe(path);
   await page.locator('input[type="email"]').fill(account.email);
   await page.locator('input[type="password"]').fill("fixture-password");
-  await page.getByRole("button", { name: "Sign In", exact: true }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page).toHaveURL(path);
   await expect(field).toHaveValue(draft);
 });

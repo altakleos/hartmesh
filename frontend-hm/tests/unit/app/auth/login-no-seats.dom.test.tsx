@@ -88,7 +88,9 @@ describe("sign-in seat refusals", () => {
       location.search = "error=no_seats_left";
       gateway(signOnOnly);
       page();
-      expect(await screen.findByText(enUS.auth.noSeats)).toBeTruthy();
+      expect((await screen.findByRole("alert")).textContent).toBe(
+        enUS.login.noSeats.join(" "),
+      );
     },
   );
 
@@ -101,7 +103,7 @@ describe("sign-in seat refusals", () => {
       fireEvent.click(
         await screen.findByRole("button", { name: t.login.noAccountSignUp }),
       );
-      fireEvent.change(screen.getByLabelText(t.login.email), {
+      fireEvent.change(screen.getByLabelText(t.login.signupEmail), {
         target: { value: "person@example.com" },
       });
       fireEvent.change(screen.getByLabelText(t.login.password), {

@@ -185,7 +185,26 @@ function OpenedSetup() {
   return <output data-testid="opened">{setup ? "open" : "closed"}</output>;
 }
 
-const field = async () => screen.findByLabelText<HTMLInputElement>("Bot token");
+async function createStep() {
+  const initial = await screen.findByText(
+    /Before you connect|Create the bot in Telegram/,
+    { selector: "h3" },
+  );
+  if (initial.textContent === "Before you connect") {
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByRole("heading", { name: "Create the bot in Telegram" });
+  }
+}
+
+const field = async () => {
+  const existing = screen.queryByLabelText<HTMLInputElement>("Bot token");
+  if (existing) return existing;
+  await createStep();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "I already have the token" }),
+  );
+  return screen.findByLabelText<HTMLInputElement>("Bot token");
+};
 const paste = async (text: string) =>
   fireEvent.paste(await field(), { clipboardData: { getData: () => text } });
 const refusal = (status: number, reason: string, extra = {}) =>
@@ -195,6 +214,8 @@ beforeEach(() => {
   state = listOf([]);
   page.mobile = false;
   page.agents = [];
+  window.history.replaceState(null, "", "/workspace/chats/new");
+  localStorage.clear();
 });
 
 afterEach(() => {
@@ -237,6 +258,7 @@ describe("the set-up dialog", () => {
     rs.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
     const open = rs.spyOn(window, "open").mockReturnValue(null);
     start();
+    await createStep();
     fireEvent.click(
       await screen.findByRole("button", {
         name: "Copy username and open BotFather",
@@ -351,7 +373,7 @@ describe("the set-up dialog", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Use it here" }));
     expect(added()).toHaveLength(1);
     const asked = await screen.findByText(/Paste the same token once more/);
-    expect(asked.closest('[role="status"]')).not.toBeNull();
+    expect(asked.closest('[aria-live="polite"]')).not.toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
     expect((await field()).value).toBe("");
     answer = () => json({ bot: waiting(), connect }, 201);
@@ -396,7 +418,7 @@ describe("the set-up dialog", () => {
       },
     });
     await paste(token);
-    await screen.findByText("3. Open the chat and press Start");
+    await screen.findByText("Open the chat and press Start");
     expect(screen.queryByText("That did not work. Try again.")).toBeNull();
   });
 
@@ -409,6 +431,7 @@ describe("the set-up dialog", () => {
     const { added } = start({
       routes: { [ADD]: () => json({ bot: waiting(), connect }, 201) },
     });
+    await field();
     await screen.findByText(/did not say which time zone/);
     expect((await field()).disabled).toBe(true);
     act(() => page.chooseZone("Asia/Tokyo"));
@@ -532,7 +555,7 @@ describe("the set-up dialog", () => {
       list: () =>
         listOf([waiting({ profile_synced: false, created_at: ago(5) })]),
     });
-    await screen.findByText("3. Open the chat and press Start");
+    await screen.findByText("Open the chat and press Start");
     expect(screen.queryByText(/This bot cannot connect/)).toBeNull();
   });
 
@@ -543,9 +566,13 @@ describe("the set-up dialog", () => {
     });
     await screen.findByText(/Another program is using this bot's token/);
     fault = {};
-    await screen.findByText("This link has expired.", undefined, {
-      timeout: 4000,
-    });
+    await screen.findByText(
+      "This link has expired. Get a new one, then press Start.",
+      undefined,
+      {
+        timeout: 4000,
+      },
+    );
   });
 
   it("offers Open chat for a waiting bot with no address in this page", async () => {
@@ -560,13 +587,13 @@ describe("the set-up dialog", () => {
       routes: { "POST /api/telegram-bots/link-a/connect": () => json(connect) },
     });
     fireEvent.click(
-      await screen.findByRole("button", { name: "Open chat with HartMesh" }),
+      await screen.findByRole("button", { name: "Open the chat" }),
     );
     await waitFor(() =>
       expect(opened.location.replace).toHaveBeenCalledWith(connect.url),
     );
     const link = await screen.findByRole("link", {
-      name: "Open chat with HartMesh",
+      name: "Open the chat",
     });
     expect(link.getAttribute("href")).toBe(connect.url);
   });
@@ -578,11 +605,11 @@ describe("the set-up dialog", () => {
       routes: { "POST /api/telegram-bots/link-a/connect": () => json(connect) },
     });
     const open = await screen.findByRole("button", {
-      name: "Open chat with HartMesh",
+      name: "Open the chat",
     });
     fireEvent.click(open);
     fireEvent.click(open);
-    await screen.findByRole("link", { name: "Open chat with HartMesh" });
+    await screen.findByRole("link", { name: "Open the chat" });
     expect(calls.filter(({ url }) => url.endsWith("/connect"))).toHaveLength(1);
   });
 
@@ -594,18 +621,16 @@ describe("the set-up dialog", () => {
     });
     rs.spyOn(window, "open").mockReturnValue(null);
     fireEvent.click(
-      await screen.findByRole("button", { name: "Open chat with HartMesh" }),
+      await screen.findByRole("button", { name: "Open the chat" }),
     );
-    await screen.findByRole("link", { name: "Open chat with HartMesh" });
+    await screen.findByRole("link", { name: "Open the chat" });
     state = listOf([waiting({ connect_expires_at: ago(-900) })]);
     await screen.findByRole(
       "button",
-      { name: "Open chat with HartMesh" },
+      { name: "Open the chat" },
       { timeout: 4000 },
     );
-    expect(
-      screen.queryByRole("link", { name: "Open chat with HartMesh" }),
-    ).toBeNull();
+    expect(screen.queryByRole("link", { name: "Open the chat" })).toBeNull();
   });
 
   it("announces the steps that change by themselves, from one region that stays", async () => {
@@ -624,7 +649,7 @@ describe("the set-up dialog", () => {
 
     await paste(token);
     await waitFor(() => expect(added()).toHaveLength(1));
-    await screen.findByRole("link", { name: "Open chat with HartMesh" });
+    await screen.findByRole("link", { name: "Open the chat" });
     state = listOf([bot()], { settings });
     const done = await screen.findByText(
       "HartMesh is on Telegram",
@@ -633,7 +658,7 @@ describe("the set-up dialog", () => {
     );
 
     expect(region.isConnected).toBe(true);
-    expect(region.contains(done)).toBe(true);
+    expect(region.textContent).toBe(`${done.textContent}.`);
   });
 
   it("offers Get a new link when the link expired", async () => {
@@ -647,10 +672,12 @@ describe("the set-up dialog", () => {
         },
       },
     });
-    await screen.findByText("This link has expired.");
+    await screen.findByText(
+      "This link has expired. Get a new one, then press Start.",
+    );
     expect(screen.queryByTestId("qr")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Get a new link" }));
-    await screen.findByRole("link", { name: "Open chat with HartMesh" });
+    await screen.findByRole("link", { name: "Open the chat" });
     expect(calls.some(({ url }) => url.endsWith("/connect"))).toBe(true);
   });
 
@@ -728,6 +755,7 @@ describe("the set-up dialog", () => {
       list: () => state,
     });
     expect(added()).toEqual([]);
+    await createStep();
     fireEvent.click(
       await screen.findByRole("button", { name: "Continue on your phone" }),
     );
@@ -747,14 +775,14 @@ describe("the set-up dialog", () => {
     page.mobile = true;
     state = listOf([]);
     start({ list: () => state });
-    await field();
+    await createStep();
     expect(
       screen.queryByRole("button", { name: "Continue on your phone" }),
     ).toBeNull();
     expect(screen.queryByTestId("qr")).toBeNull();
   });
 
-  it("shows language and time zone on Done for a first bot only", async () => {
+  it("shows language and time zone on Done and quiet hours for a first bot", async () => {
     let state = listOf([], { settings: null });
     const { added } = start({
       list: () => state,
@@ -776,7 +804,9 @@ describe("the set-up dialog", () => {
 
     start({ list: () => listOf([bot()], { settings }) });
     await screen.findByText("HartMesh is on Telegram");
-    expect(screen.queryByText(/Bot messages are in/)).toBeNull();
+    screen.getByText(
+      /Bot messages are in English; times are in Europe\/Lisbon/,
+    );
     expect(screen.queryByText(/without sound from 21:00 to 07:00/)).toBeNull();
   });
 
@@ -805,7 +835,7 @@ describe("the set-up dialog", () => {
   it("names the next target that has no bot on Done", async () => {
     page.agents = [{ name: "alpha" }];
     start({ list: () => listOf([bot()]) });
-    await screen.findByRole("button", { name: "Next: alpha" });
+    await screen.findByRole("link", { name: "Next: alpha" });
   });
 
   it("offers no next target once the limit is reached", async () => {
@@ -814,7 +844,7 @@ describe("the set-up dialog", () => {
       list: () => listOf([bot()], { limits: { per_person: 1, used: 1 } }),
     });
     await screen.findByText("HartMesh is on Telegram");
-    expect(screen.queryByRole("button", { name: "Next: alpha" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Next: alpha" })).toBeNull();
   });
 
   it("returns to waiting when Disconnect is pressed on Done", async () => {
@@ -844,7 +874,7 @@ describe("the set-up dialog", () => {
       },
     });
     fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
-    await screen.findByText("3. Open the chat and press Start");
+    await screen.findByText("Open the chat and press Start");
     expect(toast.error).not.toHaveBeenCalled();
   });
 });
@@ -993,7 +1023,7 @@ it("offers a currently connectable instance after finishing the ordinary bot", a
       [`GET /api/agent-instances/${"a".repeat(32)}`]: () => json(instance()),
     },
   });
-  await screen.findByRole("button", { name: /Mira/ });
+  await screen.findByRole("link", { name: /Next: Mira/ });
 });
 
 it("retires a submitted token when access disappears and drops its late answer", async () => {
@@ -1035,7 +1065,7 @@ it("retires a submitted token when access disappears and drops its late answer",
   expect(
     calls.filter((call) => call.url === "/api/telegram-bots"),
   ).toHaveLength(reads);
-  expect(screen.queryByText("3. Open the chat and press Start")).toBeNull();
+  expect(screen.queryByText("Open the chat and press Start")).toBeNull();
 });
 
 it("skips a next synth that is no longer available to the person", async () => {
@@ -1054,8 +1084,8 @@ it("skips a next synth that is no longer available to the person", async () => {
         json({ reason: "unavailable" }, 404),
     },
   });
-  await screen.findByRole("button", { name: /Custom/ });
-  expect(screen.queryByRole("button", { name: /Mira/ })).toBeNull();
+  await screen.findByRole("link", { name: /Next: Custom/ });
+  expect(screen.queryByRole("link", { name: /Next: Mira/ })).toBeNull();
 });
 
 it("explains a policy refusal after submit without claiming a bot was kept", async () => {

@@ -256,12 +256,12 @@ for (const width of [320, 360, 375, 768, 1280]) {
         list.getByRole("button", { name: "People and seats" }),
       ).toBeVisible();
       if (isMobile) await list.getByRole("button", { name: "Account" }).click();
-      await expect(
-        page.getByRole("dialog").getByText("Profile", { exact: true }),
-      ).toBeVisible();
       const section = page
         .getByRole("dialog")
         .getByRole("region", { name: "Account" });
+      await expect(
+        section.getByText(`${"b".repeat(60)}@example.org`, { exact: true }),
+      ).toBeVisible();
       expect(
         await section.evaluate(
           (element) => element.scrollWidth <= element.clientWidth,

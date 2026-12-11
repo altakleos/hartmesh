@@ -249,9 +249,9 @@ test("production Docker login, upload, streamed tools, files, history and confir
 
   await page.goto("/workspace/chats/new");
   await expect(page).toHaveURL(/\/login(?:\?|$)/);
-  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByLabel("Email address", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Sign In", exact: true }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   const input = page.getByPlaceholder("Type your message");
   await expect(input).toBeVisible();
   const cookies = await context.cookies();

@@ -11,19 +11,22 @@ import {
   storageReasonSentence,
 } from "@/core/file-areas/storage-state";
 import { useI18n } from "@/core/i18n/hooks";
+import { cn } from "@/lib/utils";
 
 export function ProviderSupportLink({
   provider,
   supportURL,
+  className,
 }: {
   provider?: string | null;
   supportURL?: string | null;
+  className?: string;
 }) {
   const { t } = useI18n();
   const url = validateProviderSupportURL(supportURL);
   return url ? (
     <a
-      className="text-sm underline"
+      className={cn("text-sm underline", className)}
       href={url}
       target="_blank"
       rel="noopener noreferrer"

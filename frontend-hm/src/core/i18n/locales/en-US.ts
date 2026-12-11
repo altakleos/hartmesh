@@ -1743,6 +1743,8 @@ export function createEnUS(product: string): Translations {
 
     chat: {
       conversationLoadFailed: "This conversation could not be loaded.",
+      earlierMessagesFailed: "Earlier messages could not be loaded.",
+      retryEarlierMessages: "Try again",
       reloadConversation: "Reload conversation",
       filesFull: (support) =>
         `Your files are full, so a new conversation cannot start. Delete files in My files or delete old conversations, then start the conversation again. If that is not enough, ask ${support} for more room.`,
@@ -1783,6 +1785,9 @@ export function createEnUS(product: string): Translations {
       chats: "Chats",
       channels: "Channels",
       recentChats: "Recent chats",
+      synthChat: (title, synth) => `${title}, with ${synth}`,
+      colleagueSynthChat: (title, synth, person) =>
+        `${title}, with ${synth}, ${person}'s conversation`,
       demoChats: "Demo chats",
       scheduledTasks: "Scheduled tasks",
       files: "Files",
@@ -2336,6 +2341,7 @@ export function createEnUS(product: string): Translations {
       skipToMessage: "Skip to the message box",
       skipToContent: "Skip to the content",
       offlineHeading: `${product} cannot reach its server.`,
+      offlineUnknownHeading: "The server cannot be reached.",
       offlineBody:
         "This page cannot open until the server answers. It tries again by itself every few seconds.",
       offlineLastTried: (time, seconds) =>
@@ -2360,47 +2366,54 @@ export function createEnUS(product: string): Translations {
     accountExport: {
       menuItem: "Download all my data",
       title: "Download all my data",
-      description:
-        "A copy of your conversations, uploaded and generated files, My files, skills, memory, scheduled tasks, custom agents, active and archived project settings, current project documents, and saved preferences. Deleted projects and trashed project documents are excluded.",
+      description: `A copy of what you have in ${product}: your conversations and their files, My files, what ${product} remembers about you, your scheduled tasks and your settings. A list of everything in it is inside the download.`,
       onlyYours:
-        "It includes only your own work: nothing from anyone else, and none of your saved passwords, keys or connection settings.",
+        "Only your own work: nothing from anyone else, and none of your saved passwords, keys or connection settings.",
       closeAnytime:
-        "Preparing can take a while for a large account. You can close this window meanwhile and come back here to download it.",
+        "Preparing can take a while. You can close this and come back.",
+      keepsGoing: "You can close this and come back. It keeps going.",
       start: "Prepare my download",
       preparing: "Preparing your download…",
+      stop: "Stop preparing",
+      stopped: "Stopped. Nothing was prepared.",
+      deleted: "The download was deleted. Nothing in your account was deleted.",
+      singleFile: "Your download",
+      download: "Download",
+      downloaded: "Downloaded",
+      lessThanMB: "less than 1 MB",
+      keptWhileDownloading: "Kept for as long as a file is downloading.",
+      allDownloaded:
+        "Everything is downloaded. This copy is deleted in a few minutes; until then you can download any file again. Nothing in your account is deleted.",
+      whatIsInside: "What is in it",
+      deleteNow: "Delete this download",
+      deleteFailed: "The download could not be deleted. Try again.",
+      gone: "Your earlier download has been deleted. You can prepare a new one.",
+      noSpace: `Your download cannot be prepared: ${product} is out of room. Ask an administrator.`,
+      failed: "Your download could not be prepared. Try again.",
+      tryAgain: "Try again",
+      busy: "Other people's downloads are being prepared right now. Try again in a few minutes.",
+      unavailable: "Downloading all your data is not offered here.",
+      loadFailed: `${product} could not check on your download.`,
       conversationsProgress: (done: number, total: number) =>
         `Conversations: ${done} of ${total}`,
       filesProgress: (done: number, total: number) =>
         `Files: ${done} of ${total}`,
-      stop: "Stop preparing",
-      ready: "Your download is ready.",
-      includesUpTo: (time: string) => `It includes everything up to ${time}.`,
-      download: "Download",
+      ready: (time: string) =>
+        `Your download is ready. It has everything up to ${time}.`,
+      part: (number: number, count: number) => `Part ${number} of ${count}`,
       downloadPart: (number: number, count: number) =>
         `Download part ${number} of ${count}`,
-      downloaded: "Downloaded",
-      multiPart:
-        "Your download is split into parts. Download each one, then unzip them all into the same folder.",
+      multiPart: (count: number) =>
+        `It comes in ${count} files. ${count === 2 ? "Download both" : "Download each one"}, then open them into the same folder.`,
+      megabytes: (amount: string) => `${amount} MB`,
+      gigabytes: (amount: string) => `${amount} GB`,
       availableUntil: (time: string) =>
-        `Ready to download until ${time}. Starting a download gives you more time.`,
-      keptWhileDownloading: "Kept for as long as a part is downloading.",
-      allDownloaded:
-        "Everything is downloaded. This copy is deleted in a few minutes; until then you can download any part again. Nothing in your account is deleted.",
+        `Kept until ${time}. Starting a download gives you more time.`,
+      todayAt: (time: string) => `today at ${time}`,
       skipped: (count: number) =>
-        count === 1
-          ? "1 item could not be included. README.md in the download says which and why."
-          : `${count} items could not be included. README.md in the download says which and why.`,
-      deleteNow: "Delete this download",
-      deleteFailed: "Couldn't delete this download. Try again.",
-      gone: "Your earlier download has been deleted. You can prepare a new one.",
-      noSpace:
-        "There isn't enough free space to prepare your download. Ask your administrator to make room.",
-      failed: "Your download couldn't be prepared. Try again.",
-      tryAgain: "Try again",
-      busy: "Other people's downloads are being prepared right now. Try again in a few minutes.",
-      unavailable:
-        "Downloading all your data isn't available in this workspace.",
-      loadFailed: "Couldn't check on your download.",
+        `${count} ${count === 1 ? "item" : "items"} could not be included. A note inside the download says which and why.`,
+      noSpaceAdmin: (provider: string) =>
+        `Your download cannot be prepared: ${product} is out of room. Ask ${provider} for more room.`,
     },
 
     // Conversation
@@ -2418,6 +2431,7 @@ export function createEnUS(product: string): Translations {
         "A new conversation of your own from this reply, with a copy of its files",
       stopped: "You stopped this reply.",
       stoppedDetail: "It is not complete.",
+      stoppedBeforeReply: "You stopped this before a reply began.",
       reconnecting: "This reply is not complete yet.",
       reconnectingDetail: (product) =>
         `The connection was lost while it was being written. ${product} is trying to get the rest.`,
@@ -2614,6 +2628,8 @@ export function createEnUS(product: string): Translations {
       loadOlderChats: "Load older chats",
       pinChat: "Pin chat",
       unpinChat: "Unpin chat",
+      pinFailed: "This chat could not be pinned. Try again.",
+      unpinFailed: "This chat could not be unpinned. Try again.",
       pinChatFailed: "Failed to update pinned chat",
     },
 
@@ -2722,6 +2738,7 @@ export function createEnUS(product: string): Translations {
     },
 
     humanInput: {
+      submitFailed: "Your answer was not sent. Try again.",
       answered: "Answered",
       pending: "Sending...",
       readOnly: "Read only",
@@ -2866,7 +2883,7 @@ export function createEnUS(product: string): Translations {
         seats: (n: number, m: number) => `${n} of ${m} seats in use`,
       },
       customAgents: {
-        body: "A custom agent is a saved set of instructions, a model and tools for your own chats. It has no files or memory of its own, and only you use it. It is an advanced feature; most people need only synths.",
+        body: "A custom agent is a saved set of instructions, a model and tools for your own chats. It has no files or memory of its own, and only you use it. Most people need only synths.",
         open: "Open custom agents",
       },
       memory: {
@@ -2940,18 +2957,44 @@ export function createEnUS(product: string): Translations {
         },
       },
       appearance: {
-        themeTitle: "Theme",
-        themeDescription:
-          "Choose how the interface follows your device or stays fixed.",
-        system: "System",
+        namedTheme: "Theme",
+        chooseTheme: "Choose a theme",
+        sameVersions: "This theme looks the same in light and dark.",
+        syncHint:
+          "Your theme is the same wherever you sign in. Light or dark, and the language, are kept in this browser.",
+        category: "Category",
+        categoryCount: (category: string, count: number) =>
+          `${category} (${count})`,
+        themesIn: (category: string) => `Themes in ${category}`,
+        defaultCategory: (category: string) => `${category} · the default`,
+        theDefault: "The default",
+        using: (theme: string) => `Using ${theme}.`,
+        usingChanged: (theme: string, original: string) =>
+          `Now using ${theme}. Before: ${original}.`,
+        undo: "Undo",
+        done: "Done",
+        themeTitle: "Light or dark",
+        system: "Same as this device",
         light: "Light",
         dark: "Dark",
-        systemDescription:
-          "Match the operating system preference automatically.",
-        lightDescription: "Bright palette with higher contrast for daytime.",
-        darkDescription: "Dim palette that reduces glare for focus.",
         languageTitle: "Language",
-        languageDescription: "Switch between languages.",
+        browserHint:
+          "Light or dark, and the language, are kept in this browser.",
+      },
+      about: {
+        askAdministrator:
+          "If something is wrong or missing, ask an administrator.",
+        providedBy: (provider) => `Provided to your company by ${provider}.`,
+        support: "Service and support",
+        opensSupport: (provider) => `Opens ${provider}'s support page`,
+        version: "Version",
+        copy: "Copy",
+        copied: "Copied",
+        copyFailed: "Could not copy the version.",
+        versionHint: "They may ask you for this.",
+        providerVersionHint: (provider) => `${provider} may ask you for this.`,
+        unnamedProviderVersionHint:
+          "Your service provider may ask you for this.",
       },
       tools: {
         connection: {
@@ -3347,16 +3390,22 @@ export function createEnUS(product: string): Translations {
         installFailed: "Failed to install the skill archive.",
       },
       notification: {
-        title: "Notification",
-        description: `${product} only sends a completion notification when the window is not active. This is especially useful for long-running tasks so you can switch to other work and get notified when done.`,
-        requestPermission: "Request notification permission",
+        title: "Tell me when an answer is ready",
+        description:
+          "A notification from this browser, only while you are looking at something else.",
+        requestPermission:
+          "The first time you switch this on, the browser asks you to allow notifications.",
+        denied: `This browser is blocking notifications from ${product}.`,
         deniedHint:
-          "Notification permission was denied. You can enable it in your browser's site settings to receive completion alerts.",
-        testButton: "Send test notification",
+          "Allow them for this site in the browser's settings, then come back here.",
+        testButton: "Send a test notification",
         testTitle: product,
         testBody: "This is a test notification.",
-        notSupported: "Your browser does not support notifications.",
-        disableNotification: "Disable notification",
+        notSupported: "This browser cannot show notifications.",
+        notSupportedHint: "There is nothing to switch on here.",
+        sent: "Sent. It shows outside this window.",
+        browserHint:
+          "This setting is kept in this browser. Other browsers and devices you use have their own.",
       },
       account: {
         seats: (count, max) =>
@@ -3367,24 +3416,29 @@ export function createEnUS(product: string): Translations {
           `All ${max === null ? "" : max.toLocaleString() + " "}seats are in use, so no account can be added. Ask ${provider} for more seats, or tell ${provider} whose account is no longer needed.`,
         noSeatsSignOn: (max, provider) =>
           `All ${max.toLocaleString()} seats are in use, so nobody new can sign in. Ask ${provider} for more seats, or tell ${provider} whose account is no longer needed.`,
-        profileTitle: "Profile",
-        email: "Email",
-        role: "Role",
-        ssoProvider: "SSO",
-        changePasswordTitle: "Change Password",
-        changePasswordDescription: "Update your account password.",
-        ssoPasswordDescription: "Password is managed by your SSO provider.",
-        ssoPasswordMessage: `This account signs in with {provider}, so ${product} cannot manage or change its password here. Use your SSO provider's account settings instead.`,
+        companySignInNamed: (name) =>
+          `You sign in with your company account (${name}). Your name and your password are kept there, not in ${product}.`,
+        companySignIn: `You sign in with your company account. Your name and your password are kept there, not in ${product}.`,
+        passwordSignIn: "You sign in with this address and a password.",
+        administrator: "You are an administrator at your company.",
+        downloadHint: `A copy of what you have in ${product}`,
+        changePasswordTitle: "Change password",
         currentPassword: "Current password",
         newPassword: "New password",
-        confirmNewPassword: "Confirm new password",
-        passwordMismatch: "New passwords do not match",
-        passwordTooShort: "Password must be at least 8 characters",
-        passwordChangedSuccess: "Password changed successfully",
+        passwordHint: "At least 8 characters.",
+        showPasswords: "Show the passwords",
+        passwordSessions: "Changing it signs you out in every other browser.",
+        passwordCurrentRequired: "Type your current password.",
+        passwordTooShort: "Use at least 8 characters.",
+        passwordCurrentWrong: "That is not your current password.",
+        passwordTooCommon: "That password is too common. Choose another.",
+        passwordFailed: "Your password could not be changed. Try again.",
+        passwordChangedSuccess:
+          "Your password is changed. Other browsers where you were signed in are signed out.",
         networkError: "Network error. Please try again.",
-        updating: "Updating...",
-        updatePassword: "Update Password",
         signOut: "Sign out",
+        signOutHint:
+          "Signs you out in this browser. Other browsers and devices stay signed in.",
         addPersonTitle: "Add a person",
         addPersonDescription:
           "Create an account for someone on your team. They sign in once with a one-time password and then choose their own.",
@@ -3467,66 +3521,87 @@ export function createEnUS(product: string): Translations {
       },
     },
     login: {
-      signInTitle: "Sign in to your account",
+      signInTitle: "Sign in",
       createAccountTitle: "Create a new account",
-      email: "Email",
-      emailPlaceholder: "you@example.com",
+      email: "Email address",
       password: "Password",
-      passwordPlaceholder: "•••••••",
-      rememberMe: "Keep me signed in",
-      rememberMeDescription: `Keep this browser session when possible. ${product} stores only your email, never your password.`,
+      signupEmail: "Email",
+      signupEmailPlaceholder: "you@example.com",
+      signupPasswordPlaceholder: "•••••••",
+      showPassword: "Show",
+      hidePassword: "Hide",
+      rememberMe: "Keep me signed in on this device",
+      rememberMeDescription: "Leave this off on a computer you share.",
+      setupRememberMe: "Keep me signed in",
+      setupRememberMeDescription: `Keep this browser session when possible. ${product} stores only your email, never your password.`,
       pleaseWait: "Please wait...",
-      signIn: "Sign In",
+      signIn: "Sign in",
+      setupSignIn: "Sign In",
+      signingIn: "Signing in…",
       createAccount: "Create Account",
       createAdminAccount: "Create admin account",
       adminSetupRequiredTitle: "Administrator setup is required",
       adminSetupRequiredDescription: `${product} needs an administrator account before new regular accounts can be created.`,
       orContinueWith: "Or continue with",
-      ssoHint:
-        "If your account uses single sign-on, sign in with the option below instead.",
-      signOnOnlyDescription:
-        "Sign in with your organization's account. Your access follows what your organization grants you.",
-      signOnOnlyNoProvider:
-        "Sign-in is through your organization's account, but no sign-in option is available right now. Contact your administrator.",
-      continueWith: (provider: string) => `Continue with ${provider}`,
+      companyAccount: "Use your company account.",
+      continueWith: (name: string) =>
+        name ? `Continue with ${name}` : "Continue",
+      opening: (name: string) => (name ? `Opening ${name}…` : "Opening…"),
+      troubleSigningIn:
+        "Trouble signing in? Ask an administrator at your company.",
+      signedOut: "You signed out.",
       noAccountSignUp: "Don't have an account? Sign up",
       haveAccountSignIn: "Already have an account? Sign in",
-      backToHome: "← Back to home",
       networkError: "Network error. Please try again.",
       serviceUnavailableTitle: "Service temporarily unavailable",
       serviceUnavailableDescription:
         "The Gateway is taking too long to respond. Check that it is running, then try again.",
       retry: "Try again",
-      authFailed: "Authentication failed.",
-      errors: {
-        sso_failed: "SSO login failed. Please try again or use email login.",
-        sso_cancelled: "SSO login was cancelled.",
-        sso_account_exists:
-          "An account with this email already exists. Please sign in with your password or contact your administrator.",
-        sso_email_unusable:
-          "Your organization's sign-in did not provide a usable email address. Ask your administrator to correct it.",
-        sso_email_taken:
-          "That email address belongs to another person's account here. Ask your administrator to release it.",
-        sso_not_allowed:
-          "SSO login is not allowed for your account. Contact your administrator.",
-        sso_no_access:
-          "You have no access to this workspace. Ask your administrator.",
-        sso_access_off:
-          "Your access to this workspace has been turned off. Ask your administrator.",
-      },
-      signOnOnlyErrors: {
-        sso_failed: "Sign-in did not complete. Please try again.",
-        sso_account_exists:
-          "An earlier account already holds this email address. Contact your administrator to have it cleared.",
-        sso_email_unusable:
-          "Your organization's sign-in did not provide a usable email address. Ask your administrator to correct it.",
-        sso_email_taken:
-          "That email address belongs to another person's account here. Ask your administrator to release it.",
-        sso_no_access:
-          "You have no access to this workspace. Ask your administrator.",
-        sso_access_off:
-          "Your access to this workspace has been turned off. Ask your administrator.",
-      },
+      offlineBody:
+        "You cannot sign in until the server answers. This page tries again by itself every few seconds.",
+      offlineCountdown: (seconds: number) =>
+        `Trying again in ${seconds} seconds.`,
+      offlineTrying: "Trying now…",
+      emailRequired: "Type your email address.",
+      passwordRequired: "Type your password.",
+      invalidCredentials: [
+        "That address and password do not match.",
+        "Check both and try again.",
+      ],
+      tooManyTries: ["Too many tries.", "Wait a few minutes, then try again."],
+      passwordsUnavailable: [
+        `${product} cannot sign anyone in right now.`,
+        "Try again in a minute.",
+      ],
+      failed: ["Sign-in did not finish.", "Try again."],
+      accessOff: [
+        `Your access to ${product} is turned off.`,
+        "Ask an administrator at your company if you need it back.",
+      ],
+      noAccess: [
+        `You have no access to ${product}.`,
+        "Ask an administrator at your company.",
+      ],
+      noSeats: [
+        "Every seat at your company is taken,",
+        "so a new account cannot sign in. Ask an administrator at your company.",
+      ],
+      emailUnusable: [
+        `Your company account did not give ${product} an email address it can use.`,
+        "Ask an administrator at your company.",
+      ],
+      emailTaken: [
+        "That email address already belongs to another account here.",
+        "Ask an administrator at your company.",
+      ],
+      companyAccountDenied: [
+        "This account cannot sign in with the company account.",
+        "Ask an administrator at your company.",
+      ],
+      noSignInOffered: [
+        `${product} has no way to sign you in right now.`,
+        "Ask an administrator at your company.",
+      ],
     },
     telegramBots: {
       policy: {
@@ -3572,8 +3647,8 @@ export function createEnUS(product: string): Translations {
       sectionLabel: "Telegram",
       chatName: `${product}`,
       list: {
-        title: "Your Telegram bots",
-        intro: `${product}, each synth and each custom agent can have a separate bot in your Telegram. A bot answers only you.`,
+        intro: `${product} and each of your synths can have a separate bot in your Telegram: a chat that answers only you.`,
+        introWithCustomAgents: `${product}, each of your synths and each custom agent can have a separate bot in your Telegram: a chat that answers only you.`,
         count: ({ used, limit }) =>
           `${used} of ${limit} ${limit === 1 ? "bot" : "bots"}`,
       },
@@ -3584,7 +3659,9 @@ export function createEnUS(product: string): Translations {
         custom_agent: "Custom agent",
       },
       row: {
-        lastUsed: ({ time }) => `Last message ${time}`,
+        lastUsed: ({ date, time }) => `Last message ${date} at ${time}`,
+        lastToday: ({ time }) => `Last message today at ${time}`,
+        menuTitle: ({ name }) => `${name}'s bot`,
         neverUsed: "No message yet",
         menu: ({ name }) => `More actions for ${name}'s bot`,
       },
@@ -3609,7 +3686,7 @@ export function createEnUS(product: string): Translations {
         settings: "Telegram settings",
         connect: "Connect Telegram",
         open: "Open in Telegram",
-        openChat: ({ name }) => `Open chat with ${name}`,
+        openChat: "Open the chat",
         newLink: "Get a new link",
         reconnect: "Reconnect",
         pasteToken: "Paste a new token",
@@ -3644,8 +3721,10 @@ export function createEnUS(product: string): Translations {
         protected: ({ name }) =>
           `${name}'s owner has switched off forwarding and saving for ${name} on Telegram. Messages ${name} sends first show their details only after a tap.`,
         title: ({ name }) => `Connect ${name} to Telegram`,
+        step: ({ number }) => `Step ${number} of 3`,
+        continue: "Continue",
         intro: ({ name }) =>
-          `${name} gets a bot in your Telegram: a chat that answers only you. You create the bot with BotFather, Telegram's own tool. This takes a few minutes.`,
+          `${name} gets a bot in your Telegram: a chat that answers only you. This takes a few minutes.`,
         fault:
           "This bot cannot connect right now. What it needs is in your Telegram settings.",
         onPhone: "Telegram only on your phone? Do this set-up there.",
@@ -3656,7 +3735,13 @@ export function createEnUS(product: string): Translations {
           synth: ({ name }) =>
             `Only you and ${name} can read this conversation, here and in ${product} on the web. Nobody can be added to it. Files ${name} saves to its library can be opened by everyone ${name} is shared with.`,
           title: "Before you connect",
-          body: `Telegram carries these chats. Everything you and ${product} send there, including files and voice notes, passes through Telegram's servers and stays in your Telegram account until you delete it. Bot chats are not end-to-end encrypted, so Telegram can read them, and ${product} cannot delete them for you. A notification can show the start of a message on a locked phone; Telegram and your phone can hide previews. Anyone who can open your Telegram can write to your bots as you. Use a screen lock. If you lose your phone, end its session from another device (Telegram, Settings, Devices) and disconnect your bots here.`,
+          points: [
+            `Everything you and ${product} send there, including files and voice notes, passes through Telegram's servers and stays in your Telegram account until you delete it.`,
+            `Bot chats are not end-to-end encrypted, so Telegram can read them, and ${product} cannot delete them for you.`,
+            "A notification can show the start of a message on a locked phone. Telegram and your phone can hide previews.",
+            "Anyone who can open your Telegram can write to your bots as you. Use a screen lock.",
+            "If you lose your phone, end its session from another device (Telegram, Settings, Devices) and disconnect your bots here.",
+          ],
           voice: ({ transcriber }) =>
             `Voice notes are turned into text by ${transcriber}, after you agree to that service in the chat. If the service changes, you are asked again. ${product} does not keep the recording.`,
           again:
@@ -3664,15 +3749,20 @@ export function createEnUS(product: string): Translations {
           show: "Read it",
         },
         step1: {
-          title: "1. Create the bot",
+          title: "Create the bot in Telegram",
+          intro:
+            "You create it with BotFather, Telegram's own tool. The button below copies a username for the bot and opens BotFather. There:",
+          haveToken: "I already have the token",
+          copiedMark: "Copied",
           open: "Copy username and open BotFather",
-          copied: ({ username }) => `Copied ${username}`,
-          a: "In BotFather's chat, press Start if you see it, then send /newbot.",
+          copied: ({ username }) =>
+            `Copied ${username}. BotFather opens in Telegram.`,
+          a: "Press Start if you see it, then send /newbot.",
           b: ({ botName }) =>
             `BotFather asks for a name. Type ${botName}. A typo does not matter: ${product} sets the final name and picture.`,
           c: ({ username }) =>
-            `BotFather asks for a username. Paste the one you copied: ${username}`,
-          copyAgain: "Copy again",
+            `BotFather asks for a username. Paste the one copied: ${username}`,
+          copyAgain: "Copy",
           another: "Another username",
           d: "BotFather answers with a token, a long code with a colon in it. Tap the token to copy it, then come back to this page.",
           public:
@@ -3686,27 +3776,27 @@ export function createEnUS(product: string): Translations {
             "If tapping the token does not copy it, press and hold the message and choose Copy. Pasting BotFather's whole message works too.",
         },
         step2: {
-          title: "2. Paste the token",
+          title: "Paste the token",
+          back: "See the BotFather steps again",
           label: "Bot token",
           placeholder: "123456789:AAE…",
           paste: "Paste",
           check: "Check",
           hint: `${product} keeps the token encrypted and never shows it again.`,
           checking: "Checking with Telegram…",
-          accepted: ({ username }) =>
-            `This is @${username}. Setting the name and picture…`,
         },
         timezone: {
           ask: "Your browser did not say which time zone you are in. Choose it:",
           label: "Time zone",
         },
         step3: {
-          title: "3. Open the chat and press Start",
+          title: "Open the chat and press Start",
           qr: "Or scan this with your phone to open the chat there.",
-          why: "Telegram lets a bot write to you only after you press Start once.",
+          chatIntro: ({ username }) =>
+            `This is @${username}. Telegram lets a bot write to you only after you press Start once.`,
           waiting: "Waiting for you to press Start in Telegram…",
           hint: "Nothing happening? Use the button on this page, not the link BotFather sent, then press Start at the bottom of the chat.",
-          expired: "This link has expired.",
+          expired: "This link has expired. Get a new one, then press Start.",
         },
         done: {
           title: ({ name }) => `${name} is on Telegram`,
@@ -3862,7 +3952,7 @@ export function createEnUS(product: string): Translations {
       },
       lost: {
         title: "Lost your phone?",
-        body: "Disconnect every bot now. Nothing is deleted, and you reconnect each one from this page.",
+        body: "Disconnect every bot now. Nothing is deleted, and you reconnect each one from here.",
         button: "Disconnect all bots",
       },
       toast: {
@@ -3883,6 +3973,9 @@ export function createEnUS(product: string): Translations {
           `Telegram is switched off for your company. Ask ${admin ? provider : "an administrator"} to switch Telegram on.`,
         offKept: ({ admin, provider }) =>
           `Telegram is switched off for your company. Your bots are kept and answer again when Telegram is switched on. Ask ${admin ? provider : "an administrator"} to switch Telegram on.`,
+        notSetUp: `Telegram is not set up for your company. With it, you chat with ${product} from the Telegram app on your phone.`,
+        setupAskAdmin: "Ask an administrator if you want it.",
+        setupAskProvider: ({ provider }) => `Ask ${provider} to set it up.`,
         secretMissing:
           "Telegram bots cannot be added right now: the setting that encrypts their tokens is missing.",
         secretInvalid:
@@ -3898,7 +3991,7 @@ export function createEnUS(product: string): Translations {
         limitPerson: ({ count }) =>
           `You have ${count} Telegram ${count === 1 ? "bot" : "bots"}, the most one person can have here. Remove one you no longer use to add another.`,
         limitAll: ({ admin, provider }) =>
-          `No more Telegram bots can be added here: the limit is reached. Remove one you no longer use, or ask ${admin ? provider : "an administrator"} to raise the limit.`,
+          `No more Telegram bots can be added here: the limit is reached. Remove one you no longer use, or ask ${admin ? `${provider} to raise the limit` : "an administrator"}.`,
         loadError:
           "Your Telegram bots could not be loaded. Check your connection and refresh.",
       },

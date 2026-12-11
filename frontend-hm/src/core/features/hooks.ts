@@ -27,7 +27,7 @@ export function useFeatures<T>(
   select: (features: FeaturesResponse) => T,
   options: Pick<
     UseQueryOptions<FeaturesResponse, Error, T>,
-    "refetchInterval"
+    "enabled" | "refetchInterval"
   > = {},
 ) {
   const { user } = useAuth();
@@ -45,8 +45,8 @@ export function useFeatures<T>(
 }
 
 /** Provider support details with the public product identity taking precedence. */
-export function useBranding() {
-  const { data } = useFeatures(selectBranding);
+export function useBranding(options?: { enabled?: boolean }) {
+  const { data } = useFeatures(selectBranding, options);
   const identity = useProductIdentity();
   const provider = identity?.mode === "configured" ? identity.provider : null;
   return {
