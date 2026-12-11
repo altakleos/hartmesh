@@ -101,6 +101,16 @@ def test_host_run_errors_match_the_host_note_constants():
     }
 
 
+def test_web_outcome_errors_match_the_terminal_run_notes():
+    from app.scheduler import run_time_bound
+    from deerflow.scheduler.schedules import UNSCHEDULABLE_ERROR_PREFIX
+
+    assert _CONTRACT["web_outcome_errors"] == {"stopped_early": finalization.STOPPED_EARLY_ERROR, **finalization.STOPPED_EARLY_ERRORS}
+    prefixes = _CONTRACT["web_outcome_error_prefixes"]
+    assert prefixes["schedule_invalid"] == UNSCHEDULABLE_ERROR_PREFIX
+    assert f'f"{prefixes["time_limit"]}' in Path(run_time_bound.__file__).read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize(
     ("last_error", "expected"),
     [

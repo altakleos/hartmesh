@@ -218,7 +218,11 @@ test.each(["account", "role", "permissions"])(
     };
     const two = { ...one, id: "two", email: "two@example.com" };
     let lifetime: ReturnType<typeof useFileActionLifetime> | undefined;
-    rs.spyOn(globalThis, "fetch").mockResolvedValue(Response.json(one));
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+      Response.json(
+        requestURL(input).endsWith("/scheduled-tasks/notices") ? [] : one,
+      ),
+    );
     const reload = rs
       .spyOn(window.location, "reload")
       .mockImplementation(() => undefined);
@@ -296,7 +300,11 @@ test.each(["account", "role", "permissions"])(
       originalSignal?: AbortSignal;
       originalAbortedAtCommit?: boolean;
     } = {};
-    rs.spyOn(globalThis, "fetch").mockResolvedValue(Response.json(next));
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+      Response.json(
+        requestURL(input).endsWith("/scheduled-tasks/notices") ? [] : next,
+      ),
+    );
     const reload = rs
       .spyOn(window.location, "reload")
       .mockImplementation(() => undefined);

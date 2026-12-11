@@ -7,9 +7,12 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy.orm.attributes import flag_modified
 
+from deerflow.persistence.scheduled_task_runs.notices import record_pause
 from deerflow.scheduler.schedules import pauses_unschedulable
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
     from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
 
@@ -75,7 +78,7 @@ def account_launch(task: ScheduledTaskRow, occurrence: ScheduledTaskRunRow, run_
     return True
 
 
-def pause_unschedulable(task: ScheduledTaskRow, schedule_error: str | None) -> None:
+def pause_unschedulable(task: ScheduledTaskRow, schedule_error: str | None, *, notice_at: datetime | None = None) -> None:
     """Pause a recurring task whose stored schedule no longer computes.
 
     Its cursor is already cleared, so nothing would claim it again; the pause
@@ -86,3 +89,5 @@ def pause_unschedulable(task: ScheduledTaskRow, schedule_error: str | None) -> N
     logger.warning("Paused scheduled task %s: %s", task.id, schedule_error)
     task.status = "paused"
     task.last_error = schedule_error
+    if notice_at is not None:
+        record_pause(task, reason="schedule_invalid", when=notice_at)

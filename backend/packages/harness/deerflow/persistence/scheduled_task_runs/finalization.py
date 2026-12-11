@@ -11,8 +11,9 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
+from deerflow.persistence.scheduled_task_runs.notices import record_pause, record_scheduled_run_failure
 from deerflow.persistence.scheduled_task_runs.projection import account_launch, can_project, once_run_still_scheduled, pause_unschedulable
-from deerflow.scheduler.schedules import should_advance_schedule_cursor, stored_next_run_at
+from deerflow.scheduler.schedules import UNSCHEDULABLE_ERROR_PREFIX, should_advance_schedule_cursor, stored_next_run_at
 from deerflow.utils.time import coerce_iso
 
 if TYPE_CHECKING:
@@ -76,6 +77,8 @@ def is_host_pause_marker(last_error: str | None) -> bool:
     if not isinstance(last_error, str):
         return False
     if last_error == AUTO_PAUSE_LAST_ERROR:
+        return True
+    if last_error.startswith(UNSCHEDULABLE_ERROR_PREFIX):
         return True
     suffix = last_error[len(AGENT_STOP_LAST_ERROR_PREFIX) :] if last_error.startswith(AGENT_STOP_LAST_ERROR_PREFIX) else ""
     return bool(suffix) and not suffix[0].isspace()
@@ -171,6 +174,7 @@ async def finalize_occurrence(
     occurrence.lease_expires_at = None
     if task is None:
         return True
+    record_scheduled_run_failure(task, occurrence, when=finished_at)
     # The lifecycle events below fire only on a real transition, so read the
     # status before the projection turns ``running`` back into ``enabled``.
     previous_status = task.status
@@ -192,9 +196,10 @@ async def finalize_occurrence(
         task.lease_expires_at = None
         if task.schedule_type != "once" and task.status == "running":
             task.status = "enabled"
-    # A trial on a task the host paused keeps the pause reason ("Paused by
-    # agent" / "Auto-paused"); the trial's own outcome stays on its run row.
-    if not (occurrence.trigger == "manual" and task.status == "paused" and is_host_pause_marker(task.last_error)):
+    # A broken schedule may already have paused this task at launch.
+    # Keep that reason, or an existing host pause when a trial ends.
+    keep_pause_reason = task.status == "paused" and is_host_pause_marker(task.last_error) and (occurrence.trigger == "manual" or task.last_error.startswith(UNSCHEDULABLE_ERROR_PREFIX))
+    if not keep_pause_reason:
         task.last_error = error
     events: tuple[str, ...] = (RUN_EVENT_BY_STATUS[status],) if status in RUN_EVENT_BY_STATUS else ()
     # A once task's result remains meaningful: an unmet once task failed.
@@ -224,7 +229,8 @@ async def finalize_occurrence(
         task.last_error = AUTO_PAUSE_LAST_ERROR
         if not was_paused:
             events += ("task_paused",)
-    pause_unschedulable(task, schedule_error)
+            record_pause(task, reason="consecutive_unmet", when=finished_at)
+    pause_unschedulable(task, schedule_error, notice_at=finished_at if occurrence.trigger == "scheduled" else None)
     task.updated_at = finished_at
     if observer is not None:
         await observer(session, task, occurrence, events=events)

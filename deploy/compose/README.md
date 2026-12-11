@@ -2400,17 +2400,17 @@ its run the same way.
 `backend/tests/test_scheduled_capacity_admission.py` shows this, and a
 guard-capped run, through the provider's admission, the worker and the scheduler.
 
-**What bounds a scheduled run**, and what its owner reads when it ends (in the
-task's *Last error* and on the occurrence's row of the run history). Nothing
-notifies a person: they read the page.
+The task owner sees failures and automatic pauses in the open web workspace.
+The notice links to the task, and opening it or dismissing it clears the notice
+on other browsers. The task's *Last error* and run history explain what happened.
 
 | Bound | Ends as | The page says |
 | --- | --- | --- |
-| Wall time, `max_run_seconds` | occurrence `failed`; the run is asked to stop and ends `interrupted` when the Stop lands | `the task did not finish within 15 minutes, so it was stopped` |
+| Wall time, `max_run_seconds` | occurrence `failed`; the run is asked to stop and ends `interrupted` when the Stop lands | The task exceeded its time limit. Try a shorter task. |
 | Step limit, `recursion_limit` | occurrence `failed`; run `error`, `stop_reason: recursion_limit_reached` | `the task used up the number of steps it is allowed, so it stopped before it finished` |
 | A guard (`loop_capped`, `token_capped`, and the like) | occurrence `failed`; run `success` with that `stop_reason` | words about the limit, never the code |
 | No sandbox free | occurrence `failed`; run `success`, `stop_reason: sandbox_capacity_exceeded` | `no sandbox was free when the task ran, so its tools did not run` |
-| Waiting behind the run ahead, `queue_timeout_seconds` | occurrence `failed`, no run | `scheduled task queue wait timeout exceeded` |
+| Waiting behind the run ahead, `queue_timeout_seconds` | occurrence `failed`, no run | The task waited too long to start. Try again later. |
 
 The wall-time bound ends the occurrence first and then asks the run to stop,
 once; the occurrence is `failed` whether or not the run stops. The bound is

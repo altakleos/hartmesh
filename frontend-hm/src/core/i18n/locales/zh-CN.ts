@@ -1862,6 +1862,47 @@ export function createZhCN(product: string): Translations {
 
     // 定时任务
     scheduledTasks: {
+      notice: {
+        failed: (title, at) => `“${title}”于 ${at} 运行失败。`,
+        failures: (title, count, at) =>
+          `“${title}”已失败 ${count} 次，最近一次是在 ${at}。`,
+        paused: (title, at) => `“${title}”于 ${at} 暂停。`,
+        summary: (count) => `${count} 条未读任务通知`,
+        open: "查看任务",
+        dismiss: "关闭通知",
+        dismissNamed: (title) => `关闭“${title}”的通知`,
+        dismissFailed: "无法清除任务通知，请重试。",
+      },
+      outcome: {
+        failing: "运行失败",
+        openConversation: "打开对话",
+        details: "错误详情",
+        unknownFailure: "任务未能完成。请查看详情后重试。",
+        noConversation: "本次运行未启动对话。",
+        errors: {
+          restarted: "任务完成前服务器已重启。请重试。",
+          lease_lost: "任务运行期间服务器停止响应。请重试。",
+          queue_timeout: "任务等待启动的时间过长。请稍后重试。",
+          paused_while_queued: "任务在启动前已暂停。准备好后可以恢复。",
+          deleted_while_queued:
+            "任务在启动前已删除。如仍有需要，请创建新任务。",
+          end_reached:
+            "任务已达到预定的结束条件。如需再次运行，请设置新的计划。",
+          interrupted: "任务在完成前已停止。如有需要，可以再次运行。",
+          agent_stop: "任务已达到停止条件。请检查该条件后再恢复。",
+          consecutive_unmet: "任务连续三次未达到目标。请检查目标后再恢复。",
+          schedule_invalid: "无法计算下次运行时间。请修正计划后再恢复。",
+          stopped_early: "任务在完成前停止。请检查任务后重试。",
+          sandbox_capacity_exceeded: "没有可用的任务执行空间。请稍后重试。",
+          loop_capped: "任务反复执行相同操作后停止。请修改指令后重试。",
+          token_capped: "任务用完了可用的文本额度。请缩短指令后重试。",
+          safety_capped: "模型拒绝继续。请检查指令后再试。",
+          model_length_capped: "回答超过长度限制。请缩短回答要求后重试。",
+          subagent_limit_capped:
+            "任务需要的协作者超过可用数量。请将其拆成较小的任务后重试。",
+          time_limit: "任务超过了运行时限。请尝试更短的任务。",
+        },
+      },
       scheduleType: {
         cron: "重复",
         once: "单次",
@@ -1981,6 +2022,7 @@ export function createZhCN(product: string): Translations {
       },
       runTrigger: { scheduled: "定时", manual: "手动" },
       runStatus: {
+        unmet: "未达到目标",
         queued: "排队中",
         launching: "启动中",
         running: "运行中",
