@@ -48,7 +48,9 @@ dots because sign-in rejects colons. Setup adds its own history entry and
 per-account, per-target BotFather completion marker persists locally; never
 store a token or connect code there. `/workspace` preserves query parameters
 through its redirect. Signed-out readers keep them via `RedirectToLogin`.
-Import the QR encoder only behind the dynamic setup host.
+Import the QR encoder only behind the dynamic setup host. If the setup opener
+was replaced, return focus to the same target’s connected action. A requested
+link renewal focuses its replacement in the footer.
 
 `TelegramPolicySection` is on a synth's Settings tab. Only its current owner with `agents:read` reads policy;
 `agents:write` enables Save, including while Telegram is off. Off requires the
