@@ -34,7 +34,13 @@ export interface ArtifactsContextType {
   open: boolean;
   autoOpen: boolean;
   setOpen: (open: boolean) => void;
-  openPreviewFrom: (artifact: string, trigger: HTMLElement) => void;
+  openPreviewFrom: (
+    artifact: string,
+    trigger: HTMLElement,
+    activation?: "keyboard" | "pointer",
+  ) => void;
+  dockedFocusRequest: { artifact: string } | null;
+  focusDockedPreview: (button: HTMLButtonElement) => void;
   restorePreviewFocus: () => void;
 
   drafts: ArtifactDrafts;
@@ -137,9 +143,13 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
     artifact: string;
     element: HTMLElement;
   } | null>(null);
+  const [dockedFocusRequest, setDockedFocusRequest] = useState<{
+    artifact: string;
+  } | null>(null);
 
   useEffect(() => {
     previewTrigger.current = null;
+    setDockedFocusRequest(null);
     const persisted = key ? readPersistedState(key) : null;
     setArtifacts(persisted?.artifacts ?? []);
     setSelectedArtifact(persisted?.selectedArtifact ?? null);
@@ -197,14 +207,30 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
   );
 
   const openPreviewFrom = useCallback(
-    (artifact: string, trigger: HTMLElement) => {
+    (
+      artifact: string,
+      trigger: HTMLElement,
+      activation?: "keyboard" | "pointer",
+    ) => {
       previewTrigger.current = { artifact, element: trigger };
-      trigger.focus({ preventScroll: true });
+      const docked =
+        activation !== undefined &&
+        !artifact.startsWith("write-file:") &&
+        window.matchMedia("(width >= 1280px)").matches;
+      if (!docked) trigger.focus({ preventScroll: true });
+      setDockedFocusRequest(
+        docked && activation === "keyboard" ? { artifact } : null,
+      );
       select(artifact);
       setOpen(true);
     },
     [select],
   );
+
+  const focusDockedPreview = useCallback((button: HTMLButtonElement) => {
+    button.focus({ preventScroll: true });
+    setDockedFocusRequest(null);
+  }, []);
 
   const restorePreviewFocus = useCallback(() => {
     const opener = previewTrigger.current;
@@ -226,6 +252,7 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
   }, [open, restorePreviewFocus]);
 
   const deselect = useCallback(() => {
+    setDockedFocusRequest(null);
     setSelectedArtifact(null);
     setAutoSelect(true);
     setOpen(false);
@@ -239,8 +266,11 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
     autoOpen,
     autoSelect,
     openPreviewFrom,
+    dockedFocusRequest,
+    focusDockedPreview,
     restorePreviewFocus,
     setOpen: (isOpen: boolean) => {
+      if (!isOpen) setDockedFocusRequest(null);
       if (!isOpen && autoOpen) {
         setAutoOpen(false);
         setAutoSelect(false);

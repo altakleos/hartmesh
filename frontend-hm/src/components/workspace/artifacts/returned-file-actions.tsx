@@ -26,9 +26,11 @@ import {
   useShareWithEveryone,
 } from "@/core/shared";
 import { getFileName } from "@/core/utils/files";
+import { cn } from "@/lib/utils";
 
 export function ReturnedFileActions({
   children,
+  controlsFirst = false,
   path,
   threadId,
   isMock,
@@ -37,6 +39,7 @@ export function ReturnedFileActions({
   menu,
 }: {
   children: ReactNode;
+  controlsFirst?: boolean;
   path: string;
   threadId: string;
   isMock?: boolean;
@@ -104,7 +107,7 @@ export function ReturnedFileActions({
     sharedHere.publication_id === publication?.publication_id;
   const showsSavedNotice =
     savedPath !== undefined && savedPath === receipt?.kept;
-  return (
+  const content = (
     <>
       {(showsSharedNotice || showsSavedNotice) && (
         <div className="grid shrink-0 gap-2 px-4 pt-4">
@@ -150,9 +153,17 @@ export function ReturnedFileActions({
         </div>
       )}
       {children}
+    </>
+  );
+  return (
+    <>
+      {!controlsFirst && content}
       <footer
         data-testid="returned-file-actions"
-        className="flex shrink-0 items-stretch gap-1 border-t p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:gap-2 sm:p-3"
+        className={cn(
+          "flex shrink-0 items-stretch gap-1 border-t p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:gap-2 sm:p-3",
+          controlsFirst && "order-last",
+        )}
       >
         <Button variant="outline" className="grow px-2" asChild>
           <a
@@ -238,6 +249,7 @@ export function ReturnedFileActions({
           </DialogContent>
         </Dialog>
       </footer>
+      {controlsFirst && content}
     </>
   );
 }
