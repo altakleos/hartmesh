@@ -8,12 +8,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: estate-o473-shard1
+  group: estate-o473-shard1-retest
   cancel-in-progress: true
 
 jobs:
   backend-unit-tests:
-    runs-on: [self-hosted, linux, x64, estate-o473-shard1]
+    runs-on: [self-hosted, linux, x64, estate-o473-shard1-retest]
     # Collection, tests and cleanup share this deadline. The twelve-shard
     # qualification run reached 95% before one job timed out, and another
     # finished with six seconds left. Sixteen duration-balanced shards restore
@@ -29,6 +29,8 @@ jobs:
         ports:
           - 5432:5432
         options: >-
+          --mount type=tmpfs,destination=/var/lib/postgresql/data,tmpfs-size=536870912
+          --memory=768m --memory-swap=768m
           --health-cmd pg_isready
           --health-interval 10s
           --health-timeout 5s
@@ -71,6 +73,10 @@ jobs:
         run: |
           test "$(findmnt --noheadings --output FSTYPE --mountpoint /run/estate-o473-pytest)" = tmpfs
           test -w /run/estate-o473-pytest
+          env -u LD_LIBRARY_PATH python --version | grep -Fx 'Python 3.12.16'
+          node --version | grep -Fx v24.22.3
+          helm version --short | grep -E '^v4\.3\.2(\+|$)'
+          mkdir -m 700 /run/estate-o473-pytest/application-tmp
           docker version --format '{{.Server.Version}}'
           docker compose version
 
@@ -83,6 +89,7 @@ jobs:
           # exercised in CI.
           DEERFLOW_TEST_WORKFLOW_POSTGRES: ${{ env.TEST_POSTGRES_URI }}
           DEDUPE_TEST_POSTGRES_URL: ${{ env.TEST_POSTGRES_URI }}
+          TMPDIR: /run/estate-o473-pytest/application-tmp
           PYTEST_ADDOPTS: --junitxml=test-results/backend-unit-shard-1.xml --basetemp=/run/estate-o473-pytest/shard-1
         run: make test-shard SPLITS=16 GROUP=1
 
