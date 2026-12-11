@@ -9,6 +9,12 @@
 
 ## [未发布]
 
+### 连接
+
+- 若已有连接、开关或客户端配置，请先将包含对应服务的服务包放到 `HARTMESH_DATA_DIR` 下的 `operator/product/`（Gateway 容器内为 `/srv/hartmesh/operator/product`），再升级。在支持服务包的 Gateway 上运行 `cn pack --candidate /srv/hartmesh/operator/product` 检查。
+- 服务列表、说明、设置步骤、备注和图片均来自服务包。没有服务包时，服务列表为空，仍可按地址添加连接。
+- 未列出的服务的连接、开关和客户端配置会保留。将服务放回服务包并重启 Gateway 后，连接恢复可用。
+
 本节累积面向 **2.3.0** 里程碑（[2.3.0](https://github.com/bytedance/deer-flow/milestone/4)）的工作。
 
 

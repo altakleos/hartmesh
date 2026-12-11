@@ -118,7 +118,7 @@ async def _change(agents, service, actor, instance_id, service_id, give):
             raise _not_connected()
         entry = service.catalog.entry(service_id) if service else None
         if entry is None:
-            raise ConnectionRefusal("no-longer-offered", f"{service_id} is no longer offered. You can only disconnect it.")
+            raise ConnectionRefusal("no-longer-offered", "This service is not available right now.")
         switch = await session.get(ConnectionServiceRow, service_id)
         if service.reason == "no-secret" or not switch or not switch.enabled:
             raise ConnectionRefusal("service-off", f"{entry.name} is switched off for this company. Ask an administrator to switch it on.")

@@ -1,4 +1,4 @@
-"""Session-scoped configuration of services from the packaged catalogue."""
+"""Session-scoped configuration of services from the installation's service catalogue."""
 
 from typing import Annotated, Literal
 

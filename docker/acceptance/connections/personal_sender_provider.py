@@ -10,7 +10,7 @@ PEOPLE = ("alpha", "beta")
 
 class Mail(ServiceEndpointStub):
     def __init__(self):
-        super().__init__("gmail")
+        super().__init__("sample-mail")
         self.owners = {}
         self.counts = {
             person: {"requests": 0, "calls": 0} for person in (*PEOPLE, "unknown")
@@ -65,7 +65,7 @@ class Mail(ServiceEndpointStub):
                 and message.get("method") == "tools/call"
                 and "result" in reply.body
             ):
-                assert owner in PEOPLE and message["params"]["name"] == "get_message"
+                assert owner in PEOPLE and message["params"]["name"] == "read_message"
                 self.counts[owner]["calls"] += 1
                 reply.body["result"]["content"] = [
                     {"type": "text", "text": f"Personal notice for {owner}."}
@@ -83,7 +83,7 @@ def control(port, label=None, url=None):
             target = urlsplit(url)
             assert label in PEOPLE and (target.scheme, target.netloc, target.path) == (
                 "https",
-                "gmail.provider.test",
+                "sample-mail.provider.test",
                 "/authorize",
             )
             client.request(

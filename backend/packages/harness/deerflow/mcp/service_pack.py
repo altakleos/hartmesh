@@ -39,7 +39,7 @@ _BOLD = re.compile(r"\*\*([^*]+)\*\*")
 _SERVICE_VALUES = frozenset({"service", "product"})
 _GUIDE_VALUES = frozenset({"product", "vendor", "services"})
 _KINDS = ("company", "personal", "shared_synth")
-_KNOWN_SERVICE_FIELDS = ServiceEntry.model_fields.keys() - {"category", "icon", "setup_guide"}
+_KNOWN_SERVICE_FIELDS = ServiceEntry.model_fields.keys()
 _LEFT_OUT = "service left out"
 _GUIDE_HIDDEN = "the guide is not shown"
 _NOTE_HIDDEN = "the note is not shown"
@@ -376,7 +376,7 @@ class _PackReader:
         key_help = self.key_help(entry, file, raw.get("key_help", {}))
         picture = self.read_picture(file, raw["picture"]) if "picture" in raw else None
         display = ServiceDisplay(category=category, glyph=glyph, note=note, limit_notes=limit_notes, key_help=key_help, picture=picture)
-        return entry.model_copy(update={"category": category, "display": display})
+        return entry.model_copy(update={"display": display})
 
     def limit_notes(self, entry, file, raw):
         if not isinstance(raw, dict):
@@ -567,8 +567,6 @@ def read_service_pack(path, *, verification):
 
 def pack_summary(catalogue):
     report = catalogue.report
-    if catalogue.packaged:
-        return "product pack: none; the list packaged with this release is used"
     if report.state == "none":
         reason = f"no directory at {report.source}" if report.source else "product_pack.path is not set"
         return f"product pack: none ({reason})"

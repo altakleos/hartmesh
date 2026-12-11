@@ -14,7 +14,8 @@ import httpx
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from support.service_gateway import ORIGIN, PROFILES, ROOT, local_gateway
+from support.service_examples import example_catalogue
+from support.service_gateway import ORIGIN, ROOT, local_gateway
 from test_service_connection_setup import installation as installation
 
 from app.gateway import deps
@@ -113,7 +114,7 @@ def private_endpoint(request, monkeypatch):
 @pytest.mark.asyncio
 async def test_private_service_address_blocks_registration_exchange_renewal_and_cancellation(gateway, private_endpoint):
     """A tenant-listed private destination receives no client registration, code, or token."""
-    env = gateway("notion")
+    env = gateway("sample-notes")
     [entry] = env.entries
     provider = env.providers[entry.id]
     path = f"{ROOT}/{entry.id}"
@@ -146,7 +147,7 @@ async def test_private_service_address_blocks_registration_exchange_renewal_and_
 @pytest.mark.asyncio
 async def test_private_service_address_blocks_key_check_discovery_and_issued_tool(gateway, private_endpoint):
     """A service becoming private prevents a key probe, discovery, and use of a previously issued tool."""
-    env = gateway("stripe")
+    env = gateway("sample-pay")
     [entry] = env.entries
     provider = env.providers[entry.id]
     path = f"{ROOT}/{entry.id}"
@@ -185,7 +186,7 @@ async def test_authenticated_switch_setup_and_reconnect_persist_each_actor_and_a
     build, sessions, _ = installation
     first, second = str(uuid4()), str(uuid4())
     with local_gateway(sessions, build().store.cipher, tmp_path, monkeypatch, actor_id=None) as configure:
-        env = configure("gmail")
+        env = configure("sample-mail")
         entry = env.entries[0]
         provider = env.providers[entry.id]
         with sessions.begin() as db:
@@ -203,9 +204,9 @@ async def test_authenticated_switch_setup_and_reconnect_persist_each_actor_and_a
                 ben.cookies.set("access_token", create_access_token(second))
 
                 before_switch = datetime.now(UTC)
-                assert (await ana.put(f"{ROOT}/services/gmail", json={"enabled": True})).status_code == 200
+                assert (await ana.put(f"{ROOT}/services/sample-mail", json={"enabled": True})).status_code == 200
                 before_setup = datetime.now(UTC)
-                assert (await ben.put(f"{ROOT}/clients/google", json={"client_id": provider.client_id, "client_secret": provider.client_secret})).status_code == 200
+                assert (await ben.put(f"{ROOT}/clients/sample-suite", json={"client_id": provider.client_id, "client_secret": provider.client_secret})).status_code == 200
                 before_connection = datetime.now(UTC)
                 await connect(ana, entry, provider)
                 before_reconnect = datetime.now(UTC)
@@ -219,8 +220,8 @@ async def test_authenticated_switch_setup_and_reconnect_persist_each_actor_and_a
                 after_reconnect = datetime.now(UTC)
                 [view] = (await ana.get(ROOT)).json()["services"]
                 with sessions() as db:
-                    switch = db.get(ConnectionServiceRow, "gmail")
-                    setup = db.get(ConnectionClientRow, "google")
+                    switch = db.get(ConnectionServiceRow, "sample-mail")
+                    setup = db.get(ConnectionClientRow, "sample-suite")
                     connection = db.scalars(select(ServiceConnectionRow)).one()
                     assert connection.id == connection_id
                     assert_recorded_action(switch, view, "enabled", first, before_switch, before_setup)
@@ -228,20 +229,20 @@ async def test_authenticated_switch_setup_and_reconnect_persist_each_actor_and_a
                     assert_recorded_action(connection, view["company"], "connected", second, before_reconnect, after_reconnect)
 
                 before_disable = datetime.now(UTC)
-                assert (await ben.put(f"{ROOT}/services/gmail", json={"enabled": False})).status_code == 200
+                assert (await ben.put(f"{ROOT}/services/sample-mail", json={"enabled": False})).status_code == 200
                 before_rotation = datetime.now(UTC)
-                assert (await ana.put(f"{ROOT}/clients/google", json={"client_id": provider.client_id, "client_secret": "replacement"})).status_code == 200
+                assert (await ana.put(f"{ROOT}/clients/sample-suite", json={"client_id": provider.client_id, "client_secret": "replacement"})).status_code == 200
                 after_rotation = datetime.now(UTC)
                 [view] = (await ben.get(ROOT)).json()["services"]
                 with sessions() as db:
-                    assert_recorded_action(db.get(ConnectionServiceRow, "gmail"), view, "enabled", second, before_disable, before_rotation)
-                    assert_recorded_action(db.get(ConnectionClientRow, "google"), view["setup"], "set", first, before_rotation, after_rotation)
+                    assert_recorded_action(db.get(ConnectionServiceRow, "sample-mail"), view, "enabled", second, before_disable, before_rotation)
+                    assert_recorded_action(db.get(ConnectionClientRow, "sample-suite"), view["setup"], "set", first, before_rotation, after_rotation)
         finally:
             await auth_db.dispose()
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("profile", "scope"), [(name, "company") for name in PROFILES] + [(name, "personal") for name in PROFILES if name not in {"stripe", "highlevel"}])
+@pytest.mark.parametrize(("profile", "scope"), [(entry.id, scope) for entry in example_catalogue().entries() for scope in ("company", "personal") if getattr(entry.kinds, scope)])
 async def test_connection_lifecycle_on_packaged_profile(gateway, profile, scope):
     env = gateway(profile)
     runtime_name = "my_" + profile if scope == "personal" else profile
@@ -307,28 +308,29 @@ async def exercise_lifecycle(env, scope, runtime_name):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("removed", ["gmail", "google-calendar"])
+@pytest.mark.parametrize("removed", ["sample-mail", "sample-calendar"])
 @pytest.mark.parametrize("coupled", [False, True], ids=["independent-revocation", "coupled-revocation"])
-async def test_shared_google_client_keeps_the_other_local_connection(gateway, coupled, removed):
-    env = gateway("gmail", "google-calendar")
-    gmail, calendar = env.entries
+async def test_shared_sample_suite_client_keeps_the_other_local_connection(gateway, coupled, removed):
+    env = gateway("sample-mail", "sample-calendar")
+    sample_mail, calendar = env.entries
     mail, agenda = env.providers.values()
     mail.authority.revoke_all_for_client = coupled
     async with env.client as client:
-        await enable(client, gmail, mail)
+        await enable(client, sample_mail, mail)
         await enable(client, calendar, agenda, configure_client=False)
-        await connect(client, gmail, mail)
+        await connect(client, sample_mail, mail)
         await connect(client, calendar, agenda)
-        remaining = calendar if removed == gmail.id else gmail
+        remaining = calendar if removed == sample_mail.id else sample_mail
         tool = await ordinary_tool(remaining, env.providers[remaining.id])
         assert (await client.delete(f"{ROOT}/{removed}?scope=company")).json() == {"revoked": None}
-        assert not mail.bodies("/revoke")
+        assert not any(provider.bodies("/revoke") for provider in env.providers.values())
         mail.authority.access.clear()
         assert await tool.ainvoke({}) is not None
-        refreshes = [parse_qs(body.decode()).get("grant_type") for body in mail.bodies("/token")]
+        token_provider = next(provider for provider in env.providers.values() if provider.endpoint("token") == remaining.token_endpoint)
+        refreshes = [parse_qs(body.decode()).get("grant_type") for body in token_provider.bodies("/token")]
         assert refreshes.count(["refresh_token"]) == 1
         states = {row["service_id"]: row["company"] for row in (await client.get(ROOT)).json()["services"]}
         assert states[removed] is None
         assert states[remaining.id]["state"] == "connected"
         with env.sessions() as session:
-            assert session.scalars(select(ConnectionClientRow.client_key)).all() == ["google"]
+            assert session.scalars(select(ConnectionClientRow.client_key)).all() == ["sample-suite"]

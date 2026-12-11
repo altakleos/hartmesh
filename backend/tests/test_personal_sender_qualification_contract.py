@@ -25,7 +25,7 @@ def module(name):
 
 def test_scripted_reply_requires_a_real_call_result_and_withheld_tool_when_absent():
     reply = runpy.run_path(str(ROOT / "docker/acceptance/provider.py"))["reply"]
-    name = "my_gmail_get_message"
+    name = "my_sample-mail_read_message"
     nonce = uuid4().hex
 
     def ask(phase, tools, tail=()):
@@ -36,7 +36,7 @@ def test_scripted_reply_requires_a_real_call_result_and_withheld_tool_when_absen
     emitted = {"role": "assistant", "tool_calls": [call]}
     received = {"role": "tool", "tool_call_id": call["id"], "content": [{"type": "text", "text": "Personal notice for beta."}]}
     assert ask("read", [name], [emitted, received]) == {"content": "Personal notice for beta."}
-    assert ask("withdrawn", ["read_file"]) == {"content": "Personal Gmail is unavailable."}
+    assert ask("withdrawn", ["read_file"]) == {"content": "Personal Sample Mail is unavailable."}
     for phase, offered, tail in [("read", [], []), ("withdrawn", [name], []), ("read", [name], [emitted, {**received, "tool_call_id": "other"}]), ("read", [name], [emitted, {**received, "content": "not a provider result"}])]:
         with pytest.raises(ValueError):
             ask(phase, offered, tail)
@@ -94,8 +94,8 @@ async def test_fixture_attributes_by_exchanged_bearer_and_keeps_all_provider_tra
     original = httpx.AsyncHTTPTransport
     resolver = personal_network.resolve_host_addresses
     with source.Mail() as mail:
-        candidate = gateway.catalogue(mail, verification=True).entry("gmail")
-        assert candidate and candidate.verified is None and gateway.catalogue(mail).entry("gmail") is None
+        candidate = gateway.catalogue(mail, verification=True).entry("sample-mail")
+        assert candidate and candidate.verified is None and gateway.catalogue(mail).entry("sample-mail") is None
         client = gateway.offline_client(mail)
         assert httpx.AsyncHTTPTransport is original and personal_network.resolve_host_addresses is resolver
         async with client() as http:
@@ -126,7 +126,7 @@ async def test_fixture_attributes_by_exchanged_bearer_and_keeps_all_provider_tra
                 async with streamablehttp_client(candidate.mcp_url, headers={"Authorization": "Bearer " + credentials.json()["access_token"]}, httpx_client_factory=client) as (reader, writer, _):
                     async with ClientSession(reader, writer) as mcp:
                         await mcp.initialize()
-                        result = await mcp.call_tool("get_message", {})
+                        result = await mcp.call_tool("read_message", {})
                         assert not result.isError and result.content[0].text == f"Personal notice for {label}."
                 after = source.control(mail.port)
                 assert after[label]["calls"] == before[label]["calls"] + 1

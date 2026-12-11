@@ -502,7 +502,7 @@ class OAuthTokenManager:
         # value. This updates our private runtime copy only — neither the parsed
         # extensions config nor extensions_config.json; the shared token store,
         # when installed, receives it from ``_refresh_shared``. Providers that rotate
-        # refresh tokens (Auth0, Okta, Google, etc.) return a new refresh_token on
+        # refresh tokens return a new refresh_token on
         # each refresh; discarding it makes the next refresh fail with invalid_grant.
         if oauth.grant_type == "refresh_token":
             rotated = payload.get("refresh_token")

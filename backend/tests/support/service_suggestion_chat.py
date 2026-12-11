@@ -15,12 +15,15 @@ from deerflow.tools.builtins.suggest_connection_tool import connection_suggestio
 
 
 @contextmanager
-def saved_suggestion_chats(env, path):
+def saved_suggestion_chats(env, path, service_id=None):
+    if service_id is None:
+        service_id = env.entries[0].id
     issued = {}
     owner = "admin"  # The same synthetic session as the browser Gateway.
+    service_name = next(entry.name for entry in env.entries if entry.id == service_id)
 
     def call():
-        return {"id": uuid4().hex, "name": "suggest_connection", "args": {"service_id": "gmail"}, "type": "tool_call"}
+        return {"id": uuid4().hex, "name": "suggest_connection", "args": {"service_id": service_id}, "type": "tool_call"}
 
     @env.app.post("/fixture/chats", status_code=201)
     async def create():
@@ -31,7 +34,7 @@ def saved_suggestion_chats(env, path):
                 raise HTTPException(409, "No suggestion available")
             builder = StateGraph(MessagesState)
             builder.add_node("tools", ToolNode([tool]))
-            builder.add_node("answer", lambda _: {"messages": [AIMessage(content="Connect Gmail and ask me again.")]})
+            builder.add_node("answer", lambda _: {"messages": [AIMessage(content=f"Connect {service_name} and ask me again.")]})
             builder.add_edge(START, "tools")
             builder.add_edge("tools", "answer")
             builder.add_edge("answer", END)

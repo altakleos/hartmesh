@@ -1,1 +1,1 @@
-"""Persistence for service connections made from the packaged catalogue."""
+"""Persistence for service connections made from the installation's service catalogue."""

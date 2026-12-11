@@ -1,4 +1,23 @@
 "use client";
+import {
+  CalendarDays,
+  ChartColumn,
+  ClipboardCheck,
+  Code,
+  ContactRound,
+  CreditCard,
+  FileText,
+  Folder,
+  Mail,
+  Megaphone,
+  MessageCircle,
+  Palette,
+  PanelsTopLeft,
+  Phone,
+  Plug,
+  ShoppingCart,
+  Table2,
+} from "lucide-react";
 import Image from "next/image";
 import { useState, type ReactNode, type RefObject } from "react";
 
@@ -11,45 +30,71 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { useConnectionCopy } from "@/core/connections/hooks";
-import { valueIn } from "@/core/connections/presentation";
-import type { Scope, ServiceView } from "@/core/connections/types";
+import { entryText, fillEntry, valueIn } from "@/core/connections/presentation";
+import type { Scope, ServiceMark, ServiceView } from "@/core/connections/types";
 import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
 
+export const SERVICE_GLYPHS = {
+  mail: Mail,
+  calendar: CalendarDays,
+  contacts: ContactRound,
+  document: FileText,
+  checklist: ClipboardCheck,
+  board: PanelsTopLeft,
+  palette: Palette,
+  card: CreditCard,
+  megaphone: Megaphone,
+  chat: MessageCircle,
+  folder: Folder,
+  table: Table2,
+  chart: ChartColumn,
+  phone: Phone,
+  cart: ShoppingCart,
+  code: Code,
+};
+
 export function ServiceTile({
   name,
-  icon,
+  picture,
+  glyph,
   large = false,
-}: {
+}: ServiceMark & {
   name: string;
-  icon?: string | null;
   large?: boolean;
 }) {
+  const { locale } = useI18n();
   const [failed, setFailed] = useState<string | null>(null);
-  const hasImage =
-    !!icon && /^[a-z0-9][a-z0-9-]{0,39}$/.test(icon) && failed !== icon;
+  const hasImage = picture && failed !== picture;
+  const Icon = valueIn(SERVICE_GLYPHS, glyph);
+  const first =
+    new Intl.Segmenter(locale).segment(name.trim())[Symbol.iterator]().next()
+      .value?.segment ?? "";
   const size = large ? 32 : 20;
   return (
     <span
       aria-hidden="true"
       className={cn(
-        "outline-border grid shrink-0 place-items-center rounded-lg outline",
+        "outline-border grid shrink-0 place-items-center rounded-lg bg-white font-semibold text-neutral-600 outline",
         large ? "size-12" : "size-9",
-        hasImage ? "bg-white" : "bg-muted text-muted-foreground font-semibold",
       )}
     >
       {hasImage ? (
         <Image
-          src={"/images/services/" + icon + ".svg"}
+          src={picture}
           width={size}
           height={size}
           alt=""
           unoptimized
-          onError={() => setFailed(icon)}
+          onError={() => setFailed(picture)}
           className="object-contain"
         />
+      ) : Icon ? (
+        <Icon size={size} />
+      ) : /^[\p{L}\p{N}]/u.test(first) ? (
+        first.toLocaleUpperCase(locale)
       ) : (
-        Array.from(name.trim())[0]?.toLocaleUpperCase()
+        <Plug size={size} />
       )}
     </span>
   );
@@ -59,12 +104,17 @@ export function ServiceName({
   row,
   large = false,
 }: {
-  row: Pick<ServiceView, "name" | "icon">;
+  row: ServiceMark & { name: string };
   large?: boolean;
 }) {
   return (
     <span className="flex min-w-0 items-center gap-3 font-medium">
-      <ServiceTile name={row.name} icon={row.icon} large={large} />
+      <ServiceTile
+        name={row.name}
+        picture={row.picture}
+        glyph={row.glyph}
+        large={large}
+      />
       <bdi className="min-w-0 [overflow-wrap:anywhere]">{row.name}</bdi>
     </span>
   );
@@ -143,12 +193,15 @@ export function ServiceLimit({
   row: ServiceView;
   scope: Scope;
 }) {
-  const { copy } = useConnectionCopy(row.name);
-  const limit = valueIn<Partial<Record<Scope, string>>>(
-    copy.limits,
-    row.service_id,
-  )?.[scope];
-  return row.limited[scope] && limit ? <p>{limit}</p> : null;
+  const { copy, t, language } = useConnectionCopy(row.name);
+  if (!row.limited[scope]) return null;
+  const text =
+    entryText(row.limit_notes?.[scope], language) ?? copy.limit[scope];
+  return (
+    <p className="[overflow-wrap:anywhere]">
+      {fillEntry(text, { service: row.name, product: t.pages.appName })}
+    </p>
+  );
 }
 
 export function CompanyWarning({

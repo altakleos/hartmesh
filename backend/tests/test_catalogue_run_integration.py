@@ -28,12 +28,12 @@ def _file(tmp_path, monkeypatch):
 
 
 def test_ordinary_and_custom_chat_tools_use_stable_ids_and_only_their_owners_credentials(installation, tmp_path, monkeypatch):
-    env = installation("gmail")
+    env = installation("sample-mail")
     file = _file(tmp_path, monkeypatch)
     with env.store.transaction(write=True) as db:
         db.add(UserRow(id="ana", email="ana@example.test"))
         row_id, _ = ServiceConnectionRepository(db).save_connection(
-            service_id="gmail",
+            service_id="sample-mail",
             issued_hosts=connection_hosts(env.entry),
             scope="personal",
             owner_user_id="ana",
@@ -51,26 +51,26 @@ def test_ordinary_and_custom_chat_tools_use_stable_ids_and_only_their_owners_cre
     def get(user, selected=None):
         identity = set_current_user(SimpleNamespace(id=user))
         try:
-            return {tool.name: tool for tool in get_available_tools(app_config=config, mcp_plugins=selected) if tool.name.startswith(("gmail_", "my_gmail_"))}
+            return {tool.name: tool for tool in get_available_tools(app_config=config, mcp_plugins=selected) if tool.name.startswith(("sample-mail_", "my_sample-mail_"))}
         finally:
             reset_current_user(identity)
 
     all_tools = get("ana")
-    assert {"gmail_create_draft", "my_gmail_create_draft", "my_gmail_send_message", "my_gmail_reply", "my_gmail_forward"} <= all_tools.keys()
-    assert not {"gmail_send_message", "gmail_reply", "gmail_forward"} & all_tools.keys()
-    assert all_tools["gmail_create_draft"].description.startswith("Company Gmail: ")
-    assert all_tools["my_gmail_create_draft"].description.startswith("Your Gmail: ")
+    assert {"sample-mail_write_draft", "my_sample-mail_write_draft", "my_sample-mail_send_message", "my_sample-mail_reply", "my_sample-mail_forward"} <= all_tools.keys()
+    assert not {"sample-mail_send_message", "sample-mail_reply", "sample-mail_forward"} & all_tools.keys()
+    assert all_tools["sample-mail_write_draft"].description.startswith("Company Sample Mail: ")
+    assert all_tools["my_sample-mail_write_draft"].description.startswith("Your Sample Mail: ")
     assert set(get("ana", [f"service-connection:{row_id}"])) == {name for name in all_tools if name.startswith("my_")}
     assert not get("ben", [f"service-connection:{row_id}"])
-    assert set(get("ben")) == {name for name in all_tools if name.startswith("gmail_")}
+    assert set(get("ben")) == {name for name in all_tools if name.startswith("sample-mail_")}
     file.write_text("invalid file", encoding="utf-8")
-    assert get("ana", [f"service-connection:{env.id}"]).keys() == {name for name in all_tools if name.startswith("gmail_")}
+    assert get("ana", [f"service-connection:{env.id}"]).keys() == {name for name in all_tools if name.startswith("sample-mail_")}
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["message", "assignment"])
 async def test_only_a_current_synth_grant_may_send_and_produce_a_catalogue_receipt(installation, tmp_path, monkeypatch, kind):
-    env = installation("gmail")
+    env = installation("sample-mail")
     file = _file(tmp_path, monkeypatch)
     bound = replace(execution(), connection_origin=ConnectionOrigin(kind))
     monkeypatch.setattr(type(bound), "validate", AsyncMock())
@@ -83,8 +83,8 @@ async def test_only_a_current_synth_grant_may_send_and_produce_a_catalogue_recei
     assert (await connection_tools.issue_connection_tools(bound))[0] == []
     connections.change_grant(bound.instance.id, row["id"], "owner", give=True)
     tools, names = await connection_tools.issue_connection_tools(bound)
-    assert names == [("gmail", True)]
-    action = next(tool for tool in tools if tool.name == "gmail_create_draft")
+    assert names == [("sample-mail", True)]
+    action = next(tool for tool in tools if tool.name == "sample-mail_write_draft")
     events = []
 
     class Journal(RunJournal):
@@ -95,7 +95,7 @@ async def test_only_a_current_synth_grant_may_send_and_produce_a_catalogue_recei
     req = {"type": "tool_call", "id": "call-one", "name": action.name, "args": {}}
     await action.ainvoke(req, {})
     assert [event["outcome"] for event in events] == ["sending", "made"]
-    assert all((e["origin"], e["service_id"], e["service_name"], e["scope"]) == (kind, "gmail", "Gmail", "company") and "owner_user_id" not in e for e in events)
+    assert all((e["origin"], e["service_id"], e["service_name"], e["scope"]) == (kind, "sample-mail", "Sample Mail", "company") and "owner_user_id" not in e for e in events)
     assert not any(s in (str(events) + file.read_text()) for s in ["company-account", "access-seed", "refresh-seed"])
     with env.store.transaction(write=True) as db:
         row = db.get(ServiceConnectionRow, env.id)
@@ -104,7 +104,7 @@ async def test_only_a_current_synth_grant_may_send_and_produce_a_catalogue_recei
     with pytest.raises(connection_tools.ConnectionRefused) as unavailable:
         await action.ainvoke(req, {})
     assert unavailable.value.reason == "needs-reconnect"
-    assert unavailable.value.tool_artifact == {"connection_card": {"kind": "reconnect", "service_id": "gmail", "service_name": "Gmail", "scope": "company", "owner_user_id": None}}
+    assert unavailable.value.tool_artifact == {"connection_card": {"kind": "reconnect", "service_id": "sample-mail", "service_name": "Sample Mail", "scope": "company", "owner_user_id": None}}
     assert events[-1]["reason"] == "needs-reconnect"
     connections.change_grant(bound.instance.id, connections.list_connections(bound.instance.id, manager=True)[0]["id"], "owner", give=False)
     with pytest.raises(connection_tools.ConnectionRefused) as withdrawn:
@@ -122,7 +122,7 @@ async def test_checked_key_gateway_routes_fence_admin_owner_fields_and_connectio
     from app.gateway.routers import connections as routes
     from deerflow.agent_instances.contract import Refusal
 
-    env = installation("highlevel")
+    env = installation("sample-reach")
     with env.store.transaction(write=True) as db:
         db.add(UserRow(id="reader", email="reader@example.test", system_role="admin"))
     service = ConnectionService(env.store, verification=True, return_address=None, secret="set", read_extensions=lambda: {})
@@ -143,7 +143,7 @@ async def test_checked_key_gateway_routes_fence_admin_owner_fields_and_connectio
     app.include_router(routes.router)
     fields = {f.name: (env.stub.key if f.secret else env.stub.location) for f in env.entry.key_fields}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://product.test") as client:
-        base = "/api/connections/highlevel"
+        base = "/api/connections/sample-reach"
         admin = {"x-test-role": "admin"}
         assert (await client.put(base + "/key", json=fields)).status_code == 403
         assert (await client.put(base + "/key", json=fields, headers={**admin, "x-test-auth": "pat"})).status_code == 401
@@ -173,7 +173,7 @@ async def test_synth_reports_the_classified_failure_from_discovery_or_dispatch(i
     from deerflow.mcp import cache
     from deerflow.mcp.service_connections import ServiceConnectionUnavailable
 
-    installation("gmail")
+    installation("sample-mail")
     _file(tmp_path, monkeypatch)
     bound = replace(execution(), connection_origin=ConnectionOrigin("message"))
     monkeypatch.setattr(type(bound), "validate", AsyncMock())
@@ -181,7 +181,7 @@ async def test_synth_reports_the_classified_failure_from_discovery_or_dispatch(i
     [row] = connections.list_connections(bound.instance.id, manager=True)
     connections.change_grant(bound.instance.id, row["id"], "owner", give=True)
     tools, _ = await connection_tools.issue_connection_tools(bound)
-    action = next(t for t in tools if t.name == "gmail_create_draft")
+    action = next(t for t in tools if t.name == "sample-mail_write_draft")
     events = []
 
     class Journal(RunJournal):
@@ -192,18 +192,18 @@ async def test_synth_reports_the_classified_failure_from_discovery_or_dispatch(i
     request = {"type": "tool_call", "id": "refused-call", "name": action.name, "args": {}}
     for reason in ("busy", "switched-off", "no-longer-offered", "removed", "tool-not-offered", "unreachable", "client-replaced", "needs-reconnect"):
         with monkeypatch.context() as failed:
-            failed.setattr(connection_tools, "_dispatch", AsyncMock(side_effect=ServiceConnectionUnavailable(reason, service="Gmail")))
+            failed.setattr(connection_tools, "_dispatch", AsyncMock(side_effect=ServiceConnectionUnavailable(reason, service="Sample Mail")))
             with pytest.raises(connection_tools.ConnectionRefused) as refusal:
                 await action.ainvoke(request, {})
             expected = "needs-reconnect" if reason == "client-replaced" else reason
             assert events[-1]["reason"] == refusal.value.reason == expected
             if expected == "needs-reconnect":
-                assert refusal.value.tool_artifact["connection_card"]["service_name"] == "Gmail"
+                assert refusal.value.tool_artifact["connection_card"]["service_name"] == "Sample Mail"
             else:
                 assert refusal.value.tool_artifact is None
-    busy = ServiceConnectionUnavailable("busy", service="Gmail")
+    busy = ServiceConnectionUnavailable("busy", service="Sample Mail")
     monkeypatch.setattr(cache, "get_company_server_tools", AsyncMock(return_value=cache.CompanyServerTools(reason=busy.reason, unavailable=busy)))
-    assert (await connection_tools.issue_connection_tools(bound)) == ([], [("gmail", False)])
+    assert (await connection_tools.issue_connection_tools(bound)) == ([], [("sample-mail", False)])
     with pytest.raises(connection_tools.ConnectionRefused) as refused:
         await action.ainvoke(request, {})
-    assert refused.value.reason == "busy" and "Gmail" in refused.value.guidance and events[-1]["outcome"] == "refused"
+    assert refused.value.reason == "busy" and "Sample Mail" in refused.value.guidance and events[-1]["outcome"] == "refused"

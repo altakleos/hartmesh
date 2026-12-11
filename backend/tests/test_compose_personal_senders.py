@@ -36,9 +36,10 @@ def installed_mail_fixture(bundle, admin, tmp_path):
     (fixture / "support").mkdir(parents=True)
     for name in ("personal_sender_gateway.py", "personal_sender_provider.py"):
         shutil.copyfile(ROOT / "docker/acceptance/connections" / name, fixture / name)
-    for name in ("mcp_endpoint_stubs.py", "service_endpoint_stub.py"):
+    for name in ("mcp_endpoint_stubs.py", "service_endpoint_stub.py", "service_examples.py"):
         shutil.copyfile(ROOT / "backend/tests/support" / name, fixture / "support" / name)
     (fixture / "support/__init__.py").touch()
+    shutil.copytree(ROOT / "deploy/compose/examples/product", fixture / "product")
     launcher = (profile / "gateway/run.sh").read_text(encoding="utf-8")
     old = "uvicorn app.gateway.app:app"
     assert launcher.count(old) == 1
@@ -55,7 +56,13 @@ def installed_mail_fixture(bundle, admin, tmp_path):
                 "services": {
                     "gateway": {
                         "volumes": [f"{fixture}:/fixture:ro", f"{fixture}/run.sh:/opt/hartmesh/gateway/run.sh:ro"],
-                        "environment": {"HARTMESH_SYNTHETIC_PERSONAL_SENDERS": "signed-disposable", "HARTMESH_PUBLIC_HOST": "workspace.example", "HARTMESH_CONNECTION_VERIFY": "on", "HARTMESH_PROVIDER_KEYS_SECRET": secrets.token_hex(32)},
+                        "environment": {
+                            "HARTMESH_SYNTHETIC_PERSONAL_SENDERS": "signed-disposable",
+                            "CONNECTION_FIXTURE_EXAMPLE_PATH": "/fixture/product",
+                            "HARTMESH_PUBLIC_HOST": "workspace.example",
+                            "HARTMESH_CONNECTION_VERIFY": "on",
+                            "HARTMESH_PROVIDER_KEYS_SECRET": secrets.token_hex(32),
+                        },
                     }
                 }
             }
@@ -91,7 +98,7 @@ def member(bundle, stack, label):
 
 def connect_account(bundle, person, label):
     prefix = "/api/connections"
-    started = person.request("POST", prefix + "/gmail/sign-in", json={"scope": "personal", "return_to": "/workspace"})
+    started = person.request("POST", prefix + "/sample-mail/sign-in", json={"scope": "personal", "return_to": "/workspace"})
     issuer = started.json()["authorize_url"]
     target = urlsplit(provider(bundle, label=label, url=issuer))
     assert (target.scheme, target.netloc, target.path) == ("https", "workspace.example", prefix + "/callback")
@@ -133,7 +140,7 @@ def chat_turn(person, thread, synth, phase, expected):
     receipts = [row["content"]["changes"] for row in rows]
     assert [entry["outcome"] for entry in receipts] == ([] if phase == "withdrawn" else ["sending", "made"])
     for entry in receipts:
-        assert (entry["service_id"], entry["scope"], entry["owner_user_id"], entry["instance_id"], entry["origin"]) == ("gmail", "personal", person.user["id"], synth, "message")
+        assert (entry["service_id"], entry["scope"], entry["owner_user_id"], entry["instance_id"], entry["origin"]) == ("sample-mail", "personal", person.user["id"], synth, "message")
     if receipts:
         assert receipts[0]["call_id"] == receipts[1]["call_id"] == "call_personal_" + nonce and receipts[0]["connection_id"] == receipts[1]["connection_id"]
     return {
@@ -162,8 +169,8 @@ def test_signed_personal_senders(compose, session, tmp_path):
                 record["images"][component] = {**image, "revision": actual}
             await_execution_ready(session)
             record["stage"] = "configure-sign-in-and-members"
-            session.request("PUT", "/api/connections/clients/google", json={"client_id": "google-test-client", "client_secret": "google-test-secret"})
-            session.request("PUT", "/api/connections/services/gmail", json={"enabled": True})
+            session.request("PUT", "/api/connections/clients/sample-suite", json={"client_id": "sample-suite-test-client", "client_secret": "sample-suite-test-secret"})
+            session.request("PUT", "/api/connections/services/sample-mail", json={"enabled": True})
             alpha, beta = (member(compose, stack, label) for label in ("alpha", "beta"))
             assert alpha.user["id"] != beta.user["id"]
             # The preceding mounted qualification created this shared synth. Remove the previous company grant so this trial uses personal accounts alone.
@@ -176,7 +183,7 @@ def test_signed_personal_senders(compose, session, tmp_path):
                 record["stage"] = "authorize-and-grant-" + label
                 session.request("PUT", root + "/sharing/" + person.user["id"])
                 connect_account(compose, person, label)
-                person.request("PUT", root + "/my-connections/gmail", expected=204)
+                person.request("PUT", root + "/my-connections/sample-mail", expected=204)
             record["stage"] = "admit-both-participants"
             thread = alpha.request("POST", root + "/conversations", json={"creation_id": uuid.uuid4().hex}, expected=201).json()["thread_id"]
             alpha.request("POST", f"{root}/conversations/{thread}/participants", json={"user_id": beta.user["id"]}, expected=201)
@@ -185,9 +192,9 @@ def test_signed_personal_senders(compose, session, tmp_path):
                 record["stage"] = f"turn-{len(record['turns']) + 1}-{label}-{phase}"
                 before = provider(compose)
                 if phase == "withdrawn":
-                    person.request("DELETE", root + "/my-connections/gmail", expected=204)
+                    person.request("DELETE", root + "/my-connections/sample-mail", expected=204)
                     assert provider(compose) == before
-                expected = "Personal Gmail is unavailable." if phase == "withdrawn" else f"Personal notice for {label}."
+                expected = "Personal Sample Mail is unavailable." if phase == "withdrawn" else f"Personal notice for {label}."
                 turn = chat_turn(person, thread, synth, phase, expected)
                 after = provider(compose)
                 for owner in ("alpha", "beta", "unknown"):

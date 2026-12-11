@@ -9,9 +9,10 @@ from unittest.mock import patch
 import httpx
 from personal_sender_provider import Mail
 from support import service_endpoint_stub
+from support.service_examples import example_entry
 
 from deerflow.mcp import personal_network
-from deerflow.mcp.service_catalog import ServiceCatalog, load_service_catalog
+from deerflow.mcp.service_catalog import ServiceCatalog
 
 
 def offline_client(mail):
@@ -31,7 +32,7 @@ def offline_client(mail):
 
 
 def catalogue(mail, *, verification=False):
-    entry = load_service_catalog(verification=True).entry("gmail")
+    entry = example_entry("sample-mail")
     pins = {
         "issuer": mail.origin,
         "mcp_url": mail.endpoint("mcp"),
@@ -59,7 +60,7 @@ def create_app():
     atexit.register(mail.__exit__, None, None, None)
     Path("/tmp/personal-sender-provider.port").write_text(str(mail.port))
     client = offline_client(mail)
-    service.load_service_catalog = lambda *, verification=False: catalogue(
+    service.configured_service_catalog = lambda _config, *, verification=False: catalogue(
         mail, verification=verification
     )
     personal_network.personal_httpx_client_factory = (

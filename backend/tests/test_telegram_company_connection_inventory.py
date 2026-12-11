@@ -74,7 +74,7 @@ async def test_telegram_employee_connection_inventory(capture_environment, monke
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("disable_sender", [False, True])
-async def test_shared_telegram_synth_uses_only_senders_limited_gmail_and_delivers_no_tool_line(capture_environment, monkeypatch, tmp_path, disable_sender):
+async def test_shared_telegram_synth_uses_only_senders_limited_sample_mail_and_delivers_no_tool_line(capture_environment, monkeypatch, tmp_path, disable_sender):
     from datetime import UTC, datetime
     from types import SimpleNamespace
 
@@ -82,12 +82,13 @@ async def test_shared_telegram_synth_uses_only_senders_limited_gmail_and_deliver
     from sqlalchemy import create_engine, text
     from sqlalchemy.orm import sessionmaker
     from support.service_endpoint_stub import Grant, ServiceEndpointStub, route_service_stubs
+    from support.service_examples import example_catalogue
 
     from app.connections.cipher import connections_cipher
     from app.connections.store import ConnectionStore
     from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
     from deerflow.mcp import personal_network
-    from deerflow.mcp.service_catalog import ServiceCatalog, load_service_catalog
+    from deerflow.mcp.service_catalog import ServiceCatalog
     from deerflow.mcp.service_connections import set_connection_store
     from deerflow.mcp.service_host_binding import connection_hosts
     from deerflow.persistence.service_connections.model import ConnectionServiceRow, SynthConnectionGrantRow
@@ -97,7 +98,7 @@ async def test_shared_telegram_synth_uses_only_senders_limited_gmail_and_deliver
     await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={"OPENAI_API_KEY": "sk-synthetic", "HARTMESH_AGENT_CONNECTIONS": "on"}, tweak=lambda config: config.setdefault("agent_connections", {"enabled": True}))
     (tmp_path / "extensions_config.json").write_text('{"mcpServers":{}}', encoding="utf-8")
     final = "The requested message has been read."
-    wire = WorkerProviderWire([chat_completions_stream(tool=("my_gmail_get_message", {})), chat_completions_stream(text_value=final, identity="chatcmpl-done")], chat_completions_stream(text_value="Reading"))
+    wire = WorkerProviderWire([chat_completions_stream(tool=("my_sample-mail_read_message", {})), chat_completions_stream(text_value=final, identity="chatcmpl-done")], chat_completions_stream(text_value="Reading"))
     loop = asyncio.get_running_loop()
     offered = loop.create_future()
     release_reply = loop.create_future()
@@ -110,8 +111,8 @@ async def test_shared_telegram_synth_uses_only_senders_limited_gmail_and_deliver
             await asyncio.shield(release_reply)
 
     env = capture_environment
-    with ServiceEndpointStub("gmail") as stub:
-        entry = load_service_catalog(verification=True).entry("gmail").model_copy(update={"mcp_url": stub.endpoint("mcp"), "token_endpoint": stub.endpoint("token")})
+    with ServiceEndpointStub("sample-mail") as stub:
+        entry = example_catalogue().entry("sample-mail").model_copy(update={"mcp_url": stub.endpoint("mcp"), "token_endpoint": stub.endpoint("token")})
         install_provider_wire(monkeypatch, wire, loopback_port=stub.port, before_async_reply=hold_first_offer if disable_sender else None)
         # Keep the localhost service adapter scoped to the public-only client. Model traffic has its own fake transport.
         monkeypatch.setattr(personal_network, "httpx", SimpleNamespace(**vars(httpx)))
@@ -131,9 +132,9 @@ async def test_shared_telegram_synth_uses_only_senders_limited_gmail_and_deliver
                 stub.authority.access["telegram-access"] = Grant(stub.client_id, None)
                 with store.transaction(write=True) as db:
                     now = datetime.now(UTC)
-                    db.add(ConnectionServiceRow(service_id="gmail", enabled=True, enabled_by="admin", enabled_at=now))
+                    db.add(ConnectionServiceRow(service_id="sample-mail", enabled=True, enabled_by="admin", enabled_at=now))
                     row_id, _ = ServiceConnectionRepository(db).save_connection(
-                        service_id="gmail",
+                        service_id="sample-mail",
                         issued_hosts=connection_hosts(entry),
                         scope="personal",
                         owner_user_id=owner,
@@ -160,7 +161,7 @@ async def test_shared_telegram_synth_uses_only_senders_limited_gmail_and_deliver
                         turn_task = tasks.create_task(finish_turn(worker))
                         try:
                             async with asyncio.timeout(45):
-                                assert "my_gmail_get_message" in await offered
+                                assert "my_sample-mail_read_message" in await offered
                                 # Only this event loop can release the outstanding SQLite writer.
                                 async with env.sf() as holder:
                                     if env.dialect == "sqlite":
@@ -190,7 +191,7 @@ async def test_shared_telegram_synth_uses_only_senders_limited_gmail_and_deliver
                     changes = [json.loads(content)["changes"] for content in receipts]
                 inventory = {tool["function"]["name"] for tool in json.loads(wire.lead_bodies[0])["tools"]}
                 assert not wire.errors, wire.errors
-                assert "my_gmail_get_message" in inventory and not inventory.intersection({"my_gmail_send_message", "my_gmail_reply", "my_gmail_forward"})
+                assert "my_sample-mail_read_message" in inventory and not inventory.intersection({"my_sample-mail_send_message", "my_sample-mail_reply", "my_sample-mail_forward"})
                 delivered = [call.parameters.get("text", "") for call in worker.normal.calls if call.endpoint in {"sendMessage", "editMessageText"}]
                 if disable_sender:
                     assert row.status in {"success", "error", "timeout", "interrupted"}, row.status
@@ -200,7 +201,7 @@ async def test_shared_telegram_synth_uses_only_senders_limited_gmail_and_deliver
                     assert row.status == "success", row.error
                     assert [(e["outcome"], e["scope"], e["owner_user_id"]) for e in changes] == [("sending", "personal", owner), ("made", "personal", owner)]
                     assert any(final in message for message in delivered)
-                assert all("Gmail" not in message and "my_gmail_" not in message for message in delivered)
+                assert all("Sample Mail" not in message and "my_sample-mail_" not in message for message in delivered)
             finally:
                 set_connection_store(previous)
                 engine.dispose()

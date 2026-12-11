@@ -49,6 +49,8 @@ and company connections. Open a service to connect, check, reconnect or
 disconnect it. Administrators open service switches and company connections
 from the same section. Installation operators can supply the
 [service catalogue](deploy/compose/README.md#connections-by-sign-in) from disk.
+Services use the pictures, setup instructions and help supplied by the installation’s service catalogue.
+
 Appearance keeps the light or dark choice and language in this browser. Named themes can follow an account across browsers when the catalogue offers more than one. The shipped palette is the current look.
 
 The workspace starts in light mode. Settings → Appearance lets you choose light,
@@ -2091,6 +2093,8 @@ remote MCP service’s HTTPS address and optional service-account token.
 **Save and check** reports how many tools the service offers. A failed check
 leaves the connection saved for editing. Use **Check** to try again, or
 **Paste a JSON definition instead** for advanced configurations.
+When the service list is missing, unreadable or empty, support links in
+Connections use the same touch and pointer target sizes as its controls.
 
 Tool steps mark explicit execution failures. Scheduled-task steps show completed
 operations only after a valid response, rather than when the request is issued.
@@ -2156,7 +2160,7 @@ its tools to finish loading.
 
 While signed in, you can leave a synth’s Files tab during an upload and return to its original folder to see the result. If the connection drops, HartMesh checks the original operation and shows the filename the Home saved. Changing accounts or losing access clears the transfer from view.
 
-A connected service supplies separate tools for your own account and the company's account. Custom agents can select a specific connection. A synth can use a company connection only when its owner has switched it on for that synth. Reconnecting the account keeps that switch. Disconnecting it ends the synth's grant. Disconnecting Gmail or Google Calendar in HartMesh leaves the other connection in place. Removing HartMesh from the Google account that granted access ends access to both services for that Google account. For a company connection, the holder of the Google account used for company sign-in can do this. If an administrator loses access while the service is checking a replacement company key or completing sign-in, the company keeps its existing connection.
+A connected service supplies separate tools for your own account and the company's account. Custom agents can select a specific connection. A synth can use a company connection only when its owner has switched it on for that synth. Reconnecting the account keeps that switch. Disconnecting it ends the synth's grant. Where two services share one sign-in at the company that runs them, disconnecting one here leaves the other in place. The note on **Disconnect** says what removing access there ends. If an administrator loses access while the service is checking a replacement company key or completing sign-in, the company keeps its existing connection.
 
 Personal chats, custom agents and schedules use their configured MCP connections. When company connections are enabled, a synth’s owner can switch selected company connections on under **Settings**. Everyone with access sees the connection names and hosts. The synth can use a company connection without asking first, using the service account configured for it. A person who uses the synth can ask it to send information it can read to the connected service. Each person can also switch their own services on under **Settings → Your connections**. A synth uses those accounts only when replying to that person’s message. Helpers, packages and assignments have no personal connections. Open the conversation on the web to see whose account each action used.
 
@@ -2213,7 +2217,7 @@ downloading a partial transcript. Public demos export their bundled messages.
 Capability Center groups plugins by office collaboration, documents and knowledge, search and research, business and data, and development and operations. The directory includes setup references alongside existing MCP configurations and Lark. Recommended integrations and built-in support do not imply an installed or verified connection; the Installed filter shows configured MCP entries and installed Lark only.
 
 Personal MCP connections configured in the web interface are persisted per user.
-For catalogue services, an operator can inspect the installation with
+Without an installed service pack, Connections has no listed services. **Add by address** still works. Operators can check the current pack or a candidate with `cn pack`. For catalogue services, an operator can inspect the installation with
 `python -m app.connections.cli status` or list the services with
 `python -m app.connections.cli services` from the Gateway's backend directory.
 The commands report the HTTPS return address, service switches and client setup.
