@@ -37,12 +37,19 @@ def installation(older_image_data, tmp_path):
     return tmp_path
 
 
+@pytest.fixture
+def installed_pack(installation):
+    from support.service_examples import EXAMPLE_PACK
+
+    return shutil.copytree(EXAMPLE_PACK, installation / "product")
+
+
 @pytest.mark.parametrize("way_back", ["snapshot", "bundle"])
-def test_older_image_reads_the_appropriate_populated_database_after_the_way_back(installation, way_back):
+def test_older_image_reads_the_appropriate_populated_database_after_the_way_back(installation, installed_pack, way_back):
     from _signed_sqlite_connection_upgrade import rehearse
 
     before = json.loads((installation / "older.json").read_text())
-    candidate = rehearse("candidate", installation, way_back)
+    candidate = rehearse("candidate", installation, way_back, installed_pack=installed_pack)
     restored = rehearse("return", installation, way_back)
     assert before["tables"]["service_connections"]["count"] == 2
     assert candidate["before_write"] == before
@@ -50,11 +57,18 @@ def test_older_image_reads_the_appropriate_populated_database_after_the_way_back
     assert restored == (before if way_back == "snapshot" else candidate["after_write"])
 
 
+def test_candidate_refuses_a_missing_installed_example_pack(installation):
+    from _signed_sqlite_connection_upgrade import rehearse
+
+    with pytest.raises(AssertionError, match="expected installed service pack state ready"):
+        rehearse("candidate", installation, "snapshot", installed_pack=installation / "missing-product")
+
+
 @pytest.mark.parametrize("statement", ["DELETE FROM mcp_oauth_tokens", "UPDATE mcp_oauth_tokens SET config_fingerprint = 'changed'"])
-def test_changed_legacy_row_fails_candidate_admission(installation, statement):
+def test_changed_legacy_row_fails_candidate_admission(installation, installed_pack, statement):
     from _signed_sqlite_connection_upgrade import rehearse
 
     with sqlite3.connect(installation / "app.sqlite") as db:
         db.execute(statement)
-    with pytest.raises(AssertionError):
-        rehearse("candidate", installation, "snapshot")
+    with pytest.raises(AssertionError, match="the pre-upgrade connection must survive|the upgrade changed the stored by-address token"):
+        rehearse("candidate", installation, "snapshot", installed_pack=installed_pack)
