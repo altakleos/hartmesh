@@ -523,11 +523,10 @@ class ScheduledTaskRepository:
             return [self._row_to_dict(row) for row in rows]
 
     async def list_web_notices(self, user_id: str) -> list[dict[str, Any]]:
+        task = ScheduledTaskRow
         async with self._sf() as session:
-            rows = (
-                await session.execute(select(ScheduledTaskRow.id, ScheduledTaskRow.title, ScheduledTaskRow.web_notice).where(ScheduledTaskRow.user_id == user_id, ScheduledTaskRow.web_notice.is_not(None)).order_by(ScheduledTaskRow.id))
-            ).all()
-        return [{**notice, "task_id": task_id, "title": title} for task_id, title, notice in rows if notice]
+            rows = (await session.execute(select(task.id, task.title, task.timezone, task.web_notice).where(task.user_id == user_id, task.web_notice.is_not(None)).order_by(task.id))).all()
+        return [{**notice, "task_id": task_id, "title": title, "timezone": timezone} for task_id, title, timezone, notice in rows if notice]
 
     async def acknowledge_web_notice(self, user_id: str, task_id: str, notice_id: str) -> bool:
         """Clear only the version the owner saw, even if another run just ended."""

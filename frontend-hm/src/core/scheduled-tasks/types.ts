@@ -56,6 +56,7 @@ export type ScheduledTaskNotice = {
   id: string;
   task_id: string;
   title: string;
+  timezone: string;
   failures: number;
   last_failure_at: string | null;
   pause?: { reason: "consecutive_unmet" | "schedule_invalid"; at: string };

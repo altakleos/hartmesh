@@ -197,6 +197,8 @@ export default function ScheduledTasksPage() {
   const createFormRef = useRef<HTMLDivElement>(null);
   const createTitleRef = useRef<HTMLInputElement>(null);
   const taskDetailRef = useRef<HTMLDivElement>(null);
+  const taskNameRef = useRef<HTMLHeadingElement>(null);
+  const focusedNotice = useRef<string | null>(null);
   const openedAddress = useRef<string | null>(null);
   const filteredData = (data ?? []).filter((task) => {
     const statusPass = statusFilter === "all" || task.status === statusFilter;
@@ -280,6 +282,7 @@ export default function ScheduledTasksPage() {
 
   useEffect(() => {
     openedAddress.current = null;
+    focusedNotice.current = null;
     if (addressedTaskId) {
       setSelectedTaskId(addressedTaskId);
       setStatusFilter("all");
@@ -289,13 +292,27 @@ export default function ScheduledTasksPage() {
 
   useEffect(() => {
     if (
+      addressedNoticeId &&
+      addressedTaskId &&
+      selectedTask?.id === addressedTaskId &&
+      focusedNotice.current !== addressedNoticeId
+    ) {
+      focusedNotice.current = addressedNoticeId;
+      taskNameRef.current?.focus();
+    }
+  }, [addressedNoticeId, addressedTaskId, selectedTask?.id]);
+
+  useEffect(() => {
+    if (
       !addressedTaskId ||
       selectedTask?.id !== addressedTaskId ||
       openedAddress.current === addressedTaskId
     ) {
       return;
     }
-    taskDetailRef.current?.scrollIntoView({ block: "nearest" });
+    if (!addressedNoticeId) {
+      taskDetailRef.current?.scrollIntoView({ block: "nearest" });
+    }
     if (!noticesQuery.isSuccess || noticesQuery.isFetching) return;
     openedAddress.current = addressedTaskId;
     const notice = noticesQuery.data?.find(
@@ -618,9 +635,13 @@ export default function ScheduledTasksPage() {
               {selectedTask ? (
                 <div className="flex flex-col gap-3">
                   <div className="flex items-start justify-between gap-3">
-                    <div className="text-lg font-semibold">
+                    <h2
+                      ref={taskNameRef}
+                      tabIndex={-1}
+                      className="text-lg font-semibold"
+                    >
                       {selectedTask.title}
-                    </div>
+                    </h2>
                     <Button
                       variant="outline"
                       size="sm"
@@ -780,7 +801,7 @@ export default function ScheduledTasksPage() {
                           {run.run_id ? (
                             <>
                               <Link
-                                className="text-primary underline"
+                                className="control-target text-primary inline-flex items-center underline"
                                 href={pathOfThread(run.thread_id)}
                               >
                                 {st.outcome.openConversation}
