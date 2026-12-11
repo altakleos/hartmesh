@@ -425,14 +425,19 @@ export function ConversationHeader({
                   >
                     {pinned ? t.chats.unpinChat : t.chats.pinChat}
                   </ConversationActionRow>
-                  {pinFailure !== null && (
-                    <p
-                      className="text-destructive px-3 pb-2 text-sm"
-                      role="alert"
-                    >
-                      {pinFailure ? t.chats.pinFailed : t.chats.unpinFailed}
-                    </p>
-                  )}
+                  {/* Reserve the localized line so the bottom sheet does not move the row. */}
+                  <p
+                    aria-hidden={pinFailure === null || undefined}
+                    className={cn(
+                      "text-destructive px-3 pb-2 text-sm",
+                      pinFailure === null && "invisible",
+                    )}
+                    role={pinFailure === null ? undefined : "alert"}
+                  >
+                    {(pinFailure ?? !pinned)
+                      ? t.chats.pinFailed
+                      : t.chats.unpinFailed}
+                  </p>
                 </>
               )}
               {sharing.allowed && (

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import {
   handleRunStream,
@@ -81,11 +81,38 @@ async function setup(page: Page, messages: unknown[], initiallyPinned = false) {
 const notice = "[data-sonner-toast]";
 const ordinaryAnswer = answer.content;
 
+test.beforeEach(async ({ page }, info) => {
+  await page.setViewportSize(
+    info.project.name === "webkit-phone"
+      ? { width: 375, height: 667 }
+      : info.project.name === "chromium-phone"
+        ? { width: 360, height: 640 }
+        : { width: 1280, height: 800 },
+  );
+});
+
+async function centerOf(button: Locator) {
+  await button.scrollIntoViewIfNeeded();
+  const box = await button.boundingBox();
+  if (!box) throw new Error("Expected a visible control to press");
+  return {
+    x: Math.floor(box.x + box.width / 2),
+    y: Math.floor(box.y + box.height / 2),
+  };
+}
+
+function coversPoint(button: Locator, point: { x: number; y: number }) {
+  return button.evaluate(
+    (element, { x, y }) => element.contains(document.elementFromPoint(x, y)),
+    point,
+  );
+}
+
 for (const initiallyPinned of [false, true]) {
   test(
     `a failed ${initiallyPinned ? "unpin" : "pin"} keeps its row and announces the error`,
     { tag: "@phone" },
-    async ({ page }) => {
+    async ({ page }, info) => {
       const metadata = await setup(page, [question, answer], initiallyPinned);
       let succeed = false;
       let requested = initiallyPinned;
@@ -112,7 +139,13 @@ for (const initiallyPinned of [false, true]) {
         name: initiallyPinned ? "Unpin chat" : "Pin chat",
         exact: true,
       });
-      await initial.click();
+      const point = await centerOf(initial);
+      const press = () =>
+        info.project.name.endsWith("-phone")
+          ? page.touchscreen.tap(point.x, point.y)
+          : page.mouse.click(point.x, point.y);
+      expect(await coversPoint(initial, point)).toBe(true);
+      await press();
       const message = menu.getByRole("alert");
       await expect(message).toHaveText(
         initiallyPinned
@@ -120,11 +153,15 @@ for (const initiallyPinned of [false, true]) {
           : "This chat could not be pinned. Try again.",
       );
       await expect(initial).toBeVisible();
+      expect(
+        await coversPoint(initial, point),
+        "The original tap still hits the pin row",
+      ).toBe(true);
       expect(requested).toBe(!initiallyPinned);
       await expect(page.getByText(server, { exact: true })).toHaveCount(0);
       await expect(page.locator(notice)).toHaveCount(0);
       succeed = true;
-      await initial.click();
+      await press();
       await expect(
         menu.getByRole("button", {
           name: initiallyPinned ? "Pin chat" : "Unpin chat",
@@ -139,7 +176,7 @@ for (const initiallyPinned of [false, true]) {
 test(
   "an answer failure stays next to the choices and preserves the form",
   { tag: "@phone" },
-  async ({ page }) => {
+  async ({ page }, info) => {
     await setup(page, form);
     let sends = 0;
     let submitted: unknown;
@@ -160,15 +197,25 @@ test(
     const submit = card.getByRole("button", { name: "Submit", exact: true });
     await checkbox.check();
     await notes.fill("Leave it at the side door.");
-    await submit.click();
+    const point = await centerOf(submit);
+    const press = () =>
+      info.project.name.endsWith("-phone")
+        ? page.touchscreen.tap(point.x, point.y)
+        : page.mouse.click(point.x, point.y);
+    expect(await coversPoint(submit, point)).toBe(true);
+    await press();
     const failure = card.getByRole("alert");
     await expect(failure).toHaveText("Your answer was not sent. Try again.");
+    expect(
+      await coversPoint(submit, point),
+      "The original tap still hits Submit",
+    ).toBe(true);
     await expect(checkbox).toBeChecked();
     await expect(notes).toHaveValue("Leave it at the side door.");
     await expect(page.locator(notice)).toHaveCount(0);
     await expect(page.getByText(server, { exact: false })).toHaveCount(0);
     expect(sends).toBe(1);
-    await submit.click();
+    await press();
     await expect(failure).toHaveCount(0);
     expect(sends).toBe(2);
   },

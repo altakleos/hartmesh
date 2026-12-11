@@ -654,11 +654,20 @@ export function HumanInputCard({
               {answerText}
             </p>
           ) : null}
-          {submitFailed && !answeredResponse && (
-            <p className="text-destructive text-sm" role="alert">
-              {t.humanInput.submitFailed}
-            </p>
-          )}
+          {showSubmitFailure &&
+            !answeredResponse &&
+            (submitFailed || isForm || allowText) && (
+              <p
+                aria-hidden={!submitFailed || undefined}
+                className={cn(
+                  "text-destructive text-sm",
+                  !submitFailed && "invisible",
+                )}
+                role={submitFailed ? "alert" : undefined}
+              >
+                {t.humanInput.submitFailed}
+              </p>
+            )}
         </div>
       </div>
     </section>
