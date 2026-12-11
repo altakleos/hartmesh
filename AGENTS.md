@@ -158,10 +158,8 @@ cd frontend-hm && pnpm check  # Lint + type check (run before committing)
 cd frontend-hm && pnpm test   # Unit tests
 ```
 
-Rule of thumb: **root `make` = the full application**; **`backend/Makefile` and `frontend-hm/`
-(`pnpm`) = per-module work.**
-
-HartMesh host pnpm calls and `make frontend-config`: [details](docs/repository-guidance-details.md#hartmesh-pnpm-wrapper).
+[pnpm wrapper](docs/repository-guidance-details.md#hartmesh-pnpm-wrapper) ·
+[estate CI runners](docs/repository-guidance-details.md#estate-ci-pilot).
 
 ### Prerequisites before `make dev`
 
