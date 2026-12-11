@@ -197,13 +197,31 @@ test(
     const submit = card.getByRole("button", { name: "Submit", exact: true });
     await checkbox.check();
     await notes.fill("Leave it at the side door.");
-    const point = await centerOf(submit);
+    // Let Playwright wait for the button to settle before the first press.
+    // Replay its actual coordinates after the refusal.
+    await submit.evaluate((button) => {
+      button.addEventListener(
+        "pointerdown",
+        (event) => {
+          const { clientX, clientY } = event as PointerEvent;
+          button.setAttribute("data-pressed-x", String(clientX));
+          button.setAttribute("data-pressed-y", String(clientY));
+        },
+        { once: true },
+      );
+    });
+    const phone = info.project.name.endsWith("-phone");
+    if (phone) await submit.tap();
+    else await submit.click();
+    const x = await submit.getAttribute("data-pressed-x");
+    const y = await submit.getAttribute("data-pressed-y");
+    expect(x).not.toBeNull();
+    expect(y).not.toBeNull();
+    const point = { x: Number(x), y: Number(y) };
     const press = () =>
-      info.project.name.endsWith("-phone")
+      phone
         ? page.touchscreen.tap(point.x, point.y)
         : page.mouse.click(point.x, point.y);
-    expect(await coversPoint(submit, point)).toBe(true);
-    await press();
     const failure = card.getByRole("alert");
     await expect(failure).toHaveText("Your answer was not sent. Try again.");
     expect(
