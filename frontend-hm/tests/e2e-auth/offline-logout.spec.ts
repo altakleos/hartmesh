@@ -62,7 +62,9 @@ for (const mode of ["error", "no answer"] as const) {
         remainingCookies: [],
         upstream: { requested: false, status: null },
       });
-    const cookieHeader = await (await loginRequest).headerValue("cookie");
+    const request = await loginRequest;
+    expect(new URL(request.url()).searchParams.get("signed_out")).toBe("1");
+    const cookieHeader = await request.headerValue("cookie");
     for (const name of cookieNames)
       expect(cookieHeader ?? "").not.toContain(`${name}=`);
     await page.goto(workspace);
@@ -104,7 +106,7 @@ test("local logout expires all session cookies behind HTTPS ingress", async ({
     maxRedirects: 0,
   });
   expect(response.status()).toBe(303);
-  expect(response.headers().location).toBe("/login");
+  expect(response.headers().location).toBe("/login?signed_out=1");
   const expired = response
     .headersArray()
     .filter(({ name }) => name.toLowerCase() === "set-cookie")
