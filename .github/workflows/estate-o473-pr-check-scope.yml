@@ -1,0 +1,62 @@
+name: PR check scope
+
+on:
+  workflow_call:
+    outputs:
+      backend:
+        value: ${{ jobs.scope.outputs.backend }}
+      frontend:
+        value: ${{ jobs.scope.outputs.frontend }}
+      compose:
+        value: ${{ jobs.scope.outputs.compose }}
+      docker:
+        value: ${{ jobs.scope.outputs.docker }}
+      specialized:
+        value: ${{ jobs.scope.outputs.specialized }}
+
+permissions:
+  contents: read
+
+jobs:
+  scope:
+    name: Classify PR paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.plan.outputs.backend }}
+      frontend: ${{ steps.plan.outputs.frontend }}
+      compose: ${{ steps.plan.outputs.compose }}
+      docker: ${{ steps.plan.outputs.docker }}
+      specialized: ${{ steps.plan.outputs.specialized }}
+    steps:
+      - uses: actions/checkout@v6
+        id: checkout
+        continue-on-error: true
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Plan checks using the base commit's policy
+        id: plan
+        shell: bash
+        env:
+          BASE_SHA: "749e43bc7b7997e5884dffde7b5310bc221d0dbf"
+          HEAD_SHA: "0bb5eaddd7d0a56e66ffec4dd409e83f845f110a"
+          CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+        run: |
+          # Extract trusted code from Git and run it outside the PR checkout's
+          # module search path. A base from before this policy gets all checks.
+          if [[ "$CHECKOUT_OUTCOME" == success && "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            policy=$(mktemp "$RUNNER_TEMP/pr-check-scope.XXXXXX")
+            if git show "$BASE_SHA:scripts/pr_check_scope.py" > "$policy" 2>/dev/null &&
+               plan=$(python3 -I "$policy" "$BASE_SHA" "$HEAD_SHA") &&
+               outputs=$(jq -cer '
+                 select([.backend, .frontend, .compose, .docker] | all(type == "boolean"))
+                 | select(.specialized | type == "array" and all(type == "string" and test("^(\\*|[a-z0-9-]+\\.ya?ml)$")))
+                 | "backend=\(.backend)", "frontend=\(.frontend)", "compose=\(.compose)", "docker=\(.docker)", "specialized=\(.specialized | tojson)"
+               ' <<< "$plan"); then
+              printf '%s\n' "$outputs" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          printf '%s\n' backend=true frontend=true compose=true docker=true 'specialized=["*"]' >> "$GITHUB_OUTPUT"

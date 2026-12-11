@@ -1,0 +1,193 @@
+name: PR 742 hybrid replay
+
+on:
+  push:
+    branches: [ci/estate-o473-pr742]
+
+concurrency:
+  group: estate-o473-pr742
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: read
+  attestations: read
+
+jobs:
+  scope:
+    if: github.repository == 'altakleos/hartmesh' && github.event_name == 'push' && github.ref == 'refs/heads/ci/estate-o473-pr742'
+    uses: ./.github/workflows/estate-o473-pr-check-scope.yml
+
+  lint:
+    needs: scope
+    uses: ./.github/workflows/estate-o473-lint-check.yml
+    with:
+      backend: ${{ needs.scope.outputs.backend != 'false' }}
+      frontend: ${{ needs.scope.outputs.frontend != 'false' }}
+
+  backend-unit-tests:
+    needs: scope
+    if: needs.scope.outputs.backend != 'false'
+    uses: ./.github/workflows/estate-o473-backend-unit-tests.yml
+
+  backend-blocking-io-tests:
+    needs: scope
+    if: needs.scope.outputs.backend != 'false'
+    uses: ./.github/workflows/backend-blocking-io-tests.yml
+
+  frontend-unit-tests:
+    needs: scope
+    if: needs.scope.outputs.frontend != 'false'
+    uses: ./.github/workflows/frontend-unit-tests.yml
+
+  compose-instances:
+    needs: scope
+    if: needs.scope.outputs.compose != 'false'
+    uses: ./.github/workflows/estate-o473-compose-instances.yml
+
+  docker-acceptance:
+    needs: scope
+    if: needs.scope.outputs.docker != 'false'
+    uses: ./.github/workflows/docker-acceptance.yml
+
+  storage-init-memory:
+    needs: scope
+    if: needs.scope.outputs.docker != 'false'
+    uses: ./.github/workflows/storage-init-memory.yml
+
+  backend-windows-live-policy:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.specialized), 'backend-windows-live-policy.yml') || contains(fromJSON(needs.scope.outputs.specialized), '*')
+    uses: ./.github/workflows/backend-windows-live-policy.yml
+
+  backend-benchmark-tests:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.specialized), 'backend-benchmark-tests.yml') || contains(fromJSON(needs.scope.outputs.specialized), '*')
+    uses: ./.github/workflows/backend-benchmark-tests.yml
+
+  bundled-extension-tests:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.specialized), 'bundled-extension-tests.yml') || contains(fromJSON(needs.scope.outputs.specialized), '*')
+    uses: ./.github/workflows/bundled-extension-tests.yml
+
+  e2e-tests:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.specialized), 'e2e-tests.yml') || contains(fromJSON(needs.scope.outputs.specialized), '*')
+    uses: ./.github/workflows/e2e-tests.yml
+
+  extension-package-check:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.specialized), 'extension-package-check.yml') || contains(fromJSON(needs.scope.outputs.specialized), '*')
+    uses: ./.github/workflows/extension-package-check.yml
+
+  file-browser-qualification:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.specialized), 'file-browser-qualification.yml') || contains(fromJSON(needs.scope.outputs.specialized), '*')
+    uses: ./.github/workflows/file-browser-qualification.yml
+
+  jev-plugin-package:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.specialized), 'jev-plugin-package.yml') || contains(fromJSON(needs.scope.outputs.specialized), '*')
+    uses: ./.github/workflows/jev-plugin-package.yml
+
+  message-search-measurement:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.specialized), 'message-search-measurement.yml') || contains(fromJSON(needs.scope.outputs.specialized), '*')
+    uses: ./.github/workflows/message-search-measurement.yml
+
+  replay-e2e:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.specialized), 'replay-e2e.yml') || contains(fromJSON(needs.scope.outputs.specialized), '*')
+    uses: ./.github/workflows/replay-e2e.yml
+
+  sandbox-image-smoke:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.specialized), 'sandbox-image-smoke.yml') || contains(fromJSON(needs.scope.outputs.specialized), '*')
+    uses: ./.github/workflows/sandbox-image-smoke.yml
+
+  skill-review-ci:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.specialized), 'skill-review-ci.yml') || contains(fromJSON(needs.scope.outputs.specialized), '*')
+    uses: ./.github/workflows/skill-review-ci.yml
+
+  skill-script-tests:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.specialized), 'skill-script-tests.yml') || contains(fromJSON(needs.scope.outputs.specialized), '*')
+    uses: ./.github/workflows/skill-script-tests.yml
+
+  title-search-measurement:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.specialized), 'title-search-measurement.yml') || contains(fromJSON(needs.scope.outputs.specialized), '*')
+    uses: ./.github/workflows/title-search-measurement.yml
+
+  validate-chart:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.specialized), 'validate-chart.yml') || contains(fromJSON(needs.scope.outputs.specialized), '*')
+    uses: ./.github/workflows/validate-chart.yml
+
+  validate-proxy:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.specialized), 'validate-proxy.yml') || contains(fromJSON(needs.scope.outputs.specialized), '*')
+    uses: ./.github/workflows/validate-proxy.yml
+
+  gate:
+    name: Shadow PR gate
+    if: always() && github.repository == 'altakleos/hartmesh' && github.event_name == 'push' && github.ref == 'refs/heads/ci/estate-o473-pr742'
+    needs:
+      - scope
+      - lint
+      - backend-unit-tests
+      - backend-blocking-io-tests
+      - frontend-unit-tests
+      - compose-instances
+      - docker-acceptance
+      - storage-init-memory
+      - backend-windows-live-policy
+      - backend-benchmark-tests
+      - bundled-extension-tests
+      - e2e-tests
+      - extension-package-check
+      - file-browser-qualification
+      - jev-plugin-package
+      - message-search-measurement
+      - replay-e2e
+      - sandbox-image-smoke
+      - skill-review-ci
+      - skill-script-tests
+      - title-search-measurement
+      - validate-chart
+      - validate-proxy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Require a tested revision
+        if: needs.scope.result != 'success' || contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: |
+          echo 'Ready-for-review revisions require successful scope selection and all selected checks.'
+          exit 1
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require every selected check
+        env:
+          PR_JOB_RESULTS: ${{ toJSON(needs) }}
+          BASE_SHA: "749e43bc7b7997e5884dffde7b5310bc221d0dbf"
+        run: |
+          set -euo pipefail
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git cat-file -e "$BASE_SHA^{commit}"
+          # The complete first run also covers additions to the check policy.
+          # No job, including a newly introduced specialization, may be skipped.
+          if jq -e '.scope.outputs | [.backend,.compose,.docker,.frontend,.specialized] == ["true","true","true","true","[\"*\"]"]' <<< "$PR_JOB_RESULTS" >/dev/null; then
+            jq -e 'all(.[]; .result == "success")' <<< "$PR_JOB_RESULTS" >/dev/null
+          else
+            policy=$(mktemp -d "$RUNNER_TEMP/pr-result-policy.XXXXXXXX")
+            mkdir -p "$policy/.github"
+            git show "$BASE_SHA:scripts/check_pr_results.py" > "$policy/check_pr_results.py"
+            git show "$BASE_SHA:.github/pr-check-paths.json" > "$policy/.github/pr-check-paths.json"
+            (cd "$policy" && python3 -I check_pr_results.py)
+          fi
+          # Also exercise proposed policy changes against the observed outcomes.
+          python3 -I scripts/check_pr_results.py
