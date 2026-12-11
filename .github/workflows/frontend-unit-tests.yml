@@ -4,6 +4,11 @@ on:
   push:
     branches: [ 'main', '*-dev' ]
   workflow_call:
+    inputs:
+      runner:
+        description: Runner label for a bounded estate pilot; ordinary CI uses the default.
+        type: string
+        default: ubuntu-latest
 
 concurrency:
   group: frontend-unit-tests-${{ github.event.pull_request.number || github.ref }}
@@ -15,12 +20,14 @@ permissions:
 jobs:
   frontend-unit-tests:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     timeout-minutes: 15
 
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
