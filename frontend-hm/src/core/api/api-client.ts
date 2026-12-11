@@ -23,6 +23,7 @@ import {
 } from "./reconnect-pointer";
 import { forceChatRunStreamOptions } from "./stream-mode";
 import { submissionCreated, submissionFailed } from "./submission-lifecycle";
+import { reportThreadSearchFailure } from "./thread-search-observation";
 
 /**
  * SDK ``onRequest`` hook that mints the ``X-CSRF-Token`` header from the
@@ -423,7 +424,14 @@ function createCompatibleClient(isMock?: boolean): LangGraphClient {
     onRequest: injectCsrfHeader,
     callerOptions: {
       async fetch(input, init) {
-        const response = await fetchWithThreadReadRetry(input, init);
+        let response: Response;
+        try {
+          response = await fetchWithThreadReadRetry(input, init);
+        } catch (error) {
+          reportThreadSearchFailure(init?.signal);
+          throw error;
+        }
+        if (!response.ok) reportThreadSearchFailure(init?.signal);
         if (response.status === 507 || response.status === 503) {
           const failure = await readFileAreaFailure(response.clone(), "");
           if (failure.refusal) admissionRefusals.set(response, failure.refusal);
