@@ -31,7 +31,7 @@ no customer-facing storage notice exposes byte capacities or pool terminology.
    requests and receives the complete content. The Gateway retains range
    ownership and returns 206/416 through `FileResponse`.
 3. `useThreadHistory` loads persisted conversation pages from `GET /api/threads/{id}/messages/page`, preserving the backend's thread-global event `seq`; rendering overlays checkpoint/live copies at their matching canonical identities (a summarized checkpoint may contain a protected early input plus a recent tail). Context-compaction rescue diffs every retained visible identity rather than slicing at the first anchor, and keeps a run-scoped ledger of committed visible messages so replacement updates and repeated rolling checkpoint windows cannot erase an already displayed step. A checkpoint/transient prefix whose canonical position is still behind an unloaded cursor page is woven in before the first shared anchor, not discarded: both the checkpoint and seq-sorted history place it earlier, so that position is known even when the pages between are not. It must never be appended to the tail (#4065) — the tail is provably wrong — but suppressing it entirely is how a user's own question vanished from a long thread once the first 50-row history page no longer reached back to it (#4666). A collapsed unloaded gap is recoverable by paging; a dropped message is not. Weaving alone restores the message but not its exact position — after compaction the live window carries too few anchors — so both sides now carry the backend's thread-global `additional_kwargs.deerflow_seq`: `buildVisibleHistoryMessages` copies each row's `seq`, and the Gateway stamps it onto `values` frame messages it has already persisted. A live message whose seq is below the loaded window's lower bound is placed ahead of everything on screen instead of before the nearest anchor, which is what puts a compaction-rescued first user turn back at the head rather than mid-transcript. That split happens _before_ the anchor walk, not inside it: a compacted checkpoint can share no identity at all with the loaded page — it keeps only the current run's recent tail, while the page on screen was fetched turns earlier — and the anchor walk then never runs at all, which is precisely when a rescued turn most needs its seq. Doing the split inside the walk left that case appending the message after the whole window (#4666), the one arrangement #4065 proved wrong. A message without a seq (still streaming, so not in the feed yet) keeps the weaving path — the tail is already its correct position. Optimistic messages are then added without timestamp re-sorting. History invalidation preserves already-loaded pages so their established ordering positions are not discarded. Dynamic context re-keys the submitted user message from `X` to `X__user`; UI identity matching normalizes that reserved suffix only for human messages so the submitted frame and checkpoint replacement remain one visible turn. A locally submitted turn also records its pre-submit identity baseline: if `messages-tuple` publishes new AI/tool steps before canonical history (or replay-gap recovery) publishes that turn's human message, render ordering moves only those non-baseline visible steps behind the new human while leaving history, hidden controls, and reconnected runs untouched. Keep that local order anchor through finish, stop, and stream error because the SDK's settled frame can retain transient event order; replace it on the next local submit and clear it on thread switch or replay-gap recovery.
-4. Stop awaits reconnect-run cancellation (`wait=1`) then SDK stop. Keep the composer busy until drain. On failure keep the stream, show the error and refetch once. Account-key Queue/Steer. Retain uncertain request IDs until 409. Join only runs from responses fetched after opening the view and save the reconnect pointer. See the [queued file contract](../../backend/docs/API.md#submit-an-input-while-a-web-run-is-active).
+4. Stop retires and normalizes abort before admission. Once admitted, await reconnect cancellation (`wait=1`) before SDK Stop. Keep the composer busy until drain. On failure keep the stream, show the error and refetch once. Account-key Queue/Steer. Keep uncertain IDs until 409. Join runs fetched since view open and save reconnect pointers. [Queued files](../../backend/docs/API.md#submit-an-input-while-a-web-run-is-active).
 5. TanStack Query manages server state; localStorage stores user settings. The
    QueryClient belongs to its mounted provider, never a module singleton.
    AuthProvider remounts its descendants when the user or effective permissions
@@ -152,16 +152,14 @@ bubble owns the card, as selected by
 that card. The reply status and duration can render after any group, so their
 anchor can differ.
 
-The main composer scopes pre-admission errors to the current route. Retry
-through the same form and retain the draft until admission. Use the existing
-attachment validator and configured limits for the error text.
+Scope pre-admission errors to the current route and retry through the same form.
+Restore hidden sent text above any newer draft in the same conversation on
+failure. Use the attachment validator and configured limits for error text.
 
-Composer drafts live in tab-scoped sessionStorage. The draft key includes the
-user, agent and conversation. Use stable scope "new" before admission and the
-real thread ID afterwards. Restore draft text and the slash skill, waiting for
-the skill list. Missing skills become editable text. Clear only on admission
-through onSent. Attachments, sidecar quotes, voice state and polish undo are
-transient.
+Key tab-scoped drafts by user, agent and conversation. Use "new" until
+admission, then the thread ID. Restore text and skill once the skill list loads.
+Make missing skills editable. Clear on admission via onSent. Attachments,
+sidecar quotes, voice state and polish undo stay transient.
 
 Auth UI note: the login page's "keep me signed in" option submits only `remember_me` to the Gateway and may persist only the email address through `core/auth/remember-login.ts`. Passwords and tokens must never be stored in frontend storage; the `HttpOnly access_token` and readable `csrf_token` cookies remain Gateway-owned.
 

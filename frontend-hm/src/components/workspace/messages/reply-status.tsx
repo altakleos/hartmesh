@@ -10,7 +10,7 @@ export function ReplyStatus({
   issue,
   again,
 }: {
-  issue: ReplyIssue["kind"];
+  issue: ReplyIssue["kind"] | "stoppedBeforeReply";
   again?: () => void;
 }) {
   const { t } = useI18n();
@@ -18,6 +18,7 @@ export function ReplyStatus({
   const copy = t.reply;
   const detail = {
     stopped: copy.stoppedDetail,
+    stoppedBeforeReply: null,
     reconnecting: copy.reconnectingDetail(product),
     interrupted: copy.interruptedDetail,
   }[issue];

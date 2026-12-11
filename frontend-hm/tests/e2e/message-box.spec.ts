@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { textOfMessage } from "@/core/threads/utils";
+
 import { SYNTH_ID, synthDetail } from "../fixtures/synth";
 
 import { MOCK_THREAD_ID, mockLangGraphAPI } from "./utils/mock-api";
@@ -150,6 +152,70 @@ for (const [code, text, action] of [
       await expect(composer(page)).toHaveValue(
         "How many parts are on the second shelf?",
       );
+    }
+  });
+  test(`@phone a failed send keeps the message and later draft for ${code ?? "a lost connection"}`, async ({
+    page,
+  }) => {
+    seed(page);
+    const sent = "How many parts are on the second shelf?";
+    const newer = "Please also check the warehouse.";
+    const combined = `${sent}\n\n${newer}`;
+    const retries: string[] = [];
+    let allowRetry = false;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const pattern = `**/api/langgraph/threads/${MOCK_THREAD_ID}/runs/stream`;
+    await page.route(pattern, async (mock) => {
+      if (allowRetry) {
+        const payload = mock.request().postDataJSON() as {
+          input: { messages: Parameters<typeof textOfMessage>[0][] };
+        };
+        const human = payload.input.messages.find(
+          (message) => message.type === "human",
+        );
+        retries.push(human ? (textOfMessage(human) ?? "") : "");
+        return mock.fallback();
+      }
+      await held;
+      if (code === null) return mock.abort("connectionreset");
+      await mock.fulfill({
+        status: code,
+        json: {
+          detail: code === 409 ? "Another run is active" : "Synthetic refusal",
+        },
+      });
+    });
+    try {
+      await page.goto(route);
+      await composer(page).fill(sent);
+      await pressSend(page).click();
+      await expect(page.getByText(sent, { exact: true })).toBeVisible();
+      await expect(composer(page)).toHaveValue("");
+      await composer(page).fill(newer);
+      release();
+
+      await expect(status(page)).toContainText("Not sent.");
+      await expect(status(page)).toContainText(text);
+      await expect(composer(page)).toHaveValue(combined);
+      expect(retries).toEqual([]);
+
+      allowRetry = true;
+      if (action === "Send again") {
+        await status(page).getByRole("button", { name: action }).click();
+      } else {
+        await pressSend(page).click();
+      }
+      await expect.poll(() => retries).toEqual([combined]);
+      await expect(composer(page)).toHaveValue("");
+      await expect(
+        status(page).getByText("Not sent.", { exact: true }),
+      ).toHaveCount(0);
+      expect(retries).toEqual([combined]);
+    } finally {
+      release();
     }
   });
 }

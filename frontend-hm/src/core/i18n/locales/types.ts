@@ -1392,6 +1392,12 @@ export interface Translations {
     synthsOff: string;
     synthsUnavailable: string;
     recentChats: string;
+    synthChat: (title: string, synth: string) => string;
+    colleagueSynthChat: (
+      title: string,
+      synth: string,
+      person: string,
+    ) => string;
     newChat: string;
     chats: string;
     demoChats: string;
@@ -1841,6 +1847,7 @@ export interface Translations {
     branchDetail: string;
     stopped: string;
     stoppedDetail: string;
+    stoppedBeforeReply: string;
     reconnecting: string;
     reconnectingDetail: (product: string) => string;
     interrupted: string;
