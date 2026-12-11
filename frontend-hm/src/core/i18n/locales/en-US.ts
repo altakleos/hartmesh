@@ -2016,6 +2016,62 @@ export function createEnUS(product: string): Translations {
 
     // Scheduled tasks
     scheduledTasks: {
+      notice: {
+        failed: (title, at) => `“${title}” failed at ${at}.`,
+        failures: (title, count, at) =>
+          `“${title}” failed ${count} times. The last failure was at ${at}.`,
+        paused: (title, at) => `“${title}” was paused at ${at}.`,
+        summary: (count) =>
+          count === 1 ? "1 unread task notice" : `${count} unread task notices`,
+        open: "View task",
+        dismiss: "Dismiss",
+        dismissNamed: (title) => `Dismiss notice for “${title}”`,
+        dismissFailed: "The task notice could not be cleared. Try again.",
+      },
+      outcome: {
+        failing: "Failing",
+        openConversation: "Open conversation",
+        details: "Error details",
+        unknownFailure:
+          "The task could not finish. Review the details and try again.",
+        noConversation: "No conversation was started for this run.",
+        errors: {
+          restarted:
+            "The server restarted before the task finished. Try again.",
+          lease_lost:
+            "The server stopped responding while the task was running. Try again.",
+          queue_timeout: "The task waited too long to start. Try again later.",
+          paused_while_queued:
+            "The task was paused before it started. Resume it when you are ready.",
+          deleted_while_queued:
+            "The task was deleted before it started. Create a new task if you still need it.",
+          end_reached:
+            "The task reached its scheduled end. Set a new schedule to run it again.",
+          interrupted:
+            "The task was stopped before it finished. Run it again if needed.",
+          agent_stop:
+            "The task reached its stopping condition. Review that condition before resuming.",
+          consecutive_unmet:
+            "The task missed its goal three times in a row. Review the goal before resuming.",
+          schedule_invalid:
+            "The next run time could not be calculated. Fix the schedule before resuming.",
+          stopped_early:
+            "The task stopped before it finished. Review the task and try again.",
+          sandbox_capacity_exceeded:
+            "No execution space was available for the task. Try again later.",
+          loop_capped:
+            "The task repeated the same action until it was stopped. Change the instructions before trying again.",
+          token_capped:
+            "The task ran out of its available text. Shorten the instructions before trying again.",
+          safety_capped:
+            "The model declined to continue. Review the instructions before trying again.",
+          model_length_capped:
+            "The answer exceeded its length limit. Ask for a shorter answer and try again.",
+          subagent_limit_capped:
+            "The task needed more helpers than it can use. Split it into smaller tasks and try again.",
+          time_limit: "The task exceeded its time limit. Try a shorter task.",
+        },
+      },
       scheduleType: {
         cron: "Recurring",
         once: "One-time",
@@ -2140,6 +2196,7 @@ export function createEnUS(product: string): Translations {
         launching: "Launching",
         running: "Running",
         success: "Success",
+        unmet: "Goal not met",
         failed: "Failed",
         skipped: "Skipped",
         interrupted: "Interrupted",

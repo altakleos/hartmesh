@@ -6,6 +6,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { CommandPalette } from "@/components/workspace/command-palette";
 import { WorkspaceConnectionReturn } from "@/components/workspace/connections/workspace-return";
 import { ModelLoadErrorBanner } from "@/components/workspace/model-load-error-banner";
+import { ScheduledTaskNotices } from "@/components/workspace/scheduled-task-notices";
 import { SettingsDialogHost } from "@/components/workspace/settings";
 import { TelegramSetupHost } from "@/components/workspace/telegram/setup-host";
 import { ThreadDeleteDialogProvider } from "@/components/workspace/thread-delete-dialog";
@@ -50,6 +51,7 @@ export async function WorkspaceContent({
             <div className="flex h-dvh min-w-0 flex-col">
               <WorkspaceSkipLink />
               <WorkspaceConnectionStatus />
+              <ScheduledTaskNotices />
               <SidebarProvider
                 className="relative min-h-0 flex-1"
                 defaultOpen={initialSidebarOpen}

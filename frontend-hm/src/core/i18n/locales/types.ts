@@ -1574,6 +1574,24 @@ export interface Translations {
 
   // Scheduled tasks
   scheduledTasks: {
+    notice: {
+      failed: (title: string, at: string) => string;
+      failures: (title: string, count: number, at: string) => string;
+      paused: (title: string, at: string) => string;
+      summary: (count: number) => string;
+      open: string;
+      dismiss: string;
+      dismissNamed: (title: string) => string;
+      dismissFailed: string;
+    };
+    outcome: {
+      failing: string;
+      openConversation: string;
+      details: string;
+      unknownFailure: string;
+      noConversation: string;
+      errors: Record<string, string>;
+    };
     scheduleType: { cron: string; once: string };
     preset: {
       label: string;
@@ -1691,6 +1709,7 @@ export interface Translations {
       launching: string;
       running: string;
       success: string;
+      unmet: string;
       failed: string;
       skipped: string;
       interrupted: string;

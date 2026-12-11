@@ -2753,7 +2753,7 @@ export function InputBox({
         </div>
       )}
       {newChatHeading && (
-        <div className="flex grow flex-col justify-end px-2 md:justify-center md:px-5">
+        <div className="flex min-h-0 grow flex-col justify-end-safe overflow-y-auto px-2 md:justify-center-safe md:px-5">
           <h1 className="text-[22px] font-semibold">{newChatHeading}</h1>
           {earlyComposer && (
             <p className="text-muted-foreground mt-3 pb-4" role="status">
@@ -2858,6 +2858,7 @@ export function InputBox({
       <PromptInput
         className={cn(
           "bg-surface relative z-10 rounded-[var(--composer-radius)] transition-all duration-300 ease-out *:data-[slot='input-group']:rounded-[var(--composer-radius)]",
+          isWelcomeMode && "shrink-0",
           !composerLocked && "cursor-text",
           polishingInput &&
             "shadow-primary/10 ring-primary/25 shadow-lg ring-1",

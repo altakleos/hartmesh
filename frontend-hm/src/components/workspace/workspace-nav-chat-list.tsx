@@ -27,6 +27,7 @@ import { AttentionNav } from "@/components/workspace/attention/nav";
 import { useSynthNotices } from "@/core/agent-instances/notices";
 import { useAgentInstances, useSpacesPageVisible } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
+import { useScheduledTaskNotices } from "@/core/scheduled-tasks/hooks";
 
 function Entry({
   href,
@@ -121,6 +122,7 @@ export function WorkspaceNavChatList() {
   const available = agents.known && agents.enabled && !agents.isLoading;
   const waiting = available && agents.execution === "unavailable";
   const { newForMe, ownerless } = useSynthNotices();
+  const { data: taskNotices } = useScheduledTaskNotices();
   const notOffered =
     available &&
     ((agents.execution === "ready" && agents.synths.allowed === 0) ||
@@ -177,6 +179,14 @@ export function WorkspaceNavChatList() {
           href="/workspace/scheduled-tasks"
           label={t.sidebar.scheduledTasks}
           icon={CalendarClock}
+          mark={
+            taskNotices?.length
+              ? {
+                  count: taskNotices.length,
+                  label: t.scheduledTasks.notice.summary(taskNotices.length),
+                }
+              : undefined
+          }
         />
       </SidebarMenu>
     </SidebarGroup>

@@ -17,6 +17,9 @@ rs.mock("@/core/agent-instances/notices", () => ({
 rs.mock("@/core/attention/hooks", () => ({
   useAttention: () => ({ data: { counts: { pending: 3, routing: 0 } } }),
 }));
+rs.mock("@/core/scheduled-tasks/hooks", () => ({
+  useScheduledTaskNotices: () => ({ data: [] }),
+}));
 rs.mock("next/navigation", () => ({ usePathname: () => state.path }));
 rs.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => false }));
 
