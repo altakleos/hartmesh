@@ -1,26 +1,36 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import type { ScheduledTaskNotice } from "@/core/scheduled-tasks/types";
+import type {
+  ScheduledTask,
+  ScheduledTaskNotice,
+} from "@/core/scheduled-tasks/types";
 
 import { MOCK_THREAD_ID, mockLangGraphAPI } from "./utils/mock-api";
 
 test.use({ timezoneId: "UTC" });
 
 const failureTime = "2026-11-20T02:00:00Z";
+const today = new Date("2026-11-20T12:00:00Z");
+
+test.beforeEach(async ({ page }) => {
+  await page.clock.setFixedTime(today);
+});
 const rawError =
   "the task did not finish within 15 minutes; execution retirement was unconfirmed at timeout";
-const dailyTask = {
+const dailyTask: ScheduledTask = {
   id: "task-daily",
   thread_id: MOCK_THREAD_ID,
+  context_mode: "reuse_thread",
   title: "Daily summary",
   prompt: "Summarize recent notes.",
-  schedule_type: "cron" as const,
+  schedule_type: "cron",
   schedule_spec: { cron: "0 2 * * *" },
-  timezone: "UTC",
-  status: "enabled" as const,
+  timezone: "America/Toronto",
+  status: "enabled",
   next_run_at: "2026-11-21T02:00:00Z",
   last_run_at: failureTime,
   last_run_id: "run-daily",
+  last_thread_id: MOCK_THREAD_ID,
   last_error: rawError,
   run_count: 1,
   created_at: "2026-11-01T12:00:00Z",
@@ -31,7 +41,7 @@ const dailyTask = {
     finished_at: failureTime,
   },
 };
-const otherTask = {
+const otherTask: ScheduledTask = {
   ...dailyTask,
   id: "task-other",
   title: "Weekly checklist",
@@ -50,16 +60,18 @@ const failureNotice: ScheduledTaskNotice = {
 async function installRoutes(
   page: Page,
   notices: () => ScheduledTaskNotice[],
-  acknowledge?: (id: string) => void,
+  acknowledge?: (id: string) => number | void,
+  scheduledTasks = [otherTask, dailyTask],
 ) {
-  mockLangGraphAPI(page, { scheduledTasks: [otherTask, dailyTask] });
+  mockLangGraphAPI(page, { scheduledTasks });
   await page.route("**/api/scheduled-tasks/notices", (route) =>
     route.fulfill({ json: notices() }),
   );
   await page.route("**/api/scheduled-tasks/*/notice/read", (route) => {
     expect(route.request().method()).toBe("POST");
-    acknowledge?.(route.request().postDataJSON().notice_id);
-    return route.fulfill({ status: 204 });
+    const status =
+      acknowledge?.(route.request().postDataJSON().notice_id) ?? 204;
+    return route.fulfill({ status });
   });
   await page.route("**/api/scheduled-tasks/task-daily/runs", (route) =>
     route.fulfill({
@@ -103,21 +115,18 @@ const threeNotices = [
   },
 ];
 
+const longNotice = {
+  ...failureNotice,
+  title: "Monthly inventory and stock count ".repeat(4).slice(0, 130),
+};
+
 for (const viewport of [
   { width: 320, height: 568 },
   { width: 360, height: 640 },
 ]) {
   for (const [name, notices] of [
     ["three notices", threeNotices],
-    [
-      "a long task name",
-      [
-        {
-          ...failureNotice,
-          title: "Monthly inventory and stock count ".repeat(4).slice(0, 130),
-        },
-      ],
-    ],
+    ["a long task name", [longNotice]],
   ] as const) {
     test(
       `keeps New chat ready to send with ${name} at ${viewport.width}px`,
@@ -131,14 +140,17 @@ for (const viewport of [
         );
         await page.goto("/workspace/chats/new");
         const banner = page.getByTestId("scheduled-task-notices");
-        await expect(
-          banner.getByRole("link", { name: "View task" }),
-        ).toHaveCount(notices.length);
+        await expect(banner.getByRole("status")).toHaveCount(1);
+        await expect(banner).toBeInViewport({ ratio: 1 });
         await expect(page.getByTestId("new-chat-starters")).toBeAttached();
         const composer = page.getByRole("textbox", { name: "Message" });
         const send = page.getByRole("button", { name: "Send", exact: true });
         await expect(composer).toBeInViewport({ ratio: 1 });
         await expect(send).toBeInViewport({ ratio: 1 });
+        const noticeBounds = (await banner.boundingBox())!;
+        expect(noticeBounds.y + noticeBounds.height).toBeLessThan(
+          (await composer.boundingBox())!.y,
+        );
         await composer.fill("Check the schedule");
         await expect(send).toBeEnabled();
         await expect(send).toBeInViewport({ ratio: 1 });
@@ -151,37 +163,129 @@ for (const viewport of [
   }
 }
 
+for (const action of ["Dismiss", "Open Scheduled tasks"]) {
+  test(
+    `clears the represented tasks once from ${action}`,
+    { tag: "@phone" },
+    async ({ page }) => {
+      let pending = threeNotices.slice(0, 2);
+      const acknowledged: string[] = [];
+      await installRoutes(
+        page,
+        () => pending,
+        (id) => {
+          acknowledged.push(id);
+          pending = pending.filter((notice) => notice.id !== id);
+        },
+        [
+          {
+            ...otherTask,
+            latest_scheduled_run: dailyTask.latest_scheduled_run,
+          },
+          dailyTask,
+        ],
+      );
+      await page.goto("/workspace/chats/new");
+      const banner = page.getByTestId("scheduled-task-notices");
+      await expect(banner.getByRole("status")).toHaveText(
+        "2 scheduled tasks did not finish.",
+      );
+      const button = banner.getByRole("button", { name: action });
+      await button.focus();
+      await expect(button).toBeFocused();
+      await button.press("Enter");
+      await expect(banner).toHaveCount(0);
+      expect(acknowledged.sort()).toEqual(
+        threeNotices
+          .slice(0, 2)
+          .map(({ id }) => id)
+          .sort(),
+      );
+      if (action === "Dismiss") {
+        await expect(
+          page.getByRole("textbox", { name: "Message" }),
+        ).toBeFocused();
+      } else {
+        await expect(page).toHaveURL(/\/workspace\/scheduled-tasks$/);
+        for (const task of [dailyTask, otherTask]) {
+          await expect(
+            page.getByTestId(`scheduled-task-item-${task.id}`),
+          ).toContainText("Failing");
+        }
+      }
+      await page.reload();
+      await expect(banner).toHaveCount(0);
+      const unmarked = page.getByRole("link", {
+        name: "Scheduled tasks",
+        exact: true,
+      });
+      if (!(await unmarked.isVisible())) {
+        await page.locator('[data-sidebar="trigger"]:visible').first().click();
+      }
+      await expect(unmarked).toBeVisible();
+      expect(acknowledged).toHaveLength(2);
+    },
+  );
+}
+
 test(
-  "moves focus through dismissed notices and then to the message field",
+  "keeps the notice and focus when dismissal is refused",
   { tag: "@phone" },
   async ({ page }) => {
-    let pending = threeNotices.slice(0, 2);
+    let refused = 0;
     await installRoutes(
       page,
-      () => pending,
-      (id) => {
-        pending = pending.filter((notice) => notice.id !== id);
+      () => [failureNotice],
+      () => {
+        refused += 1;
+        return 503;
       },
     );
     await page.goto("/workspace/chats/new");
-    const banner = page.getByTestId("scheduled-task-notices");
-    await banner
-      .getByRole("button", { name: "Dismiss notice for “Daily summary”" })
-      .press("Enter");
-    const next = banner.getByRole("link", { name: "View task" });
-    await expect(next).toHaveCount(1);
-    await expect(next).toBeFocused();
-    await page.keyboard.press("Tab");
+    const notice = page.getByTestId("scheduled-task-notices");
+    const dismiss = notice.getByRole("button", { name: "Dismiss" });
+    await dismiss.focus();
+    await expect(dismiss).toBeFocused();
+    await dismiss.press("Enter");
+    await expect.poll(() => refused).toBe(1);
+    await expect(notice.getByRole("status")).toContainText("Daily summary");
+    await expect(dismiss).toBeFocused();
     await expect(
-      banner.getByRole("button", {
-        name: "Dismiss notice for “Weekly checklist”",
-      }),
-    ).toBeFocused();
-    await page.keyboard.press("Space");
-    await expect(banner).toBeEmpty();
-    await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
+      page.getByText("The task notice could not be cleared. Try again."),
+    ).toBeVisible();
   },
 );
+
+for (const colorScheme of ["light", "dark"] as const) {
+  for (const viewport of [
+    { width: 320, height: 568 },
+    { width: 640, height: 400 },
+  ]) {
+    test(
+      `wraps a long notice with both controls in view at ${viewport.width}px in ${colorScheme}`,
+      { tag: "@phone" },
+      async ({ page }) => {
+        await page.setViewportSize(viewport);
+        await page.emulateMedia({ colorScheme });
+        await installRoutes(page, () => [longNotice]);
+        await page.goto("/workspace/chats/new");
+        const notice = page.getByTestId("scheduled-task-notices");
+        await expect(notice.getByRole("status")).toContainText(
+          longNotice.title,
+        );
+        await expect(
+          notice.getByRole("button", { name: "Open the task" }),
+        ).toBeInViewport({ ratio: 1 });
+        await expect(
+          notice.getByRole("button", { name: "Dismiss" }),
+        ).toBeInViewport({ ratio: 1 });
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBe(viewport.width);
+      },
+    );
+  }
+}
 
 test(
   "focuses the task name on arrival from a notice",
@@ -196,7 +300,7 @@ test(
       },
     );
     await page.goto("/workspace/chats/new");
-    await page.getByRole("link", { name: "View task" }).press("Enter");
+    await page.getByRole("button", { name: "Open the task" }).press("Enter");
     await expect(
       page
         .getByTestId("scheduled-task-detail")
@@ -224,7 +328,7 @@ test(
 test(
   "shows and clears a scheduled failure on the next workspace page",
   { tag: "@phone" },
-  async ({ page }) => {
+  async ({ page, browser, baseURL, hasTouch }) => {
     if ((page.viewportSize()?.width ?? 0) > 360)
       await page.setViewportSize({ width: 1280, height: 800 });
     let pending = [failureNotice];
@@ -240,9 +344,8 @@ test(
 
     await page.goto("/workspace/chats/new");
     const banner = page.getByTestId("scheduled-task-notices");
-    await expect(banner).toHaveRole("status");
-    await expect(banner).toContainText(
-      /“Daily summary” failed 3 times\..*02:00/,
+    await expect(banner.getByRole("status")).toHaveText(
+      "“Daily summary” did not finish 3 times. The last was yesterday at 9:00 PM, Toronto time.",
     );
     const composer = page.getByRole("textbox", { name: "Message" });
     const send = page.getByRole("button", { name: "Send", exact: true });
@@ -257,7 +360,7 @@ test(
     }
 
     const nav = page.getByRole("link", {
-      name: "Scheduled tasks 1 unread task notice",
+      name: "Scheduled tasks: 1 task did not finish",
     });
     const closedSidebar = !(await nav.isVisible());
     if (closedSidebar)
@@ -265,23 +368,37 @@ test(
     await expect(nav).toBeVisible();
     if (closedSidebar) await page.keyboard.press("Escape");
 
-    const viewTask = banner.getByRole("link", { name: "View task" });
-    const dismiss = banner.getByRole("button", {
-      name: "Dismiss notice for “Daily summary”",
-    });
+    const viewTask = banner.getByRole("button", { name: "Open the task" });
+    const dismiss = banner.getByRole("button", { name: "Dismiss" });
+    if (hasTouch) {
+      for (const button of [viewTask, dismiss]) {
+        expect((await button.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+      }
+    }
     await viewTask.focus();
     await page.keyboard.press("Tab");
     await expect(dismiss).toBeFocused();
-    await viewTask.focus();
-    await page.keyboard.press("Enter");
+    await viewTask.press("Enter");
 
     await expect(page).toHaveURL(/task_id=task-daily/);
     const detail = page.getByTestId("scheduled-task-detail");
     await expect(
       detail.getByText("Daily summary", { exact: true }),
     ).toBeVisible();
-    await expect(banner).toBeEmpty();
+    await expect(banner).toHaveCount(0);
     expect(acknowledged).toEqual([failureNotice.id]);
+    const otherContext = await browser.newContext({ baseURL });
+    try {
+      const other = await otherContext.newPage();
+      await installRoutes(other, () => pending);
+      await other.goto("/workspace/chats/new");
+      await expect(
+        other.getByRole("textbox", { name: "Message" }),
+      ).toBeVisible();
+      await expect(other.getByTestId("scheduled-task-notices")).toHaveCount(0);
+    } finally {
+      await otherContext.close();
+    }
     await expect(
       page.getByTestId("scheduled-task-item-task-daily"),
     ).toContainText("Failing");
@@ -307,7 +424,7 @@ test(
   "refreshes an open page and only acknowledges a task explicitly opened or dismissed",
   { tag: "@phone" },
   async ({ page }) => {
-    await page.clock.install();
+    await page.clock.install({ time: today });
     let pending: ScheduledTaskNotice[] = [];
     let polls = 0;
     const acknowledged: string[] = [];
@@ -332,12 +449,18 @@ test(
     pending = [{ ...failureNotice, failures: 1 }];
     await page.clock.fastForward(15_001);
     const banner = page.getByTestId("scheduled-task-notices");
-    await expect(banner).toContainText("“Daily summary” failed at");
+    await expect(banner.getByRole("status")).toHaveText(
+      "“Daily summary” did not finish yesterday at 9:00 PM, Toronto time.",
+    );
+    const pollsBefore = polls;
+    await page.clock.fastForward(61_000);
+    await expect.poll(() => polls).toBeGreaterThan(pollsBefore);
+    await expect(
+      banner.getByRole("button", { name: "Open the task" }),
+    ).toBeVisible();
     expect(acknowledged).toEqual([]);
-    await banner
-      .getByRole("button", { name: "Dismiss notice for “Daily summary”" })
-      .click();
-    await expect(banner).toBeEmpty();
+    await banner.getByRole("button", { name: "Dismiss" }).click();
+    await expect(banner).toHaveCount(0);
     await expect(page.locator("#workspace-content")).toBeFocused();
     expect(acknowledged).toEqual([failureNotice.id]);
     await expect(
@@ -365,9 +488,8 @@ test(
       }),
     );
     await page.clock.fastForward(15_001);
-    await expect(banner).toContainText("“Daily summary” was paused at");
-    await expect(banner).toContainText(
-      "The next run time could not be calculated. Fix the schedule before resuming.",
+    await expect(banner.getByRole("status")).toHaveText(
+      "HartMesh paused “Daily summary” yesterday.",
     );
     const task = page.getByTestId("scheduled-task-item-task-daily");
     await expect(task).toContainText("Paused");
@@ -378,7 +500,7 @@ test(
     await expect(
       detail.getByText("Daily summary", { exact: true }),
     ).toBeVisible();
-    await expect(banner).toBeEmpty();
+    await expect(banner).toHaveCount(0);
     expect(acknowledged).toEqual([failureNotice.id, pauseNotice.id]);
   },
 );

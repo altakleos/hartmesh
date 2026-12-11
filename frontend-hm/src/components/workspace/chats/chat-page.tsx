@@ -28,6 +28,10 @@ import { AgentAvailabilityNotice } from "@/components/workspace/instances/agent-
 import { ConnectionDisclosure } from "@/components/workspace/instances/instance-connections";
 import { ThreadContext } from "@/components/workspace/messages/context";
 import { usePersonName } from "@/components/workspace/person-name";
+import {
+  ScheduledTaskNoticeSlot,
+  useScheduledTaskNoticeVisible,
+} from "@/components/workspace/scheduled-task-notices";
 import { SharedHistoryBoundary } from "@/components/workspace/shared-conversations/history";
 import { SidecarProvider } from "@/components/workspace/sidecar/context";
 import { TelegramWelcomeCard } from "@/components/workspace/telegram/welcome-card";
@@ -110,6 +114,7 @@ const MessageList = lazy(() =>
 
 export default function ChatPage() {
   const { t } = useI18n();
+  const showScheduledTaskNotice = useScheduledTaskNoticeVisible();
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const runInputsEnabled = useRunInputsEnabled(!!user);
@@ -613,7 +618,10 @@ export default function ChatPage() {
               />
               <div className="flex min-h-0 max-w-full grow flex-col">
                 {conversationLoad === "failed" ? (
-                  <ConversationLoadNotice />
+                  <>
+                    <ConversationLoadNotice />
+                    {showScheduledTaskNotice && <ScheduledTaskNoticeSlot />}
+                  </>
                 ) : (
                   <>
                     <div
@@ -905,6 +913,11 @@ export default function ChatPage() {
                                 isWelcomeMode ? t.newChat.heading : undefined
                               }
                               earlyComposer={!composerMounted}
+                              extraHeader={
+                                showScheduledTaskNotice ? (
+                                  <ScheduledTaskNoticeSlot />
+                                ) : undefined
+                              }
                               extraFooter={
                                 isWelcomeMode &&
                                 !hasGoal &&
