@@ -1,9 +1,10 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import {
   AGENT_ID,
   setupAgents,
 } from "../e2e-real-backend/utils/compose-agents";
+import { exampleService } from "../fixtures/connection-catalogue";
 
 import {
   chooseConversationAction,
@@ -299,6 +300,99 @@ for (const { width, touch, minimum } of [
         await expect
           .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
           .toBeLessThanOrEqual(width);
+      },
+    );
+
+    test(
+      "catalogue support links reach their corners",
+      { tag: width === 360 ? "@phone" : [] },
+      async ({ page }) => {
+        const supportURL = "https://help.example.test/contact";
+        const linkName = "Contact Example Hosting support";
+        const checkSupportLink = async (link: Locator) => {
+          await expect(link).toHaveAttribute("href", supportURL);
+          await expectPressableTarget(link, minimum);
+          const box = (await link.boundingBox())!;
+          expect(box.width).toBeGreaterThanOrEqual(minimum);
+          expect(box.height).toBeGreaterThanOrEqual(minimum);
+        };
+        mockLangGraphAPI(page, {
+          features: {
+            branding: {
+              provider: {
+                display_name: "Example Hosting",
+                support_url: supportURL,
+              },
+            },
+          },
+        });
+        await page.route("**/api/mcp/config", (route) =>
+          route.fulfill({ json: { mcp_servers: {} } }),
+        );
+        let catalogue: "none" | "unreadable" | "ready" = "none";
+        await page.route("**/api/connections", (route) =>
+          route.fulfill({
+            json: {
+              administrator: true,
+              reason: null,
+              sign_in: true,
+              return_address: null,
+              returned: null,
+              catalogue,
+              categories: [],
+              services:
+                catalogue === "unreadable"
+                  ? [
+                      {
+                        ...exampleService("sample-mail"),
+                        status: "no-longer-offered",
+                        personal: { state: "no-longer-offered" },
+                      },
+                    ]
+                  : [],
+            },
+          }),
+        );
+
+        for (const state of ["none", "unreadable", "ready"] as const) {
+          catalogue = state;
+          await page.goto("/workspace/chats/new?settings=connections");
+          const services = page.getByRole("button", {
+            name: "Services",
+            exact: true,
+          });
+          await expect(services).toBeVisible();
+          if (state === "unreadable") {
+            const warning = page.getByRole("alert").filter({
+              hasText: "connections-list-unreadable",
+            });
+            const link = warning.getByRole("link", { name: linkName });
+            await checkSupportLink(link);
+          }
+          await services.click();
+          const catalogueSheet = page.getByRole("dialog", {
+            name: "Services",
+            exact: true,
+          });
+          const catalogueLink = catalogueSheet.getByRole("link", {
+            name: linkName,
+          });
+          await checkSupportLink(catalogueLink);
+          await catalogueSheet
+            .getByRole("button", { name: "Close", exact: true })
+            .click();
+          await page
+            .getByRole("button", { name: "Add by address", exact: true })
+            .click();
+          const addressSheet = page.getByRole("dialog", {
+            name: "Add by address",
+            exact: true,
+          });
+          const addressLink = addressSheet.getByRole("link", {
+            name: linkName,
+          });
+          await checkSupportLink(addressLink);
+        }
       },
     );
 
