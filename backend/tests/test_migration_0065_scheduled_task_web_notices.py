@@ -2,13 +2,14 @@
 
 from test_migration_0059_synths import template as template
 
-PREVIOUS = "0063_directory_name_search"
+BASELINE = "0063_directory_name_search"
+PREVIOUS = "0064_connection_issued_hosts"
 REVISION = "0065_scheduled_task_web_notices"
 
 
 def test_upgrade_and_rollback_keep_existing_tasks_and_history(template):
     db = template.blank()
-    db.upgrade(PREVIOUS)
+    db.upgrade(BASELINE)
     db.write(
         """
         INSERT INTO scheduled_tasks
@@ -29,6 +30,8 @@ def test_upgrade_and_rollback_keep_existing_tasks_and_history(template):
              'Run failed.', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
         """
     )
+    baseline = db.contents()
+    db.upgrade(PREVIOUS)
     before = db.contents()
     db.upgrade(REVISION)
     assert db.execute("SELECT web_notice, unrecorded_scheduled_failure FROM scheduled_tasks") == [(None, None)]
@@ -37,3 +40,6 @@ def test_upgrade_and_rollback_keep_existing_tasks_and_history(template):
 
     db.downgrade(PREVIOUS)
     assert db.contents() == before
+
+    db.downgrade(BASELINE)
+    assert db.contents() == baseline

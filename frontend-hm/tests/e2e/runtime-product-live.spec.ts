@@ -166,14 +166,20 @@ test("runtime identity across public entry and authenticated product information
     await expect(
       page.getByRole("heading", { name: product, exact: true }),
     ).toBeVisible();
-    await expect(page.getByText(/HartMesh component version/)).toBeVisible();
+    const about = page.getByRole("dialog");
     await expect(
-      page.getByRole("link", { name: `${provider} support` }),
+      about.getByRole("heading", { name: "Version", exact: true }),
+    ).toBeVisible();
+    await expect(
+      about.getByRole("link", { name: `Opens ${provider}'s support page` }),
     ).toHaveAttribute("href", body.provider.support_url);
-    expect(
-      await contrastRatio(page.getByText(/HartMesh component version/)),
-    ).toBeGreaterThanOrEqual(4.5);
-  } else await expect(page.getByText(/Workspace version/)).toBeVisible();
+    expect(await contrastRatio(about.locator("code"))).toBeGreaterThanOrEqual(
+      4.5,
+    );
+  } else
+    await expect(
+      page.getByRole("heading", { name: "Version", exact: true }),
+    ).toBeVisible();
   const output = process.env.HARTMESH_PRODUCT_SCREENSHOT_DIR;
   if (output)
     await page.screenshot({

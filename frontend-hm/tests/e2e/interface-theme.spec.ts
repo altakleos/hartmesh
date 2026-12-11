@@ -46,7 +46,7 @@ test(
     await setupAgents(page);
     await page.goto("/workspace/chats/new?settings=appearance");
     await expect(page.locator("html")).toHaveClass(/\blight\b/);
-    await page.getByRole("button", { name: /^Dark\b/ }).click();
+    await page.getByRole("radio", { name: "Dark", exact: true }).check();
     await expect(page.locator("html")).toHaveClass(/\bdark\b/);
     await page.reload();
     await expect(page.locator("html")).toHaveClass(/\bdark\b/);

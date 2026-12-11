@@ -11,6 +11,7 @@ from test_service_connection_runtime import installation as installation
 
 from deerflow.agent_instances import connection_tools, connections
 from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, ConnectionOrigin
+from deerflow.mcp.service_host_binding import connection_hosts
 from deerflow.persistence.service_connections.model import ServiceConnectionRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
 from deerflow.persistence.user.model import UserRow
@@ -33,6 +34,7 @@ def test_ordinary_and_custom_chat_tools_use_stable_ids_and_only_their_owners_cre
         db.add(UserRow(id="ana", email="ana@example.test"))
         row_id, _ = ServiceConnectionRepository(db).save_connection(
             service_id="gmail",
+            issued_hosts=connection_hosts(env.entry),
             scope="personal",
             owner_user_id="ana",
             method="sign-in",

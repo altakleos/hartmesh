@@ -19,7 +19,7 @@ import {
   instanceConnectBlock,
   type InstanceConnectBlock,
 } from "@/core/telegram-bots/instance-state";
-import { rowOf } from "@/core/telegram-bots/rows";
+import { rowOf, telegramNeedsCompanySetup } from "@/core/telegram-bots/rows";
 import { telegramText } from "@/core/telegram-bots/text";
 
 import { TelegramExecutionNotice } from "./bot-row";
@@ -59,7 +59,16 @@ export function useInstanceTelegram(instance: SynthDetail) {
           bots: list.data,
           canRead: !!user && hasCeiling(user.permissions, "agents:read"),
         });
-  return { telegram, bot, view, block };
+  return {
+    telegram,
+    bot,
+    view,
+    block,
+    companySetupNeeded:
+      !list.isError &&
+      !list.data?.bots.length &&
+      telegramNeedsCompanySetup(telegram),
+  };
 }
 
 /** Shared explanatory content for every disabled instance Connect. */
@@ -109,12 +118,13 @@ export function TelegramInstanceConnect({
   instance: SynthDetail;
 }) {
   const { t } = useI18n();
-  const { telegram, bot, view, block } = useInstanceTelegram(instance);
+  const { telegram, bot, view, block, companySetupNeeded } =
+    useInstanceTelegram(instance);
   const router = useRouter();
   const pathname = usePathname();
   const search = useSearchParams();
   const id = useId();
-  if (!telegram.known) return null;
+  if (!telegram.known || companySetupNeeded) return null;
   if (bot && view.buttons.includes("action.open"))
     return (
       <Button asChild variant="outline">
@@ -143,13 +153,16 @@ export function TelegramInstanceConnect({
         variant="outline"
         disabled={!!block}
         aria-describedby={block ? id : undefined}
-        onClick={() =>
-          openTelegramSetup({
-            kind: "agent",
-            id: instance.id,
-            name: instance.name,
-            access: instance.access,
-          })
+        onClick={(event) =>
+          openTelegramSetup(
+            {
+              kind: "agent",
+              id: instance.id,
+              name: instance.name,
+              access: instance.access,
+            },
+            event.currentTarget,
+          )
         }
       >
         {t.telegramBots.action.connect}
@@ -213,13 +226,16 @@ export function TelegramInstanceTip({ instance }: { instance: SynthDetail }) {
       <Button
         variant="link"
         className="h-auto p-0 whitespace-normal"
-        onClick={() =>
-          openTelegramSetup({
-            kind: "agent",
-            id: instance.id,
-            name: instance.name,
-            access: instance.access,
-          })
+        onClick={(event) =>
+          openTelegramSetup(
+            {
+              kind: "agent",
+              id: instance.id,
+              name: instance.name,
+              access: instance.access,
+            },
+            event.currentTarget,
+          )
         }
       >
         {t.telegramBots.offer.tip({ name: instance.name })}

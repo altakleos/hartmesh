@@ -189,6 +189,7 @@ export default function ChatPage() {
     isHistoryLoading,
     historyLoadFailed,
     replyIssues,
+    stoppedBeforeReply,
     messageTimes,
     hasMoreHistory,
     loadMoreHistory,
@@ -450,6 +451,7 @@ export default function ChatPage() {
         },
         undefined,
         {
+          callerReportsAdmissionFailure: true,
           additionalKwargs: {
             hide_from_ui: true,
             human_input_response: response,
@@ -609,7 +611,7 @@ export default function ChatPage() {
                   ) : null
                 }
               />
-              <main className="flex min-h-0 max-w-full grow flex-col">
+              <div className="flex min-h-0 max-w-full grow flex-col">
                 {conversationLoad === "failed" ? (
                   <ConversationLoadNotice />
                 ) : (
@@ -686,6 +688,7 @@ export default function ChatPage() {
                                 thread={thread}
                                 enableConversationOutline
                                 replyIssues={replyIssues}
+                                stoppedBeforeReply={stoppedBeforeReply}
                                 hasMoreHistory={hasMoreHistory}
                                 loadMoreHistory={loadMoreHistory}
                                 isHistoryLoading={isHistoryLoading}
@@ -952,7 +955,7 @@ export default function ChatPage() {
                     </div>
                   </>
                 )}
-              </main>
+              </div>
             </div>
           </ChatBox>
         </SidecarProvider>

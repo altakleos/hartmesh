@@ -14,11 +14,29 @@ export const DialogHistory = createContext<{
   contains: (layer: string) => boolean;
 } | null>(null);
 
+const STANDALONE_LAYER = "workspaceDialogLayer";
+const standaloneHistory = {
+  open(layer: string) {
+    window.history.pushState(
+      { ...window.history.state, [STANDALONE_LAYER]: layer },
+      "",
+    );
+  },
+  top(): string | undefined {
+    return window.history.state?.[STANDALONE_LAYER] as string | undefined;
+  },
+  contains(layer: string) {
+    return standaloneHistory.top() === layer;
+  },
+};
+
 export function useDialogHistory(
   open: boolean | undefined,
   onClose: ((open: boolean) => void) | undefined,
+  standalone = false,
 ) {
-  const context = useContext(DialogHistory);
+  const provided = useContext(DialogHistory);
+  const context = provided ?? (standalone ? standaloneHistory : null);
   const layer = useId();
   const activation = useRef(0);
   const close = useRef(onClose);

@@ -1,18 +1,29 @@
 "use client";
 
-import { CheckIcon, DownloadIcon, Loader2Icon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import {
+  CheckIcon,
+  DownloadIcon,
+  Loader2Icon,
+  TriangleAlertIcon,
+} from "lucide-react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Progress } from "@/components/ui/progress";
+import { ProviderSupportLink } from "@/components/workspace/instances/execution-notice";
 import {
   AccountExportBusyError,
   AccountExportUnavailableError,
@@ -23,24 +34,36 @@ import {
   useStartAccountExport,
   type AccountExportStatus,
 } from "@/core/account-export";
+import { useAuth } from "@/core/auth/AuthProvider";
+import { useBranding } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
-import { formatUploadSize } from "@/core/uploads/file-validation";
+import { cn } from "@/lib/utils";
 
 type Translations = ReturnType<typeof useI18n>["t"]["accountExport"];
 
-function messageFor(error: unknown, t: Translations): string {
-  if (error instanceof AccountExportBusyError) return t.busy;
-  if (error instanceof AccountExportUnavailableError) return t.unavailable;
-  return t.failed;
-}
-
-/** A time the person reads: the hour alone today, with the date on another day. */
-function whenLabel(value: string, locale: string): string {
+function whenLabel(value: string, locale: string) {
   const when = new Date(value);
-  const today = when.toDateString() === new Date().toDateString();
-  return today
+  return when.toDateString() === new Date().toDateString()
     ? when.toLocaleTimeString(locale, { timeStyle: "short" })
     : when.toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" });
+}
+
+function partSize(bytes: number, locale: string, t: Translations) {
+  if (bytes < 1_000_000) return t.lessThanMB;
+  const gigabytes = bytes >= 1_000_000_000;
+  const amount = new Intl.NumberFormat(locale, {
+    maximumFractionDigits: gigabytes ? 1 : 0,
+  }).format(bytes / (gigabytes ? 1_000_000_000 : 1_000_000));
+  return gigabytes ? t.gigabytes(amount) : t.megabytes(amount);
+}
+
+function Contents({ t }: { t: Translations }) {
+  return (
+    <div className="space-y-2 text-sm">
+      <p>{t.description}</p>
+      <p>{t.onlyYours}</p>
+    </div>
+  );
 }
 
 function Building({
@@ -52,30 +75,24 @@ function Building({
 }) {
   const { progress } = status;
   const percent = accountExportPercent(progress);
-  // Nothing is counted until the Gateway has found what to export.
-  const counted = progress.conversations_total + progress.files_total > 0;
   return (
-    <div className="flex flex-col gap-3">
-      <p className="flex items-center gap-2 text-sm">
-        <Loader2Icon className="size-4 animate-spin" aria-hidden />
-        {t.preparing}
-      </p>
+    <div className="space-y-3">
+      <p className="text-sm font-semibold">{t.preparing}</p>
       <Progress
         value={percent}
         aria-label={t.preparing}
         aria-valuetext={`${percent}%`}
+        aria-valuenow={percent}
       />
-      {counted && (
-        <p className="text-muted-foreground text-xs tabular-nums">
-          {t.conversationsProgress(
-            progress.conversations_done,
-            progress.conversations_total,
-          )}
-          {progress.files_total > 0 &&
-            ` · ${t.filesProgress(progress.files_done, progress.files_total)}`}
-        </p>
-      )}
-      <p className="text-muted-foreground text-sm">{t.closeAnytime}</p>
+      <p className="text-muted-foreground text-sm tabular-nums">
+        {t.conversationsProgress(
+          progress.conversations_done,
+          progress.conversations_total,
+        )}
+        {" · "}
+        {t.filesProgress(progress.files_done, progress.files_total)}
+      </p>
+      <p className="text-sm">{t.keepsGoing}</p>
     </div>
   );
 }
@@ -91,74 +108,133 @@ function Ready({
 }) {
   const count = status.parts.length;
   return (
-    <div className="flex flex-col gap-3">
-      <p className="text-sm">
-        {status.state === "downloaded" ? t.allDownloaded : t.ready}
-      </p>
-      <p className="text-muted-foreground text-sm">
-        {t.includesUpTo(whenLabel(status.started_at, locale))}
-      </p>
-      {count > 1 && (
-        <p className="text-muted-foreground text-sm">{t.multiPart}</p>
-      )}
-      <ul className="flex flex-col gap-2">
+    <div className="space-y-3">
+      <div className="bg-ok-bg flex gap-2 rounded-lg p-3 text-sm">
+        <CheckIcon className="text-ok mt-0.5 size-4 shrink-0" aria-hidden />
+        <p>{t.ready(whenLabel(status.started_at, locale))}</p>
+      </div>
+      <ul className="divide-y border-y">
         {status.parts.map((part) => (
-          <li key={part.number} className="flex flex-wrap items-center gap-3">
-            <Button asChild variant={part.downloaded ? "outline" : "default"}>
-              {/* A plain link: the browser saves it and shows its own progress, however large. */}
-              <a href={urlOfAccountExportPart(part.number)} download>
-                <DownloadIcon />
-                {count > 1 ? t.downloadPart(part.number, count) : t.download}
+          <li
+            key={part.number}
+            className="flex min-w-0 items-center justify-between gap-2 py-2"
+          >
+            <div className="min-w-0 text-sm">
+              <p className="font-medium">
+                {count === 1 ? t.singleFile : t.part(part.number, count)}
+              </p>
+              <p className="text-muted-foreground text-xs tabular-nums">
+                {partSize(part.size, locale, t)}
+              </p>
+            </div>
+            <Button
+              asChild
+              variant={part.downloaded ? "outline" : "default"}
+              className="min-w-0 whitespace-normal"
+            >
+              <a
+                href={urlOfAccountExportPart(part.number)}
+                download
+                aria-label={
+                  count === 1 ? t.download : t.downloadPart(part.number, count)
+                }
+              >
+                <DownloadIcon aria-hidden />
+                {part.downloaded ? t.downloaded : t.download}
               </a>
             </Button>
-            <span className="text-muted-foreground text-xs tabular-nums">
-              {formatUploadSize(part.size)}
-            </span>
-            {part.downloaded && (
-              <span className="text-muted-foreground flex items-center gap-1 text-xs">
-                <CheckIcon className="size-3" aria-hidden />
-                {t.downloaded}
-              </span>
-            )}
           </li>
         ))}
       </ul>
+      {count > 1 && <p className="text-sm">{t.multiPart(count)}</p>}
+      <p className="text-muted-foreground text-sm">
+        {status.state === "downloaded"
+          ? t.allDownloaded
+          : status.expires_at === null
+            ? t.keptWhileDownloading
+            : t.availableUntil(
+                new Date(status.expires_at).toDateString() ===
+                  new Date().toDateString()
+                  ? t.todayAt(whenLabel(status.expires_at, locale))
+                  : whenLabel(status.expires_at, locale),
+              )}
+      </p>
       {status.skipped > 0 && (
         <p className="text-muted-foreground text-sm">
           {t.skipped(status.skipped)}
         </p>
       )}
-      {status.state === "ready" && (
-        <p className="text-muted-foreground text-xs">
-          {status.expires_at === null
-            ? t.keptWhileDownloading
-            : t.availableUntil(whenLabel(status.expires_at, locale))}
-        </p>
-      )}
+      <details className="border-t">
+        <summary className="control-target cursor-pointer content-center text-sm font-medium">
+          {t.whatIsInside}
+        </summary>
+        <Contents t={t} />
+      </details>
     </div>
   );
 }
 
-function Alert({ children }: { children: ReactNode }) {
+function Alert({
+  children,
+  warning = false,
+}: {
+  children: ReactNode;
+  warning?: boolean;
+}) {
   return (
-    <p className="text-destructive text-sm" role="alert">
-      {children}
-    </p>
+    <div
+      role="alert"
+      className={cn(
+        "flex gap-2 rounded-lg p-3 text-sm",
+        warning ? "bg-warn-bg text-warn" : "bg-bad-bg text-bad",
+      )}
+    >
+      <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+      <div className="min-w-0 space-y-1">{children}</div>
+    </div>
   );
 }
 
-/**
- * *Download all my data*: the person prepares one download of all of their
- * own work, follows it while the Gateway builds it, then downloads it. The
- * Gateway keeps the export, so closing the dialog or reloading the page
- * loses nothing: opening it again picks the same export up.
- */
+function AdministratorSpaceNotice() {
+  const { t } = useI18n();
+  const { providerName, supportURL } = useBranding({ enabled: false });
+  return (
+    <>
+      <p>
+        {t.accountExport.noSpaceAdmin(
+          providerName ?? t.agentInstances.providerFallback,
+        )}
+      </p>
+      <ProviderSupportLink
+        provider={providerName}
+        supportURL={supportURL}
+        className="control-target inline-flex items-center"
+      />
+    </>
+  );
+}
+
+function NoSpace() {
+  const { t } = useI18n();
+  const { user } = useAuth();
+  return user?.system_role === "admin" ? (
+    <AdministratorSpaceNotice />
+  ) : (
+    <p>{t.accountExport.noSpace}</p>
+  );
+}
+
+/** Follow the Gateway-owned export while the sheet is open. */
 export function AccountExportDialog({
   open,
   onOpenChange,
+  returnFocus,
+  standaloneHistory = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  returnFocus?: RefObject<HTMLElement | null>;
+  standaloneHistory?: boolean;
 }) {
   const { t: all, locale } = useI18n();
   const t = all.accountExport;
@@ -167,40 +243,56 @@ export function AccountExportDialog({
   const discard = useDiscardAccountExport();
   const [startError, setStartError] = useState<unknown>(null);
   const [deleteFailed, setDeleteFailed] = useState(false);
-  // Whether this opening saw an export that has since gone without the person deleting it.
+  const [outcome, setOutcome] = useState<"stopped" | "deleted" | null>(null);
   const [seen, setSeen] = useState(false);
+  const prepareButton = useRef<HTMLButtonElement>(null);
   const status = query.data;
-  if (status && !seen) {
-    setSeen(true);
-  }
+  if (status && !seen) setSeen(true);
 
-  const prepare = () => {
+  useLayoutEffect(() => {
+    if (outcome && !status) prepareButton.current?.focus();
+  }, [outcome, status]);
+
+  function prepare() {
     setStartError(null);
     setSeen(false);
-    start.mutate(undefined, { onError: (error) => setStartError(error) });
-  };
-  const remove = () => {
+    setOutcome(null);
+    start.mutate(undefined, { onError: setStartError });
+  }
+
+  function remove() {
     setDeleteFailed(false);
+    const result = status?.state === "building" ? "stopped" : "deleted";
     discard.mutate(undefined, {
-      onSuccess: () => setSeen(false),
+      onSuccess: () => {
+        setSeen(false);
+        setOutcome(result);
+      },
       onError: () => setDeleteFailed(true),
     });
-  };
+  }
 
-  let body: ReactNode = null;
+  const retryStart = (
+    <Button type="button" onClick={prepare} disabled={start.isPending}>
+      {t.tryAgain}
+    </Button>
+  );
+  let body: ReactNode;
   let footer: ReactNode = null;
   if (query.isError && !status) {
-    // A poll that fails while an export is shown keeps showing it: the next one will do.
+    const unavailable = query.error instanceof AccountExportUnavailableError;
     body = (
       <Alert>
-        {query.error instanceof AccountExportUnavailableError
-          ? t.unavailable
-          : t.loadFailed}
+        <p>{unavailable ? t.unavailable : t.loadFailed}</p>
       </Alert>
     );
-    if (!(query.error instanceof AccountExportUnavailableError)) {
+    if (!unavailable) {
       footer = (
-        <Button variant="outline" onClick={() => void query.refetch()}>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => void query.refetch()}
+        >
           {t.tryAgain}
         </Button>
       );
@@ -210,71 +302,118 @@ export function AccountExportDialog({
       <Loader2Icon
         className="size-4 animate-spin"
         role="status"
-        aria-label={t.preparing}
+        aria-label={all.common.loading}
       />
     );
+  } else if (startError instanceof AccountExportUnavailableError) {
+    body = (
+      <Alert>
+        <p>{t.unavailable}</p>
+      </Alert>
+    );
+  } else if (startError instanceof AccountExportBusyError) {
+    body = (
+      <Alert warning>
+        <p>{t.busy}</p>
+      </Alert>
+    );
+    footer = retryStart;
+  } else if (startError || status?.state === "failed") {
+    body = (
+      <Alert>
+        {!startError && status?.error?.code === "no_space" ? (
+          <NoSpace />
+        ) : (
+          <p>{t.failed}</p>
+        )}
+      </Alert>
+    );
+    footer = retryStart;
   } else if (!status) {
     body = (
-      <>
-        {startError ? (
-          <Alert>{messageFor(startError, t)}</Alert>
-        ) : (
-          seen && <p className="text-sm">{t.gone}</p>
-        )}
+      <div className="space-y-3">
+        <p
+          role="status"
+          className={outcome ? "text-ok flex gap-2 text-sm" : "sr-only"}
+        >
+          {outcome && (
+            <>
+              <CheckIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+              {t[outcome]}
+            </>
+          )}
+        </p>
+        {seen && !outcome && <p className="text-sm">{t.gone}</p>}
+        <Contents t={t} />
         <p className="text-muted-foreground text-sm">{t.closeAnytime}</p>
-      </>
+      </div>
     );
     footer = (
-      <Button onClick={prepare} disabled={start.isPending}>
-        {start.isPending && <Loader2Icon className="animate-spin" />}
+      <Button
+        ref={prepareButton}
+        type="button"
+        onClick={prepare}
+        disabled={start.isPending}
+      >
         {t.start}
       </Button>
     );
   } else if (status.state === "building") {
     body = <Building status={status} t={t} />;
     footer = (
-      <Button variant="outline" onClick={remove} disabled={discard.isPending}>
+      <Button
+        type="button"
+        variant="outline"
+        onClick={remove}
+        disabled={discard.isPending}
+      >
         {t.stop}
-      </Button>
-    );
-  } else if (status.state === "failed") {
-    body = (
-      <Alert>
-        {startError
-          ? messageFor(startError, t)
-          : status.error?.code === "no_space"
-            ? t.noSpace
-            : t.failed}
-      </Alert>
-    );
-    footer = (
-      <Button onClick={prepare} disabled={start.isPending}>
-        {t.tryAgain}
       </Button>
     );
   } else {
     body = <Ready status={status} t={t} locale={locale} />;
     footer = (
-      <Button variant="outline" onClick={remove} disabled={discard.isPending}>
+      <Button
+        type="button"
+        variant="destructive"
+        onClick={remove}
+        disabled={discard.isPending}
+      >
         {t.deleteNow}
       </Button>
     );
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[480px]">
-        <DialogHeader>
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      standaloneHistory={standaloneHistory}
+    >
+      <DialogContent
+        returnFocus={returnFocus}
+        aria-describedby={undefined}
+        className="account-export-sheet flex min-w-0 flex-col gap-0 [overflow-wrap:anywhere] md:max-w-[520px]"
+      >
+        <DialogHeader className="shrink-0 border-b">
           <DialogTitle>{t.title}</DialogTitle>
-          <DialogDescription>{t.description}</DialogDescription>
         </DialogHeader>
-        <p className="text-muted-foreground text-sm">{t.onlyYours}</p>
-        {/* Read out as it changes: preparing, then ready. */}
-        <div aria-live="polite" className="flex flex-col gap-3">
+        <div
+          aria-live="polite"
+          className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto overscroll-contain pt-3 pb-4"
+        >
           {body}
-          {deleteFailed && <Alert>{t.deleteFailed}</Alert>}
+          {deleteFailed && (
+            <Alert>
+              <p>{t.deleteFailed}</p>
+            </Alert>
+          )}
         </div>
-        {footer && <DialogFooter>{footer}</DialogFooter>}
+        {footer && (
+          <DialogFooter className="shrink-0 border-t [&>*]:w-full md:[&>*]:w-auto">
+            {footer}
+          </DialogFooter>
+        )}
       </DialogContent>
     </Dialog>
   );

@@ -30,6 +30,7 @@ class Preferences(BaseModel):
     # ``channel_connections.notification_locale``.
     locale: NotificationLocale | None = None
     first_reply_completed: bool | None = None
+    theme_id: Annotated[str, StringConstraints(max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")] | None = None
 
 
 async def _owner(request: Request, expected_user: str) -> str:

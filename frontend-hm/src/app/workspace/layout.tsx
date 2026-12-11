@@ -1,6 +1,7 @@
 import { type Metadata } from "next";
 import { redirect } from "next/navigation";
 
+import { GatewayOfflineFallback } from "@/components/workspace/gateway-offline-fallback";
 import { RedirectToLogin } from "@/components/workspace/redirect-to-login";
 import { WorkspaceAuthProvider } from "@/components/workspace/workspace-auth-provider";
 import { getServerSideUser } from "@/core/auth/server";
@@ -63,7 +64,15 @@ export default async function WorkspaceLayout({
   }
 
   return (
-    <RuntimeProductProvider initialLocale={locale} snapshot={snapshot}>
+    <RuntimeProductProvider
+      initialLocale={locale}
+      snapshot={snapshot}
+      offlineFallback={
+        result.tag === "gateway_unavailable" ? (
+          <GatewayOfflineFallback />
+        ) : undefined
+      }
+    >
       {content}
     </RuntimeProductProvider>
   );

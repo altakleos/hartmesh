@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.build.json",
+  "compilerOptions": {
+    "paths": {
+      "@/*": ["./src/*"],
+      "@/core/appearance/theme-catalogue-data": [
+        "./tests/fixtures/theme-catalogue-data.ts"
+      ]
+    }
+  }
+}

@@ -5,13 +5,14 @@ from __future__ import annotations
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.gateway.provider_keys.cipher import ProviderKeyCipher, UnreadableProviderKey
 from deerflow.agent_instances.contract import Refusal
 from deerflow.mcp.service_catalog import ServiceCatalog
+from deerflow.mcp.service_host_binding import client_hosts, connection_hosts
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ServiceConnectionRow, ServiceSignInRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
 
@@ -112,6 +113,23 @@ class ConnectionStore:
             return None
         values = {column: value.key for column, _, value in inspected}
         return values["access_token_enc"], values.get("refresh_token_enc")
+
+    def bind_legacy_credentials(self) -> tuple[int, int]:
+        """Record the first known hosts without overwriting a credential issuance."""
+        if self.sessions is None:
+            return 0, 0
+        connection_count = client_count = 0
+        provided = {}
+        with self.transaction(write=True) as session:
+            for entry in self.catalog.valid_entries():
+                connection_count += session.execute(update(ServiceConnectionRow).where(ServiceConnectionRow.service_id == entry.id, ServiceConnectionRow.issued_hosts.is_(None)).values(issued_hosts=connection_hosts(entry))).rowcount
+                if entry.client == "provided":
+                    provided[entry.client_key] = client_hosts(entry)
+            for client_key, hosts in provided.items():
+                client_count += session.execute(
+                    update(ConnectionClientRow).where(ConnectionClientRow.client_key == client_key, ConnectionClientRow.source == "provided", ConnectionClientRow.issued_hosts.is_(None)).values(issued_hosts=hosts)
+                ).rowcount
+        return connection_count, client_count
 
     def sweep(self) -> int:
         """Retire expired verifier rows and rewrap previous ciphertext with the original write fences."""

@@ -332,17 +332,16 @@ and provider slots never use tenant fields. Default mode retains `ui.product_nam
 and the legacy name API. Keep strict and legacy name validation separate. Retain admitted identity on
 failure; fresh failures show unavailable. See [contract](../docs/RUNTIME_PRODUCT_IDENTITY.md).
 
-About waits for authenticated feature discovery, then displays the operator’s
-Markdown when present. A deliberately empty override stays empty. The built-in
-panel is the fallback when the response omits the override.
+About waits for the reader and feature discovery, shows the version, and
+shows provider support and Markdown only to administrators. Keep sign-in
+provider names separate. Account reuses existing sign-in, password and export APIs.
 
 `useBranding` selects provider support from authenticated feature discovery and
 prefers the configured public provider identity. Workspace copy and the built-in
 About panel use the product identity.
-Sign-in and setup show the public product identity. Support links use validated
-HTTPS with no referrer. Sidebar names, logos, initials and menu labels use only
-the product identity. Client document titles show the page name until feature
-discovery answers, then append the deployment's product name.
+[Auth UI](../docs/repository-guidance-details.md#authentication-ui) shows public
+product identity. Support links use validated HTTPS without a referrer. Sidebar
+branding uses product identity. Titles append the product name after discovery.
 Keep session recovery and the index's pure route control outside private admission.
 Uncertain SSR auth keeps the provider path; new SSR scope conflicts retire it
 until a full reload, including when later SSR responses become uncertain again.
@@ -434,10 +433,9 @@ tokens. Stop captures its attempt and blocks new sends. A failed cancellation
 remains uncertain. Propagate text/file admission errors to PromptInput. Clear
 drafts/references and release captured browser Files only on confirmed admission.
 
-About owns the support link for configured and legacy providers. Browser-mocked Playwright suites use
-`tests/fixtures/product-gateway.mjs` for product identity and explicit legacy selection (other routes 503);
-retain real-service outage checks. See the
-[runtime contract](../docs/RUNTIME_PRODUCT_IDENTITY.md).
+Browser-mocked Playwright suites use `tests/fixtures/product-gateway.mjs` for
+identity and legacy selection (other routes 503). Retain real outage checks per
+the [runtime contract](../docs/RUNTIME_PRODUCT_IDENTITY.md).
 
 An admitted composer send anchors its visible human row until reader input.
 History, replay and busy-run inputs never initiate that anchor.
@@ -453,8 +451,8 @@ before still opens and continues. Undo sends the exact receipt and created IDs. 
 turns by verified thread seed IDs. Bind continued upload paths to account, thread and confirmed
 answerer. Retry the same transport request. A new answerer needs a new click.
 
-Settings uses scoped URL history for sections and nested dialogs. Rows reuse
-section queries and permissions. Connections and chat reconnect cards share
+Settings scopes section and dialog history. The export sheet can stand alone in
+history. Settings rows reuse section queries and permissions. Connections and chat reconnect cards share
 account and role queries. Only the workspace return handler consumes sign-in
 outcomes. Render service details as text. Add by address keeps the MCP config API.
 

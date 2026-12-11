@@ -107,6 +107,7 @@ const adminOnlyMessages = new Set([
   "connections.setup.removeBody",
   "connections.setup.wait",
   "connections.setup.refused",
+  "connections.services.setup.service-moved",
 ]);
 const setupGuide =
   /^connections\.setup\.(?:google|hubspot)\.(?:[1-9]\d*|note)$/;

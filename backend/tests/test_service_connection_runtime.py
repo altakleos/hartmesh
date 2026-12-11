@@ -22,6 +22,7 @@ from app.connections.store import ConnectionStore
 from deerflow.config.extensions_config import McpServerConfig
 from deerflow.mcp import service_connections as runtime
 from deerflow.mcp.service_catalog import ServiceCatalog, ServiceEntry, load_service_catalog
+from deerflow.mcp.service_host_binding import client_hosts, connection_hosts
 from deerflow.persistence.postgres_schema import dsn_with_search_path
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow
 from deerflow.persistence.user.access import DisabledIdentityRow, RoleLimitRow
@@ -58,6 +59,7 @@ def installation(tmp_path, monkeypatch, request):
                         client_id=stub.client_id,
                         client_secret_enc=cipher.wrap(f"connection-client:{entry.client_key}:secret", stub.client_secret),
                         source="provided",
+                        issued_hosts=client_hosts(entry),
                         redirect_uri="https://product.test/api/connections/callback",
                         set_by="admin",
                         set_at=now,
@@ -67,6 +69,7 @@ def installation(tmp_path, monkeypatch, request):
                 ServiceConnectionRow(
                     id=row_id,
                     service_id=profile,
+                    issued_hosts=connection_hosts(entry),
                     scope="company",
                     method=method,
                     client_id=stub.client_id if method == "sign-in" else None,
