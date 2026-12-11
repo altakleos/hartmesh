@@ -4,6 +4,12 @@ import { usePathname } from "next/navigation";
 
 import { useI18n } from "@/core/i18n/hooks";
 
+export function findWorkspaceMessageBox(content: HTMLElement) {
+  return content.querySelector<HTMLElement>(
+    "[data-message-box]:not(:disabled, [aria-disabled=true])",
+  );
+}
+
 export function WorkspaceSkipLink() {
   const { t } = useI18n();
   const pathname = usePathname();
@@ -18,11 +24,7 @@ export function WorkspaceSkipLink() {
       onClick={(event) => {
         const content = document.getElementById("workspace-content");
         if (!content) return;
-        const composer = hasComposer
-          ? content.querySelector<HTMLElement>(
-              "[data-message-box]:not(:disabled, [aria-disabled=true])",
-            )
-          : null;
+        const composer = hasComposer ? findWorkspaceMessageBox(content) : null;
         event.preventDefault();
         (composer ?? content).focus();
       }}

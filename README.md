@@ -346,7 +346,10 @@ actions. Older page/action contracts remain supported. See the
 [extension storage contract](docs/STORAGE_SPACES.md#extension-storage-contract).
 
 In an ordinary conversation, Tab to a returned file's name and press Enter or
-Space to open its preview. Closing the preview returns focus to that file.
+Space to open its preview. On wide screens, keyboard focus moves to the preview's
+Close button. Closing the preview returns focus to the file. Canceling the
+conversation's delete question returns focus to the menu opener. Deleting the
+open conversation moves focus to the New chat message box.
 
 Editable artifact previews capture at most 2 MiB so their SHA-256 and byte ranges
 describe the same bytes. Larger artifacts stream from one opened file without a
@@ -2295,6 +2298,10 @@ cleanup when migrating from legacy metadata credentials.
 
 ##### Telegram bots
 
+Closing a completed Telegram setup focuses **Open in Telegram** on the bot card
+when it has replaced the setup button. Renewing an expired link focuses
+**Open the chat**.
+
 When Telegram is ready, **Connect Telegram** opens a step-by-step setup. The
 current bot and step are restored when you return from the Telegram app. If
 your company has not set up Telegram and you have no bots, Settings explains
@@ -3985,6 +3992,11 @@ Backend response cleanup preserves unrelated tag names such as `<think-tank>` an
 
 Click or tap an empty part of the message box to focus the draft, including when a slash skill is selected.
 
+If you press Stop before a reply begins, the conversation offers Ask again under
+your message. Reloading a stopped New chat restores the text as a draft.
+If a send fails while you are typing a new draft, the message box puts the
+failed message first and keeps the new text below it.
+
 The Web UI composer can polish draft input before sending. The rewrite runs as a short Gateway LLM request using the `input_polish` model configuration, keeps slash skill prefixes such as `/data-analysis`, and only replaces the local draft after the user clicks the polish button; it does not create a thread run or persist a message.
 
 Input polishing, follow-up suggestions, background project-file summaries, the
@@ -4024,6 +4036,9 @@ Streaming Markdown responses animate only newly arrived words; text that is alre
 
 Checkboxes and radio buttons keep compact marks in the web interface, with pressable labels and larger targets on touch screens. Settings sections use the same target sizing. The sidebar exposes recent chats as a single list for assistive technology.
 
+Recent synth chats show the conversation title above the synth's name. A
+colleague's conversation also shows their display name or sign-in address.
+
 In the Web UI, completed assistant turns can be branched into a new main conversation. Automatically inherited branch titles use the next free language-neutral numeric suffix (`Title (2)`, then `Title (3)` for another sibling or a branch of the numbered conversation) so generated sibling titles remain distinct without persisting a locale-specific label; matching explicit or renamed sibling titles also reserve their displayed suffix even though they carry no generated sequence metadata. An explicit API title is preserved. Renaming a branch clears its generated sequence, so its next automatic branch starts from the renamed title at `(2)`. Recent chats also groups loaded branches directly beneath a loaded parent with subtle tree connectors. Missing parents, malformed or cyclic lineage, and branches in a different pinned state stay visible at the top level instead of being hidden or moved across the pinned boundary. The new thread starts from that turn's checkpoint and keeps the preceding replay checkpoint, so the branched response can be regenerated immediately. The latest response can also be regenerated after an interruption, even when its streamed partial text never reached a checkpoint. Stopping mid-answer retains the assistant text that was already streamed in the thread's message feed, so refreshing no longer discards visible progress; that partial text remains outside authoritative completed checkpoint state. Regenerating the latest response preserves the thread's current title, including a title you renamed manually after the original response. Legacy or imported histories without checkpoint parent links use a bounded chronological fallback; if no earlier replay checkpoint exists, branching still succeeds with the legacy single-checkpoint shape, while regeneration remains unavailable for that inherited response. Existing single-checkpoint branches are left unchanged rather than attempting an unsafe checkpoint copy. Because workspace files are not checkpointed, the branch only receives a best-effort copy of the current workspace when you branch from the latest turn; branching from an older turn keeps just the restored message history so the branch never inherits files that were created in a later part of the conversation.
 
 Branches preserve the source conversation's valid agent selection. A branch of a legacy conversation with an invalid agent ID uses the lead agent instead.
@@ -4034,6 +4049,9 @@ Copy and a More menu for asking again, editing your message and branching.
 Use Show the steps to see the work behind an answer. Wide tables keep their
 first column in view, and returned files have separate open and download controls.
 A conversation that fails to load offers a reload action in place of the message box.
+If an earlier page fails to load, try again above the messages you can already
+read. Pinning failures stay in the conversation menu. A failed answer stays
+beside its question with your choices and text preserved.
 
 While a response streams, reasoning-only messages stay in the processing panel, including Anthropic thinking blocks. Once answer content arrives alongside reasoning, it appears in an assistant bubble.
 

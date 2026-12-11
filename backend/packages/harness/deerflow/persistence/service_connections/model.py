@@ -25,12 +25,12 @@ class ConnectionClientRow(Base):
     client_key: Mapped[str] = mapped_column(String(64), primary_key=True)
     client_id: Mapped[str] = mapped_column(String(255))
     client_secret_enc: Mapped[str | None] = mapped_column(Text)
-    issued_hosts: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
     source: Mapped[str] = mapped_column(String(16))
     redirect_uri: Mapped[str] = mapped_column(String(512))
     refused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     set_by: Mapped[str] = mapped_column(String(128))
     set_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    issued_hosts: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
 
 
 class ServiceConnectionRow(Base):
@@ -60,13 +60,13 @@ class ServiceConnectionRow(Base):
     state_since: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     access_token_enc: Mapped[str] = mapped_column(Text)
     refresh_token_enc: Mapped[str | None] = mapped_column(Text)
-    issued_hosts: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
     access_expires_at: Mapped[float | None] = mapped_column(Double)
     last_ok_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     version: Mapped[int] = mapped_column(BigInteger, default=1)
     refresh_lease_owner: Mapped[str | None] = mapped_column(String(36))
     refresh_lease_until: Mapped[float | None] = mapped_column(Double)
+    issued_hosts: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
 
 
 class ServiceSignInRow(Base):

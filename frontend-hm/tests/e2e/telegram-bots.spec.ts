@@ -350,6 +350,66 @@ test.describe("Telegram bots", () => {
     );
   });
 
+  test(
+    "closing completed setup focuses the connected bot's first action",
+    { tag: "@phone" },
+    async ({ page }) => {
+      const state = await mockTelegram(page, {
+        answers: {
+          "POST ": () => {
+            state.bots = [bot({ ...WAITING })];
+            state.settings = SETTINGS;
+            return [201, { bot: state.bots[0], connect: CONNECT }];
+          },
+        },
+      });
+      await openSetup(page);
+      await openCreateStep(page);
+      await openPasteStep(page);
+      await paste(page, TOKEN);
+      const setup = page.locator(".telegram-setup-dialog");
+      await expect(setup.getByRole("link", { name: OPEN_CHAT })).toBeVisible();
+      state.bots = [bot()];
+      await expect(
+        setup.getByRole("heading", {
+          name: strings.setup.done.title({ name: NAME }),
+        }),
+      ).toBeFocused({ timeout: 10_000 });
+      await page.keyboard.press("Escape");
+      await expect(setup).toHaveCount(0);
+      await expect(
+        page.locator('[data-telegram-target="chat"]').getByRole("link", {
+          name: strings.action.open,
+          exact: true,
+        }),
+      ).toBeFocused();
+    },
+  );
+
+  test(
+    "replacing an expired setup link focuses Open the chat",
+    { tag: "@phone" },
+    async ({ page }) => {
+      const state = await mockTelegram(page, {
+        bots: [bot({ ...WAITING, connect_expires_at: "2020-01-01T00:00:00Z" })],
+        answers: {
+          "POST /link-a/connect": () => {
+            state.bots = [bot({ ...WAITING })];
+            return [200, CONNECT];
+          },
+        },
+      });
+      await page.goto(`${DEEP_LINK}&telegram=chat&telegram_setup=1`);
+      const setup = page.locator(".telegram-setup-dialog");
+      const renew = setup.getByRole("button", { name: strings.action.newLink });
+      await renew.click();
+      const link = setup.getByRole("link", { name: OPEN_CHAT });
+      await expect(link).toHaveAttribute("href", CONNECT.url);
+      await expect(link).toBeFocused();
+      await expect(renew).toHaveCount(0);
+    },
+  );
+
   test("QR codes at desktop width only", async ({ page }) => {
     const images: string[] = [];
     page.on("request", (request) => {

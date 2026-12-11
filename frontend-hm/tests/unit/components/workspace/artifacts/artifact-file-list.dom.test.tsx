@@ -117,10 +117,11 @@ describe("ArtifactFileList preview control", () => {
     expect(
       screen.getByRole("button", { name: "Open data.csv, CSV file" }),
     ).toBeTruthy();
-    fireEvent.click(opener);
+    fireEvent.click(opener, { detail: 1 });
     expect(artifactState.openPreviewFrom).toHaveBeenCalledExactlyOnceWith(
       files[0],
       opener,
+      "pointer",
     );
     const clickDownload = rs
       .spyOn(HTMLAnchorElement.prototype, "click")

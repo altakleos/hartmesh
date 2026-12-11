@@ -241,7 +241,12 @@ export function TelegramBotRow({
               variant={key === "action.openChat" ? "default" : "outline"}
               className={`${WRAPS} flex-1 min-[1024px]:flex-none`}
             >
-              <a href={href} target="_blank" rel="noopener noreferrer">
+              <a
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-telegram-open={key === "action.open" ? "" : undefined}
+              >
                 {label(key)}
                 <ExternalLinkIcon aria-hidden />
               </a>

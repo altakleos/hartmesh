@@ -105,7 +105,10 @@ import { useComposerImports } from "@/core/threads/composer-imports";
 import { useComposerReferences } from "@/core/threads/composer-references";
 import { useComposerStorageRefusal } from "@/core/threads/composer-storage";
 import type { ImportDestination } from "@/core/threads/conversation-file-import";
-import { useThreadTokenUsage } from "@/core/threads/hooks";
+import {
+  ThreadSubmissionStoppedBeforeReply,
+  useThreadTokenUsage,
+} from "@/core/threads/hooks";
 import type {
   AgentThreadRunRefusal,
   ComposerSendFailure,
@@ -1486,6 +1489,13 @@ export function InputBox({
       const quoteIds = quotes.map((quote) => quote.id);
       const quoteContexts = quotes.map((quote) => quote.context);
       pendingDraftSubmissionKeyRef.current = draftKey;
+      const draftOwner = draftRenderRef.current.owner;
+      const submittedRevision = editRevision.current;
+      const submittedText = textInput.value;
+      let hidSubmittedText = false;
+      const ownsDraft = () => draftRenderRef.current.owner === draftOwner;
+      const ownsSubmittedDraft = () =>
+        ownsDraft() && editRevision.current === submittedRevision;
       const selectedReferences = references.references;
       const submitOptions: InputBoxSubmitOptions = {
         ...(selectedReferences.length
@@ -1515,6 +1525,22 @@ export function InputBox({
               ],
             }
           : {}),
+        onVisible: () => {
+          if (
+            !ownsSubmittedDraft() ||
+            latestInputText.current !== submittedText
+          )
+            return;
+          const draft = {
+            text: submittedText,
+            skillName: draftRenderRef.current.skillName ?? null,
+          };
+          invalidateDraftSaveTimer();
+          latestDraftRef.current = { key: draftKey, draft };
+          writeComposerDraft(getSessionComposerDraftStorage(), draftKey, draft);
+          hidSubmittedText = true;
+          setTextInput("");
+        },
         // Clear one-time state only once the send genuinely proceeds. If the
         // send is dropped by the in-flight guard, `onSent` never fires.
         onSent: () => {
@@ -1538,11 +1564,32 @@ export function InputBox({
         editRevision.current,
       );
       agentRefused.capture(message.text, textInput.value, editRevision.current);
-      return onSubmit?.(message, submitOptions);
+      return Promise.resolve(onSubmit?.(message, submitOptions)).catch(
+        (error: unknown) => {
+          if (hidSubmittedText && ownsDraft()) {
+            if (error instanceof ThreadSubmissionStoppedBeforeReply) {
+              if (draftThreadId !== "new" && ownsSubmittedDraft()) {
+                pendingDraftSubmissionKeyRef.current = null;
+                latestDraftRef.current = null;
+                clearComposerDraft(getSessionComposerDraftStorage(), draftKey);
+              }
+            } else {
+              const newerText = latestInputText.current;
+              if (!newerText) {
+                setTextInput(submittedText);
+              } else if (submittedText && newerText !== submittedText) {
+                setTextInput(`${submittedText}\n\n${newerText}`);
+              }
+            }
+          }
+          throw error;
+        },
+      );
     },
     [
       context,
       draftKey,
+      draftThreadId,
       invalidateDraftSaveTimer,
       onSubmit,
       agentAttachments,
@@ -1554,6 +1601,7 @@ export function InputBox({
       agentRefused,
       references,
       textInput.value,
+      setTextInput,
       attachmentParts,
       reportUploadLimitViolations,
       modelSubmitError,

@@ -30,6 +30,8 @@ export interface Translations {
   };
   chat: {
     conversationLoadFailed: string;
+    earlierMessagesFailed: string;
+    retryEarlierMessages: string;
     reloadConversation: string;
     filesFull: (support: string) => string;
     filesPreparing: (support: string) => string;
@@ -1392,6 +1394,12 @@ export interface Translations {
     synthsOff: string;
     synthsUnavailable: string;
     recentChats: string;
+    synthChat: (title: string, synth: string) => string;
+    colleagueSynthChat: (
+      title: string,
+      synth: string,
+      person: string,
+    ) => string;
     newChat: string;
     chats: string;
     demoChats: string;
@@ -1852,6 +1860,7 @@ export interface Translations {
     branchDetail: string;
     stopped: string;
     stoppedDetail: string;
+    stoppedBeforeReply: string;
     reconnecting: string;
     reconnectingDetail: (product: string) => string;
     interrupted: string;
@@ -2024,6 +2033,8 @@ export interface Translations {
     loadOlderChats: string;
     pinChat: string;
     unpinChat: string;
+    pinFailed: string;
+    unpinFailed: string;
     pinChatFailed: string;
   };
 
@@ -2118,6 +2129,7 @@ export interface Translations {
   };
 
   humanInput: {
+    submitFailed: string;
     answered: string;
     pending: string;
     readOnly: string;
