@@ -1,7 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { useAuth } from "@/core/auth/AuthProvider";
-import type { ConnectionState } from "@/core/connections/types";
+import type {
+  ConnectionState,
+  Localized,
+  ServiceMark,
+} from "@/core/connections/types";
 
 import { instanceBaseURL, request } from "./api";
 import { hasCeiling } from "./presentation";
@@ -16,7 +20,7 @@ export type ConnectionReason =
   | "agent-credential"
   | "long-running"
   | "ambiguous";
-interface VisibleConnection {
+interface VisibleConnection extends ServiceMark {
   name: string;
   host: string;
   service_name?: string | null;
@@ -31,6 +35,8 @@ export interface ManagedConnection extends VisibleConnection {
   given_by: string | null;
   can_give: boolean;
   reason: ConnectionReason | null;
+  limited?: boolean;
+  limit_note?: Localized | null;
 }
 export type AgentConnection = VisibleConnection | ManagedConnection;
 export interface ConnectionList {
@@ -89,7 +95,7 @@ export function setConnection(
   );
 }
 
-export interface PersonalGrant {
+export interface PersonalGrant extends ServiceMark {
   service_id: string;
   name: string;
   account_label: string | null;
@@ -97,6 +103,7 @@ export interface PersonalGrant {
   granted: boolean;
   granted_at: string | null;
   limited: boolean;
+  limit_note?: Localized | null;
 }
 
 export function usePersonalGrants(

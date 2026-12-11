@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 
 _GUIDANCE = {
     "needs-reconnect": "The company connection needs reconnecting. Ask an administrator to reconnect it in Settings > Connections.",
-    "no-longer-offered": "This service is no longer offered.",
+    "no-longer-offered": "This service is not available right now.",
     "busy": "The connection was being renewed and the wait ran out, so nothing was sent. Try again in a moment. The connection does not need reconnecting; do not tell the person to reconnect it.",
     "tool-not-offered": "This connection does not offer that action.",
     "not-requester": "This connection belongs to someone other than the person who sent this message.",

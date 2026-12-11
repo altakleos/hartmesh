@@ -7,6 +7,7 @@ from urllib.parse import parse_qs
 import pytest
 from sqlalchemy import select
 from support.service_endpoint_stub import ServiceEndpointStub, route_service_stubs
+from support.service_examples import example_entry
 from test_compose_user_assignment import account_storage as account_storage
 from test_compose_user_assignment import seated_accounts as seated_accounts
 
@@ -14,7 +15,7 @@ from app.connections.cipher import connections_cipher
 from app.connections.service import build_service
 from app.gateway.auth.accounts import AccountsCommand
 from app.gateway.auth.models import User
-from deerflow.mcp.service_catalog import ServiceCatalog, load_service_catalog
+from deerflow.mcp.service_catalog import ServiceCatalog
 from deerflow.mcp.service_host_binding import client_hosts, connection_hosts
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ServiceConnectionRow, ServiceSignInRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
@@ -25,9 +26,9 @@ def seed(db, *, owner, peer, cipher, provider, entry):
     repo = ServiceConnectionRepository(db)
     db.add(
         ConnectionClientRow(
-            client_key=entry.client_key,
+            client_key="sample-suite",
             client_id=provider.client_id,
-            client_secret_enc=cipher.wrap(f"connection-client:{entry.client_key}:secret", provider.client_secret),
+            client_secret_enc=cipher.wrap("connection-client:sample-suite:secret", provider.client_secret),
             source="provided",
             redirect_uri="https://web.test/return",
             set_by=owner,
@@ -35,7 +36,7 @@ def seed(db, *, owner, peer, cipher, provider, entry):
             issued_hosts=client_hosts(entry),
         )
     )
-    for scope, user, service, token in (("personal", owner, "gmail", "own-token"), ("personal", owner, "retired", "old-token"), ("personal", peer, "gmail", "peer-token"), ("company", None, "gmail", "company-token")):
+    for scope, user, service, token in (("personal", owner, "sample-mail", "own-token"), ("personal", owner, "retired", "old-token"), ("personal", peer, "sample-mail", "peer-token"), ("company", None, "sample-mail", "company-token")):
         repo.save_connection(
             scope=scope,
             owner_user_id=user,
@@ -55,7 +56,7 @@ def seed(db, *, owner, peer, cipher, provider, entry):
             ServiceSignInRow(
                 state_hash=str(index) * 64,
                 user_id=user,
-                service_id="gmail",
+                service_id="sample-mail",
                 scope="company" if index == 0 else "personal",
                 client_id=provider.client_id,
                 code_verifier_enc="wrapped",
@@ -73,10 +74,11 @@ async def test_release_removes_personal_connections_and_all_pending_sign_ins_bef
     _, users, sf, *_ = account_storage
     owner = str((await users.create_user(User(email="owner@example.com", password_hash="fixture"))).id)
     peer = str((await users.create_user(User(email="peer@example.com", password_hash="fixture"))).id)
-    with ServiceEndpointStub("gmail") as provider:
+    input_entry = example_entry("sample-mail").model_copy(update={"revocation_endpoint": "https://id.example.com/revoke"})
+    with ServiceEndpointStub(input_entry.id, entry=input_entry) as provider:
         provider.revocation_status = provider_status
         route_service_stubs(monkeypatch, provider)
-        entry = load_service_catalog(verification=True).entry("gmail").model_copy(update={"revocation_endpoint": provider.endpoint("revoke")})
+        entry = input_entry.model_copy(update={"revocation_endpoint": provider.endpoint("revoke")})
         env = {"HARTMESH_PROVIDER_KEYS_SECRET": "secret" * 8}
         service = build_service(SimpleNamespace(), environ=env, catalog=ServiceCatalog([entry], (), verification=True))
         # All reads and writes here borrow the existing account transaction.

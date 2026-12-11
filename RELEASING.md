@@ -59,10 +59,9 @@ workflow requires a nonempty schema section and publishes that release's
 changelog entry as the GitHub Release notes; rerunning it updates those notes
 from the same tagged source.
 
-Run `python3 scripts/report_connection_catalogue.py --version <version>` before
-building the images. It lists offered, pending and removed services and checks
-that this release's notes name each removal by ID or display name. Explain the
-effect on existing connections, and tell users when new scopes require reconnecting.
+For changes to the service-pack mechanism, rehearse the upgrade with the
+candidate's example pack and with no pack. Operators use `cn pack` to check
+a pack and `python -m app.connections.pack_report` to compare its entries.
 
 1. **Choose the version** and write it to every source:
    ```bash
@@ -396,11 +395,13 @@ row. Newly added connection or grant tables must start empty. Use
 `way_back=snapshot` when either schema is introduced. The candidate then writes
 new credential data and, where applicable, a personal synth grant. The restored
 older image must recover exactly the saved rows, definitions and grants. The
-evidence includes counts and digests. On an image with a service catalogue,
-the rehearsal compares its packaged bytes with the selected candidate commit,
-checks operator, administrator and member views, and attempts to enable each
-undated service on the running Gateway. Its normal configuration must refuse
-every undated service and keep newly introduced switches off.
+evidence includes counts and digests. The rehearsal installs the example pack
+from the selected candidate commit and compares its digest with the installed
+Gateway's `cn pack` report. It checks operator, administrator and member views
+and attempts to enable each undated entry. The Gateway must refuse each of them
+and leave newly introduced switches off. The rehearsal then restarts the
+candidate without the pack, checks retained rows and saves a connection by
+address. It restores the example pack and checks that the earlier view returns.
 
 The `agents` job also opens a separate populated SQLite database using the
 older, candidate, then older backend image. Each runs its installed migrations
@@ -550,7 +551,7 @@ roots. Two service addresses appear in its private endpoint list.
 
 With both signed image digests, this dispatch also opens the candidate Settings
 in Chromium against a disposable Gateway connection fixture. It signs in to a
-synthetic Gmail account and enters a synthetic Stripe company key, checks and
+synthetic Sample Mail account and enters a synthetic Sample Pay company key, checks and
 uses one read-only tool for each, then disconnects and verifies that both tools
 are unavailable. The browser, packaged applications and provider stubs share
 only loopback. Download `catalogue-lifecycle.json` for the verified build SHA,
@@ -559,7 +560,7 @@ require the separate checks in the operator's connections runbook.
 
 The same receipt records the ordinary-chat suggestion check. Chromium dismisses
 one saved offer, signs in from another and returns to that conversation. The
-previously issued tool must stop offering Gmail after the personal connection
+previously issued tool must stop offering Sample Mail after the personal connection
 is saved.
 
 Read the workflow attempt's `connections.json` and JUnit results for browser,
@@ -572,7 +573,7 @@ bundle. Keep the ordinary two-store Docker acceptance record
 and the ordinary mounted qualification for the final release as separate gates.
 
 The signed `bundle-default` dispatch also writes `personal-senders.json`. Two ordinary accounts
-authorize distinct synthetic Gmail accounts, grant access to the same synth and send turns in the
+authorize distinct synthetic Sample Mail accounts, grant access to the same synth and send turns in the
 same conversation. The receipt records the running image digests and revisions, the users, run and
 message IDs, connection receipts and provider counts. After the first person withdraws access,
 their next turn makes no provider request and the second person's next read still succeeds. This

@@ -5,30 +5,45 @@ import { expect, test } from "@playwright/test";
 
 import { mockLangGraphAPI } from "../e2e/utils/mock-api";
 
-import { fixtureURL, routeApproval } from "./provider";
+import { browserProfiles, fixtureURL, routeApproval } from "./provider";
 
-const profiles = [
-  { id: "gmail", name: "Gmail", kind: "provided" },
-  { id: "google-calendar", name: "Google Calendar", kind: "provided" },
-  { id: "hubspot", name: "HubSpot", kind: "provided" },
-  { id: "notion", name: "Notion", kind: "registered" },
-  { id: "atlassian", name: "Atlassian", kind: "registered" },
-  { id: "linear", name: "Linear", kind: "registered" },
-  { id: "canva", name: "Canva", kind: "registered" },
-  { id: "stripe", name: "Stripe", kind: "key" },
-  { id: "highlevel", name: "HighLevel", kind: "key" },
-];
-const journeys = profiles.flatMap((profile) =>
-  (profile.kind === "key" ? ["company"] : ["company", "personal"]).map(
-    (scope) => ({ profile, scope }),
-  ),
-);
-for (const { profile, scope } of journeys) {
-  test(`${profile.name} connects, checks and disconnects a ${scope} account in Settings`, async ({
-    page,
-    baseURL,
-    request,
-  }) => {
+const sampleJourneys = [
+  ["sample-board", "company"],
+  ["sample-board", "personal"],
+  ["sample-calendar", "company"],
+  ["sample-calendar", "personal"],
+  ["sample-crm", "company"],
+  ["sample-crm", "personal"],
+  ["sample-desk", "personal"],
+  ["sample-mail", "company"],
+  ["sample-mail", "personal"],
+  ["sample-notes", "company"],
+  ["sample-notes", "personal"],
+  ["sample-pay", "company"],
+  ["sample-reach", "company"],
+] as const;
+const evidence = process.env.CONNECTION_CANDIDATE_EVIDENCE;
+const journeys = evidence
+  ? ([
+      ["sign-in", "company"],
+      ["key", "company"],
+    ] as const)
+  : sampleJourneys;
+
+for (const [selection, scope] of journeys) {
+  const title = evidence
+    ? `Company ${selection} lifecycle in Settings`
+    : `${selection} connects, checks and disconnects a ${scope} account in Settings`;
+  test(title, async ({ page, baseURL, request }) => {
+    const fixture = await browserProfiles(request);
+    const identifier =
+      evidence && (selection === "sign-in" || selection === "key")
+        ? fixture.proof[selection]
+        : selection;
+    if (!identifier || !fixture.profiles[identifier]) {
+      throw new Error("Browser fixture did not supply the selected profile.");
+    }
+    const profile = fixture.profiles[identifier];
     mockLangGraphAPI(page);
     await page.route("**/api/mcp/config", (route) =>
       route.fulfill({ json: { mcp_servers: {} } }),
@@ -65,11 +80,8 @@ for (const { profile, scope } of journeys) {
       name: new RegExp("Connect " + profile.name + " for the company"),
     });
     if (profile.kind === "key") {
-      await modal
-        .locator('input[type="password"]')
-        .fill(profile.id + "-test-key");
-      if (profile.id === "highlevel") {
-        await modal.locator('input[type="text"]').fill("test-location");
+      for (const field of profile.keys) {
+        await modal.getByLabel(field.label).fill(field.value);
       }
       await modal.getByRole("button", { name: "Save and check" }).click();
     } else if (scope === "company") {
@@ -94,7 +106,6 @@ for (const { profile, scope } of journeys) {
     ).toBeVisible();
     await actions.getByRole("button", { name: "Check", exact: true }).click();
     await expect(actions.getByText("It works.", { exact: true })).toBeVisible();
-    const evidence = process.env.CONNECTION_CANDIDATE_EVIDENCE;
     let operation: { service: string; scope: string; tool: string } | undefined;
     if (evidence) {
       const response = await request.post(
@@ -105,19 +116,14 @@ for (const { profile, scope } of journeys) {
       expect(operation).toEqual({
         service: profile.id,
         scope,
-        tool:
-          profile.id === "gmail" ? "get_message" : "get_stripe_account_info",
+        tool: profile.tool,
       });
     }
     await actions
       .getByRole("button", { name: "Disconnect", exact: true })
       .click();
     const confirmation = page.getByRole("dialog", { name: /Disconnect/ });
-    if (profile.id === "gmail" || profile.id === "google-calendar") {
-      await expect(confirmation).toContainText(
-        "both Gmail and Google Calendar",
-      );
-    }
+    await expect(confirmation).toBeVisible();
     const accountURL = new URL("/api/connections/" + profile.id, baseURL);
     accountURL.searchParams.set("scope", scope);
     let accountDeletes = 0;
@@ -139,11 +145,9 @@ for (const { profile, scope } of journeys) {
         .click(),
     ]);
     expect(deletion.status()).toBe(200);
-    // These four verification profiles publish a revocation endpoint and acknowledge it.
-    const canRevoke = ["notion", "atlassian", "linear", "canva"].includes(
-      profile.id,
-    );
-    expect(await deletion.json()).toEqual({ revoked: canRevoke ? true : null });
+    expect(await deletion.json()).toEqual({
+      revoked: profile.revokes ? true : null,
+    });
     if (scope === "personal") await openService(profile.name);
     await expect(connect).toBeVisible();
     expect(accountDeletes).toBe(1);

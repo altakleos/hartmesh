@@ -62,7 +62,7 @@ def set_connection_store(store: ConnectionStore | None) -> ConnectionStore | Non
 
 _GUIDANCE = {
     "switched-off": "An administrator switched this service off for the company.",
-    "no-longer-offered": "This service is no longer offered.",
+    "no-longer-offered": "This service is not available right now.",
     "removed": "This connection was disconnected.",
     "tool-not-offered": "This connection does not offer that action.",
     "unreachable": "The service could not be reached. Check whether the action completed before repeating it.",

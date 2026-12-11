@@ -66,8 +66,8 @@ ROUTES = {
     "definition": ("GET", AGENT + "/definition", {}),
     "connections": ("GET", AGENT + "/connections", {}),
     "my-connections": ("GET", AGENT + "/my-connections", {}),
-    "give-my-connection": ("PUT", AGENT + "/my-connections/gmail", {}),
-    "remove-my-connection": ("DELETE", AGENT + "/my-connections/gmail", {}),
+    "give-my-connection": ("PUT", AGENT + "/my-connections/sample-mail", {}),
+    "remove-my-connection": ("DELETE", AGENT + "/my-connections/sample-mail", {}),
     "people": ("GET", AGENT + "/sharing", {}),
     "lifecycle": ("GET", AGENT + "/lifecycle", {}),
     "memory": ("GET", AGENT + "/memory", {}),
@@ -440,7 +440,7 @@ def _recorded_routes():
             .replace(WORK, "{work_id}")
             .replace(OPERATION, "{operation_id}")
             .replace("/notices", "/{connection_id}")
-            .replace("/gmail", "/{service_id}")
+            .replace("/sample-mail", "/{service_id}")
             .replace("/facts/missing", "/facts/{fact_id}")
             .replace("/sharing/carol", "/sharing/{user_id}"),
         )

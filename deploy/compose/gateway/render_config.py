@@ -1159,7 +1159,7 @@ def pack_report(document: Mapping[str, Any]) -> tuple[str, tuple[str, ...]]:
     section = document.get("product_pack")
     path = section.get("path") if isinstance(section, Mapping) else None
     verification = document.get("connection_sign_in", {}).get("verification", False)
-    catalogue = import_module("deerflow.mcp.service_catalog").catalogue_with_fallback(path, verification=verification)
+    catalogue = import_module("deerflow.mcp.service_catalog").load_service_pack(path, verification=verification)
     summary = import_module("deerflow.mcp.service_pack").pack_summary(catalogue)
     return summary, catalogue.report.problems
 

@@ -28,7 +28,7 @@ from deerflow.spaces.contract import PrincipalRef
 
 @pytest.fixture
 def conversation(installation, tmp_path, monkeypatch, request):
-    env = installation("gmail")
+    env = installation("sample-mail")
     _file(tmp_path, monkeypatch)
     bound = replace(execution(), connection_origin=ConnectionOrigin("message"), requester=PrincipalRef("human", "ana"))
     sharing = getattr(request, "param", "shared")
@@ -67,7 +67,7 @@ def conversation(installation, tmp_path, monkeypatch, request):
             env.stub.authority.access[token] = Grant(env.stub.client_id, env.entry.resource)
             db.add(UserRow(id=user, email=user + "@example.test"))
             ids[user], _ = ServiceConnectionRepository(db).save_connection(
-                service_id="gmail",
+                service_id="sample-mail",
                 issued_hosts=connection_hosts(env.entry),
                 scope="personal",
                 owner_user_id=user,
@@ -104,13 +104,13 @@ async def test_sender_bound_tools_and_journal_for_each_person(conversation):
         bound = replace(c.bound, requester=PrincipalRef("human", user))
         c.context[AGENT_EXECUTION_CONTEXT_KEY] = bound
         tools, inventory = await connection_tools.issue_connection_tools(bound)
-        assert inventory == [("my_gmail", True)]
-        assert inventory.personal_names == ["my_gmail"]
-        assert not {"my_gmail_send_message", "my_gmail_reply", "my_gmail_forward"} & {t.name for t in tools}
-        tool = next(t for t in tools if t.name == "my_gmail_get_message")
+        assert inventory == [("my_sample-mail", True)]
+        assert inventory.personal_names == ["my_sample-mail"]
+        assert not {"my_sample-mail_send_message", "my_sample-mail_reply", "my_sample-mail_forward"} & {t.name for t in tools}
+        tool = next(t for t in tools if t.name == "my_sample-mail_read_message")
         connection_tools.verify_connection_inventory(bound, tools, [])
         await tool.ainvoke({"id": user, "name": tool.name, "args": {}, "type": "tool_call"})
-        assert (c.events[-1]["scope"], c.events[-1]["owner_user_id"], c.events[-1]["service_name"]) == ("personal", user, "Gmail")
+        assert (c.events[-1]["scope"], c.events[-1]["owner_user_id"], c.events[-1]["service_name"]) == ("personal", user, "Sample Mail")
         assert any(req.headers.get("authorization") == "Bearer " + user + "-access" for req in c.env.stub.requests)
         wrappers.append(tool)
     before = len(c.env.stub.requests)
@@ -133,7 +133,7 @@ async def test_revocation_before_next_call_sends_nothing(conversation, change, r
         elif change == "disconnect":
             db.delete(db.get(ServiceConnectionRow, c.ids["ana"]))
         elif change == "service":
-            db.get(ConnectionServiceRow, "gmail").enabled = False
+            db.get(ConnectionServiceRow, "sample-mail").enabled = False
         elif change == "membership":
             c.validate.side_effect = AgentDenied("Person left", reason="not-participant")
         else:
@@ -145,8 +145,8 @@ async def test_revocation_before_next_call_sends_nothing(conversation, change, r
     assert len(c.env.stub.requests) == before
     if change == "service":
         tools, inventory = await connection_tools.issue_connection_tools(c.bound)
-        assert tools == [] and inventory == [("my_gmail", False)]
-        assert "my_gmail" in connection_tools.personal_connection_guidance(inventory, "HartMesh", tools)
+        assert tools == [] and inventory == [("my_sample-mail", False)]
+        assert "my_sample-mail" in connection_tools.personal_connection_guidance(inventory, "HartMesh", tools)
         assert len(c.env.stub.requests) == before
 
 
@@ -155,7 +155,7 @@ async def test_revocation_before_next_call_sends_nothing(conversation, change, r
 async def test_private_foreground_has_personal_tools_and_background_origins_have_none(conversation, monkeypatch):
     c = conversation
     tools, _ = await connection_tools.issue_connection_tools(c.bound)
-    assert {"my_gmail_send_message", "my_gmail_forward", "my_gmail_reply"} <= {t.name for t in tools}
+    assert {"my_sample-mail_send_message", "my_sample-mail_forward", "my_sample-mail_reply"} <= {t.name for t in tools}
     for origin in (ConnectionOrigin("assignment"), ConnectionOrigin("package", "sample"), ConnectionOrigin("batch_followup"), None):
         assert not (await connection_tools.issue_connection_tools(replace(c.bound, connection_origin=origin)))[0]
     for scoped in (replace(c.bound, work=object()), replace(c.bound, batch_mode="results"), replace(c.bound, execution_allowed=False)):
@@ -181,7 +181,7 @@ async def test_refused_call_names_only_its_owner_and_sets_admin_flag(conversatio
     assert denied.value.tool_artifact["connection_card"]["owner_user_id"] == "ana"
     assert c.events[-1]["ask_administrator"] is True
     tools, inventory = await connection_tools.issue_connection_tools(c.bound)
-    assert not tools and inventory == [("my_gmail", False)] and inventory.personal_names == ["my_gmail"]
+    assert not tools and inventory == [("my_sample-mail", False)] and inventory.personal_names == ["my_sample-mail"]
 
 
 @pytest.mark.asyncio
@@ -202,7 +202,7 @@ async def test_departure_or_disabled_sender_stops_cached_tool(instances, install
     from deerflow.mcp.service_connections import get_connection_store, set_connection_store
     from deerflow.persistence.user.access import RoleLimitRow
 
-    env = installation("gmail")
+    env = installation("sample-mail")
     sender = PrincipalRef("human", str(uuid4()))
     monkeypatch.setattr(people, "BOB", sender)
     case = await people.people_case(instances, monkeypatch, shared_with=(sender, people.CAROL))
@@ -224,9 +224,9 @@ async def test_departure_or_disabled_sender_stops_cached_tool(instances, install
             for model in (RoleLimitRow, DisabledIdentityRow, ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, SynthConnectionGrantRow):
                 model.__table__.create(db.connection(), checkfirst=True)
             now = datetime.now(UTC)
-            db.add(ConnectionServiceRow(service_id="gmail", enabled=True, enabled_by="admin", enabled_at=now))
+            db.add(ConnectionServiceRow(service_id="sample-mail", enabled=True, enabled_by="admin", enabled_at=now))
             id_, _ = ServiceConnectionRepository(db).save_connection(
-                service_id="gmail",
+                service_id="sample-mail",
                 issued_hosts=connection_hosts(env.entry),
                 scope="personal",
                 owner_user_id=sender.subject_id,
@@ -293,10 +293,10 @@ async def test_prompt_distinguishes_a_legacy_company_name_from_its_senders_grant
     tools, inventory = await connection_tools.issue_connection_tools(c.bound)
     inventory.append(("my_company", True))
     text = connection_tools.personal_connection_guidance(inventory, "HartMesh", tools)
-    assert "my_gmail" in text and "my_company" not in text
+    assert "my_sample-mail" in text and "my_company" not in text
     assert not connection_tools.personal_connection_guidance(inventory, "HartMesh", [])
-    inventory[0] = ("my_gmail", False)
-    assert "my_gmail" in connection_tools.personal_connection_guidance(inventory, "HartMesh", [])
+    inventory[0] = ("my_sample-mail", False)
+    assert "my_sample-mail" in connection_tools.personal_connection_guidance(inventory, "HartMesh", [])
 
 
 @pytest.mark.asyncio
@@ -306,7 +306,7 @@ async def test_grant_withdrawn_during_renewal_blocks_tool_dispatch(conversation)
 
     c = conversation
     tools, _ = await connection_tools.issue_connection_tools(c.bound)
-    tool = next(t for t in tools if t.name == "my_gmail_get_message")
+    tool = next(t for t in tools if t.name == "my_sample-mail_read_message")
     with c.env.store.transaction(write=True) as db:
         row = db.get(ServiceConnectionRow, c.ids["ana"])
         row.refresh_token_enc = c.env.store.cipher.wrap(f"service-connection:{row.id}:refresh", "ana-refresh")

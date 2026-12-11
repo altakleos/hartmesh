@@ -2,55 +2,62 @@
 
 import json
 import logging
-from pathlib import Path
 
 import pytest
+from support.service_examples import EXAMPLE_PACK, example_catalogue
 
-from deerflow.mcp.service_catalog import load_service_catalog
-
-PACKAGED = Path(__file__).resolve().parents[1] / "packages/harness/deerflow/mcp/service_catalog.json"
+from deerflow.mcp.service_catalog import load_service_pack
 
 
 def catalogue_fixture(tmp_path, *entries):
-    path = tmp_path / "catalogue.json"
-    path.write_text(json.dumps({"version": 1, "services": entries}), encoding="utf-8")
-    return path
+    root = tmp_path / "product"
+    services = root / "services"
+    services.mkdir(parents=True)
+    (root / "pack.json").write_bytes((EXAMPLE_PACK / "pack.json").read_bytes())
+    for index, entry in enumerate(entries):
+        file = services / f"{entry['id']}.json"
+        if file.exists():
+            file = services / f"repeated-{index}.json"
+        file.write_text(json.dumps(entry), encoding="utf-8")
+    return root
 
 
 def service(name):
-    return next(entry for entry in json.loads(PACKAGED.read_text(encoding="utf-8"))["services"] if entry["id"] == name)
+    return json.loads((EXAMPLE_PACK / "services" / (name + ".json")).read_text(encoding="utf-8"))
 
 
-def test_every_shipped_entry_is_valid_and_only_dated_entries_are_offered(monkeypatch, tmp_path):
-    """Runtime configuration and working directory cannot replace the packaged entries."""
+def test_every_example_entry_is_valid_and_only_dated_entries_are_offered(monkeypatch, tmp_path):
+    """The loaded example catalogue is independent of the working directory."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HARTMESH_CONNECTION_VERIFY", "on")
-    catalogue = load_service_catalog(verification=True)
+    catalogue = example_catalogue()
     assert not catalogue.invalid_ids
-    assert {entry.id for entry in catalogue.entries()} == {"gmail", "google-calendar", "hubspot", "notion", "atlassian", "linear", "canva", "stripe", "highlevel"}
-    assert load_service_catalog().entries() == tuple(entry for entry in catalogue.entries() if entry.verified)
-    gmail = catalogue.entry("gmail")
-    assert gmail.tools.personal is None
-    assert "create_draft" in gmail.tools.company
-    assert {"send_message", "reply", "forward", "create_filter"}.isdisjoint(gmail.tools.company)
-    assert gmail.tools.company == gmail.tools.shared_synth
+    assert {entry.id for entry in catalogue.entries()} == {file.stem for file in (EXAMPLE_PACK / "services").glob("*.json")}
+    assert example_catalogue(verification=False).entries() == tuple(entry for entry in catalogue.entries() if entry.verified)
+    mail = catalogue.entry("sample-mail")
+    assert mail.tools.personal is None
+    assert "write_draft" in mail.tools.company
+    assert {"send_message", "reply", "forward", "create_filter"}.isdisjoint(mail.tools.company)
+    assert set(mail.tools.shared_synth) < set(mail.tools.company)
 
 
 def test_verification_exposes_only_valid_undated_entries_in_addition_to_dated_ones(tmp_path):
     """A verified service remains visible in either mode."""
-    path = catalogue_fixture(tmp_path, dict(service("notion"), verified="2024-04-05"), dict(service("stripe"), verified=None))
-    assert [item.id for item in load_service_catalog(path=path).entries()] == ["notion"]
-    assert [item.id for item in load_service_catalog(path=path, verification=True).entries()] == ["notion", "stripe"]
+    path = catalogue_fixture(tmp_path, dict(service("sample-notes"), verified="2024-04-05"), dict(service("sample-pay"), verified=None))
+    assert [item.id for item in load_service_pack(path).entries()] == ["sample-notes"]
+    assert [item.id for item in load_service_pack(path, verification=True).entries()] == ["sample-notes", "sample-pay"]
 
 
-def test_atlassian_uses_the_v2_resource_and_its_separate_authorization_server():
-    entry = load_service_catalog(verification=True).entry("atlassian")
-    assert entry.mcp_url == entry.resource == "https://mcp.atlassian.com/v2/mcp"
-    assert entry.issuer == "https://auth.atlassian.com/VCeDsk8ZHncYF1g234fKtc4lNipbBhu3"
-    assert entry.registration_endpoint == entry.issuer + "/dcr/register"
-    assert entry.authorization_endpoint == "https://auth.atlassian.com/authorize"
-    assert entry.token_endpoint == "https://auth.atlassian.com/oauth/token"
-    assert entry.revocation_endpoint == "https://auth.atlassian.com/oauth/revoke"
+def test_registered_service_keeps_its_resource_and_separate_authorization_server(tmp_path):
+    raw = service("sample-notes")
+    for field in ("issuer", "authorization_endpoint", "token_endpoint", "registration_endpoint"):
+        raw[field] = raw[field].replace("https://notes.example.com", "https://id.notes.example.com")
+    entry = load_service_pack(catalogue_fixture(tmp_path, raw), verification=True).entry("sample-notes")
+    assert entry.mcp_url == entry.resource == "https://notes.example.com/mcp"
+    assert entry.authorization_endpoint.startswith("https://id.notes.example.com/")
+    assert entry.token_endpoint.startswith("https://id.notes.example.com/")
+    assert entry.registration_endpoint.startswith("https://id.notes.example.com/")
+    assert entry.revocation_endpoint == "https://notes.example.com/revoke"
 
 
 @pytest.mark.parametrize(
@@ -76,56 +83,60 @@ def test_atlassian_uses_the_v2_resource_and_its_separate_authorization_server():
 )
 def test_invalid_field_is_omitted_without_logging_the_value(tmp_path, caplog, field, value):
     """One invalid definition cannot break another or disclose the offending value."""
-    path = catalogue_fixture(tmp_path, dict(service("gmail"), **{field: value}), service("stripe"))
+    path = catalogue_fixture(tmp_path, dict(service("sample-mail"), **{field: value}), service("sample-pay"))
     with caplog.at_level(logging.WARNING):
-        result = load_service_catalog(path=path, verification=True)
-    assert [e.id for e in result.entries()] == ["stripe"]
-    assert result.invalid_ids == ("gmail",)
-    assert len(caplog.records) == 1
-    assert "gmail" in caplog.text and field in caplog.text
+        result = load_service_pack(path, verification=True)
+    assert [e.id for e in result.entries()] == ["sample-pay"]
+    assert result.invalid_ids == ("sample-mail",)
+    assert any("sample-mail" in line and field in line for line in result.report.problems)
+    assert str(value) not in "\n".join(result.report.problems)
     assert str(value) not in caplog.text
 
 
 def test_shared_registration_disagreement_excludes_both_services(tmp_path):
     """Reject every sibling of an inconsistent registration, including undated entries."""
-    path = catalogue_fixture(tmp_path, service("gmail"), dict(service("google-calendar"), token_endpoint="https://example.test/token"), service("linear"))
-    result = load_service_catalog(path=path, verification=True)
-    assert {e.id for e in result.entries()} == {"linear"}
-    assert set(result.invalid_ids) == {"gmail", "google-calendar"}
+    path = catalogue_fixture(tmp_path, service("sample-mail"), dict(service("sample-calendar"), token_endpoint="https://example.test/token"), service("sample-board"))
+    result = load_service_pack(path, verification=True)
+    assert {e.id for e in result.entries()} == {"sample-board"}
+    assert set(result.invalid_ids) == {"sample-mail", "sample-calendar"}
 
 
-def test_malformed_shared_registration_also_withholds_the_verified_sibling(tmp_path):
-    """A shared client must have exactly one consistent registration in the shipped file."""
-    path = catalogue_fixture(tmp_path, dict(service("gmail"), verified="2024-04-05"), dict(service("google-calendar"), token_endpoint_auth_method="unsupported"))
-    assert not load_service_catalog(path=path).entries()
+def test_malformed_shared_registration_leaves_the_valid_sibling(tmp_path):
+    """A malformed entry is withheld before comparing the usable registration data."""
+    path = catalogue_fixture(tmp_path, dict(service("sample-mail"), verified="2024-04-05"), dict(service("sample-calendar"), token_endpoint_auth_method="unsupported"))
+    result = load_service_pack(path)
+    assert [entry.id for entry in result.entries()] == ["sample-mail"]
+    assert result.report.left_out == (("services/sample-calendar.json", "token_endpoint_auth_method"),)
 
 
 @pytest.mark.parametrize(
     ("service_id", "field", "value"),
     [
-        ("notion", "token_endpoint_auth_method", "client_secret_post"),
-        ("stripe", "tools", {"company": None, "personal": ["list"], "shared_synth": None}),
-        ("stripe", "key_fields", []),
-        ("highlevel", "key_fields", [{"name": "token", "label": {"en": "Key", "zh": "密钥"}, "header": "bad header", "prefix": "", "secret": True}]),
-        ("notion", "registration_endpoint", None),
+        ("sample-notes", "token_endpoint_auth_method", "client_secret_post"),
+        ("sample-pay", "tools", {"company": None, "personal": ["list"], "shared_synth": None}),
+        ("sample-pay", "key_fields", []),
+        ("sample-reach", "key_fields", [{"name": "token", "label": {"en": "Key", "zh": "密钥"}, "header": "bad header", "prefix": "", "secret": True}]),
+        ("sample-notes", "registration_endpoint", None),
     ],
 )
 def test_registration_and_typed_key_contracts_are_checked(tmp_path, service_id, field, value):
     """Invalid registrations, credential fields and limits never reach discovery."""
     path = catalogue_fixture(tmp_path, dict(service(service_id), **{field: value}))
-    assert load_service_catalog(path=path, verification=True).entry(service_id) is None
+    assert load_service_pack(path, verification=True).entry(service_id) is None
 
 
-def test_duplicate_service_ids_are_all_omitted(tmp_path):
-    """No service can take another entry's identity by appearing later in the file."""
-    path = catalogue_fixture(tmp_path, service("notion"), dict(service("notion"), name="Other"), service("stripe"))
-    result = load_service_catalog(path=path, verification=True)
-    assert [entry.id for entry in result.entries()] == ["stripe"]
+def test_a_file_with_a_different_id_cannot_replace_the_existing_service(tmp_path):
+    """No service can take another entry's identity by arriving in a different file."""
+    path = catalogue_fixture(tmp_path, service("sample-notes"), dict(service("sample-notes"), name="Other"), service("sample-pay"))
+    result = load_service_pack(path, verification=True)
+    assert {entry.id for entry in result.entries()} == {"sample-notes", "sample-pay"}
+    assert result.entry("sample-notes").name == "Sample Notes"
+    assert result.report.left_out == (("services/repeated-1.json", "id"),)
 
 
 def test_a_consumer_cannot_change_sign_in_parameters_for_the_next_lookup():
     """The loader keeps the release's sign-in parameters across request boundaries."""
-    catalogue = load_service_catalog(verification=True)
-    for item in (catalogue.entry("gmail"), *catalogue.entries(), *catalogue.valid_entries()):
+    catalogue = example_catalogue()
+    for item in (catalogue.entry("sample-mail"), *catalogue.entries(), *catalogue.valid_entries()):
         item.authorize_params["state"] = "override"
-    assert catalogue.entry("gmail").authorize_params == {"access_type": "offline", "prompt": "consent"}
+    assert catalogue.entry("sample-mail").authorize_params == {"access_type": "offline"}
