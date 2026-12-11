@@ -148,6 +148,8 @@ export const RUN_INPUT_SETTLE_POLL_MS = 120_000;
 export type SendMessageOptions = {
   /** Ordinary web composer submissions can request viewport alignment after admission. */
   keepSentMessageInView?: boolean;
+  /** The caller shows any refusal before the run is admitted. */
+  callerReportsAdmissionFailure?: boolean;
   /** Called when the submitted message is placed in the local conversation. */
   onVisible?: () => void;
   savedFiles?: FileInMessage[];
@@ -2020,6 +2022,7 @@ export function useThreadStream({
     | (Omit<ThreadRunRefusal, "refusal"> & {
         accepted: boolean;
         reported: boolean;
+        callerReportsAdmissionFailure: boolean;
         beforeReply?: PendingReplySubmission;
         agentSource?: AgentSubmissionSource;
         networkRequestId?: string;
@@ -2576,7 +2579,8 @@ export function useThreadStream({
       if (
         !recordAgentRefusal(error, "send", meta) &&
         !recordStorageRefusal(error, undefined, meta) &&
-        !reporting?.reported
+        !reporting?.reported &&
+        (!reporting?.callerReportsAdmissionFailure || reporting.accepted)
       ) {
         if (reporting) reporting.reported = true;
         if (
@@ -3247,6 +3251,8 @@ export function useThreadStream({
         newThread: !startedRef.current && !onStreamThreadId,
         accepted: false,
         reported: false,
+        callerReportsAdmissionFailure:
+          options?.callerReportsAdmissionFailure === true,
         beforeReply: undefined as PendingReplySubmission | undefined,
         networkRequestId: networkRequestId(options?.additionalKwargs),
         agentSource:
@@ -3543,6 +3549,7 @@ export function useThreadStream({
           !handled &&
           pending.phase === "send" &&
           !pending.reported &&
+          (!pending.callerReportsAdmissionFailure || pending.accepted) &&
           pending.threadId === currentViewThreadIdRef.current
         ) {
           pending.reported = true;
@@ -4040,6 +4047,7 @@ export function useThreadHistory(
     pendingSupersededRunIds,
   }: ThreadHistoryOptions = {},
 ) {
+  const { t } = useI18n();
   const historyQuery = useInfiniteQuery<
     ThreadMessagesPageResponse,
     Error,
@@ -4071,10 +4079,7 @@ export function useThreadHistory(
       });
       if (!response.ok) {
         throw new Error(
-          await readResponseErrorMessage(
-            response,
-            "Failed to load thread history.",
-          ),
+          await readResponseErrorMessage(response, response.statusText),
         );
       }
       return parseThreadMessagesPageResponse(await response.json());
@@ -4131,11 +4136,17 @@ export function useThreadHistory(
   );
 
   useEffect(() => {
-    if (historyQuery.error && (!initialReadDeadline || historyQuery.data)) {
+    if (historyQuery.error && !initialReadDeadline) {
       console.error(historyQuery.error);
-      toast.error("Failed to load thread history.");
+      toast.error(t.chat.conversationLoadFailed);
     }
-  }, [historyQuery.data, historyQuery.error, initialReadDeadline]);
+  }, [historyQuery.error, initialReadDeadline, t]);
+
+  const { fetchNextPage } = historyQuery;
+  const loadMore = useCallback(async () => {
+    const result = await fetchNextPage();
+    return !result.isFetchNextPageError;
+  }, [fetchNextPage]);
 
   return {
     messages,
@@ -4143,7 +4154,7 @@ export function useThreadHistory(
     loading: historyQuery.isLoading || historyQuery.isFetchingNextPage,
     initialFailure: historyQuery.isError && !historyQuery.data,
     hasMore: Boolean(historyQuery.hasNextPage),
-    loadMore: historyQuery.fetchNextPage,
+    loadMore,
   };
 }
 

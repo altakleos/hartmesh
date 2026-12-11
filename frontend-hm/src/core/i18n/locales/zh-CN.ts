@@ -1606,6 +1606,8 @@ export function createZhCN(product: string): Translations {
 
     chat: {
       conversationLoadFailed: "无法加载此对话。",
+      earlierMessagesFailed: "无法加载更早的消息。",
+      retryEarlierMessages: "重试",
       reloadConversation: "重新加载对话",
       filesFull: (support) =>
         `您的文件存储已满，无法开始新对话。请删除“我的文件”中的文件或旧对话，然后重新开始对话。如果仍然不够，请联系${support}增加存储。`,
@@ -2351,6 +2353,8 @@ export function createZhCN(product: string): Translations {
       loadOlderChats: "加载更早的对话",
       pinChat: "置顶对话",
       unpinChat: "取消置顶",
+      pinFailed: "无法置顶此对话。请重试。",
+      unpinFailed: "无法取消置顶此对话。请重试。",
       pinChatFailed: "更新对话置顶状态失败",
     },
 
@@ -2457,6 +2461,7 @@ export function createZhCN(product: string): Translations {
     },
 
     humanInput: {
+      submitFailed: "你的回答未发送。请重试。",
       answered: "已回答",
       pending: "发送中...",
       readOnly: "只读",
