@@ -16,12 +16,13 @@ import { useI18n } from "@/core/i18n/hooks";
 const frontNotice =
   '[data-sonner-toast][data-front="true"][data-mounted="true"][data-removed="false"]';
 
-function Toaster() {
+function Toaster({ id, inline = false }: { id?: string; inline?: boolean }) {
   const ground = useAppearanceGround();
   const { t } = useI18n();
   const container = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (inline) return;
     const root = container.current;
     if (!root) return;
 
@@ -57,12 +58,17 @@ function Toaster() {
       changes.disconnect();
       style.removeProperty("--notice-space");
     };
-  }, []);
+  }, [inline]);
 
   return (
-    <div ref={container}>
+    <div ref={container} className={inline ? "w-full min-w-0" : undefined}>
       <Sonner
-        className="workspace-notices"
+        id={id}
+        className={
+          inline
+            ? "workspace-notices workspace-notices-inline"
+            : "workspace-notices"
+        }
         theme={ground === "dark" ? "dark" : "light"}
         position="bottom-center"
         visibleToasts={1}

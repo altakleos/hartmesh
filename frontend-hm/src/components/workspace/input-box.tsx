@@ -2799,7 +2799,7 @@ export function InputBox({
         </div>
       )}
       {!earlyComposer && extraHeader && (
-        <div className="flex justify-center">{extraHeader}</div>
+        <div className="flex shrink-0 justify-center">{extraHeader}</div>
       )}
       <ComposerStatus
         failure={sendFailure}

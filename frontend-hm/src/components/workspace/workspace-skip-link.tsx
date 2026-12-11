@@ -10,7 +10,7 @@ export function findWorkspaceMessageBox(content: HTMLElement) {
   );
 }
 
-function workspaceHasComposer(pathname: string) {
+export function workspaceHasComposer(pathname: string) {
   return /^\/workspace\/(?:agents\/[^/]+\/)?chats\/[^/]+\/?$/.test(pathname);
 }
 
