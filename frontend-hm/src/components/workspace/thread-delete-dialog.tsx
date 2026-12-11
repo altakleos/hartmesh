@@ -28,6 +28,8 @@ import { useDeleteThread } from "@/core/threads/hooks";
 import type { AgentThread } from "@/core/threads/types";
 import { pathOfThread, titleOfThread } from "@/core/threads/utils";
 
+import { findWorkspaceMessageBox } from "./workspace-skip-link";
+
 type DeleteRequest = {
   thread: AgentThread;
   recentThreadId?: string | undefined;
@@ -41,7 +43,6 @@ type DeleteTarget = {
   newPath: string;
   wasCurrentNew: boolean;
   hasSideChat: boolean;
-  returnFocus?: React.RefObject<HTMLElement | null>;
 };
 const ThreadDeleteContext = createContext<
   ((request: DeleteRequest) => void) | null
@@ -69,9 +70,12 @@ export function ThreadDeleteDialogProvider({
   const { mutateAsync: deleteThread, isPending } = useDeleteThread();
   const [target, setTarget] = useState<DeleteTarget | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [focusRoute, setFocusRoute] = useState<string | null>(null);
   const inFlight = useRef(false);
   const mounted = useRef(true);
   const cancelButton = useRef<HTMLButtonElement>(null);
+  const questionOpener = useRef<HTMLElement | null>(null);
+  const deletedChatDestination = useRef<string | null>(null);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -81,6 +85,30 @@ export function ThreadDeleteDialogProvider({
   useEffect(() => {
     if (error && !isPending) cancelButton.current?.focus();
   }, [error, isPending]);
+  useEffect(() => {
+    if (focusRoute !== pathname) return;
+    const content = document.getElementById("workspace-content");
+    if (!content) return;
+    const focus = () => {
+      const message = findWorkspaceMessageBox(content);
+      if (!message) return false;
+      message.focus({ preventScroll: true });
+      if (document.activeElement !== message) return false;
+      setFocusRoute(null);
+      return true;
+    };
+    if (focus()) return;
+    const observer = new MutationObserver(() => {
+      if (focus()) observer.disconnect();
+    });
+    observer.observe(content, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["disabled", "aria-disabled"],
+    });
+    return () => observer.disconnect();
+  }, [focusRoute, pathname]);
 
   const requestDelete = useCallback(
     ({
@@ -97,6 +125,8 @@ export function ThreadDeleteDialogProvider({
       const newPath = pathOfThread("new", {
         agent_name: route.current.agentName,
       });
+      questionOpener.current = returnFocus?.current ?? null;
+      deletedChatDestination.current = null;
       setError(null);
       setTarget({
         id: thread.thread_id,
@@ -104,7 +134,6 @@ export function ThreadDeleteDialogProvider({
         path: pathOfThread(thread),
         newPath,
         hasSideChat,
-        returnFocus,
         wasCurrentNew:
           currentPath === newPath && recentThreadId === thread.thread_id,
       });
@@ -140,6 +169,7 @@ export function ThreadDeleteDialogProvider({
           const nextPath = pathOfThread("new", {
             agent_name: route.current.agentName,
           });
+          deletedChatDestination.current = nextPath;
           resetThreadChatAfterDelete({
             deletedThreadId: target.id,
             nextPath,
@@ -179,7 +209,13 @@ export function ThreadDeleteDialogProvider({
       >
         <DialogContent
           role="alertdialog"
-          returnFocus={target?.returnFocus}
+          returnFocus={questionOpener}
+          onCloseAutoFocus={(event) => {
+            if (!deletedChatDestination.current) return;
+            event.preventDefault();
+            setFocusRoute(deletedChatDestination.current);
+            deletedChatDestination.current = null;
+          }}
           showCloseButton={!isPending}
           onOpenAutoFocus={(event) => {
             event.preventDefault();

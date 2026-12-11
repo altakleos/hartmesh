@@ -185,7 +185,11 @@ export function ArtifactFileList({
                     disabled={conversation.locked || moving}
                     onClick={(event) => {
                       if (canOpenPreview)
-                        openPreviewFrom(file, event.currentTarget);
+                        openPreviewFrom(
+                          file,
+                          event.currentTarget,
+                          event.detail === 0 ? "keyboard" : "pointer",
+                        );
                       else if (conversation.agent) {
                         window.open(
                           urlOfArtifact({ filepath: file, threadId }),
