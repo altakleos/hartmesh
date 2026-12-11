@@ -21,7 +21,7 @@ from app.connections.cipher import connections_cipher
 from app.connections.store import ConnectionRefusal, ConnectionStore, unavailable
 from app.gateway.provider_keys.cipher import WrappingKeyInvalid
 from deerflow.config.extensions_config import ExtensionsConfig, read_raw_extensions_config
-from deerflow.mcp.service_catalog import ServiceEntry, configured_service_catalog, load_service_catalog
+from deerflow.mcp.service_catalog import ServiceEntry, configured_service_catalog
 from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, hosts_changed
 from deerflow.mcp.service_pack import pack_summary
 from deerflow.persistence.agents.sql import get_sync_sessionmaker
@@ -66,7 +66,7 @@ def _raw_extensions():
 
 
 def _unknown(identifier, *, client=False):
-    operator = f"no client key {identifier} in this release's catalogue" if client else f"no service has the id {identifier} in this release's catalogue"
+    operator = f"no client key {identifier} in this installation's list of services" if client else f"no service has the id {identifier} in this installation's list of services"
     return ConnectionRefusal("service-unknown", "This service is not on the list of services.", status=404, operator_message=operator)
 
 
@@ -207,7 +207,6 @@ class ConnectionService:
             "state": self._setup_state(entry, snap),
             "set_by": row.set_by if row and row.source != "registered" else None,
             "set_at": _iso(row.set_at) if row else None,
-            "setup_guide": entry.setup_guide,
             "scopes": scopes,
         }
 
@@ -266,8 +265,7 @@ class ConnectionService:
             },
             "name": entry.name if entry else identifier,
             "description": entry.description.model_dump() if entry else None,
-            "category": entry.category if entry else None,
-            "icon": entry.icon if entry else None,
+            "category": display.category if display else None,
             "offered": entry.kinds.model_dump() if entry else {"personal": None, "company": None},
             "limited": {kind: bool(entry and getattr(entry.tools, kind) is not None) for kind in ("company", "personal", "shared_synth")},
             "status": self._service_status(identifier, snap),
@@ -405,11 +403,20 @@ class ConnectionService:
                     raise _unknown(service_id)
                 if service_id in self._valid:
                     if enabled:
-                        raise ConnectionRefusal("service-unknown", "This service is not on the list of services.", status=404, operator_message=f"unverified: {service_id} has not been verified in this release and is not offered")
+                        raise ConnectionRefusal(
+                            "service-unknown",
+                            "This service is not on the list of services.",
+                            status=404,
+                            operator_message=f"unverified: {service_id} has no tested day in this installation's list of services and is not offered",
+                        )
                 elif not count:
                     raise _unknown(service_id)
                 elif enabled:
-                    raise ConnectionRefusal("no-longer-offered", "This service is not available right now.", operator_message=f"no-longer-offered: {service_id} is not in this release's catalogue; its connections can only be disconnected")
+                    raise ConnectionRefusal(
+                        "no-longer-offered",
+                        "This service is not available right now.",
+                        operator_message=f"no-longer-offered: {service_id} is not in this installation's list of services; its connections are kept and not used",
+                    )
             now = datetime.now(UTC)
             if enabled:
                 names = self.read_extensions().get("mcpServers", {})
@@ -588,9 +595,10 @@ class ConnectionService:
             switches = sum(row["service_id"] in snap.switches for row in orphans)
             clients = sum(row["client"] for row in orphans)
             logger.warning(
-                "connections: %s, %s and %s are kept for services the pack does not hold (%s); nothing uses them until it does",
+                "connections: %s, %d %s and %s are kept for services the pack does not hold (%s); nothing uses them until it does",
                 _count(connections, "connection"),
-                _count(switches, "switch"),
+                switches,
+                "switch" if switches == 1 else "switches",
                 _count(clients, "client"),
                 ", ".join(row["service_id"] for row in orphans),
             )
@@ -667,7 +675,7 @@ def build_service(config, *, environ=None, sessions=None, catalog=None, read_ext
     from deerflow.config.product_identity import identity_for
 
     return ConnectionService(
-        ConnectionStore(sessions, cipher, catalog or configured_service_catalog(config, verification=verification, packaged_loader=load_service_catalog)),
+        ConnectionStore(sessions, cipher, catalog or configured_service_catalog(config, verification=verification)),
         verification=verification,
         return_address=_return_address(getattr(settings, "public_base_url", None)),
         secret=secret,

@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from support.service_endpoint_stub import Reply, ServiceAuthority, ServiceEndpointStub, route_service_stubs
+from support.service_examples import example_catalogue, example_entry
 
 from deerflow.mcp.personal_network import personal_httpx_client_factory
 
@@ -43,21 +44,22 @@ async def discover(client, service, headers):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("profile", ["gmail", "google-calendar", "hubspot", "notion", "atlassian", "linear", "canva", "stripe", "highlevel"])
+@pytest.mark.parametrize("profile", [entry.id for entry in example_catalogue().valid_entries()])
 async def test_each_service_profile_requires_its_own_credentials_to_list_and_call_a_tool(monkeypatch, profile):
     """Use a provided client, dynamically registered client or location-bound key, as applicable."""
     with ServiceEndpointStub(profile) as service:
         route_service_stubs(monkeypatch, service)
         async with personal_httpx_client_factory() as client:
             assert (await discover(client, service, {})).status_code == 401
-            if profile in {"stripe", "highlevel"}:
+            if service.typed_key:
                 headers = {"Authorization": "Bearer " + service.key}
-                if profile == "highlevel":
-                    assert (await discover(client, service, headers)).status_code == 403
-                    headers["locationId"] = service.location
+                for field in service.key_fields:
+                    if not field.secret:
+                        assert (await discover(client, service, headers)).status_code == 403
+                        headers[field.header] = field.prefix + service.location
             else:
                 auth = {}
-                if profile in {"gmail", "google-calendar", "hubspot"}:
+                if not service.registered:
                     client_id = service.client_id
                     auth["client_secret"] = service.client_secret
                 else:
@@ -87,7 +89,8 @@ async def test_each_service_profile_requires_its_own_credentials_to_list_and_cal
 @pytest.mark.asyncio
 async def test_code_is_bound_to_client_redirect_and_proof_and_renewal_rotates_before_revocation(monkeypatch):
     """A second redemption, the older renewal token, and a cancelled grant are all refused."""
-    with ServiceEndpointStub("gmail") as service:
+    definition = example_entry("sample-mail").model_copy(update={"revocation_endpoint": "https://id.example.com/revoke"})
+    with ServiceEndpointStub(definition.id, entry=definition) as service:
         route_service_stubs(monkeypatch, service)
         async with personal_httpx_client_factory() as client:
             token = service.endpoint("token")
@@ -114,9 +117,9 @@ async def test_code_is_bound_to_client_redirect_and_proof_and_renewal_rotates_be
 
 
 @pytest.mark.asyncio
-async def test_google_approval_error_is_distinct_from_permission_and_expired_access(monkeypatch):
+async def test_sample_suite_approval_error_is_distinct_from_permission_and_expired_access(monkeypatch):
     """The provider can refuse one action while still accepting the same credential for discovery."""
-    with ServiceEndpointStub("gmail") as service:
+    with ServiceEndpointStub("sample-mail") as service:
         route_service_stubs(monkeypatch, service)
         async with personal_httpx_client_factory() as client:
             code = (await begin(client, service, service.client_id))["code"]
@@ -137,7 +140,7 @@ async def test_google_approval_error_is_distinct_from_permission_and_expired_acc
 @pytest.mark.asyncio
 async def test_provider_can_omit_optional_fields_or_return_its_own_sign_in_error(monkeypatch):
     """Sign-in refusal, issuer and optional token fields are independently controllable."""
-    with ServiceEndpointStub("gmail") as service:
+    with ServiceEndpointStub("sample-mail") as service:
         route_service_stubs(monkeypatch, service)
         async with personal_httpx_client_factory() as client:
             service.returned_issuer = None
@@ -163,7 +166,7 @@ async def test_provider_can_omit_optional_fields_or_return_its_own_sign_in_error
 @pytest.mark.asyncio
 async def test_discovery_lures_and_rebound_names_do_not_escape_the_local_fixture(monkeypatch):
     """The actual public-only client refuses a changed DNS answer before opening another socket."""
-    with ServiceEndpointStub("notion") as service, ServiceEndpointStub("linear") as other:
+    with ServiceEndpointStub("sample-notes") as service, ServiceEndpointStub("sample-board") as other:
         addresses = route_service_stubs(monkeypatch, service, other)
         service.lure = other.endpoint("token")
         service.unauthorized_once = service.lure
@@ -183,10 +186,11 @@ async def test_discovery_lures_and_rebound_names_do_not_escape_the_local_fixture
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("coupled", [False, True])
-async def test_shared_google_client_can_model_independent_or_coupled_cancellation(monkeypatch, coupled):
+async def test_shared_sample_suite_client_can_model_independent_or_coupled_cancellation(monkeypatch, coupled):
     """Two distinct credentials sharing one registration can have different upstream revocation policies."""
     authority = ServiceAuthority(revoke_all_for_client=coupled)
-    with ServiceEndpointStub("gmail", authority=authority) as mail, ServiceEndpointStub("google-calendar", authority=authority) as calendar:
+    mail_entry = example_entry("sample-mail").model_copy(update={"revocation_endpoint": "https://id.example.com/revoke"})
+    with ServiceEndpointStub(mail_entry.id, authority=authority, entry=mail_entry) as mail, ServiceEndpointStub("sample-calendar", authority=authority) as calendar:
         route_service_stubs(monkeypatch, mail, calendar)
         async with personal_httpx_client_factory() as client:
             auth = {"client_id": mail.client_id, "client_secret": mail.client_secret}
@@ -206,7 +210,7 @@ async def test_shared_google_client_can_model_independent_or_coupled_cancellatio
 @pytest.mark.asyncio
 async def test_registration_and_renewal_faults_are_scriptable_without_external_services(monkeypatch):
     """A client can encounter optional returned credentials, malformed registration, a temporary fault or a forgotten registration."""
-    with ServiceEndpointStub("notion") as service:
+    with ServiceEndpointStub("sample-notes") as service:
         route_service_stubs(monkeypatch, service)
         async with personal_httpx_client_factory() as client:
             form = {"redirect_uris": [RETURN], "token_endpoint_auth_method": "none"}
@@ -242,7 +246,7 @@ async def test_mcp_sdk_initializes_and_uses_a_replacement_company_key(monkeypatc
     from mcp.client.session import ClientSession
     from mcp.client.streamable_http import streamable_http_client
 
-    with ServiceEndpointStub("stripe") as service:
+    with ServiceEndpointStub("sample-pay") as service:
         route_service_stubs(monkeypatch, service)
         for key in [service.key, "replacement-test-key"]:
             previous = service.key
@@ -254,5 +258,5 @@ async def test_mcp_sdk_initializes_and_uses_a_replacement_company_key(monkeypatc
                     await session.initialize()
                     tools = await session.list_tools()
                     result = await session.call_tool(tools.tools[0].name, {})
-                    assert result.content[0].text == "stripe: get_stripe_account_info"
+                    assert result.content[0].text == "sample-pay: read_record"
                     assert not result.isError

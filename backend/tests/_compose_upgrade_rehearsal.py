@@ -20,6 +20,7 @@ import os
 import re
 import subprocess
 import sys
+import tarfile
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -785,21 +786,33 @@ def telegram_thread_sql(thread_id: str, column_type: str) -> str:
 # Comparing what the older release shows ----------------------------------------------------------------------------------
 
 
-def release_catalogue(revision: str, repository: Path) -> bytes | None:
-    """Read the exact candidate's tracked bytes even if the rehearsal comes from a later checkout."""
-    path = "backend/packages/harness/deerflow/mcp/service_catalog.json"
-    if not subprocess.check_output(["git", "ls-tree", "--name-only", revision, "--", path], cwd=repository):
+CONNECTION_SCHEMA = "backend/packages/harness/deerflow/persistence/migrations/versions/0060_connection_sign_in.py"
+EXAMPLE_PACK_SOURCE = "deploy/compose/examples/product"
+
+
+def release_pack(revision: str, repository: Path, target: Path):
+    """Read the example pack from the selected revision, not the rehearsal checkout."""
+    present = subprocess.check_output(["git", "ls-tree", "--name-only", revision, "--", CONNECTION_SCHEMA], cwd=repository)
+    if not present:
         return None
-    return subprocess.check_output(["git", "show", f"{revision}:{path}"], cwd=repository)
+    import io
+
+    from deerflow.mcp.service_catalog import load_service_pack
+
+    archive = subprocess.check_output(["git", "archive", f"{revision}:{EXAMPLE_PACK_SOURCE}"], cwd=repository)
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:") as files:
+        files.extractall(target, filter="data")
+    pack = load_service_pack(target)
+    assert pack.report.state == "ready" and not pack.invalid_ids and pack.valid_entries(), "candidate example pack is missing, empty, or invalid"
+    return pack
 
 
-def default_catalogue_evidence(source, image_digest, feature, operator, administrator, member, *, fresh):
-    expected_digest = hashlib.sha256(source).hexdigest()
-    assert image_digest == expected_digest, "the running Gateway shipped a different catalogue from the candidate revision"
+def default_catalogue_evidence(pack, image_digest, feature, operator, administrator, member, *, fresh):
+    assert image_digest == pack.report.digest, "the Gateway loaded a different pack from the candidate revision"
     assert feature["verification"] is False and feature["reason"] in (None, "no-public-host"), feature
     assert administrator["administrator"] is True and member["administrator"] is False
-    entries = json.loads(source)["services"]
-    dates = {entry["id"]: entry["verified"] for entry in entries}
+    entries = pack.valid_entries()
+    dates = {entry.id: entry.verified for entry in entries}
     assert len(entries) == len(dates), "the released catalogue repeats an identifier"
     verified = {identifier: date for identifier, date in dates.items() if date is not None}
     hidden = dates.keys() - verified.keys()

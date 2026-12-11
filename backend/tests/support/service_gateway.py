@@ -14,14 +14,16 @@ from app.gateway.routers import connections as setup_routes
 from app.gateway.routers import product
 from deerflow.agent_instances.contract import Refusal
 from deerflow.mcp import service_connections as runtime
-from deerflow.mcp.service_catalog import ServiceCatalog, load_service_catalog, load_service_pack
+from deerflow.mcp.service_catalog import ServiceCatalog, load_service_pack
 from deerflow.persistence.user.access import DisabledIdentityRow
 from deerflow.persistence.user.model import UserRow
 from support.service_endpoint_stub import ServiceAuthority, ServiceEndpointStub, route_service_stubs
+from support.service_examples import example_catalogue
 
 ROOT = "/api/connections"
 ORIGIN = "https://workspace.example"
-PROFILES = ("gmail", "google-calendar", "hubspot", "notion", "atlassian", "linear", "canva", "stripe", "highlevel")
+SUGGESTION_PROFILE = "sample-mail"
+PROOF_PROFILES = {"sign-in": "sample-mail", "key": "sample-pay"}
 
 
 @contextmanager
@@ -56,7 +58,7 @@ def local_gateway(sessions, cipher, tmp_path, monkeypatch, *, actor_id="admin", 
         stack.callback(runtime.set_connection_store, previous)
 
         def configure(*profiles):
-            source = example or load_service_catalog(verification=True)
+            source = example or example_catalogue()
             entries = [source.entry(name) for name in profiles]
             authorities = {}
             providers = {
@@ -64,7 +66,7 @@ def local_gateway(sessions, cipher, tmp_path, monkeypatch, *, actor_id="admin", 
                     ServiceEndpointStub(
                         entry.id,
                         authority=authorities.setdefault(entry.client_key, ServiceAuthority()),
-                        entry=entry if example else None,
+                        entry=entry,
                     )
                 )
                 for entry in entries
@@ -89,13 +91,10 @@ def local_gateway(sessions, cipher, tmp_path, monkeypatch, *, actor_id="admin", 
 
             def mode(verification):
                 catalogue = ServiceCatalog(installed, (), verification=verification)
-                if example:
-                    catalogue.categories = example.categories
-                    catalogue._clients = {entry.client_key: example.client_display(entry.client_key) for entry in installed}
-                    catalogue._pictures = {entry.id: picture for entry in installed if (picture := example.picture(entry.id)) is not None}
-                    catalogue.report = example.report
-                else:
-                    catalogue.packaged = True
+                catalogue.categories = source.categories
+                catalogue._clients = {entry.client_key: source.client_display(entry.client_key) for entry in installed}
+                catalogue._pictures = {entry.id: picture for entry in installed if (picture := source.picture(entry.id)) is not None}
+                catalogue.report = source.report
                 store = ConnectionStore(sessions, cipher, catalogue)
                 app.state.connection_service = ConnectionService(store, verification=verification, secret="set", return_address=ORIGIN + ROOT + "/callback", read_extensions=lambda: {})
                 runtime.set_connection_store(store)
@@ -117,7 +116,7 @@ def attach_browser_probe(env):
     from deerflow.persistence.service_connections.model import ServiceConnectionRow
     from deerflow.tools.tools import get_available_tools
 
-    allowed = {"gmail": "get_message", "stripe": "get_stripe_account_info"}
+    allowed = {identifier: env.providers[identifier].tools[0] for identifier in PROOF_PROFILES.values() if identifier in env.providers}
 
     @env.app.post("/fixture/call/{profile}")
     async def call(profile: str):
@@ -175,14 +174,15 @@ def main():
                 model.__table__.create(engine)
             sessions = sessionmaker(engine)
             cipher = connections_cipher({"HARTMESH_PROVIDER_KEYS_SECRET": "a" * 40})
-            example = None
-            if os.environ.get("CONNECTION_FIXTURE_EXAMPLE") == "1":
-                example = load_service_pack(Path(__file__).resolve().parents[3] / "deploy/compose/examples/product", verification=True)
+            override = os.environ.get("CONNECTION_FIXTURE_EXAMPLE_PATH")
+            example = load_service_pack(Path(override), verification=True) if override else example_catalogue()
+            if example.report.state != "ready" or not example.entries():
+                raise ValueError("A readable example service pack is required")
             with local_gateway(sessions, cipher, root, patches, example=example) as configure:
-                env = configure(*(entry.id for entry in example.entries())) if example else configure(*PROFILES)
-                proof = {"sign-in": PROFILES[0], "key": PROFILES[-2]} if not example else {}
-                suggestion = "sample-mail" if example else PROFILES[0]
-                probe_tools = attach_browser_probe(env) if proof else {}
+                env = configure(*(entry.id for entry in example.entries()))
+                proof = PROOF_PROFILES
+                suggestion = SUGGESTION_PROFILE
+                probe_tools = attach_browser_probe(env)
                 service = env.app.state.connection_service
                 for entry in env.entries:
                     provider = env.providers[entry.id]

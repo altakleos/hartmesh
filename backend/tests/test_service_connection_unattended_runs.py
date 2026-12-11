@@ -48,21 +48,21 @@ async def _worker_with_refusal(environment, install, monkeypatch, tmp_path):
     await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={"OPENAI_API_KEY": "sk-synthetic", "HARTMESH_AGENT_CONNECTIONS": "on"}, tweak=lambda c: c.setdefault("agent_connections", {}).update(enabled=True))
     # The pinned service and the model SDK share HTTPX but use independent transports.
     monkeypatch.setattr(personal_network, "httpx", SimpleNamespace(**vars(httpx)))
-    env = install("gmail")
+    env = install("sample-mail")
     wire = WorkerProviderWire([], chat_completions_stream(text_value="Mail check"))
     install_provider_wire(monkeypatch, wire, loopback_port=env.stub.port)
     env.stub.renewal_reply = Reply(400, {"error": "invalid_grant"})
 
     def call():
-        assert "gmail_get_message" in {tool["function"]["name"] for tool in json.loads(wire.lead_bodies[-1])["tools"]}
+        assert "sample-mail_read_message" in {tool["function"]["name"] for tool in json.loads(wire.lead_bodies[-1])["tools"]}
         # Discovery succeeded. Expire the bearer between assembly and the actual call.
         with env.store.transaction(write=True) as db:
             db.get(ServiceConnectionRow, env.id).access_expires_at = time.time() - 1
-        return chat_completions_stream(tool=("gmail_get_message", {}), identity="chatcmpl-read-mail")
+        return chat_completions_stream(tool=("sample-mail_read_message", {}), identity="chatcmpl-read-mail")
 
     def refused():
         messages = json.loads(wire.lead_bodies[-1])["messages"]
-        prefix = "Error: Tool 'gmail_get_message' failed: "
+        prefix = "Error: Tool 'sample-mail_read_message' failed: "
         [text] = [_tool_text(message) for message in messages if message["role"] == "tool" and prefix in _tool_text(message)]
         return text.split(prefix, 1)[1]
 
@@ -82,13 +82,13 @@ async def _saved_result(reader, run_id):
     run = await reader.get(RunRow, run_id)
     assert run.status == "success", run.error
     events = await reader.scalars(select(RunEventRow.content).where(RunEventRow.run_id == run_id, RunEventRow.event_type == "llm.tool.result"))
-    [refusal] = [message for message in map(json.loads, events) if message["name"] == "gmail_get_message"]
+    [refusal] = [message for message in map(json.loads, events) if message["name"] == "sample-mail_read_message"]
     assert refusal["status"] == "error"
-    assert refusal["artifact"] == {"connection_card": {"kind": "reconnect", "service_id": "gmail", "service_name": "Gmail", "scope": "company", "owner_user_id": None}}
+    assert refusal["artifact"] == {"connection_card": {"kind": "reconnect", "service_id": "sample-mail", "service_name": "Sample Mail", "scope": "company", "owner_user_id": None}}
     result = run.last_ai_message
-    assert "Gmail was not used" in result and "company's Gmail connection needs reconnecting" in result
+    assert "Sample Mail was not used" in result and "company's Sample Mail connection needs reconnecting" in result
     assert "administrator" in result.lower() and "Settings > Connections" in result
-    assert not any(secret in result for secret in ("access-seed", "refresh-seed", "gmail-test-secret"))
+    assert not any(secret in result for secret in ("access-seed", "refresh-seed", "sample-mail-test-secret"))
     return result
 
 
@@ -109,7 +109,7 @@ async def test_schedule_occurrence_saves_connection_refusal(capture_environment,
             context_mode="fresh_thread_per_run",
             assistant_id=None,
             title="Check mail",
-            prompt="Read the Gmail message and report what happened.",
+            prompt="Read the Sample Mail message and report what happened.",
             schedule_type="once",
             schedule_spec={"run_at": now.isoformat()},
             timezone="UTC",
@@ -124,7 +124,9 @@ async def test_schedule_occurrence_saves_connection_refusal(capture_environment,
                 await asyncio.sleep(0.1)
         assert occurrence["status"] == "success", (occurrence, wire.errors)
         async with capture_environment.sf() as reader:
-            assert occurrence["summary"] == await _saved_result(reader, occurrence["run_id"])
+            refusal = await _saved_result(reader, occurrence["run_id"])
+            assert len(refusal) > 160
+            assert occurrence["summary"] == refusal[:159].rstrip() + "…"
 
 
 @pytest.mark.asyncio
@@ -154,7 +156,7 @@ async def test_assignment_attempt_saves_connection_refusal(capture_environment, 
             return chat_completions_stream(tool=("report_work", {"report": {"operation_id": operation, "expected_revision": revision, "action": "outcome", "statement": refused()}}), identity="chatcmpl-report")
 
         wire.replies = [
-            chat_completions_stream(tool=("propose_assignment", {"proposal": {"objective": "Read Gmail", "success_criteria": "Report what happened"}})),
+            chat_completions_stream(tool=("propose_assignment", {"proposal": {"objective": "Read Sample Mail", "success_criteria": "Report what happened"}})),
             chat_completions_stream(tool=("read_work_context", {}), identity="chatcmpl-context"),
             read_mail,
             report,

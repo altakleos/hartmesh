@@ -2,24 +2,18 @@
 
 from __future__ import annotations
 
-import json
-import logging
 import re
-from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date
-from functools import lru_cache
 from ipaddress import ip_address
 from pathlib import Path
 from threading import Lock
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
-logger = logging.getLogger("deerflow.mcp.service_connections")
-_PACKAGED = Path(__file__).with_name("service_catalog.json")
 _ID = r"^[a-z0-9][a-z0-9-]{0,39}$"
 _DNS_LABEL = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?")
 _PROTECTED_PARAMS = {"response_type", "client_id", "redirect_uri", "scope", "state", "code_challenge", "code_challenge_method", "resource", "response_mode"}
@@ -133,8 +127,6 @@ class ServiceEntry(_Model):
     id: Identifier
     name: Annotated[str, Field(min_length=1, max_length=60)]
     description: LocalizedLine
-    category: Identifier | None = None
-    icon: Identifier | None = None
     display: ServiceDisplay = Field(default_factory=ServiceDisplay)
     mcp_url: str
     transport: Literal["http"] = "http"
@@ -153,7 +145,6 @@ class ServiceEntry(_Model):
     kinds: ConnectionKinds
     key_fields: tuple[KeyField, ...] | None = None
     tools: ConnectionTools
-    setup_guide: Identifier | None = None
     verified: str | None = None
 
     @field_validator("mcp_url", "authorization_endpoint", "token_endpoint", "registration_endpoint", "revocation_endpoint", "resource", "issuer")
@@ -198,8 +189,6 @@ class ServiceEntry(_Model):
             raise _inconsistent("registration_endpoint")
         if (self.client == "registered") != (self.token_endpoint_auth_method == "none"):
             raise _inconsistent("token_endpoint_auth_method")
-        if self.icon is not None and (self.client == "provided") != (self.setup_guide is not None):
-            raise _inconsistent("setup_guide")
         if self.authorize_params.keys() & _PROTECTED_PARAMS:
             raise _inconsistent("authorize_params")
         if self.account_label is not None and "openid" not in self.scopes:
@@ -225,7 +214,6 @@ class ServiceCatalog:
         self.categories: tuple[ServiceCategory, ...] = ()
         self._clients: dict[str, ServiceClientDisplay] = {}
         self._pictures: dict[str, ServicePicture] = {}
-        self.packaged = False
 
     def picture(self, service_id: str) -> ServicePicture | None:
         return self._pictures.get(service_id)
@@ -239,7 +227,7 @@ class ServiceCatalog:
 
     @property
     def catalogue_state(self) -> str:
-        return "ready" if self.packaged else self.report.state
+        return self.report.state
 
     def entry(self, service_id: str) -> ServiceEntry | None:
         entry = self._offered.get(service_id)
@@ -253,50 +241,8 @@ class ServiceCatalog:
         return tuple(entry.model_copy(deep=True) for entry in self._valid.values())
 
 
-def _entry_id(raw: object) -> str:
-    identifier = raw.get("id") if isinstance(raw, dict) else None
-    return identifier if isinstance(identifier, str) and re.fullmatch(_ID, identifier) else "<unknown>"
-
-
-@lru_cache(maxsize=8)
-def load_service_catalog(*, verification: bool = False, path: Path = _PACKAGED) -> ServiceCatalog:
-    """Load the packaged catalogue. Tests can supply their own fixture path."""
-    document = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(document, dict) or document.get("version") != 1 or not isinstance(document.get("services"), list):
-        raise ValueError("Unsupported service catalogue format")
-    definitions = document["services"]
-    counts = Counter(_entry_id(raw) for raw in definitions)
-    valid = []
-    invalid = {}
-    groups = defaultdict(list)
-    for raw in definitions:
-        identifier = _entry_id(raw)
-        if isinstance(raw, dict) and isinstance(raw.get("client_key"), str) and re.fullmatch(_ID, raw["client_key"]):
-            groups[raw["client_key"]].append(raw)
-        try:
-            entry = ServiceEntry.model_validate(raw)
-        except ValidationError as exc:
-            error = exc.errors(include_input=False, include_url=False)[0]
-            location = error["loc"]
-            field = location[0] if location and location[0] in ServiceEntry.model_fields else error.get("ctx", {}).get("field", "entry")
-            invalid[identifier] = field
-            continue
-        if counts[identifier] > 1:
-            invalid[identifier] = "id"
-            continue
-        valid.append(entry)
-    for siblings in groups.values():
-        for field in _REGISTRATION_FIELDS:
-            if any(sibling.get(field) != siblings[0].get(field) for sibling in siblings[1:]):
-                invalid.update((_entry_id(sibling), field) for sibling in siblings)
-                break
-    for identifier, field in invalid.items():
-        logger.warning("connections: catalogue entry %s left out: %s is invalid", identifier, field)
-    return ServiceCatalog([entry for entry in valid if entry.id not in invalid], tuple(invalid), verification=verification)
-
-
 def load_service_pack(path: str | Path | None, *, verification: bool = False) -> ServiceCatalog:
-    """Read a directory without enabling the legacy packaged fallback."""
+    """Read the installation's service pack."""
     from deerflow.mcp.service_pack import read_service_pack
 
     return read_service_pack(path, verification=verification)
@@ -308,16 +254,14 @@ _current: ServiceCatalog | None = None
 _catalogue_lock = Lock()
 
 
-def configured_service_catalog(config, *, verification: bool, packaged_loader) -> ServiceCatalog:
+def configured_service_catalog(config, *, verification: bool) -> ServiceCatalog:
     path = getattr(getattr(config, "product_pack", None), "path", None)
-    # Utility and test configurations without a pack can still select either
-    # verification view. The Gateway publishes the one it actually uses.
     if path is None:
-        return catalogue_with_fallback(None, verification=verification, packaged_loader=packaged_loader)
+        return _empty
     global _configured
     with _catalogue_lock:
         if _configured is None:
-            _configured = catalogue_with_fallback(path, verification=verification, packaged_loader=packaged_loader)
+            _configured = load_service_pack(path, verification=verification)
         return _configured
 
 
@@ -326,9 +270,7 @@ def current_service_catalog() -> ServiceCatalog:
 
 
 def reserved_catalogue() -> ServiceCatalog:
-    # Standalone configuration writers retain the shipped reservations. The
-    # running Gateway always uses its registered startup snapshot.
-    return _current if _current is not None else load_service_catalog()
+    return current_service_catalog()
 
 
 def set_current_service_catalog(catalogue: ServiceCatalog | None) -> ServiceCatalog | None:
@@ -341,26 +283,3 @@ def reset_configured_service_catalog() -> None:
     global _configured
     with _catalogue_lock:
         _configured = None
-
-
-def catalogue_with_fallback(path: str | Path | None, *, verification: bool, packaged_loader=load_service_catalog) -> ServiceCatalog:
-    catalogue = load_service_pack(path, verification=verification)
-    if catalogue.report.state != "none":
-        return catalogue
-    legacy = packaged_loader(verification=verification)
-    catalogue = ServiceCatalog(list(legacy.valid_entries()), legacy.invalid_ids, verification=verification)
-    catalogue.report = PackReport(str(path) if path else None)
-    catalogue.packaged = True
-    catalogue.categories = tuple(
-        ServiceCategory(id=identifier, name=LocalizedText(en=en, zh=zh))
-        for identifier, en, zh in (
-            ("mail-and-calendar", "Mail and calendar", "邮件和日历"),
-            ("crm", "Customers and sales", "客户和销售"),
-            ("documents", "Documents and notes", "文档和笔记"),
-            ("projects", "Projects and tasks", "项目和任务"),
-            ("design", "Design", "设计"),
-            ("payments", "Payments", "付款"),
-            ("marketing", "Marketing", "营销"),
-        )
-    )
-    return catalogue

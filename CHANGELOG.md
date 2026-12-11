@@ -13,8 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Connections
 
-- Connections reads service pictures, categories, setup instructions and help from the installation's service catalogue. The packaged catalogue is a verification fallback with generic instructions and letter tiles. An installed service pack supplies the service-specific guidance and pictures.
-- Operators can load a service catalogue from disk, check a candidate pack against stored connections, and review its revision and problems at startup. Installations without a pack continue to use the packaged catalogue.
+- Before upgrading with saved connections, switches, or client setups, place a pack that contains those services in `operator/product/` under `HARTMESH_DATA_DIR` (`/srv/hartmesh/operator/product` inside the Gateway). Check it on a Gateway that supports packs with `cn pack --candidate /srv/hartmesh/operator/product`.
+- The installation's pack supplies the service list, descriptions, setup steps, notes, and pictures. Without a pack the list is empty and **Add by address** still works.
+- Connections, switches, and saved setups for absent services are kept. Their connections read **Not available** until the service is restored in the pack and the Gateway is restarted.
 
 - Stored credentials are used only on their original service hosts. A changed host requires reconnecting or re-entering a client secret. The operator pack report lists the affected connections.
 

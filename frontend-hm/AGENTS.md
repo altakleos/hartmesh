@@ -165,8 +165,8 @@ Run `pnpm exec playwright test -c playwright.service-connections.config.ts` for
 connection setup in Chromium. The runner starts Next.js, the Gateway connection
 routes and local service fixtures for provided clients, registered clients and
 both company key forms. The backend test environment must be installed.
-The signed bundle dispatch supplies both servers and repeats the company Gmail
-and Stripe journeys against the candidate UI, including an observed MCP call.
+The signed bundle dispatch supplies both servers and repeats the company Sample Mail
+and Sample Pay journeys against the candidate UI, including an observed MCP call.
 Its saved-chat case reads the suggestion tool's checkpointed message and checks
 the original tool's eligibility again after returning from personal sign-in.
 

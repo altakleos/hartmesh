@@ -6,6 +6,7 @@ import sqlite3
 import sys
 from contextlib import closing
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import sqlalchemy as sa
 from _compose_connection_fixture import CONNECTION_TABLES, GRANTS, PERSONAL_ID, candidate_change, digest, new_empty_tables, schema_tables, seed_accounts, stored_snapshot
@@ -13,6 +14,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 OWNER = "sqlite-rehearsal-owner"
 INSTANCE = "3" * 32
+FIXTURE_ENV = {"HARTMESH_PROVIDER_KEYS_SECRET": "fixture-only-sqlite-upgrade-wrapping-secret"}
 
 
 def backup(source, target):
@@ -71,7 +73,64 @@ def snapshot(engine, cipher):
         return {"revision": db.scalar(sa.text("SELECT version_num FROM alembic_version")), "legacy_token_row_sha256": digest(dict(rows[0])), "tables": tables}
 
 
-def rehearse(phase, directory, way_back):
+def pack_projection(engine, preserved, installed_pack, *, start=False):
+    from types import SimpleNamespace
+
+    from sqlalchemy.orm import sessionmaker
+
+    from app.connections.accounts import read_connections
+    from app.connections.service import build_service
+    from deerflow.mcp.service_catalog import load_service_pack
+
+    results = {}
+    for mode, path in (("none", None), ("installed", installed_pack)):
+        catalogue = load_service_pack(path)
+        expected = "ready" if path else "none"
+        assert catalogue.report.state == expected, f"expected {mode} service pack state {expected}, got {catalogue.report.state}"
+        service = build_service(
+            SimpleNamespace(connection_sign_in=SimpleNamespace(public_base_url="https://fixture.example")),
+            environ=FIXTURE_ENV,
+            sessions=sessionmaker(engine),
+            catalog=catalogue,
+            read_extensions=dict,
+        )
+        if start:
+            service.startup()
+        member = read_connections(service, OWNER, False)
+        report = service.pack()
+        if path:
+            assert report["digest"] and report["offered"]
+            if preserved:
+                [mail] = member["services"]
+                assert mail["service_id"] == "sample-mail" and mail["personal"]["state"] == "connected"
+                rows = {row["service_id"]: row for row in service.services()["services"]}
+                assert rows["sample-mail"]["enabled"] and rows["sample-mail"]["setup"] == "ready"
+        else:
+            assert report["digest"] is None and report["offered"] == []
+            assert all(row["status"] == "no-longer-offered" for row in member["services"])
+            retained = {row["service_id"]: row for row in report["orphans"]}
+            if preserved:
+                assert retained["sample-mail"]["connections"]["personal"] == 1 and retained["sample-mail"]["enabled"]
+                assert retained["sample-board"]["enabled"] and retained["sample-suite"]["client"]
+                assert retained["sample-reach"]["connections"]["company"] == 1
+        results[mode] = {"state": report["state"], "digest": report["digest"], "orphans": report["orphans"]}
+    return results
+
+
+def rehearse_pack_modes(database, preserved, installed_pack):
+    # Starting with the pack stamps legacy credentials. Use a separate copy so
+    # the database that goes through the upgrade and return retains its exact rows.
+    with TemporaryDirectory(dir=database.parent) as scratch:
+        copy = Path(scratch) / database.name
+        backup(database, copy)
+        engine = sa.create_engine(sa.URL.create("sqlite", database=str(copy)))
+        try:
+            return pack_projection(engine, preserved, installed_pack, start=True)
+        finally:
+            engine.dispose()
+
+
+def rehearse(phase, directory, way_back, *, installed_pack=Path("/srv/hartmesh/operator/product")):
     database = directory / "app.sqlite"
     saved = directory / "snapshot.sqlite"
     assert phase in ("older", "candidate", "return") and way_back in ("snapshot", "bundle")
@@ -88,7 +147,7 @@ def rehearse(phase, directory, way_back):
         if schema_tables(engine):
             from app.connections.cipher import connections_cipher
 
-            cipher = connections_cipher({"HARTMESH_PROVIDER_KEYS_SECRET": "fixture-only-sqlite-upgrade-wrapping-secret"})
+            cipher = connections_cipher(FIXTURE_ENV)
         if phase == "older":
             with engine.begin() as db:
                 db.execute(sa.text("INSERT INTO mcp_oauth_tokens (scope,owner_user_id,server_key,config_fingerprint,version,updated_at) VALUES ('deployment','','sqlite-rehearsal','preserve',1,0)"))
@@ -101,6 +160,8 @@ def rehearse(phase, directory, way_back):
             current = snapshot(engine, cipher)
             assert current["legacy_token_row_sha256"] == previous["legacy_token_row_sha256"], "the upgrade changed the stored by-address token"
             new = new_empty_tables(previous["tables"], current["tables"])
+            packs = rehearse_pack_modes(database, bool(previous["tables"]), installed_pack)
+            assert snapshot(engine, cipher) == current
             instance = ""
             if GRANTS in current["tables"]:
                 instance = INSTANCE
@@ -116,7 +177,7 @@ def rehearse(phase, directory, way_back):
                         {"instance": instance, "connection": PERSONAL_ID},
                     ).scalar_one()
                     assert grantee == OWNER
-            report = {"before_write": current, "after_write": changed, "new_empty_tables": new}
+            report = {"before_write": current, "after_write": changed, "new_empty_tables": new, "packs": packs}
         else:
             report = snapshot(engine, cipher)
             expected = json.loads((directory / "older.json").read_text()) if way_back == "snapshot" else json.loads((directory / "candidate.json").read_text())["after_write"]
