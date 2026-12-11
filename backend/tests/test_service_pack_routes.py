@@ -17,6 +17,7 @@ from app.connections.lifetime import connection_service_lifetime
 from app.connections.service import build_service
 from app.gateway.routers import connections, mcp
 from deerflow.mcp.service_catalog import reset_configured_service_catalog
+from deerflow.mcp.service_host_binding import connection_hosts
 from deerflow.mcp.service_pack import pack_summary
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
@@ -167,8 +168,10 @@ def test_picture_uses_the_startup_table_and_requires_a_session(pack, sessions, b
 
 def save_connection(sessions, service, service_id):
     now = datetime.now(UTC)
+    entry = service.catalog.entry(service_id)
     with sessions.begin() as session:
         connection_id, _ = ServiceConnectionRepository(session).save_connection(
+            issued_hosts=connection_hosts(entry) if entry else None,
             service_id=service_id,
             scope="company",
             owner_user_id=None,

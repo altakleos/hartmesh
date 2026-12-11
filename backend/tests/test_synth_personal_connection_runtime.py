@@ -15,6 +15,7 @@ from test_service_connection_runtime import installation as installation
 from deerflow.agent_instances import connection_tools
 from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, ConnectionOrigin
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
+from deerflow.mcp.service_host_binding import connection_hosts
 from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceRow
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, SynthConnectionGrantRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
@@ -67,6 +68,7 @@ def conversation(installation, tmp_path, monkeypatch, request):
             db.add(UserRow(id=user, email=user + "@example.test"))
             ids[user], _ = ServiceConnectionRepository(db).save_connection(
                 service_id="gmail",
+                issued_hosts=connection_hosts(env.entry),
                 scope="personal",
                 owner_user_id=user,
                 method="sign-in",
@@ -225,6 +227,7 @@ async def test_departure_or_disabled_sender_stops_cached_tool(instances, install
             db.add(ConnectionServiceRow(service_id="gmail", enabled=True, enabled_by="admin", enabled_at=now))
             id_, _ = ServiceConnectionRepository(db).save_connection(
                 service_id="gmail",
+                issued_hosts=connection_hosts(env.entry),
                 scope="personal",
                 owner_user_id=sender.subject_id,
                 method="sign-in",
