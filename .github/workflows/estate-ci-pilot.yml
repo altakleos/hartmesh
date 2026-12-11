@@ -2,18 +2,25 @@ name: Estate CI pilot
 
 on:
   push:
-    branches: [ci/estate-o473]
+    branches: [ci/estate-o473-concurrent]
 
 permissions:
   contents: read
 
 concurrency:
-  group: estate-o473-shard1-retest
+  group: estate-o473-concurrent
   cancel-in-progress: true
 
 jobs:
   backend-unit-tests:
-    runs-on: [self-hosted, linux, x64, estate-o473-shard1-retest]
+    if: github.repository == 'altakleos/hartmesh'
+    name: Backend shard ${{ matrix.shard }} of 16
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        shard: [1, 2]
+    runs-on: [self-hosted, linux, x64, "estate-o473-concurrent-shard-${{ matrix.shard }}"]
     # Collection, tests and cleanup share this deadline. The twelve-shard
     # qualification run reached 95% before one job timed out, and another
     # finished with six seconds left. Sixteen duration-balanced shards restore
@@ -80,7 +87,7 @@ jobs:
           docker version --format '{{.Server.Version}}'
           docker compose version
 
-      - name: Run unit tests of backend (shard 1 of 16)
+      - name: Run unit tests of backend (shard ${{ matrix.shard }} of 16)
         working-directory: backend
         env:
           # Expose the job's Postgres service to the cross-pod dedupe integration
@@ -90,14 +97,14 @@ jobs:
           DEERFLOW_TEST_WORKFLOW_POSTGRES: ${{ env.TEST_POSTGRES_URI }}
           DEDUPE_TEST_POSTGRES_URL: ${{ env.TEST_POSTGRES_URI }}
           TMPDIR: /run/estate-o473-pytest/application-tmp
-          PYTEST_ADDOPTS: --junitxml=test-results/backend-unit-shard-1.xml --basetemp=/run/estate-o473-pytest/shard-1
-        run: make test-shard SPLITS=16 GROUP=1
+          PYTEST_ADDOPTS: --junitxml=test-results/backend-unit-shard-${{ matrix.shard }}.xml --basetemp=/run/estate-o473-pytest/shard-${{ matrix.shard }}
+        run: make test-shard SPLITS=16 GROUP=${{ matrix.shard }}
 
-      - name: Upload backend unit test results (shard 1)
+      - name: Upload backend unit test results (shard ${{ matrix.shard }})
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: backend-unit-shard-1-${{ github.run_attempt }}
-          path: backend/test-results/backend-unit-shard-1.xml
+          name: backend-unit-shard-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: backend/test-results/backend-unit-shard-${{ matrix.shard }}.xml
           if-no-files-found: warn
           retention-days: 7
