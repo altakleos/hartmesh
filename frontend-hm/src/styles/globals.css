@@ -511,6 +511,11 @@ body:has(
   }
 }
 
+/* macOS WebKit can replace the minimum height of styled native menus. */
+select.control-target {
+  block-size: max(var(--control-target-size), 2em);
+}
+
 /* The native input handles focus and selection. Its mark is centered in
    the input, and a wrapping label supplies the full target when present. */
 input:is([type="checkbox"], [type="radio"]):not([aria-hidden="true"]) {
