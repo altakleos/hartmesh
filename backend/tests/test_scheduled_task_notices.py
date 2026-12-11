@@ -198,11 +198,13 @@ async def test_notice_routes_are_owner_scoped_and_task_list_keeps_its_stored_sta
     owner = User(id=uuid.uuid4(), email="summary@example.com", password_hash="unused", system_role="user")
     other = User(id=uuid.uuid4(), email="other@example.com", password_hash="unused", system_role="user")
     await create_task(tasks, user_id=str(owner.id))
+    await tasks.update("task-1", user_id=str(owner.id), updates={"timezone": "America/Toronto"})
     await finish(tasks, runs, "first", offset=1, status="failed", error="Could not run.", user_id=str(owner.id))
     async with notice_client(tasks, owner) as first, notice_client(ScheduledTaskRepository(factory), owner) as second, notice_client(tasks, other) as unrelated:
         response = await first.get("/api/scheduled-tasks/notices")
         assert response.status_code == 200
         (notice,) = response.json()
+        assert notice["timezone"] == "America/Toronto"
         assert (await unrelated.get("/api/scheduled-tasks/notices")).json() == []
         acknowledgment = {"notice_id": notice["id"]}
         address = "/api/scheduled-tasks/task-1/notice/read"

@@ -204,7 +204,7 @@ test(
     const toggle = page.getByRole("button", { name: "Open the menu" });
     try {
       await toggle.click();
-      await expect(menu.getByText("Loading...", { exact: true })).toBeVisible();
+      await expect(menu.getByText("Loading…", { exact: true })).toBeVisible();
       state = "empty";
       endLoading();
       await expect(

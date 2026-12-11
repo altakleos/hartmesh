@@ -2,8 +2,11 @@
 
 import { TriangleAlertIcon } from "lucide-react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { focusWorkspaceSkipDestination } from "@/components/workspace/workspace-skip-link";
 import { useI18n } from "@/core/i18n/hooks";
 import {
   useAcknowledgeScheduledTaskNotice,
@@ -19,13 +22,34 @@ export function ScheduledTaskNotices() {
   const { data: notices } = useScheduledTaskNotices();
   const acknowledge = useAcknowledgeScheduledTaskNotice();
   const copy = t.scheduledTasks.notice;
+  const pathname = usePathname();
+  const bannerRef = useRef<HTMLDivElement>(null);
+  const [dismissed, setDismissed] = useState<{
+    id: string;
+    index: number;
+    pathname: string;
+  } | null>(null);
+
+  useLayoutEffect(() => {
+    if (!dismissed || notices?.some(({ id }) => id === dismissed.id)) return;
+    setDismissed(null);
+    if (dismissed.pathname !== pathname) return;
+    const links = bannerRef.current?.querySelectorAll<HTMLAnchorElement>("a");
+    if (links?.length) {
+      links[Math.min(dismissed.index, links.length - 1)]?.focus();
+    } else {
+      focusWorkspaceSkipDestination(pathname);
+    }
+  }, [dismissed, notices, pathname]);
+
   return (
     <div
+      ref={bannerRef}
       role="status"
       className="max-h-[min(12rem,35dvh)] shrink-0 overflow-y-auto"
       data-testid="scheduled-task-notices"
     >
-      {notices?.map((notice) => {
+      {notices?.map((notice, index) => {
         const { title, failures, last_failure_at: failedAt, pause } = notice;
         const formattedFailure = formatScheduledTimestamp(failedAt, locale);
         return (
@@ -71,7 +95,14 @@ export function ScheduledTaskNotices() {
                   acknowledge.isPending &&
                   acknowledge.variables?.id === notice.id
                 }
-                onClick={() => acknowledge.mutate(notice)}
+                onClick={async () => {
+                  try {
+                    await acknowledge.mutateAsync(notice);
+                    setDismissed({ id: notice.id, index, pathname });
+                  } catch {
+                    // The acknowledgment hook announces the error.
+                  }
+                }}
               >
                 {copy.dismiss}
               </Button>
