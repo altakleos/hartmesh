@@ -30,7 +30,10 @@ export function useNotification(): UseNotificationReturn {
     // Check if browser supports Notification API
     if ("Notification" in window) {
       setIsSupported(true);
-      setPermission(Notification.permission);
+      const refreshPermission = () => setPermission(Notification.permission);
+      refreshPermission();
+      window.addEventListener("focus", refreshPermission);
+      return () => window.removeEventListener("focus", refreshPermission);
     }
   }, []);
 
@@ -41,9 +44,15 @@ export function useNotification(): UseNotificationReturn {
         return "denied";
       }
 
-      const result = await Notification.requestPermission();
-      setPermission(result);
-      return result;
+      try {
+        await Notification.requestPermission();
+      } catch {
+        // Some browsers refuse a native prompt without throwing consistently.
+        // The current permission remains the source of truth.
+      }
+      const permission = Notification.permission;
+      setPermission(permission);
+      return permission;
     }, [isSupported]);
 
   const [settings] = useLocalSettings();

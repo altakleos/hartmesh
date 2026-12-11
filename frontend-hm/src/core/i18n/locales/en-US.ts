@@ -2797,7 +2797,7 @@ export function createEnUS(product: string): Translations {
         seats: (n: number, m: number) => `${n} of ${m} seats in use`,
       },
       customAgents: {
-        body: "A custom agent is a saved set of instructions, a model and tools for your own chats. It has no files or memory of its own, and only you use it. It is an advanced feature; most people need only synths.",
+        body: "A custom agent is a saved set of instructions, a model and tools for your own chats. It has no files or memory of its own, and only you use it. Most people need only synths.",
         open: "Open custom agents",
       },
       memory: {
@@ -2871,18 +2871,28 @@ export function createEnUS(product: string): Translations {
         },
       },
       appearance: {
-        themeTitle: "Theme",
-        themeDescription:
-          "Choose how the interface follows your device or stays fixed.",
-        system: "System",
+        themeTitle: "Light or dark",
+        system: "Same as this device",
         light: "Light",
         dark: "Dark",
-        systemDescription:
-          "Match the operating system preference automatically.",
-        lightDescription: "Bright palette with higher contrast for daytime.",
-        darkDescription: "Dim palette that reduces glare for focus.",
         languageTitle: "Language",
-        languageDescription: "Switch between languages.",
+        browserHint:
+          "Light or dark, and the language, are kept in this browser.",
+      },
+      about: {
+        askAdministrator:
+          "If something is wrong or missing, ask an administrator.",
+        providedBy: (provider) => `Provided to your company by ${provider}.`,
+        support: "Service and support",
+        opensSupport: (provider) => `Opens ${provider}'s support page`,
+        version: "Version",
+        copy: "Copy",
+        copied: "Copied",
+        copyFailed: "Could not copy the version.",
+        versionHint: "They may ask you for this.",
+        providerVersionHint: (provider) => `${provider} may ask you for this.`,
+        unnamedProviderVersionHint:
+          "Your service provider may ask you for this.",
       },
       tools: {
         connection: {
@@ -3278,16 +3288,22 @@ export function createEnUS(product: string): Translations {
         installFailed: "Failed to install the skill archive.",
       },
       notification: {
-        title: "Notification",
-        description: `${product} only sends a completion notification when the window is not active. This is especially useful for long-running tasks so you can switch to other work and get notified when done.`,
-        requestPermission: "Request notification permission",
+        title: "Tell me when an answer is ready",
+        description:
+          "A notification from this browser, only while you are looking at something else.",
+        requestPermission:
+          "The first time you switch this on, the browser asks you to allow notifications.",
+        denied: `This browser is blocking notifications from ${product}.`,
         deniedHint:
-          "Notification permission was denied. You can enable it in your browser's site settings to receive completion alerts.",
-        testButton: "Send test notification",
+          "Allow them for this site in the browser's settings, then come back here.",
+        testButton: "Send a test notification",
         testTitle: product,
         testBody: "This is a test notification.",
-        notSupported: "Your browser does not support notifications.",
-        disableNotification: "Disable notification",
+        notSupported: "This browser cannot show notifications.",
+        notSupportedHint: "There is nothing to switch on here.",
+        sent: "Sent. It shows outside this window.",
+        browserHint:
+          "This setting is kept in this browser. Other browsers and devices you use have their own.",
       },
       account: {
         seats: (count, max) =>
@@ -3298,24 +3314,29 @@ export function createEnUS(product: string): Translations {
           `All ${max === null ? "" : max.toLocaleString() + " "}seats are in use, so no account can be added. Ask ${provider} for more seats, or tell ${provider} whose account is no longer needed.`,
         noSeatsSignOn: (max, provider) =>
           `All ${max.toLocaleString()} seats are in use, so nobody new can sign in. Ask ${provider} for more seats, or tell ${provider} whose account is no longer needed.`,
-        profileTitle: "Profile",
-        email: "Email",
-        role: "Role",
-        ssoProvider: "SSO",
-        changePasswordTitle: "Change Password",
-        changePasswordDescription: "Update your account password.",
-        ssoPasswordDescription: "Password is managed by your SSO provider.",
-        ssoPasswordMessage: `This account signs in with {provider}, so ${product} cannot manage or change its password here. Use your SSO provider's account settings instead.`,
+        companySignInNamed: (name) =>
+          `You sign in with your company account (${name}). Your name and your password are kept there, not in ${product}.`,
+        companySignIn: `You sign in with your company account. Your name and your password are kept there, not in ${product}.`,
+        passwordSignIn: "You sign in with this address and a password.",
+        administrator: "You are an administrator at your company.",
+        downloadHint: `A copy of what you have in ${product}`,
+        changePasswordTitle: "Change password",
         currentPassword: "Current password",
         newPassword: "New password",
-        confirmNewPassword: "Confirm new password",
-        passwordMismatch: "New passwords do not match",
-        passwordTooShort: "Password must be at least 8 characters",
-        passwordChangedSuccess: "Password changed successfully",
+        passwordHint: "At least 8 characters.",
+        showPasswords: "Show the passwords",
+        passwordSessions: "Changing it signs you out in every other browser.",
+        passwordCurrentRequired: "Type your current password.",
+        passwordTooShort: "Use at least 8 characters.",
+        passwordCurrentWrong: "That is not your current password.",
+        passwordTooCommon: "That password is too common. Choose another.",
+        passwordFailed: "Your password could not be changed. Try again.",
+        passwordChangedSuccess:
+          "Your password is changed. Other browsers where you were signed in are signed out.",
         networkError: "Network error. Please try again.",
-        updating: "Updating...",
-        updatePassword: "Update Password",
         signOut: "Sign out",
+        signOutHint:
+          "Signs you out in this browser. Other browsers and devices stay signed in.",
         addPersonTitle: "Add a person",
         addPersonDescription:
           "Create an account for someone on your team. They sign in once with a one-time password and then choose their own.",

@@ -122,7 +122,7 @@ for (const width of [1280, 390]) {
           .getByRole("heading", { name: "HartMesh", exact: true }),
       ).toBeVisible();
       const support = page.getByRole("dialog").getByRole("link", {
-        name: "Contact Example Hosting support",
+        name: "Opens Example Hosting's support page",
       });
       await expect(support).toBeVisible();
       await page.screenshot({

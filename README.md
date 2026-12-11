@@ -50,8 +50,11 @@ disconnect it. Administrators open service switches and company connections
 from the same section. Installation operators can supply the
 [service catalogue](deploy/compose/README.md#connections-by-sign-in) from disk.
 
-The workspace starts in light mode. Settings → Appearance also offers dark mode
-and a theme that follows your device.
+The workspace starts in light mode. Settings → Appearance lets you choose light,
+dark, or the device setting, and set the browser language. Account shows how
+you sign in and opens your data download. Notifications reflects this browser’s
+permission. About shows a copyable version and includes provider support for
+administrators.
 
 This distribution builds its authenticated workspace from `frontend-hm/`.
 The sibling `frontend/` is the pinned upstream reference. HartMesh's routes and

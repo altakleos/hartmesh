@@ -679,35 +679,34 @@ test.describe("Side chat", () => {
         });
       },
     );
+    const sidecarRun = {
+      run_id: `run-${MOCK_SIDECAR_THREAD_ID}`,
+      thread_id: MOCK_SIDECAR_THREAD_ID,
+      assistant_id: "lead_agent",
+      status: "success",
+      metadata: {},
+      kwargs: {},
+      created_at: "2025-01-01T00:00:00Z",
+      updated_at: "2025-01-01T00:00:00Z",
+    };
+    const sidecarRunsPath = `/api/langgraph/threads/${MOCK_SIDECAR_THREAD_ID}/runs`;
     await page.route(
-      new RegExp(
-        `/api/langgraph/threads/${MOCK_SIDECAR_THREAD_ID}/runs(?:\\?|$)`,
-      ),
-      (route) => {
-        if (route.request().method() !== "GET") {
-          return route.fallback();
-        }
-        return route.fulfill({
-          status: 200,
-          contentType: "application/json",
-          body: JSON.stringify(
-            sidecarThreadMessages.length > 0
-              ? [
-                  {
-                    run_id: `run-${MOCK_SIDECAR_THREAD_ID}`,
-                    thread_id: MOCK_SIDECAR_THREAD_ID,
-                    assistant_id: "lead_agent",
-                    status: "success",
-                    metadata: {},
-                    kwargs: {},
-                    created_at: "2025-01-01T00:00:00Z",
-                    updated_at: "2025-01-01T00:00:00Z",
-                  },
-                ]
-              : [],
-          ),
-        });
-      },
+      (url) => url.pathname === sidecarRunsPath,
+      (route) =>
+        route.request().method() === "GET"
+          ? route.fulfill({
+              json: sidecarThreadMessages.length > 0 ? [sidecarRun] : [],
+            })
+          : route.fallback(),
+    );
+    await page.route(
+      (url) => url.pathname === `${sidecarRunsPath}/${sidecarRun.run_id}`,
+      (route) =>
+        route.request().method() === "GET"
+          ? sidecarThreadMessages.length > 0
+            ? route.fulfill({ json: sidecarRun })
+            : route.fulfill({ status: 404 })
+          : route.fallback(),
     );
     await page.route(
       new RegExp(`/api/threads/${MOCK_SIDECAR_THREAD_ID}/messages/page`),

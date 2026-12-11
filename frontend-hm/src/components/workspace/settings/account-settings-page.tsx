@@ -1,176 +1,145 @@
 "use client";
 
-import { LogOutIcon } from "lucide-react";
-import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { ChevronRightIcon, LogOutIcon } from "lucide-react";
+import { useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { PersonIdentity } from "@/components/workspace/person-identity";
-import { fetch, getCsrfHeaders } from "@/core/api/fetcher";
+import { AccountExportDialog } from "@/components/workspace/account-export-dialog";
+import {
+  PersonIdentity,
+  personInitials,
+} from "@/components/workspace/person-identity";
 import { useAuth } from "@/core/auth/AuthProvider";
-import { parseAuthError } from "@/core/auth/types";
+import { loadSignInProviders } from "@/core/auth/sign-in-providers";
 import { useI18n } from "@/core/i18n/hooks";
+import { isStaticWebsiteOnly } from "@/core/static-mode";
 
-import { SettingsSection } from "./settings-section";
+import { ChangePasswordDialog } from "./change-password-dialog";
 
 export function AccountSettingsPage() {
   const { user, logout } = useAuth();
   const { t } = useI18n();
-  const isSsoUser = Boolean(user?.oauth_provider);
-  const [currentPassword, setCurrentPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
+  const copy = t.settings.account;
+  const providerId = user?.oauth_provider;
+  const { data: providers } = useQuery({
+    queryKey: ["sign-in-providers"],
+    queryFn: loadSignInProviders,
+    enabled: Boolean(providerId),
+    retry: false,
+  });
+  const provider = providers
+    ?.find(({ id }) => id === providerId)
+    ?.display_name?.trim();
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [changed, setChanged] = useState(false);
+  const passwordRow = useRef<HTMLButtonElement>(null);
+  const exportRow = useRef<HTMLButtonElement>(null);
 
-  const handleChangePassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError("");
-    setMessage("");
+  if (!user) {
+    return <p role="status">{t.common.loading}</p>;
+  }
 
-    if (newPassword !== confirmPassword) {
-      setError(t.settings.account.passwordMismatch);
-      return;
-    }
-    if (newPassword.length < 8) {
-      setError(t.settings.account.passwordTooShort);
-      return;
-    }
-
-    setLoading(true);
-    try {
-      const res = await fetch("/api/v1/auth/change-password", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...getCsrfHeaders(),
-        },
-        body: JSON.stringify({
-          current_password: currentPassword,
-          new_password: newPassword,
-        }),
-      });
-
-      if (!res.ok) {
-        const data = await res.json();
-        const authError = parseAuthError(data);
-        setError(authError.message);
-        return;
-      }
-
-      setMessage(t.settings.account.passwordChangedSuccess);
-      setCurrentPassword("");
-      setNewPassword("");
-      setConfirmPassword("");
-    } catch {
-      setError(t.settings.account.networkError);
-    } finally {
-      setLoading(false);
-    }
-  };
-
+  const name = user.name?.trim();
+  const initialsFrom = name?.length
+    ? name
+    : user.email.replace(/@.*$|[._-]/g, " ");
+  const row =
+    "control-target hover:bg-muted flex w-full min-w-0 items-center justify-between gap-3 border-b py-2.5 text-left [overflow-wrap:anywhere]";
   return (
-    <div className="space-y-8">
-      <SettingsSection title={t.settings.account.profileTitle}>
-        <div className="space-y-2">
-          <div className="grid grid-cols-[max-content_minmax(0,1fr)] items-center gap-4">
-            <span className="text-muted-foreground text-sm">
-              {t.settings.account.email}
-            </span>
-            {user ? (
-              <PersonIdentity person={user} className="text-sm" />
-            ) : (
-              <span>—</span>
-            )}
-            <span className="text-muted-foreground text-sm">
-              {t.settings.account.role}
-            </span>
-            <span className="text-sm font-medium capitalize">
-              {user?.system_role ?? "—"}
-            </span>
-            {isSsoUser && (
-              <>
-                <span className="text-muted-foreground text-sm">
-                  {t.settings.account.ssoProvider}
-                </span>
-                <span className="text-sm font-medium capitalize">
-                  {user?.oauth_provider}
-                </span>
-              </>
-            )}
-          </div>
-        </div>
-      </SettingsSection>
-
-      {!isSsoUser ? (
-        <SettingsSection
-          title={t.settings.account.changePasswordTitle}
-          description={t.settings.account.changePasswordDescription}
+    <section className="space-y-5">
+      <div className="flex min-w-0 items-center gap-3">
+        <span
+          aria-hidden
+          className="bg-primary text-primary-foreground grid size-11 shrink-0 place-items-center rounded-full text-sm font-semibold"
         >
-          <form onSubmit={handleChangePassword} className="max-w-sm space-y-3">
-            <Input
-              type="password"
-              placeholder={t.settings.account.currentPassword}
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              required
+          {personInitials(initialsFrom)}
+        </span>
+        <PersonIdentity
+          person={user}
+          className="[&>span:first-child]:font-semibold"
+        />
+      </div>
+      <div className="space-y-2 text-sm [overflow-wrap:anywhere]">
+        <p>
+          {providerId
+            ? provider
+              ? copy.companySignInNamed(provider)
+              : copy.companySignIn
+            : copy.passwordSignIn}
+        </p>
+        {user.system_role === "admin" && <p>{copy.administrator}</p>}
+      </div>
+      <div>
+        {!providerId && (
+          <button
+            className={row}
+            type="button"
+            ref={passwordRow}
+            onClick={() => {
+              setChanged(false);
+              setPasswordOpen(true);
+            }}
+          >
+            <span className="text-sm font-semibold">
+              {copy.changePasswordTitle}
+            </span>
+            <ChevronRightIcon
+              aria-hidden
+              className="text-muted-foreground size-4 shrink-0"
             />
-            <Input
-              type="password"
-              placeholder={t.settings.account.newPassword}
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              required
-              minLength={8}
+          </button>
+        )}
+        {!isStaticWebsiteOnly() && (
+          <button
+            className={row}
+            type="button"
+            ref={exportRow}
+            onClick={() => setExportOpen(true)}
+          >
+            <span>
+              <span className="block text-sm font-semibold">
+                {t.accountExport.menuItem}
+              </span>
+              <span className="text-muted-foreground block text-sm">
+                {copy.downloadHint}
+              </span>
+            </span>
+            <ChevronRightIcon
+              aria-hidden
+              className="text-muted-foreground size-4 shrink-0"
             />
-            <Input
-              type="password"
-              placeholder={t.settings.account.confirmNewPassword}
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              required
-              minLength={8}
-            />
-            {error && <p className="text-bad text-sm">{error}</p>}
-            {message && <p className="text-ok text-sm">{message}</p>}
-            <Button
-              type="submit"
-              variant="outline"
-              size="sm"
-              disabled={loading}
-            >
-              {loading
-                ? t.settings.account.updating
-                : t.settings.account.updatePassword}
-            </Button>
-          </form>
-        </SettingsSection>
-      ) : (
-        <SettingsSection
-          title={t.settings.account.changePasswordTitle}
-          description={t.settings.account.ssoPasswordDescription}
-        >
-          <p className="text-muted-foreground text-sm">
-            {t.settings.account.ssoPasswordMessage.replace(
-              "{provider}",
-              user?.oauth_provider ?? "",
-            )}
-          </p>
-        </SettingsSection>
-      )}
-
-      <SettingsSection title="" description="">
-        <Button
-          variant="destructive"
-          size="sm"
-          onClick={logout}
-          className="gap-2"
-        >
-          <LogOutIcon className="size-4" />
-          {t.settings.account.signOut}
+          </button>
+        )}
+      </div>
+      <p role="status" className={changed ? "text-ok text-sm" : "sr-only"}>
+        {changed && copy.passwordChangedSuccess}
+      </p>
+      <div className="space-y-2 border-t pt-4">
+        <Button type="button" variant="outline" onClick={() => void logout()}>
+          <LogOutIcon aria-hidden />
+          {copy.signOut}
         </Button>
-      </SettingsSection>
-    </div>
+        <p className="text-muted-foreground text-sm">{copy.signOutHint}</p>
+      </div>
+      {passwordOpen && (
+        <ChangePasswordDialog
+          opener={passwordRow}
+          close={() => setPasswordOpen(false)}
+          changed={() => {
+            setPasswordOpen(false);
+            setChanged(true);
+          }}
+        />
+      )}
+      {exportOpen && (
+        <AccountExportDialog
+          open
+          onOpenChange={setExportOpen}
+          returnFocus={exportRow}
+        />
+      )}
+    </section>
   );
 }

@@ -21,6 +21,10 @@ import {
   isSignOnOnly,
   type SetupStatusResponse,
 } from "@/core/auth/setup";
+import {
+  loadSignInProviders,
+  type SignInProvider,
+} from "@/core/auth/sign-in-providers";
 import { parseAuthError } from "@/core/auth/types";
 import { useProductName } from "@/core/i18n/context";
 import { useI18n } from "@/core/i18n/hooks";
@@ -39,9 +43,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [rememberMe, setRememberMe] = useState(true);
   const [isLogin, setIsLogin] = useState(true);
-  const [ssoProviders, setSsoProviders] = useState<
-    { id: string; display_name: string; type: string }[]
-  >([]);
+  const [ssoProviders, setSsoProviders] = useState<SignInProvider[]>([]);
   const [setupStatus, setSetupStatus] = useState<SetupStatusResponse | null>(
     null,
   );
@@ -138,17 +140,10 @@ export default function LoginPage() {
   useEffect(() => {
     let cancelled = false;
 
-    void fetch("/api/v1/auth/providers")
-      .then((r) => r.json())
-      .then(
-        (data: {
-          providers: { id: string; display_name: string; type: string }[];
-        }) => {
-          if (!cancelled) {
-            setSsoProviders(data.providers ?? []);
-          }
-        },
-      )
+    void loadSignInProviders()
+      .then((providers) => {
+        if (!cancelled) setSsoProviders(providers);
+      })
       .catch(() => {
         // Ignore errors; no SSO providers shown
       });
