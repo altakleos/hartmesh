@@ -929,3 +929,74 @@ html[data-named-appearance].dark
 [data-sidebar="content"] {
   overscroll-behavior: contain;
 }
+
+.workspace-notices.workspace-notices-inline[data-sonner-toaster] {
+  position: static;
+  inset: auto;
+  transform: none;
+  width: min(100%, 35rem);
+  margin-inline: auto;
+}
+
+.workspace-notices.workspace-notices-inline [data-sonner-toast] {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  transform: none;
+}
+
+.workspace-notices
+  [data-sonner-toast].scheduled-task-toast[data-styled="true"] {
+  grid-template-columns: minmax(0, 1fr) auto;
+  width: 100%;
+  padding: 8px 12px;
+}
+
+.workspace-notices .scheduled-task-toast [data-content] {
+  grid-column: auto;
+  min-width: 0;
+}
+
+.workspace-notices .scheduled-task-toast [data-title] {
+  font-size: var(--text-sm);
+}
+
+.scheduled-task-toast-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.workspace-notices .scheduled-task-toast [data-action] {
+  height: auto;
+  margin: 0;
+  padding: 4px 14px;
+  text-align: start;
+}
+
+.workspace-notices
+  [data-sonner-toast].scheduled-task-toast[data-styled="true"]
+  [data-action]::before {
+  border-color: var(--normal-text);
+  background: var(--normal-bg);
+}
+
+.workspace-notices .scheduled-task-toast-dismiss {
+  display: inline-grid;
+  place-items: center;
+  color: var(--normal-text);
+}
+
+.workspace-notices .scheduled-task-toast button:focus-visible {
+  outline: 2px solid var(--normal-text);
+  outline-offset: -3px;
+}
+
+@media (width < 768px) {
+  .workspace-notices
+    [data-sonner-toast].scheduled-task-toast[data-styled="true"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

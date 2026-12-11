@@ -1575,13 +1575,24 @@ export interface Translations {
   // Scheduled tasks
   scheduledTasks: {
     notice: {
-      failed: (title: string, at: string) => string;
-      failures: (title: string, count: number, at: string) => string;
-      paused: (title: string, at: string) => string;
-      summary: (count: number) => string;
+      failed: (title: string, day: string, time: string) => string;
+      failures: (
+        title: string,
+        count: number,
+        day: string,
+        time: string,
+      ) => string;
+      paused: (product: string, title: string, day: string) => string;
+      failedTasks: (count: number) => string;
+      pausedTasks: (count: number) => string;
+      mixedTasks: (count: number, failed: number, paused: number) => string;
+      failedMark: (count: number) => string;
+      pausedMark: (count: number) => string;
+      mixedMark: (count: number) => string;
+      timeInZone: (time: string, zone: string) => string;
       open: string;
+      openList: string;
       dismiss: string;
-      dismissNamed: (title: string) => string;
       dismissFailed: string;
     };
     outcome: {
