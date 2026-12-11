@@ -2289,47 +2289,54 @@ export function createEnUS(product: string): Translations {
     accountExport: {
       menuItem: "Download all my data",
       title: "Download all my data",
-      description:
-        "A copy of your conversations, uploaded and generated files, My files, skills, memory, scheduled tasks, custom agents, active and archived project settings, current project documents, and saved preferences. Deleted projects and trashed project documents are excluded.",
+      description: `A copy of what you have in ${product}: your conversations and their files, My files, what ${product} remembers about you, your scheduled tasks and your settings. A list of everything in it is inside the download.`,
       onlyYours:
-        "It includes only your own work: nothing from anyone else, and none of your saved passwords, keys or connection settings.",
+        "Only your own work: nothing from anyone else, and none of your saved passwords, keys or connection settings.",
       closeAnytime:
-        "Preparing can take a while for a large account. You can close this window meanwhile and come back here to download it.",
+        "Preparing can take a while. You can close this and come back.",
+      keepsGoing: "You can close this and come back. It keeps going.",
       start: "Prepare my download",
       preparing: "Preparing your download…",
+      stop: "Stop preparing",
+      stopped: "Stopped. Nothing was prepared.",
+      deleted: "The download was deleted. Nothing in your account was deleted.",
+      singleFile: "Your download",
+      download: "Download",
+      downloaded: "Downloaded",
+      lessThanMB: "less than 1 MB",
+      keptWhileDownloading: "Kept for as long as a file is downloading.",
+      allDownloaded:
+        "Everything is downloaded. This copy is deleted in a few minutes; until then you can download any file again. Nothing in your account is deleted.",
+      whatIsInside: "What is in it",
+      deleteNow: "Delete this download",
+      deleteFailed: "The download could not be deleted. Try again.",
+      gone: "Your earlier download has been deleted. You can prepare a new one.",
+      noSpace: `Your download cannot be prepared: ${product} is out of room. Ask an administrator.`,
+      failed: "Your download could not be prepared. Try again.",
+      tryAgain: "Try again",
+      busy: "Other people's downloads are being prepared right now. Try again in a few minutes.",
+      unavailable: "Downloading all your data is not offered here.",
+      loadFailed: `${product} could not check on your download.`,
       conversationsProgress: (done: number, total: number) =>
         `Conversations: ${done} of ${total}`,
       filesProgress: (done: number, total: number) =>
         `Files: ${done} of ${total}`,
-      stop: "Stop preparing",
-      ready: "Your download is ready.",
-      includesUpTo: (time: string) => `It includes everything up to ${time}.`,
-      download: "Download",
+      ready: (time: string) =>
+        `Your download is ready. It has everything up to ${time}.`,
+      part: (number: number, count: number) => `Part ${number} of ${count}`,
       downloadPart: (number: number, count: number) =>
         `Download part ${number} of ${count}`,
-      downloaded: "Downloaded",
-      multiPart:
-        "Your download is split into parts. Download each one, then unzip them all into the same folder.",
+      multiPart: (count: number) =>
+        `It comes in ${count} files. ${count === 2 ? "Download both" : "Download each one"}, then open them into the same folder.`,
+      megabytes: (amount: string) => `${amount} MB`,
+      gigabytes: (amount: string) => `${amount} GB`,
       availableUntil: (time: string) =>
-        `Ready to download until ${time}. Starting a download gives you more time.`,
-      keptWhileDownloading: "Kept for as long as a part is downloading.",
-      allDownloaded:
-        "Everything is downloaded. This copy is deleted in a few minutes; until then you can download any part again. Nothing in your account is deleted.",
+        `Kept until ${time}. Starting a download gives you more time.`,
+      todayAt: (time: string) => `today at ${time}`,
       skipped: (count: number) =>
-        count === 1
-          ? "1 item could not be included. README.md in the download says which and why."
-          : `${count} items could not be included. README.md in the download says which and why.`,
-      deleteNow: "Delete this download",
-      deleteFailed: "Couldn't delete this download. Try again.",
-      gone: "Your earlier download has been deleted. You can prepare a new one.",
-      noSpace:
-        "There isn't enough free space to prepare your download. Ask your administrator to make room.",
-      failed: "Your download couldn't be prepared. Try again.",
-      tryAgain: "Try again",
-      busy: "Other people's downloads are being prepared right now. Try again in a few minutes.",
-      unavailable:
-        "Downloading all your data isn't available in this workspace.",
-      loadFailed: "Couldn't check on your download.",
+        `${count} ${count === 1 ? "item" : "items"} could not be included. A note inside the download says which and why.`,
+      noSpaceAdmin: (provider: string) =>
+        `Your download cannot be prepared: ${product} is out of room. Ask ${provider} for more room.`,
     },
 
     // Conversation

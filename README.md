@@ -520,8 +520,11 @@ Provider support and feature controls share one settings request. Direct page
 fetching keeps its four concurrent slots until extraction finishes, even after
 cancellation, and converts HTML to Markdown off the Gateway's event loop.
 
-**Settings and more → Download all my data** includes owned active and archived
-project definitions, their conversation membership and active shelf documents,
+**Download all my data** is available from the account menu and from **Settings → Account**.
+You can close the sheet while it prepares your download, return to download each
+part, or delete the prepared download without deleting anything from your account.
+It includes owned active and archived project definitions, their conversation
+membership and active shelf documents,
 plus saved server-side notification, model, chat-mode and reasoning preferences.
 These accompany conversations, personal files, custom skills, memory, schedules
 and agents. If you used Telegram, `telegram.json` holds your settings, your bots

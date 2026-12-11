@@ -2122,42 +2122,53 @@ export function createZhCN(product: string): Translations {
     accountExport: {
       menuItem: "下载我的全部数据",
       title: "下载我的全部数据",
-      description:
-        "包含你的对话、上传或助手生成的文件、“我的文件”、技能、记忆、定时任务、自定义智能体、使用中及已归档项目的设置、现有项目文档和已保存的偏好设置。不包含已删除的项目和回收站中的项目文档。",
+      description: `${product} 中你的数据副本，包括对话和其中的文件、我的文件、${product} 对你的记忆、计划任务和设置。下载中附有完整清单。`,
       onlyYours:
-        "仅包含你自己的内容：不含他人的任何数据，也不含已保存的密码、密钥或连接设置。",
-      closeAnytime:
-        "账户数据较多时，准备可能需要一段时间。期间你可以关闭此窗口，稍后回到这里下载。",
-      start: "准备下载",
-      preparing: "正在准备下载…",
-      conversationsProgress: (done: number, total: number) =>
-        `对话 ${done} / ${total}`,
-      filesProgress: (done: number, total: number) => `文件 ${done} / ${total}`,
+        "只包含你自己的内容，不含他人的内容，也不含你保存的密码、密钥或连接设置。",
+      closeAnytime: "准备可能需要一些时间。你可以关闭后再回来。",
+      keepsGoing: "你可以关闭后再回来。准备工作将继续进行。",
+      start: "准备我的下载",
+      preparing: "正在准备你的下载…",
       stop: "停止准备",
-      ready: "下载内容已准备好。",
-      includesUpTo: (time: string) => `包含截至 ${time} 的全部内容。`,
+      stopped: "已停止。未生成下载。",
+      deleted: "下载已删除。你账户中的内容未被删除。",
+      singleFile: "你的下载",
       download: "下载",
-      downloadPart: (number: number, count: number) =>
-        `下载第 ${number} 部分（共 ${count} 部分）`,
       downloaded: "已下载",
-      multiPart:
-        "下载内容分为多个部分。请逐一下载，然后全部解压到同一个文件夹。",
-      availableUntil: (time: string) =>
-        `可下载至 ${time}。开始下载会延长保留时间。`,
-      keptWhileDownloading: "正在下载，下载期间会一直保留。",
+      lessThanMB: "小于 1 MB",
+      keptWhileDownloading: "文件下载期间会保留此副本。",
       allDownloaded:
-        "全部内容已下载。此下载副本将在几分钟后删除，在此之前可以重新下载任一部分。你账户中的数据不会被删除。",
-      skipped: (count: number) =>
-        `有 ${count} 项未能包含在内。下载中的 README.md 列出了具体项目和原因。`,
+        "全部文件已下载。此副本将在几分钟后删除，在此之前可以再次下载任意文件。你账户中的内容不会被删除。",
+      whatIsInside: "包含哪些内容",
       deleteNow: "删除此下载",
-      deleteFailed: "无法删除此下载，请重试。",
-      gone: "之前的下载已被删除。你可以重新准备一个。",
-      noSpace: "可用空间不足，无法准备下载。请联系管理员腾出空间。",
-      failed: "下载未能准备完成，请重试。",
+      deleteFailed: "无法删除此下载。请重试。",
+      gone: "之前的下载已删除。你可以重新准备。",
+      noSpace: `${product} 的空间不足，无法准备下载。请联系管理员。`,
+      failed: "无法准备你的下载。请重试。",
       tryAgain: "重试",
-      busy: "其他人的下载正在准备中，请几分钟后再试。",
-      unavailable: "此工作区不支持下载全部数据。",
-      loadFailed: "无法获取下载状态。",
+      busy: "正在为其他人准备下载。请几分钟后重试。",
+      unavailable: "此处不提供下载全部数据的功能。",
+      loadFailed: `${product} 无法检查你的下载。`,
+      conversationsProgress: (done: number, total: number) =>
+        `对话：${done}/${total}`,
+      filesProgress: (done: number, total: number) => `文件：${done}/${total}`,
+      ready: (time: string) =>
+        `你的下载已准备好，包含截至 ${time} 的所有内容。`,
+      part: (number: number, count: number) =>
+        `第 ${number} 部分，共 ${count} 部分`,
+      downloadPart: (number: number, count: number) =>
+        `下载第 ${number} 部分，共 ${count} 部分`,
+      multiPart: (count: number) =>
+        `共 ${count} 个文件。请全部下载，然后在同一个文件夹中打开。`,
+      megabytes: (amount: string) => `${amount} MB`,
+      gigabytes: (amount: string) => `${amount} GB`,
+      availableUntil: (time: string) =>
+        `保留至 ${time}。开始下载后，保留时间会延长。`,
+      todayAt: (time: string) => `今天 ${time}`,
+      skipped: (count: number) =>
+        `有 ${count} 项未能包含在内。下载中的说明列出了这些项目及原因。`,
+      noSpaceAdmin: (provider: string) =>
+        `${product} 的空间不足，无法准备下载。请联系 ${provider} 增加空间。`,
     },
 
     // Conversation
