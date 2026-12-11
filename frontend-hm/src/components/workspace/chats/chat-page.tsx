@@ -189,6 +189,7 @@ export default function ChatPage() {
     isHistoryLoading,
     historyLoadFailed,
     replyIssues,
+    stoppedBeforeReply,
     messageTimes,
     hasMoreHistory,
     loadMoreHistory,
@@ -687,6 +688,7 @@ export default function ChatPage() {
                                 thread={thread}
                                 enableConversationOutline
                                 replyIssues={replyIssues}
+                                stoppedBeforeReply={stoppedBeforeReply}
                                 hasMoreHistory={hasMoreHistory}
                                 loadMoreHistory={loadMoreHistory}
                                 isHistoryLoading={isHistoryLoading}

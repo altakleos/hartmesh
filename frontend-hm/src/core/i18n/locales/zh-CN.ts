@@ -1645,6 +1645,9 @@ export function createZhCN(product: string): Translations {
       chats: "对话",
       channels: "渠道",
       recentChats: "最近的对话",
+      synthChat: (title, synth) => `${title}，与 ${synth} 的对话`,
+      colleagueSynthChat: (title, synth, person) =>
+        `${title}，与 ${synth} 的对话，属于 ${person}`,
       demoChats: "演示对话",
       scheduledTasks: "定时任务",
       files: "文件",
@@ -2168,6 +2171,7 @@ export function createZhCN(product: string): Translations {
       branchDetail: "从此回复创建你自己的新对话，并复制其中的文件",
       stopped: "你停止了此回复。",
       stoppedDetail: "回复尚未完成。",
+      stoppedBeforeReply: "回复开始前，你停止了这次请求。",
       reconnecting: "此回复尚未完成。",
       reconnectingDetail: (product) =>
         `撰写回复时连接中断。${product} 正在尝试获取剩余内容。`,

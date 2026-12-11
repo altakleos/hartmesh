@@ -97,6 +97,7 @@ export default function AgentChatPage() {
     isHistoryLoading,
     historyLoadFailed,
     replyIssues,
+    stoppedBeforeReply,
     hasMoreHistory,
     loadMoreHistory,
     sendInput,
@@ -287,6 +288,7 @@ export default function AgentChatPage() {
                       thread={thread}
                       enableConversationOutline
                       replyIssues={replyIssues}
+                      stoppedBeforeReply={stoppedBeforeReply}
                       paddingBottom={MESSAGE_LIST_DEFAULT_PADDING_BOTTOM}
                       hasMoreHistory={hasMoreHistory}
                       loadMoreHistory={loadMoreHistory}
