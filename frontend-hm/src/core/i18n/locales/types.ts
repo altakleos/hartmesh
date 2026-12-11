@@ -1847,6 +1847,7 @@ export interface Translations {
     branchDetail: string;
     stopped: string;
     stoppedDetail: string;
+    stoppedBeforeReply: string;
     reconnecting: string;
     reconnectingDetail: (product: string) => string;
     interrupted: string;

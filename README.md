@@ -3963,6 +3963,11 @@ Backend response cleanup preserves unrelated tag names such as `<think-tank>` an
 
 Click or tap an empty part of the message box to focus the draft, including when a slash skill is selected.
 
+If you press Stop before a reply begins, the conversation offers Ask again under
+your message. Reloading a stopped New chat restores the text as a draft.
+If a send fails while you are typing a new draft, the message box puts the
+failed message first and keeps the new text below it.
+
 The Web UI composer can polish draft input before sending. The rewrite runs as a short Gateway LLM request using the `input_polish` model configuration, keeps slash skill prefixes such as `/data-analysis`, and only replaces the local draft after the user clicks the polish button; it does not create a thread run or persist a message.
 
 Input polishing, follow-up suggestions, background project-file summaries, the
