@@ -12,6 +12,15 @@ plugins. Manage them with `deerflow extensions` or `make extension-*`; restart
 required. See [the extensions guide](../backend/packages/harness/deerflow/extensions/AGENTS.md).
 The upstream reference manual is under `frontend/src/content/{en,zh}/harness/extensions/`.
 
+## Estate CI pilot
+
+The `ci/estate-pilot` branch invokes the complete frontend unit-test workflow on
+the dedicated `estate-o472-pilot` runner label. The runner is a disposable estate
+VM registered for one job. Ordinary callers and push runs keep `ubuntu-latest`.
+Checkout credentials are not persisted. The pilot grants only `contents: read`;
+publication and signing do not run on this worker. Infra work item `estate/O472`
+owns measurement, runner removal and VM retirement.
+
 ## Skill review and CI waivers
 
 Skill review: `skills/public/skill-reviewer/` is the read-only reviewer using

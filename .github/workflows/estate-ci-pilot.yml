@@ -1,0 +1,18 @@
+name: Estate CI pilot
+
+on:
+  push:
+    branches: [ci/estate-pilot]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: estate-ci-pilot
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    uses: ./.github/workflows/frontend-unit-tests.yml
+    with:
+      runner: estate-o472-pilot
