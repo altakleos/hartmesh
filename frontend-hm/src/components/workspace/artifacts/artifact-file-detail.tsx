@@ -13,7 +13,14 @@ import {
   SquareArrowOutUpRightIcon,
   XIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { toast } from "sonner";
 
 import {
@@ -122,6 +129,8 @@ function OrdinaryFileDetail({
   const { localSkillManagement: canInstallSkill } = useCustomerAdministration();
   const {
     artifacts,
+    dockedFocusRequest,
+    focusDockedPreview,
     open,
     setOpen,
     select,
@@ -130,6 +139,23 @@ function OrdinaryFileDetail({
     editingPath,
     setEditingPath,
   } = useArtifacts();
+  const closeButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (
+      open &&
+      !overlay &&
+      dockedFocusRequest?.artifact === filepathFromProps &&
+      closeButton.current
+    ) {
+      focusDockedPreview(closeButton.current);
+    }
+  }, [
+    dockedFocusRequest,
+    filepathFromProps,
+    focusDockedPreview,
+    open,
+    overlay,
+  ]);
   const { thread, isMock } = useThread();
   const isWriteFile = useMemo(() => {
     return filepathFromProps.startsWith("write-file:");
@@ -655,6 +681,7 @@ function OrdinaryFileDetail({
       className="flex flex-col p-0"
       role="region"
       aria-label={copy.contents}
+      tabIndex={!overlay && !isWriteFile && !isEditing ? 0 : undefined}
     >
       {isEditing && (
         <ArtifactActions className="border-b px-4 py-2">
@@ -904,6 +931,7 @@ function OrdinaryFileDetail({
     >
       <ArtifactHeader className="bg-background min-h-14 shrink-0 justify-start gap-2 px-2 py-1">
         <Button
+          ref={closeButton}
           size="icon"
           variant="ghost"
           onClick={close}
@@ -920,6 +948,7 @@ function OrdinaryFileDetail({
         contentPanel
       ) : (
         <ReturnedFileActions
+          controlsFirst={!overlay}
           key={JSON.stringify([open, actionPath])}
           path={actionPath}
           threadId={threadId}

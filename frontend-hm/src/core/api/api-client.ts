@@ -374,10 +374,18 @@ async function fetchWithThreadReadRetry(
     // Its history lookup is a read even though it posts a checkpoint filter.
     const signal =
       init?.signal ?? (input instanceof Request ? input.signal : undefined);
-    if (!(error instanceof TypeError) || signal?.aborted) throw error;
+    if (!(error instanceof TypeError) && !signal?.aborted) throw error;
     const path = new URL(input instanceof Request ? input.url : input).pathname;
     const method =
       init?.method ?? (input instanceof Request ? input.method : "GET");
+    if (signal?.aborted && method === "POST" && path.endsWith("/runs/stream")) {
+      // The SDK's admission retry recognizes this abort by its message prefix.
+      throw new DOMException(
+        "AbortError: run submission stopped",
+        "AbortError",
+      );
+    }
+    if (!(error instanceof TypeError) || signal?.aborted) throw error;
     if (method === "POST" && path.endsWith("/runs/stream")) {
       // The write may have reached the Gateway. Use the SDK's terminal
       // network-error path on browsers that report transport errors differently.
