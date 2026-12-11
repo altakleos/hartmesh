@@ -102,3 +102,12 @@ Workspace navigation owns its 1024px breakpoint and persists the desktop open
 state. Only Recent chats scrolls. Keep the account dialog outside the mobile
 sheet so navigation dismissal cannot retire it. The initial outage page uses
 the existing auth probe and browser-local logout.
+
+### Appearance themes
+
+Named palettes live in `frontend-hm/src/core/appearance/themes.json`. The inline appearance
+script applies a remembered palette before hydration; theme consumers read the
+palette ground through `useAppearanceGround`. The browser's light/dark choice
+continues to use next-themes. A single shipped theme keeps the existing
+Appearance UI. Run `pnpm exec playwright test -c playwright.themes.config.ts`
+to exercise the chooser against the test-only catalogue.

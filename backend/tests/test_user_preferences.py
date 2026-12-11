@@ -79,14 +79,14 @@ async def test_preferences_api_partial_patch_reset_and_owner_isolation(api):
     path = "/api/v1/auth/preferences"
     assert (await client.patch(path, json={"notification_enabled": False, "mode": "pro"})).status_code == 204
     assert (await client.patch(path, json={"model_name": "model-a"})).status_code == 204
-    assert (await client.get(path)).json() == {"notification_enabled": False, "model_name": "model-a", "mode": "pro", "reasoning_effort": None, "locale": None, "first_reply_completed": None}
+    assert (await client.get(path)).json() == {"notification_enabled": False, "model_name": "model-a", "mode": "pro", "reasoning_effort": None, "locale": None, "first_reply_completed": None, "theme_id": None}
     assert (await client.patch(path, json={"mode": None})).status_code == 204
     identity.id = "bob"
     # A stale tab with Alice's expected identity must not write using Bob's cookie.
     assert (await client.patch(path, json={"mode": "ultra"})).status_code == 409
     assert (await client.get(path)).status_code == 409
     client.headers["X-Expected-User-Id"] = "bob"
-    assert (await client.get(path)).json() == {"notification_enabled": None, "model_name": None, "mode": None, "reasoning_effort": None, "locale": None, "first_reply_completed": None}
+    assert (await client.get(path)).json() == {"notification_enabled": None, "model_name": None, "mode": None, "reasoning_effort": None, "locale": None, "first_reply_completed": None, "theme_id": None}
     identity.id = "alice"
     client.headers["X-Expected-User-Id"] = "alice"
     assert (await client.get(path)).json()["notification_enabled"] is False
@@ -104,6 +104,10 @@ async def test_preferences_api_partial_patch_reset_and_owner_isolation(api):
         {"locale": 1},
         {"reasoning_effort": "Not Valid!"},
         {"model_name": "a" * 201},
+        {"theme_id": "x" * 65},
+        {"theme_id": "with spaces"},
+        {"theme_id": ""},
+        {"theme_id": 123},
         {"context": {"github_token": "not-a-real-token"}},
         {"user_id": "bob"},
     ],
@@ -149,7 +153,7 @@ async def test_preferences_api_stores_the_ui_locale(api, preference_repo, locale
 async def test_preferences_read_discards_only_malformed_fields(api, preference_repo):
     client, _ = api
     await preference_repo.patch("alice", {"notification_enabled": False, "mode": "invalid", "locale": "fr-FR", "unknown": "ignored"})
-    assert (await client.get("/api/v1/auth/preferences")).json() == {"notification_enabled": False, "model_name": None, "mode": None, "reasoning_effort": None, "locale": None, "first_reply_completed": None}
+    assert (await client.get("/api/v1/auth/preferences")).json() == {"notification_enabled": False, "model_name": None, "mode": None, "reasoning_effort": None, "locale": None, "first_reply_completed": None, "theme_id": None}
 
 
 def test_preferences_migration_preserves_existing_users_and_downgrades(tmp_path):
@@ -209,3 +213,14 @@ async def test_first_reply_preference_recognizes_existing_completed_replies(api,
         await session.commit()
     assert (await client.get(path)).json()["first_reply_completed"] is True
     assert (await preference_repo.get("alice"))["first_reply_completed"] is True
+
+
+@pytest.mark.anyio
+async def test_theme_preference_survives_reload_and_can_be_cleared(api):
+    client, _ = api
+    path = "/api/v1/auth/preferences"
+    assert (await client.get(path)).json()["theme_id"] is None
+    assert (await client.patch(path, json={"theme_id": "one-of.Many_2"})).status_code == 204
+    assert (await client.get(path)).json()["theme_id"] == "one-of.Many_2"
+    assert (await client.patch(path, json={"theme_id": None})).status_code == 204
+    assert (await client.get(path)).json()["theme_id"] is None
