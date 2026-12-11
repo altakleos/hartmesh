@@ -74,6 +74,8 @@ export const connectionsEn = {
     noLongerOffered: "No longer offered",
     needsReconnectHelp:
       "{service} stopped accepting this connection. Nothing uses it until you reconnect. Press Reconnect and sign in again.",
+    serviceMovedHelp:
+      "{service} changed where it is reached. Press Reconnect and sign in again.",
     clientReplacedHelp:
       "The setup of {service} on this installation was changed, so this connection must be made again. Press Reconnect and sign in again.",
     keyRefusedHelpForAdmin:
@@ -244,6 +246,8 @@ export const connectionsEn = {
       registered: "Set up automatically",
       unreadable:
         "The setup of {services} cannot be read on this installation, so nobody can connect them. Nothing needs to be set up again. Ask {provider} to restore the setting that protects connections.",
+      "service-moved":
+        "{vendor} changed where {services} are reached. Open Change setup, enter the client secret again and press Save.",
       needed:
         "Needs setup before anyone can connect it. People who have not connected it do not see it until then.",
       done: "Set up by {person} on {date}",

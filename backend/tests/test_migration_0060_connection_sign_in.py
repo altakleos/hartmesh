@@ -68,10 +68,21 @@ async def test_upgrading_and_reversing_connection_tables_preserves_existing_conf
         await asyncio.to_thread(command.upgrade, config, REVISION)
         async with engine.connect() as connection:
             assert await connection.run_sync(snapshot) == migrated
+        await asyncio.to_thread(command.upgrade, config, "0064_connection_issued_hosts")
+        async with engine.connect() as connection:
+            current = await connection.run_sync(snapshot)
+        for table in TABLES:
+            expected = list(migrated[table]["columns"])
+            if table in {"connection_clients", "service_connections"}:
+                expected.append(("issued_hosts", "JSON", True, None))
+            assert current[table] == {**migrated[table], "columns": expected}
+        await asyncio.to_thread(command.downgrade, config, REVISION)
+        async with engine.connect() as connection:
+            assert await connection.run_sync(snapshot) == migrated
         await asyncio.to_thread(command.downgrade, config, PREVIOUS)
         async with engine.begin() as connection:
             await connection.run_sync(Base.metadata.create_all, tables=[Base.metadata.tables[name] for name in TABLES])
-            assert await connection.run_sync(snapshot) == migrated
+            assert await connection.run_sync(snapshot) == current
 
 
 @pytest.mark.asyncio
