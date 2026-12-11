@@ -1884,14 +1884,22 @@ export function createZhCN(product: string): Translations {
         generic: "未能完成定时任务操作。",
       },
       notice: {
-        failed: (title, at) => `“${title}”于 ${at} 运行失败。`,
-        failures: (title, count, at) =>
-          `“${title}”已失败 ${count} 次，最近一次是在 ${at}。`,
-        paused: (title, at) => `“${title}”于 ${at} 暂停。`,
-        summary: (count) => `${count} 条未读任务通知`,
-        open: "查看任务",
+        failed: (title, day, time) => `“${title}”在${day} ${time}未完成。`,
+        failures: (title, count, day, time) =>
+          `“${title}”有 ${count} 次未完成，最近一次是在${day} ${time}。`,
+        paused: (product, title, day) => `${product}在${day}暂停了“${title}”。`,
+        failedTasks: (count) => `有 ${count} 个定时任务未完成。`,
+        pausedTasks: (count) => `有 ${count} 个定时任务已暂停。`,
+        mixedTasks: (count, failed, paused) =>
+          `有 ${count} 个定时任务需要查看：${failed} 个未完成，${paused} 个已暂停。`,
+        failedMark: (count) => `定时任务：${count} 个任务未完成`,
+        pausedMark: (count) => `定时任务：${count} 个任务已暂停`,
+        mixedMark: (count) => `定时任务：${count} 个任务需要查看`,
+        timeInZone: (time, zone) =>
+          `${time}（${zone === "UTC" ? zone : `${zone} 时间`}）`,
+        open: "打开任务",
+        openList: "打开定时任务",
         dismiss: "关闭通知",
-        dismissNamed: (title) => `关闭“${title}”的通知`,
         dismissFailed: "无法清除任务通知，请重试。",
       },
       outcome: {

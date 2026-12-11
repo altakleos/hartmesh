@@ -48,29 +48,30 @@ export async function WorkspaceContent({
         <FileActionLifetimeProvider>
           <HomeFileTransferProvider>
             <ExtensionPageBootstrap />
-            <div className="flex h-dvh min-w-0 flex-col">
-              <WorkspaceSkipLink />
-              <WorkspaceConnectionStatus />
-              <ScheduledTaskNotices />
-              <SidebarProvider
-                className="relative min-h-0 flex-1"
-                defaultOpen={initialSidebarOpen}
-              >
-                <ThreadDeleteDialogProvider>
-                  <WorkspaceSidebar className="absolute h-full" />
-                  <SidebarInset
-                    id="workspace-content"
-                    tabIndex={-1}
-                    className="min-w-[min(320px,100vw)]"
-                  >
-                    <ModelLoadErrorBanner
-                      gatewayUnavailable={gatewayUnavailable}
-                    />
-                    {children}
-                  </SidebarInset>
-                </ThreadDeleteDialogProvider>
-              </SidebarProvider>
-            </div>
+            <ScheduledTaskNotices>
+              <div className="flex h-dvh min-w-0 flex-col">
+                <WorkspaceSkipLink />
+                <WorkspaceConnectionStatus />
+                <SidebarProvider
+                  className="relative min-h-0 flex-1"
+                  defaultOpen={initialSidebarOpen}
+                >
+                  <ThreadDeleteDialogProvider>
+                    <WorkspaceSidebar className="absolute h-full" />
+                    <SidebarInset
+                      id="workspace-content"
+                      tabIndex={-1}
+                      className="min-w-[min(320px,100vw)]"
+                    >
+                      <ModelLoadErrorBanner
+                        gatewayUnavailable={gatewayUnavailable}
+                      />
+                      {children}
+                    </SidebarInset>
+                  </ThreadDeleteDialogProvider>
+                </SidebarProvider>
+              </div>
+            </ScheduledTaskNotices>
             <CommandPalette />
             <SettingsDialogHost />
             <TelegramSetupHost />

@@ -1,6 +1,9 @@
 import { GatewayApiError } from "@/core/api/errors";
 import type { Translations } from "@/core/i18n/locales/types";
 
+import { utcToZonedLocalInput } from "./cron";
+import type { ScheduledTaskNotice } from "./types";
+
 const errorReasons = new Map([
   [
     "interrupted: gateway restarted before the run reached a terminal state",
@@ -118,4 +121,125 @@ export function formatScheduledTimestamp(
     hour: "2-digit",
     minute: "2-digit",
   }).format(date);
+}
+
+function noticeDateParts(value: Date, timezone: string) {
+  const localDay = utcToZonedLocalInput(value.toISOString(), timezone).slice(
+    0,
+    10,
+  );
+  return {
+    year: localDay.slice(0, 4),
+    day: Date.parse(`${localDay}T00:00:00Z`) / 86_400_000,
+  };
+}
+
+function formatNoticeDate(
+  value: string | null,
+  timezone: string,
+  locale: string,
+  now: Date,
+  copy: Translations["scheduledTasks"]["notice"],
+) {
+  const date = value ? new Date(value) : new Date(NaN);
+  if (Number.isNaN(date.getTime())) return { day: "—", time: "—" };
+  const deviceZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  let taskTime: Intl.DateTimeFormat;
+  try {
+    taskTime = new Intl.DateTimeFormat(locale, {
+      timeZone: timezone,
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  } catch {
+    taskTime = new Intl.DateTimeFormat(locale, {
+      timeZone: "UTC",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  }
+  const timeZone = taskTime.resolvedOptions().timeZone;
+  const localDay = noticeDateParts(date, timeZone);
+  const today = noticeDateParts(now, timeZone);
+  const difference = localDay.day - today.day;
+  const day =
+    Math.abs(difference) <= 1
+      ? new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(
+          difference,
+          "day",
+        )
+      : new Intl.DateTimeFormat(locale, {
+          timeZone,
+          weekday: "long",
+          month: "short",
+          day: "numeric",
+          year: localDay.year === today.year ? undefined : "numeric",
+        }).format(date);
+  const time = taskTime.format(date);
+  return {
+    day,
+    time:
+      timeZone === deviceZone
+        ? time
+        : copy.timeInZone(
+            time,
+            timeZone.split("/").at(-1)!.replaceAll("_", " "),
+          ),
+  };
+}
+
+function countPaused(notices: ScheduledTaskNotice[]) {
+  return notices.filter((notice) => notice.pause).length;
+}
+
+export function scheduledTaskNoticeText(
+  notices: ScheduledTaskNotice[],
+  t: Translations,
+  locale: string,
+  now = new Date(),
+) {
+  const copy = t.scheduledTasks.notice;
+  const first = notices[0];
+  if (!first) return null;
+  if (notices.length > 1) {
+    const paused = countPaused(notices);
+    const failed = notices.length - paused;
+    return failed === 0
+      ? copy.pausedTasks(paused)
+      : paused === 0
+        ? copy.failedTasks(failed)
+        : copy.mixedTasks(notices.length, failed, paused);
+  }
+  const { title, pause, failures, timezone, last_failure_at } = first;
+  const { day, time } = formatNoticeDate(
+    pause?.at ?? last_failure_at,
+    timezone,
+    locale,
+    now,
+    copy,
+  );
+  if (pause) return copy.paused(t.pages.appName, title, day);
+  return failures === 1
+    ? copy.failed(title, day, time)
+    : copy.failures(title, failures, day, time);
+}
+
+export function scheduledTaskNoticeMark(
+  notices: ScheduledTaskNotice[],
+  t: Translations,
+) {
+  const count = notices.length;
+  if (!count) return undefined;
+  const paused = countPaused(notices);
+  const copy = t.scheduledTasks.notice;
+  return {
+    count,
+    label:
+      paused === count
+        ? copy.pausedMark(count)
+        : paused === 0
+          ? copy.failedMark(count)
+          : copy.mixedMark(count),
+    alert: true,
+  };
 }

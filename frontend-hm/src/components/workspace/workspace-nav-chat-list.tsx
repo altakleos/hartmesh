@@ -28,6 +28,7 @@ import { useSynthNotices } from "@/core/agent-instances/notices";
 import { useAgentInstances, useSpacesPageVisible } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
 import { useScheduledTaskNotices } from "@/core/scheduled-tasks/hooks";
+import { scheduledTaskNoticeMark } from "@/core/scheduled-tasks/presentation";
 
 function Entry({
   href,
@@ -44,7 +45,7 @@ function Entry({
   inert?: boolean;
   explanation?: string;
   warning?: boolean;
-  mark?: { count: number; label: string };
+  mark?: { count: number; label: string; alert?: boolean };
 }) {
   const pathname = usePathname();
   const id = useId();
@@ -63,8 +64,16 @@ function Entry({
           role="img"
           aria-label={mark.label}
           title={mark.label}
-          className={warning ? undefined : "ml-auto"}
+          aria-hidden={mark.alert ? true : undefined}
+          className={
+            mark.alert
+              ? "text-destructive ml-auto flex items-center gap-1 text-xs font-semibold"
+              : warning
+                ? undefined
+                : "ml-auto"
+          }
         >
+          {mark.alert && <TriangleAlertIcon className="size-3.5" aria-hidden />}
           {mark.count}
         </span>
       )}
@@ -84,6 +93,7 @@ function Entry({
         className="text-foreground"
         href={href}
         aria-current={current ? "page" : undefined}
+        aria-label={mark?.alert ? mark.label : undefined}
         aria-describedby={explanation ? id : undefined}
       >
         {content}
@@ -179,14 +189,7 @@ export function WorkspaceNavChatList() {
           href="/workspace/scheduled-tasks"
           label={t.sidebar.scheduledTasks}
           icon={CalendarClock}
-          mark={
-            taskNotices?.length
-              ? {
-                  count: taskNotices.length,
-                  label: t.scheduledTasks.notice.summary(taskNotices.length),
-                }
-              : undefined
-          }
+          mark={scheduledTaskNoticeMark(taskNotices ?? [], t)}
         />
       </SidebarMenu>
     </SidebarGroup>

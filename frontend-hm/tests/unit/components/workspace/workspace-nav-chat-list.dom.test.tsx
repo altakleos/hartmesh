@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 
 const state = rs.hoisted(() => ({
   agents: {} as AgentInstancesFeature & { isLoading: boolean },
   spaces: false,
   path: "/workspace/chats",
   notices: { newForMe: 0, ownerless: 0 },
+  taskNotices: [] as ScheduledTaskNotice[],
 }));
 rs.mock("@/core/features", () => ({
   useAgentInstances: () => state.agents,
@@ -18,7 +19,7 @@ rs.mock("@/core/attention/hooks", () => ({
   useAttention: () => ({ data: { counts: { pending: 3, routing: 0 } } }),
 }));
 rs.mock("@/core/scheduled-tasks/hooks", () => ({
-  useScheduledTaskNotices: () => ({ data: [] }),
+  useScheduledTaskNotices: () => ({ data: state.taskNotices }),
 }));
 rs.mock("next/navigation", () => ({ usePathname: () => state.path }));
 rs.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => false }));
@@ -28,6 +29,7 @@ import { WorkspaceNavChatList } from "@/components/workspace/workspace-nav-chat-
 import { selectAgentInstances } from "@/core/features/api";
 import type { AgentInstancesFeature } from "@/core/features/api";
 import { I18nProvider } from "@/core/i18n/context";
+import type { ScheduledTaskNotice } from "@/core/scheduled-tasks/types";
 
 function show() {
   return render(
@@ -50,6 +52,7 @@ beforeEach(() => {
   state.spaces = false;
   state.path = "/workspace/chats";
   state.notices = { newForMe: 0, ownerless: 0 };
+  state.taskNotices = [];
 });
 afterEach(cleanup);
 
@@ -135,4 +138,39 @@ test("gates Spaces separately", () => {
   state.spaces = false;
   show();
   expect(screen.queryByRole("link", { name: "Spaces" })).toBeNull();
+});
+
+test.each([
+  [1, 0, "Scheduled tasks: 1 task did not finish"],
+  [2, 0, "Scheduled tasks: 2 tasks did not finish"],
+  [0, 1, "Scheduled tasks: 1 task was paused"],
+  [0, 2, "Scheduled tasks: 2 tasks were paused"],
+  [2, 1, "Scheduled tasks: 3 tasks need a look"],
+] as const)(
+  "marks %i failed and %i paused scheduled tasks",
+  (failed, paused, name) => {
+    state.taskNotices = Array.from({ length: failed + paused }, (_, index) => ({
+      id: `notice-${index}`,
+      task_id: `task-${index}`,
+      title: "Stock report",
+      timezone: "UTC",
+      failures: index < failed ? 1 : 0,
+      last_failure_at: index < failed ? "2026-11-20T16:00:00Z" : null,
+      pause:
+        index >= failed
+          ? { reason: "schedule_invalid", at: "2026-11-20T16:00:00Z" }
+          : undefined,
+    }));
+    show();
+    const link = screen.getByRole("link", { name });
+    expect(within(link).getByText(String(failed + paused))).toBeDefined();
+    expect(link.querySelector("svg.lucide-triangle-alert")).not.toBeNull();
+  },
+);
+
+test("shows the plain Scheduled tasks entry with no unread tasks", () => {
+  show();
+  const link = screen.getByRole("link", { name: "Scheduled tasks" });
+  expect(link.textContent).toBe("Scheduled tasks");
+  expect(link.querySelector("svg.lucide-triangle-alert")).toBeNull();
 });
