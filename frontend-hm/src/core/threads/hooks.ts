@@ -150,6 +150,8 @@ export const RUN_INPUT_SETTLE_POLL_MS = 120_000;
 export type SendMessageOptions = {
   /** Ordinary web composer submissions can request viewport alignment after admission. */
   keepSentMessageInView?: boolean;
+  /** Called when the submitted message is placed in the local conversation. */
+  onVisible?: () => void;
   savedFiles?: FileInMessage[];
   conversationReferences?: string[];
   /** The composer's current catalog resolution, independent of settings effects. */
@@ -166,6 +168,16 @@ export type SendMessageOptions = {
    * without losing state when a concurrent send is dropped.
    */
   onSent?: () => void;
+};
+
+export class ThreadSubmissionStoppedBeforeReply extends Error {}
+
+type PendingReplySubmission = {
+  messageId: string;
+  threadId: string;
+  message: PromptInputMessage;
+  context?: Record<string, unknown>;
+  options?: SendMessageOptions;
 };
 
 export interface ThreadRunRefusal {
@@ -1986,6 +1998,10 @@ export function useThreadStream({
     owner: typeof viewOwner.current;
     turn: SentTurn;
   } | null>(null);
+  const [stoppedBeforeReply, setStoppedBeforeReply] = useState<{
+    owner: typeof viewOwner.current;
+    submission: PendingReplySubmission;
+  } | null>(null);
   // Optimistic messages shown before the server stream responds.
   const [optimisticMessages, setOptimisticMessages] = useState<Message[]>([]);
   const [optimisticThreadId, setOptimisticThreadId] = useState<string | null>(
@@ -2006,6 +2022,7 @@ export function useThreadStream({
     | (Omit<ThreadRunRefusal, "refusal"> & {
         accepted: boolean;
         reported: boolean;
+        beforeReply?: PendingReplySubmission;
         agentSource?: AgentSubmissionSource;
         networkRequestId?: string;
         failure?: unknown;
@@ -2972,6 +2989,24 @@ export function useThreadStream({
     // about to be followed has none yet, so cancel that one by name.
     const stoppedRunId = readReconnectRun(stoppedThreadId);
     const unfollowedRunId = followRunId;
+    if (
+      stoppedSubmission?.beforeReply &&
+      stoppedSubmission.phase === "send" &&
+      !stoppedSubmission.accepted &&
+      !stoppedSubmission.runId &&
+      !stoppedRunId &&
+      !unfollowedRunId &&
+      stoppedSubmission.threadId === currentViewThreadIdRef.current &&
+      stoppedOwner.active
+    ) {
+      stoppedSubmission.retired = true;
+      stoppedSubmission.failure = new ThreadSubmissionStoppedBeforeReply();
+      stoppedSubmission.settleAdmission();
+      setStoppedBeforeReply({
+        owner: stoppedOwner,
+        submission: stoppedSubmission.beforeReply,
+      });
+    }
     try {
       await stopThreadAndInvalidateCaches(
         queryClient,
@@ -2994,7 +3029,7 @@ export function useThreadStream({
       // The input list can report a cancelled run for a moment longer.
       if (stoppedRunId) streamedRunIdsRef.current.add(stoppedRunId);
       if (unfollowedRunId) streamedRunIdsRef.current.add(unfollowedRunId);
-      if (stoppedSubmission) {
+      if (stoppedSubmission && !stoppedSubmission.retired) {
         stoppedSubmission.retired = true;
         stoppedSubmission.failure = new DOMException(
           "The submission was stopped",
@@ -3214,6 +3249,7 @@ export function useThreadStream({
         newThread: !startedRef.current && !onStreamThreadId,
         accepted: false,
         reported: false,
+        beforeReply: undefined as PendingReplySubmission | undefined,
         networkRequestId: networkRequestId(options?.additionalKwargs),
         agentSource:
           agentBound.current && options?.additionalKwargs?.hide_from_ui !== true
@@ -3235,6 +3271,7 @@ export function useThreadStream({
       };
       if (pendingSend.current) pendingSend.current.agentSource = undefined;
       pendingSend.current = pending;
+      setStoppedBeforeReply(null);
       setRunRefusal(null);
       setAgentRunRefusal(null);
       takeRefusal(threadId);
@@ -3292,6 +3329,15 @@ export function useThreadStream({
       }
 
       const optimisticId = newOptimistic[0]?.id;
+      if (conversationView && optimisticId) {
+        pending.beforeReply = {
+          messageId: optimisticId,
+          threadId,
+          message,
+          context: extraContext,
+          options,
+        };
+      }
       const sentTurn =
         options?.keepSentMessageInView && optimisticId
           ? { optimisticId, previousHumanId, text }
@@ -3310,6 +3356,7 @@ export function useThreadStream({
       setOptimisticThreadId(threadId);
       setLiveMessagesThreadId(threadId);
       setOptimisticMessages(newOptimistic);
+      if (conversationView && optimisticId) options?.onVisible?.();
 
       listeners.current.onSend?.(threadId);
 
@@ -3543,6 +3590,7 @@ export function useThreadStream({
       recordAgentRefusal,
       reportAdmissionFailure,
       onStreamThreadId,
+      conversationView,
     ],
   );
 
@@ -3909,8 +3957,24 @@ export function useThreadStream({
     messages: mergedMessages,
   } as typeof thread;
 
+  const stoppedSubmission =
+    stoppedBeforeReply?.owner === viewOwner.current
+      ? stoppedBeforeReply.submission
+      : undefined;
+
   return {
     thread: mergedThread,
+    stoppedBeforeReply: stoppedSubmission && {
+      messageId: stoppedSubmission.messageId,
+      again: () => {
+        void sendMessage(
+          stoppedSubmission.threadId,
+          stoppedSubmission.message,
+          stoppedSubmission.context,
+          { ...stoppedSubmission.options, onVisible: undefined },
+        ).catch(() => undefined);
+      },
+    },
     composerSendFailure:
       composerFailure?.threadId === currentViewThreadId
         ? composerFailure.kind
