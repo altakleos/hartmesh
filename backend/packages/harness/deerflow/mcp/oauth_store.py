@@ -1,8 +1,7 @@
 """Encrypted, cross-process storage for rotating MCP OAuth tokens.
 
 ``OAuthTokenManager`` keeps tokens in process memory. For the ``refresh_token``
-grant that is not enough: providers that rotate refresh tokens (Auth0, Okta,
-Google) consume the old one on every refresh, so a second Gateway replica, a
+grant that is not enough: providers that rotate refresh tokens consume the old one on every refresh, so a second Gateway replica, a
 restart, a tool-cache reset or a new personal-tool manager that starts again
 from the configured seed gets ``invalid_grant``. This store keeps each
 connection's latest tokens in ``mcp_oauth_tokens`` (see

@@ -13,7 +13,7 @@ import {
 import type { SynthView } from "@/core/agent-instances/synths";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { refusal, useConnectionCopy } from "@/core/connections/hooks";
-import { fill, valueIn } from "@/core/connections/presentation";
+import { entryText, fill, fillEntry } from "@/core/connections/presentation";
 import { useAgentInstances } from "@/core/features";
 
 type Synth = Pick<
@@ -38,7 +38,7 @@ function Controls({
   instance: Synth;
   grants: ReturnType<typeof usePersonalGrants>;
 }) {
-  const { t, fmt } = useConnectionCopy();
+  const { t, fmt, language } = useConnectionCopy();
   const { user } = useAuth();
   const feature = useAgentInstances();
   const client = useQueryClient();
@@ -106,22 +106,24 @@ function Controls({
               "switched-off": "switchedOff",
               "no-longer-offered": "noLongerOffered",
             } as const;
-            const limits = valueIn<{ sharedSynth?: string; personal?: string }>(
-              t.connections.limits,
-              row.service_id,
-            );
+            const values = {
+              name: instance.name,
+              service: row.name,
+              product: t.pages.appName,
+            };
             const limit =
               row.limited &&
-              (instance.sharing === "shared"
-                ? (limits?.sharedSynth ?? limits?.personal)
-                : limits?.personal);
+              (entryText(row.limit_note, language) ??
+                (instance.sharing === "shared"
+                  ? t.connections.limit.sharedSynth
+                  : t.connections.limit.personal));
             return (
               <li
                 key={row.service_id}
                 className="flex items-center justify-between gap-4 py-3"
               >
                 <div>
-                  <ServiceName row={{ name: row.name, icon: row.service_id }} />
+                  <ServiceName row={row} />
                   {row.account_label && (
                     <div className="text-sm">{row.account_label}</div>
                   )}
@@ -129,8 +131,8 @@ function Controls({
                     {t.connections.state[state[row.state]]}
                   </div>
                   {limit && (
-                    <p className="text-sm">
-                      {fill(limit, { name: instance.name })}
+                    <p className="text-sm [overflow-wrap:anywhere]">
+                      {fillEntry(limit, values)}
                     </p>
                   )}
                 </div>

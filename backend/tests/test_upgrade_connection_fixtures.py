@@ -11,73 +11,100 @@ from deerflow.persistence import bootstrap
 SECRET = {"HARTMESH_PROVIDER_KEYS_SECRET": "test-only-wrapping-secret-for-upgrades"}
 
 
-def test_rehearsal_reads_the_catalogue_from_the_selected_revision_including_older_releases(tmp_path):
+def test_rehearsal_reads_the_candidate_pack_from_the_selected_revision(tmp_path):
+    import shutil
     import subprocess
 
-    from _compose_upgrade_rehearsal import release_catalogue
+    from _compose_upgrade_rehearsal import CONNECTION_SCHEMA, EXAMPLE_PACK_SOURCE, release_pack
+    from support.service_examples import EXAMPLE_PACK
 
     def git(*args):
         return subprocess.check_output(["git", "-C", str(tmp_path), *args], text=True).strip()
 
+    def commit(message):
+        git("add", ".")
+        git("-c", "user.name=fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-qm", message)
+        return git("rev-parse", "HEAD")
+
     git("init", "-q")
-    git("-c", "user.name=fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-qm", "old")
-    older = git("rev-parse", "HEAD")
-    path = tmp_path / "backend/packages/harness/deerflow/mcp/service_catalog.json"
-    path.parent.mkdir(parents=True)
-    path.write_bytes(b'{"version":1,"services":[]}')
-    git("add", ".")
-    git("-c", "user.name=fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "catalogue")
-    candidate = git("rev-parse", "HEAD")
-    path.write_bytes(b"newer rehearsal checkout")
-    assert release_catalogue(older, tmp_path) is None
-    assert release_catalogue(candidate, tmp_path) == b'{"version":1,"services":[]}'
-    with pytest.raises(subprocess.CalledProcessError):
-        release_catalogue("unavailable-commit", tmp_path)
+    older = commit("old")
+    marker = tmp_path / CONNECTION_SCHEMA
+    marker.parent.mkdir(parents=True)
+    marker.touch()
+    missing = commit("schema only")
+    path = tmp_path / EXAMPLE_PACK_SOURCE
+    shutil.copytree(EXAMPLE_PACK, path)
+    candidate = commit("catalogue")
+    (path / "pack.json").write_bytes(b"newer rehearsal checkout")
+    extracted = tmp_path / "extracted"
+    assert release_pack(older, tmp_path, extracted) is None
+    selected = release_pack(candidate, tmp_path, extracted)
+    assert (extracted / "pack.json").read_bytes() == (EXAMPLE_PACK / "pack.json").read_bytes()
+    assert {entry.id for entry in selected.valid_entries()} == {file.stem for file in (EXAMPLE_PACK / "services").glob("*.json")}
+    for revision in (missing, "unavailable-commit"):
+        with pytest.raises(subprocess.CalledProcessError):
+            release_pack(revision, tmp_path, extracted)
 
 
 @pytest.mark.parametrize("verified", [None, "2026-12-01"])
-def test_signed_default_profile_uses_release_dates_and_real_reader_projections(installation, monkeypatch, tmp_path, verified):
-    import hashlib
+def test_signed_default_profile_uses_release_dates_and_real_reader_projections(installation, tmp_path, verified):
     import json
-    from importlib.resources import files
+    import shutil
 
     from _compose_upgrade_rehearsal import default_catalogue_evidence
+    from support.service_examples import EXAMPLE_PACK
 
     from app.connections.accounts import read_connections
-    from deerflow.mcp.service_catalog import load_service_catalog
+    from deerflow.mcp.service_catalog import load_service_pack
 
-    packaged = json.loads(files("deerflow.mcp").joinpath("service_catalog.json").read_bytes())
-    for entry in packaged["services"]:
-        entry["verified"] = verified if entry["id"] == "linear" else None
-    source = json.dumps(packaged).encode()
-    path = tmp_path / "fixture_catalog.json"
-    path.write_bytes(source)
-    monkeypatch.setattr("app.connections.service.load_service_catalog", lambda *, verification: load_service_catalog(path=path, verification=verification))
+    path = tmp_path / "pack"
+    shutil.copytree(EXAMPLE_PACK, path)
+    for file in (path / "services").glob("*.json"):
+        entry = json.loads(file.read_text(encoding="utf-8"))
+        entry["verified"] = verified if entry["id"] == "sample-notes" else None
+        file.write_text(json.dumps(entry), encoding="utf-8")
+    source = load_service_pack(path)
     build, _, _ = installation
-    service = build(verification=False)
-    observed = [source, hashlib.sha256(source).hexdigest(), service.feature("ana", True), service.services(), read_connections(service, "ana", True), read_connections(service, "bea", False)]
+    service = build(verification=False, catalog=source)
+    observed = [source, source.report.digest, service.feature("ana", True), service.services(), read_connections(service, "ana", True), read_connections(service, "bea", False)]
     evidence = default_catalogue_evidence(*observed, fresh=True)
-    assert evidence["verified"] == ({"linear": verified} if verified else {})
-    assert evidence["hidden"] == sorted(entry["id"] for entry in packaged["services"] if entry["verified"] is None)
+    assert evidence["verified"] == ({"sample-notes": verified} if verified else {})
+    assert evidence["hidden"] == sorted(entry.id for entry in source.valid_entries() if entry.verified is None)
     assert evidence["member"] == []
     for position, bad in (
         (1, "wrong image catalogue"),
         (2, {**observed[2], "verification": True}),
         (2, {**observed[2], "reason": "no-database"}),
         (3, {"services": observed[3]["services"][1:]}),
-        (4, {**observed[4], "services": [{"service_id": "gmail", "status": "off"}]}),
-        (5, {**observed[5], "services": [{"service_id": "gmail", "status": "off"}]}),
+        (4, {**observed[4], "services": [{"service_id": "sample-mail", "status": "off"}]}),
+        (5, {**observed[5], "services": [{"service_id": "sample-mail", "status": "off"}]}),
     ):
         mutated = observed.copy()
         mutated[position] = bad
         with pytest.raises(AssertionError):
             default_catalogue_evidence(*mutated, fresh=True)
     if verified:
-        service.set_enabled("linear", True, actor="ana")
+        service.set_enabled("sample-notes", True, actor="ana")
         observed[3:] = [service.services(), read_connections(service, "ana", True), read_connections(service, "bea", False)]
-        assert default_catalogue_evidence(*observed, fresh=False)["member"] == ["linear"]
+        assert default_catalogue_evidence(*observed, fresh=False)["member"] == ["sample-notes"]
         with pytest.raises(AssertionError):
             default_catalogue_evidence(*observed, fresh=True)
+
+
+def test_candidate_pack_modes_keep_seeded_connections_switches_and_client(installation):
+    from _signed_sqlite_connection_upgrade import FIXTURE_ENV, OWNER, pack_projection
+    from support.service_examples import EXAMPLE_PACK
+
+    _, sessions, _ = installation
+    engine = sessions.kw["bind"]
+    cipher = connections_cipher(FIXTURE_ENV)
+    seed_accounts(engine, cipher, OWNER)
+    preserved = stored_snapshot(engine, cipher)
+    reports = pack_projection(engine, True, EXAMPLE_PACK)
+    assert reports["installed"]["state"] == "ready"
+    assert reports["none"]["state"] == "none"
+    assert stored_snapshot(engine, cipher) == preserved
+    assert pack_projection(engine, True, EXAMPLE_PACK) == reports
 
 
 def test_a_schema_transition_preserves_existing_tables_and_adds_only_empty_tables():

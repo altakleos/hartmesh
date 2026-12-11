@@ -72,20 +72,20 @@ async def test_later_shared_reader_gets_the_learned_fact_without_the_source_conn
             await db.run_sync(lambda conn: table.create(conn, checkfirst=True))
 
     with local_gateway(connected.store.sessions, connected.store.cipher, tmp_path, monkeypatch, actor_id=world.owner) as configure:
-        env = configure("gmail")
-        mail = env.providers["gmail"]
-        mail.tool_results = {"get_message": fact + "\n" + trace}
+        env = configure("sample-mail")
+        mail = env.providers["sample-mail"]
+        mail.tool_results = {"read_message": fact + "\n" + trace}
         async with env.client as client:
             await enable(client, env.entries[0], mail)
             await connect(client, env.entries[0], mail, scope="personal")
         service = env.app.state.connection_service
         async with browser(world, monkeypatch, world.owner, service) as client:
-            assert (await client.put(path + "/gmail")).status_code == 204
+            assert (await client.put(path + "/sample-mail")).status_code == 204
         journal = RunJournal(thread_id=run.thread_id, run_id=uuid4().hex, event_store=DbRunEventStore(world.sf), user_id=world.owner)
         context = {AGENT_EXECUTION_CONTEXT_KEY: run, "thread_id": run.thread_id, "user_id": world.owner, "__run_journal": journal}
         monkeypatch.setattr(connection_tools, "_execution_context", lambda: context)
         tools, _ = await connection_tools.issue_connection_tools(run)
-        tool = next(t for t in tools if t.name == "my_gmail_get_message")
+        tool = next(t for t in tools if t.name == "my_sample-mail_read_message")
         call = {"name": tool.name, "args": {}, "id": "read-message", "type": "tool_call"}
         result = await tool.ainvoke(call)
         assert isinstance(result, ToolMessage) and str(result.text).splitlines() == [fact, trace]
@@ -123,7 +123,7 @@ async def test_later_shared_reader_gets_the_learned_fact_without_the_source_conn
         context.update({AGENT_EXECUTION_CONTEXT_KEY: reader_run, "thread_id": reader_run.thread_id, "user_id": world.peer, "__run_journal": reader_journal})
         requests = len(mail.requests)
         reader_tools, _ = await connection_tools.issue_connection_tools(reader_run)
-        assert not any(t.name.startswith("my_gmail_") for t in reader_tools)
+        assert not any(t.name.startswith("my_sample-mail_") for t in reader_tools)
         with pytest.raises(connection_tools.ConnectionRefused) as refused:
             await tool.ainvoke({**call, "id": "later-reader"})
         assert refused.value.reason == "not-requester" and len(mail.requests) == requests

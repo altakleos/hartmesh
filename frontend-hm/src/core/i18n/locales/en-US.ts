@@ -385,7 +385,7 @@ export function createEnUS(product: string): Translations {
           "needs-reconnect": (name) =>
             `Needs reconnecting. ${name} cannot use it until an administrator reconnects it in Settings > Connections.`,
           "no-longer-offered": (name) =>
-            `No longer offered. ${name} cannot use it; an administrator can only disconnect it in Settings > Connections.`,
+            `Not available right now, so ${name} cannot use it. An administrator can see why in Settings > Connections.`,
 
           "switched-off": "Switched off by an administrator.",
           "not-remote":
@@ -948,7 +948,7 @@ export function createEnUS(product: string): Translations {
         companyNone: (name) => `${name} uses no company connections.`,
         callRefused: {
           noLongerOffered: (connection) =>
-            `${connection} was not used: ${product} no longer offers this service.`,
+            `${connection} was not used: this service is not available here right now.`,
           busy: (connection) =>
             `${connection} was not used: the connection was being renewed and the wait ran out, so nothing was sent. Try again in a moment.`,
           toolNotOffered: (connection) =>

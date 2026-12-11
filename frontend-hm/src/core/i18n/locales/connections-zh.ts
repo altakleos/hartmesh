@@ -28,7 +28,7 @@ export const connectionsZh = {
       "switched-off":
         "未使用 {person} 的 {service}：管理员已为公司关闭 {service}。",
       "no-longer-offered":
-        "未使用 {person} 的 {service}：{product} 已不再提供 {service}。",
+        "未使用 {person} 的 {service}：此处目前无法使用 {service}。",
       busy: "未使用 {person} 的 {service}：该连接正在续期且等待超时，因此未发送任何内容。请稍后重试。",
       other:
         "{person} 的 {service} 没有返回 {name} 可用的结果。请先检查该服务，再重试。",
@@ -41,7 +41,7 @@ export const connectionsZh = {
       removed: "未使用 你的 {service}：它已断开连接。",
       "switched-off": "未使用 你的 {service}：管理员已为公司关闭 {service}。",
       "no-longer-offered":
-        "未使用 你的 {service}：{product} 已不再提供 {service}。",
+        "未使用 你的 {service}：此处目前无法使用 {service}。",
       busy: "未使用 你的 {service}：该连接正在续期且等待超时，因此未发送任何内容。请稍后重试。",
       other:
         "你的 {service} 没有返回 {name} 可用的结果。请先检查该服务，再重试。",
@@ -57,16 +57,31 @@ export const connectionsZh = {
     unavailable: "目前无法连接 {service}。",
   },
   byAddress: {
-    reservedName: "此名称已留给上方列表中的服务，或以 my_ 开头。请换一个名称。",
+    helpNoList:
+      "输入服务的 MCP 服务器地址和令牌。每个人的聊天都可以使用你添加的连接。",
+    reservedName:
+      "此名称保留给服务列表中的服务，或以 my_ 开头。请选择其他名称。",
     heading: "按地址添加",
-    help: "适用于上方列表以外的服务：输入其 MCP 服务器地址和令牌。你在这里添加的连接，所有人的对话都可以使用。列表中的服务请改用“连接”。",
+    help: "适用于服务列表以外的服务：输入其 MCP 服务器地址和令牌。你在这里添加的连接，所有人的对话都可以使用。列表中的服务请改用“连接”。",
+  },
+  limit: {
+    company: "公司的 {service} 连接只能使用 {service} 的部分功能。",
+    personal: "你的 {service} 连接只能使用 {service} 的部分功能。",
+    sharedSynth:
+      "在 {name} 中，你的 {service} 连接只能使用 {service} 的部分功能。",
+  },
+  catalogue: {
+    none: "此安装还没有服务列表，因此目前没有可开启或连接的服务。请联系 {provider}，让其添加公司需要的服务。",
+    unreadable:
+      "无法读取此安装的服务列表，因此无法开启或连接列表中的服务，也不会使用现有连接。连接仍保留。请联系 {provider} 修复。",
+    noneToConnect: "没有可连接的服务。",
   },
   state: {
     connected: "已连接",
     needsReconnect: "需要重新连接",
     switchedOff: "已被管理员关闭",
     beingSetUp: "正在设置",
-    noLongerOffered: "已不再提供",
+    noLongerOffered: "不可用",
     needsReconnectHelp:
       "{service} 不再接受此连接。在你重新连接之前，不会使用它。请点击“重新连接”并重新登录。",
     serviceMovedHelp: "{service} 的连接地址已更改。按“重新连接”并再次登录。",
@@ -82,23 +97,16 @@ export const connectionsZh = {
       "{service} 关闭期间，不会使用此连接。管理员重新开启 {service} 后，它会恢复可用。",
     switchedOffHelpForAdmin:
       "{service} 关闭期间，不会使用此连接。在「服务」中重新开启 {service} 后即可再次使用。",
+    noLongerOfferedHelpForAdmin:
+      "此安装的服务列表目前没有 {service}，因此不会使用这条连接。连接仍保留，{provider} 恢复 {service} 后即可再次使用。如果服务已撤下，请断开连接。",
     noLongerOfferedHelp:
-      "{product} 已不再提供 {service}，因此不会使用此连接。你只能断开它。",
+      "此处目前无法使用 {service}，因此不会使用这条连接。连接仍保留。请联系管理员。",
   },
   section: "连接",
   page: {
     title: "连接",
     description:
       "连接你工作中使用的服务，{product} 就能在你的对话、自定义智能体以及你为其开启这些连接的每个 Synth 中替你使用它们。你在服务自己的页面登录，无需在这里输入密码。",
-  },
-  category: {
-    "mail-and-calendar": "邮件和日历",
-    crm: "客户和销售",
-    documents: "文档和笔记",
-    projects: "项目和任务",
-    design: "设计",
-    payments: "付款",
-    marketing: "营销",
   },
   sheets: {
     done: "完成",
@@ -138,8 +146,6 @@ export const connectionsZh = {
     title: "断开 {service}？",
     body: "{product} 会删除此连接，你的对话、自定义智能体以及你为其开启此连接的每个 Synth 将不再使用你的 {service} 账号。",
     revokes: "{product} 还会请求 {service} 取消你授予的访问权限。",
-    removeAtGoogle:
-      "在此断开连接后，你的另一个 Google 连接仍然可用。从你的 Google 账号中移除 {product}，会同时撤销对该账号的 Gmail 和 Google 日历的访问权限。",
     removeThere:
       "{service} 仍会记录你曾允许 {product} 访问。如需一并移除，请在你的 {service} 账号设置中找到已连接的应用，移除 {product}。",
     notConfirmed:
@@ -159,13 +165,6 @@ export const connectionsZh = {
       "你的系统缺少用于保护连接的设置，因此无法建立连接或输入密钥，已有的连接也无法使用。这些连接会被保留。",
     noDatabaseForAdmin:
       "你的系统未使用可存放连接的数据库，因此无法建立连接，也不会使用任何连接。",
-  },
-  limits: {
-    gmail: {
-      company:
-        "公司的 Gmail 连接可以读取邮件、添加标签和撰写草稿，但不能发送、回复或转发。",
-      sharedSynth: "在 {name} 中，你的 Gmail 连接不能发送、回复或转发邮件。",
-    },
   },
   companyView: {
     heading: "公司连接",
@@ -195,8 +194,6 @@ export const connectionsZh = {
     continue: "前往 {service}",
     disconnectBody:
       "{product} 会删除公司的 {service} 连接，任何人的对话都将无法再使用它。",
-    removeAtGoogle:
-      "在此断开连接后，另一个 Google 连接仍然可用。如需在 Google 撤销授权，请联系为公司连接 {service} 时使用的 Google 账号的持有人，让其从该账号中移除 {product}。这会同时撤销对该账号的 Gmail 和 Google 日历的访问权限。",
     disconnectAgents: "{count} 个 Synth 将立即失去此连接。",
     disconnectAgentsOne: "1 个 Synth 将立即失去此连接。",
   },
@@ -206,19 +203,11 @@ export const connectionsZh = {
     intro:
       "{service} 的公司连接不支持登录方式。请在 {service} 中创建密钥并粘贴到此处。密钥会加密保存，之后不再显示。",
     save: "保存并检查",
-    stripe: {
-      api_keyHelp:
-        "在 Stripe 控制台中为 {product} 创建智能体 API 密钥并粘贴到此处。自 2027 年 1 月 11 日起，Stripe 只接受智能体密钥。",
-    },
-    highlevel: {
-      tokenHelp:
-        "在 HighLevel 中为要连接的子账户创建私有集成，并将其令牌粘贴到此处。",
-      location_idHelp: "要连接的 HighLevel 位置（子账户）的 ID。",
-    },
   },
   services: {
     heading: "服务",
     help: "只有开启服务后才能连接它。关闭服务会立即停用它的所有连接，包括公司的和每个人的，但会保留这些连接；重新开启后即可恢复。",
+    noneAvailable: "没有可用服务",
     kinds: {
       both: "适用于个人和公司",
       personal: "仅适用于个人",
@@ -236,6 +225,8 @@ export const connectionsZh = {
       needed:
         "需要完成设置后才能连接。在此之前，尚未连接此服务的其他人看不到它。",
       done: "{person} 于 {date} 完成设置",
+      addressChangedNoStep:
+        "此安装的返回地址已更改。在 {vendor} 中更新地址前，无人可以连接 {services}。请在 {vendor} 将新的返回地址设为应用的重定向地址，然后打开“更改设置”并按“保存”。可以不填密钥。",
       addressChanged:
         "当前系统的返回地址已更改，在 {vendor} 中同步修改之前，任何人都无法连接 {services}。请按第 {step} 步在 {vendor} 中填入新的返回地址，然后打开“更改设置”并点击“保存”。密钥可以留空。",
       shared: "与 {services} 共用同一设置。",
@@ -253,8 +244,15 @@ export const connectionsZh = {
     off: "关闭",
   },
   setup: {
+    introNoGuide:
+      "公司只需设置一次。{service} 需要在公司自己的 {vendor} 账户中创建一个应用（OAuth 客户端）。创建时，请将下方的返回地址设为重定向地址，然后粘贴获得的客户端 ID 和密钥。",
+    scopesNoGuide:
+      "如果 {vendor} 询问应用需要哪些权限（范围），请填写：{scopes}",
+    returnAddressHelpNoGuide:
+      "请将此地址原样粘贴为应用的重定向地址，必须逐字一致。",
+    linkNewTab: "{address}（在新标签页中打开）",
     refused:
-      "{vendor} 不再接受为 {services} 保存的客户端，因此任何人都无法连接或重新连接它们。请按“更改设置”中的步骤在 {vendor} 中重新创建客户端，并保存它的 ID 和密钥。",
+      "{vendor} 已不再接受为 {services} 保存的客户端，因此任何人都无法连接或重新连接。请在 {vendor} 创建新客户端，然后打开“更改设置”并保存其 ID 和密钥。",
     title: "设置 {services}",
     intro:
       "此操作只需为公司完成一次。{service} 需要在公司自己的 {vendor} 账号中创建一个应用。请按以下步骤操作，然后粘贴得到的两个值。",
@@ -274,23 +272,7 @@ export const connectionsZh = {
     removeTitle: "移除 {services} 的设置？",
     removeBody:
       "在重新设置之前，任何人都无法连接 {services}。已有的连接会继续工作，直到下次续期；从那时起需要重新连接，完成新的设置后才能重新连接。",
-    wait: "{vendor} 的更改可能需要几分钟到几小时才能生效。如果设置后立即连接失败，请稍后再试。",
-    google: {
-      "1": "打开 console.cloud.google.com，使用公司 Google Workspace 账号登录。新建一个属于公司组织的项目。",
-      "2": "在项目的 API 库中逐一启用以下各项：gmail.googleapis.com、gmailmcp.googleapis.com、calendar-json.googleapis.com、calendarmcp.googleapis.com。",
-      "3": "打开 **Google Auth Platform**，进入 **Branding**，点击 **Get Started**。应用名称填写 {product}，支持邮箱填写你的邮箱。在 **Audience** 中选择 **Internal**。",
-      "4": "打开 **Data Access**，逐一添加以下范围，然后保存：{scopes}",
-      "5": "打开 **Clients**，点击 **Create Client**。选择 **Web application**，名称填写 {product}。在 **Authorized redirect URIs** 中原样添加下方的返回地址。勾选 **Use this client for an AI-powered agent**。然后创建。",
-      "6": "Google 现在会显示客户端 ID 和客户端密钥。请将两者复制到下方字段中。Google 只会显示这一次密钥。",
-      "7": "Google Workspace 管理员打开 admin.google.com，依次进入 **Security** > **Access and data control** > **API controls**，选择 **Trust internal apps**，或将 {product} 客户端标记为 **Trusted**。否则无法连接 Gmail。",
-      note: "只有公司 Google Workspace 内的账号可以连接。若六个月无人使用，Google 会自动删除该客户端，届时需要重新设置。",
-    },
-    hubspot: {
-      "1": "登录公司的 HubSpot 账号。在主导航中点击 **Development**，然后在左侧栏点击 **MCP Connectors**。",
-      "2": "点击 **Create MCP connector**。**Name** 填写 {product}。**Redirect URL** 原样粘贴下方的返回地址。点击 **Create**。",
-      "3": "HubSpot 会打开该连接器的页面。请将 **Client ID** 和 **Client secret** 复制到下方字段中。",
-      note: "大家登录时会选择要连接的 HubSpot 账号。请提醒他们选择公司的账号。",
-    },
+    wait: "在 {vendor} 的更改可能需要一段时间才能生效。如果设置后立即连接失败，请稍后再试。",
   },
   return: {
     connected: "{service} 已连接。",

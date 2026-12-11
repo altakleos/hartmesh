@@ -35,7 +35,10 @@ const config = defineConfig({
   ],
 });
 
-if (process.env.CONNECTION_CANDIDATE_EVIDENCE) {
+if (
+  process.env.CONNECTION_CANDIDATE_EVIDENCE ||
+  process.env.PLAYWRIGHT_SKIP_WEB_SERVER === "1"
+) {
   config.webServer = [];
 }
 

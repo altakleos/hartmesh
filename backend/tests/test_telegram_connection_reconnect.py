@@ -27,13 +27,13 @@ async def test_telegram_delivers_the_web_reconnect_instructions_after_a_company_
     await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={"OPENAI_API_KEY": "sk-synthetic", "HARTMESH_AGENT_CONNECTIONS": "on"}, tweak=lambda config: config.setdefault("agent_connections", {"enabled": True}))
     (tmp_path / "extensions_config.json").write_text('{"mcpServers":{}}', encoding="utf-8")
     monkeypatch.setattr(personal_network, "httpx", SimpleNamespace(**vars(httpx)))
-    company = installation("gmail")
+    company = installation("sample-mail")
     wire = WorkerProviderWire([], chat_completions_stream(text_value="Review"))
 
     def withdraw_and_call():
         company.stub.authority.access.clear()
         company.stub.authority.refresh.clear()
-        return chat_completions_stream(tool=("gmail_get_message", {}))
+        return chat_completions_stream(tool=("sample-mail_read_message", {}))
 
     def report_tool_result():
         # The model fixture can repeat only the guidance it actually received.
@@ -58,7 +58,7 @@ async def test_telegram_delivers_the_web_reconnect_instructions_after_a_company_
         assert replies
         final = replies[-1]
         assert "Connections" in final["text"]
-        assert "Gmail" in final["text"] and "administrator" in final["text"].lower()
+        assert "Sample Mail" in final["text"] and "administrator" in final["text"].lower()
         assert "connection_card" not in final["text"] and not final.get("reply_markup")
         with company.store.transaction() as db:
             assert db.get(ServiceConnectionRow, company.id).state == "needs-reconnect"

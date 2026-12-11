@@ -2,8 +2,13 @@
 
 import { useBranding } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
+import { cn } from "@/lib/utils";
 
-export function ProviderEnablementNotice() {
+export function ProviderEnablementNotice({
+  supportLinkClassName,
+}: {
+  supportLinkClassName?: string;
+}) {
   const { t } = useI18n();
   const { providerName, supportURL } = useBranding();
   return (
@@ -14,7 +19,7 @@ export function ProviderEnablementNotice() {
           href={supportURL}
           target="_blank"
           rel="noopener noreferrer"
-          className="underline"
+          className={cn("underline", supportLinkClassName)}
         >
           {providerName
             ? t.workspace.providerSupport(providerName)

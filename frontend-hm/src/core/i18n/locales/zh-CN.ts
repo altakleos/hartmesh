@@ -364,7 +364,7 @@ export function createZhCN(product: string): Translations {
           "needs-reconnect": (name) =>
             `需要重新连接。在管理员于“设置 > 连接”中重新连接之前，${name}无法使用它。`,
           "no-longer-offered": (name) =>
-            `已不再提供。${name}无法使用它；管理员只能在“设置 > 连接”中断开它。`,
+            `目前不可用，因此 ${name} 无法使用。管理员可在“设置 > 连接”中查看原因。`,
 
           "switched-off": "管理员已关闭此连接。",
           "not-remote": "此连接会启动程序而不是连接到服务，因此无法开启。",
@@ -895,7 +895,7 @@ export function createZhCN(product: string): Translations {
         companyNone: (name) => `${name} 未使用任何公司连接。`,
         callRefused: {
           noLongerOffered: (connection) =>
-            `未使用 ${connection}：${product} 已不再提供该服务。`,
+            `未使用 ${connection}：此处目前无法使用这项服务。`,
           busy: (connection) =>
             `未使用 ${connection}：该连接正在续期且等待超时，因此未发送任何内容。请稍后重试。`,
           toolNotOffered: (connection) =>

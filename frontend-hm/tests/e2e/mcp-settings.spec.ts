@@ -21,14 +21,16 @@ for (const entry of [
   {
     locale: "en-US",
     sheet: "Add by address",
-    personal: "For a service that is not in the list above",
+    personal:
+      "For a service that is not in the list of services: type the address of its MCP server and a token. Every person's chats can use what you add here. For a service of the list, use Connect instead.",
     grants:
       "A synth's owner switches company connections on for that synth on its Settings tab.",
   },
   {
     locale: "zh-CN",
     sheet: "按地址添加",
-    personal: "适用于上方列表以外的服务",
+    personal:
+      "适用于服务列表以外的服务：输入其 MCP 服务器地址和令牌。你在这里添加的连接，所有人的对话都可以使用。列表中的服务请改用“连接”。",
     grants: "Synth 的所有者可以在该 Synth 的设置标签页为它开启公司连接。",
   },
 ] as const) {

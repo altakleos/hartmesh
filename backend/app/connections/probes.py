@@ -21,7 +21,7 @@ class InvalidConnectionFields(ValueError):
 
 def _refusal(reason, name):
     if reason in {"no-longer-offered", "removed"}:
-        return ConnectionRefusal("no-longer-offered", f"{name} is no longer offered. You can only disconnect it.")
+        return ConnectionRefusal("no-longer-offered", "This service is not available right now.")
     if reason in {"service-off", "switched-off"}:
         return ConnectionRefusal("service-off", f"{name} is switched off for this company. Ask an administrator to switch it on.")
     if reason in {"service-refused", "refused"}:

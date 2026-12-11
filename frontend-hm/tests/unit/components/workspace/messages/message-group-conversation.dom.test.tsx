@@ -222,28 +222,28 @@ test("the synth's own save names the file, and a refused save does not claim it"
   );
   expect(screen.queryByText(/Researcher saved/)).toBeNull();
 });
-const gmailCall = {
+const sampleMailCall = {
   id: "request",
   type: "ai",
   content: "",
   run_id: "run",
-  tool_calls: [{ id: "call", name: "my_gmail_get_message", args: {} }],
+  tool_calls: [{ id: "call", name: "my_sample_mail_read_message", args: {} }],
 } as Message;
-const gmailReceipt = {
+const sampleMailReceipt = {
   seq: 1,
   content: {
     changes: {
       call_id: "call",
       scope: "personal",
       owner_user_id: "sender",
-      service_name: "Gmail",
+      service_name: "Sample Mail",
       outcome: "made",
     },
   },
 };
 function savedCall(content: Message["content"], callId = "call"): Message[] {
   return [
-    gmailCall,
+    sampleMailCall,
     { type: "tool", id: "result", tool_call_id: callId, content },
   ];
 }
@@ -263,10 +263,10 @@ test.each([
 ])(
   "a saved synth call with a $kind result names the account for each viewer",
   async ({ content }) => {
-    state.events.mockResolvedValue([gmailReceipt]);
+    state.events.mockResolvedValue([sampleMailReceipt]);
     for (const [viewer, label] of [
-      ["sender", "Used your Gmail"],
-      ["reader", "Used Jordan's Gmail"],
+      ["sender", "Used your Sample Mail"],
+      ["reader", "Used Jordan's Sample Mail"],
     ] as const) {
       state.viewer = viewer;
       const view = show(
@@ -286,7 +286,7 @@ test.each([
   },
 );
 test("a synth shows attribution once its own tool result arrives", async () => {
-  state.events.mockResolvedValue([gmailReceipt]);
+  state.events.mockResolvedValue([sampleMailReceipt]);
   const view = show(
     { locked: false, sentence: null, agent: binding },
     savedCall([], "other"),
@@ -300,7 +300,7 @@ test("a synth shows attribution once its own tool result arrives", async () => {
       isLoading={false}
     />,
   );
-  expect(await screen.findByText("Used Jordan's Gmail")).toBeDefined();
+  expect(await screen.findByText("Used Jordan's Sample Mail")).toBeDefined();
 });
 test("an ordinary chat does not fetch synth connection receipts", () => {
   show(

@@ -165,8 +165,8 @@ Run `pnpm exec playwright test -c playwright.service-connections.config.ts` for
 connection setup in Chromium. The runner starts Next.js, the Gateway connection
 routes and local service fixtures for provided clients, registered clients and
 both company key forms. The backend test environment must be installed.
-The signed bundle dispatch supplies both servers and repeats the company Gmail
-and Stripe journeys against the candidate UI, including an observed MCP call.
+The signed bundle dispatch supplies both servers and repeats the company Sample Mail
+and Sample Pay journeys against the candidate UI, including an observed MCP call.
 Its saved-chat case reads the suggestion tool's checkpointed message and checks
 the original tool's eligibility again after returning from personal sign-in.
 
@@ -451,10 +451,10 @@ before still opens and continues. Undo sends the exact receipt and created IDs. 
 turns by verified thread seed IDs. Bind continued upload paths to account, thread and confirmed
 answerer. Retry the same transport request. A new answerer needs a new click.
 
-Settings scopes section and dialog history. The export sheet can stand alone in
-history. Settings rows reuse section queries and permissions. Connections and chat reconnect cards share
-account and role queries. Only the workspace return handler consumes sign-in
-outcomes. Render service details as text. Add by address keeps the MCP config API.
+Settings scopes section and dialog history to its URL. The data export sheet can
+stand alone in history. Connections reads the catalogue and uses the shared
+service tile with plain text.
+[Settings and Connections guidance](../docs/repository-guidance-details.md#workspace-ui).
 
 PeoplePicker follows the discovery mode for its hint, keyboard and debounce.
 Directory reads stay scoped to the active browser account and its permissions.
