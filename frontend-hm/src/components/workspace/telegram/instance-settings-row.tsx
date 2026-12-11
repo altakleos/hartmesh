@@ -23,11 +23,13 @@ export function TelegramInstanceSettingsRow({
   now,
   replaced,
   onDialog,
+  onStatus,
 }: {
   row: TargetRow;
   complete: boolean;
   now: number;
   replaced: boolean;
+  onStatus?: (message: string) => void;
   onDialog: (dialog: TelegramRowDialogState) => void;
 }) {
   const { user } = useAuth();
@@ -72,6 +74,7 @@ export function TelegramInstanceSettingsRow({
       row={displayed}
       now={now}
       onDialog={onDialog}
+      onStatus={onStatus}
       disabledBecause={
         block ? (
           current ? (

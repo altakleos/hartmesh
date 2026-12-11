@@ -2778,8 +2778,8 @@ export interface Translations {
     sectionLabel: string;
     chatName: string;
     list: {
-      title: string;
       intro: string;
+      introWithCustomAgents: string;
       count: (values: { used: number; limit: number }) => string;
     };
     kind: {
@@ -2789,7 +2789,9 @@ export interface Translations {
       custom_agent: string;
     };
     row: {
-      lastUsed: (values: { time: string }) => string;
+      lastUsed: (values: { date: string; time: string }) => string;
+      lastToday: (values: { time: string }) => string;
+      menuTitle: (values: { name: string }) => string;
       neverUsed: string;
       menu: (values: { name: string }) => string;
     };
@@ -2812,7 +2814,7 @@ export interface Translations {
       settings: string;
       connect: string;
       open: string;
-      openChat: (values: { name: string }) => string;
+      openChat: string;
       newLink: string;
       reconnect: string;
       pasteToken: string;
@@ -2844,6 +2846,8 @@ export interface Translations {
     setup: {
       protected: (values: { name: string }) => string;
       title: (values: { name: string }) => string;
+      step: (values: { number: number }) => string;
+      continue: string;
       intro: (values: { name: string }) => string;
       fault: string;
       onPhone: string;
@@ -2852,7 +2856,7 @@ export interface Translations {
       before: {
         synth: (values: { name: string }) => string;
         title: string;
-        body: string;
+        points: readonly string[];
         voice: (values: { transcriber: string }) => string;
         again: string;
         show: string;
@@ -2860,6 +2864,9 @@ export interface Translations {
       step1: {
         title: string;
         open: string;
+        intro: string;
+        haveToken: string;
+        copiedMark: string;
         copied: (values: { username: string }) => string;
         a: string;
         b: (values: { botName: string }) => string;
@@ -2879,9 +2886,9 @@ export interface Translations {
         placeholder: string;
         paste: string;
         check: string;
+        back: string;
         hint: string;
         checking: string;
-        accepted: (values: { username: string }) => string;
       };
       timezone: {
         ask: string;
@@ -2890,7 +2897,7 @@ export interface Translations {
       step3: {
         title: string;
         qr: string;
-        why: string;
+        chatIntro: (values: { username: string }) => string;
         waiting: string;
         hint: string;
         expired: string;
@@ -3024,6 +3031,9 @@ export interface Translations {
     unavailable: {
       off: (values: { admin: boolean; provider: string }) => string;
       offKept: (values: { admin: boolean; provider: string }) => string;
+      notSetUp: string;
+      setupAskAdmin: string;
+      setupAskProvider: (values: { provider: string }) => string;
       secretMissing: string;
       secretInvalid: string;
       hostChanged: (values: { provider: string }) => string;

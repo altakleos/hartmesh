@@ -105,16 +105,19 @@ export function TelegramRowDialog({
   dialog,
   onClose,
   onPasteToken,
+  onSuccess,
 }: {
   dialog: Exclude<TelegramRowDialogState, { kind: "token" }>;
   onClose: () => void;
   onPasteToken: (bot: Bot, name: string) => void;
+  onSuccess?: (message: string, bot?: Bot) => void;
 }) {
   const { t } = useI18n();
   const strings = t.telegramBots;
   const refresh = useRefreshTelegramBots();
   const failure = useTelegramFailure();
   const { disconnect } = useTelegramDisconnect();
+  const success = onSuccess ?? ((message: string) => toast.success(message));
 
   if (dialog.kind === "lost") {
     return (
@@ -129,7 +132,7 @@ export function TelegramRowDialog({
           discardTelegramConnects();
           try {
             await disconnectAllTelegramBots();
-            toast.success(strings.toast.lost);
+            success(strings.toast.lost);
           } catch (error) {
             failure.show(error, "");
           }
@@ -172,7 +175,7 @@ export function TelegramRowDialog({
           onConfirm={async () => {
             try {
               await removeTelegramBot(bot.id);
-              toast.success(strings.toast.removed);
+              success(strings.toast.removed, bot);
             } catch (error) {
               failure.show(error, name);
             }

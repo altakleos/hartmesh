@@ -272,7 +272,7 @@ export const TelegramSettingsBlock = memo(function TelegramSettingsBlock({
                     end: settings.quiet_end,
                   })}
                 </p>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid gap-3">
                   {timeField("quiet_start", strings.prefs.quiet.from)}
                   {timeField("quiet_end", strings.prefs.quiet.to)}
                 </div>
