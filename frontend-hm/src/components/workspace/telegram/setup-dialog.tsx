@@ -5,6 +5,7 @@ import { CheckIcon, ExternalLinkIcon, TriangleAlertIcon } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import {
   type ReactNode,
+  type RefObject,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -555,12 +556,14 @@ function StepThree({
   connect,
   expired,
   footer,
+  focusRenewedLink,
 }: {
   bot: Bot;
   name: string;
   connect: Connect | undefined;
   expired: boolean;
   footer: HTMLElement | null;
+  focusRenewedLink: RefObject<boolean>;
 }) {
   const { t } = useI18n();
   const strings = t.telegramBots;
@@ -570,6 +573,7 @@ function StepThree({
   const mobile = useIsMobile();
   const [line, setLine] = useState<TelegramKey | null>(null);
   const fresh = useTelegramConnect(bot, (error) => {
+    focusRenewedLink.current = false;
     const refusal = error instanceof TelegramRefusal ? error : null;
     setLine(refusal ? telegramRefusalKey(refusal) : "refusal.failed");
     if (refusal?.reason && TELEGRAM_SECTION_REFUSALS.has(refusal.reason)) {
@@ -584,6 +588,7 @@ function StepThree({
 
   const request = (open: boolean) => {
     setLine(null);
+    if (expired) focusRenewedLink.current = true;
     void fresh.request({ open });
   };
 
@@ -615,7 +620,12 @@ function StepThree({
           </Button>
         ) : connect ? (
           <Button asChild className={WRAPS}>
-            <a href={connect.url} target="_blank" rel="noopener noreferrer">
+            <a
+              href={connect.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-telegram-open-chat
+            >
               {strings.action.openChat}
               <ExternalLinkIcon aria-hidden />
             </a>
@@ -868,6 +878,7 @@ export function TelegramSetupDialog({ target }: { target: AgentTarget }) {
   const reader = useTelegramReader();
   const { connects, opener } = useTelegramPageState();
   const returnFocus = useRef<HTMLElement | null>(opener);
+  const focusRenewedLink = useRef(false);
   const account = user?.id ?? "";
   const [firstBot, setFirstBot] = useState(false);
   const [continueSetup, setContinueSetup] = useState(false);
@@ -997,6 +1008,19 @@ export function TelegramSetupDialog({ target }: { target: AgentTarget }) {
       ?.querySelector<HTMLElement>("[data-telegram-step-title]")
       ?.focus({ preventScroll: true });
   }, [step]);
+  useLayoutEffect(() => {
+    if (step === "waiting" && focusRenewedLink.current) {
+      const link = footer?.querySelector<HTMLAnchorElement>(
+        "[data-telegram-open-chat]",
+      );
+      if (link) {
+        link.focus();
+        focusRenewedLink.current = false;
+      }
+    } else if (step !== "expired") {
+      focusRenewedLink.current = false;
+    }
+  }, [connect, footer, step]);
   useEffect(
     () => () => {
       if (lastStep.current === "create")
@@ -1031,6 +1055,23 @@ export function TelegramSetupDialog({ target }: { target: AgentTarget }) {
     >
       <DialogContent
         returnFocus={returnFocus}
+        onCloseAutoFocus={(event) => {
+          if (step !== "done" || returnFocus.current?.isConnected) return;
+          const key = telegramTargetOf(target);
+          const rows = document.querySelectorAll<HTMLElement>(
+            "[data-telegram-target]",
+          );
+          const row = Array.from(rows).find(
+            (element) => element.dataset.telegramTarget === key,
+          );
+          const link = row?.querySelector<HTMLAnchorElement>(
+            "[data-telegram-open]",
+          );
+          if (link) {
+            event.preventDefault();
+            link.focus();
+          }
+        }}
         aria-describedby={undefined}
         className="telegram-setup-dialog flex min-w-0 flex-col gap-0 [overflow-wrap:anywhere]"
         onOpenAutoFocus={(event) => {
@@ -1093,6 +1134,7 @@ export function TelegramSetupDialog({ target }: { target: AgentTarget }) {
                 connect={connect}
                 expired={stage === "expired"}
                 footer={footer}
+                focusRenewedLink={focusRenewedLink}
               />
             )
           ) : step === "before" ? (
