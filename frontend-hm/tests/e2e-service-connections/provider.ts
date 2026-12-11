@@ -2,6 +2,25 @@ import { type APIRequestContext, expect, type Page } from "@playwright/test";
 
 export const fixtureURL = `http://127.0.0.1:${process.env.CONNECTION_FIXTURE_PORT ?? "3913"}`;
 
+interface BrowserProfile {
+  id: string;
+  name: string;
+  kind: "provided" | "registered" | "key";
+  keys: { label: string; value: string }[];
+  revokes: boolean;
+  tool: string;
+}
+
+export async function browserProfiles(request: APIRequestContext) {
+  const response = await request.get(fixtureURL + "/fixture/profiles");
+  expect(response.ok()).toBe(true);
+  return (await response.json()) as {
+    profiles: Record<string, BrowserProfile>;
+    proof: Partial<Record<"sign-in" | "key", string>>;
+    suggestion: string;
+  };
+}
+
 export async function routeApproval(
   page: Page,
   request: APIRequestContext,

@@ -57,8 +57,10 @@ function isLocalDefinition(server: MCPServerConfig) {
 
 export function ToolSettingsPage({
   serviceIds,
+  noCatalogue = false,
 }: {
   serviceIds?: readonly string[];
+  noCatalogue?: boolean;
 }) {
   const { t } = useI18n();
   const { user } = useAuth();
@@ -71,7 +73,11 @@ export function ToolSettingsPage({
       title={t.connections.byAddress.heading}
       description={
         <>
-          <p>{t.connections.byAddress.help}</p>
+          <p>
+            {noCatalogue
+              ? t.connections.byAddress.helpNoList
+              : t.connections.byAddress.help}
+          </p>
           {feature.connections && (
             <p className="mt-2">{t.settings.tools.agentGrantScope}</p>
           )}
@@ -95,6 +101,7 @@ export function ToolSettingsPage({
               key={JSON.stringify([user?.id, user?.system_role])}
               servers={config.mcp_servers}
               serviceIds={serviceIds}
+              noCatalogue={noCatalogue}
               counts={
                 feature.connections === true
                   ? config.given_agent_counts
@@ -112,10 +119,12 @@ function MCPServerList({
   servers,
   serviceIds,
   counts,
+  noCatalogue,
 }: {
   servers?: Record<string, MCPServerConfig>;
   serviceIds?: readonly string[];
   counts?: Record<string, number>;
+  noCatalogue: boolean;
 }) {
   const { t } = useI18n();
   const { isPending, mutate: enableMCPServer } = useEnableMCPServer();
@@ -332,7 +341,13 @@ function MCPServerList({
 
   return (
     <div className="flex w-full flex-col gap-4">
-      {!localMcpManagement && <ProviderEnablementNotice />}
+      {!localMcpManagement && (
+        <ProviderEnablementNotice
+          supportLinkClassName={
+            noCatalogue ? "control-target inline-flex items-center" : undefined
+          }
+        />
+      )}
       <div className="flex justify-end">
         <Button
           size="sm"

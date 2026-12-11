@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Connections
 
+- Connections reads service pictures, categories, setup instructions and help from the installation's service catalogue. The packaged catalogue is a verification fallback with generic instructions and letter tiles. An installed service pack supplies the service-specific guidance and pictures.
 - Operators can load a service catalogue from disk, check a candidate pack against stored connections, and review its revision and problems at startup. Installations without a pack continue to use the packaged catalogue.
 
 - Stored credentials are used only on their original service hosts. A changed host requires reconnecting or re-entering a client secret. The operator pack report lists the affected connections.

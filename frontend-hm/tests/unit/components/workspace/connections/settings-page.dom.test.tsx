@@ -26,6 +26,13 @@ import type {
 import { I18nProvider } from "@/core/i18n/context";
 import { setLocaleInCookie } from "@/core/i18n/cookies";
 import type { Locale } from "@/core/i18n/locale";
+
+import {
+  exampleService,
+  exampleServices,
+  sampleCategories,
+} from "../../../../fixtures/connection-catalogue";
+
 const mock = rs.hoisted(() => ({
   id: "ana",
   role: "user",
@@ -41,13 +48,17 @@ const mock = rs.hoisted(() => ({
 }));
 
 it("checks the current service before offering personal sign-in and remembers Not now for one tool call", async () => {
-  const card = { serviceId: "gmail", serviceName: "Gmail", callId: "offered" };
-  mock.load.mockResolvedValue(catalog([{ ...gmail, personal: null }]));
+  const card = {
+    serviceId: "sample-mail",
+    serviceName: "Sample Mail",
+    callId: "offered",
+  };
+  mock.load.mockResolvedValue(catalog([{ ...sampleMail, personal: null }]));
   const view = mount(<SuggestedConnection card={card} threadId="thread" />);
   fireEvent.click(await screen.findByRole("button", { name: "Connect" }));
   await waitFor(() =>
     expect(mock.start).toHaveBeenCalledWith(
-      "gmail",
+      "sample-mail",
       "personal",
       false,
       expect.any(AbortSignal),
@@ -83,18 +94,7 @@ rs.mock("@/core/people/hooks", () => ({ usePeople: () => new Map() }));
 rs.mock("@/components/workspace/settings/tool-settings-page", () => ({
   ToolSettingsPage: () => <h3>Add by address</h3>,
 }));
-const gmail: ServiceView = {
-  name: "Gmail",
-  service_id: "gmail",
-  icon: null,
-  category: "mail-and-calendar",
-  description: { en: "Your inbox.", zh: "你的收件箱。" },
-  status: "on",
-  offered: { personal: "sign-in", company: "sign-in" },
-  limited: { personal: false, company: true, shared_synth: true },
-  personal: null,
-  company: null,
-};
+const sampleMail = exampleService("sample-mail");
 const c: Connection = {
   state: "connected",
   state_reason: null,
@@ -105,34 +105,18 @@ const c: Connection = {
   can_cancel_at_service: true,
   method: "sign-in",
 };
-const key: ServiceView = {
-  ...gmail,
-  service_id: "stripe",
-  name: "Stripe",
-  offered: { personal: null, company: "key" },
-  key_fields: [
-    { name: "api_key", label: { en: "Stripe key", zh: "密钥" }, secret: true },
-  ],
-  category: "payments",
-};
+const key = exampleService("sample-pay");
 const setup: ServiceView = {
-  ...gmail,
-  setup: {
-    state: "ready",
-    client: "provided",
-    client_key: "google",
-    client_id: "same-id",
-    scopes: ["scope.one"],
-    set_at: "2026-01-03",
-    set_by: "host:operator",
-    setup_guide: "google",
-  },
+  ...sampleMail,
+  setup: { ...sampleMail.setup!, state: "ready", client_id: "same-id" },
 };
 const catalog = (
   rows: ServiceView[],
   changes: Partial<Connections> = {},
 ): Connections => ({
   services: rows,
+  catalogue: "ready",
+  categories: sampleCategories,
   reason: null,
   sign_in: true,
   administrator: mock.role === "admin",
@@ -142,12 +126,12 @@ const catalog = (
 });
 it.each([
   {
-    row: { ...gmail, personal: c },
-    message: "Gmail is connected. Ask again to use it.",
+    row: { ...sampleMail, personal: c },
+    message: "Sample Mail is connected. Ask again to use it.",
   },
   {
-    row: { ...gmail, status: "off" as const },
-    message: "Gmail cannot be connected right now.",
+    row: { ...sampleMail, status: "off" as const },
+    message: "Sample Mail cannot be connected right now.",
   },
 ])(
   "reads the latest account status for a saved offer: $message",
@@ -155,7 +139,11 @@ it.each([
     mock.load.mockResolvedValue(catalog([row]));
     mount(
       <SuggestedConnection
-        card={{ serviceId: "gmail", serviceName: "Gmail", callId: "old" }}
+        card={{
+          serviceId: "sample-mail",
+          serviceName: "Sample Mail",
+          callId: "old",
+        }}
         threadId="saved"
       />,
     );
@@ -201,7 +189,7 @@ async function openFirstPersonalConnection() {
 
 describe("Connections settings", () => {
   it.each(["en-US", "zh-CN"] as const)(
-    "shows company authority and Gmail limits in both %s confirmations",
+    "shows company authority and Sample Mail limits in both %s confirmations",
     async (locale) => {
       mock.role = "admin";
       const zh = locale === "zh-CN";
@@ -212,7 +200,9 @@ describe("Connections settings", () => {
       };
       for (const fromConversation of [false, true]) {
         mock.load.mockResolvedValue(
-          catalog([{ ...gmail, company: fromConversation ? company : null }]),
+          catalog([
+            { ...sampleMail, company: fromConversation ? company : null },
+          ]),
         );
         await act(async () => {
           mount(
@@ -223,8 +213,8 @@ describe("Connections settings", () => {
                     kind: "reconnect",
                     scope: "company",
                     owner_user_id: null,
-                    service_id: "gmail",
-                    service_name: "Gmail",
+                    service_id: "sample-mail",
+                    service_name: "Sample Mail",
                   },
                 ]}
               />
@@ -252,8 +242,8 @@ describe("Connections settings", () => {
         );
         expect(lines.at(-1)).toBe(
           zh
-            ? "公司的 Gmail 连接可以读取邮件、添加标签和撰写草稿，但不能发送、回复或转发。"
-            : "The company's Gmail connection can read mail, label it and write drafts. It cannot send, reply or forward.",
+            ? "公司的 Sample Mail 连接可以阅读和起草，但不能发送。"
+            : "The company's Sample Mail connection can read and draft. It cannot send.",
         );
         expect(mock.start).not.toHaveBeenCalled();
         cleanup();
@@ -264,7 +254,7 @@ describe("Connections settings", () => {
     mock.load.mockResolvedValue(
       catalog([
         {
-          ...gmail,
+          ...sampleMail,
           status: "being-set-up",
           personal: {
             ...c,
@@ -290,7 +280,14 @@ describe("Connections settings", () => {
     mock.role = "admin";
     mock.load.mockResolvedValue(
       catalog(
-        [{ ...gmail, service_id: "hubspot", name: "HubSpot", personal: c }],
+        [
+          {
+            ...sampleMail,
+            service_id: "sample-crm",
+            name: "Sample CRM",
+            personal: c,
+          },
+        ],
         {
           reason: "no-secret",
           sign_in: false,
@@ -308,7 +305,7 @@ describe("Connections settings", () => {
     fireEvent.click(
       within(confirm).getByRole("button", { name: "Disconnect" }),
     );
-    await screen.findByText(/HubSpot is disconnected. HubSpot keeps a record/);
+    await screen.findByText(/Sample CRM is disconnected/);
     cleanup();
     mock.load.mockResolvedValue(
       catalog([], { reason: "no-database", sign_in: false }),
@@ -321,47 +318,46 @@ describe("Connections settings", () => {
     [
       "en-US",
       "company",
-      "gmail",
+      "sample-mail",
       "Disconnect",
-      /the Google account used to connect Gmail for the company/,
-      /both Gmail and Google Calendar for that account/,
+      /the company.s other Sample Suite connection/,
+      /ends access to Sample Calendar and Sample Mail/,
     ],
     [
       "zh-CN",
       "company",
-      "google-calendar",
+      "sample-calendar",
       "断开连接",
-      /为公司连接 Google Calendar 时使用的 Google 账号/,
-      /该账号的 Gmail 和 Google 日历/,
+      /公司的另一个 Sample Suite 连接/,
+      /对 Sample Calendar和Sample Mail/,
     ],
     [
       "en-US",
       "personal",
-      "google-calendar",
+      "sample-calendar",
       "Disconnect",
-      /your Google account/,
-      /both Gmail and Google Calendar for that account/,
+      /your Sample Suite account/,
+      /ends access to Sample Calendar and Sample Mail/,
     ],
     [
       "zh-CN",
       "personal",
-      "gmail",
+      "sample-mail",
       "断开连接",
-      /你的 Google 账号/,
-      /该账号的 Gmail 和 Google 日历/,
+      /你的 Sample Suite 账号/,
+      /对 Sample Calendar和Sample Mail/,
     ],
   ] as const)(
-    "identifies the granting Google account for %s %s %s before and after disconnect",
+    "identifies the granting Sample Suite account for %s %s %s before and after disconnect",
     async (locale, scope, id, button, grantor, effect) => {
       mock.id = "different-admin";
       mock.role = "admin";
-      const name = id === "gmail" ? "Gmail" : "Google Calendar";
+      const sample = exampleService(id);
+      const { name } = sample;
       mock.load.mockResolvedValue(
         catalog([
           {
-            ...gmail,
-            name,
-            service_id: id,
+            ...sample,
             [scope]: {
               ...c,
               connected_by: scope === "company" ? "original-admin" : mock.id,
@@ -396,9 +392,9 @@ describe("Connections settings", () => {
   );
   it("keeps the personal connection while disconnect is pending and after a refusal", async () => {
     const account = {
-      ...gmail,
-      service_id: "linear",
-      name: "Linear",
+      ...sampleMail,
+      service_id: "sample-board",
+      name: "Sample Board",
       personal: c,
     };
     mock.load.mockResolvedValue(catalog([account]));
@@ -419,7 +415,7 @@ describe("Connections settings", () => {
         .getByRole("button", { name: /Loading/ })
         .hasAttribute("disabled"),
     ).toBe(true);
-    expect(screen.queryByText(/Linear is disconnected/)).toBeNull();
+    expect(screen.queryByText(/Sample Board is disconnected/)).toBeNull();
 
     refuse(new Error("Unavailable"));
     expect(await within(dialog).findByRole("alert")).toBeDefined();
@@ -437,10 +433,10 @@ describe("Connections settings", () => {
       ),
     ).toBeDefined();
     expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
-    expect(screen.queryByText(/Linear is disconnected/)).toBeNull();
+    expect(screen.queryByText(/Sample Board is disconnected/)).toBeNull();
     expect(mock.disconnect).toHaveBeenCalledTimes(1);
     expect(mock.disconnect).toHaveBeenCalledWith(
-      "linear",
+      "sample-board",
       "personal",
       expect.anything(),
     );
@@ -449,7 +445,6 @@ describe("Connections settings", () => {
     const sample: ServiceView = {
       service_id: "sample-board",
       name: "Sample Board",
-      icon: null,
       category: null,
       description: null,
       status: "on",
@@ -488,7 +483,7 @@ describe("Connections settings", () => {
   });
   it("requires an explicit company sign-in confirmation and confirms the service switch off", async () => {
     mock.role = "admin";
-    mock.load.mockResolvedValue(catalog([gmail]));
+    mock.load.mockResolvedValue(catalog([sampleMail]));
     mount();
     await openListRow("Company connections");
     fireEvent.click(
@@ -496,10 +491,12 @@ describe("Connections settings", () => {
     );
     expect(mock.start).not.toHaveBeenCalled();
     expect(screen.getByText(/also when nobody is watching/)).toBeDefined();
-    fireEvent.click(screen.getByRole("button", { name: "Continue to Gmail" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Continue to Sample Mail" }),
+    );
     await waitFor(() =>
       expect(mock.start).toHaveBeenCalledWith(
-        "gmail",
+        "sample-mail",
         "company",
         true,
         expect.any(AbortSignal),
@@ -522,7 +519,7 @@ describe("Connections settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Switch off" }));
     await waitFor(() =>
       expect(mock.switch).toHaveBeenCalledWith(
-        "gmail",
+        "sample-mail",
         false,
         expect.any(AbortSignal),
       ),
@@ -536,13 +533,13 @@ describe("Connections settings", () => {
     mount();
     await openListRow("Company connections");
     fireEvent.click(await screen.findByRole("button", { name: "Enter key" }));
-    const input = screen.getByLabelText<HTMLInputElement>(/Stripe key/);
+    const input = screen.getByLabelText<HTMLInputElement>(/API key/);
     expect(input.getAttribute("type")).toBe("password");
     fireEvent.change(input, { target: { value: "test-only" } });
     fireEvent.click(screen.getByRole("button", { name: "Save and check" }));
     await waitFor(() =>
       expect(mock.saveKey).toHaveBeenCalledWith(
-        "stripe",
+        "sample-pay",
         { api_key: "test-only" },
         expect.any(AbortSignal),
       ),
@@ -551,17 +548,12 @@ describe("Connections settings", () => {
       expect(screen.queryByRole("dialog", { name: /Enter.*key/ })).toBeNull(),
     );
     fireEvent.click(screen.getByRole("button", { name: "Enter key" }));
-    expect(screen.getByLabelText<HTMLInputElement>(/Stripe key/).value).toBe(
-      "",
-    );
+    expect(screen.getByLabelText<HTMLInputElement>(/API key/).value).toBe("");
   });
   it("gives the shared setup guide, preserves the saved ID and requires a secret for a changed ID", async () => {
     mock.role = "admin";
     mock.load.mockResolvedValue(
-      catalog([
-        setup,
-        { ...setup, service_id: "google-calendar", name: "Google Calendar" },
-      ]),
+      catalog([setup, exampleService("sample-calendar")]),
     );
     mount();
     await openListRow("Services");
@@ -569,9 +561,11 @@ describe("Connections settings", () => {
       (await screen.findAllByRole("button", { name: "Change setup" }))[0]!,
     );
     expect(
-      screen.getByRole("dialog", { name: "Set up Gmail and Google Calendar" }),
+      screen.getByRole("dialog", {
+        name: "Set up Sample Calendar and Sample Mail",
+      }),
     ).toBeDefined();
-    expect(screen.getByText(/scope.one/)).toBeDefined();
+    expect(screen.getByText(/scope\/mail.read/)).toBeDefined();
     const id = screen.getByLabelText<HTMLInputElement>("Client ID");
     expect(id.value).toBe("same-id");
     fireEvent.change(id, { target: { value: "new-id" } });
@@ -584,7 +578,7 @@ describe("Connections settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(mock.saveClient).toHaveBeenCalledWith(
-        "google",
+        "sample-suite",
         "same-id",
         "",
         expect.any(AbortSignal),
@@ -596,7 +590,8 @@ describe("changed service destinations", () => {
   const mail: ServiceView = {
     name: "Sample Mail",
     service_id: "sample-mail",
-    icon: null,
+    picture: null,
+    glyph: null,
     category: null,
     description: null,
     status: "on",
@@ -658,7 +653,7 @@ describe("changed service destinations", () => {
         setup: {
           ...setup.setup!,
           client_key: "sample-suite",
-          setup_guide: null,
+          guide: null,
           vendor: "Sample Suite",
           state: "service-moved",
         },
@@ -686,7 +681,7 @@ describe("conversation reconnect cards", () => {
     kind: "reconnect",
     scope: "company",
     service_name: "Forged name",
-    service_id: "stripe",
+    service_id: "sample-pay",
     owner_user_id: null,
   };
   it("checks current company state and offers only the confirmed key-entry route", async () => {
@@ -724,7 +719,9 @@ describe("conversation reconnect cards", () => {
 });
 
 it("gives a service a decorative tile and falls back to its initial on an image error", () => {
-  const tile = mount(<ServiceTile name="Sample Mail" icon="sample-mail" />);
+  const tile = mount(
+    <ServiceTile name={sampleMail.name} picture={sampleMail.picture} />,
+  );
   const picture = tile.container.querySelector("img");
   expect(picture?.getAttribute("alt")).toBe("");
   expect(picture?.closest("[aria-hidden]")).toBeTruthy();
@@ -745,4 +742,271 @@ it("does not offer a redundant availability warning when there are no accounts",
     screen.queryByText(/Connecting services is not available right now/),
   ).toBeNull();
   expect(screen.queryByText(/Your connections are kept/)).toBeNull();
+});
+
+describe("catalogue-driven connection details", () => {
+  it("renders setup steps in order and puts the return address inside its marked step", async () => {
+    mock.role = "admin";
+    mock.load.mockResolvedValue(
+      catalog(
+        exampleServices.filter((row) => row.service_id !== key.service_id),
+      ),
+    );
+    mount();
+    await openListRow("Services");
+    const service = (
+      await within(screen.getByRole("dialog", { name: "Services" })).findByText(
+        "Sample Mail",
+        { exact: true },
+      )
+    ).closest("li")!;
+    fireEvent.click(within(service).getByRole("button", { name: "Set up" }));
+    const form = screen.getByRole("dialog");
+    const instructions = Array.from(
+      form.querySelectorAll<HTMLLIElement>("ol > li"),
+    );
+    expect(instructions).toHaveLength(3);
+    expect(
+      [...instructions[0]!.querySelectorAll("strong")].map(
+        (node) => node.textContent,
+      ),
+    ).toEqual(["Apps", "New app"]);
+    expect(
+      [...instructions[1]!.querySelectorAll("strong")].map(
+        (node) => node.textContent,
+      ),
+    ).toEqual(["Return addresses", "Permissions"]);
+    expect(
+      [...instructions[2]!.querySelectorAll("strong")].map(
+        (node) => node.textContent,
+      ),
+    ).toEqual(["Create", "App ID", "App secret"]);
+    const link = within(instructions[0]!).getByRole("link", {
+      name: "console.example.com/apps (opens in a new tab)",
+    });
+    expect(link.textContent).toBe("console.example.com/apps");
+    expect(link.getAttribute("href")).toBe("https://console.example.com/apps");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("referrerpolicy")).toBe("no-referrer");
+    expect(within(form).getAllByRole("button", { name: "Copy" })).toEqual([
+      within(instructions[1]!).getByRole("button", { name: "Copy" }),
+    ]);
+    expect(form.textContent).toContain(
+      "Only accounts of your company at Sample Suite can connect Sample Calendar and Sample Mail.",
+    );
+    expect(within(form).getByLabelText("Client ID")).toBeDefined();
+    expect(within(form).getByLabelText("Client secret")).toBeDefined();
+  });
+
+  it("offers the same form and permissions when no setup instructions are supplied", async () => {
+    mock.role = "admin";
+    mock.load.mockResolvedValue(
+      catalog([
+        { ...sampleMail, setup: { ...sampleMail.setup!, guide: null } },
+      ]),
+    );
+    mount();
+    await openListRow("Services");
+    fireEvent.click(await screen.findByRole("button", { name: "Set up" }));
+    const form = screen.getByRole("dialog");
+    expect(form.querySelector("ol")).toBeNull();
+    expect(form.textContent).toContain(
+      "Sample Mail needs an app (an OAuth client) made in your company's own Sample Suite account.",
+    );
+    expect(form.textContent).toContain(
+      "If Sample Suite asks which permissions (scopes) the app needs",
+    );
+    expect(within(form).getByRole("button", { name: "Copy" })).toBeDefined();
+    fireEvent.change(within(form).getByLabelText("Client ID"), {
+      target: { value: "test-id" },
+    });
+    fireEvent.change(within(form).getByLabelText("Client secret"), {
+      target: { value: "test-secret" },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(mock.saveClient).toHaveBeenCalledWith(
+        "sample-suite",
+        "test-id",
+        "test-secret",
+        expect.any(AbortSignal),
+      ),
+    );
+  });
+
+  it("draws unrecognized placeholders and supplied markup as text", async () => {
+    const raw = "<img src=x onerror=…> [x](javascript:…) {word}";
+    mock.role = "admin";
+    mock.load.mockResolvedValue(
+      catalog([
+        {
+          ...sampleMail,
+          setup: {
+            ...sampleMail.setup!,
+            vendor: "**words**",
+            guide: {
+              note: null,
+              steps: [
+                {
+                  text: { en: `${raw} **At {vendor}**`, zh: raw },
+                  link: "http://console.example.com/apps",
+                  return_address: false,
+                },
+              ],
+            },
+          },
+        },
+      ]),
+    );
+    mount();
+    await openListRow("Services");
+    fireEvent.click(await screen.findByRole("button", { name: "Set up" }));
+    const form = screen.getByRole("dialog");
+    const step = form.querySelector("ol > li")!;
+    expect(step.textContent).toContain(raw);
+    expect(step.querySelector("strong")?.textContent).toBe("At **words**");
+    expect(step.textContent).toContain("http://console.example.com/apps");
+    expect(step.querySelectorAll("a, img")).toHaveLength(0);
+    expect(step.querySelectorAll("strong")).toHaveLength(1);
+  });
+
+  it.each([
+    ["none", "connections-no-list"],
+    ["unreadable", "connections-list-unreadable"],
+    ["ready", "connections-list-empty"],
+  ] as const)(
+    "keeps administrator setup by address available when the catalogue is %s",
+    async (state, reference) => {
+      mock.role = "admin";
+      mock.load.mockResolvedValue(
+        catalog([], { catalogue: state, categories: [] }),
+      );
+      mount();
+      expect(await screen.findByText("None available")).toBeDefined();
+      expect(
+        screen.queryByRole("heading", { name: "Add a connection" }),
+      ).toBeNull();
+      await openListRow("Services");
+      const panel = screen.getByRole("dialog");
+      expect(panel.textContent).toContain(reference);
+      expect(within(panel).queryByRole("switch")).toBeNull();
+      fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+      await openListRow("Company connections");
+      const company = screen.getByRole("dialog");
+      expect(company.textContent).toContain(
+        "No service is available to connect.",
+      );
+      fireEvent.click(within(company).getByRole("button", { name: "Close" }));
+      await openListRow("Add by address");
+      expect(
+        within(screen.getByRole("dialog")).getByRole("heading", {
+          name: "Add by address",
+          level: 3,
+        }),
+      ).toBeDefined();
+    },
+  );
+
+  it.each(["user", "admin"])(
+    "keeps a missing service disconnectable and shows only the %s explanation",
+    async (role) => {
+      mock.role = role;
+      mock.load.mockResolvedValue(
+        catalog([
+          {
+            ...sampleMail,
+            status: "no-longer-offered",
+            personal: { ...c, state: "no-longer-offered" },
+          },
+        ]),
+      );
+      mount();
+      expect(await screen.findByText("Not available")).toBeDefined();
+      await openFirstPersonalConnection();
+      const panel = screen.getByRole("dialog");
+      expect(panel.textContent).toContain(
+        role === "admin"
+          ? "works again when Example restores Sample Mail"
+          : "nothing uses this connection. It is kept. Ask an administrator.",
+      );
+      if (role === "user")
+        expect(panel.textContent).not.toMatch(/list of services|Example/);
+      expect(
+        within(panel).getByRole("button", { name: "Disconnect" }),
+      ).toBeDefined();
+      expect(
+        within(panel).queryByRole("button", { name: /Reconnect|Check/ }),
+      ).toBeNull();
+    },
+  );
+});
+
+it("uses the supplied category order and places uncategorized services last", async () => {
+  const rows = [
+    {
+      ...exampleService("sample-crm"),
+      name: "Sample CRM",
+      category: "customers",
+    },
+    { ...sampleMail, name: "Sample Mail", category: "writing" },
+    ...Array.from({ length: 11 }, (_, index) => ({
+      ...exampleService("sample-notes"),
+      service_id: `sample-notes-${index}`,
+      name: `Sample Notes ${index}`,
+    })),
+  ];
+  const categories = sampleCategories
+    .filter((item) => ["customers", "writing"].includes(item.id))
+    .reverse();
+  mock.load.mockResolvedValue(catalog(rows, { categories }));
+  mount();
+  const section = await screen.findByRole("region", {
+    name: "Add a connection",
+  });
+  expect(
+    within(section)
+      .getAllByRole("heading", { level: 4 })
+      .map((node) => node.textContent),
+  ).toEqual(["Customers", "Writing and planning"]);
+  expect(
+    within(section)
+      .getAllByRole("button")
+      .slice(0, 3)
+      .map((node) => node.getAttribute("aria-label")),
+  ).toEqual(["Sample CRM", "Sample Mail", "Sample Notes 0"]);
+  cleanup();
+  mock.load.mockResolvedValue(catalog(rows, { categories: [] }));
+  mount();
+  const ungrouped = await screen.findByRole("region", {
+    name: "Add a connection",
+  });
+  expect(
+    within(ungrouped).queryAllByRole("heading", { level: 4 }),
+  ).toHaveLength(0);
+  expect(within(ungrouped).getAllByRole("list")).toHaveLength(1);
+});
+
+it("renders the fields and help supplied for a typed key", async () => {
+  mock.role = "admin";
+  const reach = exampleService("sample-reach");
+  mock.load.mockResolvedValue(catalog([reach]));
+  mount();
+  await openListRow("Company connections");
+  fireEvent.click(await screen.findByRole("button", { name: "Enter key" }));
+  const dialog = screen.getByRole("dialog", {
+    name: "Connect Sample Reach for the company with a key",
+  });
+  expect(
+    within(dialog).getByLabelText("Access token").getAttribute("type"),
+  ).toBe("password");
+  expect(within(dialog).getByLabelText("Account ID").getAttribute("type")).toBe(
+    "text",
+  );
+  expect(dialog.textContent).toContain(
+    "In Sample Reach, create an access token for the account to connect and paste it here.",
+  );
+  expect(dialog.textContent).toContain(
+    "The ID of the Sample Reach account to connect.",
+  );
 });

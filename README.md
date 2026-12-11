@@ -49,6 +49,8 @@ and company connections. Open a service to connect, check, reconnect or
 disconnect it. Administrators open service switches and company connections
 from the same section. Installation operators can supply the
 [service catalogue](deploy/compose/README.md#connections-by-sign-in) from disk.
+Services use the pictures, setup instructions and help supplied by the installation’s service catalogue.
+
 Appearance keeps the light or dark choice and language in this browser. Named themes can follow an account across browsers when the catalogue offers more than one. The shipped palette is the current look.
 
 The workspace starts in light mode. Settings → Appearance lets you choose light,
@@ -2090,6 +2092,8 @@ remote MCP service’s HTTPS address and optional service-account token.
 **Save and check** reports how many tools the service offers. A failed check
 leaves the connection saved for editing. Use **Check** to try again, or
 **Paste a JSON definition instead** for advanced configurations.
+When the service list is missing, unreadable or empty, support links in
+Connections use the same touch and pointer target sizes as its controls.
 
 Tool steps mark explicit execution failures. Scheduled-task steps show completed
 operations only after a valid response, rather than when the request is issued.

@@ -30,7 +30,9 @@ export const connectionRefusalsEn = {
   "not-connected":
     "There is no {service} connection to change. The page now shows the current state.",
   "no-longer-offered":
-    "{product} no longer offers {service}, so it cannot be connected again. You can disconnect it.",
+    "{service} is not available here right now, so it cannot be connected. Ask an administrator.",
+  "no-longer-offeredForAdmin":
+    "{service} is not in this installation's list of services right now, so it cannot be connected. Ask {provider} to restore it.",
   "service-unknown": "This service is not offered here. Reload the page.",
   "setup-needed":
     "{service} is not set up for your company right now, so it cannot be connected. Ask an administrator to set it up, then connect it again.",
@@ -76,7 +78,9 @@ export const connectionRefusalsZh = {
     "{product} 无法访问 {service}，因此未做任何更改。请几分钟后重试。",
   "not-connected": "没有可更改的 {service} 连接。页面已显示当前状态。",
   "no-longer-offered":
-    "{product} 已不再提供 {service}，因此无法再次连接。你可以断开它。",
+    "此处目前无法使用 {service}，因此无法连接。请联系管理员。",
+  "no-longer-offeredForAdmin":
+    "此安装的服务列表目前没有 {service}，因此无法连接。请联系 {provider} 恢复该服务。",
   "service-unknown": "此处不提供该服务。请刷新页面。",
   "setup-needed":
     "公司目前未完成 {service} 的设置，因此无法连接。请联系管理员完成设置，然后重新连接。",

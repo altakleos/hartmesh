@@ -16,6 +16,7 @@ const config = defineConfig({
       env: {
         PYTHONPATH: "tests:.:packages/harness",
         CONNECTION_FIXTURE_PORT: fixturePort,
+        CONNECTION_FIXTURE_EXAMPLE: "1",
       },
       url: `http://127.0.0.1:${fixturePort}/fixture`,
       timeout: 90_000,
@@ -35,7 +36,10 @@ const config = defineConfig({
   ],
 });
 
-if (process.env.CONNECTION_CANDIDATE_EVIDENCE) {
+if (
+  process.env.CONNECTION_CANDIDATE_EVIDENCE ||
+  process.env.PLAYWRIGHT_SKIP_WEB_SERVER === "1"
+) {
   config.webServer = [];
 }
 

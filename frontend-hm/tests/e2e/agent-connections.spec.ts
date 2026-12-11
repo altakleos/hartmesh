@@ -6,6 +6,7 @@ import {
   setupAgents,
   SHARED,
 } from "../e2e-real-backend/utils/compose-agents";
+import { exampleService } from "../fixtures/connection-catalogue";
 
 import { openConversationMenu } from "./utils/conversation-menu";
 import { mockLangGraphAPI, MOCK_THREAD_ID } from "./utils/mock-api";
@@ -39,17 +40,19 @@ test("a shared reader grants and withdraws a personal connection across reloads"
       json: {
         connections: [
           {
-            service_id: "gmail",
-            name: "Gmail",
+            service_id: "sample-mail",
+            name: "Sample Mail",
             account_label: "reader@example.test",
             state: "connected",
             granted,
             granted_at: granted ? "2026-01-15T10:00:00Z" : null,
             limited: true,
+            glyph: exampleService("sample-mail").glyph,
+            limit_note: exampleService("sample-mail").limit_notes?.shared_synth,
           },
           {
-            service_id: "notion",
-            name: "Notion",
+            service_id: "sample-notes",
+            name: "Sample Notes",
             account_label: null,
             state: "connected",
             granted: false,
@@ -60,7 +63,7 @@ test("a shared reader grants and withdraws a personal connection across reloads"
       },
     }),
   );
-  await page.route("**" + base + "/my-connections/gmail", (route) => {
+  await page.route("**" + base + "/my-connections/sample-mail", (route) => {
     granted = route.request().method() === "PUT";
     return route.fulfill({ status: 204 });
   });
@@ -70,29 +73,32 @@ test("a shared reader grants and withdraws a personal connection across reloads"
       "&tab=settings&section=my-connections",
   );
   const section = page.getByRole("region", { name: "Your connections" });
-  const gmail = section.getByRole("switch", {
-    name: "Let Researcher use your Gmail",
+  const sampleMail = section.getByRole("switch", {
+    name: "Let Researcher use your Sample Mail",
   });
-  const notion = section.getByRole("switch", {
-    name: "Let Researcher use your Notion",
+  const sampleNotes = section.getByRole("switch", {
+    name: "Let Researcher use your Sample Notes",
   });
   await expect(section).toContainText(
     "The other people in the conversation, now or later",
   );
-  await expect(section).toContainText("cannot send, reply or forward");
+  await expect(section).toContainText(
+    "In Researcher, your Sample Mail connection can only read.",
+  );
+  await expect(section.locator(".lucide-mail")).toBeVisible();
   await expect(section).toContainText("reader@example.test");
-  await expect(gmail).not.toBeChecked();
-  await expect(notion).not.toBeChecked();
-  await gmail.click();
-  await expect(gmail).toBeChecked();
+  await expect(sampleMail).not.toBeChecked();
+  await expect(sampleNotes).not.toBeChecked();
+  await sampleMail.click();
+  await expect(sampleMail).toBeChecked();
   await page.reload();
-  await expect(gmail).toBeChecked();
-  await expect(notion).not.toBeChecked();
-  await gmail.click();
-  await expect(gmail).not.toBeChecked();
+  await expect(sampleMail).toBeChecked();
+  await expect(sampleNotes).not.toBeChecked();
+  await sampleMail.click();
+  await expect(sampleMail).not.toBeChecked();
   expect(writes).toEqual([
-    "PUT /my-connections/gmail",
-    "DELETE /my-connections/gmail",
+    "PUT /my-connections/sample-mail",
+    "DELETE /my-connections/sample-mail",
   ]);
 });
 

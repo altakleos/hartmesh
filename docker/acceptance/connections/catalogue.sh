@@ -39,13 +39,13 @@ done
   "${namespace[@]}" env -i PATH="$PATH" HOME="$HOME" CONNECTION_FIXTURE_PORT=8001 E2E_FRONTEND_PORT=3000 \
     CONNECTION_CANDIDATE_EVIDENCE="$scratch" ./node_modules/.bin/playwright test \
     -c playwright.service-connections.config.ts --output="$scratch/browser" --reporter=json \
-    --grep '(Gmail|Stripe) connects, checks and disconnects a company account in Settings$|Saved chat dismisses one offer and returns to the other after Gmail sign-in$' \
+    --grep 'Company (sign-in|key) lifecycle in Settings$|Saved chat dismisses one service offer and returns to the other after sign-in$' \
     > "$scratch/browser.json" 2> "$scratch/browser.log"
 ) || {
   echo 'Signed catalogue browser lifecycle failed.' >&2
   # Publish the fixed profile name and source line. Keep URLs, browser logs and test data on the ephemeral runner.
   jq -r '.. | objects | select(has("tests") and has("title")) |
-    (if (.title | startswith("Gmail ")) then "Gmail" elif (.title | startswith("Stripe ")) then "Stripe" elif (.title | startswith("Saved chat ")) then "Saved chat" else empty end) as $service |
+    (if (.title | startswith("Company sign-in ")) then "Company sign-in" elif (.title | startswith("Company key ")) then "Company key" elif (.title | startswith("Saved chat ")) then "Saved chat" else empty end) as $service |
     .tests[].results[] | select(.status != "passed" and .status != "skipped") |
     "\($service) failed; reported source line \(.errors[0].location.line // "unknown")"' "$scratch/browser.json" >&2 || true
   exit 1

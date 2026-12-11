@@ -191,7 +191,9 @@ async def test_disconnected_retired_and_switched_off_services_retain_only_their_
     path = f"/api/agent-instances/{synth.id}/my-connections"
     monkeypatch.setattr(app_config, "agent_connections_enabled", lambda: True)
     async with browser(world, monkeypatch, world.owner, svc) as http:
-        assert (await http.put(path + "/retired")).json()["reason"] == "no-longer-offered"
+        refusal = (await http.put(path + "/retired")).json()
+        assert refusal["reason"] == "no-longer-offered"
+        assert refusal["detail"] == "This service is not available right now."
         assert (await http.put(path + "/absent")).json()["reason"] == "not-connected"
         assert (await http.delete(path + "/absent")).status_code == 204
         async with world.sf.begin() as db:

@@ -3,16 +3,18 @@ import { join } from "node:path";
 
 import { expect, test } from "@playwright/test";
 
-import { dismissSavedOffer, gmailOffer } from "../e2e/utils/connection-offer";
+import { dismissSavedOffer, savedOffer } from "../e2e/utils/connection-offer";
 import { mockLangGraphAPI, type MockThread } from "../e2e/utils/mock-api";
 
-import { fixtureURL, routeApproval } from "./provider";
+import { browserProfiles, fixtureURL, routeApproval } from "./provider";
 
-test("Saved chat dismisses one offer and returns to the other after Gmail sign-in", async ({
+test("Saved chat dismisses one service offer and returns to the other after sign-in", async ({
   page,
   request,
   baseURL,
 }) => {
+  const fixture = await browserProfiles(request);
+  const profile = fixture.profiles[fixture.suggestion]!;
   async function createSavedChat() {
     const created = await request.post(fixtureURL + "/fixture/chats");
     expect(created.status()).toBe(201);
@@ -27,17 +29,17 @@ test("Saved chat dismisses one offer and returns to the other after Gmail sign-i
   mockLangGraphAPI(page, { threads: [dismissed, accepted] });
   await routeApproval(page, request, baseURL!);
   await page.goto("/workspace/chats/" + dismissed.thread_id);
-  await dismissSavedOffer(page);
+  await dismissSavedOffer(page, profile.name);
 
   const path = "/workspace/chats/" + accepted.thread_id;
   const probe =
     fixtureURL + "/fixture/chats/" + accepted.thread_id + "/eligible";
   await page.goto(path);
-  await expect(gmailOffer(page)).toBeVisible();
+  await expect(savedOffer(page, profile.name)).toBeVisible();
   expect(await (await request.post(probe)).json()).toEqual({ eligible: true });
-  const start = page.waitForRequest("**/api/connections/gmail/sign-in");
+  const start = page.waitForRequest(`**/api/connections/${profile.id}/sign-in`);
   const finished = page.waitForResponse("**/api/connections?returned=1");
-  await gmailOffer(page)
+  await savedOffer(page, profile.name)
     .getByRole("button", { name: "Connect", exact: true })
     .click();
   expect((await start).postDataJSON()).toEqual({
@@ -46,22 +48,27 @@ test("Saved chat dismisses one offer and returns to the other after Gmail sign-i
   });
   const received = (await (await finished).json()) as { returned: unknown };
   expect(received.returned).toMatchObject({
-    service_id: "gmail",
+    service_id: profile.id,
     scope: "personal",
     outcome: "connected",
   });
-  const connected = page.getByText("Gmail is connected. Ask again to use it.", {
-    exact: true,
-  });
+  const connected = page.getByText(
+    `${profile.name} is connected. Ask again to use it.`,
+    {
+      exact: true,
+    },
+  );
   await expect(connected).toBeVisible();
   await expect(page).toHaveURL(baseURL + path);
   await page.reload();
   await expect(connected).toBeVisible();
-  await expect(gmailOffer(page)).toHaveCount(0);
+  await expect(savedOffer(page, profile.name)).toHaveCount(0);
   expect(await (await request.post(probe)).json()).toEqual({ eligible: false });
   expect(
     (
-      await request.delete(fixtureURL + "/api/connections/gmail?scope=personal")
+      await request.delete(
+        fixtureURL + `/api/connections/${profile.id}?scope=personal`,
+      )
     ).status(),
   ).toBe(200);
 
@@ -70,7 +77,7 @@ test("Saved chat dismisses one offer and returns to the other after Gmail sign-i
     await writeFile(
       join(directory, "suggestion.json"),
       JSON.stringify({
-        service: "gmail",
+        service: profile.id,
         scope: "personal",
         dismissed: true,
         returned_to_chat: true,

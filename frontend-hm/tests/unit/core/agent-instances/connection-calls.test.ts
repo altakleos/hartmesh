@@ -185,19 +185,19 @@ test("uses the catalogue name for a company call", () => {
     connectionCallsOf([
       event({
         call_id: "c",
-        connection_name: "gmail",
-        service_name: "Gmail",
+        connection_name: "sample-mail",
+        service_name: "Sample Mail",
         outcome: "succeeded",
       }),
     ]).get("c")?.connection,
-  ).toBe("Gmail");
+  ).toBe("Sample Mail");
 });
 
 test("a personal use and reconnect refusal are relative to the reader", () => {
   const changes = {
     call_id: "c",
-    connection_name: "my_gmail",
-    service_name: "Gmail",
+    connection_name: "my_sample-mail",
+    service_name: "Sample Mail",
     scope: "personal",
     owner_user_id: "ben",
     outcome: "completed",
@@ -212,14 +212,14 @@ test("a personal use and reconnect refusal are relative to the reader", () => {
       person: "Ben",
       product: "HartMesh",
     }),
-  ).toBe("Used your Gmail");
+  ).toBe("Used your Sample Mail");
   expect(
     connectionCallText(enUS, read(), "Research", {
       viewer: "ana",
       person: "Ben",
       product: "HartMesh",
     }),
-  ).toBe("Used Ben's Gmail");
+  ).toBe("Used Ben's Sample Mail");
   const failed = read({
     outcome: "refused",
     reason: "needs-reconnect",
@@ -245,5 +245,5 @@ test("a personal use and reconnect refusal are relative to the reader", () => {
       person: "Ben",
       product: "HartMesh",
     }),
-  ).toContain("Ben 的 Gmail");
+  ).toContain("Ben 的 Sample Mail");
 });
