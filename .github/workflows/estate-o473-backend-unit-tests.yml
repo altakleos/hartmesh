@@ -102,10 +102,18 @@ jobs:
           python-version: '3.12'
 
       - name: Install uv
+        if: env.ESTATE_SHARD != 'true'
         uses: astral-sh/setup-uv@v7
         with:
           # Must match backend/Dockerfile's UV_IMAGE tag; pinned by backend/tests/test_ci_uv_version_pin.py
           version: "0.11.1"
+
+      - name: Verify preinstalled uv
+        if: env.ESTATE_SHARD == 'true'
+        run: |
+          test "$(command -v uv)" = /opt/o473-retest/tools/bin/uv
+          test "$(uv --version | cut -d ' ' -f 2)" = '0.11.1'
+          printf '%s  %s\n' d86fc2769298a09dcd6d3a93b7765e3d12671426199e3812e374b99c7be4f53c "$(command -v uv)" | sha256sum -c -
 
       - name: Install backend dependencies
         working-directory: backend
