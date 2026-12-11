@@ -6,6 +6,7 @@ import sqlite3
 import sys
 from contextlib import closing
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import sqlalchemy as sa
 from _compose_connection_fixture import CONNECTION_TABLES, GRANTS, PERSONAL_ID, candidate_change, digest, new_empty_tables, schema_tables, seed_accounts, stored_snapshot
@@ -72,7 +73,7 @@ def snapshot(engine, cipher):
         return {"revision": db.scalar(sa.text("SELECT version_num FROM alembic_version")), "legacy_token_row_sha256": digest(dict(rows[0])), "tables": tables}
 
 
-def pack_projection(engine, preserved, installed_pack=Path("/srv/hartmesh/operator/product")):
+def pack_projection(engine, preserved, installed_pack, *, start=False):
     from types import SimpleNamespace
 
     from sqlalchemy.orm import sessionmaker
@@ -82,10 +83,10 @@ def pack_projection(engine, preserved, installed_pack=Path("/srv/hartmesh/operat
     from deerflow.mcp.service_catalog import load_service_pack
 
     results = {}
-    candidates = {"installed": installed_pack, "none": None}
-    for mode, path in candidates.items():
+    for mode, path in (("none", None), ("installed", installed_pack)):
         catalogue = load_service_pack(path)
-        assert catalogue.report.state == ("ready" if path else "none")
+        expected = "ready" if path else "none"
+        assert catalogue.report.state == expected, f"expected {mode} service pack state {expected}, got {catalogue.report.state}"
         service = build_service(
             SimpleNamespace(connection_sign_in=SimpleNamespace(public_base_url="https://fixture.example")),
             environ=FIXTURE_ENV,
@@ -93,6 +94,8 @@ def pack_projection(engine, preserved, installed_pack=Path("/srv/hartmesh/operat
             catalog=catalogue,
             read_extensions=dict,
         )
+        if start:
+            service.startup()
         member = read_connections(service, OWNER, False)
         report = service.pack()
         if path:
@@ -114,7 +117,20 @@ def pack_projection(engine, preserved, installed_pack=Path("/srv/hartmesh/operat
     return results
 
 
-def rehearse(phase, directory, way_back):
+def rehearse_pack_modes(database, preserved, installed_pack):
+    # Starting with the pack stamps legacy credentials. Use a separate copy so
+    # the database that goes through the upgrade and return retains its exact rows.
+    with TemporaryDirectory(dir=database.parent) as scratch:
+        copy = Path(scratch) / database.name
+        backup(database, copy)
+        engine = sa.create_engine(sa.URL.create("sqlite", database=str(copy)))
+        try:
+            return pack_projection(engine, preserved, installed_pack, start=True)
+        finally:
+            engine.dispose()
+
+
+def rehearse(phase, directory, way_back, *, installed_pack=Path("/srv/hartmesh/operator/product")):
     database = directory / "app.sqlite"
     saved = directory / "snapshot.sqlite"
     assert phase in ("older", "candidate", "return") and way_back in ("snapshot", "bundle")
@@ -144,7 +160,7 @@ def rehearse(phase, directory, way_back):
             current = snapshot(engine, cipher)
             assert current["legacy_token_row_sha256"] == previous["legacy_token_row_sha256"], "the upgrade changed the stored by-address token"
             new = new_empty_tables(previous["tables"], current["tables"])
-            packs = pack_projection(engine, bool(previous["tables"]))
+            packs = rehearse_pack_modes(database, bool(previous["tables"]), installed_pack)
             assert snapshot(engine, cipher) == current
             instance = ""
             if GRANTS in current["tables"]:

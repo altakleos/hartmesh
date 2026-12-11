@@ -95,10 +95,15 @@ def test_candidate_pack_modes_keep_seeded_connections_switches_and_client(instal
     from _signed_sqlite_connection_upgrade import FIXTURE_ENV, OWNER, pack_projection
     from support.service_examples import EXAMPLE_PACK
 
+    from app.connections.store import ConnectionStore
+    from deerflow.mcp.service_catalog import load_service_pack
+
     _, sessions, _ = installation
     engine = sessions.kw["bind"]
     cipher = connections_cipher(FIXTURE_ENV)
     seed_accounts(engine, cipher, OWNER)
+    store = ConnectionStore(sessions, cipher, load_service_pack(EXAMPLE_PACK))
+    assert store.bind_legacy_credentials() == (2, 1)
     preserved = stored_snapshot(engine, cipher)
     reports = pack_projection(engine, True, EXAMPLE_PACK)
     assert reports["installed"]["state"] == "ready"
