@@ -246,11 +246,17 @@ test(
       .toBeLessThanOrEqual(1);
     const end = await measure(card);
     await page.mouse.move(end.x, end.viewportTop + end.viewportHeight / 2);
-    await page.mouse.wheel(0, -220);
+    const wheelDistance = 220;
+    await page.mouse.wheel(0, -wheelDistance);
     await expect
-      .poll(async () => (await measure(card)).fromBottom)
-      .toBeGreaterThanOrEqual(200);
+      .poll(async () =>
+        Math.abs(
+          end.scrollTop - (await measure(card)).scrollTop - wheelDistance,
+        ),
+      )
+      .toBeLessThanOrEqual(1);
     const before = await measure(card);
+    expect(before.fromBottom).toBeGreaterThanOrEqual(200);
     expect(before.y).toBeLessThan(before.viewportTop + before.viewportHeight);
     await page.mouse.click(before.x, before.y);
     const afterMouse = await measure(card);
