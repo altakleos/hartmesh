@@ -2787,7 +2787,12 @@ export function InputBox({
         </div>
       )}
       {newChatHeading && (
-        <div className="flex min-h-0 grow flex-col justify-end-safe overflow-y-auto px-2 md:justify-center-safe md:px-5">
+        <div
+          className={cn(
+            "flex min-h-0 grow basis-0 flex-col justify-end-safe overflow-y-auto px-2 md:justify-center-safe md:px-5",
+            !earlyComposer && firstVisit && "min-h-[min(3.5rem,15%)]",
+          )}
+        >
           <h1 className="text-[22px] font-semibold">{newChatHeading}</h1>
           {earlyComposer && (
             <p className="text-muted-foreground mt-3 pb-4" role="status">
@@ -2892,7 +2897,9 @@ export function InputBox({
       <PromptInput
         className={cn(
           "bg-surface relative z-10 rounded-[var(--composer-radius)] transition-all duration-300 ease-out *:data-[slot='input-group']:rounded-[var(--composer-radius)]",
-          isWelcomeMode && "shrink-0",
+          newChatHeading
+            ? "flex min-h-0 flex-col *:data-[slot='input-group']:min-h-0"
+            : isWelcomeMode && "shrink-0",
           !composerLocked && "cursor-text",
           polishingInput &&
             "shadow-primary/10 ring-primary/25 shadow-lg ring-1",
@@ -3181,7 +3188,10 @@ export function InputBox({
           )}
         </PromptInputHeader>
         <div
-          className="relative min-h-16 w-full min-w-0 px-3 py-3"
+          className={cn(
+            "relative min-h-16 w-full min-w-0 px-3 py-3",
+            newChatHeading && !earlyComposer && "flex flex-col",
+          )}
           data-composer-field-area
         >
           {/* The native label also works before the composer scripts arrive. */}
@@ -3253,7 +3263,12 @@ export function InputBox({
             />
           )}
         </div>
-        <PromptInputFooter className="min-w-0 flex-nowrap gap-0.5 px-2 sm:gap-1">
+        <PromptInputFooter
+          className={cn(
+            "min-w-0 flex-nowrap gap-0.5 px-2 sm:gap-1",
+            newChatHeading && "shrink-0",
+          )}
+        >
           {earlyComposer ? (
             <div className="grow" />
           ) : (
