@@ -50,7 +50,9 @@ export function useScheduledTaskNotices() {
   });
 }
 
-export function useAcknowledgeScheduledTaskNotice() {
+export function useAcknowledgeScheduledTaskNotice({
+  showErrorToast = true,
+} = {}) {
   const { user } = useAuth();
   const { t } = useI18n();
   const client = useQueryClient();
@@ -63,7 +65,9 @@ export function useAcknowledgeScheduledTaskNotice() {
       );
       void client.invalidateQueries({ queryKey, exact: true });
     },
-    onError: () => toast.error(t.scheduledTasks.notice.dismissFailed),
+    onError: () => {
+      if (showErrorToast) toast.error(t.scheduledTasks.notice.dismissFailed);
+    },
   });
 }
 

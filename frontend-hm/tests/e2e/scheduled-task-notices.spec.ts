@@ -866,3 +866,109 @@ for (const { width, height } of [
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
   });
 }
+
+for (const usingKeyboard of [true, false]) {
+  test(
+    `opening the task list from a notice focuses the heading with ${usingKeyboard ? "the keyboard" : "a pointer"}`,
+    { tag: "@phone" },
+    async ({ page, isMobile, browserName, hasTouch }) => {
+      await page.setViewportSize(
+        isMobile
+          ? browserName === "webkit"
+            ? { width: 375, height: 667 }
+            : { width: 360, height: 640 }
+          : { width: 1280, height: 800 },
+      );
+      let pending = [...threeNotices];
+      await installRoutes(
+        page,
+        () => pending,
+        (id) => {
+          pending = pending.filter((notice) => notice.id !== id);
+        },
+      );
+      await page.goto("/workspace/chats/new");
+      const open = page.getByRole("button", {
+        name: "Open Scheduled tasks",
+        exact: true,
+      });
+      if (usingKeyboard) {
+        await open.focus();
+        await page.keyboard.press("Enter");
+      } else if (hasTouch) {
+        await open.tap();
+      } else {
+        await open.click();
+      }
+      await expect(page).toHaveURL(/\/workspace\/scheduled-tasks$/);
+      const heading = page.getByRole("heading", {
+        name: "Scheduled tasks",
+        exact: true,
+      });
+      await expect(heading).toBeFocused();
+      await expect(heading).toHaveCSS(
+        "outline-style",
+        usingKeyboard ? "solid" : "none",
+      );
+      expect(pending).toHaveLength(0);
+    },
+  );
+}
+
+for (const path of ["/workspace/scheduled-tasks", "/workspace/chats/new"]) {
+  test(
+    `a refused dismissal keeps the notice in view on ${path}`,
+    { tag: "@phone" },
+    async ({ page, isMobile, browserName }) => {
+      await page.setViewportSize(
+        isMobile
+          ? browserName === "webkit"
+            ? { width: 375, height: 667 }
+            : { width: 360, height: 640 }
+          : { width: 1280, height: 800 },
+      );
+      await installRoutes(
+        page,
+        () => [failureNotice],
+        () => 500,
+      );
+      await page.goto(path);
+      const notice = page.getByTestId("scheduled-task-notices");
+      await expect(notice).toHaveAttribute("data-visible", "true");
+      await notice.evaluate((toast) => {
+        toast.dataset.hiddenDuringDismiss = "false";
+        new MutationObserver((records) => {
+          if (
+            toast.getAttribute("data-visible") !== "true" ||
+            toast.getAttribute("data-removed") === "true" ||
+            records.some(
+              (record) =>
+                record.attributeName === "data-visible" &&
+                record.oldValue === "false",
+            )
+          ) {
+            toast.dataset.hiddenDuringDismiss = "true";
+          }
+        }).observe(toast, {
+          attributes: true,
+          attributeOldValue: true,
+          attributeFilter: ["data-visible", "data-removed"],
+        });
+      });
+      const dismiss = notice.getByRole("button", { name: "Dismiss" });
+      await dismiss.focus();
+      await dismiss.press("Enter");
+      await expect(
+        page.getByText("The task notice could not be cleared. Try again.", {
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(notice).toHaveAttribute(
+        "data-hidden-during-dismiss",
+        "false",
+      );
+      await expect(dismiss).toBeFocused();
+      await expect(dismiss).toBeInViewport({ ratio: 1 });
+    },
+  );
+}
