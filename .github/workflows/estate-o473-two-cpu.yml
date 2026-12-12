@@ -1,0 +1,153 @@
+name: PR 742 two-vCPU estate pair
+
+on:
+  push:
+    branches: [ci/estate-o473-pr742-two-cpu]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: estate-o473-pr742-two-cpu
+  cancel-in-progress: true
+
+jobs:
+  backend-unit-tests:
+    if: github.repository == 'altakleos/hartmesh' && github.event_name == 'push' && github.ref == 'refs/heads/ci/estate-o473-pr742-two-cpu'
+    name: CPU sizing shard ${{ matrix.shard }} of 16
+    env:
+      ESTATE_SHARD: ${{ contains(fromJSON('[6,14]'), matrix.shard) }}
+      TEST_POSTGRES_URI: postgresql://deerflow:deerflow@localhost:5432/deerflow_test?sslmode=disable
+    runs-on: ${{ (github.repository == 'altakleos/hartmesh' && github.event_name == 'push' && github.ref == 'refs/heads/ci/estate-o473-pr742-two-cpu' && contains(fromJSON('[6,14]'), matrix.shard)) && fromJSON(format('["self-hosted","linux","x64","estate-o473-pr742-two-cpu-shard-{0}"]', matrix.shard)) || 'ubuntu-latest' }}
+    # Collection, tests and cleanup share this deadline. The twelve-shard
+    # qualification run reached 95% before one job timed out, and another
+    # finished with six seconds left. Sixteen duration-balanced shards restore
+    # headroom without dropping tests or extending their execution limit.
+    timeout-minutes: 45
+    strategy:
+      # Duration-aware split: `make test-shard` balances the shards by real
+      # wall-clock cost from backend/.test_durations (read-only for shards, so
+      # concurrent jobs never race writes on it). Every test runs exactly once.
+      # Fail-fast is off so a failing shard reports its tests without cancelling
+      # its peers.
+      fail-fast: false
+      matrix:
+        shard: [6, 14]
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: deerflow
+          POSTGRES_PASSWORD: deerflow
+          POSTGRES_DB: deerflow_test
+        ports:
+          - 5432:5432
+        options: >-
+          ${{ contains(fromJSON('[6,14]'), matrix.shard) && '--mount type=tmpfs,destination=/var/lib/postgresql/data,tmpfs-size=536870912' || '' }}
+          ${{ matrix.shard == 14 && '--memory=1024m --memory-swap=1024m' || (matrix.shard == 6) && '--memory=768m --memory-swap=768m' || '' }}
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+
+    steps:
+      - name: Checkout
+        if: env.ESTATE_SHARD != 'true'
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Verify staged checkout
+        if: env.ESTATE_SHARD == 'true'
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          test "$(git rev-parse --show-toplevel)" = "$GITHUB_WORKSPACE"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git rev-parse refs/tags/estate-o473-pilot)" = "$EXPECTED_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test -z "$(git remote)"
+          test -z "$(git config --local --get-regexp '^(http|credential)\.' || true)"
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install uv
+        if: env.ESTATE_SHARD != 'true'
+        uses: astral-sh/setup-uv@v7
+        with:
+          # Must match backend/Dockerfile's UV_IMAGE tag; pinned by backend/tests/test_ci_uv_version_pin.py
+          version: "0.11.1"
+
+      - name: Verify preinstalled uv
+        if: env.ESTATE_SHARD == 'true'
+        run: |
+          test "$(command -v uv)" = /opt/o473-retest/tools/bin/uv
+          test "$(uv --version | cut -d ' ' -f 2)" = '0.11.1'
+          printf '%s  %s\n' d86fc2769298a09dcd6d3a93b7765e3d12671426199e3812e374b99c7be4f53c "$(command -v uv)" | sha256sum -c -
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: uv sync --group dev --extra postgres
+
+      - name: Verify fixture scratch and Docker tools
+        if: env.ESTATE_SHARD == 'true'
+        run: |
+          test "$(findmnt --noheadings --output FSTYPE --mountpoint /run/estate-o473-pytest)" = tmpfs
+          test -w /run/estate-o473-pytest
+          env -u LD_LIBRARY_PATH python --version | grep -Fx 'Python 3.12.16'
+          node --version | grep -Fx v24.22.3
+          helm version --short | grep -E '^v4\.3\.2(\+|$)'
+          mkdir -m 700 /run/estate-o473-pytest/application-tmp
+          docker version --format '{{.Server.Version}}'
+          docker compose version
+          rustc --version
+          cargo --version
+          nginx -v
+
+      - name: Run unit tests of backend (shard ${{ matrix.shard }} of 16)
+        working-directory: backend
+        env:
+          # Expose the job's Postgres service to the cross-pod dedupe integration
+          # tests (issue #4120), which read DEDUPE_TEST_POSTGRES_URL. Without this
+          # mapping those tests silently skip and the headline capability is never
+          # exercised in CI.
+          DEERFLOW_TEST_WORKFLOW_POSTGRES: ${{ env.TEST_POSTGRES_URI }}
+          DEDUPE_TEST_POSTGRES_URL: ${{ env.TEST_POSTGRES_URI }}
+          PYTEST_ADDOPTS: -p estate_o473_rebalance --junitxml=test-results/backend-unit-shard-${{ matrix.shard }}.xml
+        run: |
+          if [[ "$ESTATE_SHARD" == true ]]; then
+            export TMPDIR=/run/estate-o473-pytest/application-tmp
+            export PYTEST_ADDOPTS="$PYTEST_ADDOPTS --basetemp=/run/estate-o473-pytest/shard-${{ matrix.shard }}"
+          fi
+          make test-shard SPLITS=16 GROUP=${{ matrix.shard }}
+
+      - name: Require both test reports
+        working-directory: backend
+        run: |
+          test -s "test-results/backend-unit-shard-${{ matrix.shard }}.xml"
+          test -s "test-results/estate-o473-assignment-${{ matrix.shard }}.json"
+
+      - name: Upload backend unit test results (shard ${{ matrix.shard }})
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-unit-shard-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: |
+            backend/test-results/backend-unit-shard-${{ matrix.shard }}.xml
+            backend/test-results/estate-o473-assignment-${{ matrix.shard }}.json
+          if-no-files-found: error
+          retention-days: 7
