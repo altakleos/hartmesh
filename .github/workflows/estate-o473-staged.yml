@@ -1,26 +1,26 @@
-name: PR 742 staged estate pair
+name: PR 742 staged source retry
 
 on:
   push:
-    branches: [ci/estate-o473-pr742-staged]
+    branches: [ci/estate-o473-pr742-stage-retry]
 
 permissions:
   contents: read
 
 concurrency:
-  group: estate-o473-pr742-staged
+  group: estate-o473-pr742-stage-retry
   cancel-in-progress: true
 
 jobs:
   backend-unit-tests:
-    if: github.repository == 'altakleos/hartmesh' && github.event_name == 'push' && github.ref == 'refs/heads/ci/estate-o473-pr742-staged'
+    if: github.repository == 'altakleos/hartmesh' && github.event_name == 'push' && github.ref == 'refs/heads/ci/estate-o473-pr742-stage-retry'
     name: Staged shard ${{ matrix.shard }} of 16
     strategy:
       fail-fast: false
       max-parallel: 3
       matrix:
         shard: [3, 6, 14]
-    runs-on: ${{ matrix.shard == 3 && 'ubuntu-latest' || fromJSON(format('["self-hosted","linux","x64","estate-o473-pr742-staged-shard-{0}"]', matrix.shard)) }}
+    runs-on: ${{ matrix.shard == 3 && 'ubuntu-latest' || fromJSON(format('["self-hosted","linux","x64","estate-o473-pr742-stage-retry-shard-{0}"]', matrix.shard)) }}
     # Collection, tests and cleanup share this deadline. The twelve-shard
     # qualification run reached 95% before one job timed out, and another
     # finished with six seconds left. Sixteen duration-balanced shards restore
