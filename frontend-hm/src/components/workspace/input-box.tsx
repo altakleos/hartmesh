@@ -28,6 +28,7 @@ import {
   type ClipboardEvent,
   type FormEvent,
   type KeyboardEvent,
+  type MouseEvent,
 } from "react";
 import { toast } from "sonner";
 
@@ -589,6 +590,10 @@ export function InputBox({
   const newChatAttachmentStarter = useRef<HTMLElement>(null);
   const [attachmentsOpen, setAttachmentsOpen] = useState(false);
   const inlineSkillTextRef = useRef<HTMLSpanElement | null>(null);
+  const stopFocusRequest = useRef<{
+    button: HTMLButtonElement;
+    threadId: string;
+  } | null>(null);
   const inlineSkillComposingRef = useRef(false);
   const goalRequestStateRef = useRef(createGoalRequestState());
   const compactRequestStateRef = useRef(createGoalRequestState());
@@ -1612,16 +1617,26 @@ export function InputBox({
     ],
   );
 
-  const handleStopStreaming = useCallback(() => {
-    if (!allowStop || stopDisabled) return;
-    // Mark the in-progress turn as user-interrupted so the next
-    // streaming->ready transition does not suggest follow-ups for it.
-    stoppedByUserRef.current = true;
-    setFollowups([]);
-    setFollowupsHidden(true);
-    setFollowupsLoading(false);
-    onStop?.();
-  }, [allowStop, onStop, stopDisabled]);
+  const handleStopStreaming = useCallback(
+    (event?: MouseEvent<HTMLButtonElement>) => {
+      if (!allowStop || stopDisabled) return;
+      const button = event?.currentTarget;
+      stopFocusRequest.current =
+        button &&
+        event?.detail === 0 &&
+        button.ownerDocument.activeElement === button
+          ? { button, threadId }
+          : null;
+      // Mark the in-progress turn as user-interrupted so the next
+      // streaming->ready transition does not suggest follow-ups for it.
+      stoppedByUserRef.current = true;
+      setFollowups([]);
+      setFollowupsHidden(true);
+      setFollowupsLoading(false);
+      onStop?.();
+    },
+    [allowStop, onStop, stopDisabled, threadId],
+  );
 
   const handleSubmit = useCallback(
     async (message: PromptInputMessage) => {
@@ -1888,6 +1903,25 @@ export function InputBox({
   const isMockThread = isMock === true;
   const composerLocked =
     isComposerDisabled || polishingInput || runInputSending;
+  useLayoutEffect(() => {
+    const request = stopFocusRequest.current;
+    if (!request) return;
+    if (request.threadId !== threadId) {
+      stopFocusRequest.current = null;
+      return;
+    }
+    if (status === "streaming" || composerLocked) return;
+
+    stopFocusRequest.current = null;
+    const { activeElement, body } = request.button.ownerDocument;
+    if (activeElement !== body && activeElement !== request.button) return;
+
+    if (inlineSkillTextRef.current) {
+      focusContentEditableEnd(inlineSkillTextRef.current);
+    } else {
+      textareaRef.current?.focus({ preventScroll: true });
+    }
+  }, [composerLocked, status, threadId]);
   const canAddAttachments =
     allowAttachments && !attachmentsUnavailable && !steering && !composerLocked;
   const toggleRecording = () => {
