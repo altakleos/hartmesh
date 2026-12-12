@@ -46,6 +46,7 @@ rs.mock("@/components/workspace/artifacts/context", () => ({
     setArtifacts: rs.fn(),
     select: rs.fn(),
     restorePreviewFocus: rs.fn(),
+    takeFileCardPosition: () => null,
   }),
 }));
 rs.mock("@/components/workspace/browser-view/context", () => ({

@@ -10,6 +10,7 @@ import {
   type ReactNode,
   type SetStateAction,
 } from "react";
+import type { StickToBottomContext } from "use-stick-to-bottom";
 
 import { useSidebar } from "@/components/ui/sidebar";
 import type { ArtifactDraftState } from "@/core/artifacts/editing";
@@ -19,6 +20,11 @@ import {
 } from "@/core/artifacts/selection";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { env } from "@/env";
+
+import {
+  captureFileCardPosition,
+  type FileCardPosition,
+} from "./file-card-position";
 
 type ArtifactDrafts = Record<string, ArtifactDraftState>;
 
@@ -38,7 +44,9 @@ export interface ArtifactsContextType {
     artifact: string,
     trigger: HTMLElement,
     activation?: "keyboard" | "pointer",
+    scroll?: StickToBottomContext,
   ) => void;
+  takeFileCardPosition: () => FileCardPosition | null;
   dockedFocusRequest: { artifact: string } | null;
   focusDockedPreview: (button: HTMLButtonElement) => void;
   restorePreviewFocus: () => void;
@@ -206,17 +214,31 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
     [setSidebarOpen, setSelectedArtifact, setAutoSelect],
   );
 
+  const fileCardPosition = useRef<FileCardPosition | null>(null);
+  const takeFileCardPosition = useCallback(() => {
+    const position = fileCardPosition.current;
+    fileCardPosition.current = null;
+    return position;
+  }, []);
+
   const openPreviewFrom = useCallback(
     (
       artifact: string,
       trigger: HTMLElement,
       activation?: "keyboard" | "pointer",
+      scroll?: StickToBottomContext,
     ) => {
       previewTrigger.current = { artifact, element: trigger };
       const docked =
         activation !== undefined &&
         !artifact.startsWith("write-file:") &&
         window.matchMedia("(width >= 1280px)").matches;
+      fileCardPosition.current =
+        docked &&
+        scroll &&
+        (!open || selectedArtifact?.startsWith("write-file:"))
+          ? captureFileCardPosition(trigger, scroll)
+          : null;
       if (!docked) trigger.focus({ preventScroll: true });
       setDockedFocusRequest(
         docked && activation === "keyboard" ? { artifact } : null,
@@ -224,7 +246,7 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
       select(artifact);
       setOpen(true);
     },
-    [select],
+    [open, select, selectedArtifact],
   );
 
   const focusDockedPreview = useCallback((button: HTMLButtonElement) => {
@@ -266,6 +288,7 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
     autoOpen,
     autoSelect,
     openPreviewFrom,
+    takeFileCardPosition,
     dockedFocusRequest,
     focusDockedPreview,
     restorePreviewFocus,
