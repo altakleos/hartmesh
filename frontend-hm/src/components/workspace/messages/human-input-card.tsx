@@ -376,21 +376,43 @@ export function HumanInputCard({
     }
   };
 
-  const submitFooter = (
-    <div className="flex min-h-9 flex-wrap items-center justify-between gap-2">
+  const submissionFailure =
+    showSubmitFailure && submitFailed && !answeredResponse ? (
+      <p className="text-destructive text-sm" role="alert">
+        {t.humanInput.submitFailed}
+      </p>
+    ) : null;
+  const footerFailure =
+    isForm || (allowText && unsentOption === null) ? submissionFailure : null;
+  const footerClasses = cn(
+    "flex min-h-9 justify-between gap-2",
+    footerFailure ? "items-end" : "flex-wrap items-center",
+  );
+
+  const submitStatus = (errorId: string, announceError = false) => (
+    <div className={cn(footerFailure && "min-w-0 flex-1 space-y-1")}>
       {error ? (
-        <p className="text-destructive text-sm" id={formErrorId} role="alert">
+        <p
+          className="text-destructive text-sm"
+          id={errorId}
+          role={announceError ? "alert" : undefined}
+        >
           {error}
         </p>
       ) : answeredResponse ? (
         <p className="text-muted-foreground text-sm" aria-live="polite">
           {answerText}
         </p>
-      ) : (
-        <span />
-      )}
+      ) : null}
+      {footerFailure}
+    </div>
+  );
+
+  const submitFooter = (
+    <div className={footerClasses}>
+      {submitStatus(formErrorId, true)}
       <Button
-        className="min-w-24"
+        className={cn("min-w-24", footerFailure && "shrink-0")}
         disabled={isDisabled}
         type="submit"
         variant="secondary"
@@ -616,26 +638,10 @@ export function HumanInputCard({
                 onCompositionStart={() => setIsComposing(true)}
                 onKeyDown={handleTextKeyDown}
               />
-              <div className="flex min-h-9 flex-wrap items-center justify-between gap-2">
-                {error ? (
-                  <p
-                    className="text-destructive text-sm"
-                    id={`${textInputId}-error`}
-                  >
-                    {error}
-                  </p>
-                ) : answeredResponse ? (
-                  <p
-                    className="text-muted-foreground text-sm"
-                    aria-live="polite"
-                  >
-                    {answerText}
-                  </p>
-                ) : (
-                  <span />
-                )}
+              <div className={footerClasses}>
+                {submitStatus(`${textInputId}-error`)}
                 <Button
-                  className="min-w-24"
+                  className={cn("min-w-24", footerFailure && "shrink-0")}
                   disabled={isDisabled}
                   type="submit"
                   variant="secondary"
@@ -654,20 +660,7 @@ export function HumanInputCard({
               {answerText}
             </p>
           ) : null}
-          {showSubmitFailure &&
-            !answeredResponse &&
-            (submitFailed || isForm || allowText) && (
-              <p
-                aria-hidden={!submitFailed || undefined}
-                className={cn(
-                  "text-destructive text-sm",
-                  !submitFailed && "invisible",
-                )}
-                role={submitFailed ? "alert" : undefined}
-              >
-                {t.humanInput.submitFailed}
-              </p>
-            )}
+          {!footerFailure && submissionFailure}
         </div>
       </div>
     </section>
