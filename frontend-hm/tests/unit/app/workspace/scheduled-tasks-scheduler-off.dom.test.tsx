@@ -59,6 +59,7 @@ rs.mock("next/navigation", () => ({
 rs.mock("@/core/features", () => ({
   useDeveloperSurfacesVisible: () => false,
   useDocumentTitle: () => undefined,
+  useFeatures: () => ({ data: 20 }),
 }));
 rs.mock("@/components/workspace/workspace-container", () => ({
   WorkspaceContainer: ({ children }: { children: React.ReactNode }) => (

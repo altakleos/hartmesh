@@ -28,6 +28,7 @@ from app.gateway.search_corpus import available_message_search_provider
 from app.telegram_bots.router import telegram_feature
 from deerflow.agent_instances.service import NOT_DELETED
 from deerflow.config.app_config import AppConfig
+from deerflow.config.scheduler_config import DEFAULT_MAX_ACTIVE_TASKS_PER_USER
 from deerflow.config.tenant_bundle import MAX_COMPANY_NAME_CHARS, MAX_SUPPORT_URL_CHARS, TenantBundle, configured_tenant_bundle
 from deerflow.config.ui_config import MAX_ABOUT_MARKDOWN_CHARS, MAX_STARTER_PROMPT_CHARS, MAX_STARTER_TITLE_CHARS, MAX_STARTERS, UiConfig
 from deerflow.features.resources import StorageFeatureLinkRow
@@ -253,6 +254,7 @@ class ScheduledTasksFeature(BaseModel):
     running: bool = Field(..., description="Whether this process's scheduler poller is running, so tasks run on schedule and new tasks can be created")
     tool_enabled: bool = Field(..., description="Whether chats can create and manage tasks and scheduled runs can stop their own schedule")
     min_interval_seconds: int = Field(..., description="Shortest interval and earliest one-time delay, in seconds")
+    max_active_tasks_per_user: int = Field(..., description="Per-person limit on enabled and running scheduled tasks")
     group_notifications: bool = Field(..., description="Whether scheduled tasks support explicitly selected group notifications")
 
 
@@ -494,12 +496,17 @@ def _scheduled_tasks_feature(request: Request, config: AppConfig) -> ScheduledTa
     service = getattr(state, "scheduled_task_service", None)
     running = bool(getattr(service, "is_running", False))
     scheduler = getattr(config, "scheduler", None)
-    repository_available = getattr(state, "scheduled_task_repo", None) is not None
+    repository = getattr(state, "scheduled_task_repo", None)
+    repository_available = repository is not None
+    limit = getattr(repository, "max_active_tasks_per_user", None)
+    if not isinstance(limit, int):
+        limit = getattr(scheduler, "max_active_tasks_per_user", DEFAULT_MAX_ACTIVE_TASKS_PER_USER)
     return ScheduledTasksFeature(
         available=repository_available,
         running=running,
         tool_enabled=running and scheduler_tools_enabled(config),
         min_interval_seconds=int(getattr(scheduler, "min_once_delay_seconds", 60)),
+        max_active_tasks_per_user=limit,
         group_notifications=repository_available and bool(getattr(getattr(config, "channel_connections", None), "enabled", False)),
     )
 

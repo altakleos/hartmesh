@@ -20,7 +20,7 @@
 # ============================================================================
 # Bump this number when the config schema changes.
 # Run `make config-upgrade` to merge new fields into your local config.yaml.
-config_version: 70
+config_version: 71
 
 # Generic storage requires persistent SQLite/PostgreSQL and provider-prepared
 # fixed ext4 filesystems; see docs/STORAGE_SPACES.md. Restart after changes.
@@ -3220,6 +3220,7 @@ scheduler:
   lease_seconds: 120
   max_concurrent_runs: 3
   max_concurrent_runs_per_user: 2
+  max_active_tasks_per_user: 20  # Enabled and running tasks per owner (1–100)
   queue_timeout_seconds: 3600
   min_once_delay_seconds: 60
   recursion_limit: 1000

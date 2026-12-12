@@ -36,9 +36,10 @@ unsent message stays in the box with its next step. When a reply is underway,
 supported sessions can send another message after it or use text in the
 current reply.
 
-New chat lets you start typing as soon as the page appears. Before your first
-finished reply, it also offers shortcuts to attach a file, speak where the
-browser supports voice input, or focus the message box.
+New chat lets you start typing as soon as the page appears. The conversation
+menu loads once the chat starts. Before your first finished reply, New chat
+also offers shortcuts to attach a file, speak where the browser supports voice
+input, or focus the message box.
 
 Settings opens on a list of sections with their current values. On a phone,
 Back returns from an open section to that list. On a wider screen the list and
@@ -5433,6 +5434,11 @@ in Trash for retry. Permissions on symlink targets are preserved.
 
 
 ## Scheduled Tasks
+
+The Scheduled tasks page shows your enabled and running tasks against the
+per-person limit. The same limit applies when you add a task on the page or
+through a chat, and when you resume or reschedule an inactive task. If you
+reach the limit, pause or delete a task, or wait for one to finish.
 
 In the web workspace, scheduled failures and automatic pauses appear above the
 current page with a link to the task. Opening that task or dismissing the notice

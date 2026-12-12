@@ -2344,6 +2344,12 @@ finishes, with its counts and size, and never a title or a file name.
 
 ## Scheduled tasks
 
+Set `HARTMESH_ACTIVE_SCHEDULED_TASKS_PER_USER` in the tenant `.env` to limit
+how many enabled and running tasks one person can have. It defaults to 20 and
+accepts whole numbers from 1 to 100. The rendered setting is
+`scheduler.max_active_tasks_per_user`. Existing tasks keep running when you
+lower the limit. The new value applies when the Gateway starts.
+
 The profile ships with the scheduler on. It was off only because the template
 declared no `scheduler:` block, so `scheduler.enabled` took its `false`
 default. The Gateway re-renders the tenant's own `config.yaml` from the bundle
