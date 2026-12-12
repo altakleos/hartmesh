@@ -7,7 +7,7 @@ name: Skill script tests
 
 on:
   push:
-    branches: [ 'main', '*-dev' ]
+    branches: [ '*-dev' ]
     paths:
       - 'skills/public/**'
       - 'backend/tests/skills/**'

@@ -90,7 +90,7 @@ def test_presentation_styles_and_docs_keep_frontend_checks(repo):
         "docker/nginx/nginx.conf",
         "frontend-hm/package.json",
         "frontend-hm/src/app/(auth)/login/page.tsx",
-        "frontend-hm/src/components/ui/button.tsx",
+        "frontend-hm/src/components/ui/shared/index.tsx",
         "frontend-hm/src/components/ui/README.md",
         "frontend-hm/src/styles/integration.css",
         "scripts/pr_check_scope.py",
@@ -186,21 +186,21 @@ def test_invalid_or_missing_trusted_manifest_keeps_all_checks(repo, manifest):
     assert classify(repo, base, commit(repo)) == FULL
 
 
-def workflow_outputs(repo, tmp_path, *, event, base="", head="", checkout="success"):
+def workflow_outputs(repo, tmp_path, *, event, base="", head="", checkout="success", queue=""):
     workflow = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     script = next(step["run"] for step in workflow["jobs"]["scope"]["steps"] if step.get("id") == "plan")
     output = tmp_path / "github-output"
     subprocess.run(
         ["bash", "-e", "-o", "pipefail", "-c", script],
         cwd=repo,
-        env={**os.environ, "EVENT_NAME": event, "BASE_SHA": base, "HEAD_SHA": head, "CHECKOUT_OUTCOME": checkout, "GITHUB_OUTPUT": str(output), "RUNNER_TEMP": str(tmp_path)},
+        env={**os.environ, "EVENT_NAME": event, "GITHUB_SHA": head, "BASE_SHA": base, "HEAD_SHA": head, "CHECKOUT_OUTCOME": checkout, "QUEUE": queue, "GITHUB_OUTPUT": str(output), "RUNNER_TEMP": str(tmp_path)},
         check=True,
     )
-    return {key: json.loads(value) for key, value in (line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())}
+    return {key: value if key in {"preview", "admission"} else json.loads(value) for key, value in (line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())}
 
 
 @pytest.mark.parametrize("event", ["merge_group", "push", "workflow_dispatch"])
-def test_non_pr_events_require_every_workflow(repo, tmp_path, event):
+def test_events_without_trusted_revisions_require_every_workflow(repo, tmp_path, event):
     assert workflow_outputs(repo, tmp_path, event=event) == FULL
 
 
@@ -226,3 +226,169 @@ def test_missing_base_policy_or_checkout_keeps_the_full_suite(repo, tmp_path):
     base = commit(repo)
     write(repo, "README_zh.md")
     assert workflow_outputs(repo, tmp_path, event="pull_request", base=base, head=commit(repo), checkout="failure") == FULL
+
+
+def preview(repo, base, head):
+    return json.loads(subprocess.check_output([sys.executable, "-I", str(SCRIPT), base, head, "--preview"], cwd=repo))
+
+
+def test_merge_group_checks_combined_delta_from_exact_base(repo, tmp_path):
+    write(repo, "scripts/pr_check_scope.py", SCRIPT.read_text(encoding="utf-8"))
+    base = commit(repo)
+    write(repo, "backend/app/gateway/search.py")
+    commit(repo)
+    write(repo, "frontend-hm/src/components/ui/badge.tsx")
+    head = commit(repo)
+    expected = {**dict.fromkeys(COMPONENTS, True), "specialized": ["e2e-tests.yml", "replay-e2e.yml"]}
+    assert workflow_outputs(repo, tmp_path, event="merge_group", base=base, head=head) == expected
+    write(repo, "scripts/pr_check_scope.py", 'print("{}")')
+    assert workflow_outputs(repo, tmp_path, event="merge_group", base=base, head=commit(repo)) == FULL
+
+
+def test_merge_group_rejects_unrelated_base_or_mismatched_checkout(repo, tmp_path):
+    write(repo, "scripts/pr_check_scope.py", SCRIPT.read_text(encoding="utf-8"))
+    common = commit(repo)
+    write(repo, "README.md", "base")
+    base = commit(repo)
+    git(repo, "checkout", "--detach", common)
+    write(repo, "README.md", "head")
+    head = commit(repo)
+    assert workflow_outputs(repo, tmp_path, event="merge_group", base=base, head=head) == FULL
+    git(repo, "checkout", "--detach", base)
+    assert workflow_outputs(repo, tmp_path, event="merge_group", base=common, head=head) == FULL
+
+
+@pytest.mark.parametrize(("source", "integration"), [("ui/dialog.tsx", False), ("workspace/input-box.tsx", True), ("workspace/chats/chat-page.tsx", True)])
+def test_qualified_ui_paths_select_browser_and_integration_checks(repo, tmp_path, source, integration):
+    write(repo, "scripts/pr_check_scope.py", SCRIPT.read_text(encoding="utf-8"))
+    base = commit(repo)
+    write(repo, "README.md")
+    write(repo, "frontend-hm/AGENTS.md")
+    write(repo, "frontend-hm/src/components/" + source)
+    write(repo, "frontend-hm/tests/e2e/conversation.spec.ts")
+    write(repo, "frontend-hm/tests/unit/components/dialog.dom.test.tsx")
+    head = commit(repo)
+    required = classify(repo, base, head)
+    assert required == {"frontend": True, "backend": False, "compose": integration, "docker": integration, "specialized": ["e2e-tests.yml", "replay-e2e.yml"]}
+    actual = workflow_outputs(repo, tmp_path, event="pull_request", base=base, head=head)
+    assert actual == required
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "frontend-hm/src/app/(auth)/login/page.tsx",
+        "frontend-hm/src/core/api/api-client.ts",
+        "frontend-hm/src/components/workspace/workspace-auth-provider.tsx",
+        "frontend-hm/src/components/workspace/chats/conversation-privacy.tsx",
+        "frontend-hm/src/components/workspace/connections/setup.tsx",
+        "frontend-hm/playwright.config.ts",
+        "frontend-hm/tests/fixtures/shared.json",
+        "backend/app/gateway/search.py",
+        "contracts/test.json",
+        "frontend-hm/Dockerfile",
+        "unknown.md",
+        ".github/workflows/main-backend.yml",
+        "scripts/check_backend_reuse.py",
+    ],
+)
+def test_mixed_unknown_and_sensitive_changes_stay_broad(repo, path):
+    write(repo, path)
+    base = commit(repo)
+    (repo / path).unlink()
+    write(repo, "frontend-hm/src/components/ui/dialog.tsx")
+    head = commit(repo)
+    result = preview(repo, base, head)
+    assert classify(repo, base, head) == result
+    assert all(result[key] for key in COMPONENTS)
+    if path.endswith(("main-backend.yml", "check_backend_reuse.py")):
+        assert result == FULL
+
+
+def test_preview_cannot_drop_browser_or_replay_if_manifest_is_incomplete(repo):
+    write(repo, MANIFEST, json.dumps({"e2e-tests.yml": ["frontend-hm/**"]}))
+    base = commit(repo)
+    write(repo, "frontend-hm/src/components/ui/dialog.tsx")
+    head = commit(repo)
+    assert preview(repo, base, head) == classify(repo, base, head) == FULL
+
+
+def test_rollout_notes_do_not_require_product_workflows(repo):
+    base = git(repo, "rev-parse", "HEAD")
+    write(repo, "docs/plans/2026-12-12-pr-merge-time.md")
+    assert classify(repo, base, commit(repo)) == {**dict.fromkeys(COMPONENTS, False), "specialized": []}
+
+
+@pytest.mark.parametrize(("source", "lane"), [("tests/e2e/utils/shared-controls.tsx", "ui"), ("src/components/workspace/instances/execution-notice.tsx", "integration")])
+def test_more_ui_paths_remain_observation_only(repo, tmp_path, source, lane):
+    write(repo, "scripts/pr_check_scope.py", SCRIPT.read_text(encoding="utf-8"))
+    base = commit(repo)
+    write(repo, "frontend-hm/" + source)
+    head = commit(repo)
+    required = classify(repo, base, head)
+    assert all(required[c] for c in COMPONENTS)
+    assert workflow_outputs(repo, tmp_path, event="pull_request", base=base, head=head) == {**required, "preview": lane}
+
+
+def test_group_after_failed_predecessor_uses_rebuilt_commit(repo, tmp_path):
+    write(repo, "scripts/pr_check_scope.py", SCRIPT.read_text(encoding="utf-8"))
+    base = commit(repo)
+    write(repo, "frontend-hm/src/components/ui/dialog.tsx")
+    abandoned = commit(repo)
+    git(repo, "checkout", "--detach", base)
+    write(repo, "backend/app/gateway/search.py")
+    rebuilt = commit(repo)
+    assert workflow_outputs(repo, tmp_path, event="merge_group", base=base, head=abandoned) == FULL
+    assert workflow_outputs(repo, tmp_path, event="merge_group", base=base, head=rebuilt)["backend"]
+
+
+@pytest.mark.parametrize("event", ["pull_request", "merge_group"])
+def test_only_pull_requests_can_use_queue_admission(repo, tmp_path, event):
+    write(repo, "scripts/pr_check_scope.py", SCRIPT.read_text(encoding="utf-8"))
+    base = commit(repo)
+    write(repo, "backend/app/gateway/search.py")
+    head = commit(repo)
+    actual = workflow_outputs(repo, tmp_path, event=event, base=base, head=head, queue="true")
+    if event == "pull_request":
+        assert actual == {**dict.fromkeys(COMPONENTS, False), "specialized": [], "admission": "true", "lint_backend": True, "lint_frontend": True}
+    else:
+        assert actual == {**dict.fromkeys(COMPONENTS, True), "specialized": ["replay-e2e.yml"]}
+
+
+@pytest.mark.parametrize("case", ["enabled", "absent", "wrong-app", "strict", "partial", "unrelated", "head-only", "invalid", "offline"])
+def test_fast_admission_requires_one_active_main_queue_with_bound_gate(tmp_path, case):
+    workflow = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    step = next(step for step in workflow["jobs"]["scope"]["steps"] if step.get("id") == "queue")
+    assert step["if"] == "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'"
+    rules = [
+        {"type": "merge_queue", "parameters": {"grouping_strategy": "ALLGREEN"}, "ruleset_id": 9},
+        {"type": "pull_request", "ruleset_id": 9},
+        {"type": "required_status_checks", "ruleset_id": 9, "parameters": {"required_status_checks": [{"context": "Queue gate", "integration_id": 15368}]}},
+    ]
+    if case == "absent":
+        rules = []
+    elif case == "strict":
+        rules[2]["parameters"]["required_status_checks"][0]["context"] = "PR gate"
+    elif case == "wrong-app":
+        rules[2]["parameters"]["required_status_checks"][0]["integration_id"] = 1000
+    elif case == "partial":
+        rules.pop(1)
+    elif case == "unrelated":
+        rules[0]["ruleset_id"] = 10
+    elif case == "head-only":
+        rules[0]["parameters"]["grouping_strategy"] = "HEADGREEN"
+    gh = tmp_path / "gh"
+    gh.write_text('#!/bin/sh\n[ "$*" = "api repos/owner/repo/rules/branches/main" ] || exit 1\necho "$RESPONSE"\nexit "$STATUS"\n')
+    gh.chmod(0o755)
+    output = tmp_path / "output"
+    output.touch()
+    env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", RESPONSE="bad" if case == "invalid" else json.dumps(rules), STATUS="1" if case == "offline" else "0", GITHUB_OUTPUT=str(output), GITHUB_REPOSITORY="owner/repo")
+    subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], env=env, check=True)
+    assert output.read_text().strip() == ("enabled=true" if case == "enabled" else "")
+
+
+def test_queue_preserves_all_checks_on_policy_changes(repo, tmp_path):
+    write(repo, "scripts/pr_check_scope.py", SCRIPT.read_text(encoding="utf-8"))
+    base = commit(repo)
+    write(repo, MANIFEST, json.dumps({**PATHS, "additional.yml": ["other/**"]}))
+    assert workflow_outputs(repo, tmp_path, event="pull_request", base=base, head=commit(repo), queue="true") == FULL

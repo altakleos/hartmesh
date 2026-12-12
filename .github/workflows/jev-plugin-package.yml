@@ -3,7 +3,7 @@ name: Jev Plugin Package
 on:
   workflow_call:
   push:
-    branches: [main, "*-dev"]
+    branches: ["*-dev"]
     paths:
       - 'examples/deerflow-extension-jev-context/**'
       - 'backend/packages/extension-api/**'

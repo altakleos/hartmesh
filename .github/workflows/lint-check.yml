@@ -2,7 +2,7 @@ name: Lint Check
 
 on:
   push:
-    branches: [ 'main', '*-dev' ]
+    branches: [ '*-dev' ]
   workflow_call:
     inputs:
       backend:
