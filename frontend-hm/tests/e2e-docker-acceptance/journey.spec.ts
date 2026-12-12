@@ -75,6 +75,8 @@ async function importFromLinkedConversation(page: Page, sourceUrl: string) {
   await page.goto("/workspace/chats/new");
   const input = page.getByPlaceholder("Type your message");
   await expect(input).toBeVisible();
+  // The branded title appears once the page has read feature discovery.
+  await expect(page).toHaveTitle(/^New chat - .+$/);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {
     origin: new URL(sourceUrl).origin,
   });
