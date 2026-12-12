@@ -721,6 +721,10 @@ html:not([data-keyboard-focus])
   scrollbar-gutter: auto;
 }
 
+[data-slot="dialog-content"].connection-action-dialog {
+  overflow: hidden;
+}
+
 [data-slot="dialog-content"].telegram-setup-dialog
   [data-telegram-step-title]:focus {
   outline: none;
