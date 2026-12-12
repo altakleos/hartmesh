@@ -116,12 +116,14 @@ Measure admission latency separately in the weekly report.
 
 ### Roll back if qualification fails
 
-Pause new entries and drain the queue. In one update to the main ruleset,
+Pause new entries, remove queued PRs and disable pending auto-merge.
+In one update to the main ruleset,
 restore the strict **PR gate** required check bound to GitHub Actions (app
 15368) and remove the queue requirement. Keep the PR requirement and empty
 bypass list. Verify the active rules with
-`gh api repos/altakleos/hartmesh/rules/branches/main`. Queue
-admissions carry a different name and cannot satisfy that rule. Refresh
+`gh api repos/altakleos/hartmesh/rules/branches/main` and confirm the empty
+bypass list with `gh api repos/altakleos/hartmesh/rulesets/28618882 --jq .bypass_actors`.
+Queue admissions carry a different name and cannot satisfy that rule. Refresh
 open PRs against the base for a full qualification after rollback.
 
 Runner provisioning stays with the [estate pilot](../repository-guidance-details.md#estate-ci-pilot).
