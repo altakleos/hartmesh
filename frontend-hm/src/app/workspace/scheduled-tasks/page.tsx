@@ -376,9 +376,9 @@ export default function ScheduledTasksPage() {
   }, [selectedTask?.id]);
 
   return (
-    <WorkspaceContainer>
+    <WorkspaceContainer className="h-full min-h-0">
       <WorkspaceHeader />
-      <WorkspaceBody>
+      <WorkspaceBody className="overflow-y-auto overscroll-contain">
         <div className="mx-auto flex w-full max-w-(--container-width-md) flex-col gap-4 p-6">
           <h1 className="text-2xl font-semibold">{t.sidebar.scheduledTasks}</h1>
           {quota && (

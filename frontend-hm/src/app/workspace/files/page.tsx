@@ -192,9 +192,9 @@ export default function FilesPage() {
   useDocumentTitle(t.files.pageTitle, t.pages.appName);
 
   return (
-    <WorkspaceContainer>
+    <WorkspaceContainer className="h-full min-h-0">
       <WorkspaceHeader />
-      <WorkspaceBody>
+      <WorkspaceBody className="overflow-y-auto overscroll-contain">
         <div className="mx-auto w-full max-w-7xl min-w-0 p-3 sm:p-5">
           {!user || !hasCeiling(user.permissions, "threads:read") ? (
             <p role="alert">{t.files.loadFailed}</p>

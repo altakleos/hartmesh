@@ -952,7 +952,6 @@ html[data-named-appearance].dark
 .workspace-notices
   [data-sonner-toast].scheduled-task-toast[data-styled="true"] {
   grid-template-columns: minmax(0, 1fr) auto;
-  width: 100%;
   padding: 8px 12px;
 }
 

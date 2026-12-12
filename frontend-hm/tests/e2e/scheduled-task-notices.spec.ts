@@ -676,3 +676,193 @@ test(
     expect(acknowledged).toEqual([failureNotice.id, pauseNotice.id]);
   },
 );
+
+const taskDetails = "/workspace/scheduled-tasks?task_id=task-daily";
+const workspaceDestinations = [
+  taskDetails,
+  "/workspace/chats",
+  "/workspace/files",
+  "/workspace/synths",
+  "/workspace/attention",
+] as const;
+
+for (const { width, height, touch } of [
+  { width: 320, height: 568, touch: true },
+  { width: 360, height: 640, touch: true },
+  { width: 375, height: 667, touch: true },
+  { width: 640, height: 400, touch: false },
+  { width: 768, height: 1024, touch: false },
+  { width: 1280, height: 800, touch: false },
+]) {
+  test(
+    `a floating scheduled notice leaves the controls reachable at ${width} by ${height}`,
+    { tag: "@phone" },
+    async ({ page, hasTouch }) => {
+      test.skip(
+        hasTouch !== touch,
+        "Exercises the named viewport's input device",
+      );
+      test.setTimeout(60_000);
+      await page.setViewportSize({ width, height });
+      let notices = [longNotice];
+      await installRoutes(page, () => notices);
+      const notice = page.getByTestId("scheduled-task-notices");
+      const geometry = expect.configure({ soft: true });
+      for (const fixture of [[longNotice], threeNotices]) {
+        notices = fixture;
+        for (const path of width === 375
+          ? [taskDetails]
+          : workspaceDestinations) {
+          await test.step(`${path} with ${fixture.length} affected tasks`, async () => {
+            await page.goto(path);
+            await expect(notice.getByRole("status")).toBeVisible();
+            await expect(notice).toHaveAttribute("data-mounted", "true");
+            await expect
+              .poll(async () => {
+                const box = await notice.boundingBox();
+                return box ? Math.round(box.y + box.height) : Infinity;
+              })
+              .toBeLessThanOrEqual(height);
+            if (touch) {
+              await geometry
+                .poll(
+                  async () => {
+                    const box = await notice.boundingBox();
+                    return (
+                      box && [Math.round(box.x), Math.round(box.x + box.width)]
+                    );
+                  },
+                  { timeout: 1200 },
+                )
+                .toEqual([16, width - 16]);
+            }
+            if (width === 375) return;
+            if (path === taskDetails) {
+              await expect(
+                page.getByRole("heading", {
+                  name: dailyTask.title,
+                  exact: true,
+                }),
+              ).toBeVisible();
+            }
+            const blocked = await notice.evaluate((toast) => {
+              const content =
+                document.querySelector<HTMLElement>("#workspace-content")!;
+              for (const element of [
+                content,
+                ...content.querySelectorAll<HTMLElement>("*"),
+              ]) {
+                if (
+                  element.scrollHeight > element.clientHeight &&
+                  /^(auto|scroll)$/.test(getComputedStyle(element).overflowY)
+                ) {
+                  element.scrollTop = element.scrollHeight;
+                }
+              }
+              window.scrollTo(0, document.documentElement.scrollHeight);
+              const rect = toast.getBoundingClientRect();
+              return [
+                ...content.querySelectorAll<HTMLElement>(
+                  "a[href], button, input, select, textarea, [role='button'], [role='tab']",
+                ),
+              ].flatMap((control) => {
+                const bounds = control.getBoundingClientRect();
+                if (
+                  !bounds.width ||
+                  !bounds.height ||
+                  getComputedStyle(control).visibility !== "visible"
+                )
+                  return [];
+                const x = bounds.x + bounds.width / 2;
+                const y = bounds.y + bounds.height / 2;
+                if (
+                  x < rect.left ||
+                  x >= rect.right ||
+                  y < rect.top ||
+                  y >= rect.bottom
+                )
+                  return [];
+                return [
+                  control.getAttribute("aria-label") ??
+                    control.textContent?.trim() ??
+                    control.tagName,
+                ];
+              });
+            });
+            expect
+              .soft(
+                blocked,
+                "The notice must clear the controls at the end of the page",
+              )
+              .toEqual([]);
+          });
+        }
+      }
+    },
+  );
+}
+
+for (const { width, height } of [
+  { width: 1024, height: 768 },
+  { width: 1280, height: 800 },
+]) {
+  test(`the workspace menu stays in view while a task scrolls at ${width}px`, async ({
+    page,
+    hasTouch,
+  }) => {
+    test.skip(hasTouch, "Exercises a mouse wheel next to the docked menu");
+    await page.setViewportSize({ width, height });
+    await installRoutes(page, () => []);
+    await page.goto(taskDetails);
+    await expect(
+      page.getByRole("heading", { name: dailyTask.title, exact: true }),
+    ).toBeVisible();
+    const menu = page.locator('[data-slot="sidebar-container"]');
+    // Start at the top even when opening the addressed task has focused it.
+    await page.evaluate(() => {
+      window.scrollTo(0, 0);
+      const content =
+        document.querySelector<HTMLElement>("#workspace-content")!;
+      for (const element of [
+        content,
+        ...content.querySelectorAll<HTMLElement>("*"),
+      ]) {
+        if (element.scrollTop > 0) element.scrollTop = 0;
+      }
+    });
+    const bounds = async () => {
+      const box = await menu.boundingBox();
+      return (
+        box && {
+          top: Math.round(box.y),
+          bottom: Math.round(box.y + box.height),
+        }
+      );
+    };
+    await expect.poll(bounds).toEqual({ top: 0, bottom: height });
+    await page.mouse.move(width * 0.75, height * 0.75);
+    await page.mouse.wheel(0, 2000);
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const content =
+            document.querySelector<HTMLElement>("#workspace-content")!;
+          return Math.max(
+            window.scrollY,
+            ...[content, ...content.querySelectorAll<HTMLElement>("*")].map(
+              (element) => element.scrollTop,
+            ),
+          );
+        }),
+      )
+      .toBeGreaterThan(0);
+    await expect.poll(bounds).toEqual({ top: 0, bottom: height });
+    await expect(
+      menu.getByRole("link", { name: "New chat", exact: true }),
+    ).toBeInViewport({ ratio: 1 });
+    await expect(
+      menu.getByRole("button", { name: /Settings and more/ }),
+    ).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+}
