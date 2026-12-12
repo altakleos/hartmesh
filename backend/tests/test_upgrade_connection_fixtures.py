@@ -112,6 +112,41 @@ def test_candidate_pack_modes_keep_seeded_connections_switches_and_client(instal
     assert pack_projection(engine, True, EXAMPLE_PACK) == reports
 
 
+def test_upgrade_checks_bound_hosts_and_preserves_every_earlier_field(installation):
+    from support.service_examples import EXAMPLE_PACK
+
+    from app.connections.store import ConnectionStore
+    from deerflow.mcp.service_catalog import load_service_pack
+    from deerflow.persistence.service_connections.model import ConnectionClientRow
+
+    _, sessions, _ = installation
+    engine = sessions.kw["bind"]
+    cipher = connections_cipher(SECRET)
+    seed_accounts(engine, cipher, "fixture-owner")
+    saved = {"files": "unchanged", "tables": stored_snapshot(engine, cipher)}
+    with pytest.raises(AssertionError, match="expected hosts"):
+        stored_snapshot(engine, cipher, check_host_binding=True)
+
+    store = ConnectionStore(sessions, cipher, load_service_pack(EXAMPLE_PACK))
+    assert store.bind_legacy_credentials() == (2, 1)
+    bound = {**saved, "tables": stored_snapshot(engine, cipher)}
+    with pytest.raises(AssertionError, match="existing connection_clients data changed"):
+        compare_upgrade(saved, bound)
+    comparable = {**bound, "tables": stored_snapshot(engine, cipher, check_host_binding=True)}
+    assert compare_upgrade(saved, comparable)["preserved_tables"] == sorted(saved["tables"])
+
+    with sessions.begin() as session:
+        session.get(ConnectionClientRow, "sample-suite").set_by = "other-fixture-owner"
+    changed = {**bound, "tables": stored_snapshot(engine, cipher, check_host_binding=True)}
+    with pytest.raises(AssertionError, match="existing connection_clients data changed"):
+        compare_upgrade(saved, changed)
+
+    with sessions.begin() as session:
+        session.get(ConnectionClientRow, "sample-suite").issued_hosts = ["other.example.com"]
+    with pytest.raises(AssertionError, match="expected hosts"):
+        stored_snapshot(engine, cipher, check_host_binding=True)
+
+
 def test_a_schema_transition_preserves_existing_tables_and_adds_only_empty_tables():
     old = {"files": "file-one", "tables": {}}
     empty = {name: {"count": 0, "digest": "empty"} for name in CONNECTION_TABLES}

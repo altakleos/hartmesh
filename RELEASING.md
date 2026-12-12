@@ -390,8 +390,10 @@ definition. The job with synths grants the enabled connection to a shared synth.
 The older and candidate Gateways call its authenticated local MCP tool. If the
 older image includes the sign-in schema, the rehearsal seeds switches, a client,
 company and personal accounts and a pending sign-in with the installation's
-wrapping key. The candidate must open the existing ciphertext and preserve each
-row. Newly added connection or grant tables must start empty. Use
+wrapping key. The candidate must open the existing ciphertext and preserve the
+earlier fields of each row. When startup binds those credentials to their issued
+hosts, the rehearsal also checks the exact new host lists. Newly added connection
+or grant tables must start empty. Use
 `way_back=snapshot` when either schema is introduced. The candidate then writes
 new credential data and, where applicable, a personal synth grant. The restored
 older image must recover exactly the saved rows, definitions and grants. The
