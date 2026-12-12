@@ -159,7 +159,7 @@ cd frontend-hm && pnpm test   # Unit tests
 ```
 
 [pnpm wrapper](docs/repository-guidance-details.md#hartmesh-pnpm-wrapper) ·
-[PR checks and runner pilots](docs/plans/2026-12-12-pr-merge-time.md).
+[PR checks and merge queue](docs/plans/2026-12-12-pr-merge-time.md).
 
 ### Prerequisites before `make dev`
 

@@ -25,7 +25,21 @@ def evidence():
     workflow = yaml.load((WORKFLOWS / "backend-unit-tests.yml").read_text(), Loader=yaml.BaseLoader)
     shards = workflow["jobs"]["backend-unit-tests"]["strategy"]["matrix"]["shard"]
     names = ["PR gate", "backend-unit-tests / default-install-collection", *(f"backend-unit-tests / backend-unit-tests ({n})" for n in shards)]
-    pull = {"number": 10, "merged_at": "2026-12-01T00:00:00Z", "merge_commit_sha": AFTER, "head": {"sha": HEAD}, "base": {"ref": "main"}}
+    names += [
+        "scope / Classify PR paths",
+        "lint / agent-guidance",
+        "lint / label-declarations",
+        "lint / lint-frontend",
+        "lint / lint-backend",
+        "frontend-unit-tests / frontend-unit-tests",
+        "backend-blocking-io-tests / backend-blocking-io",
+        *(f"backend-blocking-io-tests / backend-blocking-io ({n})" for n in range(1, 7)),
+        "docker-acceptance / Managed storage hard limits (Linux Docker)",
+        "docker-acceptance / Production Docker acceptance (postgres-redis)",
+        "docker-acceptance / Production Docker acceptance (sqlite)",
+        "storage-init-memory / Storage startup memory (31 real spaces)",
+    ]
+    pull = {"number": 10, "merged_at": "2026-12-01T00:00:00Z", "merge_commit_sha": AFTER, "head": {"sha": HEAD, "repo": {"full_name": REPO}}, "base": {"ref": "main"}}
     called = {"sha": TESTED, "path": f"{REPO}/.github/workflows/backend-unit-tests.yml@{TESTED}", "ref": "refs/pull/10/merge"}
     run = {
         "event": "pull_request",
@@ -36,7 +50,10 @@ def evidence():
         "status": "completed",
         "conclusion": "success",
         "run_attempt": 1,
-        "referenced_workflows": [called],
+        "referenced_workflows": [
+            called | {"path": called["path"].replace("backend-unit-tests", name)}
+            for name in ["backend-unit-tests", "backend-blocking-io-tests", "lint-check", "frontend-unit-tests", "docker-acceptance", "storage-init-memory", "pr-check-scope"]
+        ],
     }
     jobs = [{"name": name, "conclusion": "success"} for name in names]
     return {
@@ -44,11 +61,12 @@ def evidence():
         f"actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha={HEAD}": {"workflow_runs": [run]},
         f"git/commits/{TESTED}": {"sha": TESTED, "tree": {"sha": TREE}, "parents": [{"sha": BEFORE}, {"sha": HEAD}]},
         "actions/runs/77/jobs?per_page=100": {"jobs": jobs, "total_count": len(jobs)},
+        "actions/workflows/pr-gate.yml/runs?event=merge_group&per_page=30": {"workflow_runs": []},
     }
 
 
 def verify(reuse, evidence, **changes):
-    params = {"repository": REPO, "before": BEFORE, "after": AFTER, "parents": [BEFORE, HEAD], "tree": TREE, "api": evidence.__getitem__}
+    params = {"repository": REPO, "before": BEFORE, "after": AFTER, "parents": [BEFORE, HEAD], "tree": TREE, "api": evidence.__getitem__, "scope": {"backend": True, "frontend": True, "docker": True, "compose": True, "specialized": []}}
     return reuse.verified_run(**(params | changes))
 
 
@@ -67,7 +85,7 @@ def test_unqualified_gate_is_not_evidence(reuse, evidence, field, value):
 
 @pytest.mark.parametrize("case", ["direct", "other-pr", "open", "old-base", "other-head", "missing", "skipped", "failure", "duplicate", "truncated"])
 def test_ambiguous_or_incomplete_evidence_requires_tests(reuse, evidence, case):
-    pulls, runs, commit, page = evidence.values()
+    pulls, runs, commit, page, _ = evidence.values()
     if case == "direct":
         pulls.clear()
     elif case == "other-pr":
@@ -107,3 +125,85 @@ def test_main_reuse_is_isolated_from_prs_and_scheduled_regression():
     assert "!cancelled()" in job["if"] and "needs.evidence.result != 'success'" in job["if"] and "needs.evidence.outputs.run == ''" in job["if"]
     assert job["permissions"] == {"contents": "read"}
     assert "github.run_id" in unit["concurrency"]["group"]
+
+
+@pytest.mark.parametrize("case", ["exact", "rewritten", "different-tree", "other-before", "admission", "rerun", "missing", "different-call", "other-branch"])
+def test_only_qualified_group_for_this_merge_can_be_reused(reuse, evidence, case):
+    pulls, runs, commit, page, groups = evidence.values()
+    run = runs["workflow_runs"].pop()
+    groups["workflow_runs"].append(run)
+    sha = AFTER if case == "exact" else TESTED
+    branch = f"gh-readonly-queue/main/pr-10-{HEAD}"
+    run.update(event="merge_group", head_sha=sha, head_branch=branch)
+    evidence[f"git/commits/{sha}"] = commit
+    commit["sha"] = sha
+    for call in run["referenced_workflows"]:
+        call.update(sha=sha, path=call["path"].replace(TESTED, sha), ref="refs/heads/" + branch)
+    page["jobs"][0]["name"] = "Queue gate"
+    if case == "different-tree":
+        commit["tree"]["sha"] = BEFORE
+    elif case == "other-before":
+        commit["parents"][0]["sha"] = AFTER
+    elif case == "admission":
+        run["event"] = "pull_request"
+    elif case == "rerun":
+        run["run_attempt"] = 2
+    elif case == "missing":
+        page["jobs"][-1]["conclusion"] = "skipped"
+    elif case == "different-call":
+        run["referenced_workflows"][-1]["sha"] = HEAD
+    elif case == "other-branch":
+        run["head_branch"] = branch.replace("main", "dev")
+    assert verify(reuse, evidence) == (77 if case in {"exact", "rewritten"} else None)
+
+
+def test_docs_reuse_needs_the_full_docs_policy_and_cannot_qualify_a_product_change(reuse, evidence):
+    _, runs, _, page, _ = evidence.values()
+    page["jobs"] = [j for j in page["jobs"] if j["name"] in {"PR gate", "scope / Classify PR paths", "lint / agent-guidance", "lint / label-declarations"}]
+    page["total_count"] = len(page["jobs"])
+    scope = dict.fromkeys(("backend", "frontend", "docker", "compose"), False) | {"specialized": []}
+    assert verify(reuse, evidence, scope=scope) == 77
+    assert verify(reuse, evidence) is None
+    assert verify(reuse, evidence, scope=scope | {"specialized": ["e2e-tests.yml"]}) is None
+    page["jobs"][0]["name"] = "Queue gate"
+    assert verify(reuse, evidence, scope=scope) is None
+
+
+@pytest.mark.parametrize(
+    "workflow",
+    [
+        "lint-check",
+        "frontend-unit-tests",
+        "backend-blocking-io-tests",
+        "docker-acceptance",
+        "storage-init-memory",
+        "e2e-tests",
+        "replay-e2e",
+        "backend-benchmark-tests",
+        "bundled-extension-tests",
+        "extension-package-check",
+        "jev-plugin-package",
+        "skill-script-tests",
+    ],
+)
+def test_main_runs_each_equivalent_workflow_once_on_unproven_pushes(workflow):
+    main = yaml.load((WORKFLOWS / "main-backend.yml").read_text(), Loader=yaml.BaseLoader)
+    target = yaml.load((WORKFLOWS / f"{workflow}.yml").read_text(), Loader=yaml.BaseLoader)
+    assert "main" not in target["on"].get("push", {}).get("branches", [])
+    job = main["jobs"][workflow]
+    assert job["uses"] == f"./.github/workflows/{workflow}.yml"
+    assert "needs.evidence.outputs.run == ''" in job["if"] and "!cancelled()" in job["if"]
+    assert "github.event_name == 'push'" in job["if"]
+    assert job["permissions"] == {"contents": "read"}
+    if "paths" in target["on"].get("push", {}) and workflow != "backend-blocking-io-tests":
+        import json
+
+        assert workflow + ".yml" in job["if"]
+        manifest = json.loads((ROOT / ".github/pr-check-paths.json").read_text(encoding="utf-8"))
+        assert set(manifest[workflow + ".yml"]) == set(target["on"]["push"]["paths"])
+
+
+def test_unrelated_push_cannot_cancel_an_unproven_main_regression():
+    main = yaml.load((WORKFLOWS / "main-backend.yml").read_text(), Loader=yaml.BaseLoader)
+    # Let each individual workflow supersede only an older run of the same suite.
+    assert "concurrency" not in main

@@ -33,6 +33,7 @@ DOCUMENTATION = {
     "README_zh.md",
     "docs/OFFLINE_REPORT_PRESENTATION.md",
     "docs/TENANT_PRESENTATION.md",
+    "docs/plans/2026-12-12-pr-merge-time.md",
 }
 PRESENTATION = {
     "frontend-hm/src/components/ui/badge.tsx",
@@ -138,7 +139,7 @@ def is_presentation(path: str) -> bool:
     )
 
 
-# Candidate scopes are measured alongside the gate. Keep the allowlist narrow:
+# Keep the allowlist narrow:
 # no app routes, API clients, shared fixtures, build inputs or identity settings.
 UI = re.compile(
     r"frontend-hm/(?:AGENTS\.md|src/components/ui/[\w-]+\.tsx?"
@@ -148,9 +149,23 @@ UI = re.compile(
 )
 INTERACTION = re.compile(
     r"frontend-hm/src/components/workspace/"
-    r"(?:(?:chats|messages|artifacts)/[\w-]+|input-box|recent-chat-list"
+    r"(?:chats/chat-page|artifacts/(?:artifact-file-detail|artifact-file-list|context|returned-file-actions)"
+    r"|input-box|recent-chat-list"
     r"|workspace-skip-link|thread-delete-dialog|workspace-nav-chat-list)\.tsx"
 )
+
+
+# Measure the next additions without changing any required outcomes.
+PREVIEW_UI = {
+    "frontend-hm/tests/e2e/utils/pressable-target.ts",
+    "frontend-hm/tests/e2e/utils/shared-controls.tsx",
+}
+PREVIEW_INTERACTION = {
+    "frontend-hm/src/components/ai-elements/prompt-input.tsx",
+    "frontend-hm/src/components/workspace/instances/execution-notice.tsx",
+    "frontend-hm/src/components/workspace/instances/file-refusal.tsx",
+    "frontend-hm/src/components/workspace/instances/save-to-library.tsx",
+}
 
 
 def plan(base: str, head: str, *, preview: bool = False) -> dict:
@@ -164,22 +179,20 @@ def plan(base: str, head: str, *, preview: bool = False) -> dict:
         "replay-e2e.yml",
     }.issubset(specialized):
         return FULL
-    if all(is_presentation(path) for path in frontend):
+    other = {p for p in frontend if not is_presentation(p) and not UI.fullmatch(p)}
+    if preview:
+        other -= PREVIEW_UI
+    if all(
+        INTERACTION.fullmatch(p) or (preview and p in PREVIEW_INTERACTION)
+        for p in other
+    ):
         return {
-            **dict.fromkeys(COMPONENTS, False),
             "frontend": bool(frontend),
+            "backend": False,
+            "compose": bool(other),
+            "docker": bool(other),
             "specialized": specialized,
         }
-    if preview:
-        other = {p for p in frontend if not is_presentation(p) and not UI.fullmatch(p)}
-        if all(INTERACTION.fullmatch(p) for p in other):
-            return {
-                "frontend": True,
-                "backend": False,
-                "compose": bool(other),
-                "docker": bool(other),
-                "specialized": specialized,
-            }
     return {**FULL, "specialized": specialized}
 
 

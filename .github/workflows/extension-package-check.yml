@@ -3,7 +3,7 @@ name: Extension Package Check
 on:
   workflow_call:
   push:
-    branches: [main, "*-dev"]
+    branches: ["*-dev"]
     paths:
       - 'examples/deerflow-extension-*/**'
       - 'scripts/check_extension.py'

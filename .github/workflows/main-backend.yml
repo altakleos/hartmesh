@@ -1,4 +1,4 @@
-name: Main backend regression
+name: Main checks and backend regression
 
 on:
   push:
@@ -12,10 +12,7 @@ permissions:
   actions: read
   pull-requests: read
 
-concurrency:
-  group: main-backend-${{ github.event_name == 'push' && github.ref || github.run_id }}
-  cancel-in-progress: true
-
+# Only individual suites may supersede earlier runs of the same suite.
 jobs:
   evidence:
     if: github.event_name == 'push' && !github.event.forced && github.run_attempt == 1
@@ -23,11 +20,23 @@ jobs:
     timeout-minutes: 4
     outputs:
       run: ${{ steps.proof.outputs.run }}
+      specialized: ${{ steps.delta.outputs.specialized }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
           fetch-depth: 2
           persist-credentials: false
+      - id: delta
+        name: Select specialized fallback suites from the push base
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          policy=$(mktemp "$RUNNER_TEMP/main-scope.XXXXXXXX")
+          if git merge-base --is-ancestor "$BEFORE" "$GITHUB_SHA" &&
+             git show "$BEFORE:scripts/pr_check_scope.py" > "$policy" &&
+             selected=$(python3 -I "$policy" "$BEFORE" "$GITHUB_SHA" | jq -ce '.specialized | select(type == "array")'); then
+            echo "specialized=$selected" >> "$GITHUB_OUTPUT"
+          fi
       - id: proof
         name: Verify PR result for this tree and parent pair
         env:
@@ -36,7 +45,7 @@ jobs:
         run: |
           result=$(python3 -I scripts/check_backend_reuse.py)
           if [[ "$result" =~ ^run=([0-9]+)$ ]]; then
-            echo "Reusing [backend tests]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/${BASH_REMATCH[1]}) for $GITHUB_SHA." >> "$GITHUB_STEP_SUMMARY"
+            echo "Reusing [applicable checks]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/${BASH_REMATCH[1]}) for $GITHUB_SHA." >> "$GITHUB_STEP_SUMMARY"
             echo "$result" >> "$GITHUB_OUTPUT"
           else
             echo "$result" >> "$GITHUB_STEP_SUMMARY"
@@ -48,3 +57,120 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/backend-unit-tests.yml
+
+  lint-check:
+    needs: evidence
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && (needs.evidence.result != 'success' || needs.evidence.outputs.run == '') }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/lint-check.yml
+
+  frontend-unit-tests:
+    needs: evidence
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && (needs.evidence.result != 'success' || needs.evidence.outputs.run == '') }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/frontend-unit-tests.yml
+
+  backend-blocking-io-tests:
+    needs: evidence
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && (needs.evidence.result != 'success' || needs.evidence.outputs.run == '') }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/backend-blocking-io-tests.yml
+
+  docker-acceptance:
+    needs: evidence
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && (needs.evidence.result != 'success' || needs.evidence.outputs.run == '') }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/docker-acceptance.yml
+
+  storage-init-memory:
+    needs: evidence
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && (needs.evidence.result != 'success' || needs.evidence.outputs.run == '') }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/storage-init-memory.yml
+
+  e2e-tests:
+    needs: evidence
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && (needs.evidence.result != 'success' || needs.evidence.outputs.run == '') &&
+      (needs.evidence.result != 'success' || needs.evidence.outputs.specialized == '' ||
+      contains(fromJSON(needs.evidence.outputs.specialized), '*') ||
+      contains(fromJSON(needs.evidence.outputs.specialized), 'e2e-tests.yml')) }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/e2e-tests.yml
+
+  replay-e2e:
+    needs: evidence
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && (needs.evidence.result != 'success' || needs.evidence.outputs.run == '') &&
+      (needs.evidence.result != 'success' || needs.evidence.outputs.specialized == '' ||
+      contains(fromJSON(needs.evidence.outputs.specialized), '*') ||
+      contains(fromJSON(needs.evidence.outputs.specialized), 'replay-e2e.yml')) }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/replay-e2e.yml
+
+  backend-benchmark-tests:
+    needs: evidence
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && (needs.evidence.result != 'success' || needs.evidence.outputs.run == '') &&
+      (needs.evidence.result != 'success' || needs.evidence.outputs.specialized == '' ||
+      contains(fromJSON(needs.evidence.outputs.specialized), '*') ||
+      contains(fromJSON(needs.evidence.outputs.specialized), 'backend-benchmark-tests.yml')) }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/backend-benchmark-tests.yml
+
+  bundled-extension-tests:
+    needs: evidence
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && (needs.evidence.result != 'success' || needs.evidence.outputs.run == '') &&
+      (needs.evidence.result != 'success' || needs.evidence.outputs.specialized == '' ||
+      contains(fromJSON(needs.evidence.outputs.specialized), '*') ||
+      contains(fromJSON(needs.evidence.outputs.specialized), 'bundled-extension-tests.yml')) }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/bundled-extension-tests.yml
+
+  extension-package-check:
+    needs: evidence
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && (needs.evidence.result != 'success' || needs.evidence.outputs.run == '') &&
+      (needs.evidence.result != 'success' || needs.evidence.outputs.specialized == '' ||
+      contains(fromJSON(needs.evidence.outputs.specialized), '*') ||
+      contains(fromJSON(needs.evidence.outputs.specialized), 'extension-package-check.yml')) }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/extension-package-check.yml
+
+  jev-plugin-package:
+    needs: evidence
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && (needs.evidence.result != 'success' || needs.evidence.outputs.run == '') &&
+      (needs.evidence.result != 'success' || needs.evidence.outputs.specialized == '' ||
+      contains(fromJSON(needs.evidence.outputs.specialized), '*') ||
+      contains(fromJSON(needs.evidence.outputs.specialized), 'jev-plugin-package.yml')) }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/jev-plugin-package.yml
+
+  skill-script-tests:
+    needs: evidence
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && (needs.evidence.result != 'success' || needs.evidence.outputs.run == '') &&
+      (needs.evidence.result != 'success' || needs.evidence.outputs.specialized == '' ||
+      contains(fromJSON(needs.evidence.outputs.specialized), '*') ||
+      contains(fromJSON(needs.evidence.outputs.specialized), 'skill-script-tests.yml')) }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/skill-script-tests.yml

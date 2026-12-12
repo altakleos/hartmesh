@@ -111,3 +111,32 @@ def test_report_retries_transient_metadata_reads_but_never_hides_a_missing_page(
     else:
         assert report.read_page("owner/repo", "actions/runs") == {"jobs": []}
     assert calls == [["gh", "api", "repos/owner/repo/actions/runs"]] * min(errors + 1, 3)
+
+
+def test_admission_cannot_inflate_success_or_hide_group_retries(report, capsys):
+    common = {"conclusion": "success", "created_at": "2026-12-04T00:00:00Z", "updated_at": "2026-12-04T00:02:00Z"}
+    runs = [
+        common | {"id": 10, "event": "pull_request", "run_attempt": 1},
+        common | {"id": 11, "event": "merge_group", "run_attempt": 2, "updated_at": "2026-12-04T01:00:00Z"},
+    ]
+    admission = [{"name": "Queue gate", "conclusion": "success"}, {"name": "scope / Classify PR paths", "steps": [{"name": "Queue admission", "conclusion": "success"}]}]
+    group = [{"name": "Queue gate", "conclusion": "failure"}, {"name": "backend-unit-tests / backend-unit-tests (12)", "conclusion": "failure"}]
+    pages = {"actions/runs/10/attempts/1/jobs?per_page=100": {"jobs": admission, "total_count": 2}, "actions/runs/11/attempts/1/jobs?per_page=100": {"jobs": group, "total_count": 2}}
+    report.summarize(runs, pages.__getitem__, "owner/repo")
+    result = capsys.readouterr().out
+    assert "Successful runs | 1" in result and "Successful gate median | 60.0 min" in result
+    assert "Admission median | 2.0 min" in result and "backend-unit-tests (12)" in result
+    assert "- Queue gate" not in result
+
+
+def test_weekly_inventory_includes_both_events(report, monkeypatch):
+    events = []
+
+    def page(repo, endpoint):
+        events.append(endpoint.split("event=")[1].split("&")[0])
+        return {"workflow_runs": [], "total_count": 0}
+
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+    monkeypatch.setattr(report, "read_page", page)
+    report.main()
+    assert sorted(events) == ["merge_group", "pull_request"]

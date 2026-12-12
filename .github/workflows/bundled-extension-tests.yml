@@ -15,7 +15,7 @@ name: Bundled Extension Tests
 on:
   workflow_call:
   push:
-    branches: [main, "*-dev"]
+    branches: ["*-dev"]
     paths:
       - 'examples/deerflow-extension-*/**'
       - 'backend/packages/**'

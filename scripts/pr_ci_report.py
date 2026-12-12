@@ -29,6 +29,7 @@ OMITTED = {
 }
 AGGREGATES = {
     "PR gate",
+    "Queue gate",
     "compose-instances / Compose acceptance result",
     "backend-blocking-io-tests / backend-blocking-io",
 }
@@ -68,6 +69,7 @@ def minutes(start, end):
 def summarize(runs, api, repository):
     elapsed, waits, risks, recoveries = [], [], [], Counter()
     counts = Counter()
+    admissions = []
     for run in runs:
         if run["conclusion"] not in {"success", "failure", "timed_out", "cancelled"}:
             continue
@@ -76,6 +78,16 @@ def summarize(runs, api, repository):
         jobs = page["jobs"]
         if len(jobs) != page["total_count"]:
             raise ValueError(f"Incomplete job list for run {run_id}")
+        if run.get("event") == "pull_request" and any(
+            step["name"] == "Queue admission" and step["conclusion"] == "success"
+            for j in jobs
+            if j["name"] == "scope / Classify PR paths"
+            for step in j["steps"]
+        ):
+            if run["conclusion"] == "success":
+                admissions.append(minutes(run["created_at"], run["updated_at"]))
+            counts["admissions"] += 1
+            continue
         lane = preview(jobs)
         link = f"[{run_id}](https://github.com/{repository}/actions/runs/{run_id}/attempts/1)"
         if lane:
@@ -104,7 +116,8 @@ def summarize(runs, api, repository):
                 work = [
                     j
                     for j in jobs
-                    if j["name"] != "PR gate" and j["conclusion"] == "success"
+                    if j["name"] not in {"PR gate", "Queue gate"}
+                    and j["conclusion"] == "success"
                 ]
                 if work:
                     last = max(work, key=lambda j: j["completed_at"])
@@ -112,6 +125,9 @@ def summarize(runs, api, repository):
 
     print("## Pull request checks over the past seven days\n")
     print("| Metric | Result |\n| --- | ---: |")
+    print(f"| Queue admissions (excluded from gate timings) | {counts['admissions']} |")
+    if admissions:
+        print(f"| Admission median | {statistics.median(admissions):.1f} min |")
     print(f"| Successful runs | {len(elapsed)} |")
     print(f"| Cancelled runs | {sum(r['conclusion'] == 'cancelled' for r in runs)} |")
     if elapsed:
@@ -199,17 +215,20 @@ def main():
     since = (now - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
     until = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     runs = {}
-    for page in range(1, 6):
-        batch = api(
-            f"actions/workflows/pr-gate.yml/runs?event=pull_request&created={since}..{until}&per_page=100&page={page}"
-        )
-        runs.update((r["id"], r) for r in batch["workflow_runs"])
-        if len(runs) >= batch["total_count"]:
-            break
-    else:
-        raise ValueError(
-            "Incomplete weekly inventory. Check pagination and the API budget."
-        )
+    for event in ("pull_request", "merge_group"):
+        inventory = {}
+        for page in range(1, 6):
+            batch = api(
+                f"actions/workflows/pr-gate.yml/runs?event={event}&created={since}..{until}&per_page=100&page={page}"
+            )
+            inventory.update((r["id"], r) for r in batch["workflow_runs"])
+            if len(inventory) >= batch["total_count"]:
+                break
+        else:
+            raise ValueError(
+                "Incomplete weekly inventory. Check pagination and the API budget."
+            )
+        runs.update(inventory)
     summarize(runs.values(), api, repository)
 
 

@@ -20,48 +20,34 @@ and less than two minutes of median queue time for the last dependency.
 Compare the same mix of changes, record cancellations, and track failures
 discovered after merge. These are goals. No estimate below is a hosted speedup.
 
-## 1. Eliminate verified repeat work
+## 1. Select checks from the full diff
 
-The strict required PR gate stays in force. On a main push, the
-[backend regression workflow](../../.github/workflows/main-backend.yml)
-checks GitHub metadata with read-only access. A successful PR head alone
-cannot establish equivalence. Require one merged PR and one successful
-first-attempt gate from this repository. Resolve the backend workflow's
-temporary merge revision, compare both parents in order and the Git tree,
-then verify collection, every shard and the gate succeeded. No PR scripts,
-logs or artifacts supply this proof.
+[PR check scope](../../.github/workflows/pr-check-scope.yml) uses the
+[target branch policy](../../scripts/pr_check_scope.py). Read Git objects,
+including deleted paths and both sides of renames. Missing ancestry, empty
+diffs, non-regular files and policy changes require every check. Every
+qualification verifies the complete set of required results.
 
-In a read-only replay of the last 12 merges through #758, eight qualified.
-The remainder would run again. Missing evidence, retries, direct or forced
-pushes, different trees, changed workflows or scripts, forks, and API errors
-all retain the backend run. Scheduled and manual runs always run the suite.
-The daily run is independent of push cancellation. Other main checks, including
-the single-stack Compose rehearsal, keep their own triggers.
+| Change | Required qualification |
+| --- | --- |
+| Listed documentation only | Guidance and labels |
+| Listed UI primitives, styles, locales and frontend tests | Guidance, labels, frontend lint, types, build, units, Chromium, WebKit, replay and selected specializations |
+| Listed chat and file interactions | UI checks plus Compose, Docker acceptance and storage startup |
+| Mixed, unrecognized, auth, shared contracts, packaging or infrastructure | All components plus selected specializations |
 
-After deployment, inspect the evidence job summaries on main and compare
-the linked runs to the merge commits. Use the manual **Main backend regression**
-workflow on a suspect revision. To disable reuse, restore the main push trigger
-on the unit workflow and remove the main wrapper in the same change.
+Five of 89 merged diffs from December 3 through #758 qualified for the new
+UI or interaction rules. Retrospective review covered #701, #727, #747,
+#748 and #758. The narrower suites retain the
+[frontend lint failure](https://github.com/altakleos/hartmesh/actions/runs/48502557013)
+and [Compose failure](https://github.com/altakleos/hartmesh/actions/runs/48942628911/attempts/1).
+The [cancelled revision](https://github.com/altakleos/hartmesh/actions/runs/47729159039)
+failed guidance, which stays required. Its aggregates also reported cancelled
+workers. Exclude that incomplete sample. This small replay supports a narrow
+allowlist. It cannot quantify rare escapes.
 
-## 2. Measure scope changes before enforcing them
-
-[PR check scope](../../.github/workflows/pr-check-scope.yml) still selects
-required results with the target branch's policy. For one week or longer,
-compare proposals against actual first attempts. The preview is local to the
-scope job. No required job reads it.
-
-| Candidate | Keep before merge | Proposed savings |
-| --- | --- | --- |
-| Listed UI components, locale changes and frontend tests | Guidance, labels, frontend checks, Chromium, WebKit, replay and selected specialized checks | Backend lint, units, strict I/O, Compose and Docker |
-| Listed chat and interaction components | All of the above plus Compose, Docker acceptance and storage startup | Backend lint, units and strict I/O |
-| Mixed, unrecognized, auth, shared contracts, packaging or infrastructure | Existing broad qualification | None |
-
-Five of the 89 historical final diffs matched these additional candidates.
-This conservative start leaves most frontend work on the existing path.
-Evaluate more paths individually using actual failures. Never classify a
-change from a PR title, label, or a truncated file list.
-
-Run **PR check timing and retries** manually or read its Monday Actions summary.
+Only named additional paths are under observation. A preview never changes
+required outcomes. Run **PR check timing and retries** manually or inspect
+Monday's summary for first-attempt failures a future expansion could omit.
 For a local comparison with a full checkout and authenticated GitHub CLI, run
 
 ```sh
@@ -70,17 +56,60 @@ python3 -I scripts/pr_check_scope.py BASE_SHA HEAD_SHA --preview
 GITHUB_REPOSITORY=altakleos/hartmesh python3 -I scripts/pr_ci_report.py
 ```
 
-The weekly report reads first-attempt jobs, including cancelled runs. Check
-each linked failure that would have been omitted. A successful rerun does
-not rule out a real defect. Incomplete samples cannot qualify a scope.
-Review representative additions, deletions, renames, mixed diffs and real
-successes for each candidate. If a relevant failure would have slipped
-through, narrow that rule, add a regression, and repeat the observation.
-Promote a qualified scope in a separate policy PR with all checks running.
-Revert the promotion on any escaped regression. No date automatically
-turns off a check.
+Keep any scope with an unexplained omission under observation. Revert the
+specific promotion and add a regression on any escaped defect.
 
-## 3. Reduce expensive test setup and review coverage
+## 2. Reuse the exact integrated result
+
+[Main checks and backend regression](../../.github/workflows/main-backend.yml)
+verifies GitHub metadata with read-only access. Require one merged PR and
+a successful first attempt from this repository. Compare both parents in
+order and the Git tree with the temporary merge revision. Recompute scope,
+verify the called revisions and check every applicable job being reused,
+including collection, all 16 unit shards and six strict I/O shards when
+backend is selected. A queue admission cannot prove integration. Logs and
+artifacts cannot supply this proof.
+
+A read-only replay qualified eight of twelve merges through #758. Missing
+evidence, retries, forced or direct pushes, different trees, changed scripts
+or workflows, forks and API errors retain fresh checks. The backend suite
+runs independently every day and on manual dispatch. The single-stack
+Compose rehearsal, push-specific skill review, sandbox image freshness,
+label sync and release workflows keep their independent triggers. Development
+branches retain their existing checks.
+
+Inspect the evidence summary on main and compare the linked run with the
+merge. Rerun the whole push workflow for fresh checks. To disable reuse,
+remove the evidence job's proof step and its run output together so every
+push runs the fallback suites.
+
+## 3. Qualify the integrated candidate
+
+Activate only after the workflow is on main. Save the original ruleset.
+In one update on the exact main ref, require a PR, the GitHub Actions
+**Queue gate** and a merge queue with no bypass actors. Use merge commits,
+one build and one merge at a time, ALLGREEN and a 240-minute response
+timeout. The integrated revision provides freshness. See
+[GitHub's merge queue semantics](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue).
+
+Fast admission requires active branch rules for all three protections from
+the same ruleset. Policy changes keep full checks. A merge group always
+classifies the combined delta from its own event base and runs the required
+suites. Validate the checkout SHA and base ancestry. A failed predecessor
+requires a new candidate. Never use an admission as a group result.
+Measure admission latency separately in the weekly report.
+
+Verify the active branch rules, queue configuration, admission, group run
+and main evidence after activation. Existing open branches need the new
+workflow and a fresh event. On regression, atomically restore the original
+strict app-bound **PR gate** rule before accepting further merges. Queue
+admissions carry a different name and cannot satisfy that rule. Refresh
+open PRs against the base for a full qualification after rollback.
+
+Runner provisioning stays with the [estate pilot](../repository-guidance-details.md#estate-ci-pilot).
+Reassess capacity after measuring the reduced workload.
+
+## Test cost and reliability
 
 In [run 48924828848](https://github.com/altakleos/hartmesh/actions/runs/48924828848)
 the 16 JUnit files contained 73,588 cases. Modules named
@@ -109,28 +138,10 @@ with correlated failures, not an estimate of defects prevented.
   Keep both databases for transaction, concurrency and ownership behavior.
   Retain real SDK, worker and recovery journeys at their integration boundaries.
 - Keep full coverage for Telegram, shared runtime, permissions, persistence
-  and cross-component changes. First evaluate omitting this work on unrelated
-  UI diffs using the preview above. Inspect the conflict/pause notice failure
+  and cross-component changes. Measure savings on unrelated UI diffs.
+  Inspect the conflict/pause notice failure
   in [run 48478737825](https://github.com/altakleos/hartmesh/actions/runs/48478737825).
 - The first weekly sample found repeat passes after failed storage-agents
   jobs, backend shards and service browser checks. Investigate queued-file
   visibility in #758 and account lifecycle visibility in #757 against the
   original failure artifacts. Keep failures visible and deadlines unchanged.
-
-## 4. Qualify the merge queue separately
-
-For a merge group, classify the combined diff against the event base. Require
-that base to be an ancestor of the checked-out group head. On uncertainty
-run all checks. Exercise a mixed pair and a failed predecessor before
-changing main rules. Keep strict freshness until the queue can enforce it.
-
-GitHub requires checks both to enter the queue and on the integrated candidate.
-Enabling it with two expensive passes could increase latency. Before rollout,
-separate fast admission feedback from complete integrated qualification and
-verify that no direct path can merge with admission alone. Start with one
-concurrent group and require every PR to pass. Compare throughput and queue
-wait against the preceding week. Restore the strict rule before disabling the
-queue on any regression. See [GitHub's merge queue semantics](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue).
-
-Runner provisioning stays with the [estate pilot](../repository-guidance-details.md#estate-ci-pilot).
-Reassess capacity after measuring the reduced workload.
