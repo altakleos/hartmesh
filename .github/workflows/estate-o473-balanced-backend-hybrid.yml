@@ -92,9 +92,22 @@ jobs:
 
     steps:
       - name: Checkout
+        if: env.ESTATE_SHARD != 'true'
         uses: actions/checkout@v6
         with:
           persist-credentials: false
+
+      - name: Verify staged checkout
+        if: env.ESTATE_SHARD == 'true'
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          test "$(git rev-parse --show-toplevel)" = "$GITHUB_WORKSPACE"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git rev-parse refs/tags/estate-o473-pilot)" = "$EXPECTED_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test -z "$(git remote)"
+          test -z "$(git config --local --get-regexp '^(http|credential)\.' || true)"
 
       - name: Set up Python
         uses: actions/setup-python@v6
