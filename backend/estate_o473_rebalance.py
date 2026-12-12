@@ -8,7 +8,6 @@ import pytest
 from pytest_split.algorithms import LeastDurationAlgorithm
 from pytest_split.ipynb_compatibility import ensure_ipynb_compatibility
 
-
 DESTINATION = 3
 MOVE_LISTS = {14: "estate_o473_move_to_3.txt", 6: "estate_o473_move_6_to_3.txt"}
 
