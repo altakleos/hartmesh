@@ -19,6 +19,11 @@ TOKEN = "fixture-by-address-token"
 PERSONAL_ID = "a" * 32
 COMPANY_ID = "b" * 32
 STATE = hashlib.sha256(b"fixture-state").hexdigest()
+EXPECTED_ISSUED_HOSTS = {
+    ("connection_clients", "sample-suite"): ["id.example.com"],
+    ("service_connections", PERSONAL_ID): ["id.example.com", "mail.example.com"],
+    ("service_connections", COMPANY_ID): ["reach.example.com"],
+}
 
 
 def digest(value):
@@ -100,20 +105,27 @@ def verify_ciphertext(name, row, cipher):
             assert json.loads(cipher.unwrap(f"service-connection:{COMPANY_ID}:key", row["access_token_enc"]).key) == {"token": "fixture-key", "account_id": "fixture-location"}
 
 
-def stored_snapshot(engine, cipher):
+def stored_snapshot(engine, cipher, *, check_host_binding=False):
     snapshot = {}
+    bindings = {}
     with engine.connect() as db:
         for name in schema_tables(engine):
             table = sa.Table(name, sa.MetaData(), autoload_with=db)
             rows = [dict(row) for row in db.execute(sa.select(table).order_by(*table.primary_key.columns)).mappings()]
             for row in rows:
                 verify_ciphertext(name, row, cipher)
-                # An upgrade may add this nullable column to a credential issued earlier.
-                if "issued_hosts" in row and row["issued_hosts"] is None:
-                    del row["issued_hosts"]
+                if "issued_hosts" in row:
+                    if check_host_binding and row["issued_hosts"] is not None:
+                        key = next(iter(table.primary_key.columns)).name
+                        bindings[name, row[key]] = row["issued_hosts"]
+                    # Compare old fields only after checking the new host values separately.
+                    if check_host_binding or row["issued_hosts"] is None:
+                        del row["issued_hosts"]
             snapshot[name] = {"count": len(rows), "digest": digest(rows)}
             if name == GRANTS:
                 snapshot[name]["bindings_sha256"] = digest([[row["agent_instance_id"], row["connection_id"], row["user_id"]] for row in rows])
+    if check_host_binding:
+        assert bindings == EXPECTED_ISSUED_HOSTS, "the upgrade did not bind credentials to the expected hosts"
     return snapshot
 
 
@@ -231,11 +243,14 @@ def main(action, owner, instance, actor):
             cipher = connections_cipher(os.environ)
         if action == "candidate-write":
             return {"changed": candidate_change(engine, cipher, owner, instance)}
-        assert action in {"seed", "inspect"}
+        assert action in {"seed", "inspect", "inspect-upgrade"}
         if action == "seed" and tables:
             seed_accounts(engine, cipher, owner)
         files = address_files(owner, instance, actor, "http://host.docker.internal:18080/rehearsal-mcp", seed=action == "seed")
-        return {"files": files, "tables": stored_snapshot(engine, cipher)}
+        snapshot = {"files": files, "tables": stored_snapshot(engine, cipher)}
+        if action == "inspect-upgrade" and (versions / "0064_connection_issued_hosts.py").is_file():
+            snapshot["tables_before_host_binding"] = stored_snapshot(engine, cipher, check_host_binding=True)
+        return snapshot
     finally:
         engine.dispose()
 
