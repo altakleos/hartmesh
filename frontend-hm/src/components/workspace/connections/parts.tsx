@@ -185,7 +185,7 @@ export function ActionDialog({
           ref={formRef}
           aria-label={title}
           tabIndex={textNeedsTabStop ? 0 : undefined}
-          className="-m-1 min-w-0 overflow-y-auto overscroll-contain p-1 scroll-py-1"
+          className="-m-1 min-w-0 scroll-py-1 overflow-y-auto overscroll-contain p-1"
           onFocus={({ currentTarget, target }) => {
             if (target === currentTarget) return;
             // Scroll past the edge so a tabbed-to field and its outline fit.
