@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         id: checkout
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         continue-on-error: true
         with:
           fetch-depth: 0
@@ -42,13 +42,16 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
         run: |
           # Extract trusted code from Git and run it outside the PR checkout's
           # module search path. A base from before this policy gets all checks.
-          if [[ "$EVENT_NAME" == pull_request && "$CHECKOUT_OUTCOME" == success && "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+          if [[ "$CHECKOUT_OUTCOME" == success && "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] &&
+             { [[ "$EVENT_NAME" == pull_request ]] ||
+               { [[ "$EVENT_NAME" == merge_group && "$HEAD_SHA" == "$GITHUB_SHA" && "$HEAD_SHA" == "$(git rev-parse HEAD)" ]] &&
+                 git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA"; }; }; then
             policy=$(mktemp "$RUNNER_TEMP/pr-check-scope.XXXXXX")
             if git show "$BASE_SHA:scripts/pr_check_scope.py" > "$policy" 2>/dev/null &&
                plan=$(python3 -I "$policy" "$BASE_SHA" "$HEAD_SHA") &&
@@ -58,7 +61,26 @@ jobs:
                  | "backend=\(.backend)", "frontend=\(.frontend)", "compose=\(.compose)", "docker=\(.docker)", "specialized=\(.specialized | tojson)"
                ' <<< "$plan"); then
               printf '%s\n' "$outputs" >> "$GITHUB_OUTPUT"
+              # Preview has no workflow_call output and cannot alter the required plan.
+              if [[ "$EVENT_NAME" == pull_request ]] &&
+                 jq -e '.backend and .frontend and .compose and .docker' <<< "$plan" >/dev/null &&
+                 preview=$(python3 -I "$policy" "$BASE_SHA" "$HEAD_SHA" --preview) &&
+                 lane=$(jq -er --argjson required "$plan" '
+                   select(.backend == false and .frontend == true and .specialized == $required.specialized)
+                   | if .compose == false and .docker == false then "ui"
+                     elif .compose == true and .docker == true then "integration"
+                     else empty end' <<< "$preview"); then
+                printf 'preview=%s\n' "$lane" >> "$GITHUB_OUTPUT"
+              fi
               exit 0
             fi
           fi
           printf '%s\n' backend=true frontend=true compose=true docker=true 'specialized=["*"]' >> "$GITHUB_OUTPUT"
+
+      - name: Preview UI scope
+        if: steps.plan.outputs.preview == 'ui'
+        run: echo 'Observation only. Would omit backend, Compose and Docker checks.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Preview integration scope
+        if: steps.plan.outputs.preview == 'integration'
+        run: echo 'Observation only. Would omit backend checks and keep Compose and Docker.' >> "$GITHUB_STEP_SUMMARY"

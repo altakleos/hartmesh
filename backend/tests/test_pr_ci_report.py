@@ -1,0 +1,91 @@
+"""Read-only CI measurements use initial attempts, including later recoveries."""
+
+import importlib.util
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture
+def report():
+    spec = importlib.util.spec_from_file_location("pr_ci_report", ROOT / "scripts/pr_ci_report.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_preview_reports_every_omitted_failure_even_on_recovery(report):
+    jobs = [
+        {"name": "scope / Classify PR paths", "steps": [{"name": "Preview integration scope", "conclusion": "success"}, {"name": "Preview UI scope", "conclusion": "skipped"}]},
+        {"name": "backend-unit-tests / backend-unit-tests (3)", "conclusion": "failure"},
+        {"name": "docker-acceptance / example", "conclusion": "failure"},
+        {"name": "PR gate", "conclusion": "failure"},
+    ]
+    assert report.preview(jobs) == "integration"
+    assert report.omitted_failures(jobs) == ["backend-unit-tests"]
+    jobs[0]["steps"][0]["conclusion"] = "skipped"
+    jobs[0]["steps"][1]["conclusion"] = "success"
+    assert report.omitted_failures(jobs) == ["backend-unit-tests", "docker-acceptance"]
+    assert report.omitted_failures(jobs[1:]) == []
+
+
+def test_report_distinguishes_retry_signal_from_cancelled_work(report, capsys):
+    runs = [{"id": 7, "run_attempt": 2, "conclusion": "success", "created_at": "2026-12-04T00:00:00Z", "updated_at": "2026-12-04T01:00:00Z"}, {"id": 8, "conclusion": "cancelled"}]
+    jobs = [
+        {"name": "scope / Classify PR paths", "steps": [{"name": "Preview UI scope", "conclusion": "success"}]},
+        {"name": "compose-instances / Compose bundle (storage-agents)", "conclusion": "failure"},
+        {"name": "PR gate", "conclusion": "failure"},
+    ]
+    pages = {"actions/runs/7/attempts/1/jobs?per_page=100": {"jobs": jobs, "total_count": 3}, "actions/runs/8/attempts/1/jobs?per_page=100": {"jobs": [], "total_count": 0}}
+    report.summarize(runs, pages.__getitem__, "owner/repo")
+    result = capsys.readouterr().out
+    assert "60.0 min" in result
+    assert "Cancelled runs | 1" in result
+    assert "compose-instances" in result and "actions/runs/7/attempts/1" in result
+    assert "PR gate |" not in result
+    assert "Recovered" in result and "UI" in result
+
+
+def test_incomplete_job_list_is_never_reported_as_clear(report):
+    with pytest.raises(ValueError, match="Incomplete"):
+        report.summarize([{"id": 7, "conclusion": "failure", "run_attempt": 1}], lambda _: {"total_count": 2, "jobs": []}, "owner/repo")
+
+
+def test_weekly_summary_reads_metadata_without_running_pr_code():
+    path = ROOT / ".github/workflows/pr-ci-report.yml"
+    workflow = yaml.load(path.read_text(), Loader=yaml.BaseLoader)
+    assert set(workflow["on"]) == {"schedule", "workflow_dispatch"}
+    assert workflow["permissions"] == {"actions": "read", "contents": "read"}
+    assert "scripts/pr_ci_report.py" in path.read_text()
+    assert "download-artifact" not in path.read_text()
+
+
+def test_cancelled_run_can_already_have_a_failure_but_cannot_prove_safe_omission(report, capsys):
+    jobs = [
+        {"name": "scope / Classify PR paths", "steps": [{"name": "Preview integration scope", "conclusion": "success"}]},
+        {"name": "backend-unit-tests / backend-unit-tests (12)", "conclusion": "failure"},
+        {"name": "backend-unit-tests / backend-unit-tests (13)", "conclusion": "cancelled"},
+    ]
+    report.summarize([{"id": 12, "conclusion": "cancelled"}], lambda _: {"jobs": jobs, "total_count": 3}, "owner/repo")
+    result = capsys.readouterr().out
+    assert "backend-unit-tests" in result and "runs/12/attempts/1" in result
+    assert "integration preview runs | 0" in result
+
+
+def test_shard_report_compares_cost_and_failure_counts_without_parameter_values(report, tmp_path, capsys):
+    xml = tmp_path / "shard.xml"
+    xml.write_text(
+        '<testsuites><testsuite><testcase classname="tests.test_telegram_buttons" name="test_press[sqlite-private]" time="1.5"/>'
+        '<testcase classname="tests.test_telegram_buttons" name="test_press[postgres-private]" time="2.5"><failure/></testcase>'
+        '<testcase classname="tests.test_telegram_buttons" name="test_skipped" time="0"><skipped/></testcase>'
+        '<testcase classname="tests.test_scheduler" name="test_tick" time="1"><error/></testcase></testsuite></testsuites>',
+        encoding="utf-8",
+    )
+    report.shard_summary([xml])
+    summary = capsys.readouterr().out
+    assert "Telegram | 3 | 1 | 1 | 4.0 | 80.0%" in summary
+    assert "Other | 1 | 0 | 1 | 1.0 | 20.0%" in summary
+    assert "private" not in summary

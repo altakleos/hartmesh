@@ -193,14 +193,14 @@ def workflow_outputs(repo, tmp_path, *, event, base="", head="", checkout="succe
     subprocess.run(
         ["bash", "-e", "-o", "pipefail", "-c", script],
         cwd=repo,
-        env={**os.environ, "EVENT_NAME": event, "BASE_SHA": base, "HEAD_SHA": head, "CHECKOUT_OUTCOME": checkout, "GITHUB_OUTPUT": str(output), "RUNNER_TEMP": str(tmp_path)},
+        env={**os.environ, "EVENT_NAME": event, "GITHUB_SHA": head, "BASE_SHA": base, "HEAD_SHA": head, "CHECKOUT_OUTCOME": checkout, "GITHUB_OUTPUT": str(output), "RUNNER_TEMP": str(tmp_path)},
         check=True,
     )
-    return {key: json.loads(value) for key, value in (line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())}
+    return {key: value if key == "preview" else json.loads(value) for key, value in (line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())}
 
 
 @pytest.mark.parametrize("event", ["merge_group", "push", "workflow_dispatch"])
-def test_non_pr_events_require_every_workflow(repo, tmp_path, event):
+def test_events_without_trusted_revisions_require_every_workflow(repo, tmp_path, event):
     assert workflow_outputs(repo, tmp_path, event=event) == FULL
 
 
@@ -226,3 +226,87 @@ def test_missing_base_policy_or_checkout_keeps_the_full_suite(repo, tmp_path):
     base = commit(repo)
     write(repo, "README_zh.md")
     assert workflow_outputs(repo, tmp_path, event="pull_request", base=base, head=commit(repo), checkout="failure") == FULL
+
+
+def preview(repo, base, head):
+    return json.loads(subprocess.check_output([sys.executable, "-I", str(SCRIPT), base, head, "--preview"], cwd=repo))
+
+
+def test_merge_group_checks_combined_delta_from_exact_base(repo, tmp_path):
+    write(repo, "scripts/pr_check_scope.py", SCRIPT.read_text(encoding="utf-8"))
+    base = commit(repo)
+    write(repo, "backend/app/gateway/search.py")
+    commit(repo)
+    write(repo, "frontend-hm/src/components/ui/badge.tsx")
+    head = commit(repo)
+    expected = {**dict.fromkeys(COMPONENTS, True), "specialized": ["e2e-tests.yml", "replay-e2e.yml"]}
+    assert workflow_outputs(repo, tmp_path, event="merge_group", base=base, head=head) == expected
+    write(repo, "scripts/pr_check_scope.py", 'print("{}")')
+    assert workflow_outputs(repo, tmp_path, event="merge_group", base=base, head=commit(repo)) == FULL
+
+
+def test_merge_group_rejects_unrelated_base_or_mismatched_checkout(repo, tmp_path):
+    write(repo, "scripts/pr_check_scope.py", SCRIPT.read_text(encoding="utf-8"))
+    common = commit(repo)
+    write(repo, "README.md", "base")
+    base = commit(repo)
+    git(repo, "checkout", "--detach", common)
+    write(repo, "README.md", "head")
+    head = commit(repo)
+    assert workflow_outputs(repo, tmp_path, event="merge_group", base=base, head=head) == FULL
+    git(repo, "checkout", "--detach", base)
+    assert workflow_outputs(repo, tmp_path, event="merge_group", base=common, head=head) == FULL
+
+
+@pytest.mark.parametrize(("source", "integration"), [("ui/dialog.tsx", False), ("workspace/input-box.tsx", True), ("workspace/chats/chat-page.tsx", True)])
+def test_frontend_preview_never_reduces_required_checks(repo, tmp_path, source, integration):
+    write(repo, "scripts/pr_check_scope.py", SCRIPT.read_text(encoding="utf-8"))
+    base = commit(repo)
+    write(repo, "README.md")
+    write(repo, "frontend-hm/AGENTS.md")
+    write(repo, "frontend-hm/src/components/" + source)
+    write(repo, "frontend-hm/tests/e2e/conversation.spec.ts")
+    write(repo, "frontend-hm/tests/unit/components/dialog.dom.test.tsx")
+    head = commit(repo)
+    required = classify(repo, base, head)
+    assert all(required[c] for c in COMPONENTS)
+    assert preview(repo, base, head) == {"frontend": True, "backend": False, "compose": integration, "docker": integration, "specialized": ["e2e-tests.yml", "replay-e2e.yml"]}
+    actual = workflow_outputs(repo, tmp_path, event="pull_request", base=base, head=head)
+    assert actual.pop("preview") == ("integration" if integration else "ui")
+    assert actual == required
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "frontend-hm/src/app/(auth)/login/page.tsx",
+        "frontend-hm/src/core/api/api-client.ts",
+        "frontend-hm/src/components/workspace/workspace-auth-provider.tsx",
+        "frontend-hm/src/components/workspace/connections/setup.tsx",
+        "frontend-hm/playwright.config.ts",
+        "frontend-hm/tests/fixtures/shared.json",
+        "backend/app/gateway/search.py",
+        "contracts/test.json",
+        "frontend-hm/Dockerfile",
+        "unknown.md",
+        ".github/workflows/main-backend.yml",
+        "scripts/check_backend_reuse.py",
+    ],
+)
+def test_preview_keeps_mixed_unknown_and_sensitive_changes_broad(repo, path):
+    write(repo, path)
+    base = commit(repo)
+    (repo / path).unlink()
+    write(repo, "frontend-hm/src/components/ui/dialog.tsx")
+    head = commit(repo)
+    result = preview(repo, base, head)
+    assert all(result[key] for key in COMPONENTS)
+    if path.endswith(("main-backend.yml", "check_backend_reuse.py")):
+        assert result == FULL
+
+
+def test_preview_cannot_drop_browser_or_replay_if_manifest_is_incomplete(repo):
+    write(repo, MANIFEST, json.dumps({"e2e-tests.yml": ["frontend-hm/**"]}))
+    base = commit(repo)
+    write(repo, "frontend-hm/src/components/ui/dialog.tsx")
+    assert preview(repo, base, commit(repo)) == FULL

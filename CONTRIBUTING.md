@@ -372,6 +372,11 @@ suites, plus the specialized checks selected by
 `.github/pr-check-paths.json`. Changes to the selection policy exercise all
 checks. The gate verifies each selected result before reporting success.
 
+The [CI rollout plan](docs/plans/2026-12-12-pr-merge-time.md) explains
+the observation-only frontend scopes, combined merge-group checks, weekly
+retry report and verification before reusing backend results on main.
+Only the required gate determines PR check success.
+
 Triage labels open, ready pull requests when GitHub requests their checks.
 Every four hours it revisits up to twelve open PRs in creation order, rotating
 pages to include forks waiting for approval and PRs with merge conflicts.
