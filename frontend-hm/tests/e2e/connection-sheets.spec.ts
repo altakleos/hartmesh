@@ -558,6 +558,164 @@ test("a catalogue setup guide keeps its link and return address in the supplied 
   ).toBeVisible();
 });
 
+for (const guideLength of [0, 3, 7]) {
+  test(`a ${guideLength}-step company setup keeps its actions in view @phone`, async ({
+    page,
+    isMobile,
+  }) => {
+    const viewports = isMobile
+      ? [
+          { width: 360, height: 640 },
+          { width: 320, height: 568 },
+          { width: 375, height: 667 },
+          { width: 360, height: 480 },
+        ]
+      : [
+          { width: 1280, height: 800 },
+          { width: 768, height: 1024 },
+        ];
+    const mail = exampleService("sample-mail");
+    const calendar = exampleService("sample-calendar");
+    const setup = mail.setup!;
+    const guide = setup.guide!;
+    if (guideLength === 0) {
+      setup.guide = null;
+    } else if (guideLength === 7) {
+      guide.steps.push(
+        ...Array.from({ length: 4 }, (_, index) => ({
+          text: {
+            en: `Confirm the description for option ${index + 1}.`,
+            zh: `确认选项 ${index + 1} 的说明。`,
+          },
+          return_address: false,
+          link: null,
+        })),
+      );
+    }
+    await start(page, { admin: true, services: [mail, calendar] });
+    for (const viewport of viewports) {
+      await test.step(`${viewport.width} × ${viewport.height}`, async () => {
+        await page.setViewportSize(viewport);
+        await page.goto(settingsPath);
+        await page
+          .getByRole("button", { name: "Services", exact: true })
+          .click();
+        await page
+          .getByRole("dialog", { name: "Services" })
+          .getByRole("listitem")
+          .filter({ has: page.getByText(mail.name, { exact: true }) })
+          .getByRole("button", { name: "Set up" })
+          .click();
+        const dialog = page.getByRole("dialog", {
+          name: "Set up Sample Calendar and Sample Mail",
+        });
+        const title = dialog.getByRole("heading");
+        const cancel = dialog.getByRole("button", { name: "Cancel" });
+        const save = dialog.getByRole("button", { name: "Save" });
+        await expect(dialog.locator("ol > li")).toHaveCount(guideLength);
+        await expect(title).toBeInViewport({ ratio: 1 });
+        await expect(cancel).toBeInViewport({ ratio: 1 });
+        await expect(save).toBeInViewport({ ratio: 1 });
+
+        const body = dialog.getByRole("form");
+        const clientSecret = dialog.getByLabel("Client secret");
+        if (guideLength === 7) {
+          const link = dialog.getByRole("link");
+          const returnAddress = dialog.getByRole("textbox", {
+            name: "Return address",
+          });
+          await expect(returnAddress).toBeFocused();
+          await page.keyboard.press("Shift+Tab");
+          await expect(link).toBeFocused();
+          for (const target of [
+            returnAddress,
+            dialog.getByRole("button", { name: "Copy" }),
+            dialog.getByLabel("Client ID"),
+            clientSecret,
+            cancel,
+            save,
+          ]) {
+            await page.keyboard.press("Tab");
+            await expect(target).toBeFocused();
+            await expect(target).toBeInViewport({ ratio: 1 });
+          }
+          await expect
+            .poll(() => body.evaluate((element) => element.scrollTop))
+            .toBeGreaterThan(0);
+        } else {
+          await clientSecret.scrollIntoViewIfNeeded();
+        }
+        await expect(clientSecret).toBeInViewport({ ratio: 1 });
+        expect(
+          await body.evaluate(
+            (element) => element.scrollWidth - element.clientWidth,
+          ),
+        ).toBe(0);
+        await expect(title).toBeInViewport({ ratio: 1 });
+        await expect(cancel).toBeInViewport({ ratio: 1 });
+        await expect(save).toBeInViewport({ ratio: 1 });
+
+        const overflow = await dialog.evaluate((element) => ({
+          horizontal: element.scrollWidth - element.clientWidth,
+          vertical: element.scrollHeight - element.clientHeight,
+          bodyHorizontal:
+            document.documentElement.scrollWidth - window.innerWidth,
+        }));
+        expect(overflow).toEqual({
+          horizontal: 0,
+          vertical: 0,
+          bodyHorizontal: 0,
+        });
+      });
+    }
+  });
+}
+
+test("a long text-only confirmation can be scrolled by keyboard @phone", async ({
+  page,
+}) => {
+  const calendar = exampleService("sample-calendar");
+  calendar.company = { ...connected, can_cancel_at_service: false };
+  calendar.disconnect_note = {
+    personal: null,
+    company: {
+      en: Array(24)
+        .fill(
+          "The company can renew this connection from its Sample Calendar account.",
+        )
+        .join(" "),
+      zh: "公司可以在其示例日历账户中续订此连接。".repeat(24),
+    },
+  };
+  await start(page, { admin: true, services: [calendar] });
+  await page.setViewportSize({ width: 360, height: 480 });
+  await page.goto(settingsPath);
+  await page
+    .getByRole("button", { name: "Company connections", exact: true })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Company connections", exact: true })
+    .getByRole("button", { name: "Disconnect", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Disconnect Sample Calendar?",
+    exact: true,
+  });
+  const region = dialog.getByRole("form", {
+    name: "Disconnect Sample Calendar?",
+  });
+  await expect(region).toHaveAttribute("tabindex", "0");
+  const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
+  await cancel.focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(region).toBeFocused();
+  await page.keyboard.press("PageDown");
+  await expect
+    .poll(() => region.evaluate((node) => node.scrollTop))
+    .toBeGreaterThan(0);
+  await expect(cancel).toBeInViewport({ ratio: 1 });
+});
+
 for (const administrator of [false, true]) {
   test(`a removed service offers only disconnection for the ${administrator ? "administrator" : "member"} @phone`, async ({
     page,

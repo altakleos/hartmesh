@@ -438,6 +438,7 @@ identity and legacy selection (other routes 503). Retain real outage checks per
 the [runtime contract](../docs/RUNTIME_PRODUCT_IDENTITY.md).
 
 An admitted composer send anchors its visible human row until reader input.
+Keyboard Stop returns focus when the same composer is ready and focus has not moved elsewhere.
 History, replay and busy-run inputs never initiate that anchor.
 
 All devices share `components/workspace/file-browser` for workspace and agent Files.
@@ -453,7 +454,8 @@ answerer. Retry the same transport request. A new answerer needs a new click.
 
 Settings scopes section and dialog history to its URL. The data export sheet can
 stand alone in history. Connections reads the catalogue and uses the shared
-service tile with plain text.
+service tile with plain text. Action dialogs scroll only the form between title
+and footer.
 [Settings and Connections guidance](../docs/repository-guidance-details.md#workspace-ui).
 
 PeoplePicker follows the discovery mode for its hint, keyboard and debounce.

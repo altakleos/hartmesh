@@ -1,15 +1,24 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+
 import { expect, test, type Page } from "@playwright/test";
 
 import { textOfMessage } from "@/core/threads/utils";
 
 import {
+  MOCK_RUN_ID,
   MOCK_THREAD_ID,
   mockLangGraphAPI,
   type MockThread,
 } from "./utils/mock-api";
+import {
+  acceptStreamRequest,
+  connectRunStream,
+} from "./utils/run-stream-fixture";
 
 const question = "Can we deliver the spare parts on Monday?";
 const stopped = "You stopped this before a reply began.";
+const partial = "I found two boxes of spare parts.";
 const newChat = "/workspace/chats/new";
 const existingChat = `/workspace/chats/${MOCK_THREAD_ID}`;
 
@@ -70,7 +79,153 @@ async function holdFirstAnswer(page: Page) {
   return { submissions, cancellations, release, messages };
 }
 
+async function holdStreamingAnswer(
+  page: Page,
+  controller: Awaited<ReturnType<typeof holdFirstAnswer>>,
+) {
+  const answer = { type: "ai" as const, id: "parts-answer", content: partial };
+  await page.route(
+    `**/api/threads/${MOCK_THREAD_ID}/messages/page**`,
+    (route) =>
+      route.fulfill({
+        json: {
+          has_more: false,
+          next_before_seq: null,
+          data: [
+            ...controller.messages,
+            ...(controller.cancellations.length
+              ? [
+                  { type: "human", id: "parts-question", content: question },
+                  { ...answer, additional_kwargs: { turn_outcome: "stopped" } },
+                ]
+              : []),
+          ].map((content, index) => ({
+            content,
+            seq: index + 1,
+            run_id: index < 2 ? "earlier-run" : MOCK_RUN_ID,
+            metadata: { caller: "lead_agent" },
+            created_at: "2026-02-01T12:00:00Z",
+          })),
+        },
+      }),
+  );
+  const server = createServer((request, response) => {
+    if (!acceptStreamRequest(request, response)) return;
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer) => {
+      chunks.push(chunk);
+    });
+    request.on("end", () => {
+      const payload = JSON.parse(Buffer.concat(chunks).toString()) as {
+        input: { messages: unknown[] };
+      };
+      response.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Content-Location": `/api/threads/${MOCK_THREAD_ID}/runs/${MOCK_RUN_ID}`,
+      });
+      response.write(`: ${" ".repeat(4096)}\n\n`);
+      response.write(
+        `event: metadata\ndata: ${JSON.stringify({ run_id: MOCK_RUN_ID, thread_id: MOCK_THREAD_ID })}\n\n`,
+      );
+      response.write(
+        `event: values\ndata: ${JSON.stringify({
+          messages: [...payload.input.messages, answer],
+        })}\n\n`,
+      );
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await connectRunStream(
+    page,
+    `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+  );
+  return async () => {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  };
+}
+
 test.use({ reducedMotion: "reduce" });
+
+for (const phase of ["waiting", "streaming"] as const) {
+  for (const press of ["keyboard", "pointer"] as const) {
+    test(
+      `${press} Stop while ${phase} gives focus back only to a keyboard reader`,
+      { tag: "@phone" },
+      async ({ page }, testInfo) => {
+        const controller = await holdFirstAnswer(page);
+        const endStream =
+          phase === "streaming"
+            ? await holdStreamingAnswer(page, controller)
+            : undefined;
+        const composer = page.getByRole("textbox", {
+          name: "Message",
+          exact: true,
+        });
+        try {
+          await page.goto(phase === "streaming" ? existingChat : newChat);
+          await composer.fill(question);
+          await page.getByRole("button", { name: "Send", exact: true }).click();
+          if (phase === "streaming") {
+            await expect(
+              page.getByText(partial, { exact: true }),
+            ).toBeVisible();
+          } else {
+            await expect.poll(() => controller.submissions).toEqual([question]);
+          }
+          const stop = page.getByRole("button", { name: "Stop", exact: true });
+          const composerFocus = await page.evaluateHandle(() => {
+            const activity = { receivedFocus: false };
+            document.addEventListener("focusin", ({ target }) => {
+              if (
+                target instanceof Element &&
+                target.matches("[data-message-box]")
+              ) {
+                activity.receivedFocus = true;
+              }
+            });
+            return activity;
+          });
+          if (press === "keyboard") {
+            await stop.focus();
+            await page.keyboard.press("Enter");
+            await expect(composer).toBeFocused({ timeout: 1000 });
+          } else if (testInfo.project.use.hasTouch) {
+            await stop.tap();
+          } else {
+            await stop.click();
+          }
+          const notice = page.getByRole("status").filter({
+            hasText:
+              phase === "streaming" ? "You stopped this reply." : stopped,
+          });
+          await expect(notice).toBeVisible();
+          await expect(notice).toHaveCount(1);
+          await expect(stop).toHaveCount(0);
+          if (press === "keyboard") {
+            await expect(
+              page
+                .locator('[data-slot="input-group"]')
+                .filter({ has: composer }),
+            ).toHaveCSS("outline-width", "2px");
+            await page.keyboard.type("Check Tuesday instead.");
+            await expect(composer).toHaveValue("Check Tuesday instead.");
+          } else {
+            await expect(composer).not.toBeFocused();
+            expect(
+              await composerFocus.evaluate(
+                (activity) => activity.receivedFocus,
+              ),
+            ).toBe(false);
+          }
+        } finally {
+          controller.release();
+          await endStream?.();
+        }
+      },
+    );
+  }
+}
 
 for (const path of [newChat, existingChat]) {
   test(
