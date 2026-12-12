@@ -9,7 +9,7 @@ from _run_output_capture_test_support import capture_environment as capture_envi
 from _run_output_capture_test_support import output_store as output_store
 from _telegram_bot_test_support import update_payload
 from _telegram_compose_turn_support import PERSON, _delivered, render_compose_config
-from _telegram_work_worker_support import installed_worker
+from _telegram_work_worker_support import deny_route, installed_worker
 from sqlalchemy import select
 from telegram import Update
 from test_telegram_retained_management_refusals import button, tap
@@ -28,8 +28,19 @@ from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, Agent
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramInboundMarkRow, TelegramOutboxRow
 from deerflow.spaces.contract import PrincipalRef
 
-STOP_LOSSES = ["runs:cancel", "agents:write", "inspect", "paused", "manage", "restore"]
-STOP_CASES = [("callback", loss) for loss in STOP_LOSSES] + [("command", loss) for loss in ("runs:cancel", "inspect", "paused", "sealed-inspect", "sealed-preview-inspect", "delayed-inspect")]
+# Both entries reach the same saved Stop authorization. Keep the distinct
+# requester, restored-authority, pending-delivery and deadline paths intact.
+STOP_CASES = [
+    ("callback", "agents:write"),
+    ("callback", "paused"),
+    ("callback", "manage"),
+    ("callback", "restore"),
+    ("command", "runs:cancel"),
+    ("command", "inspect"),
+    ("command", "sealed-inspect"),
+    ("command", "sealed-preview-inspect"),
+    ("command", "delayed-inspect"),
+]
 
 
 @pytest.mark.asyncio
@@ -50,12 +61,13 @@ async def test_saved_stop_reports_current_permission(capture_environment, monkey
         original = await WorkExecution(human.work).reserve(
             execution=execution, work_id=work["id"], request=ActivateWork(operation_id=uuid4().hex, expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"])
         )
-        assert await e.channel.handle_update(Update.de_json(update_payload(7020, message_id=7020, account=PERSON, text="/work"), e.channel.bot))
-        await e.channel._drain_ingress()
-        await asyncio.wait_for(_delivered(e.e, e.host, e.clock), 30)
-        await tap(e, await button(e, "work_details", target=work["id"]), 7021)
-        await asyncio.wait_for(_delivered(e.e, e.host, e.clock), 30)
-        control = await button(e, "stop_attempt", target=original.attempt_id)
+        if entry == "callback":
+            assert await e.channel.handle_update(Update.de_json(update_payload(7020, message_id=7020, account=PERSON, text="/work"), e.channel.bot))
+            await e.channel._drain_ingress()
+            await asyncio.wait_for(_delivered(e.e, e.host, e.clock), 30)
+            await tap(e, await button(e, "work_details", target=work["id"]), 7021)
+            await asyncio.wait_for(_delivered(e.e, e.host, e.clock), 30)
+            control = await button(e, "stop_attempt", target=original.attempt_id)
         check, captured = e.host.acts.check, []
         async with e.e.sf() as reader:
             revision = (await reader.get(AgentWorkRow, work["id"])).revision
@@ -76,15 +88,9 @@ async def test_saved_stop_reports_current_permission(capture_environment, monkey
                 capability = "runs:cancel" if loss in {"sealed-inspect", "sealed-preview-inspect", "restore"} else loss
                 if ":" in capability:
                     from deerflow.config.app_config import peek_loaded_app_config
-                    from deerflow.config.authorization_config import AuthorizationConfig
 
-                    policy = {"routes": {"allow": "*", "deny": [capability]}}
                     restore_authorization = peek_loaded_app_config().authorization
-                    monkeypatch.setattr(
-                        peek_loaded_app_config(),
-                        "authorization",
-                        AuthorizationConfig.model_validate({"enabled": True, "provider": {"use": "deerflow.authz.rbac:RbacAuthorizationProvider", "config": {"roles": {"admin": policy, "user": policy}}}}),
-                    )
+                    deny_route(monkeypatch, capability)
             result = await check(identity, **kwargs)
             if restore_authorization is not None and loss in {"restore", "sealed-preview-inspect"}:
                 assert result.state == "refused" and result.reason == "ceiling" and result.attempts == 0

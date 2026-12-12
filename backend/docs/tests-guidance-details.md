@@ -4,6 +4,18 @@ Detail moved out of `backend/tests/AGENTS.md` so it stays within the budgets in 
 
 ## Telegram repository tests
 
+Test Telegram Work refusal decisions in `test_telegram_work_refusal_decisions.py`.
+Exercise grant, lifecycle and route changes against one bound account per
+dialect. Check invalid intent fields, exact routes and supersession timestamps
+directly. Use the same recorded SDK cases in ordinary and strict I/O tests.
+For management, cover every pair of action, authority loss and revocation
+timing. Check the saved body after admission and the absence of an act before
+admission. For Stop, keep both entry points, the native reservation, foreign
+requester, restored authority, sealed reply and delayed delivery checks.
+For Start, keep the real final delivery races and pending and sent replays.
+Use independent worker databases. Batch only SQLite schema creation inside
+the setup transaction so each worker can still use independent WAL readers.
+
 Repository tests use `_telegram_repository_test_support.py` with isolated real
 SQLite/PostgreSQL databases, disk-backed fixtures and no runtime bootstrap.
 Build the empty SQLite schema in one transaction per worker and close the

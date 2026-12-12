@@ -11,6 +11,7 @@ from _telegram_repository_test_support import db as db
 from test_telegram_inbox_unanswered_replacement import test_sealed_reply_replacement_preserves_delivery_custody as replacement
 from test_telegram_retained_management_ownership import MANAGEMENT_OWNERS
 from test_telegram_retained_management_ownership import test_retained_management_preserves_real_owners as ownership
+from test_telegram_retained_management_refusals import MANAGEMENT_CASES
 from test_telegram_retained_management_refusals import test_management_prompt_dependency_precedes_delivery as dependency
 from test_telegram_retained_management_refusals import test_retained_management_reports_current_denial as management
 from test_telegram_retained_stop_all import test_stop_all_waits_for_each_actual_refusal_delivery as stop_all
@@ -20,9 +21,7 @@ from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["edit", "cancel"])
-@pytest.mark.parametrize("loss", ["manage", "access", "paused", "capability"])
-@pytest.mark.parametrize("admitted", [True, False])
+@pytest.mark.parametrize("admitted,loss,kind", MANAGEMENT_CASES)
 async def test_retained_management_refusal(capture_environment, monkeypatch, tmp_path, kind, loss, admitted):
     await management(capture_environment, monkeypatch, tmp_path, kind, loss, admitted)
 
