@@ -49,6 +49,27 @@ const form = [
     },
   },
 ];
+const freeText = [
+  question,
+  form[1],
+  {
+    type: "tool",
+    id: "answer-input",
+    name: "ask_clarification",
+    tool_call_id: "clarify",
+    content: "Where should the delivery go?",
+    artifact: {
+      human_input: {
+        version: 1,
+        kind: "human_input_request",
+        source: "ask_clarification",
+        request_id: "clarification:clarify",
+        input_mode: "free_text",
+        question: "Where should the delivery go?",
+      },
+    },
+  },
+];
 async function setup(page: Page, messages: unknown[], initiallyPinned = false) {
   const metadata = { deerflow_pinned: initiallyPinned };
   mockLangGraphAPI(page, {
@@ -139,6 +160,26 @@ for (const initiallyPinned of [false, true]) {
         name: initiallyPinned ? "Unpin chat" : "Pin chat",
         exact: true,
       });
+      await expect(initial).toBeVisible();
+      const spacing = await initial.evaluate((row) => {
+        const menu = row.closest('[data-slot="dialog-content"]');
+        const buttons = Array.from(menu?.querySelectorAll("button") ?? []);
+        const index = buttons.indexOf(row as HTMLButtonElement);
+        const current = row.getBoundingClientRect().top;
+        return {
+          before: current - buttons[index - 1]!.getBoundingClientRect().top,
+          after: buttons[index + 1]!.getBoundingClientRect().top - current,
+        };
+      });
+      expect(
+        Math.abs(spacing.before - spacing.after),
+        `Row spacing before pin is ${spacing.before}px and after pin is ${spacing.after}px`,
+      ).toBeLessThan(1);
+      await expect(
+        menu
+          .locator(".invisible")
+          .filter({ hasText: /This chat could not be/ }),
+      ).toHaveCount(0);
       const point = await centerOf(initial);
       const press = () =>
         info.project.name.endsWith("-phone")
@@ -197,31 +238,30 @@ test(
     const submit = card.getByRole("button", { name: "Submit", exact: true });
     await checkbox.check();
     await notes.fill("Leave it at the side door.");
-    // Let Playwright wait for the button to settle before the first press.
-    // Replay its actual coordinates after the refusal.
-    await submit.evaluate((button) => {
-      button.addEventListener(
-        "pointerdown",
-        (event) => {
-          const { clientX, clientY } = event as PointerEvent;
-          button.setAttribute("data-pressed-x", String(clientX));
-          button.setAttribute("data-pressed-y", String(clientY));
-        },
-        { once: true },
-      );
-    });
+    await expectAnswerCardSpacing(card, submit);
+    await notes.blur();
+    const conversation = page.getByRole("region", { name: "Conversation" });
+    await conversation.press("End");
+    await expect
+      .poll(() =>
+        conversation.evaluate((region) => {
+          const scroller = region.parentElement!;
+          return (
+            scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop
+          );
+        }),
+      )
+      .toBeLessThanOrEqual(1);
+    // Scroll to the answer before pressing at a fixed point. Locator-based
+    // clicks can scroll it again and hide changes to what that point hits.
+    const point = await centerOf(submit);
     const phone = info.project.name.endsWith("-phone");
-    if (phone) await submit.tap();
-    else await submit.click();
-    const x = await submit.getAttribute("data-pressed-x");
-    const y = await submit.getAttribute("data-pressed-y");
-    expect(x).not.toBeNull();
-    expect(y).not.toBeNull();
-    const point = { x: Number(x), y: Number(y) };
     const press = () =>
       phone
         ? page.touchscreen.tap(point.x, point.y)
         : page.mouse.click(point.x, point.y);
+    expect(await coversPoint(submit, point)).toBe(true);
+    await press();
     const failure = card.getByRole("alert");
     await expect(failure).toHaveText("Your answer was not sent. Try again.");
     expect(
@@ -238,6 +278,59 @@ test(
     expect(sends).toBe(2);
   },
 );
+
+async function expectAnswerCardSpacing(card: Locator, submit: Locator) {
+  await expect(submit).toBeVisible();
+  const spacing = await card.evaluate((element) => {
+    const card = element.getBoundingClientRect();
+    const title = element.querySelector("h2")!.getBoundingClientRect();
+    const submit = element
+      .querySelector('button[type="submit"]')!
+      .getBoundingClientRect();
+    return { top: title.top - card.top, bottom: card.bottom - submit.bottom };
+  });
+  expect(
+    Math.abs(spacing.top - spacing.bottom),
+    `The card has ${spacing.top}px of top padding and ${spacing.bottom}px below Submit`,
+  ).toBeLessThanOrEqual(4);
+  await expect(
+    card.locator(".invisible").filter({ hasText: "Your answer was not sent." }),
+  ).toHaveCount(0);
+}
+
+test("a text answer leaves no empty space and keeps Submit reachable after refusal @phone", async ({
+  page,
+}, info) => {
+  await setup(page, freeText);
+  let sends = 0;
+  await page.route("**/api/langgraph/**/runs/stream", (route) => {
+    sends += 1;
+    if (sends === 1)
+      return route.fulfill({ status: 409, json: { detail: server } });
+    const input = route.request().postDataJSON().input;
+    return handleRunStream(route, {}, [...freeText, ...input.messages]);
+  });
+  await page.goto(path);
+  const card = page.getByTestId("human-input-card");
+  const text = card.getByRole("textbox", { name: "Other answer" });
+  const submit = card.getByRole("button", { name: "Submit", exact: true });
+  await text.fill("Leave the delivery at the side door.");
+  await expectAnswerCardSpacing(card, submit);
+  const point = await centerOf(submit);
+  const press = () =>
+    info.project.name.endsWith("-phone")
+      ? page.touchscreen.tap(point.x, point.y)
+      : page.mouse.click(point.x, point.y);
+  expect(await coversPoint(submit, point)).toBe(true);
+  await press();
+  const failure = card.getByRole("alert");
+  await expect(failure).toHaveText("Your answer was not sent. Try again.");
+  expect(await coversPoint(submit, point)).toBe(true);
+  await expect(text).toHaveValue("Leave the delivery at the side door.");
+  await press();
+  await expect(failure).toHaveCount(0);
+  expect(sends).toBe(2);
+});
 
 test("an earlier page can be retried without hiding the open conversation", async ({
   page,

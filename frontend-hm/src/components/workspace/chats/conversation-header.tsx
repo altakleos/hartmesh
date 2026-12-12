@@ -396,35 +396,37 @@ export function ConversationHeader({
                   >
                     {t.common.rename}
                   </ConversationActionRow>
-                  <ConversationActionRow
-                    icon={pinned ? <PinOff /> : <Pin />}
-                    disabled={pin.isPending}
-                    onClick={() =>
-                      pin.mutate(
-                        { threadId, pinned: !pinned },
-                        {
-                          onSuccess: () => setPinFailure(null),
-                          onError: (_error, { pinned }) =>
-                            setPinFailure(pinned),
-                        },
-                      )
-                    }
-                  >
-                    {pinned ? t.chats.unpinChat : t.chats.pinChat}
-                  </ConversationActionRow>
-                  {/* Reserve the localized line so the bottom sheet does not move the row. */}
-                  <p
-                    aria-hidden={pinFailure === null || undefined}
-                    className={cn(
-                      "text-destructive px-3 pb-2 text-sm",
-                      pinFailure === null && "invisible",
+                  <div className={cn(pinFailure !== null && "grid")}>
+                    <ConversationActionRow
+                      icon={pinned ? <PinOff /> : <Pin />}
+                      className={cn(
+                        pinFailure !== null &&
+                          "col-start-1 row-start-1 items-start pt-3",
+                      )}
+                      disabled={pin.isPending}
+                      onClick={() =>
+                        pin.mutate(
+                          { threadId, pinned: !pinned },
+                          {
+                            onSuccess: () => setPinFailure(null),
+                            onError: (_error, { pinned }) =>
+                              setPinFailure(pinned),
+                          },
+                        )
+                      }
+                    >
+                      {pinned ? t.chats.unpinChat : t.chats.pinChat}
+                    </ConversationActionRow>
+                    {/* The alert expands the same button without becoming a hit target. */}
+                    {pinFailure !== null && (
+                      <p
+                        className="text-destructive pointer-events-none col-start-1 row-start-1 ms-9 me-2 mt-9 pb-2 text-sm [overflow-wrap:anywhere]"
+                        role="alert"
+                      >
+                        {pinFailure ? t.chats.pinFailed : t.chats.unpinFailed}
+                      </p>
                     )}
-                    role={pinFailure === null ? undefined : "alert"}
-                  >
-                    {(pinFailure ?? !pinned)
-                      ? t.chats.pinFailed
-                      : t.chats.unpinFailed}
-                  </p>
+                  </div>
                 </>
               )}
               {sharing.allowed && (

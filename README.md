@@ -4058,8 +4058,9 @@ Use Show the steps to see the work behind an answer. Wide tables keep their
 first column in view, and returned files have separate open and download controls.
 A conversation that fails to load offers a reload action in place of the message box.
 If an earlier page fails to load, try again above the messages you can already
-read. Pinning failures stay in the conversation menu. A failed answer stays
-beside its question with your choices and text preserved.
+read. Pin and unpin failures appear in the pressed menu row. A failed answer
+stays beside its question with your choices and text preserved. The failure
+message appears only after a refusal and the same control remains pressable.
 
 While a response streams, reasoning-only messages stay in the processing panel, including Anthropic thinking blocks. Once answer content arrives alongside reasoning, it appears in an assistant bubble.
 
