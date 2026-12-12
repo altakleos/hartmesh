@@ -3997,6 +3997,8 @@ Click or tap an empty part of the message box to focus the draft, including when
 
 If you press Stop before a reply begins, the conversation offers Ask again under
 your message. Reloading a stopped New chat restores the text as a draft.
+When you activate Stop with the keyboard, focus returns to the message box
+after the reply stops so you can continue typing.
 If a send fails while you are typing a new draft, the message box puts the
 failed message first and keeps the new text below it.
 
