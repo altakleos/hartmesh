@@ -85,12 +85,27 @@ push runs the fallback suites.
 
 ## 3. Qualify the integrated candidate
 
-Activate only after the workflow is on main. Save the original ruleset.
-In one update on the exact main ref, require a PR, the GitHub Actions
-**Queue gate** and a merge queue with no bypass actors. Use merge commits,
-one build and one merge at a time, ALLGREEN and a 240-minute response
-timeout. The integrated revision provides freshness. See
-[GitHub's merge queue semantics](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue).
+HartMesh enabled the [main merge queue](https://github.com/altakleos/hartmesh/queue/main)
+on December 12, 2026, after [#760](https://github.com/altakleos/hartmesh/pull/760)
+passed all 63 jobs. The [main ruleset](https://github.com/altakleos/hartmesh/rules/28618882)
+requires a PR, the GitHub Actions **Queue gate** and the queue, with no bypass
+actors. It uses merge commits, one build and one merge at a time, ALLGREEN
+and a 240-minute response timeout. The integrated revision provides freshness.
+See [GitHub's merge queue semantics](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue).
+
+### Submit and follow a change
+
+1. Mark the PR ready, wait for **Queue gate** and finish review. For an
+   existing branch missing that context, merge the latest main into the branch
+   and push to start the current workflow.
+2. Select **Merge when ready**. From the reviewed branch, the CLI equivalent
+   after admission is `gh pr merge --match-head-commit "$(git rev-parse HEAD)"`.
+3. Follow the queue entry to its **Pull request checks** run. The event is
+   `merge_group`. A failed candidate leaves the queue. Inspect that run,
+   resolve the failure and requeue the reviewed head.
+4. After merge, inspect **Main checks and backend regression** for that commit.
+   Its evidence job links the integrated run when verification succeeds.
+   An independent **Compose instances** run is expected.
 
 Fast admission requires active branch rules for all three protections from
 the same ruleset. Policy changes keep full checks. A merge group always
@@ -99,10 +114,13 @@ suites. Validate the checkout SHA and base ancestry. A failed predecessor
 requires a new candidate. Never use an admission as a group result.
 Measure admission latency separately in the weekly report.
 
-Verify the active branch rules, queue configuration, admission, group run
-and main evidence after activation. Existing open branches need the new
-workflow and a fresh event. On regression, atomically restore the original
-strict app-bound **PR gate** rule before accepting further merges. Queue
+### Roll back if qualification fails
+
+Pause new entries and drain the queue. In one update to the main ruleset,
+restore the strict **PR gate** required check bound to GitHub Actions (app
+15368) and remove the queue requirement. Keep the PR requirement and empty
+bypass list. Verify the active rules with
+`gh api repos/altakleos/hartmesh/rules/branches/main`. Queue
 admissions carry a different name and cannot satisfy that rule. Refresh
 open PRs against the base for a full qualification after rollback.
 
