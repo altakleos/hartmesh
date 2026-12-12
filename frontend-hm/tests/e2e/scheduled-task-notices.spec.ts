@@ -120,6 +120,127 @@ const longNotice = {
   title: "Monthly inventory and stock count ".repeat(4).slice(0, 130),
 };
 
+for (const { width, height, scroll } of [
+  { width: 320, height: 568 },
+  { width: 360, height: 640 },
+  { width: 375, height: 667 },
+  { width: 1280, height: 800 },
+  { width: 320, height: 568, scroll: true },
+]) {
+  test(
+    `keeps the starter cards still as the task notice arrives and goes at ${width}px${scroll ? " after scrolling" : ""}`,
+    { tag: "@phone" },
+    async ({ page, hasTouch }) => {
+      const touch = width < 768;
+      test.skip(hasTouch !== touch, "Uses the matching input device");
+      await page.setViewportSize({ width, height });
+      let notices = [longNotice];
+      await installRoutes(
+        page,
+        () => notices,
+        () => {
+          notices = [];
+        },
+      );
+      let releaseNotices!: () => void;
+      const arrival = new Promise<void>((resolve) => {
+        releaseNotices = resolve;
+      });
+      await page.route("**/api/scheduled-tasks/notices", async (route) => {
+        await arrival;
+        await route.fallback();
+      });
+      await page.addInitScript(() => {
+        Object.defineProperty(window, "SpeechRecognition", {
+          configurable: true,
+          value: class SpeechRecognition {},
+        });
+      });
+      await page.route("**/api/v1/auth/preferences", (route) =>
+        route.fulfill({ json: { first_reply_completed: false } }),
+      );
+      await page.goto("/workspace/chats/new");
+      const heading = page.getByRole("heading", { name: "New chat" });
+      const starters = page
+        .getByTestId("new-chat-starters")
+        .getByRole("button");
+      const composer = page.getByRole("textbox", { name: "Message" });
+      const box = composer.locator("xpath=ancestor::form");
+      const send = box.getByRole("button", { name: "Send", exact: true });
+      const banner = page.getByTestId("scheduled-task-notices");
+      await expect(starters).toHaveCount(3);
+      const controls = [heading, ...(await starters.all()), box, send];
+
+      const positions = async () => {
+        await expect(box).toBeInViewport({ ratio: 1 });
+        await expect(send).toBeInViewport({ ratio: 1 });
+        return Promise.all(controls.map((control) => control.boundingBox()));
+      };
+      const compare = (
+        before: Awaited<ReturnType<typeof positions>>,
+        after: Awaited<ReturnType<typeof positions>>,
+        action: string,
+      ) => {
+        for (const [index, rect] of before.entries()) {
+          const later = after[index]!;
+          expect
+            .soft(
+              Math.hypot(later.x - rect!.x, later.y - rect!.y),
+              `${action}: position of control ${index}`,
+            )
+            .toBeLessThanOrEqual(2);
+        }
+      };
+
+      await expect(heading).toBeVisible();
+      await expect(banner).toHaveCount(0);
+      // Wait two seconds after New chat is ready before answering its request.
+      await page.waitForTimeout(2000);
+      const before = await positions();
+      releaseNotices();
+      const dismiss = banner.getByRole("button", { name: "Dismiss" });
+      await expect(dismiss).toBeInViewport({ ratio: 1 });
+      const shown = await positions();
+      compare(before, shown, "Notice appears");
+
+      if (scroll) {
+        const lastCard = page.getByRole("button", { name: /^Type a question/ });
+        await expect(lastCard).not.toBeInViewport({ ratio: 1 });
+        await lastCard.scrollIntoViewIfNeeded();
+        await expect(lastCard).toBeInViewport({ ratio: 1 });
+      }
+      const beforeClose = scroll ? await positions() : shown;
+      const buttonBounds = (await dismiss.boundingBox())!;
+      const point = {
+        x: buttonBounds.x + buttonBounds.width / 2,
+        y: buttonBounds.y + buttonBounds.height / 2,
+      };
+      if (hasTouch) await page.touchscreen.tap(point.x, point.y);
+      else await page.mouse.click(point.x, point.y);
+      await expect(banner).toHaveCount(0);
+      const closed = await positions();
+      compare(beforeClose, closed, "Notice closes");
+      const controlAtPoint = await page
+        .getByTestId("new-chat-starters")
+        .evaluate((list, { x, y }) => {
+          const button = document.elementFromPoint(x, y)?.closest("button");
+          return Array.from(list.querySelectorAll("button")).findIndex(
+            (starter) => starter === button,
+          );
+        }, point);
+      if (controlAtPoint !== -1) {
+        const index = controlAtPoint + 1;
+        expect
+          .soft(
+            Math.abs(closed[index]!.y - beforeClose[index]!.y),
+            "A starter uncovered at the Dismiss point stays in place",
+          )
+          .toBeLessThanOrEqual(2);
+      }
+    },
+  );
+}
+
 const longDraft = Array.from(
   { length: 15 },
   (_, index) => `Check the stock in aisle ${index + 1}.`,
