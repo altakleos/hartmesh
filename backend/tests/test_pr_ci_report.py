@@ -89,3 +89,25 @@ def test_shard_report_compares_cost_and_failure_counts_without_parameter_values(
     assert "Telegram | 3 | 1 | 1 | 4.0 | 80.0%" in summary
     assert "Other | 1 | 0 | 1 | 1.0 | 20.0%" in summary
     assert "private" not in summary
+
+
+@pytest.mark.parametrize("errors", [1, 3])
+def test_report_retries_transient_metadata_reads_but_never_hides_a_missing_page(report, monkeypatch, errors):
+    import subprocess
+
+    calls = []
+
+    def request(command, **kwargs):
+        calls.append(command)
+        if len(calls) <= errors:
+            raise subprocess.CalledProcessError(1, command, stderr=b"gh: Server Error (HTTP 502)")
+        return b'{"jobs":[]}'
+
+    monkeypatch.setattr(report.subprocess, "check_output", request)
+    monkeypatch.setattr(report.time, "sleep", lambda seconds: None)
+    if errors == 3:
+        with pytest.raises(subprocess.CalledProcessError):
+            report.read_page("owner/repo", "actions/runs")
+    else:
+        assert report.read_page("owner/repo", "actions/runs") == {"jobs": []}
+    assert calls == [["gh", "api", "repos/owner/repo/actions/runs"]] * min(errors + 1, 3)

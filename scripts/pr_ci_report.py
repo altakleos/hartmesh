@@ -7,6 +7,7 @@ import re
 import statistics
 import subprocess
 import sys
+import time
 import xml.etree.ElementTree as ET
 from collections import Counter
 from datetime import UTC, datetime, timedelta
@@ -168,6 +169,23 @@ def shard_summary(paths):
         )
 
 
+def read_page(repository, endpoint):
+    """Retry a transient GitHub read, never a test or a partial report."""
+    command = ["gh", "api", f"repos/{repository}/{endpoint}"]
+    for attempt in range(3):
+        try:
+            return json.loads(
+                subprocess.check_output(command, timeout=30, stderr=subprocess.PIPE)
+            )
+        except subprocess.CalledProcessError as exc:
+            if attempt == 2 or not re.search(rb"HTTP 50[234]\b", exc.stderr or b""):
+                raise
+        except subprocess.TimeoutExpired:
+            if attempt == 2:
+                raise
+        time.sleep(2**attempt)
+
+
 def main():
     if len(sys.argv) > 2 and sys.argv[1] == "--junit":
         shard_summary(sys.argv[2:])
@@ -175,11 +193,7 @@ def main():
     repository = os.environ["GITHUB_REPOSITORY"]
 
     def api(endpoint):
-        return json.loads(
-            subprocess.check_output(
-                ["gh", "api", f"repos/{repository}/{endpoint}"], timeout=30
-            )
-        )
+        return read_page(repository, endpoint)
 
     now = datetime.now(UTC)
     since = (now - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
