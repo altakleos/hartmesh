@@ -79,16 +79,23 @@ async def test_terminal_tool_task_quota_is_http_409_and_keeps_task_unchanged(quo
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "task_quota_exceeded"
     assert response.json()["detail"]["params"] == {"limit": 20}
-    assert "20 live conversation-created" in response.json()["detail"]["message"]
+    assert "20 active scheduled tasks" in response.json()["detail"]["message"]
     assert await repo.get("old-terminal", user_id=owner) == before
 
 
 @pytest.mark.asyncio
-async def test_paused_tool_task_resumes_successfully_at_full_quota(quota_routes):
+async def test_paused_tool_task_resumes_only_while_a_slot_is_free(quota_routes):
     client, repo, owner = quota_routes
     for index in range(20):
         await create_task(repo, owner, f"active-{index}")
     await repo.update("active-0", user_id=owner, updates={"status": "paused"})
+    await create_task(repo, owner, "replacement", tool_created=False)
+    before = await repo.get("active-0", user_id=owner)
+    refused = await reactivate(client, "active-0", "resume")
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["code"] == "task_quota_exceeded"
+    assert await repo.get("active-0", user_id=owner) == before
+    await repo.update("replacement", user_id=owner, updates={"status": "paused"})
     response = await reactivate(client, "active-0", "resume")
     assert response.status_code == 200
     assert response.json()["status"] == "enabled"
@@ -96,15 +103,18 @@ async def test_paused_tool_task_resumes_successfully_at_full_quota(quota_routes)
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("action", ["resume", "patch"])
-async def test_legacy_task_reactivation_ignores_conversation_quota(quota_routes, action):
+async def test_legacy_task_reactivation_uses_the_shared_quota(quota_routes, action):
     client, repo, owner = quota_routes
-    for index in range(20):
-        await create_task(repo, owner, f"active-{index}")
     await create_task(repo, owner, "legacy", tool_created=False)
     await repo.update("legacy", user_id=owner, updates={"status": "completed"})
+    for index in range(20):
+        await create_task(repo, owner, f"active-{index}")
+    before = await repo.get("legacy", user_id=owner)
     response = await reactivate(client, "legacy", action)
-    assert response.status_code == 200
-    assert response.json()["status"] == "enabled"
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "task_quota_exceeded"
+    assert response.json()["detail"]["params"] == {"limit": 20}
+    assert await repo.get("legacy", user_id=owner) == before
 
 
 @pytest.mark.asyncio
@@ -137,6 +147,8 @@ async def test_pause_route_never_reactivates_a_finished_task(quota_routes, live_
     client, repo, owner = quota_routes
     await create_task(repo, owner, "terminal")
     await repo.update("terminal", user_id=owner, updates={"status": "completed"})
+    await create_task(repo, owner, "legacy", tool_created=False)
+    await repo.update("legacy", user_id=owner, updates={"status": "completed"})
     for index in range(live_count):
         await create_task(repo, owner, f"live-{index}")
     before = await repo.get("terminal", user_id=owner)
@@ -144,8 +156,6 @@ async def test_pause_route_never_reactivates_a_finished_task(quota_routes, live_
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "task_finished"
     assert await repo.get("terminal", user_id=owner) == before
-    await create_task(repo, owner, "legacy", tool_created=False)
-    await repo.update("legacy", user_id=owner, updates={"status": "completed"})
     legacy = await client.post("/api/scheduled-tasks/legacy/pause")
     assert legacy.status_code == 409
     assert legacy.json()["detail"]["code"] == "task_finished"

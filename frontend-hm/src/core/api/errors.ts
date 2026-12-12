@@ -11,11 +11,22 @@ export class UnauthorizedError extends Error {
   }
 }
 
+export class GatewayApiError extends Error {
+  constructor(
+    fallback: string,
+    readonly code: string,
+    readonly detail: string,
+    readonly params: Record<string, unknown>,
+  ) {
+    super(fallback);
+  }
+}
+
 /**
  * Throw an Error from a failed Gateway REST response.
  *
- * Parses the FastAPI error envelope (`{ detail: string }`) and falls back to
- * the caller-provided message when the body is missing or not that shape.
+ * Preserve structured FastAPI refusals for callers that translate them.
+ * Other callers retain the string detail or their existing fallback message.
  * Shared by the domain API modules (channels, scheduled tasks) so the envelope
  * format is interpreted in exactly one place.
  */
@@ -25,6 +36,25 @@ export async function throwGatewayApiError(
 ): Promise<never> {
   const body = (await response.json().catch(() => ({}))) as {
     detail?: unknown;
-  };
-  throw new Error(typeof body.detail === "string" ? body.detail : fallback);
+  } | null;
+  const detail = body?.detail;
+  if (
+    detail &&
+    typeof detail === "object" &&
+    "code" in detail &&
+    typeof detail.code === "string" &&
+    "message" in detail &&
+    typeof detail.message === "string"
+  ) {
+    const params = "params" in detail ? detail.params : null;
+    throw new GatewayApiError(
+      fallback,
+      detail.code,
+      detail.message,
+      params && typeof params === "object" && !Array.isArray(params)
+        ? (params as Record<string, unknown>)
+        : {},
+    );
+  }
+  throw new Error(typeof detail === "string" ? detail : fallback);
 }

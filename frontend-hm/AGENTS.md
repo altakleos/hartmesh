@@ -396,10 +396,10 @@ Follow the existing `src/` structure, type and handle errors, and update guidanc
 when architecture or commands change. Run `pnpm check` before committing.
 Unit tests live in `tests/unit/` (`pnpm test`), E2E in `tests/e2e/` (`pnpm test:e2e`).
 
-`pnpm perf:check` measures unique JS and CSS for production `/login` and
-static-demo workspace routes on temporary local ports. It compares totals in
-`.next/performance-results.json` with `performance-budgets.json`. Fix route
-ownership or split points. Document and review any measured budget increase.
+`pnpm perf:check` measures linked production JS and CSS for `/login`, New chat
+and static-demo routes. It checks `.next/performance-results.json` against
+`performance-budgets.json`. Fix route ownership or split points. Document and
+review budget increases. Keep actions in the deferred `ConversationHeader`.
 
 `/workspace/attention` owns durable Work-backed human requests, separate from chat
 clarification cards. Poll every30 seconds while mounted; zero inactive retention,

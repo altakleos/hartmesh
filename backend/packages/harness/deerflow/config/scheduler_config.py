@@ -2,6 +2,8 @@ from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
 from deerflow.config._boolean_guards import reject_boolean
 
+DEFAULT_MAX_ACTIVE_TASKS_PER_USER = 20
+
 
 class SchedulerConfig(BaseModel):
     enabled: bool = Field(default=False)
@@ -10,6 +12,7 @@ class SchedulerConfig(BaseModel):
     poll_interval_seconds: int = Field(default=5, ge=1, le=300)
     lease_seconds: int = Field(default=120, ge=5, le=3600)
     max_concurrent_runs: int = Field(default=3, ge=1, le=32)
+    max_active_tasks_per_user: int = Field(default=DEFAULT_MAX_ACTIVE_TASKS_PER_USER, ge=1, le=100, description="Per-person limit for enabled and running scheduled tasks. Captured at startup.")
     max_concurrent_runs_per_user: int = Field(
         default=2,
         ge=0,
@@ -46,6 +49,7 @@ class SchedulerConfig(BaseModel):
         "poll_interval_seconds",
         "lease_seconds",
         "max_concurrent_runs",
+        "max_active_tasks_per_user",
         "max_concurrent_runs_per_user",
         "queue_timeout_seconds",
         "min_once_delay_seconds",

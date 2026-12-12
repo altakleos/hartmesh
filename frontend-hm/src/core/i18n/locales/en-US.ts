@@ -2016,6 +2016,27 @@ export function createEnUS(product: string): Translations {
 
     // Scheduled tasks
     scheduledTasks: {
+      quota: {
+        count: (count, limit) => `${count} of ${limit} active scheduled tasks`,
+        atLimit:
+          "Pause or delete an active task, or wait for one to finish, before adding or resuming a task.",
+        aboveLimit: (count, limit) =>
+          `You have ${count} active scheduled tasks and the limit is ${limit}. They keep running. To add or resume one, pause or delete tasks until fewer than ${limit} are active.`,
+      },
+      refusals: {
+        quota: (limit) =>
+          `The limit is ${limit} active scheduled tasks. Pause or delete a task, or wait for one to finish, and try again.`,
+        quotaWithoutLimit:
+          "You have reached the active scheduled task limit. Pause or delete a task, or wait for one to finish, and try again.",
+        times: {
+          once_in_past: "Choose a time in the future for this one-time task.",
+          once_too_soon:
+            "The time is too soon for this task to start. Choose a later time and try again.",
+          once_time_passed:
+            "The time for this one-time task has passed. Choose a new future time and try again.",
+        },
+        generic: "The scheduled task action could not be completed.",
+      },
       notice: {
         failed: (title, day, time) =>
           `“${title}” did not finish ${day} at ${time}.`,

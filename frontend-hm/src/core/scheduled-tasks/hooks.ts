@@ -19,8 +19,21 @@ import {
   updateScheduledTask,
   type ScheduledTaskPayload,
 } from "./api";
+import { scheduledTaskRefusal } from "./presentation";
 import type { ScheduledTaskNotice } from "./types";
 
+function showScheduledTaskError(
+  error: Error,
+  fallback: string,
+  strings: Parameters<typeof scheduledTaskRefusal>[1],
+) {
+  const refusal = scheduledTaskRefusal(error, strings);
+  if (refusal) {
+    toast.error(refusal.sentence, { description: refusal.detail });
+  } else {
+    toast.error(`${fallback}: ${error.message}`);
+  }
+}
 const noticeQueryKey = (userId: string | undefined) =>
   ["scheduled-tasks", "notices", userId] as const;
 
@@ -104,7 +117,11 @@ export function useCreateScheduledTask() {
       void queryClient.invalidateQueries({ queryKey: ["scheduled-tasks"] });
     },
     onError: (error: Error) => {
-      toast.error(`${t.scheduledTasks.errors.create}: ${error.message}`);
+      showScheduledTaskError(
+        error,
+        t.scheduledTasks.errors.create,
+        t.scheduledTasks.refusals,
+      );
     },
   });
 }
@@ -125,7 +142,11 @@ export function useUpdateScheduledTask(taskId: string) {
       });
     },
     onError: (error: Error) => {
-      toast.error(`${t.scheduledTasks.errors.update}: ${error.message}`);
+      showScheduledTaskError(
+        error,
+        t.scheduledTasks.errors.update,
+        t.scheduledTasks.refusals,
+      );
     },
   });
 }
@@ -142,7 +163,11 @@ export function usePauseScheduledTask() {
       });
     },
     onError: (error: Error) => {
-      toast.error(`${t.scheduledTasks.errors.pause}: ${error.message}`);
+      showScheduledTaskError(
+        error,
+        t.scheduledTasks.errors.pause,
+        t.scheduledTasks.refusals,
+      );
     },
   });
 }
@@ -159,7 +184,11 @@ export function useResumeScheduledTask() {
       });
     },
     onError: (error: Error) => {
-      toast.error(`${t.scheduledTasks.errors.resume}: ${error.message}`);
+      showScheduledTaskError(
+        error,
+        t.scheduledTasks.errors.resume,
+        t.scheduledTasks.refusals,
+      );
     },
   });
 }
@@ -179,7 +208,11 @@ export function useTriggerScheduledTask() {
       });
     },
     onError: (error: Error) => {
-      toast.error(`${t.scheduledTasks.errors.trigger}: ${error.message}`);
+      showScheduledTaskError(
+        error,
+        t.scheduledTasks.errors.trigger,
+        t.scheduledTasks.refusals,
+      );
     },
   });
 }
@@ -196,7 +229,11 @@ export function useDeleteScheduledTask() {
       });
     },
     onError: (error: Error) => {
-      toast.error(`${t.scheduledTasks.errors.delete}: ${error.message}`);
+      showScheduledTaskError(
+        error,
+        t.scheduledTasks.errors.delete,
+        t.scheduledTasks.refusals,
+      );
     },
   });
 }

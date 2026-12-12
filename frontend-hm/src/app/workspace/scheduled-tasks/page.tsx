@@ -26,8 +26,12 @@ import {
   WorkspaceContainer,
   WorkspaceHeader,
 } from "@/components/workspace/workspace-container";
-import { useDeveloperSurfacesVisible } from "@/core/features";
-import { useDocumentTitle } from "@/core/features";
+import {
+  useDeveloperSurfacesVisible,
+  useDocumentTitle,
+  useFeatures,
+} from "@/core/features";
+import { selectScheduledTaskLimit } from "@/core/features/api";
 import { useI18n } from "@/core/i18n/hooks";
 import { storedScheduleSpec } from "@/core/scheduled-tasks/cron";
 import {
@@ -48,6 +52,7 @@ import {
   formatScheduledTimestamp as formatTimestamp,
   scheduledTaskAutoPauseReason,
   scheduledTaskError,
+  scheduledTaskRefusal,
 } from "@/core/scheduled-tasks/presentation";
 import { RECIPES, type Recipe } from "@/core/scheduled-tasks/recipes";
 import type {
@@ -161,10 +166,21 @@ export default function ScheduledTasksPage() {
   const addressedTaskId = searchParams.get("task_id");
   const addressedNoticeId = searchParams.get("notice_id");
   const allTasksQuery = useScheduledTasks();
+  const { data: activeTaskLimit } = useFeatures(selectScheduledTaskLimit);
+  const activeTaskCount = allTasksQuery.data?.filter(
+    ({ status }) => status === "enabled" || status === "running",
+  ).length;
+  const quota =
+    activeTaskLimit != null && activeTaskCount != null
+      ? { count: activeTaskCount, limit: activeTaskLimit }
+      : null;
+  const quotaReached = quota !== null && quota.count >= quota.limit;
   const schedulerQuery = useSchedulerState();
   const threadTasksQuery = useThreadScheduledTasks(threadId);
   const data = threadId ? threadTasksQuery.data : allTasksQuery.data;
   const queryError = threadId ? threadTasksQuery.error : allTasksQuery.error;
+  const loadRefusal =
+    queryError && scheduledTaskRefusal(queryError, st.refusals);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(
     addressedTaskId,
@@ -365,6 +381,11 @@ export default function ScheduledTasksPage() {
       <WorkspaceBody>
         <div className="mx-auto flex w-full max-w-(--container-width-md) flex-col gap-4 p-6">
           <h1 className="text-2xl font-semibold">{t.sidebar.scheduledTasks}</h1>
+          {quota && (
+            <p className="text-muted-foreground text-sm">
+              {st.quota.count(quota.count, quota.limit)}
+            </p>
+          )}
           {schedulerQuery.data && !schedulerQuery.data.running ? (
             <SchedulerOffNotice
               state={schedulerQuery.data}
@@ -452,6 +473,16 @@ export default function ScheduledTasksPage() {
             {formError && (
               <div className="text-destructive text-sm">{formError}</div>
             )}
+            {quota && quotaReached && (
+              <p
+                id="schedule-create-limit"
+                className="text-muted-foreground text-sm"
+              >
+                {quota.count > quota.limit
+                  ? st.quota.aboveLimit(quota.count, quota.limit)
+                  : st.quota.atLimit}
+              </p>
+            )}
             <Button
               onClick={() => {
                 const hasSchedule =
@@ -496,12 +527,16 @@ export default function ScheduledTasksPage() {
                 );
               }}
               disabled={
+                quotaReached ||
                 !title ||
                 !prompt ||
                 (!createSchedule.schedule_spec.cron &&
                   !createSchedule.schedule_spec.run_at) ||
                 (contextMode === "reuse_thread" && !targetThreadId) ||
                 createTask.isPending
+              }
+              aria-describedby={
+                quotaReached ? "schedule-create-limit" : undefined
               }
             >
               {st.create.submit}
@@ -517,7 +552,16 @@ export default function ScheduledTasksPage() {
               className="text-destructive text-sm"
               data-testid="scheduled-task-load-error"
             >
-              {st.detail.loadFailed}: {queryError.message}
+              {loadRefusal ? (
+                <>
+                  <p>{loadRefusal.sentence}</p>
+                  {loadRefusal.detail && (
+                    <p className="wrap-anywhere">{loadRefusal.detail}</p>
+                  )}
+                </>
+              ) : (
+                `${st.detail.loadFailed}: ${queryError.message}`
+              )}
             </div>
           ) : null}
           <div className="flex flex-wrap gap-2">
@@ -743,6 +787,14 @@ export default function ScheduledTasksPage() {
                     <Button
                       variant="outline"
                       size="sm"
+                      disabled={
+                        quotaReached && selectedTask.status === "paused"
+                      }
+                      aria-describedby={
+                        quotaReached && selectedTask.status === "paused"
+                          ? "schedule-resume-limit"
+                          : undefined
+                      }
                       onClick={() =>
                         selectedTask.status === "paused"
                           ? resumeTask.mutate(selectedTask.id)
@@ -776,6 +828,14 @@ export default function ScheduledTasksPage() {
                       {st.actions.delete}
                     </Button>
                   </div>
+                  {quotaReached && selectedTask.status === "paused" && (
+                    <p
+                      id="schedule-resume-limit"
+                      className="text-muted-foreground text-sm"
+                    >
+                      {st.quota.atLimit}
+                    </p>
+                  )}
                   <div data-testid="scheduled-task-runs">
                     {(taskRunsQuery.data ?? []).length === 1
                       ? st.detail.runsCountOne.replace(

@@ -607,7 +607,7 @@ def select_telegram_voice(environ: Mapping[str, str]) -> str:
     return raw
 
 
-def _select_telegram_count(environ: Mapping[str, str], key: str, maximum: int, default: int) -> int:
+def _select_bounded_count(environ: Mapping[str, str], key: str, maximum: int, default: int) -> int:
     raw = environ.get(key, "").strip()
     if not raw:
         return default
@@ -620,11 +620,11 @@ def _select_telegram_count(environ: Mapping[str, str], key: str, maximum: int, d
 
 
 def select_telegram_max_bots(environ: Mapping[str, str]) -> int:
-    return _select_telegram_count(environ, TELEGRAM_MAX_BOTS_ENV, 500, 100)
+    return _select_bounded_count(environ, TELEGRAM_MAX_BOTS_ENV, 500, 100)
 
 
 def select_telegram_max_bots_per_person(environ: Mapping[str, str]) -> int:
-    return _select_telegram_count(environ, TELEGRAM_MAX_BOTS_PER_PERSON_ENV, 40, 10)
+    return _select_bounded_count(environ, TELEGRAM_MAX_BOTS_PER_PERSON_ENV, 40, 10)
 
 
 def _telegram_sections(document: dict[str, Any], environ: Mapping[str, str]) -> None:
@@ -1115,6 +1115,8 @@ def render(
     _storage_sections(document, environ)
     _telegram_sections(document, environ)
     _connection_sign_in_section(document, environ)
+    scheduler = _mapping(document.get("scheduler", {}), "template `scheduler`")
+    document["scheduler"] = {**scheduler, "max_active_tasks_per_user": _select_bounded_count(environ, "HARTMESH_ACTIVE_SCHEDULED_TASKS_PER_USER", 100, 20)}
 
     problems: list[str] = []
     _credential_problems(document, (), problems)

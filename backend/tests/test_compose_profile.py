@@ -102,6 +102,7 @@ PASSTHROUGH_KEYS = {
     "HARTMESH_TELEGRAM_VOICE",
     "HARTMESH_TELEGRAM_MAX_BOTS",
     "HARTMESH_TELEGRAM_MAX_BOTS_PER_PERSON",
+    "HARTMESH_ACTIVE_SCHEDULED_TASKS_PER_USER",
     "HARTMESH_MODELS_FILE",
     "HARTMESH_PRODUCT_NAME",
     "SANDBOX_READY_TIMEOUT",
@@ -819,7 +820,7 @@ def test_env_example_lists_exactly_the_fixed_contract_keys() -> None:
     keys = {line.split("=", 1)[0] for line in lines if line and not line.startswith("#")}
     assert keys == CONTRACT_KEYS | SIGN_ON_KEYS, "the example shows sign-on-only mode"
     comments = [line for line in lines if line.startswith("#")]
-    assert len(comments) == 33
+    assert len(comments) == 35
     assert "sign-on-only" in comments[0] and LOCAL_PASSWORDS_KEY in comments[0] and "callback" in comments[0]
     assert "Membership follows the claim" in comments[1] and "HARTMESH_SIGN_ON_ROLES" in comments[1]
     assert [line.split("=", 1)[0] for line in comments[2:5]] == ["#HARTMESH_SIGN_ON_ACCESS_CLAIM", "#HARTMESH_SIGN_ON_ACCESS_VALUES", "#HARTMESH_SIGN_ON_ROLES"], "the optional access keys are shown commented out"
@@ -853,7 +854,9 @@ def test_env_example_lists_exactly_the_fixed_contract_keys() -> None:
     assert comments[29] == "#HARTMESH_AGENT_CONNECTIONS=on"
     assert "personal chats" in comments[30] and "agent conversations" in comments[30]
     assert comments[31] == "#HARTMESH_BATCHES=off"
-    assert "verbatim" in comments[32] and "subset" in comments[32]
+    assert "Enabled and running" in comments[32]
+    assert comments[33] == "#HARTMESH_ACTIVE_SCHEDULED_TASKS_PER_USER=20"
+    assert "verbatim" in comments[34] and "subset" in comments[34]
     values = dict(line.split("=", 1) for line in lines if line and not line.startswith("#"))
     assert values["HARTMESH_TRUSTED_PROXIES"] == "192.0.2.10,192.0.2.11"
     assert values["HARTMESH_PUBLIC_HOST"] == "tenant.example.com"
@@ -1461,10 +1464,10 @@ def test_the_profile_ships_the_scheduler_on_with_values_chosen_for_two_sandbox_s
     assert "recursion_limit" not in template["scheduler"]
     assert scheduler.recursion_limit == SchedulerConfig().recursion_limit == 1000
 
-    # The renderer copies the block through unchanged, so what the tenant runs is what is pinned here.
+    # Compose preserves the scheduler settings and supplies the per-person task limit.
     rendered, _ = render_config.render_text(TEMPLATE.read_text(encoding="utf-8"), render_config.load_catalog(CATALOG), _base_environ())
     document = yaml.safe_load(rendered)
-    assert document["scheduler"] == template["scheduler"]
+    assert document["scheduler"] == {**template["scheduler"], "max_active_tasks_per_user": 20}
 
 
 def test_role_responsibility_keys_render_as_public_identifiers(render_config: ModuleType) -> None:
@@ -1861,6 +1864,21 @@ TELEGRAM_ENV_KEYS = {"HARTMESH_TELEGRAM", "HARTMESH_TELEGRAM_VOICE", "HARTMESH_T
 TELEGRAM_TEMPLATE_REFUSAL = "template `telegram_bots.enabled`, `telegram_bots.public_base_url`, `channel_connections` and `channels.telegram` must be absent; HARTMESH_TELEGRAM and HARTMESH_PUBLIC_HOST select them"
 
 
+@pytest.mark.parametrize(("raw", "expected"), [(None, 20), ("1", 1), ("3", 3), ("100", 100), ("0", None), ("101", None), ("1.5", None)])
+def test_render_scheduled_task_limit(render_config: ModuleType, raw: str | None, expected: int | None) -> None:
+    environ = _base_environ()
+    key = "HARTMESH_ACTIVE_SCHEDULED_TASKS_PER_USER"
+    if raw is not None:
+        environ[key] = raw
+    template = yaml.safe_load(TEMPLATE.read_text(encoding="utf-8"))
+    if expected is None:
+        with pytest.raises(render_config.RenderError, match=f"{key} must be a whole number from 1 to 100"):
+            render_config.render(template, (), environ)
+    else:
+        document, _ = render_config.render(template, (), environ)
+        assert document["scheduler"] == {**template["scheduler"], "max_active_tasks_per_user": expected}
+
+
 def test_readme_carries_the_telegram_bots_section_and_its_keys() -> None:
     readme = (PROFILE / "README.md").read_text(encoding="utf-8")
     section = readme.split("\n## Telegram bots\n", 1)[1].split("\n## ", 1)[0]
@@ -2004,8 +2022,8 @@ def test_show_web_page_tool_in_template(render_config: ModuleType) -> None:
     assert resolve_variable(entry["use"]).name == "show_web_page"
 
 
-def test_config_version_is_70() -> None:
-    assert yaml.safe_load(TEMPLATE.read_text(encoding="utf-8"))["config_version"] == yaml.safe_load(_example_config())["config_version"] == 70
+def test_config_version_is_71() -> None:
+    assert yaml.safe_load(TEMPLATE.read_text(encoding="utf-8"))["config_version"] == yaml.safe_load(_example_config())["config_version"] == 71
 
 
 def test_rendered_bundle_section_validates(render_config: ModuleType) -> None:

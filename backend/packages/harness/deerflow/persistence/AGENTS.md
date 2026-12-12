@@ -1,5 +1,8 @@
 # Persistence lifecycle
 
+Count `enabled` and `running` tasks across origins. Lock the owner before the
+task for creation and reactivation. Host restoration bypasses the limit.
+
 Ordinary thread storage cutover is offline. Startup checks raw mixed-case
 leaves and qualifies fresh volumes. Keep mounted buckets independent of their
 parent's qualification. Preflight all selected renames, database ownership and

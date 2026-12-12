@@ -1862,6 +1862,27 @@ export function createZhCN(product: string): Translations {
 
     // 定时任务
     scheduledTasks: {
+      quota: {
+        count: (count, limit) =>
+          `启用和运行中的定时任务：${count} 项，上限 ${limit} 项`,
+        atLimit:
+          "请先暂停或删除一项启用的任务，或等一项任务完成，再添加或恢复任务。",
+        aboveLimit: (count, limit) =>
+          `你有 ${count} 项定时任务处于启用或运行状态，上限为 ${limit} 项。现有任务会继续运行。若要添加或恢复任务，请先暂停或删除任务，直到启用和运行的任务少于 ${limit} 项。`,
+      },
+      refusals: {
+        quota: (limit) =>
+          `启用和运行中的定时任务上限为 ${limit} 项。请暂停或删除一项任务，或等一项任务完成后重试。`,
+        quotaWithoutLimit:
+          "启用和运行中的定时任务已达到上限。请暂停或删除一项任务，或等一项任务完成后重试。",
+        times: {
+          once_in_past: "请为这项一次性任务选择将来的时间。",
+          once_too_soon: "离任务开始的时间太近。请选择更晚的时间后重试。",
+          once_time_passed:
+            "这项一次性任务的原定时间已过。请选择将来的时间后重试。",
+        },
+        generic: "未能完成定时任务操作。",
+      },
       notice: {
         failed: (title, day, time) => `“${title}”在${day} ${time}未完成。`,
         failures: (title, count, day, time) =>

@@ -1574,6 +1574,21 @@ export interface Translations {
 
   // Scheduled tasks
   scheduledTasks: {
+    quota: {
+      count: (count: number, limit: number) => string;
+      atLimit: string;
+      aboveLimit: (count: number, limit: number) => string;
+    };
+    refusals: {
+      quota: (limit: number) => string;
+      quotaWithoutLimit: string;
+      times: {
+        once_in_past: string;
+        once_too_soon: string;
+        once_time_passed: string;
+      };
+      generic: string;
+    };
     notice: {
       failed: (title: string, day: string, time: string) => string;
       failures: (

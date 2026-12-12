@@ -616,8 +616,44 @@ async def test_capability_maps_real_repository_note_capacity_and_live_task_limit
             assert "error" not in await capability.manage(action="create", request=definition)
         result = await capability.manage(action="create", request=definition)
         assert (result["status_code"], result["code"]) == (409, "task_quota_exceeded")
-        assert "20 live" in result["error"]
+        assert "20 active scheduled tasks" in result["error"]
+        assert result["params"] == {"limit": 20}
         assert len(await repo.list_by_origin_thread("alice", "origin")) == 20
+    finally:
+        await close_engine()
+
+
+@pytest.mark.asyncio
+async def test_rest_and_chat_creations_share_the_configured_quota(monkeypatch, tmp_path):
+    from fastapi import HTTPException
+
+    from app.gateway import scheduled_task_access as access
+    from deerflow.config.database_config import DatabaseConfig
+    from deerflow.persistence.engine import close_engine, get_session_factory, init_engine_from_config
+    from deerflow.persistence.scheduled_tasks import ScheduledTaskRepository
+
+    await init_engine_from_config(DatabaseConfig(backend="sqlite", sqlite_dir=str(tmp_path)))
+    try:
+        prepare, _, _, _, threads, _, _, request = _setup(monkeypatch)
+        repo = ScheduledTaskRepository(get_session_factory(), max_active_tasks_per_user=3)
+        monkeypatch.setattr(access, "get_scheduled_task_repo", lambda _: repo)
+        monkeypatch.setattr(scheduled_tasks, "get_scheduled_task_repo", lambda _: repo)
+        monkeypatch.setattr(scheduled_tasks, "get_thread_store", lambda _: threads)
+        monkeypatch.setattr(scheduled_tasks, "get_config", access.get_config)
+        monkeypatch.setattr(scheduled_tasks, "get_optional_user_from_request", AsyncMock(return_value=_user()))
+        capability = await prepare()
+        definition = {"title": "Report", "prompt": "Write report", "schedule_type": "interval", "schedule_spec": {"every_seconds": 3600}, "timezone": "UTC"}
+        body = scheduled_tasks.ScheduledTaskCreateRequest(**definition)
+        await call_unwrapped(scheduled_tasks.create_scheduled_task, request=request, body=body)
+        for _ in range(2):
+            assert "error" not in await capability.manage(action="create", request=definition)
+        refusal = await capability.manage(action="create", request=definition)
+        assert (refusal["status_code"], refusal["code"], refusal["params"]) == (409, "task_quota_exceeded", {"limit": 3})
+        with pytest.raises(HTTPException) as error:
+            await call_unwrapped(scheduled_tasks.create_scheduled_task, request=request, body=body)
+        assert error.value.status_code == 409
+        assert error.value.detail == {"code": refusal["code"], "message": refusal["error"], "params": {"limit": 3}}
+        assert len(await repo.list_by_user("alice")) == 3
     finally:
         await close_engine()
 
