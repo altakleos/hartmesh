@@ -1,4 +1,4 @@
-"""Move a reviewed set of test cases between two shards in the PR 742 pilot."""
+"""Move reviewed test cases to hosted shard 3 in the PR 742 pilot."""
 
 import json
 import os
@@ -9,9 +9,8 @@ from pytest_split.algorithms import LeastDurationAlgorithm
 from pytest_split.ipynb_compatibility import ensure_ipynb_compatibility
 
 
-SOURCE = 14
 DESTINATION = 3
-MOVE_LIST = Path(__file__).with_name("estate_o473_move_to_3.txt")
+MOVE_LISTS = {14: "estate_o473_move_to_3.txt", 6: "estate_o473_move_6_to_3.txt"}
 
 
 @pytest.hookimpl(trylast=True)
@@ -46,13 +45,15 @@ def pytest_collection_modifyitems(config, items):
     if len(collected) != len(original_items) or set(baseline) != collected:
         raise pytest.UsageError("Baseline does not assign each collected test once")
 
-    requested = MOVE_LIST.read_text().splitlines()
-    moved = set(requested)
-    if not requested or len(moved) != len(requested):
-        raise pytest.UsageError("Missing or duplicate test in the PR 742 move list")
-    wrong_source = sorted(node for node in moved if baseline.get(node) != SOURCE)
-    if wrong_source:
-        raise pytest.UsageError(f"Expected these cases in shard {SOURCE}: {wrong_source}")
+    moved = set()
+    for source, filename in MOVE_LISTS.items():
+        requested = Path(__file__).with_name(filename).read_text().splitlines()
+        if not requested or len(set(requested)) != len(requested) or moved.intersection(requested):
+            raise pytest.UsageError(f"Missing or duplicate test in {filename}")
+        wrong_source = sorted(node for node in requested if baseline.get(node) != source)
+        if wrong_source:
+            raise pytest.UsageError(f"Expected these cases in shard {source}: {wrong_source}")
+        moved.update(requested)
 
     assignments = baseline | dict.fromkeys(moved, DESTINATION)
     shard = config.option.group
