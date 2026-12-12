@@ -3,6 +3,12 @@ name: PR check scope
 on:
   workflow_call:
     outputs:
+      queue:
+        value: ${{ jobs.scope.outputs.queue }}
+      lint_backend:
+        value: ${{ jobs.scope.outputs.lint_backend }}
+      lint_frontend:
+        value: ${{ jobs.scope.outputs.lint_frontend }}
       backend:
         value: ${{ jobs.scope.outputs.backend }}
       frontend:
@@ -23,15 +29,39 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      queue: ${{ steps.queue.outputs.enabled }}
+      lint_backend: ${{ steps.plan.outputs.lint_backend }}
+      lint_frontend: ${{ steps.plan.outputs.lint_frontend }}
       backend: ${{ steps.plan.outputs.backend }}
       frontend: ${{ steps.plan.outputs.frontend }}
       compose: ${{ steps.plan.outputs.compose }}
       docker: ${{ steps.plan.outputs.docker }}
       specialized: ${{ steps.plan.outputs.specialized }}
     steps:
+      - name: Verify the enforced main queue before offering fast admission
+        id: queue
+        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The branch rules endpoint exposes active rules. Require the same
+          # ruleset to bind the queue, pull requests and GitHub Actions check.
+          if rules=$(gh api "repos/$GITHUB_REPOSITORY/rules/branches/main") &&
+             jq -e '
+               group_by(.ruleset_id) | any(
+                 (.[0].ruleset_id | type == "number") and
+                 any(.[]; .type == "pull_request") and
+                 any(.[]; .type == "merge_queue" and .parameters.grouping_strategy == "ALLGREEN") and
+                 any(.[]; .type == "required_status_checks" and
+                   any(.parameters.required_status_checks[]; .context == "Queue gate" and .integration_id == 15368))
+               )' <<< "$rules" >/dev/null; then
+            echo 'enabled=true' >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v6
         id: checkout
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         continue-on-error: true
         with:
           fetch-depth: 0
@@ -41,14 +71,18 @@ jobs:
         id: plan
         shell: bash
         env:
+          QUEUE: ${{ steps.queue.outputs.enabled }}
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
         run: |
           # Extract trusted code from Git and run it outside the PR checkout's
           # module search path. A base from before this policy gets all checks.
-          if [[ "$EVENT_NAME" == pull_request && "$CHECKOUT_OUTCOME" == success && "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+          if [[ "$CHECKOUT_OUTCOME" == success && "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] &&
+             { [[ "$EVENT_NAME" == pull_request ]] ||
+               { [[ "$EVENT_NAME" == merge_group && "$HEAD_SHA" == "$GITHUB_SHA" && "$HEAD_SHA" == "$(git rev-parse HEAD)" ]] &&
+                 git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA"; }; }; then
             policy=$(mktemp "$RUNNER_TEMP/pr-check-scope.XXXXXX")
             if git show "$BASE_SHA:scripts/pr_check_scope.py" > "$policy" 2>/dev/null &&
                plan=$(python3 -I "$policy" "$BASE_SHA" "$HEAD_SHA") &&
@@ -57,8 +91,38 @@ jobs:
                  | select(.specialized | type == "array" and all(type == "string" and test("^(\\*|[a-z0-9-]+\\.ya?ml)$")))
                  | "backend=\(.backend)", "frontend=\(.frontend)", "compose=\(.compose)", "docker=\(.docker)", "specialized=\(.specialized | tojson)"
                ' <<< "$plan"); then
+              if [[ "$EVENT_NAME" == pull_request && "$QUEUE" == true ]] &&
+                 jq -e '.specialized != ["*"]' <<< "$plan" >/dev/null; then
+                # Admission runs guidance, labels and the applicable lint/build.
+                # Only a merge_group can satisfy the required integrated check.
+                printf '%s\n' admission=true backend=false frontend=false compose=false docker=false 'specialized=[]' >> "$GITHUB_OUTPUT"
+                jq -r '"lint_backend=\(.backend)", "lint_frontend=\(.frontend)"' <<< "$plan" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
               printf '%s\n' "$outputs" >> "$GITHUB_OUTPUT"
+              # Preview has no workflow_call output and cannot alter the required plan.
+              if jq -e '.backend and .frontend and .compose and .docker' <<< "$plan" >/dev/null &&
+                 preview=$(python3 -I "$policy" "$BASE_SHA" "$HEAD_SHA" --preview) &&
+                 lane=$(jq -er --argjson required "$plan" '
+                   select(.backend == false and .frontend == true and .specialized == $required.specialized)
+                   | if .compose == false and .docker == false then "ui"
+                     elif .compose == true and .docker == true then "integration"
+                     else empty end' <<< "$preview"); then
+                printf 'preview=%s\n' "$lane" >> "$GITHUB_OUTPUT"
+              fi
               exit 0
             fi
           fi
           printf '%s\n' backend=true frontend=true compose=true docker=true 'specialized=["*"]' >> "$GITHUB_OUTPUT"
+
+      - name: Queue admission
+        if: steps.plan.outputs.admission == 'true'
+        run: echo 'This checks readiness to enter the queue. The integrated revision must pass the applicable suites before merging.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Preview UI scope
+        if: steps.plan.outputs.preview == 'ui'
+        run: echo 'Observation only. Would omit backend, Compose and Docker checks.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Preview integration scope
+        if: steps.plan.outputs.preview == 'integration'
+        run: echo 'Observation only. Would omit backend checks and keep Compose and Docker.' >> "$GITHUB_STEP_SUMMARY"

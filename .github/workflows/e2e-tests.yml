@@ -2,7 +2,7 @@ name: E2E Tests
 
 on:
   push:
-    branches: [ 'main', '*-dev' ]
+    branches: [ '*-dev' ]
     paths:
       - 'frontend-hm/**'
       - 'backend/app/connections/**'

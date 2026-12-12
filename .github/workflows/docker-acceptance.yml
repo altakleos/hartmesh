@@ -2,8 +2,6 @@ name: Docker acceptance
 
 on:
   workflow_call:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       backend_image:

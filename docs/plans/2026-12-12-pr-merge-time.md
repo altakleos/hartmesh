@@ -1,0 +1,147 @@
+# Reducing HartMesh PR latency
+
+## What to measure
+
+From the introduction of the strict main ruleset on December 3 through PR #758,
+89 merged PRs took a median 132 minutes from creation to merge. The final
+successful gate took a median 64 minutes. Median time from green to merge was
+49 seconds. Draft and editing time contribute to creation-to-merge. These
+medians describe different distributions.
+
+Of 77 full final gates that passed without retries, backend unit tests finished
+last before aggregation in 74. The median full run used 613 runner-minutes,
+including 439 for backend collection and units. In 23 of the latest 30 merges,
+the final PR run began while a previous main unit workflow was running.
+Queue time and execution time both matter.
+
+Track the median and p90 for merged PRs separately from successful workflow
+runs. Aim for a median below 30 minutes and p90 below 90 minutes for merges,
+and less than two minutes of median queue time for the last dependency.
+Compare the same mix of changes, record cancellations, and track failures
+discovered after merge. These are goals. No estimate below is a hosted speedup.
+
+## 1. Select checks from the full diff
+
+[PR check scope](../../.github/workflows/pr-check-scope.yml) uses the
+[target branch policy](../../scripts/pr_check_scope.py). Read Git objects,
+including deleted paths and both sides of renames. Missing ancestry, empty
+diffs, non-regular files and policy changes require every check. Every
+qualification verifies the complete set of required results.
+
+| Change | Required qualification |
+| --- | --- |
+| Listed documentation only | Guidance and labels |
+| Listed UI primitives, styles, locales and frontend tests | Guidance, labels, frontend lint, types, build, units, Chromium, WebKit, replay and selected specializations |
+| Listed chat and file interactions | UI checks plus Compose, Docker acceptance and storage startup |
+| Mixed, unrecognized, auth, shared contracts, packaging or infrastructure | All components plus selected specializations |
+
+Five of 89 merged diffs from December 3 through #758 qualified for the new
+UI or interaction rules. Retrospective review covered #701, #727, #747,
+#748 and #758. The narrower suites retain the
+[frontend lint failure](https://github.com/altakleos/hartmesh/actions/runs/48502557013)
+and [Compose failure](https://github.com/altakleos/hartmesh/actions/runs/48942628911/attempts/1).
+The [cancelled revision](https://github.com/altakleos/hartmesh/actions/runs/47729159039)
+failed guidance, which stays required. Its aggregates also reported cancelled
+workers. Exclude that incomplete sample. This small replay supports a narrow
+allowlist. It cannot quantify rare escapes.
+
+Only named additional paths are under observation. A preview never changes
+required outcomes. Run **PR check timing and retries** manually or inspect
+Monday's summary for first-attempt failures a future expansion could omit.
+For a local comparison with a full checkout and authenticated GitHub CLI, run
+
+```sh
+python3 -I scripts/pr_check_scope.py BASE_SHA HEAD_SHA
+python3 -I scripts/pr_check_scope.py BASE_SHA HEAD_SHA --preview
+GITHUB_REPOSITORY=altakleos/hartmesh python3 -I scripts/pr_ci_report.py
+```
+
+Keep any scope with an unexplained omission under observation. Revert the
+specific promotion and add a regression on any escaped defect.
+
+## 2. Reuse the exact integrated result
+
+[Main checks and backend regression](../../.github/workflows/main-backend.yml)
+verifies GitHub metadata with read-only access. Require one merged PR and
+a successful first attempt from this repository. Compare both parents in
+order and the Git tree with the temporary merge revision. Recompute scope,
+verify the called revisions and check every applicable job being reused,
+including collection, all 16 unit shards and six strict I/O shards when
+backend is selected. A queue admission cannot prove integration. Logs and
+artifacts cannot supply this proof.
+
+A read-only replay qualified eight of twelve merges through #758. Missing
+evidence, retries, forced or direct pushes, different trees, changed scripts
+or workflows, forks and API errors retain fresh checks. The backend suite
+runs independently every day and on manual dispatch. The single-stack
+Compose rehearsal, push-specific skill review, sandbox image freshness,
+label sync and release workflows keep their independent triggers. Development
+branches retain their existing checks.
+
+Inspect the evidence summary on main and compare the linked run with the
+merge. Rerun the whole push workflow for fresh checks. To disable reuse,
+remove the evidence job's proof step and its run output together so every
+push runs the fallback suites.
+
+## 3. Qualify the integrated candidate
+
+Activate only after the workflow is on main. Save the original ruleset.
+In one update on the exact main ref, require a PR, the GitHub Actions
+**Queue gate** and a merge queue with no bypass actors. Use merge commits,
+one build and one merge at a time, ALLGREEN and a 240-minute response
+timeout. The integrated revision provides freshness. See
+[GitHub's merge queue semantics](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue).
+
+Fast admission requires active branch rules for all three protections from
+the same ruleset. Policy changes keep full checks. A merge group always
+classifies the combined delta from its own event base and runs the required
+suites. Validate the checkout SHA and base ancestry. A failed predecessor
+requires a new candidate. Never use an admission as a group result.
+Measure admission latency separately in the weekly report.
+
+Verify the active branch rules, queue configuration, admission, group run
+and main evidence after activation. Existing open branches need the new
+workflow and a fresh event. On regression, atomically restore the original
+strict app-bound **PR gate** rule before accepting further merges. Queue
+admissions carry a different name and cannot satisfy that rule. Refresh
+open PRs against the base for a full qualification after rollback.
+
+Runner provisioning stays with the [estate pilot](../repository-guidance-details.md#estate-ci-pilot).
+Reassess capacity after measuring the reduced workload.
+
+## Test cost and reliability
+
+In [run 48924828848](https://github.com/altakleos/hartmesh/actions/runs/48924828848)
+the 16 JUnit files contained 73,588 cases. Modules named
+`tests.test_telegram_*` contributed 13,031 cases and 14,350 of 20,831 recorded
+seconds (68.9%). These times exclude collection, runner wait and other jobs.
+Sum seconds across shards to compare shares. Each shard reports its counts
+and time. For an aggregate, use the 16 XML files from the same attempt.
+
+```sh
+python3 -I scripts/pr_ci_report.py --junit path/to/results/backend-unit-shard-*.xml
+```
+
+A separate sample of 88 failed backend shards across 19 PR runs from
+December 7–12 contained one Telegram failure among 166 failure/error lines.
+One migration test module accounted for 126 lines. This is a triage sample
+with correlated failures, not an estimate of defects prevented.
+
+- The Telegram repository fixture now builds the empty SQLite schema once
+  per worker. Each test gets independent on-disk bytes, connections and WAL.
+  PostgreSQL still gets a unique schema per case. Compare the same node IDs
+  on both dialects and run a cold strict-I/O case after fixture changes.
+- Start the coverage review with retained management refusal, start access
+  refusal and retained stop refusal. The first exercises 32 combinations
+  of action, permission loss, admission and database. Map each assertion to
+  its failure mode before replacing repeated full journeys with focused tests.
+  Keep both databases for transaction, concurrency and ownership behavior.
+  Retain real SDK, worker and recovery journeys at their integration boundaries.
+- Keep full coverage for Telegram, shared runtime, permissions, persistence
+  and cross-component changes. Measure savings on unrelated UI diffs.
+  Inspect the conflict/pause notice failure
+  in [run 48478737825](https://github.com/altakleos/hartmesh/actions/runs/48478737825).
+- The first weekly sample found repeat passes after failed storage-agents
+  jobs, backend shards and service browser checks. Investigate queued-file
+  visibility in #758 and account lifecycle visibility in #757 against the
+  original failure artifacts. Keep failures visible and deadlines unchanged.

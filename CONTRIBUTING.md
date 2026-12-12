@@ -362,15 +362,22 @@ CI on the exact published head, preserving every existing required gate. An
 optional broad local run need not delay publication; retain its ownership,
 report failures and drain owned work.
 
-Mark a PR ready for review to start its required **PR gate**. The target
-branch's policy selects checks from the complete Git diff, including deleted
-paths and both sides of renames. The allowlisted documentation paths run
-repository guidance and label checks. Changes confined to the listed UI
-primitives and styles also run frontend lint, type checking, build, unit,
-browser and replay checks. Other product changes run the full component
-suites, plus the specialized checks selected by
-`.github/pr-check-paths.json`. Changes to the selection policy exercise all
-checks. The gate verifies each selected result before reporting success.
+Mark a PR ready for review to start checks. With the main merge queue
+active, **Queue gate** checks guidance, labels and applicable lint/build
+before admission. Choose **Merge when ready** to enter the queue. The
+integrated revision must then pass every applicable check. A green admission
+alone cannot merge. Without the queue the strict **PR gate** runs the same
+qualification on the up-to-date PR. Drafts produce neither required context.
+
+The target branch's policy selects checks from the complete Git diff, including
+deletions and both sides of renames. Allowlisted docs require guidance and
+label checks. Listed UI, locale and test changes also require frontend lint,
+types, build, units, browser and replay checks. Listed chat and file interactions
+keep Compose, Docker and storage coverage. Other product changes require all
+component suites and the checks selected by `.github/pr-check-paths.json`.
+Policy changes exercise every check. See the
+[CI rollout plan](docs/plans/2026-12-12-pr-merge-time.md) for scope evidence,
+main result verification, weekly reporting and rollback.
 
 Triage labels open, ready pull requests when GitHub requests their checks.
 Every four hours it revisits up to twelve open PRs in creation order, rotating

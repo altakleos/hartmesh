@@ -23,8 +23,8 @@ jobs:
     needs: scope
     uses: ./.github/workflows/lint-check.yml
     with:
-      backend: ${{ needs.scope.outputs.backend != 'false' }}
-      frontend: ${{ needs.scope.outputs.frontend != 'false' }}
+      backend: ${{ needs.scope.outputs.backend != 'false' || needs.scope.outputs.lint_backend == 'true' }}
+      frontend: ${{ needs.scope.outputs.frontend != 'false' || needs.scope.outputs.lint_frontend == 'true' }}
 
   backend-unit-tests:
     needs: scope
@@ -132,9 +132,8 @@ jobs:
     uses: ./.github/workflows/validate-proxy.yml
 
   gate:
-    # A skipped draft produces a different context. Only a tested revision
-    # can report the required "PR gate" check.
-    name: ${{ github.event.pull_request.draft && 'Draft preview' || 'PR gate' }}
+    # An admission result can never satisfy the strict non-queue check.
+    name: ${{ github.event.pull_request.draft && 'Draft preview' || (github.event_name == 'merge_group' || needs.scope.outputs.queue == 'true') && 'Queue gate' || 'PR gate' }}
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     needs:
       - scope

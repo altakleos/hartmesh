@@ -13,6 +13,10 @@ POLICY_FILES = {
     ".github/CODEOWNERS",
     ".github/workflows/pr-check-scope.yml",
     ".github/workflows/pr-gate.yml",
+    ".github/workflows/main-backend.yml",
+    ".github/workflows/backend-unit-tests.yml",
+    "scripts/check_backend_reuse.py",
+    "backend/tests/test_backend_reuse.py",
     "backend/tests/test_pr_check_scope.py",
     "backend/tests/test_pr_gate.py",
     "scripts/check_pr_results.py",
@@ -29,6 +33,7 @@ DOCUMENTATION = {
     "README_zh.md",
     "docs/OFFLINE_REPORT_PRESENTATION.md",
     "docs/TENANT_PRESENTATION.md",
+    "docs/plans/2026-12-12-pr-merge-time.md",
 }
 PRESENTATION = {
     "frontend-hm/src/components/ui/badge.tsx",
@@ -134,16 +139,58 @@ def is_presentation(path: str) -> bool:
     )
 
 
-def plan(base: str, head: str) -> dict:
+# Keep the allowlist narrow:
+# no app routes, API clients, shared fixtures, build inputs or identity settings.
+UI = re.compile(
+    r"frontend-hm/(?:AGENTS\.md|src/components/ui/[\w-]+\.tsx?"
+    r"|src/core/i18n/locales/[\w-]+\.ts"
+    r"|tests/unit/components/[\w./-]+\.test\.tsx?"
+    r"|tests/e2e/[\w-]+\.spec\.ts)"
+)
+INTERACTION = re.compile(
+    r"frontend-hm/src/components/workspace/"
+    r"(?:chats/chat-page|artifacts/(?:artifact-file-detail|artifact-file-list|context|returned-file-actions)"
+    r"|input-box|recent-chat-list"
+    r"|workspace-skip-link|thread-delete-dialog|workspace-nav-chat-list)\.tsx"
+)
+
+
+# Measure the next additions without changing any required outcomes.
+PREVIEW_UI = {
+    "frontend-hm/tests/e2e/utils/pressable-target.ts",
+    "frontend-hm/tests/e2e/utils/shared-controls.tsx",
+}
+PREVIEW_INTERACTION = {
+    "frontend-hm/src/components/ai-elements/prompt-input.tsx",
+    "frontend-hm/src/components/workspace/instances/execution-notice.tsx",
+    "frontend-hm/src/components/workspace/instances/file-refusal.tsx",
+    "frontend-hm/src/components/workspace/instances/save-to-library.tsx",
+}
+
+
+def plan(base: str, head: str, *, preview: bool = False) -> dict:
     paths = changed_paths(base, head)
     if not paths or paths & POLICY_FILES:
         return FULL
     specialized = specialized_checks(base, paths)
     frontend = paths - DOCUMENTATION
-    if all(is_presentation(path) for path in frontend):
+    if any(p.startswith("frontend-hm/") for p in paths) and not {
+        "e2e-tests.yml",
+        "replay-e2e.yml",
+    }.issubset(specialized):
+        return FULL
+    other = {p for p in frontend if not is_presentation(p) and not UI.fullmatch(p)}
+    if preview:
+        other -= PREVIEW_UI
+    if all(
+        INTERACTION.fullmatch(p) or (preview and p in PREVIEW_INTERACTION)
+        for p in other
+    ):
         return {
-            **dict.fromkeys(COMPONENTS, False),
             "frontend": bool(frontend),
+            "backend": False,
+            "compose": bool(other),
+            "docker": bool(other),
             "specialized": specialized,
         }
     return {**FULL, "specialized": specialized}
@@ -151,8 +198,10 @@ def plan(base: str, head: str) -> dict:
 
 def main() -> None:
     try:
-        base, head = sys.argv[1:]
-        result = plan(base, head)
+        base, head, *options = sys.argv[1:]
+        if options not in ([], ["--preview"]):
+            raise ValueError("Invalid scope options")
+        result = plan(base, head, preview=bool(options))
     except (ValueError, OSError, subprocess.SubprocessError):
         result = FULL
     print(json.dumps(result, separators=(",", ":")))

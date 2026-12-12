@@ -2,11 +2,11 @@ name: Unit Tests
 
 on:
   push:
-    branches: [ 'main', '*-dev' ]
+    branches: [ '*-dev' ]
   workflow_call:
 
 concurrency:
-  group: unit-tests-${{ github.event.pull_request.number || github.ref }}
+  group: unit-tests-${{ github.event.pull_request.number || (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -128,3 +128,12 @@ jobs:
           path: backend/test-results/backend-unit-shard-${{ matrix.shard }}.xml
           if-no-files-found: warn
           retention-days: 7
+
+      - name: Report backend test time by area
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          report=backend/test-results/backend-unit-shard-${{ matrix.shard }}.xml
+          if [[ -s "$report" ]]; then
+            python3 -I scripts/pr_ci_report.py --junit "$report" >> "$GITHUB_STEP_SUMMARY"
+          fi
