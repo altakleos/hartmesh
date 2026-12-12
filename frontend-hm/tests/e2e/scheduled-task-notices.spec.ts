@@ -125,7 +125,7 @@ const longDraft = Array.from(
   (_, index) => `Check the stock in aisle ${index + 1}.`,
 ).join("\n");
 
-for (const { width, height, touch, notices, name } of [
+for (const { width, height, touch, notices, name, largeNoticeText } of [
   { width: 640, height: 400, touch: false, notices: [], name: "no notice" },
   {
     width: 640,
@@ -149,6 +149,14 @@ for (const { width, height, touch, notices, name } of [
       { ...longNotice, title: "Warehouse safety: " + "WWW ".repeat(28) },
     ],
     name: "a long task name with wide letters",
+  },
+  {
+    width: 640,
+    height: 400,
+    touch: false,
+    notices: [longNotice],
+    name: "a long task name in larger type",
+    largeNoticeText: true,
   },
   {
     width: 640,
@@ -201,6 +209,12 @@ for (const { width, height, touch, notices, name } of [
       await page.goto("/workspace/chats/new");
       const banner = page.getByTestId("scheduled-task-notices");
       await expect(banner).toHaveCount(notices.length > 0 ? 1 : 0);
+      if (largeNoticeText) {
+        await page.addStyleTag({
+          content:
+            '[data-testid="scheduled-task-notices"] [role="status"] { font-size: 1.25rem; line-height: 1.6; }',
+        });
+      }
       const composer = page.getByRole("textbox", { name: "Message" });
       const box = composer.locator("xpath=ancestor::form");
       const send = box.getByRole("button", { name: "Send", exact: true });

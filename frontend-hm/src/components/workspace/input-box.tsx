@@ -2701,6 +2701,9 @@ export function InputBox({
 
   const compactNewChat =
     !earlyComposer && Boolean(newChatHeading && extraHeader);
+  const header = !earlyComposer && extraHeader && (
+    <div className="flex shrink-0 justify-center">{extraHeader}</div>
+  );
 
   return (
     <div
@@ -2790,62 +2793,64 @@ export function InputBox({
           </div>
         </div>
       )}
-      {newChatHeading && (
-        <div
-          className={cn(
-            "flex min-h-0 grow basis-0 flex-col justify-end-safe overflow-y-auto px-2 md:justify-center-safe md:px-5",
-            !earlyComposer && firstVisit && "min-h-[min(3.5rem,15%)]",
-            compactNewChat &&
-              firstVisit &&
-              "[@media(max-height:450px)]:min-h-[min(2.5rem,15%)]",
-          )}
-        >
-          <h1 className="text-[22px] font-semibold">{newChatHeading}</h1>
-          {earlyComposer && (
-            <p className="text-muted-foreground mt-3 pb-4" role="status">
-              {t.newChat.gettingReady(t.pages.appName)}
-            </p>
-          )}
-          {!earlyComposer && firstVisit && (
-            <div className="mt-3 grid gap-2" data-testid="new-chat-starters">
-              <ConversationActionRow
-                className="bg-surface border-input [&>svg]:text-primary [&>svg]:bg-primary/10 rounded-[var(--card-radius)] border px-3 py-3 font-semibold [&_span>span]:font-normal [&>svg]:size-9 [&>svg]:rounded-lg [&>svg]:p-2"
-                icon={<PaperclipIcon />}
-                detail={t.newChat.attachDetail}
-                disabled={!canAddAttachments}
-                onClick={(event) => {
-                  newChatAttachmentStarter.current = event.currentTarget;
-                  setAttachmentsOpen(true);
-                }}
-              >
-                {t.newChat.attach}
-              </ConversationActionRow>
-              {(voiceInputSupported || showRecording) && (
+      {newChatHeading ? (
+        <div className="flex min-h-0 grow flex-col gap-[inherit] overflow-y-auto">
+          <div
+            className={cn(
+              "flex min-h-0 grow basis-0 flex-col justify-end-safe overflow-y-auto px-2 md:justify-center-safe md:px-5",
+              !earlyComposer && firstVisit && "min-h-[min(3.5rem,15%)]",
+              compactNewChat &&
+                firstVisit &&
+                "[@media(max-height:450px)]:min-h-[min(2.5rem,15%)]",
+            )}
+          >
+            <h1 className="text-[22px] font-semibold">{newChatHeading}</h1>
+            {earlyComposer && (
+              <p className="text-muted-foreground mt-3 pb-4" role="status">
+                {t.newChat.gettingReady(t.pages.appName)}
+              </p>
+            )}
+            {!earlyComposer && firstVisit && (
+              <div className="mt-3 grid gap-2" data-testid="new-chat-starters">
                 <ConversationActionRow
                   className="bg-surface border-input [&>svg]:text-primary [&>svg]:bg-primary/10 rounded-[var(--card-radius)] border px-3 py-3 font-semibold [&_span>span]:font-normal [&>svg]:size-9 [&>svg]:rounded-lg [&>svg]:p-2"
-                  icon={<MicIcon />}
-                  detail={t.newChat.voiceDetail}
-                  disabled={composerLocked}
-                  onClick={showRecording ? toggleRecording : toggleVoiceInput}
+                  icon={<PaperclipIcon />}
+                  detail={t.newChat.attachDetail}
+                  disabled={!canAddAttachments}
+                  onClick={(event) => {
+                    newChatAttachmentStarter.current = event.currentTarget;
+                    setAttachmentsOpen(true);
+                  }}
                 >
-                  {t.newChat.voice}
+                  {t.newChat.attach}
                 </ConversationActionRow>
-              )}
-              <ConversationActionRow
-                className="bg-surface border-input [&>svg]:text-primary [&>svg]:bg-primary/10 rounded-[var(--card-radius)] border px-3 py-3 font-semibold [&_span>span]:font-normal [&>svg]:size-9 [&>svg]:rounded-lg [&>svg]:p-2"
-                icon={<PencilIcon />}
-                detail={t.newChat.typeDetail}
-                disabled={composerLocked}
-                onClick={() => textareaRef.current?.focus()}
-              >
-                {t.newChat.type}
-              </ConversationActionRow>
-            </div>
-          )}
+                {(voiceInputSupported || showRecording) && (
+                  <ConversationActionRow
+                    className="bg-surface border-input [&>svg]:text-primary [&>svg]:bg-primary/10 rounded-[var(--card-radius)] border px-3 py-3 font-semibold [&_span>span]:font-normal [&>svg]:size-9 [&>svg]:rounded-lg [&>svg]:p-2"
+                    icon={<MicIcon />}
+                    detail={t.newChat.voiceDetail}
+                    disabled={composerLocked}
+                    onClick={showRecording ? toggleRecording : toggleVoiceInput}
+                  >
+                    {t.newChat.voice}
+                  </ConversationActionRow>
+                )}
+                <ConversationActionRow
+                  className="bg-surface border-input [&>svg]:text-primary [&>svg]:bg-primary/10 rounded-[var(--card-radius)] border px-3 py-3 font-semibold [&_span>span]:font-normal [&>svg]:size-9 [&>svg]:rounded-lg [&>svg]:p-2"
+                  icon={<PencilIcon />}
+                  detail={t.newChat.typeDetail}
+                  disabled={composerLocked}
+                  onClick={() => textareaRef.current?.focus()}
+                >
+                  {t.newChat.type}
+                </ConversationActionRow>
+              </div>
+            )}
+          </div>
+          {header}
         </div>
-      )}
-      {!earlyComposer && extraHeader && (
-        <div className="flex shrink-0 justify-center">{extraHeader}</div>
+      ) : (
+        header
       )}
       <ComposerStatus
         failure={sendFailure}
