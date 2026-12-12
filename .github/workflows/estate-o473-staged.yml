@@ -1,26 +1,26 @@
-name: PR 742 rebalanced estate pair
+name: PR 742 staged estate pair
 
 on:
   push:
-    branches: [ci/estate-o473-pr742-rebalanced]
+    branches: [ci/estate-o473-pr742-staged]
 
 permissions:
   contents: read
 
 concurrency:
-  group: estate-o473-pr742-rebalanced
+  group: estate-o473-pr742-staged
   cancel-in-progress: true
 
 jobs:
   backend-unit-tests:
-    if: github.repository == 'altakleos/hartmesh' && github.event_name == 'push' && github.ref == 'refs/heads/ci/estate-o473-pr742-rebalanced'
-    name: Rebalanced shard ${{ matrix.shard }} of 16
+    if: github.repository == 'altakleos/hartmesh' && github.event_name == 'push' && github.ref == 'refs/heads/ci/estate-o473-pr742-staged'
+    name: Staged shard ${{ matrix.shard }} of 16
     strategy:
       fail-fast: false
       max-parallel: 3
       matrix:
         shard: [3, 6, 14]
-    runs-on: ${{ matrix.shard == 3 && 'ubuntu-latest' || fromJSON(format('["self-hosted","linux","x64","estate-o473-pr742-rebalanced-shard-{0}"]', matrix.shard)) }}
+    runs-on: ${{ matrix.shard == 3 && 'ubuntu-latest' || fromJSON(format('["self-hosted","linux","x64","estate-o473-pr742-staged-shard-{0}"]', matrix.shard)) }}
     # Collection, tests and cleanup share this deadline. The twelve-shard
     # qualification run reached 95% before one job timed out, and another
     # finished with six seconds left. Sixteen duration-balanced shards restore
@@ -57,9 +57,22 @@ jobs:
 
     steps:
       - name: Checkout
+        if: matrix.shard == 3
         uses: actions/checkout@v6
         with:
           persist-credentials: false
+
+      - name: Verify staged checkout
+        if: matrix.shard != 3
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          test "$(git rev-parse --show-toplevel)" = "$GITHUB_WORKSPACE"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git rev-parse refs/tags/estate-o473-pilot)" = "$EXPECTED_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test -z "$(git remote)"
+          test -z "$(git config --local --get-regexp '^(http|credential)\.' || true)"
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -115,6 +128,12 @@ jobs:
             export PYTEST_ADDOPTS="$PYTEST_ADDOPTS --basetemp=/run/estate-o473-pytest/shard-$SHARD"
           fi
           make test-shard SPLITS=16 GROUP="$SHARD"
+
+      - name: Require both test reports
+        working-directory: backend
+        run: |
+          test -s "test-results/backend-unit-shard-${{ matrix.shard }}.xml"
+          test -s "test-results/estate-o473-assignment-${{ matrix.shard }}.json"
 
       - name: Upload backend unit test results (shard ${{ matrix.shard }})
         if: always()
