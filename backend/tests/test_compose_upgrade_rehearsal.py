@@ -423,7 +423,8 @@ def check_without_pack(r, candidate):
             assert personal["service_id"] == "sample-mail" and personal["personal"]["state"] == "no-longer-offered"
         assert "product pack: none" in gateway_logs(r, bundle, "without-pack")
         name = "rehearsal-new-address"
-        server = {"type": "http", "url": "https://archive.example.com/mcp", "enabled": False}
+        # The public-address check resolves the host even for a disabled definition.
+        server = {"type": "http", "url": "https://example.com/mcp", "enabled": False}
         added = admin.request("POST", "/api/mcp/config/servers", json={"mcp_servers": {name: server}}).json()
         try:
             assert added["mcp_servers"][name]["url"] == server["url"]
