@@ -8,13 +8,7 @@ import {
   PencilIcon,
   TrashIcon,
 } from "lucide-react";
-import {
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useCallback, useId, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -110,19 +104,17 @@ export function TelegramBotRow({
   const [menuOpen, setMenuOpen] = useState(false);
   const menu = useRef<HTMLButtonElement>(null);
   const focusRenewedLink = useRef(false);
-  const renewedLink = useRef<HTMLAnchorElement>(null);
+  const setRenewedLink = useCallback((link: HTMLAnchorElement | null) => {
+    if (!link || !focusRenewedLink.current) return;
+    focusRenewedLink.current = false;
+    link.focus();
+  }, []);
 
   const liveConnect = liveConnectOf(
     bot ? connects.get(bot.id) : undefined,
     bot,
     now,
   );
-
-  useLayoutEffect(() => {
-    if (!focusRenewedLink.current || (busy && !renewedLink.current)) return;
-    focusRenewedLink.current = false;
-    renewedLink.current?.focus();
-  }, [busy, liveConnect?.url]);
 
   const run = async (key: TelegramKey, opener?: HTMLElement) => {
     if (key === "action.connect") {
@@ -154,7 +146,9 @@ export function TelegramBotRow({
       if (key === "action.reconnect" || key === "action.openChat") {
         await connect.request({ open: true });
       } else if (key === "action.newLink") {
-        await connect.request({ open: false });
+        if (!(await connect.request({ open: false }))) {
+          focusRenewedLink.current = false;
+        }
       } else if (key === "action.tryNow") {
         await retryTelegramBot(bot.id);
         await refresh();
@@ -165,6 +159,7 @@ export function TelegramBotRow({
         await refresh();
       }
     } catch (error) {
+      if (key === "action.newLink") focusRenewedLink.current = false;
       failure.show(error, name);
     } finally {
       setBusy(false);
@@ -263,7 +258,7 @@ export function TelegramBotRow({
               className={`${WRAPS} flex-1 min-[1024px]:flex-none`}
             >
               <a
-                ref={key === "action.openChat" ? renewedLink : undefined}
+                ref={key === "action.openChat" ? setRenewedLink : undefined}
                 href={href}
                 target="_blank"
                 rel="noopener noreferrer"
