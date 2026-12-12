@@ -9,12 +9,6 @@
 
 ## [未发布]
 
-### 连接
-
-- 若已有连接、开关或客户端配置，请先将包含对应服务的服务包放到 `HARTMESH_DATA_DIR` 下的 `operator/product/`（Gateway 容器内为 `/srv/hartmesh/operator/product`），再升级。在支持服务包的 Gateway 上运行 `cn pack --candidate /srv/hartmesh/operator/product` 检查。
-- 服务列表、说明、设置步骤、备注和图片均来自服务包。没有服务包时，服务列表为空，仍可按地址添加连接。
-- 未列出的服务的连接、开关和客户端配置会保留。将服务放回服务包并重启 Gateway 后，连接恢复可用。
-
 本节累积面向 **2.3.0** 里程碑（[2.3.0](https://github.com/bytedance/deer-flow/milestone/4)）的工作。
 
 
@@ -155,6 +149,36 @@
   此前 `build_context_usage` 直接内联调用该访问器，而 `get_app_config()` 每次调用都会重新校验
   ——它先对整个 `config.yaml` 取摘要，再对 `extensions_config.json` 做同样的事——所以在有人打开
   会话视图前刚好改了配置，就会让运行、消息流与其他线程共用的网关事件循环整段停顿。响应内容不变。([#7727])
+
+## [2.2.0+hartmesh.115] - 2026-12-12
+
+### 连接
+
+- 若已有连接、开关或客户端配置，请先将包含对应服务的服务包放到 `HARTMESH_DATA_DIR` 下的 `operator/product/`（Gateway 容器内为 `/srv/hartmesh/operator/product`），再升级。在支持服务包的 Gateway 上运行 `cn pack --candidate /srv/hartmesh/operator/product` 检查。
+- 服务列表、说明、设置步骤、备注和图片均来自服务包。没有服务包时，服务列表为空，仍可按地址添加连接。
+- 未列出的服务的连接、开关和客户端配置会保留。将服务放回服务包并重启 Gateway 后，连接恢复可用。
+- Gateway 只会将已保存的凭据发送到原服务主机。更换主机后需要重新连接或重新输入客户端密钥。服务包检查会列出受影响的连接。
+
+### 工作区
+
+- 设置分为账户、外观、通知、关于、Telegram 和记忆。账户数据下载在设置面板中完成。Telegram 设置会引导用户连接机器人。外观中的语言和类别使用统一高度的原生选择菜单。
+- 服务器暂时不可用时，登录页会说明连接状况。服务器恢复后，页面会自动显示登录表单。管理员可以查看服务商的支持信息。
+- 通过键盘打开停靠的对话文件时，焦点会移到文件面板。最近对话分行显示助手和参与人，并在加载失败时显示提示。
+- 可以在收到第一条回复前停止生成。发送失败时，输入框会保留原消息和后来输入的文字。对话操作被拒绝时，提示会显示在相应控件旁边。
+
+### 定时任务
+
+- 未查看的失败和产品暂停会集中在一条持续显示的通知中。单个任务的通知打开任务详情，多任务通知会清除相应通知并打开列表。菜单会显示警告标记和未读数量。
+- 默认每人最多有 20 个已启用或正在运行的定时任务。调低上限后，已有任务仍会运行。可以通过 Compose 环境变量 `HARTMESH_ACTIVE_SCHEDULED_TASKS_PER_USER` 或 Gateway 的 `scheduler.max_active_tasks_per_user` 调整，上限设置值为 1 至 100。
+
+### 数据库变更
+
+- 迁移 `0064_connection_issued_hosts` 为 `connection_clients` 和 `service_connections` 添加可空的 `issued_hosts` JSON 列。Gateway 会为符合条件的已有凭据记录原服务主机。更改服务主机后需要重新连接或重新输入相应的客户端密钥。
+- 迁移 `0065_scheduled_task_web_notices` 为 `scheduled_tasks` 添加可空的 `web_notice` 和 `unrecorded_scheduled_failure` JSON 列。已有运行历史仍可查看。新列记录升级后的失败，不会从已有历史产生未读通知。
+
+### 配置
+
+- 配置版本 71 增加定时任务上限设置。Compose 在没有配置覆盖值时会使用默认上限。
 
 ## [2.2.0+hartmesh.95] - 2026-12-04
 

@@ -7,9 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Workspace
-
-- Appearance supports named palettes and an account preference. The shipped palette retains the current light and dark colours and leaves the chooser hidden.
+## [2.2.0+hartmesh.115] - 2026-12-12
 
 ### Connections
 
@@ -18,6 +16,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Connections, switches, and saved setups for absent services are kept. Their connections read **Not available** until the service is restored in the pack and the Gateway is restarted.
 
 - Stored credentials are used only on their original service hosts. A changed host requires reconnecting or re-entering a client secret. The operator pack report lists the affected connections.
+
+### Workspace
+
+- Appearance supports named palettes and an account preference. The shipped palette retains the current light and dark colours and leaves the chooser hidden.
+- Settings groups Account, Appearance, Notifications, About, Telegram, and Memory. Account data downloads open in a sheet. Telegram setup guides people through linking their bot. Native Language and Category menus use the shared control height.
+- Sign-in explains connection problems and returns to the form when the server answers. Provider support details appear for administrators.
+- Keyboard focus follows an opened conversation file at the docked width. Recent chats show the synth and participant on their own line and report when loading fails.
+- Stop before the first reply and see the outcome in the conversation. A failed send retains the sent text and any newer typing. Refused conversation actions report the failure beside the control.
+
+### Scheduled tasks
+
+- Unread failures and product pauses are shown in one persistent workspace notice. A single notice opens its task. A combined notice marks the notices it represents as seen and opens the list. The menu shows a warning and the unread count.
+- Each person can have 20 enabled or running scheduled tasks by default. Existing tasks keep running if an installation reduces its limit. Configure the limit with `HARTMESH_ACTIVE_SCHEDULED_TASKS_PER_USER` in Compose or `scheduler.max_active_tasks_per_user` in the Gateway configuration. The supported range is 1 to 100.
+
+### Schema changes
+
+- Revision `0064_connection_issued_hosts` adds nullable `issued_hosts` JSON columns to `connection_clients` and `service_connections`. The Gateway records eligible existing credentials against their original service hosts. A new host requires reconnecting or entering the appropriate client secret again.
+- Revision `0065_scheduled_task_web_notices` adds nullable `web_notice` and `unrecorded_scheduled_failure` JSON columns to `scheduled_tasks`. Existing run history stays available and does not create unread notices. The new fields record failures that occur after the upgrade.
+
+### Configuration
+
+- Configuration version 71 adds the active scheduled-task limit. The Compose bundle applies its default when no override is set.
+
+## [2.2.0+hartmesh.114] - 2026-12-10
+
+### Connections
+
+- Operators can load a service catalogue from disk, check a candidate pack against stored connections, and review its revision and problems at startup. Installations without a pack continue to use the packaged catalogue.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.113.
 
 ## [2.2.0+hartmesh.113] - 2026-12-09
 
