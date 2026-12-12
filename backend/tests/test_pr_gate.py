@@ -46,7 +46,11 @@ def test_gate_accounts_for_every_selected_workflow(gate):
     workflow = yaml.load((ROOT / ".github/workflows/pr-gate.yml").read_text(), Loader=yaml.BaseLoader)
     jobs = workflow["jobs"]
     final = jobs["gate"]
-    assert "github.event.pull_request.draft && 'Draft preview' || 'PR gate'" in final["name"]
+    assert "github.event.pull_request.draft && 'Draft preview'" in final["name"]
+    assert "github.event_name == 'merge_group' || needs.scope.outputs.queue == 'true'" in final["name"]
+    assert "&& 'Queue gate' || 'PR gate'" in final["name"]
+    assert "needs.scope.outputs.lint_backend" in jobs["lint"]["with"]["backend"]
+    assert "needs.scope.outputs.lint_frontend" in jobs["lint"]["with"]["frontend"]
     assert final["if"].startswith("always() &&")
     assert "needs.scope.result != 'success'" in final["steps"][0]["if"]
     assert 'git show "$BASE_SHA:scripts/check_pr_results.py"' in final["steps"][-1]["run"]

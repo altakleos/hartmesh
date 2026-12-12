@@ -11,6 +11,8 @@ import {
   type Response,
 } from "@playwright/test";
 
+import { observeFolderReads, takeFolderRead } from "./folder-response";
+
 test.use({ viewport: { width: 1440, height: 900 } });
 
 type Area = "personal" | "shared";
@@ -77,9 +79,9 @@ function waitForFolder(page: Page, area: Area, path: string) {
   });
 }
 
-async function checkFolder(response: Response, path: string) {
+async function checkFolder(page: Page, response: Response, path: string) {
   expect(response.status()).toBe(200);
-  const data = (await response.json()) as {
+  const data = (await takeFolderRead(page, response)) as {
     files: { kind: string; name: string; path: string }[];
     truncated: boolean;
   };
@@ -117,7 +119,7 @@ async function navigateFromWorkspace(page: Page, area: Area) {
   });
   await group.waitFor();
   const elapsed = time() - start;
-  await checkFolder(await folder, "");
+  await checkFolder(page, await folder, "");
   return { elapsed, region, group };
 }
 test("bounded files stay scoped and usable across supported image pairings", async ({
@@ -332,6 +334,7 @@ test("bounded files stay scoped and usable across supported image pairings", asy
       }
     }
     if (!measurePerformance) return;
+    await observeFolderReads(page);
     const flatReads = { personal: 0, shared: 0 };
     page.on("request", (request) => {
       const requested = new URL(request.url()).pathname;
@@ -348,7 +351,7 @@ test("bounded files stay scoped and usable across supported image pairings", asy
         .getByRole("button", { name: "Collection 00", exact: true })
         .waitFor();
       samples[area].documentMs.push(time() - start);
-      await checkFolder(await root, "");
+      await checkFolder(page, await root, "");
       expect(flatReads[area]).toBe(0);
       save();
     }
@@ -369,7 +372,7 @@ test("bounded files stay scoped and usable across supported image pairings", asy
           .first()
           .waitFor();
         samples[area].childFolderMs.push(time() - start);
-        await checkFolder(await child, "Collection 00");
+        await checkFolder(page, await child, "Collection 00");
         if (i === 0) {
           expect(flatReads[area]).toBe(0);
           const search = region.getByRole("searchbox");

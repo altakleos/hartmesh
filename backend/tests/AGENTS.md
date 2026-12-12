@@ -86,7 +86,7 @@ cancellation. Reclaim/replacement tests signal actual SQL dispatch before releas
 held clocks; inspect checkpoint reservations directly, since run lists filter them.
 Keep startup failures distinct from cancellation through the real service/worker.
 
-Telegram repository-test fixtures (`_telegram_repository_test_support.py`):
+Telegram repository-test fixtures (`_telegram_repository_test_support.py`) cache only the empty SQLite schema:
 [details](../docs/tests-guidance-details.md#telegram-repository-tests).
 
 Presentation tests use explicit route-table expectations, both locale catalogs
