@@ -158,6 +158,9 @@ async def installed_worker(e, monkeypatch, tmp_path, *, custody="personal"):
             # state while independent Telegram receipt writers commit.
             mode = await connection.exec_driver_sql("PRAGMA journal_mode=WAL")
             assert mode.scalar_one() == "wal"
+            # sqlite3 otherwise commits every CREATE separately. Only batch DDL,
+            # leaving worker writes and independent readers on the normal WAL.
+            await connection.exec_driver_sql("BEGIN")
         await connection.run_sync(Base.metadata.create_all)
     users = SQLiteUserRepository(e.sf)
     async with e.sf.begin() as writer:
@@ -376,3 +379,12 @@ async def propose(e):
         raise e.held_errors[0]
     await asyncio.wait_for(_delivered(e.e, e.host, e.clock), 30)
     return turn
+
+
+def deny_route(monkeypatch, route):
+    """Revoke one route in the worker's real RBAC provider for either account role."""
+    from deerflow.config.authorization_config import AuthorizationConfig
+
+    policy = {"routes": {"allow": "*", "deny": [route]}}
+    provider = {"use": "deerflow.authz.rbac:RbacAuthorizationProvider", "config": {"roles": {"admin": policy, "user": policy}}}
+    monkeypatch.setattr(app_config.peek_loaded_app_config(), "authorization", AuthorizationConfig.model_validate({"enabled": True, "provider": provider}))

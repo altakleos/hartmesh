@@ -162,12 +162,13 @@ with correlated failures, not an estimate of defects prevented.
   per worker. Each test gets independent on-disk bytes, connections and WAL.
   PostgreSQL still gets a unique schema per case. Compare the same node IDs
   on both dialects and run a cold strict-I/O case after fixture changes.
-- Start the coverage review with retained management refusal, start access
-  refusal and retained stop refusal. The first exercises 32 combinations
-  of action, permission loss, admission and database. Map each assertion to
-  its failure mode before replacing repeated full journeys with focused tests.
-  Keep both databases for transaction, concurrency and ownership behavior.
-  Retain real SDK, worker and recovery journeys at their integration boundaries.
+- The [Telegram refusal tests](../../backend/docs/tests-guidance-details.md#telegram-repository-tests)
+  now exercise 34 recorded SDK journeys per dialect, down from 46. Management
+  uses eight pairwise cases, Start retains 17 distinct gestures and delivery
+  conditions, and Stop uses nine cases across commands and callbacks.
+  Count the focused decision tests in timing comparisons. Exclude skipped
+  cases when reporting database coverage. The ordinary jobs run both
+  dialects and hosted strict I/O runs these journeys on SQLite.
 - Keep full coverage for Telegram, shared runtime, permissions, persistence
   and cross-component changes. Measure savings on unrelated UI diffs.
   Inspect the conflict/pause notice failure

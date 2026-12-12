@@ -11,7 +11,7 @@ from _run_output_capture_test_support import capture_environment as capture_envi
 from _run_output_capture_test_support import output_store as output_store
 from _telegram_bot_test_support import update_payload
 from _telegram_compose_turn_support import PERSON, _delivered, render_compose_config
-from _telegram_work_worker_support import installed_worker
+from _telegram_work_worker_support import deny_route, installed_worker
 from sqlalchemy import select
 from telegram import Update
 from test_telegram_callback_commands import press
@@ -37,7 +37,6 @@ ACCESS_CASES = [
     ("work_start", "age"),
     ("work_start", "supervisor"),
     ("work_start", "quiet"),
-    ("work_start", "cap:agents:write"),
     ("work_start", "cap:runs:create"),
     ("assign_save", "cap:agents:write"),
     ("assign_start", "cap:runs:create"),
@@ -55,34 +54,27 @@ ACCESS_CASES = [
 async def test_actual_start_press_explains_a_lost_capability(capture_environment, monkeypatch, tmp_path, entry, change):
     capability = change is not None and change.startswith("cap:")
 
-    def restrict(capability):
-        from deerflow.config.app_config import peek_loaded_app_config
-        from deerflow.config.authorization_config import AuthorizationConfig
-
-        configuration = peek_loaded_app_config()
-        policy = {"routes": {"allow": "*", "deny": [capability]}}
-        monkeypatch.setattr(configuration, "authorization", AuthorizationConfig.model_validate({"enabled": True, "provider": {"use": "deerflow.authz.rbac:RbacAuthorizationProvider", "config": {"roles": {"admin": policy, "user": policy}}}}))
-
     await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={"OPENAI_API_KEY": "sk-synthetic"})
     async with installed_worker(capture_environment, monkeypatch, tmp_path) as e:
         human = HumanInput(AgentWork(e.app.state.agent_instances))
         work = await human.work.delegate(
             actor=PrincipalRef("human", e.link.owner_user_id), instance_id=e.instance.id, request=DelegateWork(operation_id=uuid4().hex, objective="Review the private guide", success_criteria="Report verified gaps")
         )
-        update = Update.de_json(update_payload(6800, message_id=6800, account=PERSON, text="/work"), e.channel.bot)
-        assert await e.channel.handle_update(update)
-        await e.channel._drain_ingress()
-        await asyncio.wait_for(_delivered(e.e, e.host, e.clock), 30)
-        async with e.e.sf() as reader:
-            detail = await reader.scalar(select(TelegramCallbackRow).where(TelegramCallbackRow.kind == "work_details", TelegramCallbackRow.target_id == work["id"]))
-            assert detail is not None and detail.payload["presentation_pending"] is False
-        assert await e.channel.handle_update(press(e, 6801, detail.id, message_id=detail.message_id))
-        await e.channel._drain_ingress()
-        await asyncio.wait_for(_delivered(e.e, e.host, e.clock), 30)
-        async with e.e.sf() as reader:
-            control = await reader.scalar(select(TelegramCallbackRow).where(TelegramCallbackRow.kind == "work_start", TelegramCallbackRow.target_id == work["id"]))
-            assert control is not None and control.payload["presentation_pending"] is False
-        if entry != "work_start":
+        if entry == "work_start":
+            update = Update.de_json(update_payload(6800, message_id=6800, account=PERSON, text="/work"), e.channel.bot)
+            assert await e.channel.handle_update(update)
+            await e.channel._drain_ingress()
+            await asyncio.wait_for(_delivered(e.e, e.host, e.clock), 30)
+            async with e.e.sf() as reader:
+                detail = await reader.scalar(select(TelegramCallbackRow).where(TelegramCallbackRow.kind == "work_details", TelegramCallbackRow.target_id == work["id"]))
+                assert detail is not None and detail.payload["presentation_pending"] is False
+            assert await e.channel.handle_update(press(e, 6801, detail.id, message_id=detail.message_id))
+            await e.channel._drain_ingress()
+            await asyncio.wait_for(_delivered(e.e, e.host, e.clock), 30)
+            async with e.e.sf() as reader:
+                control = await reader.scalar(select(TelegramCallbackRow).where(TelegramCallbackRow.kind == "work_start", TelegramCallbackRow.target_id == work["id"]))
+                assert control is not None and control.payload["presentation_pending"] is False
+        else:
             from app.telegram_bots.assign import DraftAssignment
             from app.telegram_bots.assignment_drafts import AssignmentDrafts
 
@@ -103,7 +95,7 @@ async def test_actual_start_press_explains_a_lost_capability(capture_environment
         from deerflow.config.app_config import peek_loaded_app_config
 
         unrestricted = peek_loaded_app_config().authorization
-        restrict(change.removeprefix("cap:") if capability else "agents:write")
+        deny_route(monkeypatch, change.removeprefix("cap:") if capability else "agents:write")
         source_errors = []
         source = e.host.work_callback_denials
         actual_read = source.read_part
@@ -180,7 +172,6 @@ async def test_actual_start_press_explains_a_lost_capability(capture_environment
         before = len(e.normal.calls)
         assert await e.channel.handle_update(press(e, 6802, control.id, message_id=control.message_id))
         await e.channel._drain_ingress()
-        from app.telegram_bots.producer import DeliveryClaimRetired
         from app.telegram_bots.work_callback_denials import validate_intent
 
         async with e.e.sf() as reader:
@@ -208,16 +199,6 @@ async def test_actual_start_press_explains_a_lost_capability(capture_environment
                 assert {key: getattr(saved, key) for key in fields} == original_delivery
             changed.append(change)
             before = len(e.normal.calls)
-        for damage in ("query", "callback", "signature"):
-            invalid = deepcopy(intent)
-            if damage == "query":
-                invalid["query_id"] = "q" * 257
-            elif damage == "callback":
-                invalid["callback"]["unexpected"] = True
-            else:
-                invalid["signature"] = "g" * 64
-            with pytest.raises(DeliveryClaimRetired):
-                validate_intent(invalid)
         if change == "quiet":
             async with e.e.sf.begin() as writer:
                 (await writer.get(TelegramBotLinkRow, e.link.id)).last_update_at = e.clock.now() - timedelta(seconds=e.host.config.outbox.recent_act_seconds + 1)

@@ -11,7 +11,7 @@ from _run_output_capture_test_support import capture_environment as capture_envi
 from _run_output_capture_test_support import output_store as output_store
 from _telegram_bot_test_support import update_payload
 from _telegram_compose_turn_support import PERSON, _delivered, render_compose_config
-from _telegram_work_worker_support import installed_worker
+from _telegram_work_worker_support import deny_route, installed_worker
 from sqlalchemy import select
 from telegram import Update
 from test_telegram_callback_commands import press
@@ -163,10 +163,22 @@ async def test_management_prompt_dependency_precedes_delivery(capture_environmen
             assert await reader.get(TelegramActRow, control.id) is None
 
 
+# Cover every pair of action, loss and timing at the SDK. The decision tests
+# exercise current grants and routes without replaying each three-way combination.
+MANAGEMENT_CASES = [
+    (True, "manage", "edit"),
+    (False, "manage", "cancel"),
+    (False, "access", "edit"),
+    (True, "access", "cancel"),
+    (True, "paused", "edit"),
+    (False, "paused", "cancel"),
+    (False, "capability", "edit"),
+    (True, "capability", "cancel"),
+]
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["edit", "cancel"])
-@pytest.mark.parametrize("loss", ["manage", "access", "paused", "capability"])
-@pytest.mark.parametrize("admitted", [True, False])
+@pytest.mark.parametrize("admitted,loss,kind", MANAGEMENT_CASES)
 async def test_retained_management_reports_current_denial(capture_environment, monkeypatch, tmp_path, kind, loss, admitted):
     await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={"OPENAI_API_KEY": "sk-synthetic"})
     async with installed_worker(capture_environment, monkeypatch, tmp_path) as e:
@@ -190,15 +202,7 @@ async def test_retained_management_reports_current_denial(capture_environment, m
                 else:
                     await e.hold(writer, e.instance.id, e.link.owner_user_id, {"manage": "shared", "access": None}.get(loss, "owner"))
             if loss == "capability":
-                from deerflow.config.app_config import peek_loaded_app_config
-                from deerflow.config.authorization_config import AuthorizationConfig
-
-                policy = {"routes": {"allow": "*", "deny": ["agents:write"]}}
-                monkeypatch.setattr(
-                    peek_loaded_app_config(),
-                    "authorization",
-                    AuthorizationConfig.model_validate({"enabled": True, "provider": {"use": "deerflow.authz.rbac:RbacAuthorizationProvider", "config": {"roles": {"admin": policy, "user": policy}}}}),
-                )
+                deny_route(monkeypatch, "agents:write")
 
         async def check(identity, **kwargs):
             if identity == control.id and not saved:
