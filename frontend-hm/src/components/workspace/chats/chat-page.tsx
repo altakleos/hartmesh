@@ -92,10 +92,10 @@ import { cn } from "@/lib/utils";
 import { AgentWelcome } from "./agent-welcome";
 import { branchRefusal } from "./branch-refusal";
 import { ChatBox } from "./chat-box";
+import { ChatHeaderFrame, NewChatHeader } from "./chat-header-frame";
 import { ConversationAttachmentChips } from "./conversation-attachment-chips";
 import { ConversationFileDropHint } from "./conversation-file-drop-hint";
 import { ConversationFilesContext } from "./conversation-files";
-import { ConversationHeader } from "./conversation-header";
 import { ConversationPrivacy } from "./conversation-privacy";
 import { FilesStateNotice } from "./files-state-notice";
 import { InstanceRunNotice } from "./instance-run-notice";
@@ -103,6 +103,12 @@ import { useSpecificChatMode } from "./use-chat-mode";
 import { useConversationStop } from "./use-conversation-stop";
 import { usePrewarmWorkspace } from "./use-prewarm-workspace";
 import { useThreadChat } from "./use-thread-chat";
+
+const ConversationHeader = lazy(() =>
+  import("./conversation-header").then(({ ConversationHeader }) => ({
+    default: ConversationHeader,
+  })),
+);
 
 const MessageList = lazy(() =>
   import("@/components/workspace/messages/message-list").then(
@@ -582,40 +588,46 @@ export default function ChatPage() {
                   enabled={!agentDisabled && !isMock}
                 />
               )}
-              <ConversationHeader
-                key={threadId}
-                threadId={threadId}
-                metadata={threadMetadata.data}
-                isNew={isNewThread}
-                legacyCapabilities={legacyCapabilities}
-                browserEnabled={browserEnabled}
-                binding={binding}
-                synth={instance}
-                people={people.people}
-                kind={people.kind}
-                requesterId={people.requesterId}
-                refreshPeople={() => void people.refresh()}
-                reader={withdrawn ? undefined : reader}
-                refreshFiles={() => void resident.refresh()}
-                batchNoticeContainer={batchNoticeContainer}
-                synthWorking={
-                  !!instance &&
-                  (thread.isLoading
-                    ? people.kind !== "assignment" &&
-                      instance.activity.assignments.length > 0
-                    : instance.working)
-                }
-                synthSettings={
-                  !isMock &&
-                  feature.connections === true &&
-                  instance?.status === "active" ? (
-                    <ConnectionDisclosure
-                      key={instance.id}
-                      instance={instance}
-                    />
-                  ) : null
-                }
-              />
+              {isNewThread && !binding ? (
+                <NewChatHeader isMock={isMock} />
+              ) : (
+                <Suspense fallback={<ChatHeaderFrame isMock={isMock} />}>
+                  <ConversationHeader
+                    key={threadId}
+                    threadId={threadId}
+                    metadata={threadMetadata.data}
+                    isNew={isNewThread}
+                    legacyCapabilities={legacyCapabilities}
+                    browserEnabled={browserEnabled}
+                    binding={binding}
+                    synth={instance}
+                    people={people.people}
+                    kind={people.kind}
+                    requesterId={people.requesterId}
+                    refreshPeople={() => void people.refresh()}
+                    reader={withdrawn ? undefined : reader}
+                    refreshFiles={() => void resident.refresh()}
+                    batchNoticeContainer={batchNoticeContainer}
+                    synthWorking={
+                      !!instance &&
+                      (thread.isLoading
+                        ? people.kind !== "assignment" &&
+                          instance.activity.assignments.length > 0
+                        : instance.working)
+                    }
+                    synthSettings={
+                      !isMock &&
+                      feature.connections === true &&
+                      instance?.status === "active" ? (
+                        <ConnectionDisclosure
+                          key={instance.id}
+                          instance={instance}
+                        />
+                      ) : null
+                    }
+                  />
+                </Suspense>
+              )}
               <div className="flex min-h-0 max-w-full grow flex-col">
                 {conversationLoad === "failed" ? (
                   <>

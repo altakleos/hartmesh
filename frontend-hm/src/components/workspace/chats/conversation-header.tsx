@@ -10,7 +10,6 @@ import {
   FolderOpen,
   Layers3,
   ListChecks,
-  MessageSquarePlus,
   MessageSquareText,
   Monitor,
   Pencil,
@@ -22,7 +21,6 @@ import {
   UserRound,
 } from "lucide-react";
 import dynamic from "next/dynamic";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type ReactNode } from "react";
 
@@ -33,7 +31,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
+import { useSidebar } from "@/components/ui/sidebar";
 import { useArtifacts } from "@/components/workspace/artifacts/context";
 import { useMaybeBrowserView } from "@/components/workspace/browser-view/context";
 import { useConversationExtensionActions } from "@/components/workspace/conversation-extension-actions";
@@ -74,6 +72,7 @@ import type { AgentThread } from "@/core/threads/types";
 import { isThreadPinned } from "@/core/threads/utils";
 import { cn } from "@/lib/utils";
 
+import { ChatHeaderFrame, NewChatShortcut } from "./chat-header-frame";
 import { ConversationActionRow } from "./conversation-action-row";
 import { ConversationFileList } from "./conversation-file-list";
 import { ConversationPeople } from "./conversation-people";
@@ -235,11 +234,7 @@ export function ConversationHeader({
 
   return (
     <>
-      <header
-        data-testid="conversation-header"
-        className="bg-background/95 z-40 flex h-14 w-full min-w-0 shrink-0 items-center gap-0.5 border-b px-1 sm:gap-2 sm:px-3"
-      >
-        {!isMock && <SidebarTrigger className="shrink-0" />}
+      <ChatHeaderFrame isMock={isMock}>
         <div className="min-w-0 flex-1">
           {isNew ? (
             <span className="block truncate px-2 font-semibold">
@@ -295,15 +290,7 @@ export function ConversationHeader({
           </Button>
         )}
         {!binding && !isMock && (isMobile || !sidebarOpen) && (
-          <Button variant="ghost" size="icon" asChild>
-            <Link
-              href={newHref}
-              aria-label={t.sidebar.newChat}
-              title={t.sidebar.newChat}
-            >
-              <MessageSquarePlus />
-            </Link>
-          </Button>
+          <NewChatShortcut href={newHref} />
         )}
         {showPeople && (
           <Button
@@ -339,7 +326,7 @@ export function ConversationHeader({
             )}
           </Button>
         )}
-      </header>
+      </ChatHeaderFrame>
 
       <Dialog
         open={
