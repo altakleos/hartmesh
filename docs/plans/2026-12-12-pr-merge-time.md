@@ -98,8 +98,19 @@ See [GitHub's merge queue semantics](https://docs.github.com/en/repositories/con
 1. Mark the PR ready, wait for **Queue gate** and finish review. For an
    existing branch missing that context, merge the latest main into the branch
    and push to start the current workflow.
-2. Select **Merge when ready**. From the reviewed branch, the CLI equivalent
-   after admission is `gh pr merge --match-head-commit "$(git rev-parse HEAD)"`.
+2. Select **Merge when ready**. Some GitHub CLI builds try to enable
+   auto-merge, which is disabled here. To enqueue the exact reviewed commit
+   directly, run this from the reviewed branch after admission.
+
+   ```sh
+   gh api graphql -f query='
+     mutation($id: ID!, $head: GitObjectID!) {
+       enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head}) {
+         mergeQueueEntry { position state }
+       }
+     }' -f id="$(gh pr view --json id --jq .id)" -f head="$(git rev-parse HEAD)"
+   ```
+
 3. Follow the queue entry to its **Pull request checks** run. The event is
    `merge_group`. A failed candidate leaves the queue. Inspect that run,
    resolve the failure and requeue the reviewed head.
