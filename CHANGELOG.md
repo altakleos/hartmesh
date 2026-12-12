@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Appearance supports named palettes and an account preference. The shipped palette retains the current light and dark colours and leaves the chooser hidden.
 - Settings groups Account, Appearance, Notifications, About, Telegram, and Memory. Account data downloads open in a sheet. Telegram setup guides people through linking their bot. Native Language and Category menus use the shared control height.
-- Sign-in explains connection problems and returns to the form when the server answers. Provider support details appear for administrators.
+- Sign-in explains connection problems and returns to the form when the server answers.
 - Keyboard focus follows an opened conversation file at the docked width. Recent chats show the synth and participant on their own line and report when loading fails.
 - Stop before the first reply and see the outcome in the conversation. A failed send retains the sent text and any newer typing. Refused conversation actions report the failure beside the control.
 
