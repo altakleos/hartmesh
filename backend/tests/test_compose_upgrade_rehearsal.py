@@ -442,8 +442,14 @@ def check_without_pack(r, candidate):
 
 
 def check_connection_upgrade(r):
-    candidate = connection_fixture(r, r.candidate, "inspect")
-    detail = compare_upgrade(r.saved["connections"], candidate)
+    saved = r.saved["connections"]
+    action = "inspect-upgrade" if saved["tables"] else "inspect"
+    candidate = connection_fixture(r, r.candidate, action)
+    before_binding = candidate.pop("tables_before_host_binding", None)
+    comparable = candidate if before_binding is None else {**candidate, "tables": before_binding}
+    detail = compare_upgrade(saved, comparable)
+    if before_binding is not None:
+        detail["issued_hosts"] = "verified"
     r.saved["new_connection_tables"] = detail["new_empty_tables"]
     revision = os.environ.get("REHEARSAL_CANDIDATE_COMMIT") or required("GITHUB_SHA")
     with TemporaryDirectory() as folder:
