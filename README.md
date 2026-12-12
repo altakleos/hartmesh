@@ -2095,8 +2095,8 @@ remote MCP service’s HTTPS address and optional service-account token.
 **Save and check** reports how many tools the service offers. A failed check
 leaves the connection saved for editing. Use **Check** to try again, or
 **Paste a JSON definition instead** for advanced configurations.
-When the service list is missing, unreadable or empty, support links in
-Connections use the same touch and pointer target sizes as its controls.
+Provider support links in workspace notices use the same touch and pointer
+target sizes as other workspace controls.
 
 Tool steps mark explicit execution failures. Scheduled-task steps show completed
 operations only after a valid response, rather than when the request is issued.

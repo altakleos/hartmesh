@@ -5,7 +5,7 @@ import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
 
 export function ProviderEnablementNotice({
-  supportLinkClassName,
+  supportLinkClassName = "control-target inline-flex max-w-full items-center [overflow-wrap:anywhere]",
 }: {
   supportLinkClassName?: string;
 }) {
