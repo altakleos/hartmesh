@@ -8,7 +8,13 @@ import {
   PencilIcon,
   TrashIcon,
 } from "lucide-react";
-import { useId, useRef, useState, type ReactNode } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -44,6 +50,7 @@ import {
 import { type TelegramKey, telegramText } from "@/core/telegram-bots/text";
 import { displayNameOf } from "@/core/telegram-bots/username";
 import { telegramTargetOf } from "@/core/telegram-bots/web-pages";
+import { cn } from "@/lib/utils";
 
 import { BotPicture } from "./bot-picture";
 import type { TelegramRowDialogState } from "./row-dialogs";
@@ -102,12 +109,20 @@ export function TelegramBotRow({
   const blockedId = useId();
   const [menuOpen, setMenuOpen] = useState(false);
   const menu = useRef<HTMLButtonElement>(null);
+  const focusRenewedLink = useRef(false);
+  const renewedLink = useRef<HTMLAnchorElement>(null);
 
   const liveConnect = liveConnectOf(
     bot ? connects.get(bot.id) : undefined,
     bot,
     now,
   );
+
+  useLayoutEffect(() => {
+    if (!focusRenewedLink.current || (busy && !renewedLink.current)) return;
+    focusRenewedLink.current = false;
+    renewedLink.current?.focus();
+  }, [busy, liveConnect?.url]);
 
   const run = async (key: TelegramKey, opener?: HTMLElement) => {
     if (key === "action.connect") {
@@ -116,6 +131,11 @@ export function TelegramBotRow({
     }
     if (!bot) {
       return;
+    }
+    if (key === "action.newLink") {
+      if (busy) return;
+      opener?.focus({ preventScroll: true });
+      focusRenewedLink.current = true;
     }
     const dialogs: Partial<Record<TelegramKey, TelegramRowDialogState>> = {
       "action.pasteToken": { kind: "token", bot, name },
@@ -233,6 +253,7 @@ export function TelegramBotRow({
       <div className="col-span-2 flex max-w-full flex-wrap items-center gap-2 min-[1024px]:col-span-1 min-[1024px]:justify-end">
         {view.buttons.map((key) => {
           const href = linkOf(key);
+          const renew = key === "action.newLink";
           return href ? (
             <Button
               key={key}
@@ -242,6 +263,7 @@ export function TelegramBotRow({
               className={`${WRAPS} flex-1 min-[1024px]:flex-none`}
             >
               <a
+                ref={key === "action.openChat" ? renewedLink : undefined}
                 href={href}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -257,14 +279,31 @@ export function TelegramBotRow({
               type="button"
               size="sm"
               variant={key === "action.openChat" ? "default" : "outline"}
-              className={`${WRAPS} flex-1 min-[1024px]:flex-none`}
-              disabled={busy || (key === "action.connect" && !!disabledBecause)}
+              className={cn(
+                WRAPS,
+                "flex-1 min-[1024px]:flex-none",
+                renew &&
+                  busy &&
+                  "bg-muted text-muted-foreground pointer-events-none",
+              )}
+              disabled={
+                (!renew && busy) ||
+                (key === "action.connect" && !!disabledBecause)
+              }
+              aria-disabled={renew && busy ? true : undefined}
               aria-describedby={
                 key === "action.connect" && disabledBecause
                   ? blockedId
                   : undefined
               }
               data-telegram-connect={key === "action.connect" ? "" : undefined}
+              onBlur={
+                renew
+                  ? (event) => {
+                      if (event.relatedTarget) focusRenewedLink.current = false;
+                    }
+                  : undefined
+              }
               onClick={(event) => void run(key, event.currentTarget)}
             >
               {label(key)}

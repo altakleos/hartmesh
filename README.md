@@ -2305,7 +2305,8 @@ cleanup when migrating from legacy metadata credentials.
 
 Closing a completed Telegram setup focuses **Open in Telegram** on the bot card
 when it has replaced the setup button. Renewing an expired link focuses
-**Open the chat**.
+**Open the chat** in setup or on the bot’s card. If renewal fails on the card,
+focus stays on **Get a new link** so you can retry.
 
 When Telegram is ready, **Connect Telegram** opens a step-by-step setup. The
 current bot and step are restored when you return from the Telegram app. If
