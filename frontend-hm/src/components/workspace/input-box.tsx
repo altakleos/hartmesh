@@ -2699,6 +2699,9 @@ export function InputBox({
     threadId,
   ]);
 
+  const compactNewChat =
+    !earlyComposer && Boolean(newChatHeading && extraHeader);
+
   return (
     <div
       ref={promptRootRef}
@@ -2706,6 +2709,7 @@ export function InputBox({
         "relative flex min-w-0 flex-col",
         isWelcomeMode && !earlyComposer ? "gap-4" : "gap-2",
         newChatHeading && "min-h-0 grow",
+        compactNewChat && "[@media(max-height:450px)]:gap-2",
       )}
     >
       {showFollowups && (
@@ -2791,6 +2795,9 @@ export function InputBox({
           className={cn(
             "flex min-h-0 grow basis-0 flex-col justify-end-safe overflow-y-auto px-2 md:justify-center-safe md:px-5",
             !earlyComposer && firstVisit && "min-h-[min(3.5rem,15%)]",
+            compactNewChat &&
+              firstVisit &&
+              "[@media(max-height:450px)]:min-h-[min(2.5rem,15%)]",
           )}
         >
           <h1 className="text-[22px] font-semibold">{newChatHeading}</h1>
@@ -2900,6 +2907,9 @@ export function InputBox({
           newChatHeading
             ? "flex min-h-0 flex-col *:data-[slot='input-group']:min-h-0"
             : isWelcomeMode && "shrink-0",
+          // Keep the editor, control row, padding and border inside the form.
+          newChatHeading && !earlyComposer && "min-h-32",
+          compactNewChat && "[@media(max-height:450px)]:min-h-28",
           !composerLocked && "cursor-text",
           polishingInput &&
             "shadow-primary/10 ring-primary/25 shadow-lg ring-1",
@@ -3191,6 +3201,8 @@ export function InputBox({
           className={cn(
             "relative min-h-16 w-full min-w-0 px-3 py-3",
             newChatHeading && !earlyComposer && "flex flex-col",
+            compactNewChat &&
+              "[@media(max-height:450px)]:min-h-12 [@media(max-height:450px)]:basis-16",
           )}
           data-composer-field-area
         >

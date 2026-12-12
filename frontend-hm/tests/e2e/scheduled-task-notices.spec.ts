@@ -145,6 +145,15 @@ for (const { width, height, touch, notices, name } of [
     width: 640,
     height: 400,
     touch: false,
+    notices: [
+      { ...longNotice, title: "Warehouse safety: " + "WWW ".repeat(28) },
+    ],
+    name: "a long task name with wide letters",
+  },
+  {
+    width: 640,
+    height: 400,
+    touch: false,
     notices: threeNotices,
     name: "three notices",
   },
