@@ -6,8 +6,11 @@ Detail moved out of `backend/tests/AGENTS.md` so it stays within the budgets in 
 
 Repository tests use `_telegram_repository_test_support.py` with isolated real
 SQLite/PostgreSQL databases, disk-backed fixtures and no runtime bootstrap.
-Group SQLite fixture DDL in one explicit transaction; retain normal production
-writer semantics during tests. The SQLite fixture sets production's WAL and
+Build the empty SQLite schema in one transaction per worker and close the
+rollback-journal database before caching its immutable bytes. Every test uses
+its own disk file and engine. Check schema parity and isolation with
+`test_telegram_fixture_isolation.py`. PostgreSQL creates a fresh schema before
+omitting table-existence queries. The SQLite fixture sets production's WAL and
 `synchronous=NORMAL`, so checkpoint before copying its file. Normalize PostgreSQL `sslmode=disable` into the
 asyncpg connect option, matching CI. Exercise concurrent first-owner/capacity
 admission, borrowed-session rollback, account ownership, binding generations,

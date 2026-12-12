@@ -1,13 +1,17 @@
 """Disposable SQL backends for Telegram repository tests; no runtime bootstrap."""
 
+import asyncio
 import os
 from datetime import UTC, datetime
+from functools import cache
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, event, func, select, text, update
+from sqlalchemy import create_engine, delete, event, func, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -30,6 +34,27 @@ TABLES = [
 ]
 
 
+@cache
+def _empty_sqlite_schema() -> bytes:
+    """Build the schema once per worker. No connection or writable file is shared."""
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "schema.sqlite"
+        engine = create_engine(f"sqlite:///{path}")
+        try:
+            # Use the default rollback journal for the seed so the committed
+            # schema lives entirely in the file. Each test enables WAL below.
+            with engine.begin() as connection:
+                connection.exec_driver_sql("BEGIN")
+                Base.metadata.create_all(connection, tables=TABLES, checkfirst=False)
+        finally:
+            engine.dispose()
+        return path.read_bytes()
+
+
+def _prepare_sqlite(path):
+    path.write_bytes(_empty_sqlite_schema())
+
+
 @pytest_asyncio.fixture(params=["sqlite", "postgres"])
 async def db(request, tmp_path):
     schema = "telegram_links_" + uuid4().hex
@@ -46,6 +71,7 @@ async def db(request, tmp_path):
             await connection.execute(text(f'CREATE SCHEMA "{schema}"'))
         engine = create_async_engine(uri, connect_args={**ssl, "server_settings": {"search_path": schema}})
     else:
+        await asyncio.to_thread(_prepare_sqlite, tmp_path / "telegram.sqlite")
         engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'telegram.sqlite'}", connect_args={"timeout": 30})
 
         @event.listens_for(engine.sync_engine, "connect")
@@ -58,13 +84,11 @@ async def db(request, tmp_path):
             connection.execute("PRAGMA busy_timeout=30000")
 
     try:
-        async with engine.begin() as connection:
-            if request.param == "sqlite":
-                # sqlite3's legacy transaction mode otherwise autocommits each
-                # DDL statement separately. Group fixture creation, while all
-                # repository transactions retain normal disk-backed behavior.
-                await connection.execute(text("BEGIN"))
-            await connection.run_sync(lambda sync: Base.metadata.create_all(sync, tables=TABLES))
+        if request.param == "postgres":
+            # The schema above was just created exclusively for this test.
+            # Avoid a catalog round trip for every table before creating it.
+            async with engine.begin() as connection:
+                await connection.run_sync(Base.metadata.create_all, tables=TABLES, checkfirst=False)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         config = TelegramBotsConfig()
         connections = ChannelConnectionRepository(sessions)
