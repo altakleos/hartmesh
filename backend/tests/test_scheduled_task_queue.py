@@ -1388,7 +1388,8 @@ def _capped_service(task_repo, run_repo, launches: list[dict], **limits) -> Sche
 
 
 async def test_fair_batch_includes_other_owner_when_one_owner_is_at_cap(sqlite_repos):
-    _sf, task_repo, run_repo = sqlite_repos
+    sf, _, run_repo = sqlite_repos
+    task_repo = ScheduledTaskRepository(sf, max_active_tasks_per_user=52)
     for index in range(2):
         await _owned_occurrence(task_repo, run_repo, f"a-running-{index}", user_id=OWNER_A, status="running")
     for index in range(50):
@@ -1402,7 +1403,8 @@ async def test_fair_batch_includes_other_owner_when_one_owner_is_at_cap(sqlite_r
 
 
 async def test_fair_batch_interleaves_owners_without_cap(sqlite_repos):
-    _sf, task_repo, run_repo = sqlite_repos
+    sf, _, run_repo = sqlite_repos
+    task_repo = ScheduledTaskRepository(sf, max_active_tasks_per_user=50)
     for index in range(50):
         await _owned_occurrence(task_repo, run_repo, f"a-queued-{index:02d}", user_id=OWNER_A)
     await _owned_occurrence(task_repo, run_repo, "b-queued", user_id=OWNER_B)
