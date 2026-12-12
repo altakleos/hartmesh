@@ -1,0 +1,127 @@
+name: Lint Check
+
+on:
+  workflow_call:
+    inputs:
+      backend:
+        type: boolean
+        default: true
+      frontend:
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  agent-guidance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Check agent guidance on pull requests
+        run: >-
+          python scripts/check_agent_guidance.py
+          --base-ref "749e43bc7b7997e5884dffde7b5310bc221d0dbf"
+          --head-ref "0bb5eaddd7d0a56e66ffec4dd409e83f845f110a"
+          --github-annotations
+
+  label-declarations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Check every label applied by triage.yml is declared in labels.yml
+        run: python scripts/check_label_declarations.py
+
+  lint-backend:
+    if: inputs.backend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          # Must match backend/Dockerfile's UV_IMAGE tag; pinned by backend/tests/test_ci_uv_version_pin.py
+          version: "0.11.1"
+
+      - name: Check uv.lock is in sync
+        working-directory: backend
+        run: uv lock --check
+
+      - name: Install dependencies
+        working-directory: backend
+        run: |
+          uv sync --group dev
+
+      - name: Lint backend
+        working-directory: backend
+        run: make lint
+
+  lint-frontend:
+    if: inputs.frontend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Check upstream snapshot and Hartmesh source isolation
+        run: python3 scripts/verify_frontend_isolation.py --revision HEAD
+
+      - name: Build without the upstream reference source
+        run: mv frontend "$RUNNER_TEMP/hartmesh-upstream-frontend"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Use pinned pnpm version
+        run: corepack prepare pnpm@10.26.2 --activate
+
+      - name: Install frontend dependencies
+        run: |
+          cd frontend-hm
+          pnpm install --frozen-lockfile
+
+      - name: Check frontend formatting
+        run: |
+          cd frontend-hm
+          pnpm format
+
+      - name: Run frontend linting
+        run: |
+          cd frontend-hm
+          pnpm lint
+
+      - name: Check TypeScript types
+        run: |
+          cd frontend-hm
+          pnpm typecheck
+
+      - name: Build frontend
+        run: |
+          cd frontend-hm
+          BETTER_AUTH_SECRET=local-dev-secret pnpm build
