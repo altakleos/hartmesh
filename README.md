@@ -39,7 +39,9 @@ current reply.
 New chat lets you start typing as soon as the page appears. The conversation
 menu loads once the chat starts. Before your first finished reply, New chat
 also offers shortcuts to attach a file, speak where the browser supports voice
-input, or focus the message box.
+input, or focus the message box. On short screens, scroll the shortcuts or a
+long draft above the message box controls. Send stays within reach when a
+scheduled-task notice is showing.
 
 Settings opens on a list of sections with their current values. On a phone,
 Back returns from an open section to that list. On a wider screen the list and

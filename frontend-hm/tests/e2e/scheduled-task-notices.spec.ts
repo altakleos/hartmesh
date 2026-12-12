@@ -120,6 +120,135 @@ const longNotice = {
   title: "Monthly inventory and stock count ".repeat(4).slice(0, 130),
 };
 
+const longDraft = Array.from(
+  { length: 15 },
+  (_, index) => `Check the stock in aisle ${index + 1}.`,
+).join("\n");
+
+for (const { width, height, touch, notices, name, largeNoticeText } of [
+  { width: 640, height: 400, touch: false, notices: [], name: "no notice" },
+  {
+    width: 640,
+    height: 400,
+    touch: false,
+    notices: [failureNotice],
+    name: "one notice",
+  },
+  {
+    width: 640,
+    height: 400,
+    touch: false,
+    notices: [longNotice],
+    name: "a long task name",
+  },
+  {
+    width: 640,
+    height: 400,
+    touch: false,
+    notices: [
+      { ...longNotice, title: "Warehouse safety: " + "WWW ".repeat(28) },
+    ],
+    name: "a long task name with wide letters",
+  },
+  {
+    width: 640,
+    height: 400,
+    touch: false,
+    notices: [longNotice],
+    name: "a long task name in larger type",
+    largeNoticeText: true,
+  },
+  {
+    width: 640,
+    height: 400,
+    touch: false,
+    notices: threeNotices,
+    name: "three notices",
+  },
+  {
+    width: 320,
+    height: 568,
+    touch: true,
+    notices: [longNotice],
+    name: "a long task name",
+  },
+  {
+    width: 360,
+    height: 640,
+    touch: true,
+    notices: threeNotices,
+    name: "three notices",
+  },
+  {
+    width: 1280,
+    height: 800,
+    touch: false,
+    notices: threeNotices,
+    name: "three notices",
+  },
+]) {
+  test(
+    `keeps the New chat composer in view at ${width} by ${height} with ${name}`,
+    { tag: "@phone" },
+    async ({ page, hasTouch }) => {
+      test.skip(
+        hasTouch !== touch,
+        "Exercises the named viewport's input device",
+      );
+      await page.setViewportSize({ width, height });
+      await installRoutes(page, () => notices);
+      await page.addInitScript(() => {
+        Object.defineProperty(window, "SpeechRecognition", {
+          configurable: true,
+          value: class SpeechRecognition {},
+        });
+      });
+      await page.route("**/api/v1/auth/preferences", (route) =>
+        route.fulfill({ json: { first_reply_completed: false } }),
+      );
+      await page.goto("/workspace/chats/new");
+      const banner = page.getByTestId("scheduled-task-notices");
+      await expect(banner).toHaveCount(notices.length > 0 ? 1 : 0);
+      if (largeNoticeText) {
+        await page.addStyleTag({
+          content:
+            '[data-testid="scheduled-task-notices"] [role="status"] { font-size: 1.25rem; line-height: 1.6; }',
+        });
+      }
+      const composer = page.getByRole("textbox", { name: "Message" });
+      const box = composer.locator("xpath=ancestor::form");
+      const send = box.getByRole("button", { name: "Send", exact: true });
+      const starters = page.getByTestId("new-chat-starters");
+      await expect(starters).toBeAttached();
+      for (const control of [
+        box,
+        composer,
+        box.getByRole("button", { name: "Attach", exact: true }),
+        box.getByRole("button", { name: "Speak your message", exact: true }),
+        box.getByRole("button", { name: /^Options/ }),
+        send,
+      ]) {
+        await expect(control).toBeInViewport({ ratio: 1 });
+      }
+      await composer.fill(longDraft);
+      await expect(composer).toHaveValue(longDraft);
+      await expect(send).toBeEnabled();
+      await expect(box).toBeInViewport({ ratio: 1 });
+      await expect(send).toBeInViewport({ ratio: 1 });
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBe(width);
+
+      const starter = starters.getByRole("button", {
+        name: /^Type a question/,
+      });
+      await starter.scrollIntoViewIfNeeded();
+      await expect(starter).toBeInViewport();
+      await expect(send).toBeInViewport({ ratio: 1 });
+    },
+  );
+}
+
 for (const viewport of [
   { width: 320, height: 568 },
   { width: 360, height: 640 },
