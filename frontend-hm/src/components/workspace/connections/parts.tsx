@@ -19,7 +19,13 @@ import {
   Table2,
 } from "lucide-react";
 import Image from "next/image";
-import { useState, type ReactNode, type RefObject } from "react";
+import {
+  useCallback,
+  useId,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -141,6 +147,24 @@ export function ActionDialog({
   returnFocus?: RefObject<HTMLElement | null>;
 }) {
   const { t } = useI18n();
+  const formId = useId();
+  const [textNeedsTabStop, setTextNeedsTabStop] = useState(false);
+  const formRef = useCallback((form: HTMLFormElement | null) => {
+    const contents = form?.firstElementChild;
+    if (!form || !contents) return;
+
+    const measure = () => {
+      setTextNeedsTabStop(
+        form.scrollHeight > form.clientHeight &&
+          !form.querySelector(":any-link, :enabled, [tabindex='0']"),
+      );
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(form);
+    observer.observe(contents);
+    return () => observer.disconnect();
+  }, []);
+
   return (
     <Dialog
       open
@@ -149,7 +173,7 @@ export function ActionDialog({
       }}
     >
       <DialogContent
-        className="max-h-[85dvh] overflow-y-auto"
+        className="connection-action-dialog grid-rows-[auto_minmax(0,1fr)_auto]"
         aria-describedby={undefined}
         returnFocus={returnFocus}
       >
@@ -157,31 +181,45 @@ export function ActionDialog({
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
         <form
-          className="space-y-4"
+          id={formId}
+          ref={formRef}
+          aria-label={title}
+          tabIndex={textNeedsTabStop ? 0 : undefined}
+          className="-m-1 min-w-0 scroll-py-1 overflow-y-auto overscroll-contain p-1"
+          onFocus={({ currentTarget, target }) => {
+            if (target === currentTarget) return;
+            // Scroll past the edge so a tabbed-to field and its outline fit.
+            requestAnimationFrame(() => {
+              if (target.ownerDocument.activeElement === target) {
+                target.scrollIntoView({ block: "nearest", inline: "nearest" });
+              }
+            });
+          }}
           onSubmit={(e) => {
             e.preventDefault();
             if (!busy && !disabled) onConfirm();
           }}
         >
-          {children}
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={busy}
-              onClick={onClose}
-            >
-              {t.common.cancel}
-            </Button>
-            <Button
-              type="submit"
-              disabled={busy || disabled}
-              variant={destructive ? "destructive" : "default"}
-            >
-              {busy ? t.common.loading : confirm}
-            </Button>
-          </DialogFooter>
+          <div className="space-y-4">{children}</div>
         </form>
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy}
+            onClick={onClose}
+          >
+            {t.common.cancel}
+          </Button>
+          <Button
+            type="submit"
+            form={formId}
+            disabled={busy || disabled}
+            variant={destructive ? "destructive" : "default"}
+          >
+            {busy ? t.common.loading : confirm}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

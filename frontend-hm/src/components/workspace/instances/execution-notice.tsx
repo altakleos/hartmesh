@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 export function ProviderSupportLink({
   provider,
   supportURL,
-  className,
+  className = "control-target inline-flex max-w-full items-center [overflow-wrap:anywhere]",
 }: {
   provider?: string | null;
   supportURL?: string | null;

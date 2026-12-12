@@ -2085,7 +2085,8 @@ connection opens on **Done**. The same page shows which company connections are
 working. Administrators can switch
 services on, set up sign-in, and connect an account for the company. A company
 connection can be used in everyone’s chats and in the synths whose owners
-switch it on.
+switch it on. During company setup, the title and the Cancel and Save buttons
+stay in view as the guide and fields scroll.
 
 In an ordinary chat, HartMesh can suggest connecting a service that would help
 with your request. **Connect** opens personal sign-in and returns you to the
@@ -2096,8 +2097,8 @@ remote MCP service’s HTTPS address and optional service-account token.
 **Save and check** reports how many tools the service offers. A failed check
 leaves the connection saved for editing. Use **Check** to try again, or
 **Paste a JSON definition instead** for advanced configurations.
-When the service list is missing, unreadable or empty, support links in
-Connections use the same touch and pointer target sizes as its controls.
+Provider support links in workspace notices use the same touch and pointer
+target sizes as other workspace controls.
 
 Tool steps mark explicit execution failures. Scheduled-task steps show completed
 operations only after a valid response, rather than when the request is issued.

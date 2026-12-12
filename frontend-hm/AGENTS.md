@@ -454,7 +454,8 @@ answerer. Retry the same transport request. A new answerer needs a new click.
 
 Settings scopes section and dialog history to its URL. The data export sheet can
 stand alone in history. Connections reads the catalogue and uses the shared
-service tile with plain text.
+service tile with plain text. Action dialogs scroll only the form between title
+and footer.
 [Settings and Connections guidance](../docs/repository-guidance-details.md#workspace-ui).
 
 PeoplePicker follows the discovery mode for its hint, keyboard and debounce.
