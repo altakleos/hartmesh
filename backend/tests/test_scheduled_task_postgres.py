@@ -359,12 +359,13 @@ async def _contender_engines(count: int):
 @pytest.mark.parametrize("global_cap", [3, 1], ids=["owner-cap-binds", "global-cap-binds"])
 async def test_postgres_per_owner_cap_is_atomic_under_concurrent_claims(global_cap):
     per_user = 1
+    rounds = 20
     async with _contender_engines(4) as factories:
-        task_repo = ScheduledTaskRepository(factories[0])
+        task_repo = ScheduledTaskRepository(factories[0], max_active_tasks_per_user=2 * rounds)
         contenders = [ScheduledTaskRunRepository(sf) for sf in factories]
         seed = contenders[0]
         now = datetime.now(UTC)
-        for round_index in range(20):
+        for round_index in range(rounds):
             rows = {f"a1-{round_index}": "owner-a", f"a2-{round_index}": "owner-a", f"b-{round_index}": "owner-b"}
             for row_id, owner in rows.items():
                 await task_repo.create(
