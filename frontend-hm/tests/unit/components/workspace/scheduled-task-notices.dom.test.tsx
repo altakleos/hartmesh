@@ -8,6 +8,7 @@ import type { ScheduledTaskNotice } from "@/core/scheduled-tasks/types";
 
 const state = rs.hoisted(() => ({
   notices: [] as ScheduledTaskNotice[],
+  updatedAt: 0,
   toast: Object.assign(rs.fn(), { dismiss: rs.fn() }),
   router: { push: rs.fn() },
   acknowledge: rs.fn(),
@@ -20,7 +21,10 @@ rs.mock("next/navigation", () => ({
 }));
 rs.mock("@/core/scheduled-tasks/hooks", () => ({
   useAcknowledgeScheduledTaskNotice: () => ({ mutateAsync: state.acknowledge }),
-  useScheduledTaskNotices: () => ({ data: state.notices }),
+  useScheduledTaskNotices: () => ({
+    data: state.notices,
+    dataUpdatedAt: state.updatedAt,
+  }),
 }));
 
 const failure: ScheduledTaskNotice = {
@@ -41,13 +45,17 @@ const pause: ScheduledTaskNotice = {
   pause: { reason: "schedule_invalid", at: "2026-11-20T15:00:00Z" },
 };
 
-function showNotice(notices: ScheduledTaskNotice[]) {
-  state.notices = notices;
-  render(
+function noticeRegion() {
+  return (
     <I18nProvider initialLocale="en-US">
       <ScheduledTaskNotices>{null}</ScheduledTaskNotices>
-    </I18nProvider>,
+    </I18nProvider>
   );
+}
+
+function showNotice(notices: ScheduledTaskNotice[]) {
+  state.notices = notices;
+  render(noticeRegion());
   expect(state.toast).toHaveBeenCalledTimes(1);
   const [message, options] = state.toast.mock.calls[0] as [
     ReactNode,
@@ -63,8 +71,39 @@ function showNotice(notices: ScheduledTaskNotice[]) {
   return screen.getByRole("status");
 }
 
-beforeEach(() => state.toast.mockClear());
+beforeEach(() => {
+  state.updatedAt = 0;
+  state.toast.mockReset();
+  state.toast.dismiss.mockClear();
+});
 afterEach(cleanup);
+
+test("does not queue a dismissal before any notice has been shown", () => {
+  state.notices = [];
+  const { unmount } = render(noticeRegion());
+  unmount();
+  expect(state.toast).not.toHaveBeenCalled();
+  expect(state.toast.dismiss).not.toHaveBeenCalled();
+});
+
+test("presents a fresh toast after a dismissal and an unchanged notice refresh", () => {
+  state.notices = [failure];
+  state.toast.mockReturnValueOnce(41).mockReturnValueOnce(42);
+  const { rerender, unmount } = render(noticeRegion());
+  const options = state.toast.mock.calls[0]?.[1] as {
+    onDismiss?: (toast: { id: number }) => void;
+  };
+  options.onDismiss?.({ id: 41 });
+  expect(state.toast).toHaveBeenCalledTimes(1);
+
+  state.updatedAt = 15_000;
+  rerender(noticeRegion());
+  expect(state.toast).toHaveBeenCalledTimes(2);
+  expect(state.toast.mock.calls[1]?.[1]?.id).toBeUndefined();
+  expect(state.acknowledge).not.toHaveBeenCalled();
+  unmount();
+  expect(state.toast.dismiss).toHaveBeenCalledExactlyOnceWith(42);
+});
 
 test("shows three failures of one task in a persistent notice", () => {
   const notice = showNotice([{ ...failure, failures: 3 }]);

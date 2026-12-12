@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   createContext,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useRef,
@@ -26,7 +27,6 @@ import {
   scheduledTaskNoticeText,
 } from "@/core/scheduled-tasks/presentation";
 
-const noticeId = "scheduled-task-notice";
 const chatToasterId = "chat-scheduled-task-notice";
 const tasksPath = "/workspace/scheduled-tasks";
 
@@ -42,26 +42,29 @@ export function ScheduledTaskNoticeSlot() {
 
 export function ScheduledTaskNotices({ children }: { children: ReactNode }) {
   const { t, locale } = useI18n();
-  const { data: notices } = useScheduledTaskNotices();
+  const { data: notices, dataUpdatedAt } = useScheduledTaskNotices();
   const { mutateAsync: acknowledge } = useAcknowledgeScheduledTaskNotice();
   const pathname = usePathname();
   const router = useRouter();
   const inline = workspaceHasComposer(pathname);
   const pending = useRef(false);
+  const presented = useRef<ReturnType<typeof toast> | undefined>(undefined);
   const copy = t.scheduledTasks.notice;
   const message = scheduledTaskNoticeText(notices ?? [], t, locale);
 
-  useEffect(
-    () => () => {
-      toast.dismiss(noticeId);
-    },
-    [],
-  );
+  const dismissToast = useCallback(() => {
+    const id = presented.current;
+    presented.current = undefined;
+    if (id !== undefined) toast.dismiss(id);
+  }, []);
 
+  useEffect(() => dismissToast, [dismissToast]);
+
+  // A successful poll can keep the same data and still need to restore the toast.
   useEffect(() => {
     const first = notices?.[0];
     if (!message || !first) {
-      toast.dismiss(noticeId);
+      dismissToast();
       return;
     }
     const multiple = notices.length > 1;
@@ -83,14 +86,19 @@ export function ScheduledTaskNotices({ children }: { children: ReactNode }) {
       }
     };
 
-    toast(<span role="status">{message}</span>, {
-      id: noticeId,
+    // Sonner schedules dismissal. Start with a fresh ID after a removal so
+    // a queued dismissal cannot remove a replacement.
+    presented.current = toast(<span role="status">{message}</span>, {
+      id: presented.current,
       toasterId: inline ? chatToasterId : undefined,
       testId: "scheduled-task-notices",
       className: "scheduled-task-toast",
       duration: Infinity,
       dismissible: false,
       closeButton: false,
+      onDismiss: ({ id }) => {
+        if (presented.current === id) presented.current = undefined;
+      },
       action: (
         <div className="scheduled-task-toast-actions">
           <button
@@ -118,7 +126,17 @@ export function ScheduledTaskNotices({ children }: { children: ReactNode }) {
         </div>
       ),
     });
-  }, [acknowledge, copy, inline, message, notices, pathname, router]);
+  }, [
+    acknowledge,
+    copy,
+    dataUpdatedAt,
+    dismissToast,
+    inline,
+    message,
+    notices,
+    pathname,
+    router,
+  ]);
 
   return (
     <ScheduledTaskNoticeContext.Provider value={Boolean(message)}>

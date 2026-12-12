@@ -249,6 +249,49 @@ for (const { width, height, touch, notices, name, largeNoticeText } of [
   );
 }
 
+for (const path of [
+  "/workspace/chats",
+  "/workspace/files",
+  "/workspace/synths",
+  "/workspace/attention",
+  "/workspace/scheduled-tasks",
+  "/workspace/chats/new",
+]) {
+  test(
+    `keeps the scheduled notice through repeated fresh loads of ${path}`,
+    {
+      tag: "@phone",
+    },
+    async ({ page, isMobile, browserName }) => {
+      await page.setViewportSize(
+        isMobile
+          ? browserName === "webkit"
+            ? { width: 375, height: 667 }
+            : { width: 360, height: 640 }
+          : { width: 1280, height: 800 },
+      );
+      let acknowledgments = 0;
+      await installRoutes(
+        page,
+        () => [failureNotice],
+        () => {
+          acknowledgments += 1;
+        },
+      );
+      const notice = page.getByTestId("scheduled-task-notices");
+      for (let attempt = 1; attempt <= 5; attempt += 1) {
+        await test.step(`Fresh load ${attempt}`, async () => {
+          await page.goto(path);
+          // Check after a real three-second dwell so short-lived notices fail.
+          await page.waitForTimeout(3000);
+          expect.soft(await notice.isVisible()).toBe(true);
+          expect(acknowledgments).toBe(0);
+        });
+      }
+    },
+  );
+}
+
 for (const viewport of [
   { width: 320, height: 568 },
   { width: 360, height: 640 },
