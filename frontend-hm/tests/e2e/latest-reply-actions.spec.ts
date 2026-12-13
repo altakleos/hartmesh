@@ -223,6 +223,140 @@ test(
   },
 );
 
+for (const { stage, status } of [
+  { stage: "prepare", status: 409 },
+  { stage: "prepare", status: 500 },
+  { stage: "admission", status: 409 },
+]) {
+  for (const activation of ["keyboard", "pointer"] as const) {
+    test(
+      `returns focus to the reply after a ${status} ${stage} refusal by ${activation}`,
+      { tag: ["@phone", "@workspace-smoke"] },
+      async ({ page, browserName, hasTouch }) => {
+        await page.setViewportSize(
+          hasTouch
+            ? browserName === "webkit"
+              ? { width: 375, height: 667 }
+              : { width: 360, height: 640 }
+            : { width: 1280, height: 800 },
+        );
+        mockLangGraphAPI(page, {
+          threads: [
+            {
+              thread_id: MOCK_THREAD_ID,
+              title: "Dispatch planning",
+              messages: [question, presenting],
+              artifacts,
+            },
+          ],
+        });
+        let sendRefusal: () => void = () => undefined;
+        const waitForRefusal = new Promise<void>((resolve) => {
+          sendRefusal = resolve;
+        });
+        const prepare = `**/api/threads/${MOCK_THREAD_ID}/runs/regenerate/prepare`;
+        const stream = `**/api/langgraph/threads/${MOCK_THREAD_ID}/runs/stream`;
+        if (stage === "admission") {
+          await page.route(prepare, (route) =>
+            route.fulfill({
+              json: {
+                input: { messages: [question] },
+                checkpoint: { checkpoint_id: "before-question" },
+                metadata: { regenerate_from_message_id: presenting.id },
+                target_run_id: `run-${MOCK_THREAD_ID}`,
+              },
+            }),
+          );
+        }
+        const refusalRoute = stage === "prepare" ? prepare : stream;
+        await page.route(refusalRoute, async (route) => {
+          await waitForRefusal;
+          await route.fulfill({
+            status,
+            json: { detail: "Refused by gateway" },
+          });
+        });
+        await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+        const more = page
+          .getByTestId("latest-reply-actions")
+          .getByRole("button", {
+            name: "More",
+            exact: true,
+          });
+        const dialog = page.getByRole("dialog", { name: "This reply" });
+        const again = dialog.getByRole("button", { name: /^Ask again/ });
+        const press = async (button: typeof more) => {
+          if (activation === "keyboard") {
+            await button.evaluate((element: HTMLElement) => {
+              element.focus({ preventScroll: true });
+            });
+            await page.keyboard.press("Enter");
+            return;
+          }
+          const point = await button.evaluate(async (element) => {
+            const dialog = element.closest('[role="dialog"]');
+            await Promise.all(
+              dialog?.getAnimations().map((animation) => animation.finished) ??
+                [],
+            );
+            const { x, y, width, height } = element.getBoundingClientRect();
+            const center = { x: x + width / 2, y: y + height / 2 };
+            return element.contains(
+              document.elementFromPoint(center.x, center.y),
+            )
+              ? center
+              : null;
+          });
+          if (!point)
+            throw new Error("Reply action is outside the visible area");
+          if (hasTouch) await page.touchscreen.tap(point.x, point.y);
+          else await page.mouse.click(point.x, point.y);
+        };
+        const requested = page.waitForRequest(refusalRoute);
+        try {
+          await press(more);
+          await press(again);
+          const payload: unknown = (await requested).postDataJSON();
+          if (stage === "prepare") {
+            expect(payload).toEqual({ message_id: presenting.id });
+          } else {
+            expect(payload).toMatchObject({ input: { messages: [question] } });
+          }
+          await expect(dialog).toHaveCount(0);
+          await expect(more).toHaveCount(0);
+          if (
+            browserName === "webkit" &&
+            status === 500 &&
+            activation === "pointer"
+          ) {
+            // WebKit on macOS can leave focus on the conversation itself.
+            const region = page.getByRole("region", {
+              name: "Conversation",
+              exact: true,
+            });
+            await region.evaluate((region: HTMLElement) => {
+              region.focus({ preventScroll: true });
+            });
+            await expect(region).toBeFocused();
+          }
+        } finally {
+          sendRefusal();
+        }
+        await expect(
+          page.getByText("A new reply could not be started. Try again."),
+        ).toBeVisible();
+        await expect(more).toBeFocused();
+        if (activation === "keyboard") {
+          await expect(more).toHaveCSS("outline-style", "solid");
+        } else {
+          await expect(more).toHaveCSS("outline-style", "none");
+          await expect(more).toHaveCSS("box-shadow", "none");
+        }
+      },
+    );
+  }
+}
+
 for (const locale of ["en-US", "zh-CN"]) {
   test(
     `omits hover actions from the touch transcript in ${locale}`,

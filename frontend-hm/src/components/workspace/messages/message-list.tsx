@@ -412,6 +412,7 @@ export function MessageList({
   onRegenerateMessage?: (
     messageId: string,
     supersededMessageIds: string[],
+    onAdmissionRefused?: () => void,
   ) => boolean | void | Promise<boolean | void>;
   onEditAndRegenerateMessage?: (
     messageId: string,
@@ -648,6 +649,11 @@ export function MessageList({
   const [regeneratingMessageId, setRegeneratingMessageId] = useState<
     string | null
   >(null);
+  const replyMoreRef = useRef<HTMLButtonElement>(null);
+  const [refocusReplyMore, setRefocusReplyMore] = useState<{
+    threadId: string;
+    messageId: string;
+  } | null>(null);
   const [pendingHumanInputRequestIds, setPendingHumanInputRequestIds] =
     useState<Set<string>>(() => new Set());
   const previousHumanInputThreadError = useRef<unknown>(thread.error);
@@ -1263,14 +1269,42 @@ export function MessageList({
     latestAssistantTarget?.id &&
     !isSteeredRun(latestAssistantTarget) &&
     !latestAssistantIds.some((id) => copiedTurns.frozen.has(id))
-      ? () => {
+      ? (restoreMore: boolean) => {
           const id = latestAssistantTarget.id!;
+          const focusAfterRefusal = restoreMore
+            ? () => setRefocusReplyMore({ threadId, messageId: id })
+            : undefined;
           setRegeneratingMessageId(id);
           void Promise.resolve(
-            onRegenerateMessage(id, latestAssistantIds),
-          ).finally(() => setRegeneratingMessageId(null));
+            onRegenerateMessage(id, latestAssistantIds, focusAfterRefusal),
+          )
+            .then((accepted) => {
+              if (accepted === false) focusAfterRefusal?.();
+            })
+            .finally(() => setRegeneratingMessageId(null));
         }
       : undefined;
+  useEffect(() => {
+    if (!refocusReplyMore || !latestReplyEditable) return;
+    const button = replyMoreRef.current;
+    const active = document.activeElement;
+    if (
+      button &&
+      refocusReplyMore.threadId === threadId &&
+      refocusReplyMore.messageId === latestAssistantTarget?.id &&
+      (active === document.body || active === button.closest('[role="region"]'))
+    ) {
+      // WebKit can fall back to the conversation region when the trigger
+      // unmounts. Restore focus after its replacement is ready.
+      button.focus({ preventScroll: true });
+    }
+    setRefocusReplyMore(null);
+  }, [
+    latestAssistantTarget?.id,
+    latestReplyEditable,
+    refocusReplyMore,
+    threadId,
+  ]);
   const replyEdit =
     latestReplyEditable &&
     canEdit &&
@@ -1478,7 +1512,9 @@ export function MessageList({
         {replyIssue && (
           <ReplyStatus
             issue={replyIssue}
-            again={latestReply ? replyAgain : undefined}
+            again={
+              latestReply && replyAgain ? () => replyAgain(false) : undefined
+            }
           />
         )}
         {latestReply && !replyIssue && (
@@ -1487,9 +1523,10 @@ export function MessageList({
               .map(extractTextFromMessage)
               .filter(Boolean)
               .join("\n\n")}
-            again={replyAgain}
+            again={replyAgain && (() => replyAgain(true))}
             edit={replyEdit}
             branch={replyBranch}
+            moreRef={replyMoreRef}
           />
         )}
         {!showReplyDetails &&

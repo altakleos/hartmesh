@@ -208,8 +208,17 @@ export default function AgentChatPage() {
     await thread.stop();
   }, [thread]);
   const handleRegenerate = useCallback(
-    (messageId: string, supersededMessageIds: string[]) =>
-      regenerateMessage(threadId, messageId, supersededMessageIds),
+    (
+      messageId: string,
+      supersededMessageIds: string[],
+      onAdmissionRefused?: () => void,
+    ) =>
+      regenerateMessage(
+        threadId,
+        messageId,
+        supersededMessageIds,
+        onAdmissionRefused,
+      ),
     [regenerateMessage, threadId],
   );
   const handleEditAndRegenerate = useCallback(
