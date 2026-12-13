@@ -519,6 +519,8 @@ TEXTS: dict[str, str] = {
     "web.addSynth": "Synths are created in {product} on the web.",
     "web.telegram": "Bots are connected in {product} on the web, because a bot's token must never be typed into a chat.",
     "web.timezone": "The time zone is changed in {product} on the web.",
+    "scheduled.failed": 'The scheduled task "{task}" failed. Review it under Scheduled tasks on the web.',
+    "scheduled.paused": 'The scheduled task "{task}" was paused. Review it under Scheduled tasks on the web.',
     "web.scheduled": "Scheduled tasks are set up in {product} on the web.",
     "web.account": "Your account and the administration are in {product} on the web.",
     "web.fileTooLarge": "That file is over 20 MB, the most a Telegram bot can receive. Add it in {product} on the web.",

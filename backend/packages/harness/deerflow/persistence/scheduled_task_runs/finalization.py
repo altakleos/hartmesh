@@ -11,7 +11,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
-from deerflow.persistence.scheduled_task_runs.notices import record_pause, record_scheduled_run_failure
+from deerflow.persistence.scheduled_task_runs.notices import WebNoticeObserver, observe_web_notice, record_pause, record_scheduled_run_failure
 from deerflow.persistence.scheduled_task_runs.projection import account_launch, can_project, once_run_still_scheduled, pause_unschedulable
 from deerflow.scheduler.schedules import UNSCHEDULABLE_ERROR_PREFIX, should_advance_schedule_cursor, stored_next_run_at
 from deerflow.utils.time import coerce_iso
@@ -140,6 +140,7 @@ async def finalize_occurrence(
     run_id: str | None,
     goal_verdict: dict[str, Any] | None = None,
     observer: FinalizationObserver | None = None,
+    web_notice_observer: WebNoticeObserver | None = None,
     stop_reason: str | None = None,
 ) -> bool:
     """Terminalize once; receipts may still be repaired by the launch helpers.
@@ -174,6 +175,7 @@ async def finalize_occurrence(
     occurrence.lease_expires_at = None
     if task is None:
         return True
+    previous_notice = task.web_notice
     record_scheduled_run_failure(task, occurrence, when=finished_at)
     # The lifecycle events below fire only on a real transition, so read the
     # status before the projection turns ``running`` back into ``enabled``.
@@ -181,6 +183,7 @@ async def finalize_occurrence(
     if run_id is not None:
         account_launch(task, occurrence, run_id)
     if not can_project(task, occurrence):
+        await observe_web_notice(web_notice_observer, session, task, occurrence, previous_notice)
         return True
     schedule_error = None
     if run_id is not None and task.last_run_id != run_id:
@@ -232,6 +235,7 @@ async def finalize_occurrence(
             record_pause(task, reason="consecutive_unmet", when=finished_at)
     pause_unschedulable(task, schedule_error, notice_at=finished_at if occurrence.trigger == "scheduled" else None)
     task.updated_at = finished_at
+    await observe_web_notice(web_notice_observer, session, task, occurrence, previous_notice)
     if observer is not None:
         await observer(session, task, occurrence, events=events)
     return True

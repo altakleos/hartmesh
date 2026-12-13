@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import TYPE_CHECKING
 
@@ -13,9 +14,23 @@ from deerflow.scheduler.host_notes import RUN_ERROR_LEASE_LOST, RUN_ERROR_RESTAR
 from deerflow.utils.time import coerce_iso
 
 if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
     from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
 
 _HOST_INTERRUPTION_ERRORS = (RUN_ERROR_RESTARTED, RUN_ERROR_LEASE_LOST)
+WebNoticeObserver = Callable[["AsyncSession", "ScheduledTaskRow", ScheduledTaskRunRow | None, dict | None], Awaitable[None]]
+
+
+async def observe_web_notice(
+    observer: WebNoticeObserver | None,
+    session: AsyncSession,
+    task: ScheduledTaskRow | None,
+    occurrence: ScheduledTaskRunRow | None,
+    previous: dict | None,
+) -> None:
+    if observer is not None and task is not None and task.web_notice is not previous:
+        await observer(session, task, occurrence, previous)
 
 
 def changes_failure_mark():

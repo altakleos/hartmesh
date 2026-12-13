@@ -64,6 +64,14 @@ async def authorize_notification(host, captured, *, silent, now):
             )
         if rejected is not None:
             query = rejected.extend(query)
+        task_id = captured.item.payload.get("scheduled_task")
+        if task_id is not None:
+            from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
+
+            # A queued task notice belongs to its task's current owner and
+            # ordinary-chat binding through the final dispatch boundary.
+            task = ScheduledTaskRow
+            query = query.join(task, and_(task.id == task_id, task.user_id == bot.owner_user_id)).where(bot.agent_kind == "lead_agent", bot.agent_ref == "lead_agent")
         if source_routes is not None:
             query = query.add_columns(RoleLimitRow).outerjoin(RoleLimitRow, RoleLimitRow.subject == UserRow.oauth_id)
         async with host.links.session_factory() as reader:

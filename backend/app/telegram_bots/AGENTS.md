@@ -16,6 +16,11 @@ Recheck access and connection names for replies, profile writes and notices.
 Hide inaccessible synth IDs. Paused synths allow retained-file reads.
 Use `authority.internal_request` only after live owner ceilings and bot-scope checks.
 
+`scheduled_notices.py` borrows the scheduled task's writer to stage a fixed
+informational notice for the owner's connected ordinary bot. Its source is an
+owned scheduled task, so final notification authority checks the task owner
+and ordinary-chat binding with the existing preferences and transport checks.
+
 `work_text_inputs.py` routes plain text for shown Work prompts and,
 through `work_card_text.py`, explicit card replies. Complete prompt previews
 accept a reply to any part. Known spent/closed/input-owned Work presentations

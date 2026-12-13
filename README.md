@@ -5454,6 +5454,12 @@ current page with a link to the task. Opening that task or dismissing the notice
 clears it across browsers. The Scheduled tasks list still shows which recurring
 tasks are failing, and run history links to conversations that started.
 
+Your own Telegram bot for ordinary chat can also send a notice when a
+scheduled task first fails or is paused automatically. Repeated failures stay
+quiet until you open the task, dismiss its web notice, or the task runs
+successfully. Your Telegram notification preferences, quiet hours and daily
+budget apply.
+
 DeerFlow now includes a first-class scheduled-task MVP in the workspace.
 
 Editing a one-time task's title or prompt preserves its original execution time, including seconds and the selected occurrence during a daylight-saving clock rollback. Changing its date, time, or timezone recalculates the execution time. Switching tasks while editing loads the selected task's own title, prompt, and schedule.

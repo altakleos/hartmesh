@@ -1060,6 +1060,9 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             from app.gateway.services import launch_scheduled_thread_run
             from app.scheduler import ScheduledTaskService
             from app.scheduler.run_time_bound import get_owned_worker_task
+            from app.telegram_bots.config import load_config as load_telegram_config
+            from app.telegram_bots.scheduled_notices import scheduled_notice_observer
+            from deerflow.persistence.engine import get_session_factory
 
             async def _stop_scheduled_run(run_id: str) -> object:
                 # The run manager is resolved when a run is stopped, not when
@@ -1088,6 +1091,7 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                     run_lease_grace_seconds=startup_config.run_ownership.grace_seconds,
                     connection_repo=notification_connection_repo,
                     notification_repo=scheduled_notification_repo,
+                    web_notice_observer=scheduled_notice_observer(get_session_factory(), load_telegram_config(startup_config)),
                 )
                 app.state.scheduled_task_service = scheduled_task_service
                 if startup_config.scheduler.enabled:

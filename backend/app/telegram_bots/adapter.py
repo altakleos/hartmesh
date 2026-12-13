@@ -2083,11 +2083,17 @@ class TelegramBotChannel(TelegramChannel):
             # class label. A reply classification is not source authority.
             raise PermanentDeliveryError("unsupported-work-request-source")
         from app.telegram_bots.rejected_notices import owns as rejected_notice
+        from app.telegram_bots.scheduled_notices import SCHEDULED_NOTICE_KEYS, valid_scheduled_notice
+
+        scheduled_notice = "scheduled_task" in saved.item.payload or source_key in SCHEDULED_NOTICE_KEYS
+        if scheduled_notice and not valid_scheduled_notice(saved.item, part, saved.link, config=self._services.config):
+            raise PermanentDeliveryError("unsupported-notification-source")
 
         if (
             saved.item.class_ != "reply"
             and work_part is None
             and not rejected_notice(saved.item)
+            and not scheduled_notice
             and (
                 set(saved.item.payload) - {"presentation_version", "notification_reserved_at"}
                 or set(part.get("source_ref", {})) != {"key", "values"}

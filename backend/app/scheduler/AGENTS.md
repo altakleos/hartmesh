@@ -40,3 +40,9 @@ through Gateway admission. Validate them in the transaction that creates the
 run. Serialize on the occurrence before the run change clock. Expired queued
 heads yield to eligible work. Running occurrences and pending execution
 retirement retain the physical conversation until settled.
+
+Managed Telegram failure notices observe the same web-notice transitions under
+the scheduled task's writer lock. Stage the first eligible notice in the same
+transaction. A successful scheduled run opens a new notification period without
+clearing the web notice. User dismissal acknowledges the exact web-notice
+version and reopens the period.

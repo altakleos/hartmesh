@@ -15,7 +15,7 @@ from deerflow.persistence.run import RunRepository
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.scheduled_task_runs.finalization import FinalizationObserver, end_condition_reached, finalize_occurrence, finish_task_at_end_condition, is_host_pause_marker
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
-from deerflow.persistence.scheduled_task_runs.notices import record_scheduled_run_failure
+from deerflow.persistence.scheduled_task_runs.notices import WebNoticeObserver, observe_web_notice, record_scheduled_run_failure
 from deerflow.persistence.scheduled_task_runs.projection import account_launch, can_project, keeps_pause, once_run_still_scheduled, pause_unschedulable
 from deerflow.persistence.scheduled_task_runs.retirement import EXECUTION_RETIREMENT_PENDING, blocks_thread, holds_execution, holds_occurrence, retirement_pending
 from deerflow.persistence.scheduled_tasks.model import (
@@ -178,9 +178,13 @@ class ScheduledTaskRunRepository:
         self._run_repository = run_repository or RunRepository(session_factory)
         self._recovery_terminal_publisher = recovery_terminal_publisher
         self._finalization_observer: FinalizationObserver | None = None
+        self._web_notice_observer: WebNoticeObserver | None = None
 
     def set_finalization_observer(self, callback: FinalizationObserver | None) -> None:
         self._finalization_observer = callback
+
+    def set_web_notice_observer(self, callback: WebNoticeObserver | None) -> None:
+        self._web_notice_observer = callback
 
     @staticmethod
     def _row_to_dict(row: ScheduledTaskRunRow) -> dict[str, Any]:
@@ -216,8 +220,9 @@ class ScheduledTaskRunRepository:
         if row.started_at is None:
             row.started_at = candidate.created_at
 
-    @staticmethod
-    def _associate_task_with_run(
+    async def _associate_task_with_run(
+        self,
+        session: AsyncSession,
         task: ScheduledTaskRow | None,
         row: ScheduledTaskRunRow,
         candidate: RunRow,
@@ -265,7 +270,9 @@ class ScheduledTaskRunRepository:
         elif not (row.trigger == "manual" and task.status == "paused"):
             task.status = "enabled"
             task.last_error = candidate.error if candidate.status in {"error", "timeout", "interrupted"} else None
+        previous_notice = task.web_notice
         pause_unschedulable(task, schedule_error, notice_at=launched_at if row.trigger == "scheduled" else None)
+        await observe_web_notice(self._web_notice_observer, session, task, row, previous_notice)
 
     async def create(
         self,
@@ -420,6 +427,7 @@ class ScheduledTaskRunRepository:
             run_id=candidate.run_id if candidate is not None else row.run_id,
             goal_verdict=candidate.goal_verdict if candidate is not None else None,
             observer=self._finalization_observer,
+            web_notice_observer=self._web_notice_observer,
             stop_reason=candidate.stop_reason if candidate is not None else None,
         )
 
@@ -801,6 +809,7 @@ class ScheduledTaskRunRepository:
                     row.lease_owner = None
                     row.lease_expires_at = None
 
+                    previous_notice = task.web_notice if task is not None else None
                     if task is not None:
                         record_scheduled_run_failure(task, row, when=now)
                     if task is not None and can_project(task, row):
@@ -830,6 +839,7 @@ class ScheduledTaskRunRepository:
                             pause_unschedulable(task, schedule_error, notice_at=now if row.trigger == "scheduled" else None)
                         task.updated_at = datetime.now(UTC)
 
+                    await observe_web_notice(self._web_notice_observer, session, task, row, previous_notice)
                     await session.commit()
                     expired.append(self._row_to_dict(row))
             except Exception:
@@ -873,6 +883,7 @@ class ScheduledTaskRunRepository:
             row.lease_owner = None
             row.lease_expires_at = None
 
+            previous_notice = task.web_notice if task is not None else None
             if task is not None:
                 record_scheduled_run_failure(task, row, when=now)
             if task is not None and can_project(task, row):
@@ -904,6 +915,7 @@ class ScheduledTaskRunRepository:
                 task.updated_at = datetime.now(UTC)
                 pause_unschedulable(task, schedule_error, notice_at=now if row.trigger == "scheduled" else None)
 
+            await observe_web_notice(self._web_notice_observer, session, task, row, previous_notice)
             await session.commit()
             return True
 
@@ -1023,7 +1035,7 @@ class ScheduledTaskRunRepository:
                     row.status = "queued"
                 elif candidate.status in {"pending", "running"}:
                     self._associate_scheduled_run(row, candidate)
-                    self._associate_task_with_run(task, row, candidate)
+                    await self._associate_task_with_run(session, task, row, candidate)
                     row.status = "running"
                     row.error = None
                 else:
@@ -1295,7 +1307,7 @@ class ScheduledTaskRunRepository:
             terminal_ids = {row.id for _, row, _ in finalizations}
             for task, row, candidate in associations:
                 if row.id not in terminal_ids:
-                    self._associate_task_with_run(task, row, candidate)
+                    await self._associate_task_with_run(session, task, row, candidate)
             for task, row, candidate in finalizations:
                 await self._finalize_recovered(session, task, row, candidate, error=error, now=now)
             await session.commit()
