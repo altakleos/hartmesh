@@ -1940,6 +1940,216 @@ export function createZhCN(product: string): Translations {
 
     // 定时任务
     scheduledTasks: {
+      overview: {
+        active: "启用中",
+        paused: "已暂停",
+        finished: "已结束",
+        newTask: "新建任务",
+        count: (count: number, limit: number) => `${count} / ${limit}`,
+        next: (when: string) => `下次：${when}`,
+        repeatFailure: "上次未完成",
+        running: "正在执行",
+        waiting: "等待开始",
+        stoppedItself: "已自行停止",
+        autoPaused: (product: string) => `${product} 已暂停`,
+        doneDay: (day: string) => `${day}完成`,
+        finishedDay: (day: string) => `${day}结束`,
+        failedDay: (day: string) => `${day}未完成`,
+        didNotRunDay: (day: string) => `${day}未执行`,
+        notRunning: "目前无法按时执行",
+        showMore: (count: number) => `再显示 ${count} 项`,
+        choose: "选择任务，即可查看它做什么、何时执行和已经做过什么。",
+        loading: "正在加载你的定时任务",
+        loadFailed:
+          "无法加载你的定时任务。任务仍已保存，仍会执行。请检查网络连接并重试。",
+        retry: "重试",
+        emptyTitle: "还没有定时任务",
+        empty: (product: string) =>
+          `定时任务是 ${product} 在你设定的时间自行完成的工作，例如每周一早上或下周五一次。每次的答复都会留在对话中，供你稍后查看。`,
+        filtered: (title: string) =>
+          `显示在“${title}”中创建或在其中答复的任务。`,
+        showAll: "显示所有任务",
+        emptyFilteredTitle: "没有属于此对话的定时任务",
+        emptyFiltered: "定时任务可以每次都在此对话中答复，并查看之前的答复。",
+        yesterday: "昨天",
+        today: "今天",
+        tomorrow: "明天",
+        dayAndTime: (day: string, clock: string) => `${day} ${clock}`,
+        zone: (name: string) => `${name}时间`,
+        besideZone: (when: string, place: string) => `${when}，${place}`,
+        inZone: (place: string) => `所示时间为${place}。`,
+        schedule: {
+          once: "一次",
+          daily: (time: string) => `每天 ${time}`,
+          weekdays: (time: string) => `每个工作日 ${time}`,
+          weekly: (days: string, time: string) => `每${days} ${time}`,
+          monthly: (day: number, time: string) => `每月 ${day} 日 ${time}`,
+          hourly: "每小时整点",
+          hourlyPast: (minute: number) => `每小时过 ${minute} 分钟`,
+          custom: (expression: string) => `自定义时间安排（${expression}）`,
+          interval: (duration: string) => `每 ${duration}`,
+        },
+        what: "任务内容",
+        showAllPrompt: "显示全部",
+        when: "执行时间",
+        where: "答复位置",
+        history: "执行记录",
+        runsNext: (when: string) => `下次在 ${when} 执行。`,
+        runsOnce: (when: string) => `在 ${when} 执行。`,
+        lastDone: (when: string) => `上次：${when}，已完成。`,
+        lastFailed: (when: string) => `上次：${when}，未完成。`,
+        hasNotRun: "尚未执行过。",
+        dueNow: "已到时间，将在一分钟内开始。",
+        failedAt: (when: string) => `任务在 ${when} 未完成。`,
+        againAt: (when: string) => `将在 ${when} 再试一次。`,
+        manualDone: (when: string) =>
+          `你在 ${when} 手动启动了任务，任务已完成。`,
+        waitingFull: "正在等待开始。前面还有其他工作，轮到时会自行启动。",
+        waitingPause: "要取消等待，请在“更多”中选择“暂停”。",
+        runningAt: (time: string) => `任务于 ${time} 开始。`,
+        manualStart: (time: string) => `你于 ${time} 启动了任务。`,
+        pausedFull: "已暂停。恢复后才会继续执行。",
+        pausedDetail: "恢复后才会继续执行。",
+        selfAt: (when: string) => `任务在 ${when} 自行停止。`,
+        selfCondition: (condition: string) =>
+          `你指定的条件已满足：“${condition}”`,
+        goalPause: (product: string, day: string) =>
+          `${product} 在${day}暂停了此任务。连续三次未达到目标，因此已停止尝试。请查看答复后修改任务或恢复执行。`,
+        badSchedule: (product: string) =>
+          `${product} 暂停了此任务，因为无法确定执行时间。请编辑任务并设置执行时间。`,
+        doneAt: (when: string) => `已完成。任务于 ${when} 执行。`,
+        finishedRuns: (count: number) =>
+          `已结束。任务已执行设定的 ${count} 次。`,
+        finishedEnd: "已结束。任务已到设定的最后一天。",
+        didNotRun: "任务没有执行。",
+        onceOnly: "此任务只安排执行一次，因此不会自行重试。",
+        taskGone: "此任务已不存在",
+        goneDetail: "任务可能已被删除。它创建的对话仍在“对话”中。",
+        scheduled: (when: string) =>
+          `已安排。首次执行时间为 ${when}。若要提前查看它会做什么，可以现在执行一次。`,
+        saved: "已保存。",
+        shortestMonth: (day: number) => `不足 ${day} 天的月份不会执行。`,
+        stopsAfter: (max: number, used: number) =>
+          `执行 ${max} 次后停止。已执行 ${used} 次。`,
+        allRunsUsed: (max: number) => `已完成设定的全部 ${max} 次执行。`,
+        stopsOn: (day: string) => `在${day}停止。`,
+        stopsWhen: (condition: string) =>
+          `满足以下条件时也会自行停止：“${condition}”`,
+        goal: (goal: string) => `每次都会检查是否达到这个目标：“${goal}”`,
+        conversationBounds: (product: string) =>
+          `应你的要求，${product} 在对话中创建了此任务。停止条件已在对话中设置，无法在这里修改。`,
+        agent: (name: string) => `由你的智能体“${name}”执行。`,
+        fresh: "每次都在新对话中答复。每次执行都列在“执行记录”中。",
+        reuseBefore: "每次都在对话",
+        reuseAfter: "中答复。任务可以查看之前的答复。",
+        reuseGone: "用于答复的对话已不存在。请编辑任务并选择答复位置。",
+        openConversation: "打开对话",
+        ended: {
+          success: "已完成",
+          unmet: "已结束，未达到目标",
+          failed: "未完成",
+          interrupted: "已停止",
+          skipped: "已跳过",
+          queued: "等待开始",
+          launching: "正在执行",
+          running: "正在执行",
+        },
+        manual: "· 由你启动",
+        openHistory: (when: string, result: string) =>
+          `${when}：${result}。打开对话`,
+        showOlder: "显示更早的记录",
+        more: "更多",
+        runNow: "立即执行",
+        runNowHint: "现在执行一次。原定时间不变。",
+        makeCopy: "创建副本",
+        copyHint: "使用相同内容创建一个新任务。",
+        copyFinishedHint: "创建内容相同的新任务，供你重新安排。",
+        copyTitle: (name: string) => `${name}（副本）`,
+        deleteAction: "删除…",
+        afterFinish: "完成后可用",
+        deleteTitle: "删除此任务？",
+        deleteHint:
+          "任务不会再次执行。它创建的对话仍在“对话”中，删除后无法恢复。",
+        deleteWaiting: "任务正在等待开始，删除后不会启动。",
+        deleted: (name: string) => `已删除“${name}”。`,
+        scheduleAgain: "重新安排",
+        newLimit: (limit: number) =>
+          `你有 ${limit} 个启用中的定时任务，已达到每人上限。请暂停或删除一个任务，或等待一个任务结束，再添加新任务。`,
+        resumeLimit: (count: number, limit: number) =>
+          `你有 ${count} 个启用中的定时任务，每人最多 ${limit} 个。请先暂停或删除一个任务。`,
+        resumeMoreLimit: (count: number) =>
+          `你有 ${count} 个启用中的任务，已达到每人上限。请先暂停或删除一个任务。`,
+        overLimit: (count: number, limit: number) =>
+          `你有 ${count} 个启用中的定时任务，每人最多 ${limit} 个。现有任务仍会执行。要添加或恢复任务，请先暂停或删除任务，直到启用中的任务少于 ${limit} 个。`,
+        why: {
+          time_limit: (duration: string) =>
+            `任务在 ${duration} 后仍在执行，已达到此处允许的最长时间。`,
+          restart: (product: string) => `${product} 在任务执行时重启了。`,
+          queue_timeout: "任务等待其他工作太久，已取消等待。",
+          paused_while_queued: "任务仍在等待开始时被暂停。",
+          interrupted: "任务在完成前被停止。",
+          sandbox_capacity_exceeded: (product: string) =>
+            `${product} 正在处理其他工作，无法使用任务所需的工具。`,
+          loop_capped: "任务反复执行同一步骤，因此已停止。",
+          token_capped:
+            "需要阅读和编写的内容超出一次任务允许的范围，因此任务已停止。",
+          safety_capped: (product: string) =>
+            `${product} 无法继续处理要求的内容，因此任务已停止。`,
+          model_length_capped: "答复过长，已被截断。",
+          subagent_limit_capped:
+            "任务尝试拆分成过多部分，因此部分工作没有完成。",
+          conversation_gone: "用于答复的对话已不存在。",
+          unknown: "任务执行时出现了问题。",
+        },
+        advice: {
+          less: "请减少工作量，或拆分成两个任务。",
+          runNow: "按“立即执行”重试。",
+          precise: "请更具体地说明任务内容，然后重试。",
+          check: "请检查任务要求。",
+          shorter: "请要求更简短的答复。",
+          editPlace: "请编辑任务并选择答复位置。",
+          unknown: (who: string) =>
+            `按“立即执行”重试。如果再次发生，请告诉${who}。`,
+          admin: "管理员",
+        },
+        pageRefusal: {
+          task_running: "此任务正在执行。请在完成后重试。",
+          run_queued:
+            "此任务正在等待开始。请在完成后重试，或在“更多”中选择“暂停”以取消等待。",
+          task_changed: "此任务已在别处更改，此处已显示最新内容。请重新更改。",
+          task_finished: "此任务已结束。请选择“重新安排”以设置新的时间。",
+          scheduler_unavailable: "定时任务目前不可用。请几分钟后重试。",
+          trigger_failed: "无法启动任务。没有任何更改。请重试。",
+          endTime:
+            "此任务的最后一天已过，无法在此页更改。请选择“创建副本”来创建新任务。",
+          times: (maximum: number) =>
+            `此任务已完成全部 ${maximum} 次执行，无法在此页增加次数。请选择“创建副本”来创建新任务。`,
+          quota: (limit: number) =>
+            `未恢复任务。你有 ${limit} 个启用中的定时任务，已达到每人上限。请先暂停或删除一个任务。`,
+          unavailable: (who: string) =>
+            `现在无法添加任务。此处未运行定时任务，添加后也无法执行。${who}`,
+          other: (product: string, who: string) =>
+            `${product} 未接受此操作。请重试。如果再次发生，请告诉${who}。`,
+        },
+        schedulerCopy: {
+          not_running:
+            "定时任务目前没有运行。任务已保存，修复前不会到达执行时间。你仍可立即执行已有任务，但无法添加任务。",
+          disabled_by_configuration:
+            "此处已关闭定时任务。任务已保存，但不会按时执行。你仍可立即执行已有任务，但无法添加任务。",
+          unavailable: "此处无法运行定时任务。任务已保存，但无法执行。",
+          taskNotRunning:
+            "定时任务目前没有运行。此任务已保存，修复前不会到达执行时间。你仍可自行启动此任务。",
+          taskDisabled:
+            "此处已关闭定时任务。此任务已保存，但不会按时执行。你仍可自行启动此任务。",
+          taskUnavailable: "此处无法运行定时任务。此任务已保存，但无法执行。",
+          askStart: (provider: string) => `请联系 ${provider} 恢复运行。`,
+          askSwitchOn: (provider: string) =>
+            `请联系 ${provider} 开启定时任务。`,
+          askAdd: (provider: string) => `请联系 ${provider} 添加定时任务支持。`,
+        },
+        askAdmin: "请联系管理员。",
+        detail: (message: string) => `详细信息：${message}`,
+      },
       quota: {
         count: (count, limit) =>
           `启用和运行中的定时任务：${count} 项，上限 ${limit} 项`,
@@ -2116,32 +2326,6 @@ export function createZhCN(product: string): Translations {
           "定时执行已开启，但此处没有调度程序在运行，所显示的时间不会自动触发。你仍可以用“立即触发”手动运行一次。需要管理员将其重新启动。",
         overdue: "该时间已过去",
       },
-      filters: {
-        allStatuses: "全部状态",
-        enabled: "已启用",
-        paused: "已暂停",
-        completed: "已完成",
-        failed: "已失败",
-        allTypes: "全部类型",
-        cron: "定时",
-        once: "单次",
-      },
-      detail: {
-        contextMode: "上下文模式",
-        thread: "线程",
-        lastThread: "上个线程",
-        schedule: "调度",
-        nextRun: "下次运行",
-        lastRun: "上次运行",
-        lastRunId: "上次运行 ID",
-        lastError: "上次错误",
-        runsCount: "{count} 次运行",
-        runsCountOne: "{count} 次运行",
-        noRuns: "暂无运行",
-        noSelection: "未选择定时任务",
-        filteredByThread: "按线程筛选：{id}",
-        loadFailed: "加载定时任务失败",
-      },
       actions: {
         edit: "编辑",
         cancelEdit: "取消编辑",
@@ -2165,44 +2349,6 @@ export function createZhCN(product: string): Translations {
         titlePlaceholder: "编辑标题",
         promptPlaceholder: "编辑提示词",
         submit: "保存编辑",
-      },
-      status: {
-        enabled: "已启用",
-        paused: "已暂停",
-        running: "运行中",
-        completed: "已完成",
-        failed: "已失败",
-        cancelled: "已取消",
-      },
-      runTrigger: { scheduled: "定时", manual: "手动" },
-      runStatus: {
-        unmet: "未达到目标",
-        queued: "排队中",
-        launching: "启动中",
-        running: "运行中",
-        success: "成功",
-        failed: "失败",
-        skipped: "跳过",
-        interrupted: "已中断",
-      },
-      recipes: {
-        label: "快速创建",
-        trending: {
-          title: "GitHub Trending 日榜",
-          desc: "总结今日 Trending 前十仓库",
-        },
-        news: {
-          title: "每日科技新闻摘要",
-          desc: "收集并总结当日科技要闻",
-        },
-        issues: {
-          title: "GitHub Issue 分诊",
-          desc: "分诊某仓库的 open issues（填入 {{repo}}）",
-        },
-        weekly: {
-          title: "每周周报",
-          desc: "每周一汇总一周工作",
-        },
       },
     },
 

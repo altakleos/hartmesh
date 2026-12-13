@@ -5505,6 +5505,10 @@ tasks are failing, and run history links to conversations that started.
 Scheduled-task actions explain why they could not complete and what to do next.
 When an edit is refused, the form keeps the values you entered.
 
+The Scheduled tasks list groups active, paused and finished tasks. Open a task
+to see its next time, what it does and the conversations from its history.
+A task's times use its own time zone.
+
 Your own Telegram bot for ordinary chat can also send a notice when a
 scheduled task first fails or is paused automatically. Repeated failures stay
 quiet until you open the task, dismiss its web notice, or the task runs

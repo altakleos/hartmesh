@@ -229,3 +229,10 @@ the earliest finished reply once the earliest history is present.
 ## License
 
 MIT License. See [LICENSE](../LICENSE) for details.
+
+## Scheduled tasks
+
+The task and conversation selection live in the URL. The task page pages the
+existing history endpoint and refreshes independently of history selection.
+Workspace navigation dialogs opt into `WorkspaceDialogHistory`. The task page
+accepts both previously issued addresses and the current URL parameters.

@@ -1,4 +1,5 @@
 import type { connectionsEn } from "./connections-en";
+import type { scheduledTaskOverviewEnglish } from "./en-US";
 
 export interface StorageUnavailableTranslations {
   serverNotReady: string;
@@ -1649,6 +1650,7 @@ export interface Translations {
 
   // Scheduled tasks
   scheduledTasks: {
+    overview: typeof scheduledTaskOverviewEnglish;
     quota: {
       count: (count: number, limit: number) => string;
       atLimit: string;
@@ -1743,32 +1745,6 @@ export interface Translations {
       stoppedDescription: string;
       overdue: string;
     };
-    filters: {
-      allStatuses: string;
-      enabled: string;
-      paused: string;
-      completed: string;
-      failed: string;
-      allTypes: string;
-      cron: string;
-      once: string;
-    };
-    detail: {
-      contextMode: string;
-      thread: string;
-      lastThread: string;
-      schedule: string;
-      nextRun: string;
-      lastRun: string;
-      lastRunId: string;
-      lastError: string;
-      runsCount: string;
-      runsCountOne: string;
-      noRuns: string;
-      noSelection: string;
-      filteredByThread: string;
-      loadFailed: string;
-    };
     actions: {
       edit: string;
       cancelEdit: string;
@@ -1792,32 +1768,6 @@ export interface Translations {
       titlePlaceholder: string;
       promptPlaceholder: string;
       submit: string;
-    };
-    status: {
-      enabled: string;
-      paused: string;
-      running: string;
-      completed: string;
-      failed: string;
-      cancelled: string;
-    };
-    runTrigger: { scheduled: string; manual: string };
-    runStatus: {
-      queued: string;
-      launching: string;
-      running: string;
-      success: string;
-      unmet: string;
-      failed: string;
-      skipped: string;
-      interrupted: string;
-    };
-    recipes: {
-      label: string;
-      trending: { title: string; desc: string };
-      news: { title: string; desc: string };
-      issues: { title: string; desc: string };
-      weekly: { title: string; desc: string };
     };
   };
 

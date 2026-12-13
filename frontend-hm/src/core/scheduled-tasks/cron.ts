@@ -29,7 +29,7 @@ export type ScheduleFormState = {
 };
 
 export function storedScheduleSpec(task: {
-  schedule_type: "once" | "cron";
+  schedule_type: "once" | "cron" | "interval";
   schedule_spec: unknown;
 }): { cron?: string; run_at?: string } {
   const spec = task.schedule_spec;

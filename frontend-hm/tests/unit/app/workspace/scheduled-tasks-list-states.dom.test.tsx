@@ -1,0 +1,280 @@
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+
+const reader = rs.hoisted(() => ({ role: "admin" }));
+const refusal = rs.hoisted(() => ({
+  error: null as Error | null,
+  reads: rs.fn(),
+}));
+const data = rs.hoisted(() => ({
+  pending: false,
+  error: false,
+  tasks: [] as ScheduledTask[],
+  selected: "",
+}));
+rs.mock("@/core/auth/AuthProvider", () => ({
+  useAuth: () => ({ user: { system_role: reader.role } }),
+}));
+rs.mock("@/core/product/context", () => ({
+  useProductIdentity: () => null,
+}));
+rs.mock("@/core/threads/hooks", () => ({
+  useThreadMetadata: () => ({ data: null }),
+}));
+rs.mock("@/components/ui/sidebar", () => ({ SidebarTrigger: () => null }));
+rs.mock("@/components/workspace/scheduled-task-notices", () => ({
+  useScheduledTaskListHeading: () => undefined,
+}));
+
+rs.mock("next/navigation", () => ({
+  useSearchParams: () =>
+    new URLSearchParams(data.selected ? { task: data.selected } : {}),
+  usePathname: () => "/workspace/scheduled-tasks",
+  useRouter: () => ({
+    push: rs.fn(),
+    replace: rs.fn(),
+    back: rs.fn(),
+    prefetch: rs.fn(),
+  }),
+}));
+rs.mock("@/core/features", () => ({
+  useDocumentTitle: () => undefined,
+  useFeatures: () => ({ data: 20 }),
+}));
+rs.mock("@/components/workspace/workspace-container", () => ({
+  WorkspaceContainer: ({ children }: { children: React.ReactNode }) => (
+    <div>{children}</div>
+  ),
+  WorkspaceBody: ({ children }: { children: React.ReactNode }) => (
+    <div>{children}</div>
+  ),
+  WorkspaceHeader: () => null,
+}));
+rs.mock("@/core/scheduled-tasks/hooks", () => {
+  const query = () => ({
+    data: data.pending || data.error ? undefined : data.tasks,
+    isPending: data.pending,
+    isError: data.error,
+    refetch: refusal.reads,
+  });
+  const mutation = () => ({ mutate: rs.fn(), isPending: false });
+  return {
+    useScheduledTasks: query,
+    // A running scheduler, so this test sees the page without its
+    // scheduling-is-off banner.
+    useSchedulerState: () => ({
+      data: { version: 1, running: true, configured: true, state: "running" },
+      error: null,
+    }),
+    useThreadScheduledTasks: query,
+    useScheduledTaskRuns: () => ({ data: [] }),
+    useScheduledTaskNotices: () => ({ data: [], isSuccess: true }),
+    useAcknowledgeScheduledTaskNotice: mutation,
+    useCreateScheduledTask: mutation,
+    useUpdateScheduledTask: mutation,
+    useDeleteScheduledTask: mutation,
+    usePauseScheduledTask: mutation,
+    useResumeScheduledTask: mutation,
+    useTriggerScheduledTask: () => ({
+      isPending: false,
+      mutate: (_: string, options: { onError: (error: Error) => void }) => {
+        if (refusal.error) options.onError(refusal.error);
+      },
+    }),
+  };
+});
+
+import ScheduledTasksPage from "@/app/workspace/scheduled-tasks/page";
+import { GatewayApiError } from "@/core/api/errors";
+import { I18nContext } from "@/core/i18n/context";
+import { enUS } from "@/core/i18n/locales/en-US";
+import type { ScheduledTask } from "@/core/scheduled-tasks/types";
+
+function renderPage() {
+  return render(
+    <I18nContext.Provider
+      value={{ locale: "en-US", setLocale: () => undefined, t: enUS }}
+    >
+      <ScheduledTasksPage />
+    </I18nContext.Provider>,
+  );
+}
+
+afterEach(() => {
+  cleanup();
+  reader.role = "admin";
+  data.pending = false;
+  data.error = false;
+  data.tasks = [];
+  data.selected = "";
+  refusal.error = null;
+  refusal.reads.mockClear();
+});
+
+describe("Scheduled task list states", () => {
+  it.each(["admin", "member"])(
+    "shows an empty list and a creation action for %s",
+    (role) => {
+      reader.role = role;
+      renderPage();
+      expect(screen.queryByTestId("schedule-recipes")).toBeNull();
+      expect(screen.queryByTestId("scheduled-task-create-form")).toBeNull();
+      expect(screen.getByText("No scheduled tasks yet")).toBeTruthy();
+      expect(
+        screen.getAllByRole("button", { name: "New task" }).length,
+      ).toBeGreaterThan(0);
+    },
+  );
+
+  it.each([20, 23])("uses the global limit for %d active tasks", (count) => {
+    const stamp = "2026-11-20T13:00:00Z";
+    const fixture: ScheduledTask = {
+      id: "paused",
+      title: "Compare the suppliers",
+      prompt: "Read the current price list.",
+      thread_id: null,
+      last_thread_id: null,
+      context_mode: "fresh_thread_per_run",
+      status: "paused",
+      schedule_type: "cron",
+      schedule_spec: { cron: "0 8 * * *" },
+      timezone: "UTC",
+      next_run_at: stamp,
+      last_run_at: null,
+      last_run_id: null,
+      last_error: null,
+      run_count: 0,
+      created_at: stamp,
+      updated_at: stamp,
+    };
+    data.selected = fixture.id;
+    data.tasks = [
+      fixture,
+      ...Array.from({ length: count }, (_, index) => ({
+        ...fixture,
+        id: `shipment-${index}`,
+        title: `Review shipment ${index + 1}`,
+        status: "enabled" as const,
+      })),
+    ];
+    renderPage();
+    const copy = enUS.scheduledTasks.overview;
+    expect(screen.getByText(`${count} of 20`)).toBeTruthy();
+    expect(
+      screen.getByText(
+        count === 20 ? copy.newLimit(count, 20) : copy.overLimit(count, 20),
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText(copy.resumeLimit(count, 20))).toBeTruthy();
+    expect(
+      screen
+        .getAllByRole<HTMLButtonElement>("button", { name: "New task" })
+        .every((button) => button.disabled),
+    ).toBe(true);
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", {
+        name: "Resume",
+        exact: true,
+      }).disabled,
+    ).toBe(true);
+  });
+
+  const messages = enUS.scheduledTasks.overview.pageRefusal;
+  it.each([
+    ["task_running", {}, messages.task_running],
+    ["run_queued", {}, messages.run_queued],
+    ["task_changed", {}, messages.task_changed],
+    ["task_finished", {}, messages.task_finished],
+    [
+      "scheduler_not_running",
+      {},
+      messages.unavailable("Ask an administrator."),
+    ],
+    ["scheduler_unavailable", {}, messages.scheduler_unavailable],
+    ["trigger_failed", {}, messages.trigger_failed],
+    ["limits_exhausted", { limit: "end_at" }, messages.endTime],
+    ["limits_exhausted", { max_runs: 12 }, messages.times(12)],
+    ["task_quota_exceeded", { limit: 20 }, messages.quota(20)],
+    [
+      "other_test_failure",
+      {},
+      messages.other(enUS.pages.appName, "an administrator"),
+    ],
+    ["task_not_found", {}, enUS.scheduledTasks.overview.taskGone],
+  ] as const)("announces the safe refusal for %s", (code, params, text) => {
+    const stamp = "2026-11-20T13:00:00Z";
+    reader.role = "member";
+    data.selected = "review";
+    data.tasks = [
+      {
+        id: data.selected,
+        title: "Review the shipment",
+        prompt: "Check the counts.",
+        thread_id: null,
+        last_thread_id: null,
+        context_mode: "fresh_thread_per_run",
+        status: "enabled",
+        schedule_type: "cron",
+        schedule_spec: { cron: "0 8 * * *" },
+        timezone: "UTC",
+        next_run_at: stamp,
+        last_run_at: stamp,
+        last_run_id: "previous",
+        last_error: "the task stopped before it finished",
+        latest_scheduled_run: {
+          status: "failed",
+          error: "the task stopped before it finished",
+          finished_at: stamp,
+        },
+        run_count: 1,
+        created_at: stamp,
+        updated_at: stamp,
+      },
+    ];
+    refusal.error = new GatewayApiError(
+      "A server failure",
+      code,
+      "Synthetic refusal text.",
+      params,
+    );
+    renderPage();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Run now", exact: true }),
+    );
+    if (code === "task_not_found") {
+      const gone = screen.getByRole("heading", { name: text });
+      expect(document.activeElement).toBe(gone);
+      expect(
+        screen.getByRole("button", { name: "Show all tasks" }),
+      ).toBeTruthy();
+      expect(refusal.reads).toHaveBeenCalledOnce();
+      return;
+    }
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain(text);
+    expect(alert.textContent).not.toContain("Synthetic refusal text.");
+    expect(document.activeElement).toBe(alert);
+    expect(Boolean(screen.queryByRole("button", { name: "Try again" }))).toBe(
+      code === "trigger_failed",
+    );
+    if (code === "task_changed") expect(refusal.reads).toHaveBeenCalledOnce();
+  });
+
+  it("names the loading rows", () => {
+    data.pending = true;
+    renderPage();
+    const loading = screen.getByRole("status", {
+      name: "Loading your scheduled tasks",
+    });
+    expect(loading.childElementCount).toBe(5);
+    expect(screen.queryByText("No scheduled tasks yet")).toBeNull();
+  });
+
+  it("offers retry after the list fails", () => {
+    data.error = true;
+    renderPage();
+    expect(screen.getByTestId("scheduled-task-load-error")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.queryByText("No scheduled tasks yet")).toBeNull();
+  });
+});

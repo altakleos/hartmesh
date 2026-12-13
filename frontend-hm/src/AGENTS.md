@@ -280,6 +280,7 @@ Agent defaults can replace mode presets. A thread effort selection is explicit. 
 - The artifact provider keeps one same-URL entry for explicitly opened full-window
   files. Selection and outgoing links replace it. Back refocuses without scrolling.
   Close clears it before Back. Docking and session restore add no entry.
+- [Scheduled tasks](../README.md#scheduled-tasks).
 - Files guards publication. Personal and Shared use advertised folder reads and
   bounded flat search. Scope reads by account and grant. Distinguish missing
   folders from missing routes. Cards and panels share `useSaveToMyFiles`:

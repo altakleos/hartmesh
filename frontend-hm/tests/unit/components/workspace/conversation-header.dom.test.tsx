@@ -151,7 +151,7 @@ test("worded rows open the existing tools or invoke the conversation action", ()
     }),
   );
   expect(actions.navigate).toHaveBeenCalledWith(
-    "/workspace/scheduled-tasks?thread_id=thread",
+    "/workspace/scheduled-tasks?conversation=thread",
   );
   fireEvent.click(
     openMenu().getByRole("button", { name: "Open browser panel" }),

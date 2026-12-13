@@ -465,7 +465,7 @@ export function ConversationHeader({
                   }
                   onClick={() =>
                     openDestination(
-                      `/workspace/scheduled-tasks?thread_id=${encodeURIComponent(threadId)}`,
+                      `/workspace/scheduled-tasks?conversation=${encodeURIComponent(threadId)}`,
                     )
                   }
                 >

@@ -23,6 +23,26 @@ const schedulerState = rs.hoisted(() => ({
   } as { data: unknown; error: null },
 }));
 
+const reader = rs.hoisted(() => ({ role: "member" }));
+rs.mock("@/core/auth/AuthProvider", () => ({
+  useAuth: () => ({ user: { system_role: reader.role } }),
+}));
+rs.mock("@/core/product/context", () => ({
+  useProductIdentity: () => ({
+    provider: {
+      name: "Depot Tools",
+      support_url: "https://support.example.test/",
+    },
+  }),
+}));
+rs.mock("@/core/threads/hooks", () => ({
+  useThreadMetadata: () => ({ data: null }),
+}));
+rs.mock("@/components/ui/sidebar", () => ({ SidebarTrigger: () => null }));
+rs.mock("@/components/workspace/scheduled-task-notices", () => ({
+  useScheduledTaskListHeading: () => undefined,
+}));
+
 const task = rs.hoisted(() => ({ value: null as unknown }));
 
 const TASK = {
@@ -108,6 +128,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  reader.role = "member";
   schedulerState.value = {
     data: {
       version: 1,
@@ -125,11 +146,9 @@ describe("scheduled tasks page when the scheduler is not running", () => {
 
     const notice = screen.getByTestId("scheduler-off-notice");
     expect(notice.textContent).toContain(
-      enUS.scheduledTasks.scheduler.offTitle,
+      enUS.scheduledTasks.overview.schedulerCopy.disabled_by_configuration,
     );
-    expect(notice.textContent).toContain(
-      enUS.scheduledTasks.scheduler.offDescription,
-    );
+    expect(notice.textContent).toContain(enUS.scheduledTasks.overview.askAdmin);
   });
 
   it("distinguishes a scheduler that is turned on but not running", () => {
@@ -148,13 +167,11 @@ describe("scheduled tasks page when the scheduler is not running", () => {
     // Title and body from the same branch: a page that exists to end a status
     // contradiction must not open one of its own.
     expect(notice.textContent).toContain(
-      enUS.scheduledTasks.scheduler.stoppedTitle,
+      enUS.scheduledTasks.overview.schedulerCopy.not_running,
     );
-    expect(notice.textContent).toContain(
-      enUS.scheduledTasks.scheduler.stoppedDescription,
-    );
+    expect(notice.textContent).toContain(enUS.scheduledTasks.overview.askAdmin);
     expect(notice.textContent).not.toContain(
-      enUS.scheduledTasks.scheduler.offTitle,
+      enUS.scheduledTasks.overview.schedulerCopy.disabled_by_configuration,
     );
   });
 
@@ -172,34 +189,56 @@ describe("scheduled tasks page when the scheduler is not running", () => {
 
     const notice = screen.getByTestId("scheduler-off-notice");
     expect(notice.textContent).toContain(
-      enUS.scheduledTasks.scheduler.unavailableTitle,
+      enUS.scheduledTasks.overview.schedulerCopy.unavailable,
     );
-    expect(notice.textContent).toContain(
-      enUS.scheduledTasks.scheduler.unavailableDescription,
-    );
+    expect(notice.textContent).toContain(enUS.scheduledTasks.overview.askAdmin);
   });
 
-  it("marks a next run that has already passed", () => {
+  it("replaces the next time with the stopped state", () => {
     renderPage();
-
-    expect(
-      screen.getByTestId("scheduled-task-next-run-overdue").textContent,
-    ).toContain(enUS.scheduledTasks.scheduler.overdue);
+    const row = screen.getByTestId("scheduled-task-item-task-1");
+    expect(row.textContent).toContain(enUS.scheduledTasks.overview.notRunning);
+    expect(row.textContent).not.toContain("Next:");
   });
 
   it("does not call a paused task overdue", () => {
-    // Pausing leaves `next_run_at` where it was, so a task somebody paused on
-    // Monday would otherwise be flagged in warning amber on Thursday for doing
-    // exactly what they asked.
     schedulerState.value = {
       data: { version: 1, running: true, configured: true, state: "running" },
       error: null,
     };
     task.value = { ...TASK, status: "paused" as const };
     renderPage();
-
-    expect(screen.queryByTestId("scheduled-task-next-run-overdue")).toBeNull();
+    const row = screen.getByTestId("scheduled-task-item-task-1");
+    expect(row.textContent).toContain("Paused");
+    expect(row.textContent).not.toContain("Next:");
   });
+
+  it.each(["not_running", "disabled_by_configuration", "unavailable"] as const)(
+    "offers the configured provider link only to an administrator for %s",
+    (state) => {
+      schedulerState.value = {
+        data: { version: 1, running: false, state },
+        error: null,
+      };
+      renderPage();
+      expect(screen.getByTestId("scheduler-off-notice").textContent).toContain(
+        enUS.scheduledTasks.overview.askAdmin,
+      );
+      expect(screen.queryByRole("link", { name: /Depot Tools/ })).toBeNull();
+      cleanup();
+      reader.role = "admin";
+      renderPage();
+      expect(screen.getByTestId("scheduler-off-notice").textContent).toContain(
+        "Depot Tools",
+      );
+      expect(
+        screen.getByRole("link", { name: /Depot Tools/ }).getAttribute("href"),
+      ).toBe("https://support.example.test/");
+      expect(
+        screen.queryByText(enUS.scheduledTasks.overview.askAdmin),
+      ).toBeNull();
+    },
+  );
 
   it("stays quiet while the scheduler state is still loading", () => {
     // A banner that flashes "turned off" on every page load would be its own

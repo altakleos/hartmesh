@@ -48,7 +48,7 @@ async function expectWithinPageWidth(page: Page, element: Locator) {
   expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
 }
 
-test("the active count is shared across filters and changes with each action @phone", async ({
+test("the active count stays global and changes with each action @phone", async ({
   page,
 }) => {
   const failing = {
@@ -71,47 +71,72 @@ test("the active count is shared across filters and changes with each action @ph
   await page.goto("/workspace/scheduled-tasks");
   const current = page.getByTestId("scheduled-task-detail");
   const form = page.getByTestId("scheduled-task-create-form");
-  const create = form.getByRole("button", { name: "Create", exact: true });
+  const newTask = page.getByRole("button", { name: "New task", exact: true });
   const count = (number: number) =>
-    page.getByText(`${number} of 3 active scheduled tasks`, { exact: true });
+    page.getByText(`${number} of 3`, { exact: true });
+  const showMore = async () => {
+    await current.getByRole("button", { name: "More", exact: true }).click();
+    return page.getByRole("dialog", { name: "More" });
+  };
+  const makeCopy = async () => {
+    await (await showMore())
+      .getByRole("button", { name: /^Make a copy/ })
+      .click();
+    await expect(form.getByPlaceholder("Task title")).toHaveValue(
+      "Summarize notes (copy)",
+    );
+  };
+
   await expect(count(3)).toBeVisible();
   await expect(
-    page.getByRole("button", { name: /Review pickup times.*Failing/ }),
+    page.getByRole("button", {
+      name: /Review pickup times.*Did not finish last time/,
+    }),
   ).toBeVisible();
   await expectWithinPageWidth(page, count(3));
-  await expect(create).toBeDisabled();
-  const createLimit = form.getByText(/^Pause or delete an active task/);
+  await expect(newTask).toBeDisabled();
+  const createLimit = page.getByText(
+    "You have 3 active scheduled tasks, the most each person can have here. To add one, pause or delete a task, or wait for one to finish.",
+  );
   await expect(createLimit).toBeVisible();
   await expectWithinPageWidth(page, createLimit);
+
   await page.getByRole("button", { name: /Summarize notes/ }).click();
   await expect(current.getByRole("button", { name: "Resume" })).toBeDisabled();
-  const resumeLimit = current.getByText(/^Pause or delete an active task/);
+  const resumeLimit = current.getByText(
+    "You have 3 active scheduled tasks, and the most each person can have here is 3. Pause or delete one first.",
+  );
   await expect(resumeLimit).toBeVisible();
   await expectWithinPageWidth(page, resumeLimit);
-  await current.getByRole("button", { name: "Duplicate" }).click();
-  await expect(form.getByPlaceholder("Task title")).toHaveValue(
-    "Summarize notes (Copy)",
-  );
-  await expect(create).toBeDisabled();
+  await makeCopy();
+  await expect(
+    form.getByRole("button", { name: "Create", exact: true }),
+  ).toBeDisabled();
+  await page.goto("/workspace/scheduled-tasks");
   await expect(count(3)).toBeVisible();
 
   await page.getByRole("button", { name: /Route deliveries/ }).click();
-  await current.getByRole("button", { name: "Pause", exact: true }).click();
+  await (await showMore()).getByRole("button", { name: /^Pause/ }).click();
+  await expect(
+    current.getByRole("button", { name: "Resume", exact: true }),
+  ).toBeFocused();
+  await page.goBack();
   await expect(count(2)).toBeVisible();
-  await expect(create).toBeEnabled();
-  await create.click();
-  await expect(count(3)).toBeVisible();
-  await page.getByRole("button", { name: /Summarize notes \(Copy\)/ }).click();
-  await current.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(newTask).toBeEnabled();
+  await page.getByRole("button", { name: /Summarize notes/ }).click();
+  await makeCopy();
+  await form.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(
+    current.getByRole("heading", { name: "Summarize notes (copy)" }),
+  ).toBeVisible();
+  await (await showMore()).getByRole("button", { name: /^Delete…/ }).click();
   await page
-    .getByRole("dialog", { name: "Delete" })
+    .getByRole("dialog", { name: "Delete this task?" })
     .getByRole("button", { name: "Delete", exact: true })
     .click();
   await expect(count(2)).toBeVisible();
   await page.getByRole("button", { name: /Route deliveries/ }).click();
-  await current.getByRole("button", { name: "Resume" }).click();
-  await expect(count(3)).toBeVisible();
-
+  await current.getByRole("button", { name: "Resume", exact: true }).click();
   await page.goto(`/workspace/scheduled-tasks?thread_id=${MOCK_THREAD_ID}`);
   await expect(count(3)).toBeVisible();
   await expect(
@@ -132,17 +157,17 @@ test("the page tells a person when existing tasks exceed the new limit @phone", 
     ),
   );
   await page.goto("/workspace/scheduled-tasks");
-  await expect(page.getByText("5 of 3 active scheduled tasks")).toBeVisible();
+  await expect(page.getByText("5 of 3")).toBeVisible();
   await expect(
     page.getByText(
-      /You have 5 active scheduled tasks and the limit is 3\. They keep running\./,
+      /You have 5 active scheduled tasks and the most each person can have here is 3\. They keep running\./,
     ),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: /Delivery route \d/ }),
   ).toHaveCount(5);
   await expect(
-    page.getByRole("button", { name: "Create", exact: true }),
+    page.getByRole("button", { name: "New task", exact: true }),
   ).toBeDisabled();
 });
 
@@ -215,14 +240,13 @@ for (const language of ["en", "zh"] as const) {
             })
           : route.fallback(),
       );
-      await page.goto("/workspace/scheduled-tasks");
-      await expect(
-        page.getByText(
-          language === "en"
-            ? "0 of 3 active scheduled tasks"
-            : "启用和运行中的定时任务：0 项，上限 3 项",
-        ),
-      ).toBeVisible();
+      const loaded = page.waitForResponse(
+        (response) =>
+          response.request().method() === "GET" &&
+          new URL(response.url()).pathname === "/api/scheduled-tasks",
+      );
+      await page.goto("/workspace/scheduled-tasks?new=1");
+      await loaded;
       const form = page.getByTestId("scheduled-task-create-form");
       await form
         .getByPlaceholder(language === "en" ? "Task title" : "任务标题")
@@ -268,7 +292,7 @@ const taskRefusals = [
     code: "limits_exhausted",
     params: { limit: "max_runs", max_runs: 10 },
     sentence:
-      "This task has used all 10 of its runs, and this page cannot raise that number. Use Duplicate to make a new task.",
+      "This task has run all 10 of its times, and this page cannot raise that number. Use Make a copy to start a new one.",
   },
   {
     action: "Pause",
@@ -277,7 +301,7 @@ const taskRefusals = [
     path: "/route/pause",
     code: "task_running",
     params: {},
-    sentence: "This task is running now. Try again when the run has finished.",
+    sentence: "This task is running now. Try again when it has finished.",
   },
 ] as const;
 
@@ -300,21 +324,27 @@ for (const refusal of taskRefusals) {
           })
         : route.fallback(),
     );
-    await page.goto("/workspace/scheduled-tasks?task_id=route");
+    await page.goto("/workspace/scheduled-tasks?task=route");
     const current = page.getByTestId("scheduled-task-detail");
     await expect(current).toBeVisible();
     const editedPrompt = "Keep the delivery schedule in the team's notes.";
-    const prompt = current.getByPlaceholder("Edit prompt", { exact: true });
+    const prompt = page.getByPlaceholder("Edit prompt", { exact: true });
 
     if (refusal.action === "Save edit") {
       await current.getByRole("button", { name: "Edit", exact: true }).click();
       await prompt.fill(editedPrompt);
     }
 
-    const control = current.getByRole("button", {
-      name: refusal.action,
-      exact: true,
-    });
+    if (refusal.action === "Pause") {
+      await current.getByRole("button", { name: "More", exact: true }).click();
+    }
+    const control =
+      refusal.action === "Pause"
+        ? page
+            .getByRole("dialog", { name: "More" })
+            .getByRole("button", { name: /^Pause/ })
+        : page.getByRole("button", { name: refusal.action, exact: true });
+    await control.scrollIntoViewIfNeeded();
     await expect(control).toBeEnabled();
     // Focus the actual action without letting automation scroll the page.
     await control.evaluate((button: HTMLElement) =>
@@ -323,9 +353,11 @@ for (const refusal of taskRefusals) {
     await expect(control).toBeFocused();
     await page.keyboard.press("Enter");
 
-    const notice = page
-      .locator("[data-sonner-toast][data-visible=true]")
-      .filter({ hasText: refusal.sentence });
+    const notice = (
+      refusal.action === "Save edit"
+        ? page.locator("[data-sonner-toast][data-visible=true]")
+        : current.locator("..").getByRole("alert")
+    ).filter({ hasText: refusal.sentence });
     await expect(notice).toBeVisible();
     await expect(notice).not.toContainText(/422|Unprocessable/);
     await expect(notice).not.toContainText(detail);

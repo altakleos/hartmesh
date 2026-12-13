@@ -52,7 +52,7 @@ const errorPrefixes = [
   ["the task did not finish within ", "time_limit"],
 ] as const;
 
-function scheduledTaskErrorReason(error: string) {
+export function scheduledTaskErrorReason(error: string) {
   return (
     errorReasons.get(error) ??
     errorPrefixes.find(([prefix]) => error.startsWith(prefix))?.[1]
@@ -167,7 +167,7 @@ export function scheduledTaskNoticeHref(
   taskId: string,
   noticeId: string,
 ): string {
-  return `/workspace/scheduled-tasks?${new URLSearchParams({ task_id: taskId, notice_id: noticeId })}`;
+  return `/workspace/scheduled-tasks?${new URLSearchParams({ task: taskId, notice_id: noticeId })}`;
 }
 
 export function formatScheduledTimestamp(
