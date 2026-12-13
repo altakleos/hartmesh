@@ -347,7 +347,9 @@ export async function setupAgents(
       (synth) => path === `/api/agent-instances/${synth.id}/sharing`,
     );
     if (extraSharing)
-      return route.fulfill({ json: { owner_id: extraSharing.owner_id, people: [] } });
+      return route.fulfill({
+        json: { owner_id: extraSharing.owner_id, people: [] },
+      });
     if (path === "/api/agent-instances/sharing" && post) {
       const body = request.postDataJSON() as {
         instance_ids: string[];
