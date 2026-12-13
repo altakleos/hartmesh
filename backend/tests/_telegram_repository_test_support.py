@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
@@ -11,9 +12,10 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import create_engine, delete, event, func, select, text, update
-from sqlalchemy.engine import make_url
+from sqlalchemy import MetaData, create_engine, create_mock_engine, delete, event, func, select, update
+from sqlalchemy.engine import Dialect, make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.util import LRUCache
 
 from app.telegram_bots.config import TelegramBotsConfig
 from app.telegram_bots.links import BotLinkRepository
@@ -55,11 +57,69 @@ def _prepare_sqlite(path):
     path.write_bytes(_empty_sqlite_schema())
 
 
+@cache
+def _postgres_ddl():
+    """Compile the same metadata once per worker, without a schema or data."""
+    statements = []
+
+    def emit(statement, *args, **kwargs):
+        statements.append(str(statement.compile(dialect=mock.dialect)))
+
+    mock = create_mock_engine("postgresql+asyncpg://", emit)
+    # Exclude global metadata hooks for unrelated tables (e.g. run events).
+    metadata = MetaData(naming_convention=Base.metadata.naming_convention)
+    for table in TABLES:
+        table.to_metadata(metadata)
+    metadata.create_all(mock, checkfirst=False)
+    return ";\n".join(statements)
+
+
+class _FixtureStatements(LRUCache):
+    """Reuse compilation only for these identically configured fixture engines.
+
+    A Compiled object can retain the original dialect and synthetic bind values.
+    SQLAlchemy supplies each execution's own parameters. Keep engines with
+    different compiler settings or schema-qualified SQL out of this cache.
+    """
+
+    @staticmethod
+    def _key(key):
+        # SQLAlchemy 2 keys compiled statements by dialect instance first.
+        # These engines differ only in the file or server-side search_path.
+        # Preserve the full statement shape and every compilation option.
+        if isinstance(key, tuple) and len(key) == 5 and isinstance(key[0], Dialect):
+            dialect = key[0]
+            return (type(dialect), dialect.server_version_info, *key[1:])
+        return key
+
+    def get(self, key, default=None):
+        return super().get(self._key(key), default)
+
+    def __getitem__(self, key):
+        return super().__getitem__(self._key(key))
+
+    def __setitem__(self, key, value):
+        super().__setitem__(self._key(key), value)
+
+    def __delitem__(self, key):
+        super().__delitem__(self._key(key))
+
+
+_statements = _FixtureStatements(1200)
+
+
 @pytest_asyncio.fixture(params=["sqlite", "postgres"])
 async def db(request, tmp_path):
+    async with _database(request.param, tmp_path) as store:
+        yield store
+
+
+@asynccontextmanager
+async def _database(dialect, tmp_path):
     schema = "telegram_links_" + uuid4().hex
     admin = None
-    if request.param == "postgres":
+    created = False
+    if dialect == "postgres":
         uri = os.environ.get("TEST_POSTGRES_URI")
         if not uri:
             pytest.skip("TEST_POSTGRES_URI is not configured")
@@ -67,8 +127,6 @@ async def db(request, tmp_path):
         ssl = {"ssl": False} if uri.query.get("sslmode") == "disable" else {}
         uri = uri.difference_update_query(["sslmode"])
         admin = create_async_engine(uri, connect_args=ssl)
-        async with admin.begin() as connection:
-            await connection.execute(text(f'CREATE SCHEMA "{schema}"'))
         engine = create_async_engine(uri, connect_args={**ssl, "server_settings": {"search_path": schema}})
     else:
         await asyncio.to_thread(_prepare_sqlite, tmp_path / "telegram.sqlite")
@@ -84,11 +142,15 @@ async def db(request, tmp_path):
             connection.execute("PRAGMA busy_timeout=30000")
 
     try:
-        if request.param == "postgres":
-            # The schema above was just created exclusively for this test.
-            # Avoid a catalog round trip for every table before creating it.
-            async with engine.begin() as connection:
-                await connection.run_sync(Base.metadata.create_all, tables=TABLES, checkfirst=False)
+        if admin is not None:
+            async with admin.begin() as connection:
+                # CREATE starts the transaction. asyncpg accepts a script with
+                # no parameters, so build every table in one more round trip.
+                await connection.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
+                raw = await connection.get_raw_connection()
+                await raw.driver_connection.execute(f'SET LOCAL search_path TO "{schema}";\n' + _postgres_ddl())
+            created = True
+        engine.update_execution_options(compiled_cache=_statements)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         config = TelegramBotsConfig()
         connections = ChannelConnectionRepository(sessions)
@@ -99,17 +161,20 @@ async def db(request, tmp_path):
             config=config,
             settings=SettingsRepository(sessions, config),
             links=BotLinkRepository(sessions, connections, config),
-            dialect=request.param,
+            dialect=dialect,
             hold=hold,
             hold_every=hold_every,
             access_lost=access_lost,
         )
     finally:
-        await engine.dispose()
-        if admin is not None:
-            async with admin.begin() as connection:
-                await connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
-            await admin.dispose()
+        try:
+            await engine.dispose()
+            if created:
+                async with admin.begin() as connection:
+                    await connection.exec_driver_sql(f'DROP SCHEMA "{schema}" CASCADE')
+        finally:
+            if admin is not None:
+                await admin.dispose()
 
 
 async def hold(session, instance_id, user_id, held, *, next_owner=None):
