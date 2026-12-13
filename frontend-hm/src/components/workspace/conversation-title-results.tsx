@@ -1,14 +1,10 @@
 "use client";
 
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import Link from "next/link";
 import { z } from "zod";
 
 import { Button } from "@/components/ui/button";
-import {
-  ThreadChannelBadge,
-  ThreadChannelIcon,
-} from "@/components/workspace/thread-channel-source";
+import { ConversationLink } from "@/components/workspace/conversation-link";
 import { VirtualThreadList } from "@/components/workspace/thread-list-virtualizer";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
@@ -22,9 +18,7 @@ import {
   channelSourceForProvider,
   channelSourceOfThread,
   pathOfThread,
-  type ChannelThreadSource,
 } from "@/core/threads/utils";
-import { formatTimeAgo } from "@/core/utils/datetime";
 
 const titlePage = z.object({
   items: z.array(
@@ -39,33 +33,6 @@ const titlePage = z.object({
   ),
   cursor: z.string().nullable(),
 });
-
-export function ConversationLink({
-  href,
-  title,
-  updatedAt,
-  source,
-}: {
-  href: string;
-  title: string;
-  updatedAt?: string;
-  source: ChannelThreadSource | null;
-}) {
-  return (
-    <Link href={href} className="flex flex-col gap-2 border-b p-4">
-      <div className="flex min-w-0 items-center gap-2">
-        <ThreadChannelIcon source={source} />
-        <div className="min-w-0 flex-1 truncate">{title}</div>
-        <ThreadChannelBadge source={source} className="hidden sm:inline-flex" />
-      </div>
-      {updatedAt && (
-        <div className="text-muted-foreground text-sm">
-          {formatTimeAgo(updatedAt)}
-        </div>
-      )}
-    </Link>
-  );
-}
 
 export function ConversationTitleResults({
   query,
