@@ -15,6 +15,7 @@ from deerflow.persistence.base import Base
 from deerflow.persistence.run.model import CompletedRunSnapshotRow, RunChangeClockRow, RunRow
 from deerflow.persistence.run.sql import RunRepository
 from deerflow.runtime.runs.inputs import InputCancelled, InputConflict, RunInputs
+from deerflow.runtime.runs.manager import RunManager
 from deerflow.runtime.runs.store.memory import MemoryRunStore
 
 USER_ID = "00000000-0000-0000-0000-000000000001"
@@ -390,6 +391,106 @@ async def test_attachment_claim_reconciles_child_before_releasing_refusal(input_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("outcome", "second_status"),
+    [
+        ("success", "applied"),
+        ("committed", "applied"),
+        ("late_error", "not_applied"),
+        ("stopped", "not_applied"),
+        ("lost_lease", "not_applied"),
+        ("failed_cleanup", "not_applied"),
+        ("cancel_dispatch", "pending"),
+    ],
+)
+async def test_queued_files_wait_for_child_finalization(input_store, outcome, second_status):
+    from app.gateway.run_inputs import dispatch_queued_inputs
+    from deerflow.runtime.runs.manager import ConflictError
+    from deerflow.runtime.runs.schemas import RunStatus
+
+    inputs = RunInputs(input_store, "run", USER_ID, "worker")
+    await inputs.reopen()
+    for key in ("a", "b"):
+        stage = {"id": key, "files": [{"filename": "report.txt", "size": 4, "sha256": key * 64}]}
+        await inputs.submit(key, "read", "queue", attachment_stage=stage)
+    await input_store.update_status("run", "success")
+    manager = RunManager(input_store)
+    attempts = []
+    observed = asyncio.Event()
+    release = asyncio.Event()
+
+    async def finalize(child):
+        await release.wait()
+        if outcome == "late_error":
+            await manager.set_status(child.run_id, RunStatus.error, error="delivery failed")
+        elif outcome == "stopped":
+            await manager.set_status(child.run_id, RunStatus.success, stop_reason="stopped")
+        elif outcome != "committed":
+            await manager.persist_current_status(child.run_id)
+        if outcome == "lost_lease":
+            child.ownership_lost = True
+        await manager.set_finalizing(child.run_id, False)
+        if outcome == "failed_cleanup":
+            raise RuntimeError("terminal stream failed")
+
+    async def dispatch_input(*, thread_id, run_id, input_id):
+        attempts.append(input_id)
+        await inputs.claim(input_id)
+        try:
+            child = await manager.create_or_reject(thread_id, user_id=USER_ID, run_id=input_id)
+        except ConflictError:
+            await inputs.admission_refused(input_id, attempt=0)
+            raise
+        await manager.try_start(child.run_id)
+        await inputs.begin_attachment_publication(input_id, child.run_id, attempt=0)
+        await inputs.publication_succeeded(input_id, child.run_id, attempt=0)
+        await inputs.dispatched(input_id, child.run_id)
+        if input_id == "b":
+            await manager.set_status(child.run_id, RunStatus.success)
+            return child
+        if outcome == "committed":
+            # Admission itself can return success while the completion hook
+            # still holds the thread, even after the durable terminal write.
+            await manager.set_finalizing(child.run_id, True)
+            await manager.set_status(child.run_id, RunStatus.success)
+            child.finalization_task = asyncio.create_task(finalize(child))
+            observed.set()
+            return child
+        child.task = asyncio.create_task(finalize(child))
+        await manager.set_status(child.run_id, RunStatus.success, persist=False)
+        return SimpleNamespace(run_id=child.run_id, status="running")
+
+    async def wait(*, thread_id, run_id, timeout):
+        child = await manager.get(run_id)
+        observed.set()
+        return SimpleNamespace(run_id=run_id, status=child.status, stop_reason=child.stop_reason)
+
+    runs = SimpleNamespace(dispatch_input=dispatch_input, wait=wait)
+    dispatcher = asyncio.create_task(dispatch_queued_inputs(inputs, agent_runs=runs, run_manager=manager, thread_id="thread"))
+    try:
+        await asyncio.wait_for(observed.wait(), 5)
+        child = await manager.get("a")
+        if outcome == "cancel_dispatch":
+            dispatcher.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await dispatcher
+        assert attempts == ["a"]
+        assert not (child.finalization_task or child.task).done()
+    finally:
+        release.set()
+        if not dispatcher.cancelled():
+            await asyncio.wait_for(dispatcher, 5)
+        if child := await manager.get("a"):
+            if outcome == "failed_cleanup":
+                with pytest.raises(RuntimeError, match="terminal stream failed"):
+                    await child.task
+            else:
+                await (child.finalization_task or child.task)
+    assert attempts == (["a", "b"] if second_status == "applied" else ["a"])
+    assert [item["status"] for item in (await inputs.read())["items"]] == ["applied", second_status]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("cancel_at", ["before_snapshot", "while_waiting", "before_claim"])
 async def test_queue_dispatch_skips_cancelled_input_and_runs_its_successor(input_store, cancel_at, caplog):
     from app.gateway.run_inputs import dispatch_queued_inputs
@@ -415,10 +516,11 @@ async def test_queue_dispatch_skips_cancelled_input_and_runs_its_successor(input
     async def wait(*, thread_id, run_id, timeout):
         if run_id == "child-B" and cancel_at == "while_waiting":
             await inputs.cancel("C")
+        await input_store.put(run_id, thread_id=thread_id, user_id=USER_ID, status="success")
         return SimpleNamespace(run_id=run_id, status="success", stop_reason=None)
 
     with caplog.at_level("INFO", logger="app.gateway.run_inputs"):
-        await dispatch_queued_inputs(inputs, agent_runs=SimpleNamespace(dispatch_input=dispatch_input, wait=wait), thread_id="thread")
+        await dispatch_queued_inputs(inputs, agent_runs=SimpleNamespace(dispatch_input=dispatch_input, wait=wait), run_manager=RunManager(input_store), thread_id="thread")
 
     assert dispatched == ["B", "D"]
     expected_logs = [] if cancel_at == "before_snapshot" else ["Skipping cancelled queued input C for Run run"]
@@ -463,7 +565,7 @@ async def test_queue_dispatch_stops_on_errors_other_than_confirmed_input_cancell
             raise InputCancelled("Cancellation was reported while waiting, not claiming")
         raise RuntimeError("Cannot read child Run status")
 
-    await dispatch_queued_inputs(inputs, agent_runs=SimpleNamespace(dispatch_input=dispatch_input, wait=wait), thread_id="thread")
+    await dispatch_queued_inputs(inputs, agent_runs=SimpleNamespace(dispatch_input=dispatch_input, wait=wait), run_manager=RunManager(input_store), thread_id="thread")
 
     assert attempted == ["B"]
     state = await inputs.read()

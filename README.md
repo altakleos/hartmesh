@@ -2192,7 +2192,8 @@ In a new chat, the submitted question stays above its streamed reasoning and
 tool steps while the server creates the conversation and confirms the message.
 
 While a chat runs, choose **Queue** in **Send while working** to send a follow-up
-with text, files, or both. Each follow-up receives the files selected for that
+with text, files, or both. Follow-ups run in order. Each waits for the previous
+run to finish successfully and receives only the files selected for that
 message, even when two messages use the same filename. Pending messages and
 their filenames appear above the composer. You can remove a message while it
 waits. In a synth conversation, the person who started the current chat turn

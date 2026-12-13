@@ -849,6 +849,7 @@ async def test_package_input_and_host_queue_dispatch_use_the_admitted_author(run
 
     async def receive(thread_id, body, dispatch_request, *, idempotency_key):
         sent.append((body.input["messages"][0]["content"], dispatch_request.state.run_origin, getattr(dispatch_request.state, "admitted_queued_human", False)))
+        await state.run_store.put(f"receipt-{len(sent)}", thread_id=thread_id, user_id=owner, status="success")
         return SimpleNamespace(run_id=f"receipt-{len(sent)}", status="success", assistant_id=None, stop_reason=None)
 
     monkeypatch.setattr(thread_runs, "create_run", receive)
@@ -870,7 +871,7 @@ async def test_package_input_and_host_queue_dispatch_use_the_admitted_author(run
     for run_id in ("personal-reply", "package-reply"):
         await state.run_store.update_status(run_id, "success")
         inputs = RunInputs(state.run_store, run_id, owner)
-        await run_inputs.dispatch_queued_inputs(inputs, agent_runs=runs, thread_id=thread)
+        await run_inputs.dispatch_queued_inputs(inputs, agent_runs=runs, run_manager=state.run_manager, thread_id=thread)
         assert [entry["status"] for entry in (await inputs.read())["items"]] == ["applied"]
     assert sent == [
         ("Review the sample", None, True),
