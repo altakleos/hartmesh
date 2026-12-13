@@ -131,6 +131,15 @@ export default function ChatPage() {
   const router = useRouter();
   const { threadId, setThreadId, isNewThread, setIsNewThread, isMock } =
     useThreadChat();
+  const [welcomeFocus, setWelcomeFocus] = useState<string | null>(null);
+  const requestWelcomeFocus = useCallback(
+    () => setWelcomeFocus(threadId),
+    [threadId],
+  );
+  const finishWelcomeFocus = useCallback(
+    () => setWelcomeFocus((current) => (current === threadId ? null : current)),
+    [threadId],
+  );
   useConversationSharing(threadId, !isNewThread && !isMock);
   // A new thread's sandbox starts building the moment the page opens, so the
   // first turn does not pay the cold start while the person watches.
@@ -658,6 +667,7 @@ export default function ChatPage() {
                             binding={binding}
                             detail={instance}
                             threadId={threadId}
+                            onReady={requestWelcomeFocus}
                           />
                         ) : (
                           <SharedHistoryBoundary
@@ -871,6 +881,11 @@ export default function ChatPage() {
                               isRunning={thread.isLoading}
                             />
                             <InputBox
+                              onWelcomeFocus={
+                                welcomeFocus === threadId
+                                  ? finishWelcomeFocus
+                                  : undefined
+                              }
                               sendFailure={composerSendFailure}
                               clearSendFailure={clearComposerSendFailure}
                               allowTranscription={legacyCapabilities}

@@ -19,10 +19,12 @@ export function AgentWelcome({
   binding,
   detail,
   threadId,
+  onReady,
 }: {
   binding: Binding;
   detail: SynthDetail | null;
   threadId: string;
+  onReady?: () => void;
 }) {
   const { t } = useI18n();
   const copy = t.agentInstances.welcome;
@@ -45,10 +47,11 @@ export function AgentWelcome({
       textInput.setInput(firstMessage);
       setTookWelcome(true);
     }
+    onReady?.();
     const url = new URL(window.location.href);
     url.searchParams.delete("welcome");
     history.replaceState(null, "", url.pathname + url.search + url.hash);
-  }, [search, threadId, firstMessage, textInput]);
+  }, [search, threadId, firstMessage, textInput, onReady]);
   const first =
     welcomed || (detail !== null && detail.activity.open_conversations <= 1);
   return (

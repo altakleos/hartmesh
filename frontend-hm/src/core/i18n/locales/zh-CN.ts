@@ -468,19 +468,16 @@ export function createZhCN(product: string): Translations {
       memoryInvalid: "这不是记忆导出文件。请粘贴使用“导出记忆”生成的文件内容。",
       create: {
         nameInvalid: "名称须为 1 至 128 个字符。",
-        roleHeading: (name) => `${name} 将做什么？`,
-        roleHeadingUnnamed: "此 Synth 将做什么？",
         roleBlank: "空白职责说明",
         roleBlankDescription: "自行描述职责。",
-        rolesNone: "尚未设置现成的角色。请在下方描述职责。",
         rolesFailed: "无法加载现成的角色。请在下方描述职责，或重试。",
-        replaceBrief: "将你编辑的说明替换为这个角色的说明？",
+        replaceBrief: "替换你编辑过的职责说明？",
         keepBrief: "保留你的说明",
-        useRoleBrief: "使用角色的说明",
+        useRoleBrief: "使用示例的职责说明",
         briefPlaceholder:
           "用几句话描述职责：做什么、保留什么，以及何时向人提问。",
         briefTooLong: "职责说明过长。最多可包含 65,536 个字符。",
-        slow: "用时比平常更长。请保持此窗口打开。",
+        slow: "用时比平常更长。请保持此页面打开。",
         briefFailed: "无法保存职责说明。请重试。",
       },
       filesBusy: (name) =>
@@ -716,10 +713,23 @@ export function createZhCN(product: string): Translations {
         namePlaceholder: "例如：报表分析师",
         nameHelp: "此 Synth 出现时大家看到的名称。",
         brief: "职责说明",
-        briefHelp: (name) => {
-          const shown = name.length ? name : "此 Synth";
-          return `${shown} 的长期指令：负责什么、如何工作。它们也会指导 ${shown} 记住哪些内容。只要求不要转告某件事，并不会让 ${shown} 不记住它。如果希望某些内容不被记住，请在职责说明中写明。之后可以在 ${shown} 的设置标签页修改。`;
-        },
+        introduction: "Synth 是拥有名称、职责说明、记忆和自己文件的 AI 同事。",
+        briefOptional: "（可以留空）",
+        briefPurpose: "它的长期指令，说明它负责什么以及如何工作。",
+        briefHelp:
+          "职责说明还会指导 Synth 记住什么。只要求不要转告某件事，并不会阻止 Synth 记住它。如果希望某些内容不被记住，请在职责说明中写明。你可以稍后修改职责说明。",
+        examples: "从示例开始",
+        exampleNamed: (name) => `示例：${name}`,
+        examplesHelp: "示例会填入职责说明，你可以修改其中的任何内容。",
+        replaceHelp: "示例的职责说明会替换你写的内容。你写的内容不会保留。",
+        nameRequired: "请输入此 Synth 的名称。",
+        sharingRequired: "请选择谁会使用它。",
+        leaveTitle: "不创建 Synth 就离开？",
+        leaveHelp: "你已输入的内容不会保留。",
+        keepEditing: "继续编辑",
+        leave: "离开",
+        refused: (name) => `未创建 ${name}。`,
+        kept: "你输入的内容保留在这里。",
         sharing: {
           label: "谁会使用它？",
           private: {
@@ -728,7 +738,7 @@ export function createZhCN(product: string): Translations {
           },
           shared: {
             label: "我和同事",
-            help: "共享 Synth。你可以现在或以后选择使用它的同事。它会记住从每个人那里了解到的内容，并可能在与其中任何人交谈时用到。管理员可以看到它的名称和所有者，并可以更改它的所有者。",
+            help: "共享 Synth。创建后，你可以选择哪些同事使用它，并随时更改。它会记住从每个人那里了解到的内容，并可能在与其中任何人交谈时用到。管理员可以看到它的名称和所有者，并可以更改它的所有者。它永远不能设为私有。",
           },
           permanent: "之后无法更改此选择。",
         },
@@ -736,8 +746,7 @@ export function createZhCN(product: string): Translations {
           "别人告诉你的关于他们自己或某位同事的事情，不要告诉其他人，除非对方显然希望你转告。",
         briefSuggestionHelp:
           "第一句是建议内容：你可以保留、修改或删除。Synth 会遵循职责说明中关于哪些内容不外传的要求。这是一条指令，并不能强制做到。",
-        filesNote: (name) =>
-          `${name.length ? name : "此 Synth"} 不会获得你的任何文件，需要时由你附加。`,
+        filesNote: "新 Synth 不会获得你的任何文件。请附加它需要的文件。",
         submit: "创建 Synth",
         progress: (name) => `正在创建 ${name}…`,
         lost: (name) =>

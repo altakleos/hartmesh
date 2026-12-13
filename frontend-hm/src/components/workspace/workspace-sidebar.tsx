@@ -17,6 +17,7 @@ import { RecentChatList } from "./recent-chat-list";
 import { WorkspaceHeader } from "./workspace-header";
 import { WorkspaceNavChatList } from "./workspace-nav-chat-list";
 import { WorkspaceAccountMenu, WorkspaceNavMenu } from "./workspace-nav-menu";
+import { useWorkspaceNavigationGuard } from "./workspace-navigation";
 
 export function WorkspaceSidebar({
   ...props
@@ -24,6 +25,7 @@ export function WorkspaceSidebar({
   const pathname = usePathname();
   const router = useRouter();
   const { isMobile, setOpenMobile } = useSidebar();
+  const guard = useWorkspaceNavigationGuard();
   useEffect(() => {
     setOpenMobile(false);
   }, [pathname, setOpenMobile]);
@@ -34,7 +36,7 @@ export function WorkspaceSidebar({
           className="flex min-h-0 flex-1 flex-col p-2"
           onClickCapture={(event) => {
             if (
-              !isMobile ||
+              (!isMobile && !guard?.current) ||
               event.button !== 0 ||
               event.metaKey ||
               event.ctrlKey ||
@@ -55,10 +57,16 @@ export function WorkspaceSidebar({
             ) {
               return;
             }
+            const destination = link.pathname + link.search + link.hash;
+            if (guard?.current?.(destination, link)) {
+              event.preventDefault();
+              return;
+            }
+            if (!isMobile) return;
             // Finish navigation before dismissing the sheet that owns the link.
             event.preventDefault();
             if (link.pathname === pathname) setOpenMobile(false);
-            router.push(link.pathname + link.search + link.hash);
+            router.push(destination);
           }}
         >
           <SidebarHeader className="px-1 py-0">

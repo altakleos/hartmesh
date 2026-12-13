@@ -16,7 +16,10 @@ test("the list says how many synths the person owns and no screen shows a size",
   await expect(page.getByText(copy.allowance(1, 3))).toBeVisible();
   await expect(creation(page)).toBeEnabled();
   await creation(page).click();
-  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page).toHaveURL(/\/workspace\/synths\/new$/);
+  await expect(
+    page.getByRole("heading", { name: "New synth", level: 1 }),
+  ).toBeVisible();
   await expect(page.locator("body")).not.toContainText(
     /\b(?:GiB|MiB|GB|MB|bytes)\b/,
   );

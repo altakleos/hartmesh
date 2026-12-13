@@ -306,6 +306,7 @@ export function InputBox({
   stopDisabled = false,
   disabled,
   autoFocus,
+  onWelcomeFocus,
   status = "ready",
   context,
   extraHeader,
@@ -357,6 +358,7 @@ export function InputBox({
   allowStop?: boolean;
   stopDisabled?: boolean;
   status?: ChatStatus;
+  onWelcomeFocus?: () => void;
   disabled?: boolean;
   context: Omit<
     AgentThreadContext,
@@ -1926,6 +1928,19 @@ export function InputBox({
       textareaRef.current?.focus({ preventScroll: true });
     }
   }, [composerLocked, status, threadId]);
+  useLayoutEffect(() => {
+    if (
+      !onWelcomeFocus ||
+      composerLocked ||
+      earlyComposer ||
+      status !== "ready"
+    )
+      return;
+    const field = inlineSkillTextRef.current ?? textareaRef.current;
+    if (!field) return;
+    field.focus({ preventScroll: true });
+    onWelcomeFocus();
+  }, [composerLocked, earlyComposer, onWelcomeFocus, status]);
   const canAddAttachments =
     allowAttachments && !attachmentsUnavailable && !steering && !composerLocked;
   const toggleRecording = () => {

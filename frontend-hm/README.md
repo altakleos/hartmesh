@@ -171,6 +171,14 @@ card is one link in the list and one native checkbox target in multi-share mode.
 The selection bar sits outside the scrolling list. The restricted provider
 wording and support link use the signed-in person's system role.
 
+### Synth creation
+
+`/workspace/synths/new` owns creation and validates before writing. Its examples
+and confirmations use the shared dialog. Its workspace navigation guard applies
+to in-app menu links while an editable draft exists. The operation ID and exact
+body survive unconfirmed sends. The first conversation consumes the `welcome`
+flag to prefill and focus the composer once it is ready.
+
 ## License
 
 MIT License. See [LICENSE](../LICENSE) for details.

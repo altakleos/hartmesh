@@ -324,15 +324,15 @@ test.each([
   },
 );
 test("both brief helps say what a brief cannot keep from being remembered", () => {
-  for (const text of [
-    copy.settings.briefMemoryHelp("Nova"),
-    copy.create.briefHelp("Nova"),
-  ]) {
-    expect(text).toContain(
-      "A line that only says not to pass something on does not keep Nova from remembering it.",
-    );
-    expect(text).toContain("say so in the brief");
-  }
+  const settingsHelp = copy.settings.briefMemoryHelp("Nova");
+  expect(settingsHelp).toContain(
+    "A line that only says not to pass something on does not keep Nova from remembering it.",
+  );
+  expect(settingsHelp).toContain("say so in the brief");
+  expect(copy.create.briefHelp).toContain(
+    "A line that only says not to pass something on does not keep the synth from remembering it.",
+  );
+  expect(copy.create.briefHelp).toContain("say so in the brief");
 });
 
 test("a private synth has its note in place of the list of people and Hand over", async () => {
