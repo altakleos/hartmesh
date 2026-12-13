@@ -493,6 +493,8 @@ publication uses an atomic rename. Interrupted cleanup can leave hidden staging
 files, but cannot retire the published baseline.
 
 
+[Telegram CI selection and rollback](../docs/plans/2026-12-12-pr-merge-time.md#telegram-test-selection) cover `telegram_ci.py`.
+
 ## Tenant qualification receipts
 
 `tenant_class_receipt.py` admission rules: [details](../docs/scripts-guidance-details.md#tenant-qualification-receipts).

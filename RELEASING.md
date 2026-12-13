@@ -12,6 +12,11 @@ container images, including the separately deployed provisioner. The Helm
 chart in this tree is upstream's, unchanged and not qualified against this
 build; a release tag here does not publish it.
 
+The tag workflow requires a complete backend test run before it adopts the
+candidate images. It includes the extended Telegram matrix even when
+unrelated UI changes qualify for essential coverage in the merge queue.
+Manual candidate builds keep their existing preflight.
+
 ### Version
 
 A HartMesh release is `X.Y.Z+hartmesh.N`: `X.Y.Z` is the upstream version the

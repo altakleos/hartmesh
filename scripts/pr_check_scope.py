@@ -21,6 +21,9 @@ POLICY_FILES = {
     "backend/tests/test_pr_gate.py",
     "scripts/check_pr_results.py",
     "scripts/pr_check_scope.py",
+    ".github/telegram-extended.txt",
+    "scripts/telegram_ci.py",
+    "backend/tests/test_telegram_ci.py",
 }
 DOCUMENTATION = {
     "CODE_OF_CONDUCT.md",
@@ -168,7 +171,80 @@ PREVIEW_INTERACTION = {
 }
 
 
-def plan(base: str, head: str, *, preview: bool = False) -> dict:
+# Only the queued integration may use this signal. Changes to the backend,
+# tooling, contracts, dependency versions and unrecognized paths stay full.
+FRONTEND_SOURCE = re.compile(
+    r"frontend-hm/(?:src|tests)/(?:[\w.()\[\]-]+/)*[\w.-]+\.(?:tsx?|css|mjs)"
+)
+SENSITIVE_FRONTEND = re.compile(
+    r"(?:^|[/_.()\-])(?:api|auth|authentication|authorization|account|identity|session|"
+    r"permissions?|security|channels?|credentials?|secrets?|tokens?|gateway|fixtures?|login|password)(?:$|[/_.()\-])",
+    re.IGNORECASE,
+)
+
+
+def direct_telegram_change(base: str, head: str, paths: set[str]) -> bool:
+    """Include both old and new sides, even for changes in shared UI files."""
+    if any("telegram" in path.casefold() for path in paths):
+        return True
+    ancestor = git("merge-base", base, head).strip().decode("ascii")
+    patch = git(
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-renames",
+        "--no-color",
+        "--unified=0",
+        ancestor,
+        head,
+        "--",
+        "frontend-hm/src",
+    )
+    if b"Binary files " in patch or any(
+        line.startswith((b"+", b"-")) and b"telegram" in line.lower()
+        for line in patch.splitlines()
+    ):
+        return True
+    # Also check full blobs for imports and nested Telegram labels. Guidance,
+    # browser fixtures and already approved interaction files are excluded from
+    # this broader scan. Dedicated Telegram paths are always checked above.
+    sources = sorted(
+        p
+        for p in paths
+        if p.startswith("frontend-hm/src/")
+        and not p.endswith("/AGENTS.md")
+        and not INTERACTION.fullmatch(p)
+    )
+    if not sources:
+        return False
+    result = subprocess.run(
+        [
+            "git",
+            "--literal-pathspecs",
+            "grep",
+            "-q",
+            "-i",
+            "-F",
+            "-e",
+            "telegram-bots",
+            "-e",
+            "/telegram/",
+            "-e",
+            "telegramBots",
+            ancestor,
+            head,
+            "--",
+            *sources,
+        ],
+        capture_output=True,
+        timeout=30,
+    )
+    return result.returncode != 1  # Only a definite no-match is eligible.
+
+
+def plan(
+    base: str, head: str, *, preview: bool = False, merge_group: bool = False
+) -> dict:
     paths = changed_paths(base, head)
     if not paths or paths & POLICY_FILES:
         return FULL
@@ -179,6 +255,13 @@ def plan(base: str, head: str, *, preview: bool = False) -> dict:
         "replay-e2e.yml",
     }.issubset(specialized):
         return FULL
+    broad = {**FULL, "specialized": specialized}
+    ui_only = bool(frontend) and all(p.startswith("frontend-hm/") for p in frontend)
+    if ui_only and (
+        any(SENSITIVE_FRONTEND.search(p) for p in frontend)
+        or direct_telegram_change(base, head, frontend)
+    ):
+        return broad
     other = {p for p in frontend if not is_presentation(p) and not UI.fullmatch(p)}
     if preview:
         other -= PREVIEW_UI
@@ -193,15 +276,30 @@ def plan(base: str, head: str, *, preview: bool = False) -> dict:
             "docker": bool(other),
             "specialized": specialized,
         }
-    return {**FULL, "specialized": specialized}
+    if (
+        merge_group
+        and ui_only
+        and all(
+            p in {"frontend-hm/AGENTS.md", "frontend-hm/src/AGENTS.md"}
+            or FRONTEND_SOURCE.fullmatch(p)
+            for p in frontend
+        )
+    ):
+        broad["telegram_essential"] = True
+    return broad
 
 
 def main() -> None:
     try:
         base, head, *options = sys.argv[1:]
-        if options not in ([], ["--preview"]):
+        if options not in ([], ["--preview"], ["--merge-group"]):
             raise ValueError("Invalid scope options")
-        result = plan(base, head, preview=bool(options))
+        result = plan(
+            base,
+            head,
+            preview=options == ["--preview"],
+            merge_group=options == ["--merge-group"],
+        )
     except (ValueError, OSError, subprocess.SubprocessError):
         result = FULL
     print(json.dumps(result, separators=(",", ":")))
