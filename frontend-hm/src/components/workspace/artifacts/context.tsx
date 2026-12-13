@@ -45,6 +45,8 @@ export interface ArtifactsContextType {
   open: boolean;
   autoOpen: boolean;
   setOpen: (open: boolean) => void;
+  /** Retire the preview and report whether navigation can replace its step. */
+  closeForNavigation: () => boolean;
   openPreviewFrom: (
     artifact: string,
     trigger: HTMLElement,
@@ -246,10 +248,13 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
     return () => window.removeEventListener("popstate", onPopState);
   }, [key, pathname]);
 
-  const closeFileHistory = useCallback(() => {
-    fileHistoryActive.current = false;
-    forgetFilePreview(key);
-  }, [key]);
+  const closeFileHistory = useCallback(
+    (options?: { goBack?: boolean }) => {
+      fileHistoryActive.current = false;
+      return forgetFilePreview(key, options);
+    },
+    [key],
+  );
 
   const select = useCallback(
     (artifact: string, autoSelect = false) => {
@@ -356,6 +361,15 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
     setOpen(false);
   }, [closeFileHistory]);
 
+  const closePreview = () => {
+    setDockedFocusRequest(null);
+    if (autoOpen) {
+      setAutoOpen(false);
+      setAutoSelect(false);
+    }
+    setOpen(false);
+  };
+
   const value: ArtifactsContextType = {
     artifacts,
     setArtifacts,
@@ -369,15 +383,17 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
     focusDockedPreview,
     restorePreviewFocus,
     setOpen: (isOpen: boolean) => {
-      if (!isOpen) {
-        closeFileHistory();
-        setDockedFocusRequest(null);
+      if (isOpen) {
+        setOpen(true);
+        return;
       }
-      if (!isOpen && autoOpen) {
-        setAutoOpen(false);
-        setAutoSelect(false);
-      }
-      setOpen(isOpen);
+      closeFileHistory();
+      closePreview();
+    },
+    closeForNavigation: () => {
+      const replaceEntry = closeFileHistory({ goBack: false });
+      closePreview();
+      return replaceEntry;
     },
 
     selectedArtifact,

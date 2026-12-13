@@ -325,6 +325,7 @@ for (const width of [360, 1280]) {
           await expect(action).toHaveCSS("pointer-events", "auto", {
             timeout: 1200,
           });
+          const historyLength = await page.evaluate(() => history.length);
           if (width === 360) await action.tap();
           else await action.click();
           if (save) {
@@ -334,6 +335,14 @@ for (const width of [360, 1280]) {
             await expect(
               page.getByRole("heading", { name: "My files", exact: true }),
             ).toBeVisible();
+            expect(await page.evaluate(() => history.length)).toBe(
+              historyLength + (width === 360 ? 0 : 1),
+            );
+            await page.goBack();
+            await expect(page).toHaveURL(
+              new RegExp(`/workspace/chats/${THREAD}$`),
+            );
+            await expect(page.getByTestId("returned-file-view")).toBeHidden();
           } else {
             await expect(
               page.getByText(

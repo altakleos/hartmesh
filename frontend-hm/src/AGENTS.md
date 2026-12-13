@@ -278,6 +278,7 @@ Agent defaults can replace mode presets. A thread effort selection is explicit. 
 - An explicitly opened full-window conversation file owns one same-address browser
   entry in the artifact provider. Selection replaces that entry, Back restores the
   opener without scrolling, and explicit close clears the entry before going back.
+  An outgoing link that closes the preview replaces its entry, so it does not race Back.
   Keep docked opens and plain session restoration out of browser history.
 
 - `src/app/workspace/files/page.tsx` hosts Files and its guarded publication actions. Personal and Shared browsing requests the advertised direct folder. An active location search requests the bounded flat listing. Keep both reads scoped to the current account and grant, and distinguish a missing folder from a missing protocol route. Report cards and artifact panels share `core/files/hooks.ts::useSaveToMyFiles`. Cards supply their rendered paths; panels check whether the open file is keepable.

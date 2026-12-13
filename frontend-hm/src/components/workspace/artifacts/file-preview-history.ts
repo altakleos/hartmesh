@@ -25,10 +25,14 @@ export function recordFilePreview(
   else window.history.pushState(state, "");
 }
 
-export function forgetFilePreview(scope: string | null) {
-  if (!currentFilePreview(scope)) return;
+export function forgetFilePreview(
+  scope: string | null,
+  { goBack = true } = {},
+): boolean {
+  if (!currentFilePreview(scope)) return false;
   const state = { ...window.history.state };
   delete state[stateKey];
   window.history.replaceState(state, "");
-  window.history.back();
+  if (goBack) window.history.back();
+  return true;
 }

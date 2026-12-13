@@ -29,7 +29,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { takeWorkspaceDialogDepth } from "@/components/ui/dialog-history";
 import { useThread } from "@/components/workspace/messages/context";
 import {
   isArtifactViewPath,
@@ -222,8 +221,10 @@ function ReportPane({
   draftGroup?: ReportDraftPosition<ReturnedReport>;
   select: (path: string) => void;
 }) {
-  const router = useRouter();
   const { t, locale } = useI18n();
+  const router = useRouter();
+  const { closeForNavigation } = useArtifacts();
+  const myFiles = "/workspace/files";
   const { user } = useAuth();
   const { thread, isMock } = useThread();
   const lifetime = useFileActionLifetime();
@@ -469,13 +470,11 @@ function ReportPane({
                   {saved.saved.length > 0 && (
                     <Button variant="outline" asChild>
                       <Link
-                        href="/workspace/files"
+                        href={myFiles}
                         onNavigate={(event) => {
-                          if (takeWorkspaceDialogDepth()) {
-                            event.preventDefault();
-                            router.replace("/workspace/files");
-                          }
-                          close();
+                          event.preventDefault();
+                          if (closeForNavigation()) router.replace(myFiles);
+                          else router.push(myFiles);
                         }}
                       >
                         {t.files.openMyFiles}
