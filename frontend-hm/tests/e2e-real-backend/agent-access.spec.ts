@@ -31,10 +31,13 @@ test("sharing with a colleague says what the colleague gets and shows them in th
   await dialog.getByRole("combobox").fill(COLLEAGUE.email);
   await page.getByRole("option", { name: /Alex Rivera/ }).click();
   await dialog
-    .getByRole("button", { name: copy.share.apply, exact: true })
+    .getByRole("button", { name: copy.share.shareOnePerson, exact: true })
     .click();
   await expect(
-    dialog.getByText(copy.share.result.added("Alex Rivera")),
+    dialog
+      .getByRole("listitem")
+      .filter({ hasText: "Alex Rivera" })
+      .getByText(copy.share.result.added, { exact: true }),
   ).toBeVisible();
   await dialog
     .getByRole("button", { name: copy.share.done, exact: true })

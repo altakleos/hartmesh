@@ -1,5 +1,6 @@
 "use client";
 
+import { Plus } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -18,8 +19,11 @@ interface PeoplePickerProps {
   value?: Person | null;
   includeSelf?: boolean;
   existingIds?: readonly string[];
+  selectedIds?: readonly string[];
   label?: string;
   disabled?: boolean;
+  inputRef?: React.RefObject<HTMLInputElement | null>;
+  invalidMessage?: string;
 }
 
 /** The draft and every search belong to one mounted account/authority scope. */
@@ -38,12 +42,17 @@ function Picker({
   value,
   includeSelf = false,
   existingIds = [],
+  selectedIds,
   label,
   disabled = false,
+  inputRef,
+  invalidMessage,
 }: PeoplePickerProps) {
   const { user } = useAuth();
   const { t } = useI18n();
   const copy = t.agentInstances.access;
+  const field = useRef<HTMLInputElement>(null);
+  const editor = inputRef ?? field;
   const discovery = useFeatures(selectPeopleSearch);
   const mode = discovery.isError ? "exact" : (discovery.data ?? "exact");
   const exact = mode === "exact";
@@ -124,23 +133,38 @@ function Picker({
       (person) => person.active && person.id !== user?.id,
     ),
   ];
+  function selectionStatus(person: Person) {
+    if (existingIds.includes(person.id)) return t.synths.share.alreadyShared;
+    if (selectedIds?.includes(person.id)) return t.synths.share.chosen;
+    return null;
+  }
   const enabledOptions = options
-    .map((person, index) => (existingIds.includes(person.id) ? -1 : index))
+    .map((person, index) => (selectionStatus(person) ? -1 : index))
     .filter((index) => index >= 0);
   function select(index: number) {
     const person = options[index];
-    if (person && !disabled && !existingIds.includes(person.id))
-      onChange(person);
+    if (!person || disabled || selectionStatus(person)) return;
+    onChange(person);
+    if (selectedIds) {
+      cancel();
+      setQuery("");
+      setAnswer(undefined);
+      setActive(-1);
+      editor.current?.focus({ preventScroll: true });
+    }
   }
 
   return (
     <div className="min-w-0 space-y-2 [overflow-wrap:anywhere]">
-      <label htmlFor={id}>{label ?? copy.add}</label>
+      <label htmlFor={id} className={selectedIds ? "font-semibold" : undefined}>
+        {label ?? copy.add}
+      </label>
       <p id={`${id}-hint`} className="text-muted-foreground text-sm">
         {hint}
       </p>
       <div className="flex gap-2">
         <Input
+          ref={editor}
           id={id}
           role="combobox"
           type="text"
@@ -157,7 +181,10 @@ function Picker({
               ? `${id}-option-${active}`
               : undefined
           }
-          aria-describedby={`${id}-hint`}
+          aria-invalid={invalidMessage ? true : undefined}
+          aria-describedby={
+            invalidMessage ? `${id}-hint ${id}-invalid` : `${id}-hint`
+          }
           value={query}
           disabled={disabled}
           maxLength={exact ? 320 : 64}
@@ -197,6 +224,11 @@ function Picker({
           </Button>
         )}
       </div>
+      {invalidMessage && (
+        <p id={`${id}-invalid`} role="alert" className="text-bad text-sm">
+          {invalidMessage}
+        </p>
+      )}
       {busy && <p role="status">{t.common.loading}</p>}
       {result?.state === "error" && <p role="alert">{copy.searchFailed}</p>}
       {result?.state === "ready" &&
@@ -217,9 +249,8 @@ function Picker({
         className="space-y-1"
       >
         {options.map((person, index) => {
-          const trimmed = person.name?.trim();
-          const name = trimmed?.length ? trimmed : person.email;
-          const already = existingIds.includes(person.id);
+          const status = selectionStatus(person);
+          const unavailable = disabled || status !== null;
           const isSelf = person.id === user?.id;
           return (
             <button
@@ -230,21 +261,19 @@ function Picker({
               aria-selected={
                 active >= 0 ? active === index : value?.id === person.id
               }
-              aria-disabled={already || disabled}
-              disabled={already || disabled}
+              aria-disabled={unavailable}
+              disabled={unavailable}
               tabIndex={-1}
-              className="hover:bg-muted aria-selected:bg-muted flex w-full flex-col rounded border p-2 text-left disabled:opacity-50"
+              className="control-target hover:bg-muted aria-selected:bg-muted flex w-full min-w-0 items-center justify-between gap-2 rounded border p-2 text-left"
               onClick={() => select(index)}
             >
               {isSelf ? (
                 <span>{t.people.you}</span>
               ) : (
-                <PersonIdentity person={person} />
+                <PersonIdentity person={person} withInitials detail={status} />
               )}
-              {already && (
-                <span className="text-muted-foreground text-sm [overflow-wrap:anywhere]">
-                  {copy.alreadyHasAccess(name)}
-                </span>
+              {!isSelf && !status && (
+                <Plus aria-hidden="true" className="size-4 shrink-0" />
               )}
             </button>
           );

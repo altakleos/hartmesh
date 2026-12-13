@@ -171,6 +171,11 @@ card is one link in the list and one native checkbox target in multi-share mode.
 The selection bar sits outside the scrolling list. The restricted provider
 wording and support link use the signed-in person's system role.
 
+Use the shared colleague picker for sharing and hand-over. The share dialog
+chooses its add-only or bulk controls from the number of synths it receives.
+A successful response keeps its result in the same dialog, and callers may
+supply a return action and focus target.
+
 ### Synth creation
 
 `/workspace/synths/new` owns creation and validates before writing. Its examples

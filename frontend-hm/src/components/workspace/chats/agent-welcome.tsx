@@ -169,11 +169,7 @@ export function AgentWelcome({
           changed={() => refreshSynth?.()}
           onPeopleAdded={setSharedHere}
           returnFocus={shareButton}
-          onCloseAutoFocus={(event) => {
-            if (!sharedHere || !returnToAdd.current) return;
-            event.preventDefault();
-            returnToAdd.current.focus({ preventScroll: true });
-          }}
+          focusAfterChange={returnToAdd}
         />
       )}
     </section>

@@ -506,7 +506,6 @@ export interface Translations {
       find: string;
       notFoundFull: string;
       searchFailed: string;
-      alreadyHasAccess: (person: string) => string;
     };
     interrupt: {
       title: (name: string) => string;
@@ -626,17 +625,30 @@ export interface Translations {
       titleMany: (count: number) => string;
       add: string;
       remove: string;
-      onSome: (count: number) => string;
+      onSome: (count: number, total: number) => string;
+      alreadyShared: string;
+      chosen: string;
+      chooseOne: string;
+      chooseMany: string;
+      shareOnePerson: string;
+      sharePeople: (count: number) => string;
+      takeOff: (person: string) => string;
+      givesOne: (name: string) => string;
+      failedOne: (name: string) => string;
+      failedMany: string;
+      sharedTitle: string;
+      changedTitle: string;
+      sharedCount: (name: string, count: number) => string;
       tooManyPeople: string;
       gives: string;
       removes: string;
       apply: string;
       done: string;
       result: {
-        added: (person: string) => string;
-        alreadyShared: (person: string) => string;
-        removed: (person: string) => string;
-        notShared: (person: string) => string;
+        added: string;
+        alreadyShared: string;
+        removed: string;
+        notShared: string;
       };
     };
     create: {

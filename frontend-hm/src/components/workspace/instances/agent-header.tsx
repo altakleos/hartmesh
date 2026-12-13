@@ -164,6 +164,7 @@ function HeaderContent({
   const creation = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const shareTrigger = useRef<HTMLButtonElement>(null);
   const [error, setError] = useState<api.InstanceApiError | true | null>(null);
   const hintId = useId();
   const status = instance.status;
@@ -291,6 +292,7 @@ function HeaderContent({
             <Button
               type="button"
               variant="outline"
+              ref={shareTrigger}
               onClick={() => setSharing(true)}
             >
               {synths.select.share}
@@ -319,6 +321,7 @@ function HeaderContent({
         <ShareDialog
           synths={[instance]}
           onClose={() => setSharing(false)}
+          returnFocus={shareTrigger}
           changed={() => changed?.()}
         />
       )}

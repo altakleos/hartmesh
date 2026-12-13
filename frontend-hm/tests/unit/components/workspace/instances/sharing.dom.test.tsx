@@ -20,19 +20,26 @@ rs.mock("@/components/workspace/person-name", () => ({
     new Map(ids.map((id) => [id, names.get(id) ?? null])),
 }));
 rs.mock("@/core/people/hooks", () => ({ usePeople: () => new Map() }));
+const picker = rs.hoisted(() => ({ choices: ["kim", "lee"] }));
 rs.mock("@/components/workspace/people-picker", () => ({
   PeoplePicker: ({
     onChange,
     includeSelf,
     existingIds = [],
+    inputRef,
+    invalidMessage,
   }: {
     onChange: (person: unknown) => void;
     includeSelf?: boolean;
     existingIds?: string[];
+    inputRef?: React.RefObject<HTMLInputElement | null>;
+    invalidMessage?: string;
   }) => (
     <>
+      <input ref={inputRef} aria-label="Add people" />
+      {invalidMessage && <p role="alert">{invalidMessage}</p>}
       <output data-testid="picker">{`${includeSelf}:${existingIds.join()}`}</output>
-      {["kim", "lee"].map((id) => (
+      {picker.choices.map((id) => (
         <button
           key={id}
           onClick={() =>
@@ -61,6 +68,7 @@ const OTHER = "b".repeat(32);
 const changed = rs.fn();
 const onClose = rs.fn();
 beforeEach(() => {
+  picker.choices = ["kim", "lee"];
   changed.mockReset();
   onClose.mockReset();
   rs.mocked(synths.getSharing)
@@ -90,7 +98,9 @@ test("the share dialog says what people get and what the synth remembers, every 
     });
     const view = openShare();
     expect(screen.getByText(copy.share.titleOne("Nova"))).toBeDefined();
-    expect(screen.getByText(copy.share.gives)).toBeDefined();
+    expect(screen.getByText(copy.share.givesOne("Nova"))).toBeDefined();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: copy.share.apply })).toBeNull();
     expect(screen.getByText(copy.memoryNoticeForOwner("Nova"))).toBeDefined();
     expect(document.body.textContent).not.toMatch(/connection/i);
     view.unmount();
@@ -109,15 +119,22 @@ test("adds and removes people and reports each of them by name", async () => {
       },
     ],
   });
-  openShare();
-  fireEvent.click(await screen.findByLabelText("Kim"));
+  openShare([
+    { id: SYNTH_ID, name: "Nova" },
+    { id: OTHER, name: "Orion" },
+  ]);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Kim" }));
   expect(screen.getByText(copy.share.removes)).toBeDefined();
   fireEvent.click(screen.getByRole("button", { name: "Pick lee" }));
   apply();
-  await screen.findByText(copy.share.result.added("Lee"));
-  expect(screen.getByText(copy.share.result.removed("Kim"))).toBeDefined();
+  await screen.findByRole("heading", { name: copy.share.changedTitle });
+  const nova = within(screen.getByRole("region", { name: "Nova" }));
+  expect(nova.getByText("Lee")).toBeDefined();
+  expect(nova.getByText(copy.share.result.added)).toBeDefined();
+  expect(nova.getByText("Kim")).toBeDefined();
+  expect(nova.getByText(copy.share.result.removed)).toBeDefined();
   expect(rs.mocked(synths.changeSharing).mock.calls[0]![0]).toEqual({
-    instance_ids: [SYNTH_ID],
+    instance_ids: [SYNTH_ID, OTHER],
     add: ["lee"],
     remove: ["kim"],
   });
@@ -148,7 +165,7 @@ test("several synths are reported one by one, with a refusal for each that has o
     { id: OTHER, name: "Orion" },
   ]);
   expect(screen.getByText(copy.share.titleMany(2))).toBeDefined();
-  await screen.findByText(copy.share.onSome(2));
+  await screen.findByText(copy.share.onSome(2, 2));
   fireEvent.click(screen.getByRole("button", { name: "Pick lee" }));
   apply();
   const nova = within(await screen.findByRole("region", { name: "Nova" }));
@@ -165,7 +182,10 @@ test("an unanswered change is repeated as it was and never shows transport prose
   rs.mocked(synths.changeSharing).mockResolvedValue({ results: [] });
   openShare();
   fireEvent.click(screen.getByRole("button", { name: "Pick lee" }));
-  apply();
+  fireEvent.click(
+    screen.getByRole("button", { name: copy.share.shareOnePerson }),
+  );
+  await screen.findByText(copy.share.failedOne("Nova"));
   fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
   await waitFor(() => expect(synths.changeSharing).toHaveBeenCalledTimes(2));
   const calls = rs.mocked(synths.changeSharing).mock.calls;
@@ -173,6 +193,173 @@ test("an unanswered change is repeated as it was and never shows transport prose
   expect(document.body.textContent).not.toContain("private transport");
 });
 
+test("a one-synth share reports exactly who gained access and names the completed action", async () => {
+  rs.mocked(synths.changeSharing).mockResolvedValue({
+    results: [
+      {
+        instance_id: SYNTH_ID,
+        outcome: "done",
+        people: [
+          { user_id: "lee", change: "add", outcome: "done" },
+          { user_id: "kim", change: "add", outcome: "unchanged" },
+        ],
+      },
+    ],
+  });
+  openShare();
+  const share = screen.getByRole("button", { name: copy.select.share });
+  fireEvent.click(share);
+  expect(screen.getByRole("alert").textContent).toBe(copy.share.chooseOne);
+  expect(document.activeElement).toBe(
+    screen.getByRole("textbox", { name: "Add people" }),
+  );
+  expect(synths.changeSharing).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Pick lee" }));
+  expect(screen.queryByText(copy.share.chooseOne)).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: copy.share.shareOnePerson }),
+  );
+  await screen.findByRole("heading", { name: "Shared" });
+  expect(screen.getByRole("status").textContent).toBe(
+    copy.share.sharedCount("Nova", 1),
+  );
+  expect(screen.getByText(copy.share.result.alreadyShared)).toBeDefined();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: copy.share.done }),
+  );
+  expect(rs.mocked(synths.changeSharing).mock.calls[0]![0]).toEqual({
+    instance_ids: [SYNTH_ID],
+    add: ["lee"],
+    remove: [],
+  });
+});
+test("a whole-synth refusal says why and offers Done in place of retry", async () => {
+  rs.mocked(synths.changeSharing).mockResolvedValue({
+    results: [
+      { instance_id: SYNTH_ID, outcome: "refused", reason: "synth-private" },
+    ],
+  });
+  openShare();
+  fireEvent.click(screen.getByRole("button", { name: "Pick lee" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: copy.share.shareOnePerson }),
+  );
+  await screen.findByText(copy.refusals["synth-private"]);
+  expect(
+    screen.getByRole("heading", { name: copy.share.titleOne("Nova") }),
+  ).toBeDefined();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: copy.share.done }),
+  );
+});
+test.each(["unchanged", "refused"] as const)(
+  "a single %s addition has its own result line without a success count",
+  async (outcome) => {
+    rs.mocked(synths.changeSharing).mockResolvedValue({
+      results: [
+        {
+          instance_id: SYNTH_ID,
+          outcome: "done",
+          people: [
+            {
+              user_id: "lee",
+              change: "add",
+              outcome,
+              reason: "person-unavailable",
+            },
+          ],
+        },
+      ],
+    });
+    openShare();
+    fireEvent.click(screen.getByRole("button", { name: "Pick lee" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: copy.share.shareOnePerson }),
+    );
+    await screen.findByRole("button", { name: copy.share.done });
+    const row = screen.getByRole("listitem");
+    expect(within(row).getByText("Lee")).toBeDefined();
+    expect(
+      within(row).getByText(
+        outcome === "unchanged"
+          ? copy.share.result.alreadyShared
+          : copy.refusals["person-unavailable"]("Lee"),
+      ),
+    ).toBeDefined();
+    expect(row.querySelector("svg") !== null).toBe(outcome === "unchanged");
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(
+      screen.getByRole("heading", { name: copy.share.titleOne("Nova") }),
+    ).toBeDefined();
+  },
+);
+
+test("the fifty-first chosen person is refused without dropping the first fifty", () => {
+  picker.choices = Array.from({ length: 51 }, (_, index) => `person-${index}`);
+  openShare();
+  for (const id of picker.choices)
+    fireEvent.click(screen.getByRole("button", { name: `Pick ${id}` }));
+  expect(screen.getByRole("alert").textContent).toBe(copy.share.tooManyPeople);
+  expect(screen.getAllByRole("listitem")).toHaveLength(50);
+  expect(
+    screen.getByRole("button", { name: copy.share.sharePeople(50) }),
+  ).toBeDefined();
+  expect(synths.changeSharing).not.toHaveBeenCalled();
+});
+
+test("an unreadable sharing list does not stop adding", async () => {
+  rs.mocked(synths.getSharing).mockRejectedValue(
+    new Error("private diagnostic"),
+  );
+  rs.mocked(synths.changeSharing).mockResolvedValue({ results: [] });
+  openShare();
+  await screen.findByRole("alert");
+  expect(screen.queryByText("private diagnostic")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Pick lee" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: copy.share.shareOnePerson }),
+  );
+  await waitFor(() => expect(changed).toHaveBeenCalledOnce());
+});
+test("a sharing dialog opened with a way back has separate cancel, done and return actions", async () => {
+  const back = rs.fn();
+  const cancel = rs.fn();
+  rs.mocked(synths.changeSharing).mockResolvedValue({
+    results: [
+      {
+        instance_id: SYNTH_ID,
+        outcome: "done",
+        people: [{ user_id: "lee", change: "add", outcome: "done" }],
+      },
+    ],
+  });
+  renderSynth(
+    <ShareDialog
+      synths={[{ id: SYNTH_ID, name: "Nova" }]}
+      onClose={onClose}
+      changed={changed}
+      onCancel={cancel}
+      onAddToConversation={back}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(onClose).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Pick lee" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: copy.share.shareOnePerson }),
+  );
+  const addHere = await screen.findByRole("button", {
+    name: copy.people.addOneHere,
+  });
+  expect(document.activeElement).toBe(addHere);
+  fireEvent.click(addHere);
+  expect(back).toHaveBeenCalledOnce();
+  expect(onClose).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: copy.share.done }));
+  expect(onClose).toHaveBeenCalledOnce();
+});
 test("removing a person from the page asks first and says what they lose", async () => {
   renderSynth(<PeopleSection instance={synthView()} changed={changed} />);
   fireEvent.click(await screen.findByRole("button", { name: "Remove Kim" }));

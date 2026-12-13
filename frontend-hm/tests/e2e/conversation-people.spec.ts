@@ -335,7 +335,7 @@ for (const scenario of [
 async function findColleague(page: Page, share: Locator, touch: boolean) {
   await share.getByRole("combobox", { name: "Add people" }).fill("Alex");
   await press(page, share.getByRole("option", { name: /Alex Rivera/ }), touch);
-  await press(page, button(share, "Apply"), touch);
+  await press(page, button(share, "Share with 1 person"), touch);
 }
 
 test("sharing from Add returns to the refreshed choices or closes the sheet @phone", async ({
@@ -352,9 +352,10 @@ test("sharing from Add returns to the refreshed choices or closes the sheet @pho
   await expect(shareButton).toBeFocused();
   await press(page, shareButton, hasTouch);
   await findColleague(page, share, hasTouch);
-  const addHere = button(share, "Add one of them here");
+  const result = dialogOf(page, "Shared");
+  const addHere = button(result, "Add one of them here");
   await expect(addHere).toBeFocused();
-  await expect(button(share, "Done")).toBeVisible();
+  await expect(button(result, "Done")).toBeVisible();
   await press(page, addHere, hasTouch);
   await expect(add.getByRole("heading")).toBeFocused();
   const confirm = await chooseColleague(page, add, hasTouch);
@@ -375,7 +376,7 @@ test("Done after sharing from Add returns focus to the people control @phone", a
   await press(page, button(add, "Share this synth"), hasTouch);
   const share = dialogOf(page, "Share Stock checker");
   await findColleague(page, share, hasTouch);
-  await press(page, button(share, "Done"), hasTouch);
+  await press(page, button(dialogOf(page, "Shared"), "Done"), hasTouch);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(button(page, "People in this conversation: 1")).toBeFocused();
   expect(new URL(page.url()).pathname).toBe(chat);
@@ -401,8 +402,9 @@ test("the first conversation offers sharing before the first message and returns
   );
   await press(page, shareButton, hasTouch);
   await findColleague(page, share, hasTouch);
-  await expect(button(share, "Add one of them here")).toHaveCount(0);
-  await press(page, button(share, "Done"), hasTouch);
+  const result = dialogOf(page, "Shared");
+  await expect(button(result, "Add one of them here")).toHaveCount(0);
+  await press(page, button(result, "Done"), hasTouch);
   const shared = page
     .getByRole("status")
     .filter({ hasText: "Shared with 1 person." });

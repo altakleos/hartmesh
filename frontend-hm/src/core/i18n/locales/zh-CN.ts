@@ -504,7 +504,6 @@ export function createZhCN(product: string): Translations {
         notFoundFull:
           "公司中没有使用该邮箱地址的账户。请检查拼写，或请管理员添加此人。",
         searchFailed: "查找失败。请重试。",
-        alreadyHasAccess: (person) => `${person} 已有访问权限。`,
       },
       interrupt: {
         title: (name) => `${name} 正在工作`,
@@ -697,7 +696,22 @@ export function createZhCN(product: string): Translations {
         titleMany: (count) => `共享 ${count} 个 Synth`,
         add: "添加人员",
         remove: "移除人员",
-        onSome: (count) => `在所选 Synth 中的 ${count} 个上`,
+        onSome: (count, total) =>
+          `已共享给所选 ${total} 个 Synth 中的 ${count} 个`,
+        alreadyShared: "已共享",
+        chosen: "已选择",
+        chooseOne: "请先选择至少一位同事。",
+        chooseMany: "请选择要添加的同事，或勾选要移除的人。",
+        shareOnePerson: "共享给 1 人",
+        sharePeople: (count) => `共享给 ${count} 人`,
+        takeOff: (person) => `将 ${person} 从列表中移除`,
+        givesOne: (name) =>
+          `添加的人可以与 ${name} 对话、打开它的资料库并查看它的任务。他们无法阅读你的对话，你也无法阅读他们的对话。共享不会将他们的文件交给 ${name}。`,
+        failedOne: (name) => `无法共享 ${name}。请重试。`,
+        failedMany: "无法更改共享。请重试。",
+        sharedTitle: "已共享",
+        changedTitle: "共享已更改",
+        sharedCount: (name, count) => `${name} 现已额外共享给 ${count} 人。`,
         tooManyPeople: "一次最多可添加或移除 50 人。",
         gives:
           "你添加的人可以与这些 Synth 对话、打开它们的资料库并查看它们的任务。他们无法阅读你的对话，你也无法阅读他们的对话。共享不会让 Synth 获得对方的任何文件。",
@@ -706,10 +720,10 @@ export function createZhCN(product: string): Translations {
         apply: "应用",
         done: "完成",
         result: {
-          added: (person) => `${person}：已共享`,
-          alreadyShared: (person) => `${person}：之前已共享`,
-          removed: (person) => `${person}：已移除`,
-          notShared: (person) => `${person}：之前未共享`,
+          added: "已共享",
+          alreadyShared: "此前已共享",
+          removed: "已移除",
+          notShared: "此前未共享",
         },
       },
       create: {

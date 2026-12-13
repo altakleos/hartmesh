@@ -173,7 +173,7 @@ test("excludes the reader and disables a colleague who already has access", asyn
   });
   fireEvent.click(screen.getByRole("button", { name: "Find" }));
   const result = await screen.findByRole("option", {
-    name: /Lee.*already has access/,
+    name: /Lee.*Already shared with/,
   });
   expect(result.getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(result);
@@ -181,6 +181,33 @@ test("excludes the reader and disables a colleague who already has access", asyn
   expect(screen.getAllByRole("option")).toHaveLength(2);
 });
 
+test("sharing marks chosen colleagues and restores the field after another result is chosen", async () => {
+  render(
+    tree({
+      selectedIds: ["lee"],
+      invalidMessage: "Choose at least one colleague first.",
+    }),
+  );
+  const field = screen.getByRole<HTMLInputElement>("combobox");
+  expect(field.getAttribute("aria-invalid")).toBe("true");
+  expect(
+    document.getElementById(
+      field.getAttribute("aria-describedby")!.split(" ").at(-1)!,
+    )?.textContent,
+  ).toBe("Choose at least one colleague first.");
+  fireEvent.change(field, { target: { value: "lee@example.com" } });
+  fireEvent.click(screen.getByRole("button", { name: "Find" }));
+  const chosen = await screen.findByRole("option", { name: /Lee.*Chosen/ });
+  expect(chosen.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(chosen);
+  expect(choose).not.toHaveBeenCalled();
+  fireEvent.keyDown(field, { key: "ArrowDown" });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(choose).toHaveBeenCalledWith(sam);
+  expect(field.value).toBe("");
+  expect(document.activeElement).toBe(field);
+  expect(screen.queryAllByRole("option")).toHaveLength(0);
+});
 test("always offers You first in a supervisor picker, including after another person is chosen", async () => {
   const view = render(
     tree({

@@ -542,7 +542,6 @@ export function createEnUS(product: string): Translations {
         notFoundFull:
           "No one at your company has an account with that email address. Check the spelling, or ask an administrator to add the person.",
         searchFailed: "The search did not work. Try again.",
-        alreadyHasAccess: (person) => `${person} already has access.`,
       },
       interrupt: {
         title: (name) => `${name} is working right now`,
@@ -748,7 +747,24 @@ export function createEnUS(product: string): Translations {
           count === 1 ? "Share 1 synth" : `Share ${count} synths`,
         add: "Add people",
         remove: "Remove people",
-        onSome: (count) => `on ${count} of the selected synths`,
+        onSome: (count, total) => `on ${count} of the ${total} selected synths`,
+        alreadyShared: "Already shared with",
+        chosen: "Chosen",
+        chooseOne: "Choose at least one colleague first.",
+        chooseMany: "Choose a colleague to add, or tick a person to remove.",
+        shareOnePerson: "Share with 1 person",
+        sharePeople: (count) => `Share with ${count} people`,
+        takeOff: (person) => `Take ${person} off the list`,
+        givesOne: (name) =>
+          `The people you add can talk to ${name}, open its library and see its assignments. They cannot read your conversations, and you cannot read theirs. Sharing gives ${name} none of their files.`,
+        failedOne: (name) => `${name} could not be shared. Try again.`,
+        failedMany: "The sharing could not be changed. Try again.",
+        sharedTitle: "Shared",
+        changedTitle: "Sharing changed",
+        sharedCount: (name, count) =>
+          count === 1
+            ? `${name} is now shared with 1 more person.`
+            : `${name} is now shared with ${count} more people.`,
         tooManyPeople: "You can add or remove at most 50 people at once.",
         gives:
           "The people you add can talk to these synths, open their library and see their assignments. They cannot read your conversations, and you cannot read theirs. Sharing gives the synths none of their files.",
@@ -757,10 +773,10 @@ export function createEnUS(product: string): Translations {
         apply: "Apply",
         done: "Done",
         result: {
-          added: (person) => `${person}: shared`,
-          alreadyShared: (person) => `${person}: was already shared with`,
-          removed: (person) => `${person}: removed`,
-          notShared: (person) => `${person}: was not shared with`,
+          added: "Shared",
+          alreadyShared: "Was already shared with",
+          removed: "Removed",
+          notShared: "Was not shared with",
         },
       },
       create: {

@@ -202,16 +202,15 @@ function ScopedSynthList() {
   });
 
   useEffect(() => {
-    if (sharing) return;
     if (returnFocus.current) {
       returnFocus.current = false;
-      (selecting ? shareSelection.current : startSelection.current)?.focus({
+      startSelection.current?.focus({
         preventScroll: true,
       });
     } else if (selecting) {
       heading.current?.focus({ preventScroll: true });
     }
-  }, [selecting, sharing]);
+  }, [selecting]);
 
   useEffect(() => {
     if (!minePages || mineList.isFetching || !user) return;
@@ -307,8 +306,8 @@ function ScopedSynthList() {
     state === "loading" ||
     (enabled && mineList.isPending && sharedList.isPending);
 
-  function leaveSelection() {
-    returnFocus.current = true;
+  function leaveSelection(restoreSelectionButton = true) {
+    returnFocus.current = restoreSelectionButton;
     setSelecting(false);
     setSelected([]);
     setTooMany(false);
@@ -629,7 +628,7 @@ function ScopedSynthList() {
               type="button"
               variant="outline"
               className="font-semibold"
-              onClick={leaveSelection}
+              onClick={() => leaveSelection()}
             >
               {selectCopy.cancel}
             </Button>
@@ -647,12 +646,10 @@ function ScopedSynthList() {
       {sharing && (
         <ShareDialog
           synths={sharing}
-          onClose={() => {
-            returnFocus.current = true;
-            setSharing(null);
-          }}
+          onClose={() => setSharing(null)}
+          returnFocus={shareSelection}
           changed={() => {
-            leaveSelection();
+            leaveSelection(false);
             refresh();
           }}
         />

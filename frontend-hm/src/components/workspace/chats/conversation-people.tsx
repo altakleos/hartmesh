@@ -21,7 +21,7 @@ import {
 import { StatusBlock } from "@/components/ui/status-block";
 import { ShareDialog } from "@/components/workspace/instances/share-dialog";
 import {
-  personInitials,
+  PersonInitialsBadge as PersonCircle,
   PersonIdentityById,
 } from "@/components/workspace/person-identity";
 import { usePersonNames } from "@/components/workspace/person-name";
@@ -628,16 +628,5 @@ export function ConversationPeople({
         )}
       </DialogContent>
     </Dialog>
-  );
-}
-
-function PersonCircle({ label }: { label: string }) {
-  return (
-    <span
-      aria-hidden="true"
-      className="bg-primary text-primary-foreground grid size-8 shrink-0 place-items-center rounded-full text-xs font-semibold"
-    >
-      {personInitials(label)}
-    </span>
   );
 }
