@@ -94,9 +94,9 @@ def resolve_user_file(user_id: str, path: str) -> Path:
     return resolve_under(_files_root(user_id), path)
 
 
-def delete_user_file(user_id: str, path: str) -> None:
+def delete_user_file(user_id: str, path: str, *, expected_revision: str | None = None) -> None:
     """Remove one regular file. Folders stay; a missing file raises ``FileNotFoundError``."""
-    delete_under(_files_root(user_id), path)
+    delete_under(_files_root(user_id), path, expected_revision=expected_revision)
 
 
 def keep_file(user_id: str, source: Path, *, name: str, folder: str | None = None) -> UserFile:

@@ -2624,3 +2624,14 @@ unrecorded file. Shared conversation summaries, details, retired responses and
 retained files include `publisher_id`. These are directory user IDs. The
 existing address fields are null for a released account, and the directory
 omits those accounts from ID lookups.
+
+
+### Deleting a selected personal file
+
+Send the revision from `GET /api/file-browser/v1/personal/selection` with
+`DELETE /api/files/{path}?expected_revision=...`. If the current revision
+differs, the server returns HTTP 409 with `{"code":"file-changed"}` and keeps
+the file. A missing file returns 404. Omitting the revision uses the existing
+delete behavior. The file browser's personal `remove` capability identifies
+workers that support selecting and deleting this way. Directories and shared
+copies remain available after deletion.

@@ -103,7 +103,7 @@ def test_features_reports_agents_api_enabled(monkeypatch) -> None:
     assert response.status_code == 200
     assert response.json() == {
         "shared_conversations": {"version": 1, "operations": ["read", "publish", "continue"]},
-        "file_browser": {"versions": [1], "storage_mode": "ordinary", "operations": {"personal": ["select", "folder"], "shared": ["select", "folder", "remove"], "agent": []}},
+        "file_browser": {"versions": [1], "storage_mode": "ordinary", "operations": {"personal": ["select", "folder", "remove"], "shared": ["select", "folder", "remove"], "agent": []}},
         "storage_spaces": {"enabled": False, "backend": None, "native_attachments": False, "editor_concurrency": None, "user_spaces": False, "state": "off", "reason": None, "own": "ready"},
         "accounts": {"seats": {"allowed": 0, "in_use": 0}},
         "agent_instances": {
@@ -181,7 +181,7 @@ async def test_features_report_one_synth_count_with_only_the_callers_own_synths_
     await pending_creation(agents, actor=ALICE)
     response = await _managed_features(startup)
     assert response["storage_spaces"] == {"enabled": True, "backend": "fixed-ext4", "native_attachments": False, "editor_concurrency": "shared", "user_spaces": False, "state": "ready", "reason": None, "own": "not-assigned"}
-    assert response["file_browser"] == {"versions": [1], "storage_mode": "spaces", "operations": {"personal": ["select", "folder"], "shared": ["select", "folder", "remove"], "agent": ["select", "folder", "content", "text"]}}
+    assert response["file_browser"] == {"versions": [1], "storage_mode": "spaces", "operations": {"personal": ["select", "folder", "remove"], "shared": ["select", "folder", "remove"], "agent": ["select", "folder", "content", "text"]}}
     assert response["shared_conversations"]["operations"] == ["read", "publish", "continue"]
     assert response["accounts"]["seats"] == {"allowed": 1, "in_use": 2}
     assert response["agent_instances"] == {
@@ -365,7 +365,7 @@ def test_features_reports_agents_api_disabled(monkeypatch) -> None:
     assert response.status_code == 200
     assert response.json() == {
         "shared_conversations": {"version": 1, "operations": ["read", "publish", "continue"]},
-        "file_browser": {"versions": [1], "storage_mode": "ordinary", "operations": {"personal": ["select", "folder"], "shared": ["select", "folder", "remove"], "agent": []}},
+        "file_browser": {"versions": [1], "storage_mode": "ordinary", "operations": {"personal": ["select", "folder", "remove"], "shared": ["select", "folder", "remove"], "agent": []}},
         "storage_spaces": {"enabled": False, "backend": None, "native_attachments": False, "editor_concurrency": None, "user_spaces": False, "state": "off", "reason": None, "own": "ready"},
         "accounts": {"seats": {"allowed": 0, "in_use": 0}},
         "agent_instances": {
@@ -748,3 +748,16 @@ def test_features_serves_about_markdown_when_configured(markdown):
     assert response.status_code == 200
     assert response.headers["cache-control"] == "private, no-store"
     assert response.json()["ui"]["about_markdown"] == markdown
+
+
+def test_managed_file_browser_withholds_personal_remove_without_selection_support(monkeypatch):
+    from app.gateway.routers.features import AgentInstancesFeature, FileBrowserFeature, StorageSpacesFeature
+
+    monkeypatch.setattr("app.gateway.routers.features.supports_descriptor_reads", lambda: False)
+    feature = FileBrowserFeature.for_storage(StorageSpacesFeature(enabled=True, state="ready"), AgentInstancesFeature(enabled=False))
+    assert feature.storage_mode == "spaces"
+    assert feature.operations.model_dump() == {
+        "personal": ["select", "folder"],
+        "shared": ["select", "folder", "remove"],
+        "agent": [],
+    }

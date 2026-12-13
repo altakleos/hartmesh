@@ -21,7 +21,7 @@ class MyFilesBehavior:
         if operation == "list":
             return await run_file_io(manager.list_user_files, user_id)
         if operation == "remove":
-            return await run_file_io(manager.delete_user_file, user_id, values["path"])
+            return await run_file_io(manager.delete_user_file, user_id, values["path"], expected_revision=values.get("expected_revision"))
         raise ValueError("Unknown My Files workflow")
 
 

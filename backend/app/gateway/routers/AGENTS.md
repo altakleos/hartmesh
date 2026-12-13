@@ -1,8 +1,8 @@
 # Gateway routers
 
-Scan direct children of admitted personal/Shared directories. Virtual groups need a
-visible regular descendant. Report truncation at work/row limits. Shared checks
-returned files under its read lock and loads their attribution.
+Scan admitted directories. Virtual groups need a visible file. Report truncation.
+Shared loads proof and attribution under its read lock. A selected personal
+delete compares the revision at unlink.
 
 PATCH reserves the checkpoint for rename. Commit the list title with metadata.
 

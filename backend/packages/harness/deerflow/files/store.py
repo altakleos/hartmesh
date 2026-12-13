@@ -74,6 +74,10 @@ def supports_descriptor_reads() -> bool:
     return bool(_DIR_FD and _O_NOFOLLOW)
 
 
+class FileRevisionMismatch(Exception):
+    """The observed file is no longer the one selected for removal."""
+
+
 class SafeFileAccessUnavailable(StoreError):
     """The host cannot provide the descriptor semantics required for safe reads."""
 
@@ -271,17 +275,22 @@ class _DirWalk:
         os.close(self.fd)
 
 
-def delete_under(root: Path, path: str) -> None:
+def delete_under(root: Path, path: str, *, expected_revision: str | None = None) -> None:
     """Remove one regular file. Folders stay; a missing file raises ``FileNotFoundError``."""
+    from deerflow.spaces.workflows import mark_effect
+
     relative = normalize_relative_path(path)
     *folders, name = relative.split("/")
-    if not _DIR_FD:
-        actual = _refuse_links_along(root, relative)
-        metadata = os.lstat(actual)
+
+    def check(metadata):
         if not stat.S_ISREG(metadata.st_mode):
             raise StoreError(f"Not a file: {path}")
-        from deerflow.spaces.workflows import mark_effect
+        if expected_revision is not None and selected_revision(relative, metadata) != expected_revision:
+            raise FileRevisionMismatch("The selected file changed before removal")
 
+    if not _DIR_FD:
+        actual = _refuse_links_along(root, relative)
+        check(os.lstat(actual))
         mark_effect()
         os.unlink(actual)
         return
@@ -289,11 +298,7 @@ def delete_under(root: Path, path: str) -> None:
     try:
         for folder in folders:
             walk.descend(folder, create=False, mode=0o777)
-        metadata = os.stat(name, dir_fd=walk.fd, follow_symlinks=False)
-        if not stat.S_ISREG(metadata.st_mode):
-            raise StoreError(f"Not a file: {path}")
-        from deerflow.spaces.workflows import mark_effect
-
+        check(os.stat(name, dir_fd=walk.fd, follow_symlinks=False))
         mark_effect()
         os.unlink(name, dir_fd=walk.fd)
     finally:

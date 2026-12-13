@@ -457,6 +457,9 @@ its siblings. Back restores the search and focuses the result's folder button.
 You can use **Undo** from a sharing notice while those details are still open.
 The address preserves your folder. Agent searches filter the current folder.
 The browser tab and breadcrumb say **Files** in both My files and Company shared.
+The file browser API accepts the observed revision when deleting a personal
+file. A stale revision leaves the file available. Any Company shared copy also
+stays available after a successful deletion.
 On supported Gateways, opening either location loads the current
 folder, including groups that contain a visible file. Entering a search loads the available files across that location. Folder
 listings and search results each indicate when they reach their own limit.

@@ -22,7 +22,7 @@ import stat
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from app.gateway.authz import require_permission
@@ -31,7 +31,7 @@ from app.gateway.routers._file_http import DescriptorFileResponse, acting_user_i
 from app.gateway.storage_features import current_feature_service, storage_feature
 from deerflow.config.paths import VIRTUAL_PATH_PREFIX, Paths, get_paths
 from deerflow.files import UserFile, UserFileError, delete_user_file, keep_file, list_user_files, resolve_user_file
-from deerflow.files.store import resolve_under
+from deerflow.files.store import FileRevisionMismatch, resolve_under
 from deerflow.utils.thread_id import ThreadId
 
 logger = logging.getLogger(__name__)
@@ -118,18 +118,20 @@ async def get_file(path: str, request: Request, download: bool = False) -> Respo
     return DescriptorFileResponse(actual, download=download)
 
 
-@router.delete("/api/files/{path:path}", response_model=DeleteUserFileResponse, summary="Remove One Of My Files")
+@router.delete("/api/files/{path:path}", response_model=DeleteUserFileResponse, responses={409: {"description": "The selected file changed before deletion"}}, summary="Remove One Of My Files")
 @require_permission("threads", "delete")
 @storage_feature("hm.my-files", write=True)
-async def delete_file(path: str, request: Request) -> DeleteUserFileResponse:
+async def delete_file(path: str, request: Request, expected_revision: str | None = None) -> DeleteUserFileResponse | Response:
     """Remove one of the caller's files. Folders stay."""
     user_id = acting_user_id(request)
     try:
         service = current_feature_service(request, "hm.my-files")
         if service:
-            await service.execute("remove", path=path)
+            await service.execute("remove", path=path, expected_revision=expected_revision)
         else:
-            await asyncio.to_thread(delete_user_file, user_id, path)
+            await asyncio.to_thread(delete_user_file, user_id, path, expected_revision=expected_revision)
+    except FileRevisionMismatch:
+        return JSONResponse({"code": "file-changed"}, status_code=409)
     except UserFileError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     except FileNotFoundError:
