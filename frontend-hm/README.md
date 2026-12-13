@@ -196,6 +196,10 @@ synth. The participant and sharing APIs keep their normal authorization.
 The paused-conversation notice reuses the lifecycle action provider
 and its receipt so retries keep the same operation identity.
 
+The first synth offer belongs to the owned ordinary chat. It uses the saved
+offer answer separately from the first-reply preference and anchors under
+the earliest finished reply once the earliest history is present.
+
 ## License
 
 MIT License. See [LICENSE](../LICENSE) for details.

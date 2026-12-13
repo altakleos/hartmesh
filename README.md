@@ -135,7 +135,9 @@ A synth card opens the synth from anywhere on the card. Open **Share several**
 under **Mine** to add or remove people on several shared synths at once.
 Open **New synth** from the Synths list to choose a name, who can use it, and an
 optional brief. The form keeps what you entered if creation fails and opens the
-first conversation when it succeeds.
+first conversation when it succeeds. The first finished reply in an ordinary
+chat can also offer to create a synth. Either answer is saved with the person's
+preferences.
 A synth's page opens on its conversations. Its name and sharing details stay above
 the tabs. Open a conversation from anywhere on its card. An owner can resume a
 paused synth from the notice above the tabs.

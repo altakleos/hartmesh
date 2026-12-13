@@ -10,6 +10,7 @@ from app.gateway.auth.accounts import AccountsCommand, released_email_for
 from app.gateway.auth.models import User
 from deerflow.features.resources import StorageFeatureLinkRow
 from deerflow.persistence.spaces.model import SpaceEventRow, SpaceRow
+from deerflow.persistence.user.preferences import UserPreferencesRepository
 
 
 @pytest.mark.asyncio
@@ -290,3 +291,20 @@ async def test_release_seat_purges_both_optional_search_tables_in_transaction(ac
         for name in ("hm_message_search_threads", "hm_message_search_words"):
             assert list(await session.scalars(text(f"SELECT thread_id FROM {name} ORDER BY thread_id"))) == ["other"]
         assert await session.get(ThreadMetaRow, "own") is not None
+
+
+@pytest.mark.asyncio
+async def test_release_drops_the_first_synth_offer_and_keeps_the_other_preferences(account_storage):
+    _app, repo, sf, _files, _catalog, _company = account_storage
+    person = await repo.create_user(User(email="person@example.com", password_hash="fixture-hash"))
+    other = await repo.create_user(User(email="other@example.com", password_hash="fixture-hash"))
+    preferences = UserPreferencesRepository(sf)
+    await preferences.patch(str(person.id), {"first_synth_offer_answered": True, "first_reply_completed": True, "notification_enabled": False})
+    await preferences.patch(str(other.id), {"first_synth_offer_answered": True})
+    command = AccountsCommand(repo, tokens=None, schedules=None)
+    await command.run("disable", email=person.email)
+    assert (await command.run("release-seat", email=person.email))["released"] == str(person.id)
+    assert await preferences.get(str(person.id)) == {"first_reply_completed": True, "notification_enabled": False}
+    assert await preferences.get(str(other.id)) == {"first_synth_offer_answered": True}
+    await preferences.patch(str(person.id), {"first_synth_offer_answered": True})
+    assert await preferences.get(str(person.id)) == {"first_reply_completed": True, "notification_enabled": False}

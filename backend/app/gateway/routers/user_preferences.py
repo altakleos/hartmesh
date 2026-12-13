@@ -3,7 +3,7 @@
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Header, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError
+from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError, field_validator
 
 from app.gateway.auth_disabled import AUTH_SOURCE_SESSION
 from app.gateway.deps import get_current_user_from_request
@@ -31,6 +31,14 @@ class Preferences(BaseModel):
     locale: NotificationLocale | None = None
     first_reply_completed: bool | None = None
     theme_id: Annotated[str, StringConstraints(max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")] | None = None
+    first_synth_offer_answered: bool | None = None
+
+    @field_validator("first_synth_offer_answered")
+    @classmethod
+    def offer_answer_is_boolean(cls, value: bool | None) -> bool:
+        if value is None:
+            raise ValueError("The offer answer must be true or false")
+        return value
 
 
 async def _owner(request: Request, expected_user: str) -> str:

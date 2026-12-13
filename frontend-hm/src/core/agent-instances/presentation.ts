@@ -19,6 +19,24 @@ export function hasCeiling(
   );
 }
 
+export function canOfferFirstSynth(
+  feature: AgentInstancesFeature,
+  permissions: readonly string[] | null | undefined,
+): boolean {
+  const { synths } = feature;
+  return (
+    hasCeiling(permissions, "agents:read") &&
+    hasCeiling(permissions, "agents:write") &&
+    feature.known &&
+    feature.enabled &&
+    feature.execution === "ready" &&
+    feature.reason !== "agents-none" &&
+    synths.mine === 0 &&
+    synths.perUser > 0 &&
+    synths.inUse < synths.allowed
+  );
+}
+
 export interface AgentBlock {
   reason: ExecutionReason | null;
   busy: boolean;

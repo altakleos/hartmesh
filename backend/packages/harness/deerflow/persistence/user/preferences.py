@@ -1,11 +1,13 @@
 """Durable per-user preferences; updates touch only explicitly supplied keys."""
 
-from sqlalchemy import func, select
+from sqlalchemy import JSON, func, literal, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from deerflow.persistence.run.model import RunRow
-from deerflow.persistence.user.model import UserPreferenceRow
+from deerflow.persistence.user.model import UserPreferenceRow, UserRow
+
+FIRST_SYNTH_OFFER_ANSWERED = "first_synth_offer_answered"
 
 
 class UserPreferencesRepository:
@@ -39,5 +41,10 @@ class UserPreferencesRepository:
             insert = pg_insert if session.bind.dialect.name == "postgresql" else sqlite_insert
             # Consistent key order also avoids opposite-order row-lock cycles.
             for key, value in sorted(values.items()):
-                statement = insert(UserPreferenceRow).values(user_id=user_id, key=key, value=value)
+                if key == FIRST_SYNTH_OFFER_ANSWERED:
+                    # A session authorized before seat release must not recreate this choice.
+                    seated_owner = select(UserRow.id, literal(key), literal(value, type_=JSON)).where(UserRow.id == user_id, UserRow.released_at.is_(None)).with_for_update()
+                    statement = insert(UserPreferenceRow).from_select(["user_id", "key", "value"], seated_owner)
+                else:
+                    statement = insert(UserPreferenceRow).values(user_id=user_id, key=key, value=value)
                 await session.execute(statement.on_conflict_do_update(index_elements=["user_id", "key"], set_={"value": statement.excluded.value}))

@@ -251,7 +251,7 @@ USER_DATA_AREAS = ("uploads", "outputs", "workspace")
 SCHEDULE_FIELDS = ("id", "title", "prompt", "schedule_type", "schedule_spec", "timezone", "status", "context_mode", "assistant_id", "thread_id", "overlap_policy", "created_at", "updated_at", "next_run_at", "last_run_at")
 PROJECT_FIELDS = ("id", "name", "instructions", "presentation", "status", "created_at", "updated_at")
 DOCUMENT_FIELDS = ("id", "name", "sha256", "size_bytes", "source_thread_id", "source_kind", "source_name", "created_at", "updated_at")
-PREFERENCE_FIELDS = ("notification_enabled", "model_name", "mode", "reasoning_effort", "locale", "first_reply_completed", "theme_id")
+PREFERENCE_FIELDS = ("notification_enabled", "model_name", "mode", "reasoning_effort", "locale", "first_reply_completed", "theme_id", "first_synth_offer_answered")
 
 #: How long an export stays once every part has been downloaded, for one that did not arrive whole.
 REDOWNLOAD_SECONDS = 600
@@ -667,7 +667,7 @@ def _readme(manifest: dict[str, Any], *, own_files: int, own_bytes: int, has: di
         if has["projects"]
         else "- There is no `projects.json`: projects are not kept on this deployment."
     )
-    lines.append("- `preferences.json`: your saved notification and chat preferences." if has["preferences"] else "- There is no `preferences.json`: preferences are not kept on this deployment.")
+    lines.append("- `preferences.json`: your saved preferences and onboarding choices." if has["preferences"] else "- There is no `preferences.json`: preferences are not kept on this deployment.")
     lines.append("- `telegram.json`: your Telegram settings, your bots and what you did from them. It holds no bot token." if has["telegram"] else "- There is no `telegram.json`: you have not used Telegram here.")
     lines += ["", "This is a readable export, not an automatic restore format. Work changed during preparation may reflect different moments; skipped files are listed below."]
     lines += ["", "## Conversations", ""]

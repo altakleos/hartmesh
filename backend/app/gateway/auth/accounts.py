@@ -1478,7 +1478,7 @@ class AccountsCommand:
 
     async def release_seat(self, identity, account):
         """Retain account rows; host cleanup empties the marked Space in a later pass."""
-        from sqlalchemy import or_, select
+        from sqlalchemy import delete, or_, select
 
         from app.gateway.storage_spaces import serialize_role_assignment
         from deerflow.agent_instances import ownership
@@ -1488,7 +1488,8 @@ class AccountsCommand:
         from deerflow.persistence.spaces.files import SpaceBackingRow
         from deerflow.persistence.spaces.model import SpaceRow
         from deerflow.persistence.user.access import DisabledIdentityRow
-        from deerflow.persistence.user.model import UserRow
+        from deerflow.persistence.user.model import UserPreferenceRow, UserRow
+        from deerflow.persistence.user.preferences import FIRST_SYNTH_OFFER_ANSWERED
         from deerflow.spaces.contract import PrincipalRef, SpaceConflict
         from deerflow.spaces.recovery import SpaceRecovery
         from deerflow.spaces.service import SpaceFiles
@@ -1543,6 +1544,7 @@ class AccountsCommand:
             now = datetime.now(UTC)
             current.display_name = None
             current.display_name_search = None
+            await session.execute(delete(UserPreferenceRow).where(UserPreferenceRow.user_id == account_id, UserPreferenceRow.key == FIRST_SYNTH_OFFER_ANSWERED))
             if current.released_at is None:
                 current.released_at = now
                 if current.email_released_from is None:

@@ -357,6 +357,7 @@ const NO_TIMES: ReadonlyMap<string, number> = new Map();
 
 export function MessageList({
   sentTurn,
+  firstSynthOffer,
   showPackageOrigins = false,
   agentTarget,
   synth,
@@ -392,6 +393,7 @@ export function MessageList({
   resizeScroll = "smooth",
 }: {
   sentTurn?: SentTurn | null;
+  firstSynthOffer?: ReactNode;
   showPackageOrigins?: boolean;
   /** Whose conversation this is; without one no link under an answer is drawn. */
   agentTarget?: AgentTarget;
@@ -715,6 +717,19 @@ export function MessageList({
     () => getRunTurnResultsByGroupIndex(groupedMessages),
     [groupedMessages],
   );
+  const offerGroup =
+    firstSynthOffer && hasMoreHistory === false && !isHistoryLoading
+      ? runTurnResultsByGroupIndex.findIndex(
+          (results, index) =>
+            results.some((result) => result.outcome === "finished") ||
+            groupedMessages[index]?.messages.some(
+              (message) =>
+                message.type === "ai" &&
+                !getMessageRunId(message) &&
+                message.additional_kwargs?.turn_outcome === "finished",
+            ),
+        )
+      : -1;
   const artifactArchiveCandidatesByGroupIndex = useMemo(
     () => getArtifactArchiveCandidatesByGroupIndex(groupedMessages),
     [groupedMessages],
@@ -1485,7 +1500,8 @@ export function MessageList({
       !additions &&
       !replyIssue &&
       !stoppedBeforeThisReply &&
-      !latestReply
+      !latestReply &&
+      groupIndex !== offerGroup
     ) {
       return null;
     }
@@ -1538,6 +1554,7 @@ export function MessageList({
               />
             ),
           )}
+        {groupIndex === offerGroup && firstSynthOffer}
       </div>
     );
   };

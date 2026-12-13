@@ -36,12 +36,11 @@ return `503`.
 
 ### Account Preferences
 
-`GET /api/v1/auth/preferences` returns the signed-in browser user's five
+`GET /api/v1/auth/preferences` returns the signed-in browser user's saved
 preferences. `PATCH` updates only explicitly supplied fields and returns `204`.
-Both require `X-Expected-User-Id` matching the session user; PATCH also requires
-the normal `X-CSRF-Token` header. The expected ID is a stale-tab guard, not an
-authorization credential. PAT, internal, and auth-disabled callers receive
-`403`; a different session user receives `409`.
+Both require `X-Expected-User-Id` matching the session user. PATCH also requires
+the normal `X-CSRF-Token` header. PAT, internal, and auth-disabled callers receive
+`403`. A different session user receives `409`.
 
 ```json
 {
@@ -49,22 +48,31 @@ authorization credential. PAT, internal, and auth-disabled callers receive
   "model_name": "my-model",
   "mode": "pro",
   "reasoning_effort": "high",
-  "locale": "zh-CN"
+  "locale": "zh-CN",
+  "first_reply_completed": true,
+  "theme_id": "warm-paper",
+  "first_synth_offer_answered": true
 }
 ```
 
-All five fields accept `null` to restore the default. `mode` accepts `flash`,
-`thinking`, `pro`, or `ultra`; `reasoning_effort` accepts `minimal`, `low`,
-`medium`, or `high`; `locale` accepts `en-US` or `zh-CN`; model names are at
-most 200 characters. Unknown fields and
-invalid values return `422`. Missing preferences read as `null`. Separate-field
-patches preserve each other's changes, and same-field writes are last-commit-wins.
-Storage requires SQLite or PostgreSQL (`503` when unavailable). Browser
-notification permission remains device-local and is not changed by this API.
-`locale` is the web UI language; the web app writes it after sign-in and on
-every language switch, and scheduled-task IM notices and the IM `/connect` and
-`/goal` replies are written in it (without it they use
-`channel_connections.notification_locale`).
+Missing preferences read as `null`. PATCH accepts `null` to reset each
+field except `first_synth_offer_answered`, which takes a Boolean. The
+offer choice is saved when the person answers it. Releasing their seat
+removes the offer choice. GET can derive `first_reply_completed` from
+existing finished replies.
+
+`mode` accepts `flash`, `thinking`, `pro`, or `ultra`. A `reasoning_effort`
+token can contain up to 32 ASCII letters, digits, dots, underscores or hyphens,
+and a `theme_id` up to 64 characters of the same kind. Model names are at
+most 200 characters. `locale` accepts `en-US` or `zh-CN`. Unknown fields
+and invalid values return `422`. Separate-field patches preserve each
+other's changes, and same-field writes use the last committed value.
+Storage requires SQLite or PostgreSQL (`503` when unavailable).
+Browser notification permission stays device-local.
+
+The web app writes `locale` after sign-in and on each language switch.
+Scheduled-task IM notices and the IM `/connect` and `/goal` replies use it,
+and fall back to `channel_connections.notification_locale`.
 
 ### Personal Access Tokens
 

@@ -6,11 +6,12 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from deerflow.persistence.base import Base
 from deerflow.persistence.run.model import RunRow
-from deerflow.persistence.user.model import UserRow
+from deerflow.persistence.user.model import UserPreferenceRow, UserRow
 from deerflow.persistence.user.preferences import UserPreferencesRepository
 
 
@@ -23,7 +24,10 @@ def anyio_backend():
 async def preference_repo(tmp_path):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/preferences.db")
     async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+        await connection.run_sync(
+            Base.metadata.create_all,
+            tables=[UserRow.__table__, UserPreferenceRow.__table__, RunRow.__table__],
+        )
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     async with sessions() as session:
         session.add_all([UserRow(id="alice", email="alice@example.com"), UserRow(id="bob", email="bob@example.com")])
@@ -41,6 +45,23 @@ async def test_preferences_survive_repository_recreation_and_remain_owner_scoped
     assert await repo.get("bob") == {}
     await repo.patch("alice", {"model_name": None})
     assert await repo.get("alice") == {"model_name": None, "notification_enabled": False}
+
+
+@pytest.mark.anyio
+async def test_first_synth_offer_survives_a_reopened_store_and_cascades_with_the_account(preference_repo):
+    await preference_repo.patch("alice", {"first_synth_offer_answered": True})
+    reopened_engine = create_async_engine(str(preference_repo.sessions.kw["bind"].url))
+    try:
+        reopened = UserPreferencesRepository(async_sessionmaker(reopened_engine))
+        assert await reopened.get("alice") == {"first_synth_offer_answered": True}
+        assert await reopened.get("bob") == {}
+    finally:
+        await reopened_engine.dispose()
+    async with preference_repo.sessions() as session:
+        await session.execute(text("PRAGMA foreign_keys = ON"))
+        await session.delete(await session.get(UserRow, "alice"))
+        await session.commit()
+    assert await preference_repo.get("alice") == {}
 
 
 @pytest.mark.anyio
@@ -79,14 +100,23 @@ async def test_preferences_api_partial_patch_reset_and_owner_isolation(api):
     path = "/api/v1/auth/preferences"
     assert (await client.patch(path, json={"notification_enabled": False, "mode": "pro"})).status_code == 204
     assert (await client.patch(path, json={"model_name": "model-a"})).status_code == 204
-    assert (await client.get(path)).json() == {"notification_enabled": False, "model_name": "model-a", "mode": "pro", "reasoning_effort": None, "locale": None, "first_reply_completed": None, "theme_id": None}
+    assert (await client.get(path)).json() == {
+        "notification_enabled": False,
+        "model_name": "model-a",
+        "mode": "pro",
+        "reasoning_effort": None,
+        "locale": None,
+        "first_reply_completed": None,
+        "theme_id": None,
+        "first_synth_offer_answered": None,
+    }
     assert (await client.patch(path, json={"mode": None})).status_code == 204
     identity.id = "bob"
     # A stale tab with Alice's expected identity must not write using Bob's cookie.
     assert (await client.patch(path, json={"mode": "ultra"})).status_code == 409
     assert (await client.get(path)).status_code == 409
     client.headers["X-Expected-User-Id"] = "bob"
-    assert (await client.get(path)).json() == {"notification_enabled": None, "model_name": None, "mode": None, "reasoning_effort": None, "locale": None, "first_reply_completed": None, "theme_id": None}
+    assert (await client.get(path)).json() == {"notification_enabled": None, "model_name": None, "mode": None, "reasoning_effort": None, "locale": None, "first_reply_completed": None, "theme_id": None, "first_synth_offer_answered": None}
     identity.id = "alice"
     client.headers["X-Expected-User-Id"] = "alice"
     assert (await client.get(path)).json()["notification_enabled"] is False
@@ -153,7 +183,16 @@ async def test_preferences_api_stores_the_ui_locale(api, preference_repo, locale
 async def test_preferences_read_discards_only_malformed_fields(api, preference_repo):
     client, _ = api
     await preference_repo.patch("alice", {"notification_enabled": False, "mode": "invalid", "locale": "fr-FR", "unknown": "ignored"})
-    assert (await client.get("/api/v1/auth/preferences")).json() == {"notification_enabled": False, "model_name": None, "mode": None, "reasoning_effort": None, "locale": None, "first_reply_completed": None, "theme_id": None}
+    assert (await client.get("/api/v1/auth/preferences")).json() == {
+        "notification_enabled": False,
+        "model_name": None,
+        "mode": None,
+        "reasoning_effort": None,
+        "locale": None,
+        "first_reply_completed": None,
+        "theme_id": None,
+        "first_synth_offer_answered": None,
+    }
 
 
 def test_preferences_migration_preserves_existing_users_and_downgrades(tmp_path):
@@ -224,3 +263,27 @@ async def test_theme_preference_survives_reload_and_can_be_cleared(api):
     assert (await client.get(path)).json()["theme_id"] == "one-of.Many_2"
     assert (await client.patch(path, json={"theme_id": None})).status_code == 204
     assert (await client.get(path)).json()["theme_id"] is None
+
+
+@pytest.mark.anyio
+async def test_first_synth_offer_is_a_separate_browser_session_preference(api):
+    client, identity = api
+    path = "/api/v1/auth/preferences"
+    assert (await client.get(path)).json()["first_synth_offer_answered"] is None
+    assert (await client.patch(path, json={"first_reply_completed": True})).status_code == 204
+    assert (await client.get(path)).json()["first_synth_offer_answered"] is None
+    for invalid in (None, "true", 1):
+        assert (await client.patch(path, json={"first_synth_offer_answered": invalid})).status_code == 422
+    assert (await client.patch(path, json={"first_synth_offer_answered": False})).status_code == 204
+    assert (await client.get(path)).json()["first_synth_offer_answered"] is False
+    assert (await client.patch(path, json={"first_synth_offer_answered": True})).status_code == 204
+    stored = (await client.get(path)).json()
+    assert stored["first_synth_offer_answered"] is True
+    assert stored["first_reply_completed"] is True
+
+    identity.id = "bob"
+    assert (await client.patch(path, json={"first_synth_offer_answered": True})).status_code == 409
+    client.headers["X-Expected-User-Id"] = "bob"
+    assert (await client.get(path)).json()["first_synth_offer_answered"] is None
+    identity.source = "pat"
+    assert (await client.patch(path, json={"first_synth_offer_answered": True})).status_code == 403

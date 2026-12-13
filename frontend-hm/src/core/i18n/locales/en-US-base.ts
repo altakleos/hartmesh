@@ -678,6 +678,13 @@ export function createEnUS(product: string): Translations {
         `${name} remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. Its next owner will be able to see what it remembers.`,
       avatar: { label: "Synth" },
       sharing: { private: "Private", shared: "Shared" },
+      firstOffer: {
+        question: "Do you ask for this kind of thing often?",
+        description:
+          "A synth is an AI colleague with a name, a brief, a memory and its own files. It remembers from one conversation to the next.",
+        create: "Create a synth",
+        dismiss: "Not now",
+      },
       list: {
         title: "Synths",
         description:
