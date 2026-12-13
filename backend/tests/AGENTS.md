@@ -87,7 +87,7 @@ held clocks; inspect checkpoint reservations directly, since run lists filter th
 Keep startup failures distinct from cancellation through the real service/worker.
 
 See [Telegram test guidance](../docs/tests-guidance-details.md#telegram-repository-tests)
-for empty SQLite schema isolation and refusal coverage across both databases.
+for SQLite isolation and refusal tests. Review [CI tiers](../../docs/plans/2026-12-12-pr-merge-time.md#telegram-test-selection).
 
 Presentation tests use explicit route-table expectations, both locale catalogs
 and UTF-16 boundaries. Provider tests use fake

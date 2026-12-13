@@ -80,8 +80,22 @@ jobs:
           CANDIDATES="$(python3 scripts/release_artifacts.py verify-release --repository "$GITHUB_REPOSITORY" --version "${GITHUB_REF_NAME#v}" --revision "$GITHUB_SHA")"
           printf 'candidates=%s\n' "$CANDIDATES" >> "$GITHUB_OUTPUT"
 
+  # Verify the entire backend on the release tag before publishing it.
+  # A manual candidate build does not publish a final release.
+  release-tests:
+    needs: verify-versions
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/backend-unit-tests.yml
+
   container:
-    needs: [verify-versions, release-policy]
+    needs: [verify-versions, release-policy, release-tests]
+    if: >-
+      !cancelled() && needs.verify-versions.result == 'success' &&
+      needs.release-policy.result == 'success' &&
+      (needs.release-tests.result == 'success' ||
+       (github.event_name == 'workflow_dispatch' && needs.release-tests.result == 'skipped'))
     runs-on: ubuntu-latest
     permissions:
       contents: read

@@ -140,6 +140,65 @@ open PRs against the base for a full qualification after rollback.
 Runner provisioning stays with the [estate pilot](../repository-guidance-details.md#estate-ci-pilot).
 Reassess capacity after measuring the reduced workload.
 
+## Telegram test selection
+
+The base policy can recommend essential Telegram coverage on the **integrated
+merge group** when a frontend change still needs backend checks. It never
+reduces strict I/O, browser, Compose or any non-Telegram suite. Existing
+qualified UI and docs paths still have their own separate selection rules.
+
+- **Essential** keeps all modules by default. Examples include account binding
+  and erasure, route and grant changes, migrations, competing writers, delivery
+  after uncertain commits, SDK recovery and the tracked-token scan. Selected
+  database cases run on SQLite and PostgreSQL. New modules run automatically.
+- **Comprehensive** runs the whole backend suite for Telegram code, shared
+  dependencies, backend changes, policy changes, mixed or uncertain inputs.
+  Only regular files under `frontend-hm/src` and `frontend-hm/tests` with
+  approved extensions and limited accompanying guidance can qualify for a
+  reduction. Sensitive paths, dedicated Telegram files, changed Telegram
+  references in product code and shared Telegram integration modules are
+  screened by [the base policy](../../scripts/pr_check_scope.py).
+- **Extended** cases are the [explicit list](../../.github/telegram-extended.txt)
+  of additional journeys included in comprehensive runs. They always run in
+  the scheduled main regression, manual full runs and before release-tag
+  container publication. An ordinary local `make test` keeps them too.
+
+The module list is a code review decision. Keep unique cross-component and
+high-risk assertions required. For a new test in an extended module, move any
+new core invariant into an essential module. Justify repeated SDK journeys by
+the distinct failure each catches and identify any database-specific behavior
+before duplicating a behavioral matrix. A slow test alone is no reason to move it.
+No discovery pattern, time threshold or PR label can opt a module out.
+
+### Qualification and rollback
+
+1. With the repository variable `HARTMESH_TELEGRAM_ESSENTIAL` unset, every
+   selected backend run includes the extended cases. Review reports from
+   first attempts, including failed shards. Do not count incomplete reports
+   as clean. A failure in an extended case needs investigation before promotion.
+   For example, the [failed #763 run](https://github.com/altakleos/hartmesh/actions/runs/49021661851)
+   keeps the PostgreSQL assignment prompt case and the SQLite supervisor
+   notice case essential.
+2. After a full run, use **Unit Tests** on the same revision with
+   `telegram_pilot=true`. This standalone comparison cannot qualify a merge.
+   Collect all 16 unit XML files from each run. Check that the pilot runs
+   the full set minus only the reviewed cases, including all remaining SQL
+   variants, and investigate any failures or new skips. Pytest collects the
+   modules before exact item deselection, then balances all remaining cases
+   across the same 16 workers.
+3. For each set of XML files, run
+   `python3 -I scripts/telegram_ci.py --junit path/to/backend-unit-shard-*.xml`.
+   Budget essential Telegram tests at most half the summed time of the
+   reduced backend suite. Use the aggregate, excluding skips, and track the
+   last required job separately. A budget miss calls for review, never
+   automatic test removal.
+4. Set `HARTMESH_TELEGRAM_ESSENTIAL` to `v1` only after qualification.
+   The scope job resolves the flag once for the entire matrix. Remove it
+   to restore comprehensive coverage for all newly planned backend runs.
+   If a missed failure turns up, restore full coverage, reproduce the case,
+   promote the affected module and requalify. A malformed list blocks
+   selection instead of silently changing the shard inventory.
+
 ## Test cost and reliability
 
 In [run 48924828848](https://github.com/altakleos/hartmesh/actions/runs/48924828848)

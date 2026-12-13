@@ -17,6 +17,8 @@ on:
         value: ${{ jobs.scope.outputs.compose }}
       docker:
         value: ${{ jobs.scope.outputs.docker }}
+      telegram_essential:
+        value: ${{ jobs.scope.outputs.telegram_essential }}
       specialized:
         value: ${{ jobs.scope.outputs.specialized }}
 
@@ -36,6 +38,8 @@ jobs:
       frontend: ${{ steps.plan.outputs.frontend }}
       compose: ${{ steps.plan.outputs.compose }}
       docker: ${{ steps.plan.outputs.docker }}
+      # Freeze the rollout decision before the matrix is split, including on retries.
+      telegram_essential: ${{ steps.plan.outputs.telegram_essential == 'true' && vars.HARTMESH_TELEGRAM_ESSENTIAL == 'v1' }}
       specialized: ${{ steps.plan.outputs.specialized }}
     steps:
       - name: Verify the enforced main queue before offering fast admission
@@ -84,8 +88,10 @@ jobs:
                { [[ "$EVENT_NAME" == merge_group && "$HEAD_SHA" == "$GITHUB_SHA" && "$HEAD_SHA" == "$(git rev-parse HEAD)" ]] &&
                  git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA"; }; }; then
             policy=$(mktemp "$RUNNER_TEMP/pr-check-scope.XXXXXX")
+            flags=()
+            if [[ "$EVENT_NAME" == merge_group ]]; then flags+=(--merge-group); fi
             if git show "$BASE_SHA:scripts/pr_check_scope.py" > "$policy" 2>/dev/null &&
-               plan=$(python3 -I "$policy" "$BASE_SHA" "$HEAD_SHA") &&
+               plan=$(python3 -I "$policy" "$BASE_SHA" "$HEAD_SHA" "${flags[@]}") &&
                outputs=$(jq -cer '
                  select([.backend, .frontend, .compose, .docker] | all(type == "boolean"))
                  | select(.specialized | type == "array" and all(type == "string" and test("^(\\*|[a-z0-9-]+\\.ya?ml)$")))
@@ -100,6 +106,11 @@ jobs:
                 exit 0
               fi
               printf '%s\n' "$outputs" >> "$GITHUB_OUTPUT"
+              if [[ "$EVENT_NAME" == merge_group ]] &&
+                 jq -e '.telegram_essential == true and .backend == true and .specialized != ["*"]' <<< "$plan" >/dev/null; then
+                echo 'telegram_essential=true' >> "$GITHUB_OUTPUT"
+                echo 'Unrelated frontend delta eligible for essential Telegram coverage.' >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+              fi
               # Preview has no workflow_call output and cannot alter the required plan.
               if jq -e '.backend and .frontend and .compose and .docker' <<< "$plan" >/dev/null &&
                  preview=$(python3 -I "$policy" "$BASE_SHA" "$HEAD_SHA" --preview) &&

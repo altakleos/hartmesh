@@ -379,6 +379,12 @@ Policy changes exercise every check. See the
 [CI rollout plan](docs/plans/2026-12-12-pr-merge-time.md) for scope evidence,
 main result verification, weekly reporting and rollback.
 
+[Telegram test selection](docs/plans/2026-12-12-pr-merge-time.md#telegram-test-selection)
+can shorten the queued backend suite for unrelated frontend changes. Keep
+new authorization, SQL isolation, concurrency and recovery safeguards in
+essential modules. All local tests and scheduled backend regression retain
+the complete matrix.
+
 Triage labels open, ready pull requests when GitHub requests their checks.
 Every four hours it revisits up to twelve open PRs in creation order, rotating
 pages to include forks waiting for approval and PRs with merge conflicts.

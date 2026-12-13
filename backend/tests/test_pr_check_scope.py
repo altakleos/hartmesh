@@ -190,6 +190,7 @@ def workflow_outputs(repo, tmp_path, *, event, base="", head="", checkout="succe
     workflow = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     script = next(step["run"] for step in workflow["jobs"]["scope"]["steps"] if step.get("id") == "plan")
     output = tmp_path / "github-output"
+    output.unlink(missing_ok=True)  # Every Actions step receives a fresh output file.
     subprocess.run(
         ["bash", "-e", "-o", "pipefail", "-c", script],
         cwd=repo,
@@ -392,3 +393,84 @@ def test_queue_preserves_all_checks_on_policy_changes(repo, tmp_path):
     base = commit(repo)
     write(repo, MANIFEST, json.dumps({**PATHS, "additional.yml": ["other/**"]}))
     assert workflow_outputs(repo, tmp_path, event="pull_request", base=base, head=commit(repo), queue="true") == FULL
+
+
+def test_only_the_integrated_unrelated_frontend_delta_can_reduce_telegram(repo, tmp_path):
+    write(repo, "scripts/pr_check_scope.py", SCRIPT.read_text(encoding="utf-8"))
+    base = commit(repo)
+    write(repo, "frontend-hm/src/components/workspace/instances/execution-notice.tsx")
+    write(repo, "frontend-hm/tests/e2e/provider-support.spec.ts")
+    write(repo, "README.md")
+    head = commit(repo)
+    actual = workflow_outputs(repo, tmp_path, event="merge_group", base=base, head=head)
+    assert actual.pop("telegram_essential") is True
+    assert actual == {**dict.fromkeys(COMPONENTS, True), "specialized": ["e2e-tests.yml", "replay-e2e.yml"], "preview": "integration"}
+    assert "telegram_essential" not in workflow_outputs(repo, tmp_path, event="pull_request", base=base, head=head)
+    assert "telegram_essential" not in workflow_outputs(repo, tmp_path, event="merge_group", base=base, head=head, checkout="failure")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "frontend-hm/tests/e2e/telegram-bots.spec.ts",
+        "frontend-hm/src/components/workspace/telegram/bot-row.tsx",
+        "frontend-hm/src/core/telegram-bots/api.ts",
+        "frontend-hm/src/core/api/api-client.ts",
+        "frontend-hm/src/app/(auth)/login/page.tsx",
+        "frontend-hm/tests/fixtures/private.json",
+        "frontend-hm/package.json",
+        "backend/app/telegram_bots/adapter.py",
+        "backend/packages/harness/deerflow/persistence/base.py",
+        "backend/tests/test_telegram_supervisor.py",
+        ".github/telegram-extended.txt",
+        "scripts/telegram_ci.py",
+        "contracts/future.json",
+        "unknown",
+    ],
+)
+def test_mixed_or_sensitive_changes_keep_all_telegram_tests(repo, tmp_path, path):
+    write(repo, "scripts/pr_check_scope.py", SCRIPT.read_text(encoding="utf-8"))
+    write(repo, path)
+    base = commit(repo)
+    (repo / path).unlink()
+    write(repo, "frontend-hm/src/components/workspace/messages/new.tsx")
+    actual = workflow_outputs(repo, tmp_path, event="merge_group", base=base, head=commit(repo))
+    assert actual["backend"] is True and "telegram_essential" not in actual
+
+
+@pytest.mark.parametrize("path", ["frontend-hm/tests/e2e/telegram-bots.spec.ts", "frontend-hm/src/core/i18n/locales/en-US.ts"])
+def test_even_otherwise_narrow_paths_run_backend_for_direct_telegram_changes(repo, path):
+    write(repo, path, "const telegramBots = 1;\n")
+    base = commit(repo)
+    write(repo, path, "const labels = {};\n")
+    result = classify(repo, base, commit(repo))
+    assert result["backend"] and "telegram_essential" not in result
+
+
+@pytest.mark.parametrize(
+    "path,header",
+    [
+        ("frontend-hm/src/components/workspace/messages/web-page-links.tsx", 'import { link } from "@/core/telegram-bots/web-pages";'),
+        ("frontend-hm/src/core/i18n/locales/en-US.ts", "const copy = { telegramBots: {"),
+        ("frontend-hm/tests/e2e/channels.spec.ts", "const settings = {"),
+        ("frontend-hm/tests/fixtures/product-gateway.mjs", "const server = {"),
+    ],
+)
+def test_shared_integrations_and_sensitive_paths_stay_full(repo, tmp_path, path, header):
+    write(repo, "scripts/pr_check_scope.py", SCRIPT.read_text(encoding="utf-8"))
+    write(repo, path, header + "\n label: 'old'\n")
+    base = commit(repo)
+    write(repo, path, header + "\n label: 'new'\n")
+    actual = workflow_outputs(repo, tmp_path, event="merge_group", base=base, head=commit(repo))
+    assert actual["backend"] is True and "telegram_essential" not in actual
+
+
+def test_unrelated_changes_with_frontend_guidance_are_eligible_but_a_later_backend_change_is_not(repo, tmp_path):
+    write(repo, "scripts/pr_check_scope.py", SCRIPT.read_text(encoding="utf-8"))
+    write(repo, "frontend-hm/src/AGENTS.md", "See /telegram/ for the bot UI.\n")
+    base = commit(repo)
+    write(repo, "frontend-hm/src/AGENTS.md", "See /telegram/ for the bot UI.\nAnother rule.\n")
+    write(repo, "frontend-hm/src/components/workspace/scheduled-task-notices.tsx")
+    assert workflow_outputs(repo, tmp_path, event="merge_group", base=base, head=commit(repo))["telegram_essential"] is True
+    write(repo, "backend/app/gateway/middleware.py")
+    assert "telegram_essential" not in workflow_outputs(repo, tmp_path, event="merge_group", base=base, head=commit(repo))
