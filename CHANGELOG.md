@@ -7,9 +7,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.118] - 2026-12-13
+
 ### Workspace
 
-- Appearance supports named palettes and an account preference. The shipped palette retains the current light and dark colours and leaves the chooser hidden.
+- Offer Ask again on the newest reply. Earlier replies retain their available
+  copy and branch actions.
+- Explain when a new reply could not be started and return focus to the reply's
+  More button so the person can retry.
+
+### Assignments
+
+- Wait for a queued run to finish before starting the next follow-up.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.117.
+
+## [2.2.0+hartmesh.117] - 2026-12-13
+
+### Workspace
+
+- Keep scheduled-task notices visible when opening New chat or a conversation from the workspace.
+- Put the newest reply’s actions below its answer and returned files. Copy the whole reply and show the actions available for it.
+- Keep earlier message actions available on hover and keyboard focus on desktop, and remove hidden buttons from touch conversations.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.116.
+
+## [2.2.0+hartmesh.116] - 2026-12-13
+
+### Workspace
+
+- Keep the current message in view when opening a file beside a conversation.
+- Return keyboard focus to the message field after Stop, when the field is ready.
+- Keep setup guide actions reachable on short screens and give provider support links full-size press targets.
+- Keep feedback from a refused pin or submission beside the pressed control without reserving empty space.
+- Keep Send in view in New chat with a long draft and a scheduled-task notice.
+- Move focus to the replacement link after renewing a Telegram chat link. Keep focus on the renewal button if it fails.
+
+### Scheduled tasks
+
+- Keep unread notices visible when opening workspace pages. Fit notices inside the window and let readers scroll the last controls clear.
+- Keep the workspace menu in place while the Scheduled tasks list and detail scroll.
+- Focus the Scheduled tasks heading when a notice opens the list. Keep the notice visible if closing it fails.
+- Keep New chat starter cards and the message box in place when a notice appears or goes.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.115.
+
+## [2.2.0+hartmesh.115] - 2026-12-12
 
 ### Connections
 
@@ -18,6 +67,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Connections, switches, and saved setups for absent services are kept. Their connections read **Not available** until the service is restored in the pack and the Gateway is restarted.
 
 - Stored credentials are used only on their original service hosts. A changed host requires reconnecting or re-entering a client secret. The operator pack report lists the affected connections.
+
+### Workspace
+
+- Appearance supports named palettes and an account preference. The shipped palette retains the current light and dark colours and leaves the chooser hidden.
+- Settings groups Account, Appearance, Notifications, About, Telegram, and Memory. Account data downloads open in a sheet. Telegram setup guides people through linking their bot. Native Language and Category menus use the shared control height.
+- Sign-in explains connection problems and returns to the form when the server answers.
+- Keyboard focus follows an opened conversation file at the docked width. Recent chats show the synth and participant on their own line and report when loading fails.
+- Stop before the first reply and see the outcome in the conversation. A failed send retains the sent text and any newer typing. Refused conversation actions report the failure beside the control.
+
+### Scheduled tasks
+
+- Unread failures and product pauses are shown in one persistent workspace notice. A single notice opens its task. A combined notice marks the notices it represents as seen and opens the list. The menu shows a warning and the unread count.
+- Each person can have 20 enabled or running scheduled tasks by default. Existing tasks keep running if an installation reduces its limit. Configure the limit with `HARTMESH_ACTIVE_SCHEDULED_TASKS_PER_USER` in Compose or `scheduler.max_active_tasks_per_user` in the Gateway configuration. The supported range is 1 to 100.
+
+### Schema changes
+
+- Revision `0064_connection_issued_hosts` adds nullable `issued_hosts` JSON columns to `connection_clients` and `service_connections`. The Gateway records eligible existing credentials against their original service hosts. A new host requires reconnecting or entering the appropriate client secret again.
+- Revision `0065_scheduled_task_web_notices` adds nullable `web_notice` and `unrecorded_scheduled_failure` JSON columns to `scheduled_tasks`. Existing run history stays available and does not create unread notices. The new fields record failures that occur after the upgrade.
+
+### Configuration
+
+- Configuration version 71 adds the active scheduled-task limit. The Compose bundle applies its default when no override is set.
+
+## [2.2.0+hartmesh.114] - 2026-12-10
+
+### Connections
+
+- Operators can load a service catalogue from disk, check a candidate pack against stored connections, and review its revision and problems at startup. Installations without a pack continue to use the packaged catalogue.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.113.
 
 ## [2.2.0+hartmesh.113] - 2026-12-09
 
