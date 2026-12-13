@@ -92,6 +92,8 @@ function isStorageReason(
 export function ExecutionNotice({
   reason,
   message,
+  announce = true,
+  operatorHoldMessage,
   memberHelp,
   administrator,
   provider,
@@ -103,6 +105,8 @@ export function ExecutionNotice({
 }: {
   reason: StorageReason | ExecutionReason | null;
   message?: string;
+  announce?: boolean;
+  operatorHoldMessage?: string;
   memberHelp?: string;
   administrator: boolean;
   provider?: string | null;
@@ -126,7 +130,7 @@ export function ExecutionNotice({
       sentence = t.agentInstances.filesBusy(agentName);
       plain = true;
     } else if (reason === "operator-hold") {
-      sentence = unavailable.agentsPaused(name);
+      sentence = operatorHoldMessage ?? unavailable.agentsPaused(name);
       plain = true;
     } else if (reason === "agents-none") {
       sentence = t.sidebar.synthsOff;
@@ -176,7 +180,7 @@ export function ExecutionNotice({
           : null;
   }
   return (
-    <div className="space-y-2 text-sm" role="alert">
+    <div className="space-y-2 text-sm" role={announce ? "alert" : undefined}>
       <p>{sentence}</p>
       {agentsWait && <p>{unavailable.agentsWait}</p>}
       {!plain &&

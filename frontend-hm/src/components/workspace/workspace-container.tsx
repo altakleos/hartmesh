@@ -31,9 +31,11 @@ export function WorkspaceHeader({
   className,
   children,
   breadcrumbSection,
+  backLink,
   ...props
 }: React.ComponentProps<"header"> & {
   breadcrumbSection?: { label: string; href: string };
+  backLink?: React.ReactNode;
 }) {
   const { t } = useI18n();
   const pathname = usePathname();
@@ -62,7 +64,7 @@ export function WorkspaceHeader({
     <header
       className={cn(
         "top-0 right-0 left-0 z-20 flex shrink-0 items-center justify-between gap-2 border-b backdrop-blur-sm transition-[width,height] ease-out",
-        title
+        title || backLink
           ? "h-14"
           : "h-16 group-has-data-[collapsible=icon]/sidebar-wrapper:h-12",
         className,
@@ -71,69 +73,73 @@ export function WorkspaceHeader({
     >
       <div className="flex min-w-0 items-center gap-2 px-2 sm:px-4">
         <SidebarTrigger />
-        {title ? (
-          <Title className="min-w-0 truncate text-sm font-medium">
-            {title}
-          </Title>
-        ) : (
-          <Breadcrumb>
-            <BreadcrumbList>
-              {segments?.[0] && (
-                <BreadcrumbItem className="hidden md:block">
-                  {segments[1] === "agents" ? (
-                    // Custom agents are reached from Settings, which is a dialog.
-                    <span>{t.settings.title}</span>
-                  ) : (
-                    <BreadcrumbLink asChild>
-                      <Link href={`/${segments[0]}`}>
-                        {nameOfSegment(segments[0], t)}
-                      </Link>
-                    </BreadcrumbLink>
-                  )}
-                </BreadcrumbItem>
-              )}
-              {segments?.[1] && (
-                <>
-                  <BreadcrumbSeparator className="hidden md:block" />
-                  <BreadcrumbItem>
-                    {segments.length >= 2 ? (
+        {backLink ??
+          (title ? (
+            <Title className="min-w-0 truncate text-sm font-medium">
+              {title}
+            </Title>
+          ) : (
+            <Breadcrumb>
+              <BreadcrumbList>
+                {segments?.[0] && (
+                  <BreadcrumbItem className="hidden md:block">
+                    {segments[1] === "agents" ? (
+                      // Custom agents are reached from Settings, which is a dialog.
+                      <span>{t.settings.title}</span>
+                    ) : (
                       <BreadcrumbLink asChild>
-                        <Link
-                          href={
-                            breadcrumbSection?.href ??
-                            `/${segments[0]}/${segments[1]}`
-                          }
-                        >
-                          {breadcrumbSection?.label ??
-                            nameOfSegment(segments[1], t)}
+                        <Link href={`/${segments[0]}`}>
+                          {nameOfSegment(segments[0], t)}
                         </Link>
                       </BreadcrumbLink>
-                    ) : (
-                      <BreadcrumbPage>
-                        {breadcrumbSection?.label ??
-                          nameOfSegment(segments[1], t)}
-                      </BreadcrumbPage>
                     )}
                   </BreadcrumbItem>
-                </>
-              )}
-              {segments?.[1] === "synths" && pathname?.endsWith("/company") && (
-                <>
-                  <BreadcrumbSeparator />
-                  <BreadcrumbItem>
-                    <BreadcrumbPage>{t.synths.company.title}</BreadcrumbPage>
-                  </BreadcrumbItem>
-                </>
-              )}
-              {children && (
-                <>
-                  <BreadcrumbSeparator />
-                  {children}
-                </>
-              )}
-            </BreadcrumbList>
-          </Breadcrumb>
-        )}
+                )}
+                {segments?.[1] && (
+                  <>
+                    <BreadcrumbSeparator className="hidden md:block" />
+                    <BreadcrumbItem>
+                      {segments.length >= 2 ? (
+                        <BreadcrumbLink asChild>
+                          <Link
+                            href={
+                              breadcrumbSection?.href ??
+                              `/${segments[0]}/${segments[1]}`
+                            }
+                          >
+                            {breadcrumbSection?.label ??
+                              nameOfSegment(segments[1], t)}
+                          </Link>
+                        </BreadcrumbLink>
+                      ) : (
+                        <BreadcrumbPage>
+                          {breadcrumbSection?.label ??
+                            nameOfSegment(segments[1], t)}
+                        </BreadcrumbPage>
+                      )}
+                    </BreadcrumbItem>
+                  </>
+                )}
+                {segments?.[1] === "synths" &&
+                  pathname?.endsWith("/company") && (
+                    <>
+                      <BreadcrumbSeparator />
+                      <BreadcrumbItem>
+                        <BreadcrumbPage>
+                          {t.synths.company.title}
+                        </BreadcrumbPage>
+                      </BreadcrumbItem>
+                    </>
+                  )}
+                {children && (
+                  <>
+                    <BreadcrumbSeparator />
+                    {children}
+                  </>
+                )}
+              </BreadcrumbList>
+            </Breadcrumb>
+          ))}
       </div>
     </header>
   );

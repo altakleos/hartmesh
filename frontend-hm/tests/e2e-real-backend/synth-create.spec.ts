@@ -16,18 +16,28 @@ for (const sharing of ["private", "shared"] as const)
       .getByRole("button", { name: enUS.synths.list.new, exact: true })
       .first()
       .click();
-    const dialog = page.getByRole("dialog");
-    const submit = dialog.getByRole("button", {
+    await expect(page).toHaveURL(/\/workspace\/synths\/new$/);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    const submit = page.getByRole("button", {
       name: copy.submit,
       exact: true,
     });
-    await expect(submit).toBeDisabled();
-    await dialog.getByRole("button", { name: /Research Explore/ }).click();
-    await dialog.getByLabel(copy.name, { exact: true }).fill("Researcher");
+    await expect(submit).toBeEnabled();
+    await submit.click();
+    await expect(page.getByText(copy.nameRequired)).toBeVisible();
+    await expect(page.getByText(copy.sharingRequired)).toBeVisible();
+    await page.getByRole("button", { name: copy.examples }).click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: /Research Explore/ })
+      .click();
+    await page.getByLabel(copy.name, { exact: true }).fill("Researcher");
     const brief = "Research carefully. Ask before changing files.";
-    await dialog.getByLabel(copy.brief, { exact: true }).fill(brief);
-    await expect(submit).toBeDisabled();
-    await dialog
+    await page.getByLabel(copy.brief, { exact: true }).fill(brief);
+    await submit.click();
+    await expect(page.getByText(copy.sharingRequired)).toBeVisible();
+    expect(state.creations).toHaveLength(0);
+    await page
       .getByRole("radio", { name: new RegExp(copy.sharing[sharing].label) })
       .check();
     await submit.click();
@@ -37,9 +47,9 @@ for (const sharing of ["private", "shared"] as const)
     await expect(
       page.getByRole("heading", { name: "Researcher is ready" }),
     ).toBeVisible();
-    await expect(page.getByRole("textbox").first()).toHaveValue(
-      /Hello Researcher/,
-    );
+    const message = page.getByRole("textbox").first();
+    await expect(message).toHaveValue(/Hello Researcher/);
+    await expect(message).toBeFocused();
     expect(state.creations[0]).toMatchObject({
       name: "Researcher",
       sharing,
@@ -47,4 +57,6 @@ for (const sharing of ["private", "shared"] as const)
     });
     expect(state.runs).toBe(0);
     expect(state.executionStarts).toEqual([]);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/workspace\/synths$/);
   });

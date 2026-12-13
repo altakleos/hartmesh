@@ -412,11 +412,8 @@ export interface Translations {
     interruptedByService: string;
     create: {
       nameInvalid: string;
-      roleHeading: (name: string) => string;
-      roleHeadingUnnamed: string;
       roleBlank: string;
       roleBlankDescription: string;
-      rolesNone: string;
       rolesFailed: string;
       replaceBrief: string;
       keepBrief: string;
@@ -644,8 +641,22 @@ export interface Translations {
       namePlaceholder: string;
       nameHelp: string;
       brief: string;
-      /** An empty name is the field the person has not filled yet. */
-      briefHelp: (name: string) => string;
+      introduction: string;
+      briefOptional: string;
+      briefPurpose: string;
+      briefHelp: string;
+      examples: string;
+      exampleNamed: (name: string) => string;
+      examplesHelp: string;
+      replaceHelp: string;
+      nameRequired: string;
+      sharingRequired: string;
+      leaveTitle: string;
+      leaveHelp: string;
+      keepEditing: string;
+      leave: string;
+      refused: (name: string) => string;
+      kept: string;
       sharing: {
         label: string;
         private: { label: string; help: string };
@@ -654,7 +665,7 @@ export interface Translations {
       };
       briefSuggestion: string;
       briefSuggestionHelp: string;
-      filesNote: (name: string) => string;
+      filesNote: string;
       submit: string;
       progress: (name: string) => string;
       lost: (name: string) => string;

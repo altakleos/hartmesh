@@ -499,20 +499,17 @@ export function createEnUS(product: string): Translations {
         "That is not a memory export. Paste the text of a file made with Export memory.",
       create: {
         nameInvalid: "Use a name of 1 to 128 characters.",
-        roleHeading: (name) => `What will ${name} do?`,
-        roleHeadingUnnamed: "What will this synth do?",
         roleBlank: "Blank brief",
         roleBlankDescription: "Describe the role yourself.",
-        rolesNone: "No ready-made roles are set up. Describe the role below.",
         rolesFailed:
           "The ready-made roles could not be loaded. Describe the role below, or try again.",
-        replaceBrief: "Replace the brief you edited with this role's brief?",
+        replaceBrief: "Replace the brief you edited?",
         keepBrief: "Keep your brief",
-        useRoleBrief: "Use the role's brief",
+        useRoleBrief: "Use the example's brief",
         briefPlaceholder:
           "Describe the role in a few sentences: what to do, what to keep, and when to ask a person.",
         briefTooLong: "The brief is too long. Keep it to 65,536 characters.",
-        slow: "This is taking longer than usual. Keep this window open.",
+        slow: "This is taking longer than usual. Keep this page open.",
         briefFailed: "The brief could not be saved. Try again.",
       },
       filesBusy: (name) =>
@@ -765,11 +762,26 @@ export function createEnUS(product: string): Translations {
         namePlaceholder: "For example: Reporting analyst",
         nameHelp: "The name people see wherever this synth appears.",
         brief: "Brief",
-        briefHelp: (name) => {
-          const start = name.length ? name : "The synth";
-          const inside = name.length ? name : "the synth";
-          return `${start}'s standing instructions: what it is responsible for and how it works. They also guide what ${inside} remembers. A line that only says not to pass something on does not keep ${inside} from remembering it. If you want something not remembered, say so in the brief. You can change them later on ${inside}'s Settings tab.`;
-        },
+        introduction:
+          "A synth is an AI colleague with a name, a brief, a memory and its own files.",
+        briefOptional: "(you can leave it empty)",
+        briefPurpose:
+          "Its standing instructions: what it is responsible for and how it works.",
+        briefHelp:
+          "The brief also guides what the synth remembers. A line that only says not to pass something on does not keep the synth from remembering it. If you want something not remembered, say so in the brief. You can change the brief later.",
+        examples: "Start from an example",
+        exampleNamed: (name) => `Example: ${name}`,
+        examplesHelp: "An example fills the brief. You can change every word.",
+        replaceHelp:
+          "The example's brief takes the place of what you wrote. What you wrote is not kept.",
+        nameRequired: "Type a name for this synth.",
+        sharingRequired: "Choose who will use it.",
+        leaveTitle: "Leave without creating the synth?",
+        leaveHelp: "What you typed is not kept.",
+        keepEditing: "Keep editing",
+        leave: "Leave",
+        refused: (name) => `${name} was not created.`,
+        kept: "What you typed is kept here.",
         sharing: {
           label: "Who will use it?",
           private: {
@@ -778,7 +790,7 @@ export function createEnUS(product: string): Translations {
           },
           shared: {
             label: "Me and colleagues",
-            help: "A shared synth. You choose the colleagues who use it, now or later. It remembers what it learns from everyone and may use it with any of them. An administrator sees its name and owner and can change its owner.",
+            help: "A shared synth. You choose the colleagues once it is created, and can change them at any time. It remembers what it learns from everyone and may use it with any of them. An administrator sees its name and owner and can change its owner. It can never be made private.",
           },
           permanent: "You cannot change this later.",
         },
@@ -786,8 +798,8 @@ export function createEnUS(product: string): Translations {
           "Keep to yourself what a person tells you about themselves or about a colleague, unless they would clearly expect you to pass it on.",
         briefSuggestionHelp:
           "The first sentence is a suggestion: keep it, change it or delete it. The synth follows what its brief says about what to keep to itself. It is an instruction, not a lock.",
-        filesNote: (name) =>
-          `${name.length ? name : "The synth"} gets none of your files. You attach the ones it needs.`,
+        filesNote:
+          "A new synth gets none of your files. You attach the ones it needs.",
         submit: "Create synth",
         progress: (name) => `Creating ${name}…`,
         lost: (name) =>

@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-query";
 import { ChevronRight, Info, Pause, Plus, TriangleAlert } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
@@ -46,10 +47,10 @@ import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
 
 import { AgentAvatar } from "./agent-avatar";
-import { CreateSynthDialog } from "./create-agent";
 import { DeletedAgentNotice } from "./deleted-agent-notice";
 import { ExecutionNotice, ProviderSupportLink } from "./execution-notice";
 import { ShareDialog } from "./share-dialog";
+import { useSynthCreationPause } from "./synth-creation-pause";
 import { UnfinishedCard } from "./unfinished-card";
 
 export function SynthList() {
@@ -122,13 +123,13 @@ function ScopedSynthList() {
   const enabled = feature.known && feature.enabled && canRead;
   const administrator = feature.administrator === true;
   const showProvider = user?.system_role === "admin";
-  const [creating, setCreating] = useState(false);
+  const router = useRouter();
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [tooMany, setTooMany] = useState(false);
   const [noSelection, setNoSelection] = useState(false);
   const [sharing, setSharing] = useState<SynthView[] | null>(null);
-  const [noStorage, setNoStorage] = useState(false);
+  const { noRoom: noStorage } = useSynthCreationPause();
   const hintId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const startSelection = useRef<HTMLButtonElement>(null);
@@ -201,12 +202,6 @@ function ScopedSynthList() {
   });
 
   useEffect(() => {
-    if (!noStorage) return;
-    const timer = setTimeout(() => setNoStorage(false), 60_000);
-    return () => clearTimeout(timer);
-  }, [noStorage]);
-
-  useEffect(() => {
     if (sharing) return;
     if (returnFocus.current) {
       returnFocus.current = false;
@@ -219,14 +214,14 @@ function ScopedSynthList() {
   }, [selecting, sharing]);
 
   useEffect(() => {
-    if (creating || !minePages || mineList.isFetching || !user) return;
+    if (!minePages || mineList.isFetching || !user) return;
     const remembered = readCreation(user.id);
     if (
       remembered &&
       !unfinished.some((entry) => matchesCreation(remembered, entry))
     )
       clearCreation(user.id);
-  }, [creating, minePages, mineList.isFetching, user, unfinished]);
+  }, [minePages, mineList.isFetching, user, unfinished]);
 
   let state: CreateState;
   if (feature.isLoading) state = "loading";
@@ -542,7 +537,8 @@ function ScopedSynthList() {
                             }
                             className="min-w-33 gap-2.5 px-4 font-semibold aria-disabled:opacity-50"
                             onClick={() => {
-                              if (canCreate) setCreating(true);
+                              if (canCreate)
+                                router.push("/workspace/synths/new");
                             }}
                           >
                             <Plus aria-hidden />
@@ -648,13 +644,6 @@ function ScopedSynthList() {
           </div>
         </footer>
       )}
-      <CreateSynthDialog
-        open={creating}
-        onOpenChange={setCreating}
-        onNoStorage={() => setNoStorage(true)}
-        providerName={provider}
-        supportURL={showProvider ? branding.supportURL : null}
-      />
       {sharing && (
         <ShareDialog
           synths={sharing}

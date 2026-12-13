@@ -89,7 +89,7 @@ test.describe("Workspace smoke", { tag: "@workspace-smoke" }, () => {
     await expectComposerPressable(page);
   });
 
-  test("the New synth dialog keeps the completed form's button reachable", async ({
+  test("the New synth page keeps the completed form's button reachable", async ({
     page,
   }) => {
     await setupAgents(page, { empty: true });
@@ -99,19 +99,23 @@ test.describe("Workspace smoke", { tag: "@workspace-smoke" }, () => {
       .first()
       .click();
     const copy = enUS.synths.create;
-    const dialog = page.getByRole("dialog");
-    const name = dialog.getByLabel(copy.name, { exact: true });
-    await expect(dialog).toBeVisible();
+    await expect(page).toHaveURL(/\/workspace\/synths\/new$/);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    const name = page.getByLabel(copy.name, { exact: true });
     await expect(name).toBeVisible();
-    await dialog.getByRole("button", { name: /Research Explore/ }).click();
+    await page.getByRole("button", { name: copy.examples }).click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: /Research Explore/ })
+      .click();
     await name.fill("Researcher");
-    await dialog
+    await page
       .getByLabel(copy.brief, { exact: true })
       .fill("Research carefully. Ask before changing files.");
-    await dialog
+    await page
       .getByRole("radio", { name: new RegExp(copy.sharing.private.label) })
       .check();
-    await dialog
+    await page
       .getByRole("button", { name: copy.submit, exact: true })
       .click({ trial: true });
     await expectNoHorizontalOverflow(page);

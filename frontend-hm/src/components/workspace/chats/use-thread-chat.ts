@@ -32,7 +32,7 @@ export function useThreadChat() {
   // schedules a reset when window.location is stale during render.
   const actualPathname =
     typeof window === "undefined" ? pathname : window.location.pathname;
-  const isNewPath = actualPathname.endsWith("/new");
+  const isNewPath = actualPathname.endsWith("/chats/new");
   const newThreadIdRef = useRef<string | null>(
     threadIdFromPath === "new" ? uuid() : null,
   );
@@ -60,7 +60,7 @@ export function useThreadChat() {
   }, []);
 
   useEffect(() => {
-    if (pathname.endsWith("/new")) {
+    if (pathname.endsWith("/chats/new")) {
       const nextThreadId = newThreadIdRef.current ?? uuid();
       newThreadIdRef.current = nextThreadId;
       setIsNewThreadState(true);

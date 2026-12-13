@@ -123,6 +123,9 @@ together with Shared storage and the publication database when backing up or res
 [Synths](docs/AGENT_EXECUTION.md) have their own persistent storage and a brief.
 A synth card opens the synth from anywhere on the card. Open **Share several**
 under **Mine** to add or remove people on several shared synths at once.
+Open **New synth** from the Synths list to choose a name, who can use it, and an
+optional brief. The form keeps what you entered if creation fails and opens the
+first conversation when it succeeds.
 A private synth is for its owner. The owner of a shared synth can give colleagues
 access. A shared synth can keep working for those colleagues while it has no owner. The opt-in management
 API supports inspection, generation-checked rename and instance conversations.

@@ -6,9 +6,10 @@ const state = rs.hoisted(() => ({
   permissions: ["agents:read", "agents:write"],
   query: "",
   role: "user",
+  push: rs.fn(),
 }));
 rs.mock("next/navigation", () => ({
-  useRouter: () => ({ push: rs.fn() }),
+  useRouter: () => ({ push: state.push }),
   usePathname: () => "/workspace/synths",
   useSearchParams: () => new URLSearchParams(state.query),
 }));
@@ -41,10 +42,6 @@ rs.mock("@/components/workspace/person-name", () => ({
 }));
 rs.mock("@/components/workspace/people-picker", () => ({
   PeoplePicker: () => null,
-}));
-rs.mock("@/components/workspace/instances/create-agent", () => ({
-  CreateSynthDialog: ({ open }: { open: boolean }) =>
-    open ? <p>Creation dialog</p> : null,
 }));
 rs.mock("@/core/agent-instances/synths", { spy: true });
 rs.mock("@/core/agent-instances/api", { spy: true });
@@ -290,11 +287,11 @@ test("a list that cannot be read says so and reads again", async () => {
   expect(document.body.textContent).not.toContain("private");
 });
 
-test("everyone who may create opens the dialog, and nobody else has the button", async () => {
+test("everyone who may create opens the creation page, and nobody else has the button", async () => {
   const view = show();
   await screen.findByText(copy.list.allowance(2, 5));
   fireEvent.click(newButton());
-  expect(screen.getByText("Creation dialog")).toBeDefined();
+  expect(state.push).toHaveBeenCalledWith("/workspace/synths/new");
   view.unmount();
   state.permissions = ["agents:read"];
   show();
