@@ -209,9 +209,7 @@ describe("shared feature discovery", () => {
     app.rerender(<App client={client} show={false} />);
     mockedFetch.mockImplementation(async () => Response.json(response));
     app.rerender(<App client={client} />);
-    await waitFor(() =>
-      expect(state().branding.isLoading).toBe(false),
-    );
+    await waitFor(() => expect(state().branding.isLoading).toBe(false));
     expect(mockedFetch).toHaveBeenCalledTimes(4);
     expect(state().developer).toBe(false);
   });
@@ -220,9 +218,7 @@ describe("shared feature discovery", () => {
     const client = newClient();
     mockedFetch.mockImplementation(async () => Response.json(response));
     const app = render(<App client={client} />);
-    await waitFor(() =>
-      expect(state().branding.isLoading).toBe(false),
-    );
+    await waitFor(() => expect(state().branding.isLoading).toBe(false));
     app.rerender(<App client={client} show={false} />);
     mockedFetch.mockRejectedValue(new Error("Offline"));
     app.rerender(<App client={client} />);
