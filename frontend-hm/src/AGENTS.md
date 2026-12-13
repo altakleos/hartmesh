@@ -1,19 +1,20 @@
 ### Data Flow
 
-Chat stream HTTP 5xx failures show localized retry guidance with the status code.
-Retain current agent/storage refusal handling and captured draft restoration;
-never log arbitrary server response bodies for this presentation. Generic send
-failures are reported once by the still-owned admission catch or SDK callback;
-retain pending-attempt/view fences and the upload path's existing notice owner.
+Localize chat stream 5xx retry guidance with its status. Preserve agent and
+storage refusals and captured drafts. Never log raw response bodies. The owning
+admission catch or SDK callback reports a generic send failure once. Keep the
+pending-attempt and view fences and the upload notice owner.
 
-These contracts belong to Hartmesh's `frontend-hm/src/`. Keep API/stream
-clients and application assets in this app; the upstream `frontend/` snapshot
-is not a dependency. Existing shared fixtures under `contracts/` remain the
+Keep API, stream clients and assets in `frontend-hm/src/`, independent of the
+upstream `frontend/` snapshot. Shared fixtures in `contracts/` remain the
 cross-language contract.
 
 `selectStorageState` fails closed on missing/malformed/current failed discovery.
 `selectTelegram` does too: a Telegram control that cannot work stays shown with its
 sentence, and a bot token is never kept in state after its request.
+Map scheduled-task refusals through the tested locale table. Show server detail
+for designated cases or fallback.
+
 File refusals map a nested 503 `reason` before its `message`; HTTP 507 uses the
 root refusal envelope. Keep localized readiness/support and account retirement;
 no customer-facing storage notice exposes byte capacities or pool terminology.
