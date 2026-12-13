@@ -26,7 +26,7 @@ import {
 import { awaitAbortable } from "@/core/api/abort";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
-import { usePublicProvider } from "@/core/product/context";
+import { usePublicProvider } from "@/core/product/provider-presentation";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 
 import { HandOverDialog } from "./hand-over-dialog";

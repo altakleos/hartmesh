@@ -68,16 +68,13 @@ import { WorkspaceSessionGate } from "@/components/workspace/workspace-session-g
 import type { FeaturesResponse } from "@/core/features";
 import { useBranding, useDocumentTitle } from "@/core/features/hooks";
 import { useProductName } from "@/core/i18n/context";
-import {
-  RuntimeProductProvider,
-  ProviderIdentity,
-  ProductLogo,
-} from "@/core/product/context";
+import { RuntimeProductProvider, ProductLogo } from "@/core/product/context";
 import {
   parseProductIdentity,
   DEFAULT_IDENTITY,
   type ProductIdentity,
 } from "@/core/product/identity";
+import { ProviderIdentity } from "@/core/product/provider-presentation";
 import { APP_VERSION } from "@/version";
 
 const png = "data:image/png;base64,iVBORw0KGgo=";

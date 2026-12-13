@@ -74,7 +74,7 @@ import { useFrontendExtensions } from "@/core/extensions/hooks";
 import { useCustomerAdministration } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 import { findToolCallResult } from "@/core/messages/utils";
-import { usePublicProvider } from "@/core/product/context";
+import { usePublicProvider } from "@/core/product/provider-presentation";
 import { installSkill, SkillRequestError } from "@/core/skills/api";
 import {
   canBrowserPreviewFile,

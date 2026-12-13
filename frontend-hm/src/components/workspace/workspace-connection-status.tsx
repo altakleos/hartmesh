@@ -2,7 +2,7 @@
 
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18nContext } from "@/core/i18n/context";
-import { ProviderIdentity } from "@/core/product/context";
+import { ProviderIdentity } from "@/core/product/provider-presentation";
 import { cn } from "@/lib/utils";
 
 export function WorkspaceConnectionStatus() {

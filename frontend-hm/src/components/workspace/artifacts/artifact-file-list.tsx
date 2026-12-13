@@ -20,7 +20,7 @@ import { useArtifactFileReceipts } from "@/core/artifacts/file-receipts";
 import { urlOfArtifact } from "@/core/artifacts/utils";
 import { useCustomerAdministration } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
-import { usePublicProvider } from "@/core/product/context";
+import { usePublicProvider } from "@/core/product/provider-presentation";
 import { installSkill, SkillRequestError } from "@/core/skills/api";
 import { isStaticWebsiteOnly } from "@/core/static-mode";
 import { getFileIcon, getFileName } from "@/core/utils/files";

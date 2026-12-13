@@ -44,7 +44,7 @@ import {
   parseMCPServerDefinition,
 } from "@/core/mcp/parse";
 import type { MCPServerConfig } from "@/core/mcp/types";
-import { usePublicProvider } from "@/core/product/context";
+import { usePublicProvider } from "@/core/product/provider-presentation";
 import { env } from "@/env";
 
 import { ConnectionForm } from "./connection-form";

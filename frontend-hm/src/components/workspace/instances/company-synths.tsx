@@ -41,7 +41,7 @@ import { useAuth } from "@/core/auth/AuthProvider";
 import { useAgentInstances, useDocumentTitle } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
 import type { Person } from "@/core/people/api";
-import { usePublicProvider } from "@/core/product/context";
+import { usePublicProvider } from "@/core/product/provider-presentation";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 
 const PAGE = 100;

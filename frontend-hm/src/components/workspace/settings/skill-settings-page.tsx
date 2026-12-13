@@ -28,7 +28,7 @@ import { useAuth } from "@/core/auth/AuthProvider";
 import { STATIC_WEBSITE_USER } from "@/core/auth/static-user";
 import { useCustomerAdministration } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
-import { usePublicProvider } from "@/core/product/context";
+import { usePublicProvider } from "@/core/product/provider-presentation";
 import {
   formatSkillSecurityFindings,
   MAX_SKILL_ARCHIVE_UPLOAD_BYTES,
