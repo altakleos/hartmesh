@@ -79,14 +79,15 @@ test("the page shows Working now and never what on or for whom", async ({
   await expect(page.getByText("Working now", { exact: true })).toBeVisible();
 });
 
-test("the breadcrumb of a synth returns to the list", async ({ page }) => {
+test("the Back to Synths link returns to the list", async ({ page }) => {
   await setupAgents(page);
   await detail(page, "conversations");
-  const breadcrumb = page.getByRole("navigation", { name: "breadcrumb" });
-  await expect(
-    breadcrumb.getByRole("link", { name: "Synths", exact: true }),
-  ).toHaveAttribute("href", "/workspace/synths");
-  await expect(breadcrumb).not.toContainText("Agent instances");
+  const workspace = page.locator("#workspace-content");
+  const back = workspace.getByRole("link", { name: "Synths", exact: true });
+  await expect(back).toHaveAttribute("href", "/workspace/synths");
+  await expect(workspace).not.toContainText("Agent instances");
+  await back.click();
+  await expect(page).toHaveURL(/\/workspace\/synths$/);
 });
 
 for (const old of ["/workspace/assistants", "/workspace/employees"])

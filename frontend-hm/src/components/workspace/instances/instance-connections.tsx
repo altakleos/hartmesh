@@ -69,7 +69,7 @@ export function ConnectionDisclosure({
     <>
       <button
         type="button"
-        className="block max-w-full truncate text-left text-xs underline underline-offset-2"
+        className="control-target block max-w-full text-left text-sm wrap-anywhere underline underline-offset-2"
         onClick={() => setOpen(true)}
       >
         {copy.active(instance.name, names.join(", "))}

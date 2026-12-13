@@ -367,7 +367,9 @@ test("a person with shared access can read company connections but cannot manage
   await screen.findByText(
     copy.connections.companyReadOnly("Researcher", "Kim", "Notes"),
   );
-  expect(screen.queryAllByRole("button")).toHaveLength(0);
+  expect(
+    screen.getAllByRole("button").map((button) => button.textContent),
+  ).toEqual([enUS.agentInstances.connections.active("Researcher", "Notes")]);
   expect(screen.queryAllByRole("textbox")).toHaveLength(0);
   expect(screen.queryAllByRole("switch")).toHaveLength(0);
   expect(synths.getSynthDefinition).not.toHaveBeenCalled();

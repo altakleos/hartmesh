@@ -1,14 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { ConversationMessageResults } from "@/components/workspace/conversation-message-results";
-import {
-  ConversationLink,
-  ConversationTitleResults,
-} from "@/components/workspace/conversation-title-results";
+import { ConversationLink } from "@/components/workspace/conversation-link";
 import { VirtualThreadList } from "@/components/workspace/thread-list-virtualizer";
 import {
   WorkspaceBody,
@@ -26,6 +30,22 @@ import {
   pathOfThread,
   titleOfThread,
 } from "@/core/threads/utils";
+
+const ConversationTitleResults = lazy(() =>
+  import("@/components/workspace/conversation-title-results").then(
+    (module) => ({
+      default: module.ConversationTitleResults,
+    }),
+  ),
+);
+
+const ConversationMessageResults = lazy(() =>
+  import("@/components/workspace/conversation-message-results").then(
+    (module) => ({
+      default: module.ConversationMessageResults,
+    }),
+  ),
+);
 
 export default function ChatsPage() {
   const { user } = useAuth();
@@ -64,6 +84,11 @@ function ChatList({ messageSearch }: { messageSearch: boolean }) {
     : t.chats.searchTitles;
   const isSearching = query.length > 0;
   const staticDemo = isStaticWebsiteOnly();
+  const searching = (
+    <p role="status" className="text-muted-foreground p-4">
+      {t.chats.searching}
+    </p>
+  );
 
   useDocumentTitle(t.pages.chats, t.pages.appName);
 
@@ -131,19 +156,28 @@ function ChatList({ messageSearch }: { messageSearch: boolean }) {
                           {t.chats.conversations}
                         </h2>
                       )}
-                      <ConversationTitleResults
-                        key={query}
-                        query={query}
-                        knownThreads={threadListModel.byId}
-                      />
+                      <Suspense fallback={searching}>
+                        <ConversationTitleResults
+                          key={query}
+                          query={query}
+                          knownThreads={threadListModel.byId}
+                        />
+                      </Suspense>
                     </section>
                     {showMessages && (
-                      <ConversationMessageResults
-                        key={query}
-                        query={query}
-                        onUnavailable={retireMessageResults}
-                        precedingSection={titleSection}
-                      />
+                      <section aria-label={t.chats.messages}>
+                        <h2 className="px-4 pt-4 font-medium">
+                          {t.chats.messages}
+                        </h2>
+                        <Suspense fallback={searching}>
+                          <ConversationMessageResults
+                            key={query}
+                            query={query}
+                            onUnavailable={retireMessageResults}
+                            precedingSection={titleSection}
+                          />
+                        </Suspense>
+                      </section>
                     )}
                   </>
                 ) : (

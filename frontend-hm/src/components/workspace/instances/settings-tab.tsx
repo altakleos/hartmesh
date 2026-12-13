@@ -12,21 +12,31 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { TelegramInstanceNote } from "@/components/workspace/telegram/instance-controls";
+import {
+  TelegramInstanceConnect,
+  TelegramInstanceNote,
+  TelegramInstanceState,
+  useInstanceTelegram,
+} from "@/components/workspace/telegram/instance-controls";
 import { TelegramPolicySection } from "@/components/workspace/telegram/policy-section";
 import { readSynthAddress } from "@/core/agent-instances/addresses";
 import * as api from "@/core/agent-instances/api";
 import { agentBlock } from "@/core/agent-instances/presentation";
 import { isOwner } from "@/core/agent-instances/synths";
 import { awaitAbortable } from "@/core/api/abort";
-import { useAgentInstances } from "@/core/features";
+import { useAgentInstances, useTelegram } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
+import { telegramNeedsCompanySetup } from "@/core/telegram-bots/rows";
 
 import { AgentAvailabilityNotice } from "./agent-header";
 import { BriefSettings } from "./brief-settings";
 import { DeleteAgentDialog } from "./delete-agent-dialog";
-import { ConnectionsReadOnly, OwnerConnections } from "./instance-connections";
+import {
+  ConnectionDisclosure,
+  ConnectionsReadOnly,
+  OwnerConnections,
+} from "./instance-connections";
 import {
   LifecycleFailure,
   useLifecycleActions,
@@ -65,29 +75,41 @@ function Section({
   );
 }
 
-export function SettingsTab() {
+export function SettingsTab({ brief }: { brief?: string }) {
   const { instance } = useLifecycleActions();
-  return isOwner(instance) ? <OwnerSettings /> : <SharedSettings />;
+  return isOwner(instance) ? (
+    <OwnerSettings />
+  ) : (
+    <SharedSettings brief={brief} />
+  );
 }
 
 /** People with shared access manage their own service grants here. */
-function SharedSettings() {
+function SharedSettings({ brief }: { brief?: string }) {
   const { instance, refresh } = useLifecycleActions();
   const { t } = useI18n();
   const copy = t.agentInstances;
   return (
     <section className="space-y-5">
       <h2 className="text-lg font-medium">{copy.tabs.settings}</h2>
+      {brief !== undefined && (
+        <section className="space-y-2">
+          <h3 className="text-lg font-medium">{t.synths.create.brief}</h3>
+          <p className="wrap-anywhere whitespace-pre-wrap">{brief}</p>
+        </section>
+      )}
       <Section id="people">
         <PeopleSection instance={instance} changed={() => void refresh()} />
       </Section>
       <Section id="connections" heading={copy.connections.heading}>
         <ConnectionsReadOnly instance={instance} />
+        <SettingsConnectionDisclosure />
       </Section>
       <Section id="my-connections" heading={t.connections.synth.heading}>
         <PersonalConnections instance={instance} />
       </Section>
       <p>{copy.settings.automatic(instance.name)}</p>
+      <SettingsTelegram />
     </section>
   );
 }
@@ -195,6 +217,7 @@ function OwnerSettings() {
       </Section>
       {feature.connections && (
         <Section id="connections" heading={copy.connections.heading}>
+          <SettingsConnectionDisclosure />
           <OwnerConnections instance={instance} disabled={actions.busy} />
         </Section>
       )}
@@ -208,9 +231,7 @@ function OwnerSettings() {
           switchDisabled={unavailable || unconfirmed}
         />
       </Section>
-      <Section id="telegram">
-        <TelegramPolicySection instance={instance} />
-      </Section>
+      <SettingsTelegram owner />
       <div className="flex flex-wrap gap-2">
         {instance.status === "active" && (
           <Button
@@ -246,6 +267,35 @@ function OwnerSettings() {
     </section>
   );
 }
+function SettingsConnectionDisclosure() {
+  const { instance } = useLifecycleActions();
+  const feature = useAgentInstances();
+  return feature.connections && instance.status === "active" ? (
+    <ConnectionDisclosure instance={instance} />
+  ) : null;
+}
+
+function SettingsTelegram({ owner = false }: { owner?: boolean }) {
+  const feature = useTelegram();
+  return feature.known ? <KnownSettingsTelegram owner={owner} /> : null;
+}
+
+function KnownSettingsTelegram({ owner }: { owner: boolean }) {
+  const { instance } = useLifecycleActions();
+  const { t } = useI18n();
+  const { telegram, bot } = useInstanceTelegram(instance);
+  if (!bot && telegramNeedsCompanySetup(telegram)) {
+    return owner ? <TelegramPolicySection instance={instance} /> : null;
+  }
+  return (
+    <Section id="telegram" heading={t.telegramBots.page.label}>
+      <TelegramInstanceState instance={instance} />
+      <TelegramInstanceConnect instance={instance} />
+      {owner && <TelegramPolicySection instance={instance} />}
+    </Section>
+  );
+}
+
 function PauseConfirmation({
   open,
   close,

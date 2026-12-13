@@ -20,12 +20,15 @@ test("Pause, Resume and Delete show their texts for a private and a shared synth
     state.visible = true;
     await detail(page, "settings");
     await confirm(page, "Pause");
+    const settings = page.getByRole("tabpanel", { name: "Settings" });
+    const resume = settings.getByRole("button", {
+      name: "Resume",
+      exact: true,
+    });
+    await expect(resume).toBeEnabled();
+    await resume.click();
     await expect(
-      page.getByRole("button", { name: "Resume", exact: true }),
-    ).toBeEnabled();
-    await page.getByRole("button", { name: "Resume", exact: true }).click();
-    await expect(
-      page.getByRole("button", { name: "Pause", exact: true }),
+      settings.getByRole("button", { name: "Pause", exact: true }),
     ).toBeEnabled();
     for (const name of ["Retire", "Bring back"])
       await expect(page.getByRole("button", { name, exact: true })).toHaveCount(

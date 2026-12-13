@@ -176,6 +176,10 @@ chooses its add-only or bulk controls from the number of synths it receives.
 A successful response keeps its result in the same dialog, and callers may
 supply a return action and focus target.
 
+A synth detail keeps the same header across its four addressed tabs. The URL
+selects the visible panel, and the tab row uses one keyboard stop. Resume on
+the header uses the same lifecycle action as Settings.
+
 ### Synth creation
 
 `/workspace/synths/new` owns creation and validates before writing. Its examples

@@ -688,8 +688,13 @@ export interface Translations {
       noConversation: (name: string) => string;
     };
     page: {
-      youOwn: (name: string) => string;
-      editBrief: string;
+      youOwn: string;
+      pausedTitle: (name: string) => string;
+      pausedOwnerHelp: string;
+      pausedReaderHelp: (owner: string) => string;
+      resumed: (name: string) => string;
+      created: (name: string) => string;
+      createdHelp: string;
       pausedNotice: (name: string) => string;
       pausedNoticeOther: (name: string, owner: string) => string;
       pausedNoticeOtherOwnerless: (name: string) => string;
@@ -760,7 +765,10 @@ export interface Translations {
       addOneHere: string;
       telegramOnly: (name: string) => string;
     };
-    ownerless: { notice: (name: string, date: string) => string };
+    ownerless: {
+      title: (name: string, date: string) => string;
+      detail: string;
+    };
     handOver: {
       button: string;
       title: (name: string) => string;

@@ -1,11 +1,15 @@
 "use client";
 
 import { useInfiniteQuery } from "@tanstack/react-query";
+import { ChevronRight } from "lucide-react";
 import Link from "next/link";
+import { useId } from "react";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { StatusBlock } from "@/components/ui/status-block";
 import { PeopleLine } from "@/components/workspace/chats/people-line";
-import { dateTimeText } from "@/core/agent-instances/dates";
+import { dateText } from "@/core/agent-instances/dates";
 import { hasCeiling } from "@/core/agent-instances/presentation";
 import {
   CONVERSATION_PAGE,
@@ -51,74 +55,102 @@ export function ConversationsTab({ instance }: { instance: SynthView }) {
   const rows = !list.isError
     ? (list.data?.pages.flatMap((page) => page.conversations) ?? [])
     : [];
+  const titleId = useId();
+  const shared = instance.sharing === "shared";
+  const refresh = (
+    <Button
+      type="button"
+      variant="ghost"
+      disabled={list.isFetching}
+      onClick={() => void list.refetch()}
+    >
+      {t.agentInstances.refresh}
+    </Button>
+  );
   return (
-    <section className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold">
-          {t.agentInstances.tabs.conversations}
-        </h2>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={list.isFetching}
-          onClick={() => void list.refetch()}
-        >
-          {t.agentInstances.refresh}
-        </Button>
-      </div>
-      {instance.sharing === "shared" && (
-        <p className="text-muted-foreground text-sm">
+    <section className="space-y-3">
+      {shared && (
+        <p className="text-muted-foreground text-[13px] leading-5">
           {t.synths.conversations.note}
         </p>
       )}
       {list.isPending ? (
         <p role="status">{t.agentInstances.loading}</p>
       ) : list.isError ? (
-        <div role="alert">
-          <p>{copy.loadFailed}</p>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => void list.refetch()}
-          >
-            {t.agentInstances.refresh}
-          </Button>
-        </div>
-      ) : !rows.length ? (
-        <p>{t.synths.conversations.empty(instance.name)}</p>
+        <StatusBlock
+          kind="failed"
+          role="alert"
+          title={copy.loadFailed}
+          action={refresh}
+        />
       ) : (
-        <ul className="space-y-2">
-          {rows.map((row) => (
-            <li key={row.thread_id} className="rounded border p-3">
-              <Link
-                className="font-medium underline"
-                href={`/workspace/chats/${encodeURIComponent(row.thread_id)}`}
+        <>
+          {!rows.length ? (
+            <p className="text-muted-foreground text-sm">
+              {t.synths.conversations.empty(instance.name)}
+            </p>
+          ) : (
+            <ul className="space-y-2">
+              {rows.map((row, index) => (
+                <li key={row.thread_id}>
+                  <Link
+                    aria-labelledby={`${titleId}-${index}`}
+                    aria-describedby={`${titleId}-${index}-detail`}
+                    className="border-border bg-card hover:border-primary focus-visible:outline-ring flex min-h-16 items-center gap-3 rounded-xl border px-3 py-2.5 text-sm focus-visible:outline-2 focus-visible:outline-offset-2"
+                    href={`/workspace/chats/${encodeURIComponent(row.thread_id)}`}
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5 wrap-anywhere">
+                      <p id={`${titleId}-${index}`} className="font-medium">
+                        {row.title?.trim() ? row.title : copy.untitled}
+                      </p>
+                      <div
+                        id={`${titleId}-${index}-detail`}
+                        className="space-y-0.5"
+                      >
+                        <p className="text-muted-foreground text-[13px]">
+                          {shared && (
+                            <>
+                              <span>
+                                <PeopleLine
+                                  ids={row.participant_ids}
+                                  count={row.participant_count}
+                                />
+                              </span>
+                              {" · "}
+                            </>
+                          )}
+                          <time dateTime={row.updated_at}>
+                            {dateText(row.updated_at, locale)}
+                          </time>
+                        </p>
+                        {row.running && (
+                          <Badge variant="secondary">{copy.running}</Badge>
+                        )}
+                      </div>
+                    </div>
+                    <ChevronRight
+                      aria-hidden
+                      className="text-muted-foreground size-4 shrink-0"
+                    />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {list.hasNextPage && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={list.isFetchingNextPage}
+                onClick={() => void list.fetchNextPage()}
               >
-                {row.title?.trim() ? row.title : copy.untitled}
-              </Link>
-              <p className="text-muted-foreground flex flex-wrap gap-x-3 text-sm">
-                <span>
-                  <PeopleLine
-                    ids={row.participant_ids}
-                    count={row.participant_count}
-                  />
-                </span>
-                <span>{dateTimeText(row.updated_at, locale)}</span>
-                {row.running && <span>{copy.running}</span>}
-              </p>
-            </li>
-          ))}
-        </ul>
-      )}
-      {list.hasNextPage && (
-        <Button
-          type="button"
-          variant="outline"
-          disabled={list.isFetchingNextPage}
-          onClick={() => void list.fetchNextPage()}
-        >
-          {t.agentInstances.more}
-        </Button>
+                {t.agentInstances.more}
+              </Button>
+            )}
+            {refresh}
+          </div>
+        </>
       )}
     </section>
   );

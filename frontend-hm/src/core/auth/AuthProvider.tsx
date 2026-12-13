@@ -8,15 +8,22 @@ import React, {
   useState,
   useCallback,
   useEffect,
+  lazy,
+  Suspense,
   type ReactNode,
 } from "react";
 
 import { observeGatewayFailures } from "../api/gateway-reachability";
-import { ThemeAccountSync } from "../appearance/account-sync";
 import { isStaticWebsiteOnly } from "../static-mode";
 
 import { currentReturnPath } from "./next-path";
 import { type User, buildLoginUrl, userSchema } from "./types";
+
+const ThemeAccountSync = lazy(() =>
+  import("../appearance/account-sync").then((module) => ({
+    default: module.ThemeAccountSync,
+  })),
+);
 
 const REFRESH_RETRY_DELAYS_MS = [2_000, 5_000, 15_000] as const;
 const REFRESH_TIMEOUT_MS = 10_000;
@@ -379,7 +386,11 @@ export function AuthProvider({
 
   return (
     <AuthContext.Provider value={value}>
-      <ThemeAccountSync owner={staticMode ? undefined : user?.id} />
+      {!staticMode && user?.id && (
+        <Suspense fallback={null}>
+          <ThemeAccountSync owner={user.id} />
+        </Suspense>
+      )}
       {!isLoggingOut && <Fragment key={identity}>{children}</Fragment>}
     </AuthContext.Provider>
   );

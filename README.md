@@ -136,6 +136,9 @@ under **Mine** to add or remove people on several shared synths at once.
 Open **New synth** from the Synths list to choose a name, who can use it, and an
 optional brief. The form keeps what you entered if creation fails and opens the
 first conversation when it succeeds.
+A synth's page opens on its conversations. Its name and sharing details stay above
+the tabs. Open a conversation from anywhere on its card. An owner can resume a
+paused synth from the notice above the tabs.
 A private synth is for its owner. The owner of a shared synth can give colleagues
 access. A shared synth can keep working for those colleagues while it has no owner. The opt-in management
 API supports inspection, generation-checked rename and instance conversations.

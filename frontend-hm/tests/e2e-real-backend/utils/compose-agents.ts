@@ -656,9 +656,8 @@ export async function detail(page: Page, tab: string) {
   await page.goto(`/workspace/instances?instance=${AGENT_ID}&tab=${tab}`);
   await expect(
     page
-      .getByRole("heading", { level: tab === "files" ? 2 : 1 })
-      .filter({ hasText: /^Researcher$/ })
-      .first(),
+      .locator("header")
+      .getByRole("heading", { level: 1, name: "Researcher", exact: true }),
   ).toBeVisible();
 }
 
