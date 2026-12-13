@@ -1498,6 +1498,16 @@ A refusal to create the new copy leaves the earlier one available.
 
 ### File Uploads
 
+#### Attach a file from My files
+
+`POST /api/threads/{thread_id}/uploads/from-conversation` and
+`POST /api/agent-instances/{instance_id}/conversations/{thread_id}/files/from-conversation`
+accept `{"source":{"kind":"my_file","path":"Notes/summary.txt"}}`. The path is
+relative to the authenticated caller's My files folder. A synth conversation
+also requires `"acknowledge_disclosure":true` and its usual `operation_id`.
+Existing attachment limits, collision handling and response fields apply.
+The copied attachment is independent of its source.
+
 #### Upload Files
 
 Upload one or more files to a thread.

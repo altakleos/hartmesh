@@ -116,11 +116,13 @@ Drain Shared copy, DB record and rollback under the dedup lock before cancellati
 Ordinary mutations use `_shared_mutation`’s process and filesystem locks through
 settlement. Delete checks the current publication under lock. Optional
 `expected_publication_id` fences stale selections (empty means no record).
-Reserve the thread and copy only delivered files from finished visible runs.
-Bound shares recheck session, owner in the conversation, and digest consent
-on reads/writes. Keep names in drafts and bound thread IDs out of public rows/receipts.
-Publish members separately; match live ID, path, hash and time. After the manifest,
-retire only the caller's copies. Own-copy reads are uncached and owner-scoped.
+Reserve threads. Copy delivered files from visible finished runs or use the
+caller's no-follow personal root with role rechecks. Bound shares recheck
+session, owner in the conversation, and digest consent on reads/writes.
+Keep names in drafts and bound thread IDs out of public rows and receipts.
+Publish each member separately, manifest last. Match live ID, path, hash and
+time. After the manifest, retire only the caller's copies. Own-copy reads are
+uncached and owner-scoped.
 Snapshot links bind both publication IDs. Serve ranges from the bounded SHA-256 capture under
 Shared read admission. Managed downloads require export.
 Lists/publications return nullable `publication_id` for Files/Undo.
