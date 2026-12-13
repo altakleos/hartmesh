@@ -412,15 +412,16 @@ for (const connection of [
         }),
       );
     }
-    await page.setViewportSize(
-      isMobile ? { width: 360, height: 640 } : { width: 1280, height: 800 },
-    );
+    if (!isMobile) await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(settingsPath);
     const row = page.getByRole("button", {
       name: connection.name,
       exact: true,
     });
-    await row.focus();
+    await row.evaluate((button: HTMLElement) =>
+      button.focus({ preventScroll: true }),
+    );
+    await expect(row).toBeFocused();
     await page.keyboard.press("Enter");
     const sheet = page.getByRole("dialog", {
       name: connection.name,

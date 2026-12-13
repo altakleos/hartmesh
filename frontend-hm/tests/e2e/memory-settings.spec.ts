@@ -274,12 +274,13 @@ for (const fact of [
     isMobile,
   }) => {
     await mockMemory(page);
-    await page.setViewportSize(
-      isMobile ? { width: 360, height: 640 } : { width: 1280, height: 800 },
-    );
+    if (!isMobile) await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(route);
     const row = page.getByRole("button", { name: fact.text });
-    await row.focus();
+    await row.evaluate((button: HTMLElement) =>
+      button.focus({ preventScroll: true }),
+    );
+    await expect(row).toBeFocused();
     await page.keyboard.press("Enter");
     const sheet = page.getByRole("dialog", { name: "A fact about you" });
     const action = sheet.getByRole(
@@ -319,7 +320,10 @@ for (const key of ["Tab", "Space"]) {
       const row = page.getByRole("button", {
         name: "Likes concise handover notes.",
       });
-      await row.focus();
+      await row.evaluate((button: HTMLElement) =>
+        button.focus({ preventScroll: true }),
+      );
+      await expect(row).toBeFocused();
       const requested = page.waitForRequest((request) =>
         new URL(request.url()).pathname.endsWith(sourcePath),
       );
@@ -335,7 +339,17 @@ for (const key of ["Tab", "Space"]) {
       await expect(
         sheet.getByRole("link", { name: "Open the conversation" }),
       ).toBeVisible();
-      await expect(key === "Tab" ? close : change).toBeFocused();
+      const destination = key === "Tab" ? close : change;
+      await expect(destination).toBeFocused();
+      expect(
+        await destination.evaluate(async (button) => {
+          for (let frame = 0; frame < 15; frame += 1) {
+            await new Promise(requestAnimationFrame);
+            if (document.activeElement !== button) return false;
+          }
+          return true;
+        }),
+      ).toBe(true);
       if (key === "Space") {
         await page.keyboard.up(key);
         await expect(
