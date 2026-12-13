@@ -691,11 +691,23 @@ export function createEnUS(product: string): Translations {
           "You own no synth yet. Create one for yourself alone, or one to share with the colleagues who should use it.",
         sharedEmpty:
           "No synth is shared with you yet. When a colleague shares one with you, it appears here.",
-        failed:
-          "Your synths could not be loaded. Check your connection and refresh.",
+        failed: "Your synths could not be loaded.",
+        retry: "Try again",
+        loading: "Loading your synths",
+        support: "Service and support:",
+        unavailableHelp: (provider) =>
+          `${provider} can say why, and when they will be.`,
+        askAdministrator: "Ask an administrator.",
+        noStorageMember:
+          "No synth can be created right now: the storage for a new synth is not ready. If a synth was deleted a moment ago, try again in a few minutes. Otherwise ask an administrator.",
+        paused: "Synths are paused.",
+        pausedHelp: (provider) =>
+          `Your synths and their files are kept. Nobody can send a synth a message or start an assignment until ${provider} resumes them.`,
+        pausedHelpMember:
+          "Your synths and their files are kept. Nobody can send a synth a message or start an assignment until they are resumed. Ask an administrator.",
         deleted: (name) => `${name} was deleted.`,
-        deletedClearing: (name) =>
-          `${name} was deleted. Its files are still being cleared; this takes a few minutes and needs nothing from you.`,
+        filesClearing:
+          " Its files are still being cleared; this takes a few minutes and needs nothing from you.",
         companyLink: (inUse, allowed, ownerless) =>
           `All synths here: ${inUse} of ${allowed} in use, ${ownerless} without an owner`,
         companyOpen: "Open",
@@ -710,15 +722,21 @@ export function createEnUS(product: string): Translations {
         assignedBy: (person, date) => `${person} made you the owner, ${date}`,
         assignedByProvider: (date) =>
           `Your provider made you the owner, ${date}`,
+        assignedWithoutActor: (date) => `You were made the owner, ${date}`,
         new: "New",
         paused: "Paused",
         working: "Working now",
-        select: (name) => `Select ${name}`,
       },
       select: {
         count: (count) => `${count} selected`,
         share: "Share",
-        clear: "Clear selection",
+        start: "Share several",
+        title: "Choose the synths to share",
+        description:
+          "You add or remove people for all the synths you tick, in one step.",
+        privateCard: "A private synth cannot be shared.",
+        none: "Tick at least one synth first.",
+        cancel: "Cancel",
         tooMany: "You can select at most 100 synths at once.",
       },
       share: {

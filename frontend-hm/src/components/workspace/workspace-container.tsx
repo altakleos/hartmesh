@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useMemo } from "react";
 
 import {
   Breadcrumb,
@@ -38,79 +37,103 @@ export function WorkspaceHeader({
 }) {
   const { t } = useI18n();
   const pathname = usePathname();
-  const segments = useMemo(() => {
-    const parts = pathname?.split("/") || [];
-    if (parts.length > 0) {
-      return parts.slice(1, 3);
-    }
-  }, [pathname]);
+  const parts = pathname?.split("/").filter(Boolean) ?? [];
+  const segments = parts.slice(0, 2);
+  const section = segments[1];
+  const title =
+    parts.length === 2 &&
+    parts[0] === "workspace" &&
+    section &&
+    !breadcrumbSection &&
+    !children &&
+    [
+      "attention",
+      "chats",
+      "synths",
+      "files",
+      "scheduled-tasks",
+      "spaces",
+      "agents",
+    ].includes(section)
+      ? nameOfSegment(section, t)
+      : null;
+  const Title = section === "synths" ? "h1" : "span";
   return (
     <header
       className={cn(
-        "top-0 right-0 left-0 z-20 flex h-16 shrink-0 items-center justify-between gap-2 border-b backdrop-blur-sm transition-[width,height] ease-out group-has-data-[collapsible=icon]/sidebar-wrapper:h-12",
+        "top-0 right-0 left-0 z-20 flex shrink-0 items-center justify-between gap-2 border-b backdrop-blur-sm transition-[width,height] ease-out",
+        title
+          ? "h-14"
+          : "h-16 group-has-data-[collapsible=icon]/sidebar-wrapper:h-12",
         className,
       )}
       {...props}
     >
       <div className="flex min-w-0 items-center gap-2 px-2 sm:px-4">
         <SidebarTrigger />
-        <Breadcrumb>
-          <BreadcrumbList>
-            {segments?.[0] && (
-              <BreadcrumbItem className="hidden md:block">
-                {segments[1] === "agents" ? (
-                  // Custom agents are reached from Settings, which is a dialog.
-                  <span>{t.settings.title}</span>
-                ) : (
-                  <BreadcrumbLink asChild>
-                    <Link href={`/${segments[0]}`}>
-                      {nameOfSegment(segments[0], t)}
-                    </Link>
-                  </BreadcrumbLink>
-                )}
-              </BreadcrumbItem>
-            )}
-            {segments?.[1] && (
-              <>
-                <BreadcrumbSeparator className="hidden md:block" />
-                <BreadcrumbItem>
-                  {segments.length >= 2 ? (
+        {title ? (
+          <Title className="min-w-0 truncate text-sm font-medium">
+            {title}
+          </Title>
+        ) : (
+          <Breadcrumb>
+            <BreadcrumbList>
+              {segments?.[0] && (
+                <BreadcrumbItem className="hidden md:block">
+                  {segments[1] === "agents" ? (
+                    // Custom agents are reached from Settings, which is a dialog.
+                    <span>{t.settings.title}</span>
+                  ) : (
                     <BreadcrumbLink asChild>
-                      <Link
-                        href={
-                          breadcrumbSection?.href ??
-                          `/${segments[0]}/${segments[1]}`
-                        }
-                      >
-                        {breadcrumbSection?.label ??
-                          nameOfSegment(segments[1], t)}
+                      <Link href={`/${segments[0]}`}>
+                        {nameOfSegment(segments[0], t)}
                       </Link>
                     </BreadcrumbLink>
-                  ) : (
-                    <BreadcrumbPage>
-                      {breadcrumbSection?.label ??
-                        nameOfSegment(segments[1], t)}
-                    </BreadcrumbPage>
                   )}
                 </BreadcrumbItem>
-              </>
-            )}
-            {segments?.[1] === "synths" && pathname?.endsWith("/company") && (
-              <>
-                <BreadcrumbSeparator />
-                <BreadcrumbItem>
-                  <BreadcrumbPage>{t.synths.company.title}</BreadcrumbPage>
-                </BreadcrumbItem>
-              </>
-            )}
-            {children && (
-              <>
-                <BreadcrumbSeparator />
-                {children}
-              </>
-            )}
-          </BreadcrumbList>
-        </Breadcrumb>
+              )}
+              {segments?.[1] && (
+                <>
+                  <BreadcrumbSeparator className="hidden md:block" />
+                  <BreadcrumbItem>
+                    {segments.length >= 2 ? (
+                      <BreadcrumbLink asChild>
+                        <Link
+                          href={
+                            breadcrumbSection?.href ??
+                            `/${segments[0]}/${segments[1]}`
+                          }
+                        >
+                          {breadcrumbSection?.label ??
+                            nameOfSegment(segments[1], t)}
+                        </Link>
+                      </BreadcrumbLink>
+                    ) : (
+                      <BreadcrumbPage>
+                        {breadcrumbSection?.label ??
+                          nameOfSegment(segments[1], t)}
+                      </BreadcrumbPage>
+                    )}
+                  </BreadcrumbItem>
+                </>
+              )}
+              {segments?.[1] === "synths" && pathname?.endsWith("/company") && (
+                <>
+                  <BreadcrumbSeparator />
+                  <BreadcrumbItem>
+                    <BreadcrumbPage>{t.synths.company.title}</BreadcrumbPage>
+                  </BreadcrumbItem>
+                </>
+              )}
+              {children && (
+                <>
+                  <BreadcrumbSeparator />
+                  {children}
+                </>
+              )}
+            </BreadcrumbList>
+          </Breadcrumb>
+        )}
       </div>
     </header>
   );
@@ -143,6 +166,8 @@ function nameOfSegment(
   if (segment === "chats") return t.breadcrumb.chats;
   if (segment === "files") return t.files.pageTitle;
   if (segment === "attention") return t.attention.title;
+  if (segment === "scheduled-tasks") return t.sidebar.scheduledTasks;
+  if (segment === "spaces") return t.storageSpaces.title;
   if (segment === "instances" || segment === "synths")
     return t.synths.list.title;
   if (segment === "agents") return t.settings.sections.customAgents;

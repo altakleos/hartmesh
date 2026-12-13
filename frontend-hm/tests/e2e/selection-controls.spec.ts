@@ -197,16 +197,35 @@ for (const width of [360, 1280]) {
     });
 
     test(
-      "a standalone checkbox preserves its target",
+      "a synth selection card supplies its checkbox target",
       { tag },
       async ({ page }) => {
-        await setupAgents(page, { instance: agent({ sharing: "shared" }) });
+        await setupAgents(page, {
+          instance: agent({ sharing: "shared" }),
+          extraSynths: [
+            agent({
+              id: "a".repeat(32),
+              name: "Checklist reviewer",
+              sharing: "shared",
+            }),
+          ],
+        });
         await page.goto("/workspace/synths");
-        const synth = page.getByRole("checkbox", { name: "Select Researcher" });
-        await expectPressableTarget(synth, targetSize);
-        await pressChoiceAtCorners(page, synth, synth);
-        await synth.focus();
-        await synth.press("Space");
+        await page
+          .getByRole("button", { name: "Share several" })
+          .evaluate((element) => element.focus({ preventScroll: true }));
+        await page.keyboard.press("Enter");
+        const synth = page.getByRole("checkbox", {
+          name: "Researcher",
+          exact: true,
+        });
+        const card = synth.locator("..");
+        await expectPressableTarget(card, targetSize);
+        await pressChoiceAtCorners(page, synth, card);
+        await synth.evaluate((input: HTMLElement) =>
+          input.focus({ preventScroll: true }),
+        );
+        await page.keyboard.press("Space");
         await expectMark(synth, 24);
       },
     );

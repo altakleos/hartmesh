@@ -1,5 +1,6 @@
 "use client";
 
+import { TriangleAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 
@@ -28,6 +29,7 @@ export function UnfinishedCard({
   refresh,
   providerName,
   supportURL,
+  inList = false,
 }: {
   entry: { id: string; name: string };
   executable: boolean;
@@ -35,6 +37,7 @@ export function UnfinishedCard({
   refresh: () => void;
   providerName?: string | null;
   supportURL?: string | null;
+  inList?: boolean;
 }) {
   const { user } = useAuth();
   const { t } = useI18n();
@@ -123,18 +126,34 @@ export function UnfinishedCard({
   }
   if (removed) return null;
   return (
-    <article className="space-y-3 rounded-lg border p-4">
-      <h3 className="font-medium">{entry.name}</h3>
-      <p>{copy.unfinished(entry.name)}</p>
+    <article
+      className={
+        inList
+          ? "bg-warn-bg relative space-y-3 rounded-xl p-3 pl-10 text-sm"
+          : "space-y-3 rounded-lg border p-4"
+      }
+    >
+      {inList ? (
+        <TriangleAlert
+          className="text-warn absolute top-3.5 left-3 size-4"
+          aria-hidden
+        />
+      ) : (
+        <h3 className="font-medium">{entry.name}</h3>
+      )}
+      <p className={inList ? "font-semibold" : undefined}>
+        {copy.unfinished(entry.name)}
+      </p>
       {!request && (
         <p className="text-muted-foreground text-sm">
           {copy.unfinishedElsewhere(entry.name)}
         </p>
       )}
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         {request && (
           <Button
             type="button"
+            variant={inList ? "outline" : "default"}
             disabled={busy || !executable}
             onClick={() => void act(false)}
           >
@@ -143,7 +162,7 @@ export function UnfinishedCard({
         )}
         <Button
           type="button"
-          variant="outline"
+          variant={inList ? "ghost" : "outline"}
           disabled={busy}
           onClick={() => void act(true)}
         >

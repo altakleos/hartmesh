@@ -648,10 +648,21 @@ export function createZhCN(product: string): Translations {
         mineEmpty:
           "你还没有自己的 Synth。你可以新建一个只供自己使用的 Synth，或一个与需要使用它的同事共享的 Synth。",
         sharedEmpty: "还没有人与你共享 Synth。同事共享给你后，会显示在这里。",
-        failed: "无法加载你的 Synth。请检查网络连接后刷新。",
+        failed: "无法加载你的 Synth。",
+        retry: "重试",
+        loading: "正在加载你的 Synth",
+        support: "服务与支持：",
+        unavailableHelp: (provider) => `${provider} 可以说明原因和恢复时间。`,
+        askAdministrator: "请联系管理员。",
+        noStorageMember:
+          "现在无法新建 Synth：新 Synth 的存储空间尚未就绪。如果刚刚删除了一个 Synth，请过几分钟再试；否则请联系管理员。",
+        paused: "Synth 已暂停。",
+        pausedHelp: (provider) =>
+          `你的 Synth 和文件都会保留。在 ${provider} 恢复它们之前，任何人都不能向 Synth 发送消息或启动任务。`,
+        pausedHelpMember:
+          "你的 Synth 和文件都会保留。恢复之前，任何人都不能向 Synth 发送消息或启动任务。请联系管理员。",
         deleted: (name) => `${name} 已删除。`,
-        deletedClearing: (name) =>
-          `${name} 已删除。它的文件仍在清理中，需要几分钟，你无需做任何事。`,
+        filesClearing: "它的文件仍在清理中，需要几分钟，你无需做任何事。",
         companyLink: (inUse, allowed, ownerless) =>
           `此处全部 Synth：已使用 ${inUse} 个，共 ${allowed} 个，其中 ${ownerless} 个无所有者`,
         companyOpen: "打开",
@@ -664,15 +675,20 @@ export function createZhCN(product: string): Translations {
         handedBy: (person, date) => `${person} 于 ${date} 移交给你`,
         assignedBy: (person, date) => `${person} 于 ${date} 将你设为所有者`,
         assignedByProvider: (date) => `你的服务提供方于 ${date} 将你设为所有者`,
+        assignedWithoutActor: (date) => `你于 ${date} 成为所有者`,
         new: "新",
         paused: "已暂停",
         working: "正在工作",
-        select: (name) => `选择 ${name}`,
       },
       select: {
         count: (count) => `已选择 ${count} 个`,
         share: "共享",
-        clear: "清除选择",
+        start: "批量共享",
+        title: "选择要共享的 Synth",
+        description: "你可以一步为勾选的所有 Synth 添加或移除人员。",
+        privateCard: "私有 Synth 无法共享。",
+        none: "请先勾选至少一个 Synth。",
+        cancel: "取消",
         tooMany: "一次最多可选择 100 个 Synth。",
       },
       share: {

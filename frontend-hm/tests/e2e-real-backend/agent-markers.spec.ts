@@ -14,7 +14,7 @@ import {
   WORK_ID,
 } from "./utils/compose-agents";
 
-test("badge, names and people appear in Recent chats, the header, Assignments and Attention", async ({
+test("synth identity and people appear in Recent chats, the header, Assignments and Attention", async ({
   page,
 }) => {
   const state = await setupAgents(page, { instance: agent(SHARED) });
@@ -27,7 +27,15 @@ test("badge, names and people appear in Recent chats, the header, Assignments an
     ],
   };
   await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
-  await expect(page.getByText("AI", { exact: true }).first()).toBeVisible();
+  const recent = page
+    .locator('[data-sidebar="sidebar"]')
+    .getByRole("link", { name: /Guide discussion.*Researcher/ });
+  const avatar = { name: enUS.synths.avatar.label, exact: true };
+  await expect(recent.getByRole("img", avatar)).toHaveText("R");
+  await expect(recent.getByText("AI", { exact: true })).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Guide discussion", exact: true }),
+  ).toContainText("Researcher");
   const people = page.getByRole("button", {
     name: enUS.chatHeader.peopleControl(2),
     exact: true,
@@ -40,7 +48,9 @@ test("badge, names and people appear in Recent chats, the header, Assignments an
   await detail(page, "work");
   await page.getByRole("button", { name: /Review the guide ·/ }).click();
   await expect(page.getByText(/Delegated by: Alex Rivera/)).toBeVisible();
-  await expect(page.getByText("AI", { exact: true }).first()).toBeVisible();
+  const workspace = page.getByRole("main");
+  await expect(workspace.getByRole("img", avatar).first()).toHaveText("R");
+  await expect(workspace.getByText("AI", { exact: true })).toHaveCount(0);
   state.humanInputs = [
     inputRequest({
       id: "e".repeat(32),

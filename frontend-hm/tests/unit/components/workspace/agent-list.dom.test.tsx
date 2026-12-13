@@ -5,6 +5,7 @@ const state = rs.hoisted(() => ({
   feature: {} as Record<string, unknown>,
   permissions: ["agents:read", "agents:write"],
   query: "",
+  role: "user",
 }));
 rs.mock("next/navigation", () => ({
   useRouter: () => ({ push: rs.fn() }),
@@ -15,7 +16,7 @@ rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({
     user: {
       id: "owner-1",
-      system_role: "user",
+      system_role: state.role,
       permissions: state.permissions,
     },
   }),
@@ -46,8 +47,10 @@ rs.mock("@/components/workspace/instances/create-agent", () => ({
     open ? <p>Creation dialog</p> : null,
 }));
 rs.mock("@/core/agent-instances/synths", { spy: true });
+rs.mock("@/core/agent-instances/api", { spy: true });
 
 import { SynthList } from "@/components/workspace/instances/agent-list";
+import * as api from "@/core/agent-instances/api";
 import * as synths from "@/core/agent-instances/synths";
 import type { SynthView } from "@/core/agent-instances/synths";
 import { rememberCreation } from "@/core/agent-instances/unfinished";
@@ -69,13 +72,13 @@ function show() {
 }
 const section = async (name: string) =>
   within(await screen.findByRole("region", { name }));
-const card = (name: string) =>
-  within(screen.getByRole("link", { name }).closest("article")!);
+const card = (name: string) => within(screen.getByRole("link", { name }));
 const newButton = () =>
   screen.getByRole<HTMLButtonElement>("button", { name: copy.list.new });
 beforeEach(() => {
   localStorage.clear();
   state.query = "";
+  state.role = "user";
   state.permissions = ["agents:read", "agents:write"];
   state.feature = {
     known: true,
@@ -127,6 +130,7 @@ test("lists Mine and Shared with me, and says on a card of Mine whether it is pr
       access: "shared",
       owner_id: "kim",
       shared_by: "kim",
+      is_new: true,
       shared_at: "2026-11-02T10:00:00Z",
     }),
   ];
@@ -139,7 +143,12 @@ test("lists Mine and Shared with me, and says on a card of Mine whether it is pr
   expect(card("Vega").queryByText("Shared")).toBeNull();
   expect(card("Vega").getByText(copy.card.owner("Kim"))).toBeDefined();
   expect(card("Vega").getByText(copy.card.sharedBy("Kim", DATE))).toBeDefined();
-  expect(screen.getByText(copy.list.allowance(2, 5))).toBeDefined();
+  const count = screen.getByText(copy.list.allowance(2, 5));
+  expect(
+    card("Orion").getByText("Orion").compareDocumentPosition(count) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(screen.queryByText(copy.list.description)).toBeNull();
   expect(document.body.textContent).not.toMatch(
     /AI assistant|AI employee|supervised|Retired/,
   );
@@ -167,7 +176,7 @@ test.each([
     const lines = {
       handedBy: copy.card.handedBy("Kim", DATE),
       assignedBy: copy.card.assignedBy("Kim", DATE),
-      provider: copy.card.assignedByProvider(DATE),
+      provider: copy.card.assignedWithoutActor(DATE),
     };
     for (const [key, text] of Object.entries(lines))
       expect(card("Nova").queryByText(text) !== null).toBe(key === line);
@@ -190,6 +199,52 @@ test("opening the page marks as seen what its lists had loaded, once, and keeps 
   expect(screen.getByText(copy.card.new)).toBeDefined();
   expect(synths.markNoticesSeen).toHaveBeenCalledOnce();
 });
+test("a fresh visit leaves an old transfer off the card", async () => {
+  mine = [
+    synthView({
+      name: "Nova",
+      owner_set_how: "hand-over",
+      owner_set_by: "kim",
+      owner_since: "2026-11-02T10:00:00Z",
+      is_new: false,
+    }),
+  ];
+  show();
+  await screen.findByRole("link", { name: "Nova" });
+  expect(card("Nova").queryByText(copy.card.handedBy("Kim", DATE))).toBeNull();
+  expect(card("Nova").queryByText(copy.card.new)).toBeNull();
+});
+
+test("an administrator reads that their provider assigned a new synth", async () => {
+  state.role = "admin";
+  mine = [
+    synthView({
+      name: "Nova",
+      owner_set_how: "changed",
+      owner_set_by: null,
+      owner_since: "2026-11-02T10:00:00Z",
+      is_new: true,
+    }),
+  ];
+  show();
+  await screen.findByRole("link", { name: "Nova" });
+  expect(
+    card("Nova").getByText(copy.card.assignedByProvider(DATE)),
+  ).toBeDefined();
+});
+
+test("owning only one shared synth offers no sharing selection", async () => {
+  mine = [
+    synthView({ name: "Nova" }),
+    synthView({ id: id("b"), name: "Orion", sharing: "private" }),
+  ];
+  shared = [synthView({ id: id("c"), name: "Vega", access: "shared" })];
+  show();
+  await screen.findByRole("link", { name: "Vega" });
+  expect(screen.queryByRole("button", { name: copy.select.start })).toBeNull();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+});
+
 test("selects only shared synths of the person and shares the selection", async () => {
   mine = [
     synthView({ id: id("a"), name: "Nova" }),
@@ -198,18 +253,30 @@ test("selects only shared synths of the person and shares the selection", async 
   ];
   shared = [synthView({ id: id("c"), name: "Vega", access: "shared" })];
   show();
-  fireEvent.click(await screen.findByLabelText(copy.card.select("Nova")));
-  expect(screen.queryByLabelText(copy.card.select("Orion"))).toBeNull();
-  expect(screen.queryByLabelText(copy.card.select("Vega"))).toBeNull();
-  fireEvent.click(screen.getByLabelText(copy.card.select("Lyra")));
+  const trigger = await screen.findByRole("button", {
+    name: copy.select.start,
+  });
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  fireEvent.click(trigger);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Nova" }));
+  expect(screen.queryByRole("checkbox", { name: "Orion" })).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: "Vega" })).toBeNull();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Lyra" }));
   expect(screen.getByText(copy.select.count(2))).toBeDefined();
   fireEvent.click(screen.getByRole("button", { name: copy.select.share }));
   const dialog = await screen.findByRole("dialog");
   expect(dialog.textContent).toContain(copy.share.titleMany(2));
+  await waitFor(() => expect(synths.getSharing).toHaveBeenCalledTimes(2));
+  expect(rs.mocked(synths.getSharing).mock.calls.map(([id]) => id)).toEqual([
+    id("a"),
+    id("d"),
+  ]);
 });
 test("explains that there is nothing yet, in both lists", async () => {
   mine = [];
+  counts = { ...counts, mine: 0 };
   show();
+  await screen.findByText(copy.list.description);
   await screen.findByText(copy.list.mineEmpty);
   await screen.findByText(copy.list.sharedEmpty);
 });
@@ -217,7 +284,8 @@ test("a list that cannot be read says so and reads again", async () => {
   rs.mocked(synths.listSynths).mockRejectedValue(new Error("private"));
   show();
   const alerts = await screen.findAllByText(copy.list.failed);
-  expect(alerts).toHaveLength(2);
+  expect(alerts).toHaveLength(1);
+  expect(screen.getByRole("button", { name: copy.list.retry })).toBeDefined();
   expect(synths.markNoticesSeen).not.toHaveBeenCalled();
   expect(document.body.textContent).not.toContain("private");
 });
@@ -261,7 +329,10 @@ test.each([
     counts = { ...counts, ...change };
     show();
     await screen.findByText(sentence());
-    expect(newButton().disabled).toBe(true);
+    expect(newButton().disabled).toBe(false);
+    expect(newButton().getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(newButton());
+    expect(screen.queryByText("Creation dialog")).toBeNull();
     expect(
       screen.queryByText(copy.refusals["synth-limit"].administrator("Acme")),
     ).toBeNull();
@@ -270,6 +341,7 @@ test.each([
 );
 test("an administrator of a full company is also told of the owners page and the provider", async () => {
   state.feature.administrator = true;
+  state.role = "admin";
   counts = { ...counts, in_use: 10 };
   show();
   await screen.findByText(copy.refusals["synth-limit"].administrator("Acme"));
@@ -303,6 +375,28 @@ test("an unfinished synth of another browser can only be removed here", async ()
     screen.queryByRole("button", { name: enUS.agentInstances.finishSetup }),
   ).toBeNull();
 });
+test("removing an unfinished synth uses the existing removal and reads the lists again", async () => {
+  const unfinishedId = id("e");
+  unfinished = [
+    { id: unfinishedId, name: "Draco", created_at: "2026-11-30T00:00:00Z" },
+  ];
+  const remove = rs.mocked(api.removeUnfinished);
+  remove.mockResolvedValue(undefined);
+  show();
+  fireEvent.click(
+    await screen.findByRole("button", { name: enUS.agentInstances.remove }),
+  );
+  await waitFor(() => expect(synths.listSynths).toHaveBeenCalledTimes(4));
+  expect(remove).toHaveBeenCalledExactlyOnceWith(
+    unfinishedId,
+    expect.any(AbortSignal),
+  );
+  expect(
+    screen.queryByText(enUS.agentInstances.unfinished("Draco")),
+  ).toBeNull();
+  remove.mockRestore();
+});
+
 test("says where synths are not offered, not available or held", async () => {
   state.feature = { ...state.feature, known: false, enabled: false };
   let view = show();
@@ -317,11 +411,17 @@ test("says where synths are not offered, not available or held", async () => {
   };
   view = show();
   await screen.findByText(enUS.sidebar.synthsOff);
-  expect(newButton().disabled).toBe(true);
+  await screen.findByRole("button", { name: copy.list.new });
+  expect(newButton().disabled).toBe(false);
+  expect(newButton().getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(newButton());
+  expect(screen.queryByText("Creation dialog")).toBeNull();
   view.unmount();
   state.feature = { ...state.feature, reason: "operator-hold" };
   show();
-  await screen.findByText("Synths are paused by Acme.");
+  await screen.findByText(copy.list.paused);
+  expect(screen.queryByText(/Acme/)).toBeNull();
+  expect(screen.getByText(copy.list.pausedHelpMember)).toBeDefined();
 });
 
 test("an administrator finds the owners page at the top while a synth has no owner", async () => {
@@ -368,5 +468,9 @@ test("nobody else is shown the company's numbers, and nothing reads them", async
 test("says that a deleted synth's files are still being cleared", async () => {
   state.query = "deleted=Nova&clearing=1";
   show();
-  expect(screen.getByText(copy.list.deletedClearing("Nova"))).toBeDefined();
+  const status = screen.getByRole("status");
+  expect(status.textContent).toBe(
+    "Nova was deleted. Its files are still being cleared; this takes a few minutes and needs nothing from you.",
+  );
+  expect(document.activeElement).toBe(status);
 });

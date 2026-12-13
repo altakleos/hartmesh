@@ -10,7 +10,6 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useId } from "react";
 
 import {
   SidebarGroup,
@@ -18,11 +17,6 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { AttentionNav } from "@/components/workspace/attention/nav";
 import { useSynthNotices } from "@/core/agent-instances/notices";
 import { useAgentInstances, useSpacesPageVisible } from "@/core/features";
@@ -34,21 +28,14 @@ function Entry({
   href,
   label,
   icon: Icon,
-  inert = false,
-  explanation,
-  warning = false,
   mark,
 }: {
   href: string;
   label: string;
   icon: LucideIcon;
-  inert?: boolean;
-  explanation?: string;
-  warning?: boolean;
   mark?: { count: number; label: string; alert?: boolean };
 }) {
   const pathname = usePathname();
-  const id = useId();
   const current =
     pathname === href ||
     (href !== "/workspace/chats" && pathname.startsWith(`${href}/`));
@@ -56,9 +43,6 @@ function Entry({
     <>
       <Icon />
       <span>{label}</span>
-      {warning && (
-        <TriangleAlertIcon className="text-warn ml-auto size-4" aria-hidden />
-      )}
       {mark && (
         <span
           role="img"
@@ -68,9 +52,7 @@ function Entry({
           className={
             mark.alert
               ? "text-destructive ml-auto flex items-center gap-1 text-xs font-semibold"
-              : warning
-                ? undefined
-                : "ml-auto"
+              : "ml-auto"
           }
         >
           {mark.alert && <TriangleAlertIcon className="size-3.5" aria-hidden />}
@@ -79,48 +61,18 @@ function Entry({
       )}
     </>
   );
-  const button = inert ? (
-    <SidebarMenuButton
-      className="text-muted-foreground/50"
-      aria-disabled
-      aria-describedby={explanation ? id : undefined}
-    >
-      {content}
-    </SidebarMenuButton>
-  ) : (
-    <SidebarMenuButton isActive={current} asChild>
-      <Link
-        className="text-foreground"
-        href={href}
-        aria-current={current ? "page" : undefined}
-        aria-label={mark?.alert ? mark.label : undefined}
-        aria-describedby={explanation ? id : undefined}
-      >
-        {content}
-      </Link>
-    </SidebarMenuButton>
-  );
   return (
     <SidebarMenuItem>
-      {explanation ? (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span
-              className={
-                inert ? "block w-full cursor-not-allowed" : "block w-full"
-              }
-            >
-              {button}
-              <span id={id} className="sr-only">
-                {explanation}
-              </span>
-            </span>
-          </TooltipTrigger>
-          <TooltipContent side="right">{explanation}</TooltipContent>
-        </Tooltip>
-      ) : (
-        button
-      )}
+      <SidebarMenuButton isActive={current} asChild>
+        <Link
+          className="text-foreground"
+          href={href}
+          aria-current={current ? "page" : undefined}
+          aria-label={mark?.alert ? mark.label : undefined}
+        >
+          {content}
+        </Link>
+      </SidebarMenuButton>
     </SidebarMenuItem>
   );
 }
@@ -130,7 +82,6 @@ export function WorkspaceNavChatList() {
   const agents = useAgentInstances();
   const spacesVisible = useSpacesPageVisible();
   const available = agents.known && agents.enabled && !agents.isLoading;
-  const waiting = available && agents.execution === "unavailable";
   const { newForMe, ownerless } = useSynthNotices();
   const { data: taskNotices } = useScheduledTaskNotices();
   const notOffered =
@@ -151,19 +102,11 @@ export function WorkspaceNavChatList() {
           href="/workspace/synths"
           label={t.sidebar.synths}
           icon={BotIcon}
-          inert={!available || notOffered}
-          warning={waiting && !notOffered}
-          explanation={
-            agents.isLoading
-              ? undefined
-              : notOffered
-                ? t.sidebar.synthsOff
-                : !available || waiting
-                  ? t.sidebar.synthsUnavailable
-                  : undefined
-          }
           mark={
-            available && !notOffered && marked > 0
+            available &&
+            agents.execution === "ready" &&
+            !notOffered &&
+            marked > 0
               ? {
                   count: marked,
                   label: ownerless

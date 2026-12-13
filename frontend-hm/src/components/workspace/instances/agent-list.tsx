@@ -5,6 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { ChevronRight, Info, Pause, Plus, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
@@ -42,6 +43,7 @@ import {
   useStorage,
 } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
+import { cn } from "@/lib/utils";
 
 import { AgentAvatar } from "./agent-avatar";
 import { CreateSynthDialog } from "./create-agent";
@@ -110,6 +112,7 @@ function ScopedSynthList() {
   const { user } = useAuth();
   const { t, locale } = useI18n();
   const copy = t.synths.list;
+  const selectCopy = t.synths.select;
   const feature = useAgentInstances();
   const branding = useBranding();
   const storage = useStorage();
@@ -118,12 +121,20 @@ function ScopedSynthList() {
   const canWrite = !!user && hasCeiling(user.permissions, "agents:write");
   const enabled = feature.known && feature.enabled && canRead;
   const administrator = feature.administrator === true;
+  const showProvider = user?.system_role === "admin";
   const [creating, setCreating] = useState(false);
+  const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [tooMany, setTooMany] = useState(false);
+  const [noSelection, setNoSelection] = useState(false);
   const [sharing, setSharing] = useState<SynthView[] | null>(null);
   const [noStorage, setNoStorage] = useState(false);
   const hintId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const startSelection = useRef<HTMLButtonElement>(null);
+  const shareSelection = useRef<HTMLButtonElement>(null);
+  const mineCards = useRef<HTMLDivElement>(null);
+  const returnFocus = useRef(false);
   useDocumentTitle(copy.title, t.pages.appName);
 
   const mineList = useOwnList("mine", enabled);
@@ -196,6 +207,18 @@ function ScopedSynthList() {
   }, [noStorage]);
 
   useEffect(() => {
+    if (sharing) return;
+    if (returnFocus.current) {
+      returnFocus.current = false;
+      (selecting ? shareSelection.current : startSelection.current)?.focus({
+        preventScroll: true,
+      });
+    } else if (selecting) {
+      heading.current?.focus({ preventScroll: true });
+    }
+  }, [selecting, sharing]);
+
+  useEffect(() => {
     if (creating || !minePages || mineList.isFetching || !user) return;
     const remembered = readCreation(user.id);
     if (
@@ -221,43 +244,47 @@ function ScopedSynthList() {
   else if (noStorage) state = "no-storage";
   else state = "ready";
 
-  const provider = branding.providerName ?? t.agentInstances.providerFallback;
+  const provider = showProvider
+    ? (branding.providerName ?? t.agentInstances.providerFallback)
+    : null;
   const sentences: string[] | null =
-    state === "off"
-      ? [t.sidebar.synthsUnavailable]
-      : state === "not-offered"
-        ? [t.sidebar.synthsOff]
-        : state === "over-mine"
-          ? [copy.overAllowance(owned, perUser)]
-          : state === "unfinished"
-            ? [copy.limitUnfinished(unfinished[0]!.name)]
-            : state === "mine"
-              ? creationRefusal(
-                  t,
-                  "synth-owner-limit",
-                  { mine: owned, per_user: perUser },
-                  provider,
-                )
-              : state === "company-over" || state === "company-full"
-                ? creationRefusal(
-                    t,
-                    "synth-limit",
-                    { allowed, in_use: inUse, mine: owned, administrator },
-                    provider,
-                  )
-                : state === "no-storage"
-                  ? creationRefusal(t, "synth-none-free", {}, provider)
-                  : state === "ready" && minePages
-                    ? [copy.allowance(owned, perUser)]
-                    : null;
+    state === "over-mine"
+      ? [copy.overAllowance(owned, perUser)]
+      : state === "unfinished"
+        ? [copy.limitUnfinished(unfinished[0]!.name)]
+        : state === "mine"
+          ? creationRefusal(
+              t,
+              "synth-owner-limit",
+              { mine: owned, per_user: perUser },
+              provider ?? t.agentInstances.providerFallback,
+            )
+          : state === "company-over" || state === "company-full"
+            ? creationRefusal(
+                t,
+                "synth-limit",
+                {
+                  allowed,
+                  in_use: inUse,
+                  mine: owned,
+                  administrator: showProvider,
+                },
+                provider ?? t.agentInstances.providerFallback,
+              )
+            : state === "no-storage"
+              ? provider
+                ? creationRefusal(t, "synth-none-free", {}, provider)
+                : [copy.noStorageMember]
+              : null;
   const notice = (
     <ExecutionNotice
       area="agent"
       reason={feature.reason}
-      administrator={administrator}
-      provider={branding.providerName}
-      supportURL={branding.supportURL}
+      administrator={showProvider}
+      provider={provider}
+      supportURL={showProvider ? branding.supportURL : null}
       storageReason={storage?.reason}
+      memberHelp={copy.askAdministrator}
     />
   );
 
@@ -266,6 +293,7 @@ function ScopedSynthList() {
     void client.invalidateQueries({ queryKey: ["agent-instances"] });
   }
   function toggle(entry: SynthView, value: boolean) {
+    setNoSelection(false);
     setTooMany(value && selected.length >= MAX_SHARED_SYNTHS);
     if (!value) setSelected(selected.filter((id) => id !== entry.id));
     else if (selected.length < MAX_SHARED_SYNTHS)
@@ -273,7 +301,35 @@ function ScopedSynthList() {
   }
   const chosen = selected
     .map((id) => mine.find((entry) => entry.id === id))
-    .filter((entry) => entry !== undefined);
+    .filter((entry): entry is SynthView => entry?.sharing === "shared");
+  const canSelect =
+    canWrite && mine.filter((entry) => entry.sharing === "shared").length >= 2;
+  const unavailable =
+    state === "off" || state === "not-offered" || state === "held";
+  const canCreate = state === "ready" && !!minePages;
+  const bothFailed = enabled && mineList.isError && sharedList.isError;
+  const loadingLists =
+    state === "loading" ||
+    (enabled && mineList.isPending && sharedList.isPending);
+
+  function leaveSelection() {
+    returnFocus.current = true;
+    setSelecting(false);
+    setSelected([]);
+    setTooMany(false);
+    setNoSelection(false);
+  }
+
+  function openShare() {
+    if (chosen.length) {
+      setSharing(chosen);
+    } else {
+      setNoSelection(true);
+      mineCards.current
+        ?.querySelector<HTMLInputElement>('input[type="checkbox"]')
+        ?.focus();
+    }
+  }
 
   const companyLine = companyCounts && (
     <p className="flex flex-wrap items-center gap-3 rounded-lg border p-3 text-sm">
@@ -284,181 +340,368 @@ function ScopedSynthList() {
           companyCounts.ownerless,
         )}
       </span>
-      <Link className="underline" href="/workspace/synths/company">
+      <Link
+        className="control-target inline-flex items-center underline"
+        href="/workspace/synths/company"
+      >
         {copy.companyOpen}
       </Link>
     </p>
+  );
+
+  const support = provider && (
+    <p className="text-muted-foreground flex flex-wrap items-center gap-x-1 text-sm">
+      {copy.support}
+      {branding.supportURL ? (
+        <ProviderSupportLink
+          provider={provider}
+          supportURL={branding.supportURL}
+          label={provider}
+          className="control-target text-primary inline-flex max-w-full items-center font-semibold wrap-anywhere"
+        />
+      ) : (
+        <span>{provider}</span>
+      )}
+    </p>
+  );
+  const otherReason = state === "held" && feature.reason !== "operator-hold";
+  const availability = unavailable && (
+    <div className="space-y-2">
+      <div
+        id={hintId}
+        role={otherReason ? undefined : "status"}
+        className={cn(
+          "flex items-start gap-3 rounded-xl p-3 text-sm leading-[22px]",
+          state === "held" ? "bg-warn-bg" : "bg-accent",
+        )}
+      >
+        {state === "held" ? (
+          <Pause className="text-warn mt-0.5 size-4 shrink-0" aria-hidden />
+        ) : (
+          <Info className="text-primary mt-0.5 size-4 shrink-0" aria-hidden />
+        )}
+        {otherReason ? (
+          notice
+        ) : (
+          <p className="min-w-0 wrap-anywhere">
+            <strong className="font-semibold">
+              {state === "off"
+                ? t.sidebar.synthsUnavailable
+                : state === "not-offered"
+                  ? t.sidebar.synthsOff
+                  : provider
+                    ? t.agentInstances.unavailable.agentsPaused(provider)
+                    : copy.paused}
+            </strong>
+            {state === "off" ? (
+              <>
+                {" "}
+                {provider
+                  ? copy.unavailableHelp(provider)
+                  : copy.askAdministrator}
+              </>
+            ) : state === "held" ? (
+              <>
+                {" "}
+                {provider ? copy.pausedHelp(provider) : copy.pausedHelpMember}
+              </>
+            ) : !provider ? (
+              <> {copy.askAdministrator}</>
+            ) : null}
+          </p>
+        )}
+      </div>
+      {!otherReason && support}
+    </div>
+  );
+
+  const mineSection = (
+    <section
+      aria-label={selecting ? selectCopy.title : copy.mine}
+      className="space-y-2"
+    >
+      {selecting ? (
+        <div className="space-y-1 pb-1">
+          <h2
+            ref={heading}
+            tabIndex={-1}
+            className="text-lg leading-6 font-semibold"
+          >
+            {selectCopy.title}
+          </h2>
+          <p className="text-muted-foreground text-[13px] leading-5">
+            {selectCopy.description}
+          </p>
+        </div>
+      ) : (
+        <div className="flex min-h-(--control-target-size) items-center justify-between gap-2">
+          <h2 className="text-lg leading-6 font-semibold">{copy.mine}</h2>
+          {canSelect && (
+            <Button
+              ref={startSelection}
+              type="button"
+              variant="ghost"
+              className="font-semibold"
+              onClick={() => setSelecting(true)}
+            >
+              {selectCopy.start}
+            </Button>
+          )}
+        </div>
+      )}
+      {loadingLists || mineList.isPending ? (
+        <ListPlaceholder count={2} />
+      ) : mineList.isError ? (
+        <ListFailed retry={refresh} id={`${hintId}-load`} />
+      ) : (
+        <>
+          {!mine.length && !unfinished.length && (
+            <p className="text-muted-foreground text-[13px] leading-5">
+              {copy.mineEmpty}
+            </p>
+          )}
+          <div ref={mineCards} className="space-y-2">
+            {mine.map((entry) => (
+              <SynthCard
+                key={entry.id}
+                entry={entry}
+                isNew={entry.is_new || shownAsNew.current.has(entry.id)}
+                selecting={selecting}
+                selected={selected.includes(entry.id)}
+                onSelect={(value) => toggle(entry, value)}
+              />
+            ))}
+          </div>
+          {!selecting && unfinished.length > 0 && (
+            <section className="space-y-2 pt-1">
+              <h3 className="text-muted-foreground text-sm font-semibold">
+                {t.agentInstances.group.unfinished}
+              </h3>
+              {unfinished.map((entry) => (
+                <UnfinishedCard
+                  key={entry.id}
+                  entry={entry}
+                  executable={feature.execution === "ready"}
+                  notice={notice}
+                  refresh={refresh}
+                  providerName={provider}
+                  supportURL={showProvider ? branding.supportURL : null}
+                  inList
+                />
+              ))}
+            </section>
+          )}
+          <MoreButton list={mineList} />
+          {!selecting && owned > 0 && (
+            <p className="text-muted-foreground pt-1 text-[13px] leading-5">
+              {copy.allowance(owned, perUser)}
+            </p>
+          )}
+        </>
+      )}
+    </section>
   );
 
   return (
     <WorkspaceContainer className="h-full min-h-0">
       <WorkspaceHeader />
       <WorkspaceBody>
-        <div className="mx-auto h-full w-full max-w-5xl space-y-5 overflow-y-auto p-6">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h1 className="text-2xl font-semibold">{copy.title}</h1>
-            {canWrite && (
-              <Button
-                type="button"
-                disabled={state !== "ready" || !minePages}
-                aria-describedby={
-                  sentences || state === "held" ? hintId : undefined
-                }
-                onClick={() => setCreating(true)}
-              >
-                {copy.new}
-              </Button>
-            )}
-          </div>
-          <p className="text-muted-foreground">{copy.description}</p>
-          <div id={hintId} className="space-y-2">
-            {state === "held"
-              ? notice
-              : sentences?.map((sentence) => <p key={sentence}>{sentence}</p>)}
-            {administrator &&
-              (state === "company-full" || state === "no-storage") && (
-                <ProviderSupportLink
-                  provider={branding.providerName}
-                  supportURL={branding.supportURL}
-                />
-              )}
-          </div>
-          <DeletedAgentNotice />
-          {(companyCounts?.ownerless ?? 0) > 0 && companyLine}
-          {enabled && (
-            <>
-              <section className="space-y-3" aria-label={copy.mine}>
-                <h2 className="text-lg font-semibold">{copy.mine}</h2>
-                {chosen.length > 0 && (
-                  <div className="bg-muted flex flex-wrap items-center gap-3 rounded-lg p-3">
-                    <span>{t.synths.select.count(chosen.length)}</span>
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() => setSharing(chosen)}
-                    >
-                      {t.synths.select.share}
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setSelected([]);
-                        setTooMany(false);
-                      }}
-                    >
-                      {t.synths.select.clear}
-                    </Button>
-                    {tooMany && <p role="alert">{t.synths.select.tooMany}</p>}
-                  </div>
-                )}
-                {mineList.isPending ? (
-                  <p role="status">{t.agentInstances.loading}</p>
-                ) : mineList.isError ? (
-                  <ListFailed retry={refresh} />
-                ) : (
+        <div className="h-full w-full overflow-y-auto">
+          <div className="mx-auto w-full max-w-[720px] space-y-5 px-4 py-4 sm:p-6">
+            {bothFailed ? (
+              <ListFailed retry={refresh} />
+            ) : (
+              <>
+                {!selecting && (
                   <>
-                    {!mine.length && !unfinished.length && (
-                      <p>{copy.mineEmpty}</p>
-                    )}
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      {mine.map((entry) => (
-                        <SynthCard
-                          key={entry.id}
-                          entry={entry}
-                          isNew={
-                            entry.is_new || shownAsNew.current.has(entry.id)
-                          }
-                          selected={selected.includes(entry.id)}
-                          onSelect={
-                            entry.sharing === "shared" && canWrite
-                              ? (value) => toggle(entry, value)
-                              : undefined
-                          }
-                        />
-                      ))}
+                    <DeletedAgentNotice />
+                    <div className="space-y-2.5 empty:hidden">
+                      {availability}
+                      {(companyCounts?.ownerless ?? 0) > 0 && companyLine}
+                      {!canWrite && enabled && !loadingLists && owned === 0 && (
+                        <p className="text-[15px] leading-[22px]">
+                          {copy.description}
+                        </p>
+                      )}
+                      {canWrite && !loadingLists && state !== "off" && (
+                        <div className="space-y-2">
+                          {owned === 0 && (
+                            <p className="text-[15px] leading-[22px]">
+                              {copy.description}
+                            </p>
+                          )}
+                          <Button
+                            type="button"
+                            aria-disabled={!canCreate || undefined}
+                            aria-describedby={
+                              sentences || unavailable
+                                ? hintId
+                                : mineList.isError
+                                  ? `${hintId}-load`
+                                  : undefined
+                            }
+                            className="min-w-33 gap-2.5 px-4 font-semibold aria-disabled:opacity-50"
+                            onClick={() => {
+                              if (canCreate) setCreating(true);
+                            }}
+                          >
+                            <Plus aria-hidden />
+                            {copy.new}
+                          </Button>
+                          {sentences && (
+                            <div
+                              id={hintId}
+                              className="text-muted-foreground space-y-1 text-[13px] leading-5"
+                            >
+                              {sentences.map((sentence) => (
+                                <p key={sentence}>{sentence}</p>
+                              ))}
+                              {showProvider &&
+                                (state === "company-full" ||
+                                  state === "no-storage") && (
+                                  <ProviderSupportLink
+                                    provider={provider}
+                                    supportURL={branding.supportURL}
+                                  />
+                                )}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
-                    {unfinished.length > 0 && (
-                      <section className="space-y-3">
-                        <h3 className="font-semibold">
-                          {t.agentInstances.group.unfinished}
-                        </h3>
-                        {unfinished.map((entry) => (
-                          <UnfinishedCard
-                            key={entry.id}
-                            entry={entry}
-                            executable={feature.execution === "ready"}
-                            notice={notice}
-                            refresh={refresh}
-                            providerName={branding.providerName}
-                            supportURL={branding.supportURL}
-                          />
-                        ))}
+                  </>
+                )}
+                {(enabled || loadingLists) && (
+                  <div
+                    role={loadingLists ? "region" : undefined}
+                    aria-label={loadingLists ? copy.loading : undefined}
+                    className={cn("space-y-5", loadingLists && "pt-5")}
+                  >
+                    {mineSection}
+                    {!selecting && (
+                      <section aria-label={copy.shared} className="space-y-2">
+                        <h2 className="flex min-h-(--control-target-size) items-center text-lg leading-6 font-semibold">
+                          {copy.shared}
+                        </h2>
+                        {loadingLists || sharedList.isPending ? (
+                          <ListPlaceholder count={1} />
+                        ) : sharedList.isError ? (
+                          <ListFailed retry={refresh} />
+                        ) : (
+                          <>
+                            {!shared.length && (
+                              <p className="text-muted-foreground text-[13px] leading-5">
+                                {copy.sharedEmpty}
+                              </p>
+                            )}
+                            {shared.map((entry) => (
+                              <SynthCard
+                                key={entry.id}
+                                entry={entry}
+                                isNew={
+                                  entry.is_new ||
+                                  shownAsNew.current.has(entry.id)
+                                }
+                              />
+                            ))}
+                            <MoreButton list={sharedList} />
+                          </>
+                        )}
                       </section>
                     )}
-                    <MoreButton list={mineList} />
-                  </>
+                  </div>
                 )}
-              </section>
-              <section className="space-y-3" aria-label={copy.shared}>
-                <h2 className="text-lg font-semibold">{copy.shared}</h2>
-                {sharedList.isPending ? (
-                  <p role="status">{t.agentInstances.loading}</p>
-                ) : sharedList.isError ? (
-                  <ListFailed retry={refresh} />
-                ) : (
-                  <>
-                    {!shared.length && <p>{copy.sharedEmpty}</p>}
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      {shared.map((entry) => (
-                        <SynthCard
-                          key={entry.id}
-                          entry={entry}
-                          isNew={
-                            entry.is_new || shownAsNew.current.has(entry.id)
-                          }
-                        />
-                      ))}
-                    </div>
-                    <MoreButton list={sharedList} />
-                  </>
-                )}
-              </section>
-            </>
-          )}
-          {companyCounts?.ownerless === 0 && companyLine}
-          <CreateSynthDialog
-            open={creating}
-            onOpenChange={setCreating}
-            onNoStorage={() => setNoStorage(true)}
-            providerName={branding.providerName}
-            supportURL={branding.supportURL}
-          />
-          {sharing && (
-            <ShareDialog
-              synths={sharing}
-              onClose={() => setSharing(null)}
-              changed={() => {
-                setSelected([]);
-                refresh();
-              }}
-            />
-          )}
+                {!selecting && companyCounts?.ownerless === 0 && companyLine}
+              </>
+            )}
+          </div>
         </div>
       </WorkspaceBody>
+      {selecting && (
+        <footer className="bg-background grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-2 border-t px-4 py-2.5 sm:px-6">
+          {noSelection || tooMany ? (
+            <p role="alert" className="text-destructive self-center text-sm">
+              {noSelection ? selectCopy.none : selectCopy.tooMany}
+            </p>
+          ) : (
+            <p role="status" className="self-center text-sm font-semibold">
+              {selectCopy.count(chosen.length)}
+            </p>
+          )}
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              className="font-semibold"
+              onClick={leaveSelection}
+            >
+              {selectCopy.cancel}
+            </Button>
+            <Button
+              ref={shareSelection}
+              type="button"
+              className="font-semibold"
+              onClick={openShare}
+            >
+              {selectCopy.share}
+            </Button>
+          </div>
+        </footer>
+      )}
+      <CreateSynthDialog
+        open={creating}
+        onOpenChange={setCreating}
+        onNoStorage={() => setNoStorage(true)}
+        providerName={provider}
+        supportURL={showProvider ? branding.supportURL : null}
+      />
+      {sharing && (
+        <ShareDialog
+          synths={sharing}
+          onClose={() => {
+            returnFocus.current = true;
+            setSharing(null);
+          }}
+          changed={() => {
+            leaveSelection();
+            refresh();
+          }}
+        />
+      )}
     </WorkspaceContainer>
   );
 }
 
-function ListFailed({ retry }: { retry: () => void }) {
+function ListPlaceholder({ count }: { count: number }) {
+  return (
+    <div aria-hidden="true" className="space-y-2">
+      {Array.from({ length: count }, (_, index) => (
+        <div key={index} className="bg-card h-16 rounded-xl" />
+      ))}
+    </div>
+  );
+}
+
+function ListFailed({ retry, id }: { retry: () => void; id?: string }) {
   const { t } = useI18n();
   return (
-    <div role="alert">
-      <p>{t.synths.list.failed}</p>
-      <Button type="button" variant="outline" onClick={retry}>
-        {t.agentInstances.refresh}
-      </Button>
+    <div
+      id={id}
+      role="alert"
+      className="bg-bad-bg flex items-start gap-3 rounded-xl p-3 text-sm"
+    >
+      <TriangleAlert className="text-bad mt-0.5 size-4 shrink-0" aria-hidden />
+      <div className="space-y-3">
+        <p className="font-semibold">{t.synths.list.failed}</p>
+        <Button
+          type="button"
+          variant="outline"
+          className="font-semibold"
+          onClick={retry}
+        >
+          {t.synths.list.retry}
+        </Button>
+      </div>
     </div>
   );
 }
@@ -500,7 +743,9 @@ function useOrigin(entry: SynthView): string | null {
     if (!given) return null;
     const date = dateText(entry.owner_since, locale);
     return by === null
-      ? copy.assignedByProvider(date)
+      ? user?.system_role === "admin"
+        ? copy.assignedByProvider(date)
+        : copy.assignedWithoutActor(date)
       : how === "hand-over"
         ? copy.handedBy(person, date)
         : copy.assignedBy(person, date);
@@ -513,11 +758,13 @@ function useOrigin(entry: SynthView): string | null {
 function SynthCard({
   entry,
   isNew,
+  selecting = false,
   selected = false,
   onSelect,
 }: {
   entry: SynthView;
   isNew: boolean;
+  selecting?: boolean;
   selected?: boolean;
   onSelect?: (selected: boolean) => void;
 }) {
@@ -526,55 +773,119 @@ function SynthCard({
   const mine = entry.access === "owner";
   const owner = usePersonName(mine ? "" : (entry.owner_id ?? ""), true);
   const origin = useOrigin(entry);
+  const privateCard = entry.sharing === "private";
   const people = mine
-    ? entry.sharing === "private"
-      ? null
+    ? privateCard
+      ? selecting
+        ? copy.select.privateCard
+        : null
       : entry.shared_count === 0
         ? copy.company.sharedWithNobody
         : copy.card.sharedWith(entry.shared_count)
     : entry.owner_id === null
       ? copy.card.noOwner
       : copy.card.owner(owner ?? "…");
-  return (
-    <article className="flex items-start gap-3 rounded-lg border p-4">
-      {onSelect && (
-        <input
-          type="checkbox"
-          className="mt-3"
-          aria-label={copy.card.select(entry.name)}
-          checked={selected}
-          onChange={(event) => onSelect(event.target.checked)}
-        />
-      )}
-      <AgentAvatar instance={entry} />
-      <div className="min-w-0 space-y-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <Link
-            href={synthURL(entry.id)}
-            className="font-medium break-words underline"
-          >
+  const card =
+    "bg-card flex min-h-16 min-w-0 items-start gap-3 rounded-xl border p-3 text-sm";
+  const content = (
+    <>
+      <span aria-hidden="true">
+        <AgentAvatar instance={entry} />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="min-w-0 font-semibold wrap-anywhere">
             {entry.name}
-          </Link>
+          </span>
           {mine && (
-            <Badge variant="outline">
-              {entry.sharing === "private"
-                ? copy.sharing.private
-                : copy.sharing.shared}
+            <Badge
+              variant="outline"
+              className="border-control px-2 py-px text-xs leading-4 font-semibold"
+            >
+              {privateCard ? copy.sharing.private : copy.sharing.shared}
             </Badge>
           )}
         </div>
-        {people && <p className="text-muted-foreground text-sm">{people}</p>}
-        {origin && <p className="text-muted-foreground text-sm">{origin}</p>}
-        <div className="flex flex-wrap gap-2">
-          {isNew && <Badge>{copy.card.new}</Badge>}
-          {entry.status === "suspended" && (
-            <Badge variant="secondary">{copy.card.paused}</Badge>
-          )}
-          {entry.working && (
-            <Badge variant="secondary">{copy.card.working}</Badge>
-          )}
-        </div>
+        {people && (
+          <p className="text-muted-foreground text-xs leading-[18px] wrap-anywhere">
+            {people}
+          </p>
+        )}
+        {isNew && origin && (
+          <p className="text-muted-foreground text-xs leading-[18px] wrap-anywhere">
+            {origin}
+          </p>
+        )}
+        {(isNew || entry.status === "suspended" || entry.working) && (
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {isNew && (
+              <Badge className="px-2 py-px text-xs leading-4 font-semibold">
+                {copy.card.new}
+              </Badge>
+            )}
+            {entry.status === "suspended" && (
+              <Badge
+                variant="secondary"
+                className="px-2 py-px text-xs leading-4 font-semibold"
+              >
+                {copy.card.paused}
+              </Badge>
+            )}
+            {entry.working && (
+              <Badge
+                variant="secondary"
+                className="px-2 py-px text-xs leading-4 font-semibold"
+              >
+                {copy.card.working}
+              </Badge>
+            )}
+          </div>
+        )}
       </div>
-    </article>
+    </>
+  );
+  if (!selecting) {
+    return (
+      <Link
+        href={synthURL(entry.id)}
+        aria-label={entry.name}
+        className={cn(
+          card,
+          "hover:border-primary focus-visible:outline-primary focus-visible:outline-2 focus-visible:outline-offset-2",
+        )}
+      >
+        {content}
+        <ChevronRight
+          className="text-muted-foreground size-4 shrink-0 self-center"
+          aria-hidden
+        />
+      </Link>
+    );
+  }
+  if (privateCard) {
+    return (
+      <article className={cn(card, "bg-sunken")}>
+        <span className="w-6 shrink-0" aria-hidden />
+        {content}
+      </article>
+    );
+  }
+  return (
+    <label className={cn(card, "hover:border-primary cursor-pointer")}>
+      <input
+        type="checkbox"
+        className="self-center"
+        aria-label={entry.name}
+        checked={selected}
+        onChange={(event) => onSelect?.(event.currentTarget.checked)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            if (!event.repeat) event.currentTarget.click();
+          }
+        }}
+      />
+      {content}
+    </label>
   );
 }

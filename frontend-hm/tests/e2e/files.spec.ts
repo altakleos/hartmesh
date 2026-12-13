@@ -26,11 +26,11 @@ test.describe("My files", () => {
       .click();
     await page.waitForURL("**/workspace/files");
     await expect(page).toHaveTitle("Files - HartMesh");
-    await expect(
-      page
-        .getByRole("navigation", { name: "breadcrumb" })
-        .getByRole("link", { name: "Files", exact: true }),
-    ).toBeVisible();
+    const bar = page.locator("header").filter({
+      has: page.locator("[data-sidebar=trigger]"),
+    });
+    await expect(bar.getByText("Files", { exact: true })).toBeVisible();
+    await expect(bar.getByRole("link")).toHaveCount(0);
     await expect(
       page.getByRole("heading", { name: "My files", exact: true }),
     ).toBeVisible();

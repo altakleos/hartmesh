@@ -932,6 +932,38 @@ for (const { width, height, touch } of [
           : workspaceDestinations) {
           await test.step(`${path} with ${fixture.length} affected tasks`, async () => {
             await page.goto(path);
+            await expect
+              .poll(() =>
+                page.evaluate(async () => {
+                  let position: string | undefined;
+                  for (let frame = 0; frame < 15; frame++) {
+                    await new Promise(requestAnimationFrame);
+                    const notices = document.querySelectorAll(
+                      '[data-testid="scheduled-task-notices"]',
+                    );
+                    const current = notices.item(0);
+                    if (
+                      notices.length !== 1 ||
+                      current.getAttribute("data-mounted") !== "true" ||
+                      current.getAttribute("data-removed") === "true"
+                    ) {
+                      return false;
+                    }
+                    const bounds = current.getBoundingClientRect();
+                    const next = [
+                      bounds.x,
+                      bounds.y,
+                      bounds.width,
+                      bounds.height,
+                    ].join(",");
+                    if (position !== undefined && position !== next)
+                      return false;
+                    position = next;
+                  }
+                  return true;
+                }),
+              )
+              .toBe(true);
             await expect(notice.getByRole("status")).toBeVisible();
             await expect(notice).toHaveAttribute("data-mounted", "true");
             await expect

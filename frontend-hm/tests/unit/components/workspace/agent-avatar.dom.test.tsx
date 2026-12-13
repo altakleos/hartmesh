@@ -14,20 +14,23 @@ function avatar(value = instance) {
   );
 }
 
-test("marks a synth with initials and an accessible AI badge", () => {
+test("marks a synth with initials and a named square", () => {
   render(avatar());
   expect(screen.getByText("RA")).toBeDefined();
-  expect(screen.getByRole("img", { name: "Synth" }).textContent).toBe("AI");
+  const marker = screen.getByRole("img", { name: "Synth" });
+  expect(marker.textContent).toBe("RA");
+  expect(marker.classList.contains("rounded-xl")).toBe(true);
+  expect(marker.classList.contains("bg-accent")).toBe(true);
 });
-test("keeps the identity colour when the name changes", () => {
+test("keeps the identity colour across names and identities", () => {
   const view = render(avatar());
   const original = screen.getByText("RA").parentElement?.getAttribute("class");
-  view.rerender(avatar({ ...instance, name: "New brief" }));
+  view.rerender(avatar({ id: "b".repeat(32), name: "New brief" }));
   expect(screen.getByText("NB").parentElement?.getAttribute("class")).toBe(
     original,
   );
 });
-test("handles empty and single-word names without dropping the AI mark", () => {
+test("handles empty and single-word names without dropping the named mark", () => {
   render(
     <I18nProvider initialLocale="en-US">
       <AgentAvatar instance={{ ...instance, name: "" }} />

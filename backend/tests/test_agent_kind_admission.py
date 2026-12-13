@@ -384,6 +384,29 @@ async def test_the_list_answers_the_callers_counts_and_when_it_was_read(instance
 
 
 @pytest.mark.asyncio
+async def test_operator_hold_keeps_both_synth_lists_and_detail_readable(instances):
+    import httpx
+    from test_agent_conversations import conversations
+
+    service, authority, _threads, _sf = await conversations(instances)
+    policy(service)
+    synth = await create(service)
+    colleague_synth = await create(service, actor=BOB, shared_with=ALICE)
+    service.execution_probe = AsyncMock(return_value=SimpleNamespace(execution="unavailable", reason="operator-hold"))
+    app = http_app(service)
+    app.state.agent_conversations = authority
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        mine = await client.get("/api/agent-instances", params={"filter": "mine"})
+        shared = await client.get("/api/agent-instances", params={"filter": "shared"})
+        detail = await client.get(f"/api/agent-instances/{synth.id}")
+    assert mine.status_code == shared.status_code == detail.status_code == 200
+    assert [item["id"] for item in mine.json()["instances"]] == [synth.id]
+    assert [item["id"] for item in shared.json()["instances"]] == [colleague_synth.id]
+    assert detail.json()["id"] == synth.id
+    assert detail.json()["execution"] == {"execution": "unavailable", "reason": "operator-hold"}
+
+
+@pytest.mark.asyncio
 async def test_unavailable_creation_refuses_before_enrollment(instances):
     import httpx
 

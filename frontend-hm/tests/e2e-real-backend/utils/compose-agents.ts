@@ -160,6 +160,7 @@ export async function setupAgents(
   page: Page,
   options: {
     instance?: SynthDetail;
+    extraSynths?: SynthDetail[];
     messages?: unknown[];
     empty?: boolean;
     role?: "admin" | "user";
@@ -341,6 +342,13 @@ export async function setupAgents(
           owner_id: state.instance.owner_id,
           people: state.people.map((user_id) => ({ user_id })),
         },
+      });
+    const extraSharing = options.extraSynths?.find(
+      (synth) => path === `/api/agent-instances/${synth.id}/sharing`,
+    );
+    if (extraSharing)
+      return route.fulfill({
+        json: { owner_id: extraSharing.owner_id, people: [] },
       });
     if (path === "/api/agent-instances/sharing" && post) {
       const body = request.postDataJSON() as {
@@ -628,7 +636,14 @@ export async function setupAgents(
         (filter === "mine") === (state.instance.access === "owner"));
     return route.fulfill({
       json: {
-        instances: listed ? [state.instance] : [],
+        instances: [
+          ...(listed ? [state.instance] : []),
+          ...(options.extraSynths ?? []).filter(
+            (synth) =>
+              filter === null ||
+              (filter === "mine") === (synth.access === "owner"),
+          ),
+        ],
         synths: state.feature.agent_instances!.synths,
         unfinished: state.unfinished,
         loaded_at: NOW,
