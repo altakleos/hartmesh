@@ -237,10 +237,13 @@ function waitForScrollToSettle(card: Locator) {
             ),
           );
         const distance = await distanceOnNextFrame();
-        return (await distanceOnNextFrame()) - distance;
+        for (let frame = 1; frame < 15; frame += 1) {
+          if ((await distanceOnNextFrame()) !== distance) return false;
+        }
+        return true;
       }),
     )
-    .toBe(0);
+    .toBe(true);
 }
 
 async function scrollBackInNewestReply(page: Page, card: Locator) {
