@@ -81,8 +81,11 @@ test.describe("multi-run thread renders chronologically (replay, no API key)", (
     // Load the thread fresh — triggers useThreadHistory's per-run reload path.
     await page.goto(`/workspace/chats/${threadId}`);
 
-    const alpha = page.getByText(ALPHA, { exact: false });
-    const omega = page.getByText(OMEGA, { exact: false });
+    // The loading fallback also shows the message text, then replaces those
+    // elements when the conversation mounts. Measure only the rendered list.
+    const conversation = page.getByRole("region", { name: "Conversation" });
+    const alpha = conversation.getByText(ALPHA, { exact: false });
+    const omega = conversation.getByText(OMEGA, { exact: false });
     await expect(alpha).toBeVisible({ timeout: 60_000 });
     await expect(omega).toBeVisible({ timeout: 30_000 });
     // Each marker renders exactly once (guards against accidental duplicate matches).
