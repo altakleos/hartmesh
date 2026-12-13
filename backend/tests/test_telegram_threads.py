@@ -25,14 +25,8 @@ pytestmark = pytest.mark.asyncio
 
 
 async def environment(db, monkeypatch, *, lead=True, responder=None, off_loop=False):
-    from app.telegram_bots.threads import ThreadCoordinator
-
     e = await ingress(db, monkeypatch=monkeypatch, lead=lead, off_loop=off_loop)
-    # pages imports this accessor by value. Keep real page/config validation
-    # bound to this fixture even when collection imported pages before ingress.
-    monkeypatch.setattr(pages, "get_app_config", lambda: e.live.config)
     e.http_calls, e.remote = [], {}
-    e.current = [e.channel]
 
     async def respond(request):
         e.http_calls.append(request)
@@ -46,7 +40,19 @@ async def environment(db, monkeypatch, *, lead=True, responder=None, off_loop=Fa
             return httpx.Response(200, json=e.remote[body["thread_id"]])
         return httpx.Response(200, json=e.remote[request.url.path.rsplit("/", 1)[-1]])
 
-    e.http_client = GatewayClientOwner(gateway_url="https://gateway.example", langgraph_url="https://runtime.example/base/api", transport=httpx.MockTransport(respond))
+    client = GatewayClientOwner(gateway_url="https://gateway.example", langgraph_url="https://runtime.example/base/api", transport=httpx.MockTransport(respond))
+    return attach_threads(db, monkeypatch, e, client)
+
+
+def attach_threads(db, monkeypatch, e, client):
+    from app.telegram_bots.threads import ThreadCoordinator
+
+    # pages imports this accessor by value. Keep real page/config validation
+    # bound to this fixture even when collection imported pages before ingress.
+    monkeypatch.setattr(pages, "get_app_config", lambda: e.live.config)
+    e.current = [e.channel]
+
+    e.http_client = client
     e.threads = ThreadCoordinator(links=db.links, authority=e.live.authority, client=e.http_client, channel=lambda identity: e.current[0], send_allowed=lambda: e.active[0], outbox=e.services.outbox, product_name="HartMesh")
     e.inbox = InboxRepository(db.sessions)
     return e

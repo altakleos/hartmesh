@@ -20,11 +20,22 @@ Repository tests use `_telegram_repository_test_support.py` with isolated real
 SQLite/PostgreSQL databases, disk-backed fixtures and no runtime bootstrap.
 Build the empty SQLite schema in one transaction per worker and close the
 rollback-journal database before caching its immutable bytes. Every test uses
-its own disk file and engine. Check schema parity and isolation with
-`test_telegram_fixture_isolation.py`. PostgreSQL creates a fresh schema before
-omitting table-existence queries. The SQLite fixture sets production's WAL and
-`synchronous=NORMAL`, so checkpoint before copying its file. Normalize PostgreSQL `sslmode=disable` into the
-asyncpg connect option, matching CI. Exercise concurrent first-owner/capacity
+its own disk file and engine. The SQLite fixture sets production's WAL and
+`synchronous=NORMAL`, so checkpoint before copying its file. For PostgreSQL,
+compile the empty Telegram tables and indexes once per worker. Run that script
+in the same transaction as creation of each private schema. Keep the search
+path local to that transaction and set it for each new test connection.
+Normalize PostgreSQL `sslmode=disable` into the asyncpg connect option, matching CI.
+
+The bounded compilation cache is for these identically configured fixture
+drivers only. Compiled SQL can retain initial synthetic bind values in memory.
+Keep separate engines, pools, data and transactions. Recheck
+cache hits, fresh parameters and schema parity in `test_telegram_fixture_isolation.py`
+after SQLAlchemy upgrades or changes to driver options. Instance tests bind
+and start their own channel directly and use the real Gateway over ASGI.
+Leave lead bot startup and removal to tests that exercise those operations.
+
+Exercise concurrent first-owner/capacity
 admission, borrowed-session rollback, account ownership, binding generations,
 durable Start replay, code epochs, cleanup and immutable replacement receipts.
 The tracked-token scan reports locations only; construct credentials at runtime

@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pytest
 from _storage_spaces_test_support import EveryHomeMoved
+from _telegram_ingress_test_support import install_live_owner
 from _telegram_repository_test_support import code_of, employee_definition_row
 from _telegram_repository_test_support import db as db
 from sqlalchemy import select, update
@@ -22,10 +23,12 @@ from deerflow.spaces.contract import PrincipalRef
 pytestmark = pytest.mark.asyncio
 
 
-async def instance_environment(db, monkeypatch):
-    e = await http_environment(db, monkeypatch)
+async def _instance_transport(db, monkeypatch):
+    """Bind the instance directly without starting and removing a lead bot first."""
+    live = await install_live_owner(db, monkeypatch)
     instance_id, home = uuid4().hex, uuid4().hex
-    owner = e.link.owner_user_id
+    owner = live.id
+    await db.settings.ensure(owner, timezone="America/New_York", locale="en-US")
     async with db.sessions.begin() as writer:
         writer.add(SpaceRow(id=home, backing_handle=uuid4().hex, name="Fixture Home", custody_kind="company", custodian_kind=None, custodian_id=None, mode="native", status="active", generation=1))
         definition = employee_definition_row(owner)
@@ -48,8 +51,6 @@ async def instance_environment(db, monkeypatch):
                 creation_request={},
             )
         )
-    await e.channel.stop()
-    await db.links.remove(e.link.id, actor_id=owner)
     link = await db.links.add(owner_user_id=owner, agent_kind="instance", agent_ref=instance_id, bot_id=9_000_000_002, bot_username="instance_fixture_bot", encrypted_token="wrapped-fixture", actor_id=owner)
     link = await db.links.bind(
         link,
@@ -62,9 +63,15 @@ async def instance_environment(db, monkeypatch):
         hello_parts=[{"source_ref": {"key": "hello.synth", "values": {"name": "Fixture employee", "email": "fixture@example.test"}}}, {"source_ref": {"key": "hello.privacy", "values": {}}}],
     )
     transport = await build(db, connected=False, link=link, construct_off_loop=True)
-    transport.services.send_allowed = lambda: e.active[0]
+    transport.live = live
+    transport.active = [True]
+    transport.services.send_allowed = lambda: transport.active[0]
     await start(transport)
-    e.channel, e.link, e.current[0] = transport.channel, link, transport.channel
+    return transport
+
+
+async def instance_environment(db, monkeypatch):
+    e = await http_environment(db, monkeypatch, instance_transport=_instance_transport)
     e.live.authority.app = e.http_app
     agents = e.http_app.state.agent_conversations.instances
 
@@ -266,4 +273,19 @@ async def test_cancellation_drains_instance_creation_and_reuses_saved_identity(d
         release.set()
         if task is not None:
             await asyncio.gather(task, return_exceptions=True)
+        await close(e)
+
+
+async def test_instance_fixture_starts_only_the_link_under_test(db, monkeypatch):
+    from deerflow.persistence.telegram_bots.model import TelegramBotLinkEventRow
+
+    e = await instance_environment(db, monkeypatch)
+    try:
+        async with db.sessions() as reader:
+            actions = list(await reader.scalars(select(TelegramBotLinkEventRow.action)))
+        assert sorted(actions) == ["add", "connect"]
+        assert e.services is e.channel.services
+        assert e.request is e.channel.bot.request
+        assert [call.endpoint for call in e.request.calls] == ["getMe"]
+    finally:
         await close(e)

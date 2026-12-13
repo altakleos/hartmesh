@@ -14,8 +14,9 @@ from langgraph.checkpoint.memory import InMemorySaver
 from sqlalchemy import select, text
 from test_telegram_bot_adapter import build as build_channel
 from test_telegram_bot_adapter import start as start_channel
+from test_telegram_bot_handlers import ingress
 from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
-from test_telegram_threads import close, environment, inbound, origin
+from test_telegram_threads import attach_threads, close, inbound, origin
 from test_threads_router import _RawStateAccessor, _write_checkpoint
 
 from app.gateway import services
@@ -41,8 +42,7 @@ from deerflow.spaces.contract import PrincipalRef, ResolvedPrincipal
 pytestmark = pytest.mark.asyncio
 
 
-async def http_environment(db, monkeypatch):
-    e = await environment(db, monkeypatch, off_loop=True)
+async def http_environment(db, monkeypatch, *, instance_transport=None):
     monkeypatch.setenv("DEER_FLOW_AUTH_DISABLED", "0")
     tables = [
         SpaceRow.__table__,
@@ -60,6 +60,10 @@ async def http_environment(db, monkeypatch):
         if db.dialect == "sqlite":
             await connection.execute(text("BEGIN"))
         await connection.run_sync(lambda sync: Base.metadata.create_all(sync, tables=tables))
+    if instance_transport is None:
+        e = await ingress(db, monkeypatch=monkeypatch, lead=True, off_loop=True)
+    else:
+        e = await instance_transport(db, monkeypatch)
     app = FastAPI()
     app.add_middleware(CSRFMiddleware)
     app.add_middleware(AuthMiddleware)
@@ -92,11 +96,9 @@ async def http_environment(db, monkeypatch):
         return _RawStateAccessor(app.state.checkpointer), config
 
     monkeypatch.setattr(services, "build_checkpoint_state_accessor", accessor)
-    await e.http_client.stop()
-    e.http_client = GatewayClientOwner(gateway_url="http://gateway.example", langgraph_url="http://runtime.example/api", transport=httpx.ASGITransport(app=app))
-    e.threads.client = e.http_client
     e.http_app = app
-    return e
+    client = GatewayClientOwner(gateway_url="http://gateway.example", langgraph_url="http://runtime.example/api", transport=httpx.ASGITransport(app=app))
+    return attach_threads(db, monkeypatch, e, client)
 
 
 async def test_sdk_create_replay_and_get_prove_actual_stored_owner_with_real_middleware(db, monkeypatch):
