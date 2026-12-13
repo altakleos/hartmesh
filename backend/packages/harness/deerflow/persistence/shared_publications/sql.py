@@ -165,6 +165,20 @@ class SharedPublicationRepository:
                 stmt = stmt.where(tuple_(SharedPublicationRow.published_at, SharedPublicationRow.publication_id) < (stamp, before["publication_id"]))
             return [self._row_to_dict(row) for row in (await session.scalars(stmt)).all()]
 
+    async def live_by_publisher(self, publisher: str, *, source: str, thread_id: str | None = None) -> list[dict]:
+        """The publisher's live conversation records, newest first."""
+        stmt = select(SharedPublicationRow).where(
+            SharedPublicationRow.removed_at.is_(None),
+            SharedPublicationRow.published_by == publisher,
+            SharedPublicationRow.from_path == source,
+            SharedPublicationRow.from_thread_id.is_not(None),
+        )
+        if thread_id is not None:
+            stmt = stmt.where(SharedPublicationRow.from_thread_id == thread_id)
+        stmt = stmt.order_by(SharedPublicationRow.published_at.desc(), SharedPublicationRow.publication_id.desc())
+        async with self._session() as session:
+            return [self._row_to_dict(row) for row in (await session.scalars(stmt)).all()]
+
     async def live_publications(self, *, paths: list[str] | None = None, from_thread_id: str | None = None) -> dict[str, dict]:
         """Live publications keyed by path, optionally filtered to known paths or one conversation."""
         if paths is not None and not paths:

@@ -1479,6 +1479,23 @@ process will rescan the latest skills.` External MinIO/NFS/CSI writes bypass
 the validation, SkillScan, and history used by the install/edit APIs, so the
 mounted directory must be writable only by trusted operators.
 
+### Shared conversations
+
+`GET /api/shared-conversations/mine` returns the caller's conversations with a
+live copy they shared. Each entry gives `thread_id`, `publication_id`,
+`published_at`, and `can_remove`. The newest live copy is used if an earlier
+one is still present. With `thread_id`, the one matching entry also gives
+`current`. It is `true` for the same snapshot, `false` after a change, and
+`null` when the comparison is unavailable, including during a reply. This
+route uses the shared collection's read permission and `private, no-store`.
+
+For a changed conversation, `GET /api/shared-conversations/draft` gives the
+earlier copy's `publication_id` and `published_at` in `replaces`. The share
+write retires the earlier copy after the new one is ready, returns
+`replaced_publication_id` when it does, and leaves `undo_receipt` null.
+If it cannot retire an earlier copy, it returns `earlier_copy_kept: true`.
+A refusal to create the new copy leaves the earlier one available.
+
 ### File Uploads
 
 #### Upload Files

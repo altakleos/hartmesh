@@ -477,8 +477,10 @@ changed file from the same path in My files replaces the copies you previously
 published from there. If publishing fails, the earlier copies stay available.
 Shared files and conversations keep the publisher's identity after an account
 is released, while the replacement address stays hidden.
-Older Gateways supply their existing file lists to the browser. Eligible new publications offer **Undo** when the
-Gateway can verify that exact copy. If report download availability cannot be
+Older Gateways supply their existing file lists to the browser. Eligible new
+publications offer **Undo** when the Gateway can verify that exact copy.
+Sharing an updated conversation replaces your earlier copy once the new one
+is ready. If report download availability cannot be
 checked, the card offers **Retry check**; it checks the files again without
 regenerating them.
 Operators can add a **Contact support** link to the workspace's **Settings and

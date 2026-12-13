@@ -119,7 +119,8 @@ settlement. Delete checks the current publication under lock. Optional
 Reserve the thread and copy only delivered files from finished visible runs.
 Bound shares recheck session, owner in the conversation, and digest consent
 on reads/writes. Keep names in drafts and bound thread IDs out of public rows/receipts.
-Publish each member separately, manifest last. Match live ID, path, hash and time.
+Publish members separately; match live ID, path, hash and time. After the manifest,
+retire only the caller's copies. Own-copy reads are uncached and owner-scoped.
 Snapshot links bind both publication IDs. Serve ranges from the bounded SHA-256 capture under
 Shared read admission. Managed downloads require export.
 Lists/publications return nullable `publication_id` for Files/Undo.

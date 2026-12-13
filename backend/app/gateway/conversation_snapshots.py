@@ -223,11 +223,6 @@ async def _reader(request, publication_id, *, allow_folder):
     live = await repo.live_publication(row["path"])
     if not live or live["publication_id"] != publication_id:
         raise _not_found()
-    auth = get_auth_context(request)
-    may_remove = bool(auth and auth.has_permission("threads", "delete")) and (acting_user_id(request) == row["published_by"] or await is_admin_user(request))
-    if may_remove and (service := current_feature_service(request, "hm.shared")):
-        space = await service.resource()
-        may_remove = space.status == "active" and bool(space.permissions & Permission.EXPORT)
     return SharedSnapshot(
         publication_id=publication_id,
         title=doc.title,
@@ -238,9 +233,18 @@ async def _reader(request, publication_id, *, allow_folder):
         messages=doc.messages,
         transcript=members[0],
         files=members[1:],
-        can_remove=may_remove,
+        can_remove=await may_remove_snapshot(request, row["published_by"]),
         answerer=await snapshot_answerer(request, doc.with_agent),
     )
+
+
+async def may_remove_snapshot(request: Request, publisher: str) -> bool:
+    auth = get_auth_context(request)
+    may_remove = bool(auth and auth.has_permission("threads", "delete")) and (acting_user_id(request) == publisher or await is_admin_user(request))
+    if may_remove and (service := current_feature_service(request, "hm.shared")):
+        space = await service.resource()
+        may_remove = space.status == "active" and bool(space.permissions & Permission.EXPORT)
+    return may_remove
 
 
 @require_permission("threads", "read")

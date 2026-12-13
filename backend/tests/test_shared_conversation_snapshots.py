@@ -3,7 +3,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from test_shared_router import THREAD, _client, _own_file, _thread_output
+from fastapi import HTTPException
+from test_shared_router import THREAD, _client, _own_file, _thread_output, _user
 from test_shared_router import paths as paths
 from test_shared_router import repo as repo
 
@@ -39,7 +40,7 @@ def share(repo, paths, monkeypatch):
         assert (thread_id, kind, user_id) == (THREAD, ThreadOperationKind.branch, owner)
         yield
 
-    monkeypatch.setattr(snapshot_publication, "get_run_manager", lambda req: SimpleNamespace(reserve_thread_operation=reserve))
+    monkeypatch.setattr(snapshot_publication, "get_run_manager", lambda req: SimpleNamespace(reserve_thread_operation=reserve, has_inflight=AsyncMock(return_value=False)))
     return client, user, record
 
 
@@ -532,3 +533,168 @@ async def test_conversation_attribution_survives_the_publishers_release(share, p
     assert retired.status_code == 410 and "@released." not in retired.text
     assert retired.json()["detail"]["publisher"] is None
     assert retired.json()["detail"]["publisher_id"] == str(publisher.id)
+
+
+SNAPSHOTS = "/api/shared-conversations"
+
+
+def _draft(client):
+    response = client.get(SNAPSHOTS + "/draft", params={"thread_id": THREAD})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _publish(client, draft):
+    response = client.post(SNAPSHOTS, json={"thread_id": THREAD, "snapshot": draft["snapshot"]})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def _append_reply(monkeypatch):
+    original = snapshot_publication.read_conversation
+
+    async def changed(*args, **kwargs):
+        conversation = await original(*args, **kwargs)
+        conversation.messages.extend([{"type": "human", "content": "Please add the next date."}, {"type": "ai", "content": "The next date is Tuesday."}])
+        return conversation
+
+    monkeypatch.setattr(snapshot_publication, "read_conversation", changed)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("remove_as_admin", [False, True])
+async def test_read_only_the_callers_current_copy(share, repo, monkeypatch, remove_as_admin):
+    client, user, _ = share
+    other, _ = _client(repo, _user("colleague", role="admin" if remove_as_admin else "user"))
+    other.app.include_router(shared_conversations.router)
+    mine = SNAPSHOTS + "/mine"
+    with client, other:
+        assert client.get(mine).json() == {"conversations": []}
+        draft = _draft(client)
+        assert "replaces" not in draft
+        publication = _publish(client, draft)
+        identifier = publication["publication_id"]
+        assert publication["undo_receipt"]
+        assert _draft(client)["already_shared"]
+        entry = {
+            "thread_id": THREAD,
+            "publication_id": identifier,
+            "published_at": client.get(SNAPSHOTS + "/" + identifier).json()["published_at"],
+            "can_remove": True,
+        }
+        result = client.get(mine)
+        assert result.headers["cache-control"] == "private, no-store"
+        assert result.json() == {"conversations": [entry]}
+        assert other.get(mine).json() == {"conversations": []}
+        assert other.get(mine, params={"thread_id": THREAD}).json() == {"conversations": []}
+        import _router_auth_helpers
+
+        permissions = _router_auth_helpers._STUB_PERMISSIONS
+        with monkeypatch.context() as access:
+            access.setattr(_router_auth_helpers, "_STUB_PERMISSIONS", [permission for permission in permissions if permission != "threads:delete"])
+            assert client.get(mine).json() == {"conversations": [{**entry, "can_remove": False}]}
+            access.setattr(_router_auth_helpers, "_STUB_PERMISSIONS", [permission for permission in permissions if permission != "threads:read"])
+            assert client.get(mine).status_code == client.get(SNAPSHOTS).status_code == 403
+
+        assert client.get(mine, params={"thread_id": THREAD}).json() == {"conversations": [{**entry, "current": True}]}
+        active = AsyncMock(return_value=[])
+        client.app.state.run_store.list_active_by_user = active
+        _append_reply(monkeypatch)
+        assert client.get(mine, params={"thread_id": THREAD}).json() == {"conversations": [{**entry, "current": False}]}
+        active.return_value = [{"thread_id": THREAD, "user_id": str(user.id), "status": "running"}]
+        assert client.get(mine, params={"thread_id": THREAD}).json() == {"conversations": [{**entry, "current": None}]}
+        remover = other if remove_as_admin else client
+        assert remover.delete(SNAPSHOTS + "/" + identifier).status_code == 200
+        assert client.get(mine).json() == {"conversations": []}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("fails", [None, "publish", "retire"])
+async def test_sharing_a_changed_conversation_again(share, monkeypatch, repo, paths, fails):
+    client, _, _ = share
+    colleague, other = _client(repo, _user("colleague"))
+    with client, colleague:
+        first_draft = _draft(client)
+        folder = f"Conversations/Meeting · {first_draft['snapshot'][:8]}/files"
+        file_response = colleague.post("/api/shared/publish", json={"path": _own_file(paths, other, "note.txt", b"blue"), "folder": folder})
+        assert file_response.status_code == 201, file_response.text
+        first = _publish(client, first_draft)
+        first_id = first["publication_id"]
+        first_detail = client.get(SNAPSHOTS + "/" + first_id).json()
+        assert first_detail["files"][0]["publication_id"] == file_response.json()["publication_id"]
+
+        _append_reply(monkeypatch)
+        second_draft = _draft(client)
+        assert second_draft["snapshot"] != first_draft["snapshot"]
+        assert not second_draft["already_shared"]
+        assert second_draft["replaces"] == {"publication_id": first_id, "published_at": first_detail["published_at"]}
+        if fails == "publish":
+            monkeypatch.setattr(snapshot_publication, "publish_snapshot_file", AsyncMock(side_effect=HTTPException(507, "full")))
+            result = client.post(SNAPSHOTS, json={"thread_id": THREAD, "snapshot": second_draft["snapshot"]})
+            assert result.status_code == 507
+            assert client.get(SNAPSHOTS + "/" + first_id).status_code == 200
+            assert [row["publication_id"] for row in client.get(SNAPSHOTS).json()["conversations"]] == [first_id]
+            return
+
+        if fails == "retire":
+            monkeypatch.setattr(snapshot_publication, "remove_snapshot", AsyncMock(side_effect=HTTPException(403, "removal unavailable")))
+        second = _publish(client, second_draft)
+        second_id = second["publication_id"]
+        assert second_id != first_id
+        assert second["undo_receipt"] is None
+        assert colleague.get("/api/shared/" + file_response.json()["path"]).content == b"blue"
+        assert client.get(SNAPSHOTS + "/" + second_id).status_code == 200
+        mine = client.get(SNAPSHOTS + "/mine").json()["conversations"]
+        assert [row["publication_id"] for row in mine] == [second_id]
+        if fails == "retire":
+            assert second["earlier_copy_kept"] is True
+            assert client.get(SNAPSHOTS + "/" + first_id).status_code == 200
+            client.app.state.run_store.list_active_by_user = AsyncMock(return_value=[])
+            result = client.get(SNAPSHOTS + "/mine", params={"thread_id": THREAD})
+            assert result.json() == {"conversations": [{**mine[0], "current": True}]}
+        else:
+            assert second["replaced_publication_id"] == first_id
+            assert client.get(SNAPSHOTS + "/" + first_id).status_code == 410
+            assert [row["publication_id"] for row in client.get(SNAPSHOTS).json()["conversations"]] == [second_id]
+
+
+@pytest.mark.anyio
+async def test_a_matching_publication_from_another_conversation_does_not_replace_mine(share, monkeypatch, repo, paths):
+    from app.gateway.snapshot_manifest import SnapshotMember, freeze_manifest
+
+    client, _, _ = share
+    with client:
+        first = _publish(client, _draft(client))
+        _append_reply(monkeypatch)
+        updated = _draft(client)
+        document = freeze_manifest(
+            updated["title"],
+            [
+                {"type": "human", "content": "First"},
+                {"type": "ai", "content": "Second"},
+                {"type": "human", "content": "Please add the next date."},
+                {"type": "ai", "content": "The next date is Tuesday."},
+            ],
+            [SnapshotMember.model_validate(file) for file in updated["files"]],
+        )
+        assert updated["snapshot"] == document.digest
+        path = document.folder + "/conversation.json"
+        file = paths.shared_dir() / path
+        file.parent.mkdir(parents=True)
+        file.write_bytes(document.document)
+        colleague = await repo.record_publication(
+            path=path,
+            size=len(document.document),
+            sha256=document.digest,
+            published_by=str(_user("colleague").id),
+            from_thread_id="22222222-2222-2222-2222-222222222222",
+            from_path=MANIFEST_SOURCE,
+        )
+        draft = _draft(client)
+        assert not draft["already_shared"]
+        assert draft["replaces"]["publication_id"] == first["publication_id"]
+        response = client.post(SNAPSHOTS, json={"thread_id": THREAD, "snapshot": draft["snapshot"]})
+        assert response.status_code == 409
+        assert response.json()["detail"]["code"] == "snapshot-file-conflict"
+        assert client.get(SNAPSHOTS + "/" + first["publication_id"]).status_code == 200
+        assert client.get(SNAPSHOTS + "/" + colleague["publication_id"]).status_code == 200

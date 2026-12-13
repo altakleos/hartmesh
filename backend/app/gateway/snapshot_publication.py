@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import os
 import tempfile
 import time
@@ -11,9 +12,9 @@ import time
 from fastapi import HTTPException, Request, Response
 
 from app.gateway.auth.config import get_auth_config
-from app.gateway.authz import require_permission
+from app.gateway.authz import get_auth_context, require_permission
 from app.gateway.conversation_file_import import conversation_scope, read_presented, receipt_paths, require_scope
-from app.gateway.conversation_snapshots import _manifest_document, _open_shared, read_snapshot
+from app.gateway.conversation_snapshots import _manifest_document, _open_shared, may_remove_snapshot, read_snapshot
 from app.gateway.deps import get_run_manager, get_run_store, get_shared_publications_repo, get_thread_store
 from app.gateway.routers._file_http import acting_user_id
 from app.gateway.routers.shared import PublishRequest, _publisher_names, publish_snapshot_file, remove_shared
@@ -26,6 +27,8 @@ from deerflow.runtime.runs.manager import ConflictError
 from deerflow.spaces.workflows import try_storage_locks_once
 from deerflow.utils.file_io import await_drained, run_file_io
 from deerflow.utils.thread_id import ThreadId
+
+logger = logging.getLogger(__name__)
 
 
 class ShareRequest(SnapshotModel):
@@ -145,6 +148,72 @@ class SharedWait:
         raise _refuse("gateway-stopping", 503)
 
 
+@require_permission("threads", "read")
+@storage_feature("hm.shared")
+async def own_snapshots(request: Request, thread_id: ThreadId | None = None):
+    owner = acting_user_id(request)
+    rows = await _read_own_snapshot_rows(request, thread_id)
+    entries = {}
+    can_remove = await may_remove_snapshot(request, owner) if rows else False
+    for row in rows:
+        source = row["from_thread_id"]
+        if source in entries:
+            continue
+        record = await get_thread_store(request).get(source, user_id=owner)
+        if not record or record.get("user_id") != owner:
+            continue
+        entries[source] = {
+            "thread_id": source,
+            "publication_id": row["publication_id"],
+            "published_at": row["published_at"],
+            "can_remove": can_remove,
+        }
+        if thread_id is not None:
+            entries[source]["current"] = await _matches_current(request, thread_id, row)
+    return {"conversations": list(entries.values())}
+
+
+@storage_feature("hm.shared")
+async def _own_snapshot_rows(request: Request, thread_id: ThreadId):
+    return await _read_own_snapshot_rows(request, thread_id)
+
+
+async def _read_own_snapshot_rows(request, thread_id):
+    repo = get_shared_publications_repo(request)
+    rows = await repo.live_by_publisher(acting_user_id(request), source=MANIFEST_SOURCE, thread_id=thread_id)
+    present = []
+    for row in rows:
+        if await run_file_io(_manifest_document, row):
+            current = await repo.live_publication(row["path"])
+            if current and current["publication_id"] == row["publication_id"]:
+                present.append(row)
+    return present
+
+
+async def _matches_current(request, thread_id, row):
+    auth = get_auth_context(request)
+    if not auth or not auth.has_permission("runs", "read"):
+        return None
+    owner = acting_user_id(request)
+
+    async def busy():
+        if await get_run_manager(request).has_inflight(thread_id):
+            return True
+        persisted = getattr(get_run_store(request), "list_active_by_user", None)
+        return persisted is not None and any(run["thread_id"] == thread_id for run in await persisted(owner))
+
+    try:
+        scope = await share_scope(request, thread_id)
+        if await busy():
+            return None
+        frozen = await prepare(request, thread_id, scope)
+        return None if await busy() else frozen.digest == row["sha256"]
+    except HTTPException as exc:
+        if exc.status_code in (403, 404, 409, 413, 503):
+            return None
+        raise
+
+
 async def draft(request, thread_id):
     scope = await share_scope(request, thread_id)
     # Apply current Shared publishing permission even when there are no files.
@@ -153,8 +222,11 @@ async def draft(request, thread_id):
     path = frozen.folder + "/conversation.json"
     existing = (await inspect_destination(request=request, plans=[path])).get(path)
     shared = existing and existing["from_path"] == MANIFEST_SOURCE and existing["sha256"] == frozen.digest and await exact_manifest(request=request, row=existing)
+    earlier = await _own_snapshot_rows(request, thread_id)
+    if earlier and not _from_this_conversation(existing, thread_id, scope[1]):
+        shared = False
     await require_scope(request, thread_id, scope)
-    return {
+    result = {
         "title": frozen.manifest.title,
         "message_count": len(frozen.manifest.messages),
         "snapshot": frozen.digest,
@@ -162,6 +234,9 @@ async def draft(request, thread_id):
         "already_shared": bool(shared),
         "publication_id": existing["publication_id"] if shared else None,
     }
+    if not shared and earlier:
+        result["replaces"] = {"publication_id": earlier[0]["publication_id"], "published_at": earlier[0]["published_at"]}
+    return result
 
 
 @require_permission("threads", "write")
@@ -183,12 +258,39 @@ async def publish_snapshot(request, body):
     try:
         async with get_run_manager(request).reserve_thread_operation(body.thread_id, kind=ThreadOperationKind.branch, user_id=acting_user_id(request)):
             await require_scope(request, body.thread_id, scope)
-            return await _share(request, body, scope, wait)
+            earlier = await wait.call(_own_snapshot_rows, request=request, thread_id=body.thread_id)
+            result = await _share(request, body, scope, wait, replacing=bool(earlier))
+            if earlier:
+                await _retire_earlier_copies(request, body.thread_id, earlier, result)
+            return result
     except ConflictError:
         raise _refuse("finish-current-turn") from None
 
 
-async def _share(request, body, scope, wait):
+def _from_this_conversation(row, thread_id, owner):
+    return row and row["published_by"] == owner and row["from_thread_id"] == thread_id
+
+
+async def _retire_earlier_copies(request, thread_id, earlier, result):
+    repo = get_shared_publications_repo(request)
+    newest = await repo.publication(result["publication_id"])
+    if not _from_this_conversation(newest, thread_id, acting_user_id(request)) or newest["removed_at"] is not None:
+        return
+    old_ids = [row["publication_id"] for row in earlier if row["publication_id"] != newest["publication_id"]]
+    if not old_ids:
+        return
+    result["undo_receipt"] = None
+    for identifier in old_ids:
+        try:
+            await remove_snapshot(request, identifier)
+        except Exception:
+            logger.warning("Could not remove an earlier shared conversation copy", exc_info=True)
+            result["earlier_copy_kept"] = True
+        else:
+            result.setdefault("replaced_publication_id", identifier)
+
+
+async def _share(request, body, scope, wait, *, replacing):
     frozen = await prepare(request, body.thread_id, scope)
     if frozen.digest != body.snapshot:
         raise _refuse("snapshot-changed")
@@ -198,6 +300,9 @@ async def _share(request, body, scope, wait):
     absolute = [frozen.folder + "/" + file.path for file, _, _ in files]
     manifest = (await wait.call(inspect_destination, request=request, plans=absolute[-1:])).get(absolute[-1])
     if manifest and manifest["sha256"] == frozen.digest and await wait.call(exact_manifest, request=request, row=manifest):
+        if replacing and not _from_this_conversation(manifest, body.thread_id, scope[1]):
+            names = await _publisher_names([manifest])
+            raise _refuse("snapshot-file-conflict", path=manifest["path"], publisher=names.get(manifest["published_by"]))
         await require_scope(request, body.thread_id, scope)
         return {"publication_id": manifest["publication_id"], "created_publication_ids": [], "undo_receipt": None, "already_shared": True}
     await wait.call(inspect_destination, request=request, plans=absolute, preflight=True)
