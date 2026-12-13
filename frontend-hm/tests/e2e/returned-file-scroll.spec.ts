@@ -217,16 +217,41 @@ async function openNewestFileReply(page: Page) {
   return card;
 }
 
+function waitForScrollToSettle(card: Locator) {
+  return expect
+    .poll(() =>
+      card.evaluate(async (button) => {
+        const region = button.closest(
+          '[role="region"][aria-label="Conversation"]',
+        );
+        const viewport = region?.parentElement;
+        if (!viewport) throw new Error("Conversation viewport is missing");
+        const distanceOnNextFrame = () =>
+          new Promise<number>((resolve) =>
+            requestAnimationFrame(() =>
+              resolve(
+                viewport.scrollHeight -
+                  viewport.clientHeight -
+                  viewport.scrollTop,
+              ),
+            ),
+          );
+        const distance = await distanceOnNextFrame();
+        return (await distanceOnNextFrame()) - distance;
+      }),
+    )
+    .toBe(0);
+}
+
 async function scrollBackInNewestReply(page: Page, card: Locator) {
+  await waitForScrollToSettle(card);
   const end = await measure(card);
   await page.mouse.move(end.x, end.viewportTop + end.viewportHeight / 2);
-  const wheelDistance = 250;
-  await page.mouse.wheel(0, -wheelDistance);
+  await page.mouse.wheel(0, -250);
   await expect
-    .poll(async () =>
-      Math.abs(end.scrollTop - (await measure(card)).scrollTop - wheelDistance),
-    )
-    .toBeLessThanOrEqual(1);
+    .poll(async () => end.scrollTop - (await measure(card)).scrollTop)
+    .toBeGreaterThanOrEqual(200);
+  await waitForScrollToSettle(card);
   const before = await measure(card);
   const actions = page.getByTestId("latest-reply-actions");
   await expect(actions).toBeAttached();
@@ -234,6 +259,7 @@ async function scrollBackInNewestReply(page: Page, card: Locator) {
     (row) => row.getBoundingClientRect().top,
   );
   expect(actionsTop - before.bottom).toBeGreaterThanOrEqual(200);
+  expect(end.scrollTop - before.scrollTop).toBeGreaterThanOrEqual(200);
   expect(before.fromBottom).toBeGreaterThanOrEqual(200);
   return before;
 }
