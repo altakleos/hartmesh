@@ -2548,6 +2548,10 @@ opened signed out: after sign-in the person lands on the page it named. The
 `/api/telegram-bots` routes need a signed-in browser session, so neither a personal
 access token nor the internal token reaches them, and no response carries a bot token.
 
+When the assistant's Telegram bot tells you a scheduled task did not finish
+or was paused, its message links to the task when the installation has a
+public address. A due time uses your Telegram chat's time zone.
+
 **Messages.** Answers appear as temporary drafts by default, or as edited messages when
 `telegram_bots.streaming` is `edit`. In edit mode, a background recovery check leaves
 the visible preview for the live turn to finish. While an answer runs, further messages wait without

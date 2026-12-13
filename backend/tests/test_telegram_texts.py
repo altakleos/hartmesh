@@ -231,8 +231,11 @@ def test_telegram_refusal_text_tables_drop_removed_reasons():
 
 def test_chat_texts_use_no_internal_term():
     assert not [key for key, text in catalog("en").items() if re.search(r"\b(?:attempt|attachment|inspect|sandbox|thread|container)\b", text, re.I)]
-    for text in catalog("en").values():
+    for key, text in catalog("en").items():
         verbs_removed = re.sub(r"\b(?:is running|can run|chat runs without files)\b", "", text)
+        if key == "scheduled.paused":
+            assert "will not run until you resume it" in verbs_removed
+            verbs_removed = verbs_removed.replace("will not run until you resume it", "", 1)
         assert not re.search(r"\bruns?\b", verbs_removed)
 
 
@@ -282,7 +285,7 @@ def test_alert_texts_fit_200_characters():
 
 
 def test_first_keys_are_exact_fixed_notice_subset():
-    assert FIRST_KEYS == WORK_NEWS_FIRST_KEYS | POLICY_KEYS | {
+    assert FIRST_KEYS == WORK_NEWS_FIRST_KEYS | POLICY_KEYS | SCHEDULED_NOTICE_KEYS | {
         "ask.info",
         "ask.decision",
         "review.ready",
