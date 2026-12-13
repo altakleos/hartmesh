@@ -1005,7 +1005,7 @@ it("explains an execution refusal returned after a token was submitted", async (
   });
   const input = await field();
   fireEvent.paste(input, { clipboardData: { getData: () => token } });
-  await screen.findByText(/Synths are paused by/i);
+  await screen.findByText("Synths are paused.");
   expect(screen.queryByText(/never show provider internals/)).toBeNull();
 });
 

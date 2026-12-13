@@ -74,6 +74,7 @@ import { useFrontendExtensions } from "@/core/extensions/hooks";
 import { useCustomerAdministration } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 import { findToolCallResult } from "@/core/messages/utils";
+import { usePublicProvider } from "@/core/product/provider-presentation";
 import { installSkill, SkillRequestError } from "@/core/skills/api";
 import {
   canBrowserPreviewFile,
@@ -124,6 +125,7 @@ function OrdinaryFileDetail({
   overlay = false,
 }: FileDetailProps) {
   const { t } = useI18n();
+  const { administrator: providerDetailsVisible } = usePublicProvider();
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const { localSkillManagement: canInstallSkill } = useCustomerAdministration();
@@ -668,14 +670,18 @@ function OrdinaryFileDetail({
     } catch (error) {
       console.error("Failed to install skill:", error);
       if (error instanceof SkillRequestError && error.isAdminRequired) {
-        toast.error(t.settings.skills.installAdminRequired);
+        toast.error(
+          providerDetailsVisible
+            ? t.settings.skills.installAdminRequired
+            : t.settings.skills.installUnavailable,
+        );
       } else {
         toast.error("Failed to install skill");
       }
     } finally {
       setIsInstalling(false);
     }
-  }, [threadId, filepath, isInstalling, t]);
+  }, [threadId, filepath, isInstalling, providerDetailsVisible, t]);
   const contentPanel = (
     <ArtifactContent
       className="flex flex-col p-0"

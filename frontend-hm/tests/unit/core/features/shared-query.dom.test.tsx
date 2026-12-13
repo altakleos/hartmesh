@@ -136,8 +136,11 @@ describe("shared feature discovery", () => {
     await waitFor(() => expect(state().branding.isLoading).toBe(false));
     expect(state()).toEqual({
       branding: {
-        providerName: "Example Hosting",
-        supportURL: "https://support.example.test/",
+        administrator: false,
+        providerLabel: null,
+        profile: null,
+        providerName: null,
+        supportURL: null,
         isLoading: false,
       },
       browser: { enabled: true, isLoading: false },
@@ -166,6 +169,9 @@ describe("shared feature discovery", () => {
     render(<App client={newClient()} />);
     await waitFor(() => expect(state().branding.isLoading).toBe(false));
     expect(state().branding).toEqual({
+      administrator: false,
+      providerLabel: null,
+      profile: null,
       providerName: null,
       supportURL: null,
       isLoading: false,
@@ -203,9 +209,7 @@ describe("shared feature discovery", () => {
     app.rerender(<App client={client} show={false} />);
     mockedFetch.mockImplementation(async () => Response.json(response));
     app.rerender(<App client={client} />);
-    await waitFor(() =>
-      expect(state().branding.providerName).toBe("Example Hosting"),
-    );
+    await waitFor(() => expect(state().branding.isLoading).toBe(false));
     expect(mockedFetch).toHaveBeenCalledTimes(4);
     expect(state().developer).toBe(false);
   });
@@ -214,15 +218,13 @@ describe("shared feature discovery", () => {
     const client = newClient();
     mockedFetch.mockImplementation(async () => Response.json(response));
     const app = render(<App client={client} />);
-    await waitFor(() =>
-      expect(state().branding.providerName).toBe("Example Hosting"),
-    );
+    await waitFor(() => expect(state().branding.isLoading).toBe(false));
     app.rerender(<App client={client} show={false} />);
     mockedFetch.mockRejectedValue(new Error("Offline"));
     app.rerender(<App client={client} />);
     await waitFor(() => expect(mockedFetch).toHaveBeenCalledTimes(4));
     await waitFor(() => expect(client.isFetching()).toBe(0));
-    expect(state().branding.providerName).toBe("Example Hosting");
+    expect(state().branding.isLoading).toBe(false);
     expect(state().browser.enabled).toBe(true);
     expect(state().developer).toBe(false);
 

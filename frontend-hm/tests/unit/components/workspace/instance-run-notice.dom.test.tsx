@@ -10,8 +10,10 @@ rs.mock("@/core/auth/AuthProvider", () => ({
 }));
 rs.mock("@/core/features", () => ({
   useBranding: () => ({
-    providerName: "Provider",
-    supportURL: state.supportURL,
+    administrator: state.role === "admin",
+    providerName: state.role === "admin" ? "Provider" : null,
+    providerLabel: state.role === "admin" ? "Provider" : null,
+    supportURL: state.role === "admin" ? state.supportURL : null,
   }),
   useStorage: () => ({ reason: null }),
 }));

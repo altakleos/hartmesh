@@ -438,7 +438,7 @@ test.each([{ run_ids: [] as string[] }, { run_ids: ["run-one"] }])(
     });
     const view = show();
     fireEvent.click(screen.getByRole("button", { name: "Save brief" }));
-    await screen.findByText("Synths are paused by Provider.");
+    await screen.findByText("Synths are paused.");
     expect(api.changeInstanceLifecycle).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog")).toBeNull();
     state.refresh.mockRejectedValue(new TypeError("refresh failed"));

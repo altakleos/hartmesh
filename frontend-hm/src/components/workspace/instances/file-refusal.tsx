@@ -6,7 +6,6 @@ import {
   synthRefusal,
   type RefusalReader,
 } from "@/core/agent-instances/refusals";
-import { useAuth } from "@/core/auth/AuthProvider";
 import { useBranding, useStorage } from "@/core/features";
 import { EXECUTION_REASONS } from "@/core/features/api";
 import { useI18n } from "@/core/i18n/hooks";
@@ -30,7 +29,6 @@ export function AgentFileRefusal({
   place?: "files" | "conversation";
 }) {
   const { t } = useI18n();
-  const { user } = useAuth();
   const branding = useBranding();
   const storage = useStorage();
   const name = reader.name;
@@ -50,7 +48,7 @@ export function AgentFileRefusal({
             (reason) => reason === refusal.executionReason,
           ) ?? null
         }
-        administrator={user?.system_role === "admin"}
+        administrator={branding.administrator}
         provider={branding.providerName}
         supportURL={branding.supportURL}
         storageReason={storage?.reason}

@@ -69,8 +69,8 @@ export function refusal(
 }
 export function useConnectionCopy(service = "") {
   const { t, locale } = useI18n();
-  const { providerName, supportURL } = useBranding();
-  const provider = providerName ?? t.agentInstances.providerFallback;
+  const { providerName, providerLabel, supportURL } = useBranding();
+  const provider = providerLabel ?? t.agentInstances.administratorSupport;
   const fmt = (
     sentence: string,
     values: Record<string, string | number> = {},

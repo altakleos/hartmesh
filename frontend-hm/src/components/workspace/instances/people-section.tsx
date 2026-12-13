@@ -26,6 +26,7 @@ import {
 import { awaitAbortable } from "@/core/api/abort";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
+import { usePublicProvider } from "@/core/product/provider-presentation";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 
 import { HandOverDialog } from "./hand-over-dialog";
@@ -233,6 +234,7 @@ function PeopleList({
 function OwnerSetLine({ instance }: { instance: SynthView }) {
   const { t, locale } = useI18n();
   const copy = t.synths.header;
+  const { providerLabel } = usePublicProvider();
   const how = instance.owner_set_how;
   const ownerId = instance.owner_id;
   const actorId = instance.owner_set_by;
@@ -244,14 +246,18 @@ function OwnerSetLine({ instance }: { instance: SynthView }) {
     return null;
   const date = dateText(instance.owner_since, locale);
   const owner = names.get(ownerId) ?? "…";
-  const actor = actorId === null ? copy.provider : (names.get(actorId) ?? "…");
+  const actor = actorId === null ? providerLabel : (names.get(actorId) ?? "…");
   return (
     <p className="text-muted-foreground text-sm wrap-anywhere">
       {how === "hand-over"
-        ? copy.handedOver(actor, instance.name, owner, date)
+        ? actor
+          ? copy.handedOver(actor, instance.name, owner, date)
+          : copy.handedOverWithoutActor(instance.name, owner, date)
         : actorId === ownerId
           ? copy.ownerSetSelf(owner, date)
-          : copy.ownerSet(actor, owner, date)}
+          : actor
+            ? copy.ownerSet(actor, owner, date)
+            : copy.ownerSetWithoutActor(owner, date)}
     </p>
   );
 }

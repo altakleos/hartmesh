@@ -169,7 +169,7 @@ test.each([
         sentence: null,
         agent: binding,
         detail,
-        providerName: "Provider",
+        providerLabel: "Provider",
       },
       messages,
       false,

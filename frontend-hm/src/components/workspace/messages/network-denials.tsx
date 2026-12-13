@@ -7,11 +7,11 @@ import { useI18n } from "@/core/i18n/hooks";
 
 export function NetworkDenials({ hosts }: { hosts: string[] }) {
   const { t } = useI18n();
-  const { agent, detail, providerName } = useConversationFiles();
+  const { agent, detail, providerLabel } = useConversationFiles();
   const owner = usePersonName(detail?.owner_id ?? "", true);
   if (!agent) return null;
   const copy = t.sandboxNetwork;
-  const provider = providerName ?? t.agentInstances.providerFallback;
+  const provider = providerLabel ?? null;
   const sentence = (host: string) =>
     detail && isOwner(detail)
       ? copy.denied(agent.name, host, provider)

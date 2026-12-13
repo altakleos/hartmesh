@@ -11,6 +11,7 @@ import {
   storageReasonSentence,
 } from "@/core/file-areas/storage-state";
 import { useI18n } from "@/core/i18n/hooks";
+import { providerForReader } from "@/core/product/provider-display";
 import { cn } from "@/lib/utils";
 
 export function ProviderSupportLink({
@@ -26,7 +27,7 @@ export function ProviderSupportLink({
 }) {
   const { t } = useI18n();
   const url = validateProviderSupportURL(supportURL);
-  return url ? (
+  return url && provider ? (
     <a
       className={cn("text-sm underline", className)}
       href={url}
@@ -34,10 +35,7 @@ export function ProviderSupportLink({
       rel="noopener noreferrer"
       referrerPolicy="no-referrer"
     >
-      {label ??
-        (provider
-          ? t.workspace.providerSupport(provider)
-          : t.workspace.contactSupport)}
+      {label ?? t.workspace.providerSupport(provider)}
     </a>
   ) : null;
 }
@@ -54,11 +52,17 @@ export function FileRefusalHelp({
   reason?: StorageReason | "space-unverified" | null;
 }) {
   const { t } = useI18n();
+  const { providerLabel } = providerForReader(
+    administrator ? "admin" : undefined,
+    null,
+    t.agentInstances.providerFallback,
+    { providerName: provider ?? null, supportURL: supportURL ?? null },
+  );
   if (reason === undefined)
     return administrator ? (
       <ProviderSupportLink provider={provider} supportURL={supportURL} />
     ) : null;
-  if (!administrator) return <p>{t.agentInstances.unavailable.askAdmin}</p>;
+  if (!providerLabel) return <p>{t.agentInstances.unavailable.askAdmin}</p>;
   const reference =
     reason === "space-unverified"
       ? "files-unchecked"
@@ -67,11 +71,7 @@ export function FileRefusalHelp({
         : STORAGE_REFERENCES[reason];
   return (
     <>
-      <p>
-        {t.agentInstances.unavailable.next(
-          provider ?? t.agentInstances.providerFallback,
-        )}
-      </p>
+      <p>{t.agentInstances.unavailable.next(providerLabel)}</p>
       <ProviderSupportLink provider={provider} supportURL={supportURL} />
       {reference && (
         <p className="text-muted-foreground">
@@ -117,7 +117,12 @@ export function ExecutionNotice({
   busy?: boolean;
 }) {
   const { t } = useI18n();
-  const name = provider ?? t.agentInstances.providerFallback;
+  const { providerLabel: name } = providerForReader(
+    administrator ? "admin" : undefined,
+    null,
+    t.agentInstances.providerFallback,
+    { providerName: provider ?? null, supportURL: supportURL ?? null },
+  );
   const underlying =
     reason === "storage-unavailable" ? (storageReason ?? null) : reason;
   const unavailable = t.agentInstances.unavailable;
@@ -149,7 +154,7 @@ export function ExecutionNotice({
             ? unavailable.serverCheckFailed
             : storageReasonSentence(underlying, t, {
                 area: "files",
-                support: name,
+                support: name ?? t.agentInstances.administratorSupport,
                 administrator,
               });
       reference = STORAGE_REFERENCES[underlying];
@@ -169,7 +174,7 @@ export function ExecutionNotice({
         ? t.chat.myFilesUnchecked
         : storageReasonSentence(filesReason, t, {
             area: "files",
-            support: name,
+            support: name ?? t.agentInstances.administratorSupport,
             administrator,
           }));
     reference =
@@ -184,7 +189,7 @@ export function ExecutionNotice({
       <p>{sentence}</p>
       {agentsWait && <p>{unavailable.agentsWait}</p>}
       {!plain &&
-        (administrator ? (
+        (name ? (
           <>
             <p>{t.agentInstances.unavailable.next(name)}</p>
             <ProviderSupportLink provider={provider} supportURL={supportURL} />

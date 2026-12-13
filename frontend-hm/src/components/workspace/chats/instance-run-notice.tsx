@@ -4,7 +4,6 @@ import { usePersonName } from "@/components/workspace/person-name";
 import { refusalSentence, type Refusal } from "@/core/agent-instances/errors";
 import { filesFull, synthRefusal } from "@/core/agent-instances/refusals";
 import { isOwner, type SynthDetail } from "@/core/agent-instances/synths";
-import { useAuth } from "@/core/auth/AuthProvider";
 import { useBranding, useStorage } from "@/core/features";
 import { EXECUTION_REASONS } from "@/core/features/api";
 import { useI18n } from "@/core/i18n/hooks";
@@ -26,12 +25,12 @@ export function InstanceRunNotice({
   refusal: Refusal;
 }) {
   const { t } = useI18n();
-  const { user } = useAuth();
   const branding = useBranding();
   const storage = useStorage();
   const owner = usePersonName(detail?.owner_id ?? "", true);
-  const administrator = user?.system_role === "admin";
-  const support = branding.providerName ?? t.agentInstances.providerFallback;
+  const { administrator } = branding;
+  const support =
+    branding.providerLabel ?? t.agentInstances.administratorSupport;
   const key = refusalSentence(refusal, "conversation");
   const name = binding.name;
   const reader = {

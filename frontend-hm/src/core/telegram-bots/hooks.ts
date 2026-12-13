@@ -7,7 +7,6 @@ import { useCallback, useEffect, useState } from "react";
 
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useBranding, useTelegram } from "@/core/features/hooks";
-import { useI18n } from "@/core/i18n/hooks";
 
 import { type BotList, listTelegramBots } from "./api";
 import type { TelegramReader } from "./text";
@@ -61,11 +60,6 @@ export function useRefreshTelegramBots() {
 
 /** Who reads a text that says whom to ask: no text sends a user to the provider. */
 export function useTelegramReader(): TelegramReader {
-  const { user } = useAuth();
-  const { providerName } = useBranding();
-  const { t } = useI18n();
-  return {
-    admin: user?.system_role === "admin",
-    provider: providerName ?? t.agentInstances.providerFallback,
-  };
+  const { administrator, providerLabel } = useBranding();
+  return { admin: administrator, provider: providerLabel ?? "" };
 }

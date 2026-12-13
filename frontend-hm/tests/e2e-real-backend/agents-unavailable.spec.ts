@@ -141,6 +141,9 @@ test("each reason disables the controls with its sentence and shows no server te
   await page.getByRole("button", { name: /Review the guide ·/ }).click();
   await refreshAccount(page);
   await expect(
-    page.getByText("Ask your provider.", { exact: true }).first(),
+    page.getByText("Ask an administrator.", { exact: true }).first(),
   ).toBeVisible();
+  await expect(
+    page.getByText(/Example Provider|Reference for support:/),
+  ).toHaveCount(0);
 });

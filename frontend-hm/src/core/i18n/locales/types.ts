@@ -3,15 +3,15 @@ import type { connectionsEn } from "./connections-en";
 export interface StorageUnavailableTranslations {
   serverNotReady: string;
   serverCheckFailed: string;
-  agentsPaused: (provider: string) => string;
-  serverMoved: (name: string, provider: string) => string;
+  agentsPaused: (provider: string | null) => string;
+  serverMoved: (name: string, provider: string | null) => string;
   filesUnchecked: (name: string) => string;
   agentsWait: string;
-  diskTooSmall: (provider: string) => string;
-  storageMissing: (provider: string) => string;
-  storageUnreadable: (provider: string) => string;
-  serverNotReadyFiles: (provider: string) => string;
-  serverCheckFailedFiles: (provider: string) => string;
+  diskTooSmall: (provider: string | null) => string;
+  storageMissing: (provider: string | null) => string;
+  storageUnreadable: (provider: string | null) => string;
+  serverNotReadyFiles: (provider: string | null) => string;
+  serverCheckFailedFiles: (provider: string | null) => string;
   next: (provider: string) => string;
   reference: (code: string) => string;
   askAdmin: string;
@@ -243,7 +243,7 @@ export interface Translations {
       idle: (name: string) => string;
       lifecycle: (name: string) => string;
       storageRecovery: (name: string) => string;
-      operator: (name: string, provider: string) => string;
+      operator: (name: string, provider: string | null) => string;
       hostReplaced: (name: string) => string;
       unknown: (name: string) => string;
       kept: (name: string) => string;
@@ -314,7 +314,7 @@ export interface Translations {
       name: string,
       host: string,
       minutes: number,
-      provider: string,
+      provider: string | null,
     ) => string;
     neverAllowed: string;
     allow: (minutes: number) => string;
@@ -326,10 +326,14 @@ export interface Translations {
       name: string,
       host: string,
       owner: string,
-      support: string,
+      support: string | null,
     ) => string;
-    deniedAskOwnerless: (name: string, host: string, support: string) => string;
-    denied: (name: string, host: string, provider: string) => string;
+    deniedAskOwnerless: (
+      name: string,
+      host: string,
+      support: string | null,
+    ) => string;
+    denied: (name: string, host: string, provider: string | null) => string;
   };
   agentInstances: Record<
     | "administratorSupport"
@@ -376,6 +380,7 @@ export interface Translations {
       active: (name: string, names: string) => string;
       disclosure: (name: string) => string;
       packageOrigin: (source: string, person: string) => string;
+      credentialReserved: string;
       reasons: Record<
         | "switched-off"
         | "not-remote"
@@ -550,7 +555,7 @@ export interface Translations {
       briefApplied: string;
       runningNow: (name: string) => string;
       deleteConfirm: (name: string) => string;
-      deleteUnverified: (name: string, provider: string) => string;
+      deleteUnverified: (name: string, provider: string | null) => string;
       typeName: (name: string) => string;
       deleting: (name: string) => string;
       abandonConfirm: (name: string) => string;
@@ -603,7 +608,7 @@ export interface Translations {
       sharedBy: (person: string, date: string) => string;
       handedBy: (person: string, date: string) => string;
       assignedBy: (person: string, date: string) => string;
-      assignedByProvider: (date: string) => string;
+      assignedByProvider: (provider: string, date: string) => string;
       assignedWithoutActor: (date: string) => string;
       new: string;
       paused: string;
@@ -708,7 +713,12 @@ export interface Translations {
       ) => string;
       ownerSet: (actor: string, owner: string, date: string) => string;
       ownerSetSelf: (owner: string, date: string) => string;
-      provider: string;
+      ownerSetWithoutActor: (owner: string, date: string) => string;
+      handedOverWithoutActor: (
+        name: string,
+        owner: string,
+        date: string,
+      ) => string;
     };
     conversations: {
       note: string;
@@ -911,7 +921,7 @@ export interface Translations {
         self: (mine: number, perUser: number) => string;
         person: (person: string, perUser: number) => string;
       };
-      "synth-none-free": string;
+      "synth-none-free": (provider: string | null) => string;
       "synth-paused": (name: string, owner: string) => string;
       "synth-pausedOwnerless": (name: string) => string;
       "agent-not-active": (name: string, owner: string) => string;
@@ -1900,7 +1910,6 @@ export interface Translations {
     offlineLastTried: (time: string, seconds: number) => string;
     offlineTryNow: string;
     settingsAndMore: string;
-    contactSupport: string;
     providerSupport: (providerName: string) => string;
     about: string;
     /** About, for a workspace that carries a company's name. */
@@ -2332,6 +2341,7 @@ export interface Translations {
   // Settings
   settings: {
     providerEnablement: string;
+    customizationUnavailable: string;
     title: string;
     sections: {
       account: string;
@@ -2722,6 +2732,7 @@ export interface Translations {
       emptyButton: string;
       adminRequired: string;
       installAdminRequired: string;
+      installUnavailable: string;
       installFromFile: string;
       installingArchive: string;
       invalidArchive: string;
@@ -3103,7 +3114,7 @@ export interface Translations {
       deliveryPending: string;
       deliveryFailed: string;
       stopped: (values: { admin: boolean; provider: string }) => string;
-      unreadableHost: (values: { provider: string }) => string;
+      unreadableHost: (values: { provider: string | null }) => string;
       unreadableKey: string;
       agentGone: (values: { name: string }) => string;
     };
@@ -3169,7 +3180,7 @@ export interface Translations {
       setupAskProvider: (values: { provider: string }) => string;
       secretMissing: string;
       secretInvalid: string;
-      hostChanged: (values: { provider: string }) => string;
+      hostChanged: (values: { provider: string | null }) => string;
       polledElsewhere: string;
       unknown: string;
       askAdmin: string;

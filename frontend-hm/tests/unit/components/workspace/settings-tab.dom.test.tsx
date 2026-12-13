@@ -249,7 +249,7 @@ test("unverified files permit Delete and the notice claims no place that frees i
     screen.getByRole<HTMLButtonElement>("button", { name: "Pause" }).disabled,
   ).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-  expect(screen.getByText(/Provider can remove them later/)).toBeDefined();
+  expect(screen.getByText(/they can be removed later/)).toBeDefined();
   fireEvent.change(screen.getByLabelText("Type Researcher to confirm"), {
     target: { value: "Researcher" },
   });

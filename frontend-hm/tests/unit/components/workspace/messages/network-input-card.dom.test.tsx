@@ -56,7 +56,7 @@ function show({
           locked: false,
           sentence: null,
           agent,
-          providerName: "Example provider",
+          providerLabel: "Example provider",
           refusedNetworkRequests: new Set(refused ? [refused] : []),
         }}
       >

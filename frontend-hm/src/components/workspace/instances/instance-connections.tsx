@@ -215,9 +215,12 @@ function ConnectionControls({
           <ul className="space-y-2">
             {items.map((row) => {
               const reason =
-                row.reason && Object.hasOwn(copy.reasons, row.reason)
-                  ? copy.reasons[row.reason]
-                  : copy.unsupported;
+                row.reason === "agent-credential" &&
+                user?.system_role !== "admin"
+                  ? copy.credentialReserved
+                  : row.reason && Object.hasOwn(copy.reasons, row.reason)
+                    ? copy.reasons[row.reason]
+                    : copy.unsupported;
               const date = row.given_at ? dateText(row.given_at, locale) : null;
               const person = row.given_by
                 ? people.get(row.given_by)?.person

@@ -20,6 +20,7 @@ import { useArtifactFileReceipts } from "@/core/artifacts/file-receipts";
 import { urlOfArtifact } from "@/core/artifacts/utils";
 import { useCustomerAdministration } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
+import { usePublicProvider } from "@/core/product/provider-presentation";
 import { installSkill, SkillRequestError } from "@/core/skills/api";
 import { isStaticWebsiteOnly } from "@/core/static-mode";
 import { getFileIcon, getFileName } from "@/core/utils/files";
@@ -49,6 +50,7 @@ export function ArtifactFileList({
   threadId: string;
 }) {
   const { t } = useI18n();
+  const { administrator: providerDetailsVisible } = usePublicProvider();
   const receipts = useArtifactFileReceipts(threadId);
   const conversation = useConversationFiles();
   const archiveAllowed =
@@ -92,7 +94,11 @@ export function ArtifactFileList({
       } catch (error) {
         console.error("Failed to install skill:", error);
         if (error instanceof SkillRequestError && error.isAdminRequired) {
-          toast.error(t.settings.skills.installAdminRequired);
+          toast.error(
+            providerDetailsVisible
+              ? t.settings.skills.installAdminRequired
+              : t.settings.skills.installUnavailable,
+          );
         } else {
           toast.error("Failed to install skill");
         }
@@ -100,7 +106,7 @@ export function ArtifactFileList({
         setInstallingFile(null);
       }
     },
-    [threadId, installingFile, t],
+    [threadId, installingFile, providerDetailsVisible, t],
   );
 
   const canDownloadArchive =

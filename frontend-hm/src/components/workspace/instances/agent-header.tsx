@@ -44,11 +44,10 @@ export function AgentAvailabilityNotice({
   instance: { name: string };
   block: AgentBlock;
 }) {
-  const { user } = useAuth();
   const { t } = useI18n();
   const branding = useBranding();
   const storage = useStorage();
-  const administrator = user?.system_role === "admin";
+  const administrator = branding.administrator;
   return (
     <ExecutionNotice
       area="agent"

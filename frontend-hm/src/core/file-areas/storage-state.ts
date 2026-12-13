@@ -118,16 +118,17 @@ export function storageReasonSentence(
   t: Translations,
   context: StorageCopyContext,
 ): string {
-  if (!context.administrator || reason === null) return t.chat.filesUnavailable;
+  if (reason === null) return t.chat.filesUnavailable;
   const unavailable = t.agentInstances.unavailable;
-  const sentences: Record<StorageReason, (provider: string) => string> = {
-    "disk-too-small": unavailable.diskTooSmall,
-    "storage-pool-missing": unavailable.storageMissing,
-    "inventory-unreadable": unavailable.storageUnreadable,
-    "host-unqualified": unavailable.serverNotReadyFiles,
-    "admission-failed": unavailable.serverCheckFailedFiles,
-  };
-  return sentences[reason](context.support);
+  const sentences: Record<StorageReason, (provider: string | null) => string> =
+    {
+      "disk-too-small": unavailable.diskTooSmall,
+      "storage-pool-missing": unavailable.storageMissing,
+      "inventory-unreadable": unavailable.storageUnreadable,
+      "host-unqualified": unavailable.serverNotReadyFiles,
+      "admission-failed": unavailable.serverCheckFailedFiles,
+    };
+  return sentences[reason](context.administrator ? context.support : null);
 }
 
 export function storageRefusalSentence(

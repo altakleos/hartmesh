@@ -34,7 +34,6 @@ import {
   useStartAccountExport,
   type AccountExportStatus,
 } from "@/core/account-export";
-import { useAuth } from "@/core/auth/AuthProvider";
 import { useBranding } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
@@ -195,32 +194,21 @@ function Alert({
   );
 }
 
-function AdministratorSpaceNotice() {
+function NoSpace() {
   const { t } = useI18n();
-  const { providerName, supportURL } = useBranding({ enabled: false });
+  const { providerLabel, providerName, supportURL } = useBranding({
+    enabled: false,
+  });
+  if (!providerLabel) return <p>{t.accountExport.noSpace}</p>;
   return (
     <>
-      <p>
-        {t.accountExport.noSpaceAdmin(
-          providerName ?? t.agentInstances.providerFallback,
-        )}
-      </p>
+      <p>{t.accountExport.noSpaceAdmin(providerLabel)}</p>
       <ProviderSupportLink
         provider={providerName}
         supportURL={supportURL}
         className="control-target inline-flex items-center"
       />
     </>
-  );
-}
-
-function NoSpace() {
-  const { t } = useI18n();
-  const { user } = useAuth();
-  return user?.system_role === "admin" ? (
-    <AdministratorSpaceNotice />
-  ) : (
-    <p>{t.accountExport.noSpace}</p>
   );
 }
 

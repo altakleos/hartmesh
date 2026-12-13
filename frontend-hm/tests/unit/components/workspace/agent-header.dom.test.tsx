@@ -23,7 +23,11 @@ rs.mock("@/core/auth/AuthProvider", () => ({
 const features = rs.hoisted(() => ({
   useAgentInstances: () => state.feature,
   useStorage: () => null,
-  useBranding: () => ({ providerName: "Provider", supportURL: null }),
+  useBranding: () => ({
+    administrator: state.role === "admin",
+    providerName: state.role === "admin" ? "Provider" : null,
+    supportURL: null,
+  }),
   useTelegram: () => ({ known: false }),
 }));
 rs.mock("@/core/features", () => features);
@@ -159,7 +163,7 @@ test.each([
   ],
   [
     { owner_set_how: "changed", owner_set_by: null, owner_id: "lee" },
-    copy.header.ownerSet(copy.header.provider, "Lee", DATE),
+    copy.header.ownerSetWithoutActor("Lee", DATE),
   ],
   [
     { owner_set_how: "assigned", owner_set_by: "kim", owner_id: "kim" },

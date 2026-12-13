@@ -122,8 +122,13 @@ rs.mock("@/core/features", () => ({
   useDocumentTitle: () => undefined,
   useStorage: () => storage,
   useBranding: () => ({
-    providerName: "Acme",
-    supportURL: "https://support.example.com/help",
+    administrator: viewer.user.system_role === "admin",
+    providerName: viewer.user.system_role === "admin" ? "Acme" : null,
+    providerLabel: viewer.user.system_role === "admin" ? "Acme" : null,
+    supportURL:
+      viewer.user.system_role === "admin"
+        ? "https://support.example.com/help"
+        : null,
   }),
 }));
 rs.mock("@/components/workspace/workspace-container", () => ({
@@ -386,10 +391,14 @@ describe("FilesPage", () => {
       reason: "storage-pool-missing",
     });
     renderPage();
-    expect(screen.getByText(enUS.chat.filesUnavailable)).toBeTruthy();
+    expect(
+      screen.getByText(enUS.agentInstances.unavailable.storageMissing(null)),
+    ).toBeTruthy();
     expect(screen.queryByRole("list", { name: "My files" })).toBeNull();
     openSharedTab();
-    expect(screen.getByText(enUS.chat.filesUnavailable)).toBeTruthy();
+    expect(
+      screen.getByText(enUS.agentInstances.unavailable.storageMissing(null)),
+    ).toBeTruthy();
     expect(screen.queryByRole("list", { name: "Company shared" })).toBeNull();
     expect(screen.getByRole("button", { name: "Locations" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: /support/ })).toBeNull();
@@ -427,10 +436,14 @@ describe("FilesPage", () => {
       }),
     );
     renderPage();
-    expect(screen.getByText(enUS.chat.filesUnavailable)).toBeTruthy();
+    expect(
+      screen.getByText(enUS.agentInstances.unavailable.diskTooSmall(null)),
+    ).toBeTruthy();
     openSharedTab();
     expect(screen.queryByRole("list", { name: "Company shared" })).toBeNull();
-    expect(screen.getByText(enUS.chat.filesUnavailable)).toBeTruthy();
+    expect(
+      screen.getByText(enUS.agentInstances.unavailable.diskTooSmall(null)),
+    ).toBeTruthy();
   });
 
   it("clears a retained deployment refusal after fresh discovery", () => {

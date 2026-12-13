@@ -10,20 +10,20 @@ export function ProviderEnablementNotice({
   supportLinkClassName?: string;
 }) {
   const { t } = useI18n();
-  const { providerName, supportURL } = useBranding();
+  const { administrator, providerName, supportURL } = useBranding();
   return (
     <p className="text-muted-foreground text-sm">
-      {t.settings.providerEnablement}{" "}
-      {supportURL && (
+      {administrator
+        ? t.settings.providerEnablement
+        : t.settings.customizationUnavailable}{" "}
+      {providerName && supportURL && (
         <a
           href={supportURL}
           target="_blank"
           rel="noopener noreferrer"
           className={cn("underline", supportLinkClassName)}
         >
-          {providerName
-            ? t.workspace.providerSupport(providerName)
-            : t.workspace.contactSupport}
+          {t.workspace.providerSupport(providerName)}
         </a>
       )}
     </p>

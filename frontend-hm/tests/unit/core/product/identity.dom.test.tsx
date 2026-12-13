@@ -68,16 +68,13 @@ import { WorkspaceSessionGate } from "@/components/workspace/workspace-session-g
 import type { FeaturesResponse } from "@/core/features";
 import { useBranding, useDocumentTitle } from "@/core/features/hooks";
 import { useProductName } from "@/core/i18n/context";
-import {
-  RuntimeProductProvider,
-  ProviderIdentity,
-  ProductLogo,
-} from "@/core/product/context";
+import { RuntimeProductProvider, ProductLogo } from "@/core/product/context";
 import {
   parseProductIdentity,
   DEFAULT_IDENTITY,
   type ProductIdentity,
 } from "@/core/product/identity";
+import { ProviderIdentity } from "@/core/product/provider-presentation";
 import { APP_VERSION } from "@/version";
 
 const png = "data:image/png;base64,iVBORw0KGgo=";
@@ -122,7 +119,7 @@ afterEach(() => {
   aboutState.markdown = undefined;
 });
 
-test("a loading workspace offers support after five seconds", () => {
+test("a loading workspace keeps service support hidden after five seconds", () => {
   session.user = null;
   rs.useFakeTimers();
   route.pathname = "/workspace/chats/new";
@@ -145,10 +142,8 @@ test("a loading workspace offers support after five seconds", () => {
     ).toBeNull();
     void act(() => rs.advanceTimersByTime(1));
     expect(
-      screen
-        .getByRole("link", { name: "Example Provider One support" })
-        .getAttribute("href"),
-    ).toBe("https://support.example.test/One");
+      screen.queryByRole("link", { name: "Example Provider One support" }),
+    ).toBeNull();
     view.rerender(tree(true));
     view.rerender(tree(false));
     expect(

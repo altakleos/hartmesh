@@ -9,11 +9,9 @@ import {
 } from "react";
 
 import type { Locale } from "@/core/i18n";
-import { I18nContext, I18nProvider } from "@/core/i18n/context";
-import { enUS } from "@/core/i18n/locales/en-US";
+import { I18nProvider } from "@/core/i18n/context";
 
 import { IDENTITY_UNAVAILABLE, type ProductIdentity } from "./identity";
-import { ProviderSupportLink } from "./support-link";
 
 const ProductContext = createContext<ProductIdentity | null>(null);
 export const useProductIdentity = () => useContext(ProductContext);
@@ -78,14 +76,6 @@ export function RuntimeProductProvider({
       </I18nProvider>
     </ProductContext.Provider>
   );
-}
-
-export function ProviderIdentity() {
-  const identity = useProductIdentity();
-  const copy = (useContext(I18nContext)?.t ?? enUS).blocking;
-  return identity?.mode === "configured" ? (
-    <ProviderSupportLink provider={identity.provider} copy={copy} />
-  ) : null;
 }
 
 export function ProductLogo() {

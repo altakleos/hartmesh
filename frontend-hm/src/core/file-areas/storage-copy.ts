@@ -4,7 +4,6 @@ import { createElement } from "react";
 import { toast } from "sonner";
 
 import { FileRefusalHelp } from "@/components/workspace/instances/execution-notice";
-import { useAuth } from "@/core/auth/AuthProvider";
 import { useBranding } from "@/core/features";
 import { STORAGE_REASONS, type StorageReason } from "@/core/features/api";
 import { useI18n } from "@/core/i18n/hooks";
@@ -18,14 +17,10 @@ import {
 
 /** Role and locale are presentation inputs; the server remains the authority. */
 export function useStorageCopy(area: FileArea) {
-  const { user } = useAuth();
   const { t } = useI18n();
-  const { providerName, supportURL } = useBranding();
-  const administrator = user?.system_role === "admin";
-  const provider = providerName ?? t.agentInstances.providerFallback;
-  const support = administrator
-    ? provider
-    : t.agentInstances.administratorSupport;
+  const { administrator, providerName, providerLabel, supportURL } =
+    useBranding();
+  const support = providerLabel ?? t.agentInstances.administratorSupport;
   const message = (error: unknown, fallback: string, filename?: string) =>
     storageRefusalSentence(readStorageRefusal(error), t, {
       area,
@@ -37,7 +32,7 @@ export function useStorageCopy(area: FileArea) {
   return {
     t,
     administrator,
-    provider,
+    provider: support,
     providerName,
     supportURL,
     support,

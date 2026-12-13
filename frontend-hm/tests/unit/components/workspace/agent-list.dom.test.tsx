@@ -25,8 +25,10 @@ rs.mock("@/core/auth/AuthProvider", () => ({
 rs.mock("@/core/features", () => ({
   useAgentInstances: () => state.feature,
   useBranding: () => ({
-    providerName: "Acme",
-    supportURL: "https://help.example.test/",
+    administrator: state.role === "admin",
+    providerName: state.role === "admin" ? "Acme" : null,
+    providerLabel: state.role === "admin" ? "Acme" : null,
+    supportURL: state.role === "admin" ? "https://help.example.test/" : null,
   }),
   useStorage: () => null,
   useDocumentTitle: () => undefined,
@@ -226,7 +228,7 @@ test("an administrator reads that their provider assigned a new synth", async ()
   show();
   await screen.findByRole("link", { name: "Nova" });
   expect(
-    card("Nova").getByText(copy.card.assignedByProvider(DATE)),
+    card("Nova").getByText(copy.card.assignedByProvider("Acme", DATE)),
   ).toBeDefined();
 });
 
@@ -337,8 +339,8 @@ test.each([
   },
 );
 test("an administrator of a full company is also told of the owners page and the provider", async () => {
-  state.feature.administrator = true;
   state.role = "admin";
+  state.feature.administrator = true;
   counts = { ...counts, in_use: 10 };
   show();
   await screen.findByText(copy.refusals["synth-limit"].administrator("Acme"));

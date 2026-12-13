@@ -89,7 +89,12 @@ rs.mock("@/core/features/hooks", () => ({
   useCustomerAdministration: () => ({
     localMcpManagement: mcpMockState.localMcpManagement,
   }),
-  useBranding: () => ({ providerName: null, supportURL: null }),
+  useBranding: () => ({
+    administrator: true,
+    providerName: null,
+    providerLabel: "your service provider",
+    supportURL: null,
+  }),
 }));
 
 rs.mock("@/core/mcp/hooks", () => ({

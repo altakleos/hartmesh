@@ -83,11 +83,8 @@ export function WorkContainedNotice({
   const branding = useBranding();
   const copy = t.agentWork.contained;
   const name = instance.name;
-  const provider = branding.providerName ?? t.agentInstances.providerFallback;
-  const support =
-    user?.system_role === "admin"
-      ? provider
-      : t.agentInstances.administratorSupport;
+  const provider = branding.providerLabel;
+  const support = provider ?? t.agentInstances.administratorSupport;
   let sentence: string;
   switch (reason) {
     case "container-absent":
@@ -162,9 +159,7 @@ function AttemptBox({
   const copy = t.agentWork;
   const branding = useBranding();
   const support =
-    user?.system_role === "admin"
-      ? (branding.providerName ?? t.agentInstances.providerFallback)
-      : t.agentInstances.administratorSupport;
+    branding.providerLabel ?? t.agentInstances.administratorSupport;
   const capture = useSpaceActionSignal();
   const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);

@@ -337,9 +337,8 @@ About waits for the reader and feature discovery, shows the version, and
 shows provider support and Markdown only to administrators. Keep sign-in
 provider names separate. Account reuses existing sign-in, password and export APIs.
 
-`useBranding` selects provider support from authenticated feature discovery and
-prefers the configured public provider identity. Workspace copy and the built-in
-About panel use the product identity.
+`providerForReader` gates provider display by the verified session's system role.
+Use `useBranding` for existing feature reads and `usePublicProvider` outside them.
 [Auth UI](../docs/repository-guidance-details.md#authentication-ui) shows public
 product identity. Support links use validated HTTPS without a referrer. Sidebar
 branding uses product identity. Titles append the product name after discovery.

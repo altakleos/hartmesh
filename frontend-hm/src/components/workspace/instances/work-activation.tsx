@@ -16,7 +16,6 @@ import {
 } from "@/core/agent-instances/refusals";
 import type { SynthDetail } from "@/core/agent-instances/synths";
 import { workActivationBlock } from "@/core/agent-instances/work-presentation";
-import { useAuth } from "@/core/auth/AuthProvider";
 import { useBranding, useStorage } from "@/core/features";
 import { EXECUTION_REASONS } from "@/core/features/api";
 import { useI18n } from "@/core/i18n/hooks";
@@ -65,7 +64,6 @@ export function WorkActivationRefusal({
   capacity?: WorkCapacity;
 }) {
   const { t } = useI18n();
-  const { user } = useAuth();
   const branding = useBranding();
   const storage = useStorage();
   const copy = t.agentWork;
@@ -98,7 +96,7 @@ export function WorkActivationRefusal({
               (value) => value === refusal.executionReason,
             ) ?? null
           }
-          administrator={user?.system_role === "admin"}
+          administrator={branding.administrator}
           provider={branding.providerName}
           supportURL={branding.supportURL}
           storageReason={storage?.reason}
@@ -140,7 +138,6 @@ export function WorkActivation({
   activate,
 }: WorkActivationProps) {
   const { t } = useI18n();
-  const { user } = useAuth();
   const branding = useBranding();
   const storage = useStorage();
   const copy = t.agentWork;
@@ -191,7 +188,7 @@ export function WorkActivation({
               instance.execution?.reason ??
               null
             }
-            administrator={user?.system_role === "admin"}
+            administrator={branding.administrator}
             provider={branding.providerName}
             supportURL={branding.supportURL}
             storageReason={storage?.reason}
