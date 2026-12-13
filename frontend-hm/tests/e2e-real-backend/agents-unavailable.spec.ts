@@ -93,18 +93,13 @@ test("each reason disables the controls with its sentence and shows no server te
         .allTextContents();
       expect(prose.join(" ")).not.toContain(storage);
     }
-    for (const name of ["Synths"]) {
-      const entry = page
-        .locator('[data-sidebar="sidebar"]')
-        .getByRole(reason === "agents-none" ? "button" : "link", {
-          name,
-          exact: true,
-        });
-      await expect(entry).toHaveAttribute("aria-describedby", /.+/);
-      if (reason === "agents-none")
-        await expect(entry).toHaveAttribute("aria-disabled", "true");
-      else await expect(entry.locator("svg.text-warn")).toBeVisible();
-    }
+    const entry = page
+      .locator('[data-sidebar="sidebar"]')
+      .getByRole("link", { name: "Synths", exact: true });
+    await expect(entry).toBeEnabled();
+    await expect(entry).toHaveAttribute("href", "/workspace/synths");
+    await expect(entry).not.toHaveAttribute("aria-describedby", /.+/);
+    await expect(entry.locator("svg")).toHaveCount(1);
     if (reason === "operator-hold")
       await expect(
         page.getByText(/Synths are paused by Example Provider/).first(),
