@@ -6,15 +6,15 @@ delete compares the revision at unlink.
 
 PATCH reserves the checkpoint for rename. Commit the list title with metadata.
 
-The `file_browser` field in `GET /api/features` lists versioned operations by source.
-`/api/file-browser/v1` selects fresh file metadata under the collection’s current
-admission. Agent folder, text and content reads also require current instance inspection,
-a matching Home and descriptor-relative opens without links. Entry revisions are
-observations. Managed Shared removes require a selected revision, an explicit
-publication ID (null for an unrecorded operator file) and a fresh operation ID.
-Exact confirmed replays recheck access. Only a new managed publish can return the
-original descriptor’s revision for Undo. Unknown operations stay unavailable on older workers.
-Share marks use the verified copy and source owner. Hide released addresses.
+`GET /api/features` lists versioned `file_browser` operations by source.
+`/api/file-browser/v1` checks admission and reads fresh metadata.
+Agent reads require current instance inspection, matching Home and descriptor-
+relative opens without links. Revisions are observations. Managed Shared removes
+need a selected revision, explicit publication ID (null for unrecorded operator
+files), and fresh operation ID. Replays recheck access. Only new managed publishes
+return their descriptor's original revision for Undo. Older workers cannot offer
+unknown operations. Bind share marks to verified copies and their source owners.
+Hide released addresses.
 
 Bootstrap counts are global except `mine`. Own-file status closes SQL before
 kernel proof, uses assignable slots rather than seat vacancy, and projects failures
