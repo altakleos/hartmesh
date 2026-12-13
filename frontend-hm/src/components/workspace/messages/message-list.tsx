@@ -89,6 +89,7 @@ import {
   hasContent,
   hasPresentFiles,
   hasReasoning,
+  hasToolCalls,
   isAssistantMessageGroupStreaming,
   isHiddenFromUIMessage,
   type MessageGroup as ThreadMessageGroup,
@@ -116,6 +117,7 @@ import {
   useWorkspaceStartingLong,
 } from "@/core/turn-progress";
 import { formatUploadSize } from "@/core/uploads/file-validation";
+import { useCanHover } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 
 import { ArtifactFileList } from "../artifacts/artifact-file-list";
@@ -447,6 +449,7 @@ export function MessageList({
   resizeScroll?: ConversationProps["resize"];
 }) {
   const { t } = useI18n();
+  const canHover = useCanHover();
   const sidecar = useMaybeSidecar();
   const [selectionToolbar, setSelectionToolbar] =
     useState<SelectionToolbarState | null>(null);
@@ -911,20 +914,41 @@ export function MessageList({
     }
     return null;
   }, [groupedMessages, thread.isLoading]);
-  const latestReplyGroup = groupedMessages.find(
-    (group) => group.id !== undefined && group.id === latestAssistantGroupId,
-  );
-  const latestReplyIndex = latestReplyGroup
-    ? groupedMessages.indexOf(latestReplyGroup)
-    : -1;
-  let latestActionIndex = latestReplyIndex;
-  if (latestActionIndex !== -1) {
-    while (
-      groupedMessages[latestActionIndex + 1]?.type === "assistant:present-files"
-    ) {
-      latestActionIndex += 1;
+  const { latestHumanGroupIndex, latestAnswerGroupIndex } = useMemo(() => {
+    let latestAnswerGroupIndex = -1;
+    for (let index = groupedMessages.length - 1; index >= 0; index -= 1) {
+      const type = groupedMessages[index]?.type;
+      if (type === "human") {
+        return { latestHumanGroupIndex: index, latestAnswerGroupIndex };
+      }
+      if (
+        latestAnswerGroupIndex === -1 &&
+        (type === "assistant" || type === "assistant:present-files")
+      ) {
+        latestAnswerGroupIndex = index;
+      }
     }
-  }
+    return { latestHumanGroupIndex: -1, latestAnswerGroupIndex };
+  }, [groupedMessages]);
+  const latestActionIndex = thread.isLoading ? -1 : latestAnswerGroupIndex;
+  const { latestHuman, latestAssistantMessages } = useMemo(() => {
+    // Presentation can omit an empty final message, or group it separately
+    // from its files. Replay and branching still use the complete turn.
+    let humanIndex = messages.length - 1;
+    for (; humanIndex >= 0; humanIndex -= 1) {
+      const message = messages[humanIndex];
+      if (message?.type === "human" && !isHiddenFromUIMessage(message)) break;
+    }
+    return {
+      latestHuman: messages[humanIndex],
+      latestAssistantMessages: messages
+        .slice(humanIndex + 1)
+        .filter(
+          (message) => message.type === "ai" && !isHiddenFromUIMessage(message),
+        ),
+    };
+  }, [messages]);
+  const latestAssistantTarget = latestAssistantMessages.at(-1);
   const deferredFileGroups = useMemo(() => {
     const placements = new Map<number, number[]>();
     const moved = new Set<number>();
@@ -991,7 +1015,17 @@ export function MessageList({
     () => getLatestEditableTurn(groupedMessages, thread.isLoading),
     [groupedMessages, thread.isLoading],
   );
-  const latestEditableHumanMessageId = latestEditableTurn?.humanMessage.id;
+  const lastAssistantToolCalls =
+    latestAssistantTarget?.additional_kwargs?.tool_calls;
+  const latestEditableHumanMessageId =
+    latestAssistantTarget &&
+    extractTextFromMessage(latestAssistantTarget).trim() &&
+    !hasToolCalls(latestAssistantTarget) &&
+    !(
+      Array.isArray(lastAssistantToolCalls) && lastAssistantToolCalls.length > 0
+    )
+      ? latestEditableTurn?.humanMessage.id
+      : undefined;
   // The reply to someone else's message is not the reader's to repeat.
   const someoneElsesGroups = useMemo(() => {
     const indices = new Set<number>();
@@ -1170,12 +1204,12 @@ export function MessageList({
         .filter((message) => message.type === "ai" && message.id)
         .map((message) => message.id)
         .filter((id): id is string => typeof id === "string");
-      if (!clipboardData && !actionTarget) {
+      if (!canHover || (!clipboardData && !actionTarget)) {
         return null;
       }
 
       return (
-        <div className="mt-2 flex justify-start gap-1 opacity-0 transition-opacity delay-200 duration-300 group-hover/assistant-turn:opacity-100">
+        <div className="mt-2 flex justify-start gap-1 opacity-0 transition-opacity delay-200 duration-300 group-hover/assistant-turn:opacity-100 focus-within:opacity-100">
           {clipboardData && <CopyButton clipboardData={clipboardData} />}
           {enableBranchForTurn &&
             !isStreaming &&
@@ -1266,6 +1300,7 @@ export function MessageList({
       branchingMessageId,
       copiedTurns.frozen,
       canBranch,
+      canHover,
       canRegenerate,
       isSteeredRun,
       onBranchTurn,
@@ -1278,22 +1313,19 @@ export function MessageList({
     ],
   );
 
-  const latestAssistantMessages = latestReplyGroup?.messages ?? [];
-  const latestAssistantTarget = [...latestAssistantMessages]
-    .reverse()
-    .find((message) => message.type === "ai" && message.id);
   const latestAssistantIds = latestAssistantMessages.flatMap((message) =>
     message.type === "ai" && message.id ? [message.id] : [],
   );
   const latestReplyEditable =
     !thread.isLoading &&
     !replayActionBusy &&
-    latestReplyIndex >= 0 &&
-    !someoneElsesGroups.has(latestReplyIndex);
+    latestActionIndex >= 0 &&
+    !someoneElsesGroups.has(latestActionIndex);
   const replyAgain =
     latestReplyEditable &&
     canRegenerate &&
     onRegenerateMessage &&
+    latestHuman?.id &&
     latestAssistantTarget?.id &&
     !isSteeredRun(latestAssistantTarget) &&
     !latestAssistantIds.some((id) => copiedTurns.frozen.has(id))
@@ -1325,8 +1357,8 @@ export function MessageList({
     canBranch &&
     onBranchTurn &&
     latestAssistantTarget?.id &&
-    latestReplyGroup?.id &&
-    branchableAssistantGroupIds.has(latestReplyGroup.id)
+    latestActionIndex >= 0 &&
+    latestHuman?.id
       ? () => {
           const id = latestAssistantTarget.id!;
           setBranchingMessageId(id);
@@ -1517,9 +1549,10 @@ export function MessageList({
         )}
         {latestReply && !replyIssue && (
           <ReplyActions
-            text={getAssistantTurnCopyData(latestAssistantMessages, {
-              isStreaming: false,
-            })}
+            text={latestAssistantMessages
+              .map(extractTextFromMessage)
+              .filter(Boolean)
+              .join("\n\n")}
             again={replyAgain}
             edit={replyEdit}
             branch={replyBranch}
@@ -1613,7 +1646,9 @@ export function MessageList({
                                 ? (msg as { run_id?: string }).run_id
                                 : undefined
                             }
-                            showCopyButton={group.type !== "assistant"}
+                            showCopyButton={
+                              canHover && group.type !== "assistant"
+                            }
                             showWorkspaceChanges={workspaceChangeAnchorGroupIndices.has(
                               groupIndex,
                             )}
@@ -1709,7 +1744,7 @@ export function MessageList({
                     })}
                     {group.type === "assistant" &&
                       (!showReplyDetails ||
-                        group.id !== latestAssistantGroupId) &&
+                        groupIndex < latestHumanGroupIndex) &&
                       renderAssistantActions(
                         group.messages,
                         isAssistantMessageGroupStreaming(

@@ -152,6 +152,10 @@ bubble owns the card, as selected by
 that card. The reply status and duration can render after any group, so their
 anchor can differ.
 
+The latest reply's actions sit below its last visible answer or file group.
+Copy and replay targets use the underlying turn so an empty final assistant
+message can still identify the reply for Ask again and Branch.
+
 Scope pre-admission errors to the current route and retry through the same form.
 Restore hidden sent text above any newer draft in the same conversation on
 failure. Use the attachment validator and configured limits for error text.

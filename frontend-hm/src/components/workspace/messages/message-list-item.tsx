@@ -310,9 +310,9 @@ export function MessageListItem({
           <div className="pointer-events-none flex gap-1 group-hover/conversation-message:pointer-events-auto focus-within:pointer-events-auto">
             <CopyButton clipboardData={copyData} />
             {canEdit && isHuman && onEditAndRegenerate && !isEditing && (
-              <Tooltip content={t.common.editAndRerun}>
+              <Tooltip content={t.reply.edit}>
                 <Button
-                  aria-label={t.common.editAndRerun}
+                  aria-label={t.reply.edit}
                   size="icon-sm"
                   type="button"
                   variant="ghost"
