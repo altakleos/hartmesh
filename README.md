@@ -464,6 +464,9 @@ On supported Gateways, opening either location loads the current
 folder, including groups that contain a visible file. Entering a search loads the available files across that location. Folder
 listings and search results each indicate when they reach their own limit.
 
+When storage is full, saving, sharing or uploading a file explains how to
+make room or get help.
+
 To add a chat file to My files, choose **Save to My files**. In the developer workspace with
 managed Storage Spaces, choose **Spaces → your personal Space → files**, then
 **Upload file** or **New folder**. The Files

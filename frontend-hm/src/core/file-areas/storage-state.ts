@@ -84,7 +84,8 @@ export function readStorageRefusal(error: unknown): StorageRefusal | null {
       }
     }
   }
-  const code = data.code;
+  const hasCode = data.code !== undefined;
+  const code = hasCode ? data.code : data.reason;
   if (
     !(
       (status === 507 && code === "files-full") ||
@@ -96,7 +97,7 @@ export function readStorageRefusal(error: unknown): StorageRefusal | null {
   return {
     status,
     code,
-    reason: typeof data.reason === "string" ? data.reason : null,
+    reason: hasCode && typeof data.reason === "string" ? data.reason : null,
     detailCode:
       typeof (data.detailCode ?? data.detail_code) === "string"
         ? ((data.detailCode ?? data.detail_code) as string)
