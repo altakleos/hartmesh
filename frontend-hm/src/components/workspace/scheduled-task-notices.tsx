@@ -33,6 +33,9 @@ const chatToasterId = "chat-scheduled-task-notice";
 const tasksPath = "/workspace/scheduled-tasks";
 
 const ScheduledTaskNoticeContext = createContext(false);
+const ScheduledTaskNoticeSlotContext = createContext<
+  (() => () => void) | undefined
+>(undefined);
 const ScheduledTaskListHeadingContext = createContext<
   RefCallback<HTMLHeadingElement> | undefined
 >(undefined);
@@ -46,6 +49,9 @@ export function useScheduledTaskListHeading() {
 }
 
 export function ScheduledTaskNoticeSlot() {
+  const register = useContext(ScheduledTaskNoticeSlotContext);
+  // The child Toaster subscribes before this effect registers its slot.
+  useEffect(() => register?.(), [register]);
   return <Toaster id={chatToasterId} inline />;
 }
 
@@ -57,7 +63,9 @@ export function ScheduledTaskNotices({ children }: { children: ReactNode }) {
   });
   const pathname = usePathname();
   const router = useRouter();
+  const [slot, setSlot] = useState<symbol>();
   const inline = workspaceHasComposer(pathname);
+  const inlineSlot = inline ? slot : undefined;
   const pending = useRef(false);
   const presented = useRef<ReturnType<typeof toast> | undefined>(undefined);
   const listHeading = useRef<HTMLHeadingElement | null>(null);
@@ -68,6 +76,13 @@ export function ScheduledTaskNotices({ children }: { children: ReactNode }) {
   const dismissFailed = notices?.some(({ id }) =>
     failedDismissals.includes(id),
   );
+
+  const registerSlot = useCallback(() => {
+    const mount = Symbol();
+    setSlot(mount);
+    return () =>
+      setSlot((current) => (current === mount ? undefined : current));
+  }, []);
 
   const registerListHeading = useCallback(
     (heading: HTMLHeadingElement | null) => {
@@ -95,6 +110,10 @@ export function ScheduledTaskNotices({ children }: { children: ReactNode }) {
       dismissToast();
       return;
     }
+    // On entry to chat, leave an existing floating notice where it is
+    // until the inline toaster is ready to receive the update.
+    if (inline && !inlineSlot) return;
+
     const multiple = notices.length > 1;
     const dismiss = async (openList: boolean) => {
       if (pending.current) return;
@@ -135,7 +154,7 @@ export function ScheduledTaskNotices({ children }: { children: ReactNode }) {
       </>,
       {
         id: presented.current,
-        toasterId: inline ? chatToasterId : undefined,
+        toasterId: inlineSlot ? chatToasterId : undefined,
         testId: "scheduled-task-notices",
         className: "scheduled-task-toast",
         duration: Infinity,
@@ -179,6 +198,7 @@ export function ScheduledTaskNotices({ children }: { children: ReactNode }) {
     dismissFailed,
     dismissToast,
     inline,
+    inlineSlot,
     message,
     notices,
     pathname,
@@ -188,9 +208,11 @@ export function ScheduledTaskNotices({ children }: { children: ReactNode }) {
 
   return (
     <ScheduledTaskNoticeContext.Provider value={Boolean(message)}>
-      <ScheduledTaskListHeadingContext.Provider value={registerListHeading}>
-        {children}
-      </ScheduledTaskListHeadingContext.Provider>
+      <ScheduledTaskNoticeSlotContext.Provider value={registerSlot}>
+        <ScheduledTaskListHeadingContext.Provider value={registerListHeading}>
+          {children}
+        </ScheduledTaskListHeadingContext.Provider>
+      </ScheduledTaskNoticeSlotContext.Provider>
     </ScheduledTaskNoticeContext.Provider>
   );
 }

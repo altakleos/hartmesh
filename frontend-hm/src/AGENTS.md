@@ -261,6 +261,7 @@ Agent defaults can replace mode presets. A thread effort selection is explicit. 
 ### Interaction Ownership
 
 - New chat keeps starter alignment and scroll when notices change.
+- Scheduled-task notices use the floating toaster until the chat toaster registers after mounting.
 - `src/app/workspace/chats/[thread_id]/page.tsx` owns composer busy-state wiring.
 - `src/app/workspace/chats/[thread_id]/page.tsx` owns branch-from-turn submission and navigation; sidecar `MessageList` instances do not receive the branch action.
 - `core/threads/thread-branch-tree.ts` projects only loaded, same-pin branch lineage into Recent chats. Missing, malformed, cross-pin, self, or cyclic parents stay top-level; unpinned groups follow their freshest descendant while pinned root order stays stable. `recent-chat-list.tsx` caps visual indentation without changing the recursive order.
