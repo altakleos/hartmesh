@@ -1872,12 +1872,59 @@ export function createZhCN(product: string): Translations {
           `启用和运行中的定时任务上限为 ${limit} 项。请暂停或删除一项任务，或等一项任务完成后重试。`,
         quotaWithoutLimit:
           "启用和运行中的定时任务已达到上限。请暂停或删除一项任务，或等一项任务完成后重试。",
-        times: {
+        messages: {
           once_in_past: "请为这项一次性任务选择将来的时间。",
           once_too_soon: "离任务开始的时间太近。请选择更晚的时间后重试。",
           once_time_passed:
             "这项一次性任务的原定时间已过。请选择将来的时间后重试。",
+          invalid_request:
+            "任务未能保存，因为有内容不符合要求。请检查各项填写内容后重试。",
+          invalid_schedule:
+            "计划无效。请检查 cron 表达式，或在“重复方式”中选择预设。",
+          invalid_schedule_type:
+            "此处不支持这种计划。请在“重复方式”中选择一种，或创建单次任务。",
+          invalid_timezone: "无法识别该时区。请检查“时区”字段。",
+          interval_too_short: "任务的重复间隔不能短于{minimumInterval}。",
+          interval_too_long: "任务的重复间隔不能长于{maximumInterval}。",
+          invalid_context_mode: "请选择“新线程”或“复用线程”。",
+          reuse_thread_requires_thread:
+            "复用线程需要指定一个对话。请输入线程 ID，或选择“新线程”。",
+          thread_not_found:
+            "找不到该对话，或它不属于你。请检查线程 ID，或选择“新线程”。",
+          invalid_assistant: "此任务指定的智能体无法使用。",
+          unknown_assistant: "此任务指定的智能体不存在，可能已被删除。",
+          invalid_goal: "目标不符合要求，最多可填写 {characterLimit} 个字符。",
+          goal_requires_fresh_thread:
+            "有目标的任务每次都要新建线程。请选择“新线程”。",
+          invalid_stop_condition:
+            "停止条件不符合要求，最多可填写 {characterLimit} 个字符。",
+          invalid_notification_group:
+            "无法通知该群组。请选择你自己已连接的群组。",
+          invalid_max_runs: "最大运行次数必须是大于零的整数。",
+          end_at_in_past: "结束时间必须是将来的时间。",
+          end_at_before_first_run:
+            "结束时间早于首次运行。请设置更晚的结束时间。",
+          frequent_requires_limit:
+            "每小时运行超过一次的任务必须设置结束时间或最大运行次数，此页面无法设置这两项。请指定一个固定的分钟值，使任务每小时最多运行一次。",
+          max_runs_not_above_used:
+            "此任务已运行 {runsUsed} 次。请将最大运行次数设置为大于 {runsUsed}。",
+          limits_exhausted:
+            "此任务已用完全部 {maximumRuns} 次运行机会，此页面无法增加次数。请用“复制”创建新任务。",
+          task_not_found:
+            "此任务已不存在，可能已被删除。请重新加载页面以查看你的任务。",
+          task_running: "此任务正在运行。请等待本次运行结束后重试。",
+          run_queued:
+            "此任务有一次运行正在等待开始。请等待运行结束后重试，或按“暂停”取消等待中的运行。",
+          task_changed:
+            "此任务在此期间已在别处被修改。请重新加载页面后再修改。",
+          task_finished: "此任务已完成。按“恢复”可让它重新按计划运行。",
+          scheduler_not_running:
+            "现在无法创建新任务。当前没有服务执行定时计划，任务将无法运行。请联系管理员。",
+          scheduler_unavailable: "定时任务暂不可用。请过几分钟再试。",
+          trigger_failed: "任务未能启动。请重试。",
         },
+        endTimeExhausted:
+          "此任务的结束时间已过，此页面无法更改结束时间。请用“复制”创建新任务。",
         generic: "未能完成定时任务操作。",
       },
       notice: {

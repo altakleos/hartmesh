@@ -182,7 +182,7 @@ export default function ScheduledTasksPage() {
   const data = threadId ? threadTasksQuery.data : allTasksQuery.data;
   const queryError = threadId ? threadTasksQuery.error : allTasksQuery.error;
   const loadRefusal =
-    queryError && scheduledTaskRefusal(queryError, st.refusals);
+    queryError && scheduledTaskRefusal(queryError, st.refusals, locale);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(
     addressedTaskId,

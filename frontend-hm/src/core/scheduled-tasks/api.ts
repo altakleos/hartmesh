@@ -116,6 +116,7 @@ export async function createScheduledTask(
     await throwGatewayApiError(
       response,
       `Failed to create scheduled task: ${response.statusText}`,
+      { preserveUncodedDetail: true },
     );
   }
   return response.json();
@@ -137,6 +138,7 @@ export async function updateScheduledTask(
     await throwGatewayApiError(
       response,
       `Failed to update scheduled task: ${response.statusText}`,
+      { preserveUncodedDetail: true },
     );
   }
   return response.json();
@@ -153,6 +155,7 @@ export async function pauseScheduledTask(
     await throwGatewayApiError(
       response,
       `Failed to pause scheduled task: ${response.statusText}`,
+      { preserveUncodedDetail: true },
     );
   }
   return response.json();
@@ -169,6 +172,7 @@ export async function resumeScheduledTask(
     await throwGatewayApiError(
       response,
       `Failed to resume scheduled task: ${response.statusText}`,
+      { preserveUncodedDetail: true },
     );
   }
   return response.json();
@@ -185,6 +189,7 @@ export async function triggerScheduledTask(
     await throwGatewayApiError(
       response,
       `Failed to trigger scheduled task: ${response.statusText}`,
+      { preserveUncodedDetail: true },
     );
   }
   return response.json();
@@ -203,6 +208,7 @@ export async function deleteScheduledTask(
     await throwGatewayApiError(
       response,
       `Failed to delete scheduled task: ${response.statusText}`,
+      { preserveUncodedDetail: true },
     );
   }
   return response.json();

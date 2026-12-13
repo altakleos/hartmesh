@@ -1580,11 +1580,8 @@ export interface Translations {
     refusals: {
       quota: (limit: number) => string;
       quotaWithoutLimit: string;
-      times: {
-        once_in_past: string;
-        once_too_soon: string;
-        once_time_passed: string;
-      };
+      messages: Record<string, string>;
+      endTimeExhausted: string;
       generic: string;
     };
     notice: {

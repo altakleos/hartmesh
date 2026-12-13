@@ -68,9 +68,50 @@ export function scheduledTaskError(error: string, t: Translations) {
     : { sentence: copy.unknownFailure, detail: error };
 }
 
+function formatInterval(seconds: unknown, locale: string) {
+  if (
+    typeof seconds !== "number" ||
+    !Number.isSafeInteger(seconds) ||
+    seconds < 0
+  )
+    return;
+  const parts: string[] = [];
+  for (const [unit, size] of [
+    ["day", 86_400],
+    ["hour", 3_600],
+    ["minute", 60],
+    ["second", 1],
+  ] as const) {
+    if (seconds >= size) {
+      parts.push(
+        new Intl.NumberFormat(locale, {
+          style: "unit",
+          unit,
+          unitDisplay: "long",
+        }).format(Math.floor(seconds / size)),
+      );
+      seconds %= size;
+    }
+  }
+  return parts.length
+    ? new Intl.ListFormat(locale, { type: "unit" }).format(parts)
+    : new Intl.NumberFormat(locale, {
+        style: "unit",
+        unit: "second",
+        unitDisplay: "long",
+      }).format(0);
+}
+
+const refusalsWithDetail = new Set([
+  "invalid_request",
+  "invalid_schedule",
+  "trigger_failed",
+]);
+
 export function scheduledTaskRefusal(
   error: Error,
   strings: Translations["scheduledTasks"]["refusals"],
+  locale: string,
 ) {
   if (!(error instanceof GatewayApiError)) return null;
   if (error.code === "task_quota_exceeded") {
@@ -83,10 +124,32 @@ export function scheduledTaskRefusal(
       detail: undefined,
     };
   }
-  const timeCopy = strings.times[error.code as keyof typeof strings.times];
-  return Object.hasOwn(strings.times, error.code) && timeCopy
-    ? { sentence: timeCopy, detail: undefined }
-    : { sentence: strings.generic, detail: error.detail };
+  if (error.code === "limits_exhausted" && error.params.limit === "end_at") {
+    return { sentence: strings.endTimeExhausted, detail: undefined };
+  }
+  const detail = error.detail || undefined;
+  if (!Object.hasOwn(strings.messages, error.code)) {
+    return { sentence: strings.generic, detail };
+  }
+  const number = (value: unknown) =>
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+      ? new Intl.NumberFormat(locale).format(value)
+      : undefined;
+  const values: Record<string, () => string | undefined> = {
+    minimumInterval: () => formatInterval(error.params.min_seconds, locale),
+    maximumInterval: () => formatInterval(error.params.max_seconds, locale),
+    characterLimit: () => number(error.params.max_chars),
+    runsUsed: () => number(error.params.used),
+    maximumRuns: () => number(error.params.max_runs),
+  };
+  const sentence = strings.messages[error.code]!.replace(
+    /{([A-Za-z]+)}/g,
+    (placeholder, key: string) => values[key]?.() ?? placeholder,
+  );
+  return {
+    sentence: sentence.includes("{") ? strings.generic : sentence,
+    detail: refusalsWithDetail.has(error.code) ? detail : undefined,
+  };
 }
 
 export function scheduledTaskAutoPauseReason(
