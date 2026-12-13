@@ -95,7 +95,7 @@ test.describe("Streaming message actions", () => {
         .filter({ hasText: "First completed answer" });
       await completedTurn.hover();
       await expect(
-        completedTurn.getByRole("button", { name: "Copy to clipboard" }),
+        completedTurn.getByRole("button", { name: "Copy", exact: true }),
       ).toBeVisible();
     } finally {
       releaseSecondStream();

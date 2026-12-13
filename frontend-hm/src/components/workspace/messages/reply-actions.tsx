@@ -60,6 +60,9 @@ export function ReplyActions({
       action: branch,
     },
   ];
+  const available = actions.filter(({ action }) => action !== undefined);
+
+  if (!text && available.length === 0) return null;
 
   return (
     <div
@@ -84,42 +87,43 @@ export function ReplyActions({
           {copy.copy}
         </Button>
       )}
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogTrigger asChild>
-          <Button type="button" variant="ghost">
-            <Ellipsis />
-            {copy.more}
-          </Button>
-        </DialogTrigger>
-        <DialogContent aria-describedby={undefined}>
-          <DialogHeader>
-            <DialogTitle>{copy.menuTitle}</DialogTitle>
-          </DialogHeader>
-          <div className="grid gap-1">
-            {actions.map(({ action, detail, icon, label }) => (
-              <Button
-                key={label}
-                type="button"
-                variant="ghost"
-                className="h-auto min-h-11 justify-start gap-3 px-2 py-2 text-left whitespace-normal"
-                disabled={!action}
-                onClick={() => {
-                  setOpen(false);
-                  action?.();
-                }}
-              >
-                {icon}
-                <span>
-                  <span className="block">{label}</span>
-                  <span className="text-muted-foreground block text-xs">
-                    {detail}
+      {available.length > 0 && (
+        <Dialog open={open} onOpenChange={setOpen}>
+          <DialogTrigger asChild>
+            <Button type="button" variant="ghost">
+              <Ellipsis />
+              {copy.more}
+            </Button>
+          </DialogTrigger>
+          <DialogContent aria-describedby={undefined}>
+            <DialogHeader>
+              <DialogTitle>{copy.menuTitle}</DialogTitle>
+            </DialogHeader>
+            <div className="grid gap-1">
+              {available.map(({ action, detail, icon, label }) => (
+                <Button
+                  key={label}
+                  type="button"
+                  variant="ghost"
+                  className="h-auto min-h-11 justify-start gap-3 px-2 py-2 text-left whitespace-normal"
+                  onClick={() => {
+                    setOpen(false);
+                    action?.();
+                  }}
+                >
+                  {icon}
+                  <span>
+                    <span className="block">{label}</span>
+                    <span className="text-muted-foreground block text-xs">
+                      {detail}
+                    </span>
                   </span>
-                </span>
-              </Button>
-            ))}
-          </div>
-        </DialogContent>
-      </Dialog>
+                </Button>
+              ))}
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
     </div>
   );
 }

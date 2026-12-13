@@ -482,7 +482,12 @@ test.describe("Agent chat", () => {
 
     const humanTurn = page.getByText("Original agent question");
     await humanTurn.hover();
-    await page.getByRole("button", { name: "Edit and rerun" }).click();
+    await page
+      .getByRole("button", {
+        name: "Edit my message and ask again",
+        exact: true,
+      })
+      .click();
 
     const editor = page.locator("textarea").first();
     await expect(editor).toHaveValue("Original agent question");

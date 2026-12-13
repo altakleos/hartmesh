@@ -587,7 +587,9 @@ test(
   async ({ page }) => {
     const field = await fieldOn(page, chatPath);
     await expect(
-      page.getByRole("button", { name: "Copy", exact: true }),
+      page
+        .getByTestId("latest-reply-actions")
+        .getByRole("button", { name: "Copy", exact: true }),
     ).toBeVisible();
     const selectedText = "The delivery is due on Tuesday morning.";
     await page.getByText(selectedText, { exact: true }).evaluate((element) => {

@@ -31,11 +31,9 @@ export function CopyButton({
     });
   }, [clipboardData, t.clipboard.failedToCopyToClipboard]);
   return (
-    <Tooltip content={t.clipboard.copyToClipboard}>
+    <Tooltip content={t.reply.copy}>
       <Button
-        aria-label={
-          copied ? t.clipboard.copiedToClipboard : t.clipboard.copyToClipboard
-        }
+        aria-label={copied ? t.reply.copied : t.reply.copy}
         size="icon-sm"
         type="button"
         variant="ghost"

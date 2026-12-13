@@ -1,7 +1,19 @@
 import type { Message } from "@langchain/langgraph-sdk";
 import { afterEach, expect, test, rs } from "@rstest/core";
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
+import { toast } from "sonner";
+
+const clipboard = rs.hoisted(() => ({ writeText: rs.fn() }));
+
+rs.mock("@/core/clipboard", () => ({
+  ...rs.requireActual("@/core/clipboard"),
+  writeTextToClipboard: clipboard.writeText,
+}));
+rs.mock("@/hooks/use-mobile", () => ({
+  ...rs.requireActual("@/hooks/use-mobile"),
+  useCanHover: () => true,
+}));
 
 rs.mock("@/components/ai-elements/conversation", () => ({
   ConversationScrollButton: () => null,
@@ -29,6 +41,11 @@ rs.mock("@/components/workspace/messages/virtual-message-list", () => ({
 }));
 rs.mock("@/components/workspace/messages/markdown-content", () => ({
   MarkdownContent: ({ content }: { content: string }) => <p>{content}</p>,
+}));
+rs.mock("@/components/workspace/artifacts/artifact-file-list", () => ({
+  ArtifactFileList: ({ files }: { files: string[] }) => (
+    <p>{files.join(", ")}</p>
+  ),
 }));
 rs.mock("@/components/workspace/person-name", () => ({
   usePersonName: () => null,
@@ -90,7 +107,7 @@ function show(messages: Message[], props: Partial<Props> = {}) {
 }
 const rows = () => screen.getAllByRole("listitem").map((row) => within(row));
 const offers = (name: string) => screen.queryAllByRole("button", { name });
-const EDIT = enUS.common.editAndRerun;
+const EDIT = enUS.reply.edit;
 const REGENERATE = enUS.common.regenerate;
 const BRANCH = enUS.common.branch;
 afterEach(cleanSynth);
@@ -143,6 +160,103 @@ test("no branch is offered where none can be made", () => {
     onBranchTurn: undefined,
   });
   expect(offers(BRANCH)).toHaveLength(0);
+});
+
+const presentedReply: Message = {
+  id: "files",
+  type: "ai",
+  content: "The dispatch note is ready.",
+  tool_calls: [
+    {
+      name: "present_files",
+      id: "call-files",
+      args: { filepaths: ["/mnt/user-data/outputs/dispatch.md"] },
+    },
+  ],
+};
+
+test("copies every text message of the newest reply in order", async () => {
+  clipboard.writeText.mockReset().mockResolvedValue(true);
+  const notice = rs.spyOn(toast, "success");
+  try {
+    show(
+      [
+        human("old", "Any earlier tasks?"),
+        reply("old-answer", "Previous reply."),
+        human("prompt", "Build a note"),
+        presentedReply,
+        reply("closing", "The driver can collect it at noon."),
+      ],
+      { replyIssues: [], synthReader: undefined },
+    );
+    fireEvent.click(
+      within(screen.getByTestId("latest-reply-actions")).getByRole("button", {
+        name: enUS.reply.copy,
+      }),
+    );
+    expect(clipboard.writeText).toHaveBeenCalledExactlyOnceWith(
+      "The dispatch note is ready.\n\nThe driver can collect it at noon.",
+    );
+    await waitFor(() => expect(notice).toHaveBeenCalledWith(enUS.reply.copied));
+  } finally {
+    notice.mockRestore();
+  }
+});
+
+test.each([false, true])(
+  "lists accepted file-reply actions and sends the latest assistant id (empty closing: %s)",
+  async (emptyClosing) => {
+    const again = rs.fn();
+    const branch = rs.fn();
+    show(
+      [
+        human("prompt", "Build a note"),
+        presentedReply,
+        ...(emptyClosing ? [reply("closing", "")] : []),
+      ],
+      {
+        replyIssues: [],
+        synthReader: undefined,
+        onRegenerateMessage: again,
+        onBranchTurn: branch,
+      },
+    );
+    const row = within(screen.getByTestId("latest-reply-actions"));
+    const selectors = (label: string) => new RegExp(`^${label}`);
+    fireEvent.click(row.getByRole("button", { name: enUS.reply.more }));
+    let menu = within(
+      screen.getByRole("dialog", { name: enUS.reply.menuTitle }),
+    );
+    expect(menu.queryByRole("button", { name: selectors(EDIT) })).toBeNull();
+    expect(
+      menu
+        .getByRole("button", { name: selectors(BRANCH) })
+        .hasAttribute("disabled"),
+    ).toBe(false);
+    const target = emptyClosing ? "closing" : "files";
+    const ids = emptyClosing ? ["files", "closing"] : ["files"];
+    fireEvent.click(menu.getByRole("button", { name: selectors(BRANCH) }));
+    expect(branch).toHaveBeenCalledExactlyOnceWith(target, ids);
+    const more = await row.findByRole("button", { name: enUS.reply.more });
+    fireEvent.click(more);
+    menu = within(screen.getByRole("dialog", { name: enUS.reply.menuTitle }));
+    fireEvent.click(
+      menu.getByRole("button", { name: selectors(enUS.reply.again) }),
+    );
+    expect(again).toHaveBeenCalledExactlyOnceWith(target, ids);
+  },
+);
+
+test("keeps Copy and omits More when the reply offers no actions", () => {
+  show([human("prompt", "Build a note"), presentedReply], {
+    replyIssues: [],
+    synthReader: undefined,
+    canRegenerate: false,
+    canBranch: false,
+  });
+  const row = within(screen.getByTestId("latest-reply-actions"));
+  expect(row.getByRole("button", { name: enUS.reply.copy })).toBeDefined();
+  expect(row.queryByRole("button", { name: enUS.reply.more })).toBeNull();
 });
 test("that somebody was added stands between the messages at its time and is no message", () => {
   const time = (minute: number) => Date.UTC(2026, 10, 1, 9, minute);

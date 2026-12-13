@@ -146,11 +146,11 @@ cannot relocate the notice. Other message-list surfaces can still show wall-cloc
 duration. The initial conversation screen bounds metadata, checkpoint and
 message-history reads and replaces the composer with one reload notice on failure.
 
-Workspace changes also resolve by thread and run. The run's last assistant
-bubble owns the card, as selected by
-`core/messages/workspace-change-anchor.ts`. Later tool groups do not render
-that card. The reply status and duration can render after any group, so their
-anchor can differ.
+Within each thread, a run's last assistant bubble owns its workspace-change
+card (`core/messages/workspace-change-anchor.ts`). Status and duration can
+follow any group. Reply actions follow the latest visible answer or files.
+Copy uses the whole turn. Replay and branching use the final assistant
+message ID even when that message has no text.
 
 Scope pre-admission errors to the current route and retry through the same form.
 Restore hidden sent text above any newer draft in the same conversation on
