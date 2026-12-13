@@ -41,10 +41,10 @@ describe("refusal sentences name only what their reader can do", () => {
   it("tells the owner to share first and anyone else to ask the owner", () => {
     const details = { person: "Ben" };
     expect(synthRefusal(enUS, "no-access", owner, details)).toBe(
-      "Ben cannot be added: Nova is not shared with them. Share Nova with Ben first.",
+      "Ben cannot be added: Nova is not shared with them. Share Nova with them first.",
     );
     expect(synthRefusal(enUS, "no-access", colleague, details)).toContain(
-      "Ask Ana to share Nova with Ben first.",
+      "Ask Ana to share Nova with them first.",
     );
     expect(synthRefusal(enUS, "no-access", ownerless, details)).toContain(
       "nobody can share Nova",
