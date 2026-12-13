@@ -109,6 +109,7 @@ export function ReportReplyFiles({
               return (
                 <WithheldReport
                   key={filepath}
+                  filepath={filepath}
                   reason={reason}
                   disabled={conversation.locked}
                   onOpen={onOpen}
@@ -123,6 +124,7 @@ export function ReportReplyFiles({
               return (
                 <EarlierDraftRow
                   key={filepath}
+                  filepath={filepath}
                   copy={earlierDraftCopy(
                     number,
                     newerNumber,
@@ -222,6 +224,7 @@ function ReportCard({
                 : t.report.open(title, kinds)
             }
             data-slot="artifact-preview-trigger"
+            data-artifact-path={filepath}
             onClick={(event) => openPreviewFrom(filepath, event.currentTarget)}
           >
             <span

@@ -17,10 +17,12 @@ type EarlierCopy = {
 };
 
 export function EarlierDraftRow({
+  filepath,
   copy,
   disabled,
   onOpen,
 }: {
+  filepath: string;
   copy: EarlierCopy;
   disabled: boolean;
   onOpen: MouseEventHandler<HTMLButtonElement>;
@@ -33,6 +35,7 @@ export function EarlierDraftRow({
         className="border-border text-muted-foreground h-auto min-h-11 w-full min-w-0 justify-start gap-2 rounded-lg border border-dashed px-3 py-2 text-left whitespace-normal"
         aria-label={copy.open}
         data-slot="artifact-preview-trigger"
+        data-artifact-path={filepath}
         disabled={disabled}
         onClick={onOpen}
       >
@@ -49,10 +52,12 @@ export function EarlierDraftRow({
 }
 
 export function WithheldReport({
+  filepath,
   reason,
   disabled,
   onOpen,
 }: {
+  filepath: string;
   reason?: string;
   disabled: boolean;
   onOpen: MouseEventHandler<HTMLButtonElement>;
@@ -78,6 +83,7 @@ export function WithheldReport({
           variant="outline"
           className="mt-1"
           data-slot="artifact-preview-trigger"
+          data-artifact-path={filepath}
           disabled={disabled}
           onClick={onOpen}
         >

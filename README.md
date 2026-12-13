@@ -4814,7 +4814,7 @@ a duplicate filesystem scan. Later invocations and final delivery checks scan
 again. Files created in the run's outputs directory during agent setup can also
 be handed over when the model omits them.
 
-Opened returned files use a full-window view on narrow screens and a dock on wide screens. Opening the dock from a returned file card keeps the conversation at the card, or at the end if you are reading the latest reply. Download and Save to My files are labeled in the footer. The More menu offers sharing and other available actions. Save and share results stay with the open file, and eligible publications can be undone there.
+Opened returned files use a full-window view on narrow screens and a dock on wide screens. On a narrow screen, the browser’s Back button closes a file or report opened from the conversation and returns focus to its card or row. Opening the dock from a returned file card keeps the conversation at the card, or at the end if you are reading the latest reply. Download and Save to My files are labeled in the footer. The More menu offers sharing and other available actions. Save and share results stay with the open file, and eligible publications can be undone there.
 
 Below the latest reply, Copy takes all of its text, and More lists the actions available for that reply, including Ask again when it is available. A refused Ask again shows a localized notice and returns focus to More. On screens with hover, earlier replies offer Copy and Branch conversation where available.
 
