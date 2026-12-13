@@ -282,6 +282,7 @@ export type PendingPreparedReplayMask = {
   targetRunId: string;
   supersededMessageIds: string[];
   replacementHumanMessageId?: string;
+  onAdmissionRefused?: () => void;
 };
 
 export function hasToolResult(messages: Message[], toolName: string): boolean {
@@ -2578,9 +2579,12 @@ export function useThreadStream({
       setOptimisticMessages([]);
       setOptimisticThreadId(null);
       setLiveMessagesThreadId(null);
-      const replyRetryRefused =
-        !meta && pendingPreparedReplayRef.current?.kind === "regenerate";
+      const pendingReplay = pendingPreparedReplayRef.current;
+      const replyRetryRefused = !meta && pendingReplay?.kind === "regenerate";
       pendingPreparedReplayRef.current = null;
+      // The SDK resolves submit when it queues the stream. A refusal before
+      // admission can arrive after that promise has already resolved.
+      if (replyRetryRefused) pendingReplay.onAdmissionRefused?.();
       setPendingSupersededRunIds(new Set());
       setPendingSupersededMessageIds(new Set());
       const reporting = origin ? pendingSend.current : null;
@@ -3617,11 +3621,13 @@ export function useThreadStream({
       prepare,
       getSupersededMessageIds,
       getOptimisticMessages,
+      onAdmissionRefused,
     }: {
       threadId: string;
       prepare: () => Promise<TPrepared>;
       getSupersededMessageIds: (prepared: TPrepared) => string[];
       getOptimisticMessages?: (prepared: TPrepared) => Message[];
+      onAdmissionRefused?: () => void;
     }) => {
       if (
         sendInFlightRef.current ||
@@ -3664,6 +3670,7 @@ export function useThreadStream({
           targetRunId: prepared.target_run_id,
           supersededMessageIds: preparedSupersededMessageIds,
           replacementHumanMessageId,
+          onAdmissionRefused,
         };
         pendingPreparedReplayRef.current = pendingReplay;
         setPendingSupersededRunIds((current) => {
@@ -3753,12 +3760,14 @@ export function useThreadStream({
       threadId: string,
       messageId: string,
       supersededMessageIds: string[] = [messageId],
+      onAdmissionRefused?: () => void,
     ) => {
       if (!messageId) {
         return false;
       }
       return submitPreparedReplay({
         threadId,
+        onAdmissionRefused,
         prepare: async () => {
           const response = await fetch(
             `${getBackendBaseURL()}/api/threads/${encodeURIComponent(

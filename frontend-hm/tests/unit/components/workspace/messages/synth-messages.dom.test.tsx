@@ -259,7 +259,11 @@ test.each([false, true])(
     fireEvent.click(
       menu.getByRole("button", { name: selectors(enUS.reply.again) }),
     );
-    expect(again).toHaveBeenCalledExactlyOnceWith(target, ids);
+    expect(again).toHaveBeenCalledExactlyOnceWith(
+      target,
+      ids,
+      expect.any(Function),
+    );
   },
 );
 

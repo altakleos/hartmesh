@@ -181,15 +181,23 @@ test("an Ask again admission refusal uses the reply failure notice", async () =>
       target_run_id: "earlier-run",
     }),
   );
-  sdk.submit.mockImplementationOnce(async () => {
-    sdk.options!.onError(new Error("Checkpoint already moved"));
-  });
+  const onAdmissionRefused = rs.fn();
   try {
     const { result } = start();
     await act(async () => {
-      await result.current.regenerateMessage("thread", "last-answer");
+      await result.current.regenerateMessage(
+        "thread",
+        "last-answer",
+        ["last-answer"],
+        onAdmissionRefused,
+      );
     });
     expect(sdk.submit).toHaveBeenCalledTimes(1);
+    expect(onAdmissionRefused).not.toHaveBeenCalled();
+    await act(async () => {
+      sdk.options!.onError(new Error("Checkpoint already moved"));
+    });
+    expect(onAdmissionRefused).toHaveBeenCalledTimes(1);
     expect(toasts.error).toHaveBeenCalledExactlyOnceWith(
       enUS.reply.againFailed,
     );

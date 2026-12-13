@@ -7,7 +7,7 @@ import {
   Pencil,
   RefreshCcw,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, type Ref, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -26,11 +26,13 @@ export function ReplyActions({
   again,
   edit,
   branch,
+  moreRef,
 }: {
   text?: string | null;
   again?: () => void;
   edit?: () => void;
   branch?: () => void;
+  moreRef: Ref<HTMLButtonElement>;
 }) {
   const { t } = useI18n();
   const copy = t.reply;
@@ -90,7 +92,7 @@ export function ReplyActions({
       {available.length > 0 && (
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild>
-            <Button type="button" variant="ghost">
+            <Button ref={moreRef} type="button" variant="ghost">
               <Ellipsis />
               {copy.more}
             </Button>
