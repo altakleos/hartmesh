@@ -474,11 +474,11 @@ test("Chinese details preserve keyboard focus and full names in forced colors", 
   await setup(page, ["报告.txt"]);
   await page.goto("/workspace/files?view=browser");
   await expect(page).toHaveTitle("文件 - HartMesh");
-  await expect(
-    page
-      .getByRole("navigation", { name: "breadcrumb" })
-      .getByRole("link", { name: "文件", exact: true }),
-  ).toBeVisible();
+  const bar = page.locator("header").filter({
+    has: page.locator("[data-sidebar=trigger]"),
+  });
+  await expect(bar.getByText("文件", { exact: true })).toBeVisible();
+  await expect(bar.getByRole("link")).toHaveCount(0);
   const more = page.getByRole("button", { name: "报告.txt 的更多操作" });
   await more.focus();
   await page.keyboard.press("Enter");
