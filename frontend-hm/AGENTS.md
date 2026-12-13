@@ -24,6 +24,10 @@ Use `control-target` for hit areas. Keep notices clickable in dialogs and sheets
 Native selection outlines follow keyboard input. Previews restore file-button focus.
 Offline logout expires session cookies through a frontend POST.
 
+Scheduled-task refusals use one localized presentation table for the Gateway's
+UI codes. Keep both dictionaries in step with the contract test. Render server
+detail only for the three designated refusals and the general fallback.
+
 ## Project Overview
 
 `/workspace/synths` lists synths under Mine and Shared with me; `/workspace/synths/company`

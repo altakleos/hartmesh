@@ -2025,13 +2025,69 @@ export function createEnUS(product: string): Translations {
           `The limit is ${limit} active scheduled tasks. Pause or delete a task, or wait for one to finish, and try again.`,
         quotaWithoutLimit:
           "You have reached the active scheduled task limit. Pause or delete a task, or wait for one to finish, and try again.",
-        times: {
+        messages: {
           once_in_past: "Choose a time in the future for this one-time task.",
           once_too_soon:
             "The time is too soon for this task to start. Choose a later time and try again.",
           once_time_passed:
             "The time for this one-time task has passed. Choose a new future time and try again.",
+          invalid_request:
+            "The task could not be saved, because something in it is not accepted. Check each field and try again.",
+          invalid_schedule:
+            "The schedule is not valid. Check the cron expression, or choose a preset under Repeat.",
+          invalid_schedule_type:
+            "This kind of schedule is not available here. Choose one under Repeat, or a one-time task.",
+          invalid_timezone:
+            "The timezone is not recognised. Check the Timezone field.",
+          interval_too_short:
+            "A task cannot repeat more often than every {minimumInterval}.",
+          interval_too_long:
+            "A task cannot repeat less often than every {maximumInterval}.",
+          invalid_context_mode: "Choose Fresh thread or Reuse thread.",
+          reuse_thread_requires_thread:
+            "Reuse thread needs a conversation. Enter its Thread ID, or choose Fresh thread.",
+          thread_not_found:
+            "That conversation was not found, or it is not yours. Check the Thread ID, or choose Fresh thread.",
+          invalid_assistant: "This task names an agent that cannot be used.",
+          unknown_assistant:
+            "The agent this task names does not exist. It may have been deleted.",
+          invalid_goal:
+            "The goal is not accepted. It can have at most {characterLimit} characters.",
+          goal_requires_fresh_thread:
+            "A task with a goal has to start a fresh thread each time. Choose Fresh thread.",
+          invalid_stop_condition:
+            "The stop condition is not accepted. It can have at most {characterLimit} characters.",
+          invalid_notification_group:
+            "That group cannot be notified. Choose a connected group of your own.",
+          invalid_max_runs:
+            "The maximum number of runs has to be a whole number above zero.",
+          end_at_in_past: "The end time has to be in the future.",
+          end_at_before_first_run:
+            "The end time comes before the first run. Set a later end time.",
+          frequent_requires_limit:
+            "A task that runs more often than once an hour needs an end time or a maximum number of runs, and this page cannot set either. Give the schedule a fixed minute, so that it runs at most once an hour.",
+          max_runs_not_above_used:
+            "This task has already run {runsUsed} times. Set the maximum number of runs above {runsUsed}.",
+          limits_exhausted:
+            "This task has used all {maximumRuns} of its runs, and this page cannot raise that number. Use Duplicate to make a new task.",
+          task_not_found:
+            "This task no longer exists. It may have been deleted. Reload the page to see your tasks.",
+          task_running:
+            "This task is running now. Try again when the run has finished.",
+          run_queued:
+            "A run of this task is waiting to start. Try again when it has finished, or press Pause to cancel the waiting run.",
+          task_changed:
+            "This task was changed somewhere else in the meantime. Reload the page and make your change again.",
+          task_finished:
+            "This task has finished. Press Resume to put it back on its schedule.",
+          scheduler_not_running:
+            "A new task cannot be created now. Nothing is running schedules here, so it would never run. Ask an administrator.",
+          scheduler_unavailable:
+            "Scheduled tasks are not available right now. Try again in a few minutes.",
+          trigger_failed: "The task could not be started. Try again.",
         },
+        endTimeExhausted:
+          "This task's end time has passed, and this page cannot change it. Use Duplicate to make a new task.",
         generic: "The scheduled task action could not be completed.",
       },
       notice: {

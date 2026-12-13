@@ -170,6 +170,16 @@ const refusals = [
   },
   {
     code: "task_changed",
+    en: "This task was changed somewhere else in the meantime. Reload the page and make your change again.",
+    zh: "此任务在此期间已在别处被修改。请重新加载页面后再修改。",
+  },
+  {
+    code: "future_rule",
+    en: "The scheduled task action could not be completed.",
+    zh: "未能完成定时任务操作。",
+  },
+  {
+    code: "",
     en: "The scheduled task action could not be completed.",
     zh: "未能完成定时任务操作。",
   },
@@ -177,7 +187,7 @@ const refusals = [
 
 for (const language of ["en", "zh"] as const) {
   for (const refusal of refusals) {
-    test(`a stale view explains ${refusal.code} in ${language} @phone`, async ({
+    test(`a stale view explains ${refusal.code || "an uncoded refusal"} in ${language} @phone`, async ({
       page,
       baseURL,
     }) => {
@@ -194,11 +204,13 @@ for (const language of ["en", "zh"] as const) {
           ? route.fulfill({
               status: 409,
               json: {
-                detail: {
-                  code: refusal.code,
-                  message: detail,
-                  params: { limit: 3 },
-                },
+                detail: refusal.code
+                  ? {
+                      code: refusal.code,
+                      message: detail,
+                      params: { limit: 3 },
+                    }
+                  : detail,
               },
             })
           : route.fallback(),
@@ -228,11 +240,129 @@ for (const language of ["en", "zh"] as const) {
         .locator("[data-sonner-toast][data-visible=true]")
         .filter({ hasText: refusal[language] });
       await expect(notice).toBeVisible();
-      if (refusal.code === "task_changed")
+      if (refusal.code === "future_rule" || !refusal.code)
         await expect(notice).toContainText(detail);
       else await expect(notice).not.toContainText(detail);
       await expect(notice).not.toContainText(/409|Conflict/);
       await expectWithinPageWidth(page, notice);
     });
   }
+}
+
+const taskRefusals = [
+  {
+    action: "Save edit",
+    status: "enabled",
+    method: "PATCH",
+    path: "/route",
+    code: "frequent_requires_limit",
+    params: {},
+    sentence:
+      "A task that runs more often than once an hour needs an end time or a maximum number of runs, and this page cannot set either. Give the schedule a fixed minute, so that it runs at most once an hour.",
+  },
+  {
+    action: "Resume",
+    status: "paused",
+    method: "POST",
+    path: "/route/resume",
+    code: "limits_exhausted",
+    params: { limit: "max_runs", max_runs: 10 },
+    sentence:
+      "This task has used all 10 of its runs, and this page cannot raise that number. Use Duplicate to make a new task.",
+  },
+  {
+    action: "Pause",
+    status: "enabled",
+    method: "POST",
+    path: "/route/pause",
+    code: "task_running",
+    params: {},
+    sentence: "This task is running now. Try again when the run has finished.",
+  },
+] as const;
+
+for (const refusal of taskRefusals) {
+  test(`${refusal.action} explains a refused schedule change @phone @workspace-smoke`, async ({
+    page,
+  }) => {
+    await setup(page, [task("route", "Route deliveries", refusal.status)]);
+    await page.route(`**/api/scheduled-tasks${refusal.path}`, (route) =>
+      route.request().method() === refusal.method
+        ? route.fulfill({
+            status: 422,
+            json: {
+              detail: {
+                code: refusal.code,
+                message: detail,
+                params: refusal.params,
+              },
+            },
+          })
+        : route.fallback(),
+    );
+    await page.goto("/workspace/scheduled-tasks?task_id=route");
+    const current = page.getByTestId("scheduled-task-detail");
+    await expect(current).toBeVisible();
+    const editedPrompt = "Keep the delivery schedule in the team's notes.";
+    const prompt = current.getByPlaceholder("Edit prompt", { exact: true });
+
+    if (refusal.action === "Save edit") {
+      await current.getByRole("button", { name: "Edit", exact: true }).click();
+      await prompt.fill(editedPrompt);
+    }
+
+    const control = current.getByRole("button", {
+      name: refusal.action,
+      exact: true,
+    });
+    await expect(control).toBeEnabled();
+    // Focus the actual action without letting automation scroll the page.
+    await control.evaluate((button: HTMLElement) =>
+      button.focus({ preventScroll: true }),
+    );
+    await expect(control).toBeFocused();
+    await page.keyboard.press("Enter");
+
+    const notice = page
+      .locator("[data-sonner-toast][data-visible=true]")
+      .filter({ hasText: refusal.sentence });
+    await expect(notice).toBeVisible();
+    await expect(notice).not.toContainText(/422|Unprocessable/);
+    await expect(notice).not.toContainText(detail);
+    if (refusal.action === "Save edit") {
+      await expect(prompt).toHaveValue(editedPrompt);
+    }
+    await expect
+      .poll(() =>
+        notice
+          .getByText(refusal.sentence, { exact: true })
+          .evaluate(async (text) => {
+            const bounds = () => {
+              const range = document.createRange();
+              range.selectNodeContents(text);
+              const { x, y, width, height } = range.getBoundingClientRect();
+              return { x, y, width, height };
+            };
+            const start = bounds();
+            for (let frame = 0; frame < 15; frame += 1) {
+              await new Promise(requestAnimationFrame);
+              const next = bounds();
+              if (
+                next.x !== start.x ||
+                next.y !== start.y ||
+                next.width !== start.width ||
+                next.height !== start.height
+              ) {
+                return false;
+              }
+            }
+            return (
+              start.width > 0 &&
+              start.x >= 0 &&
+              start.x + start.width <= innerWidth
+            );
+          }),
+      )
+      .toBe(true);
+  });
 }

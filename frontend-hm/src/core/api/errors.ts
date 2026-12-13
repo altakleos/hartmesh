@@ -33,6 +33,7 @@ export class GatewayApiError extends Error {
 export async function throwGatewayApiError(
   response: Response,
   fallback: string,
+  { preserveUncodedDetail = false } = {},
 ): Promise<never> {
   const body = (await response.json().catch(() => ({}))) as {
     detail?: unknown;
@@ -54,6 +55,14 @@ export async function throwGatewayApiError(
       params && typeof params === "object" && !Array.isArray(params)
         ? (params as Record<string, unknown>)
         : {},
+    );
+  }
+  if (preserveUncodedDetail) {
+    throw new GatewayApiError(
+      fallback,
+      "",
+      typeof detail === "string" ? detail : "",
+      {},
     );
   }
   throw new Error(typeof detail === "string" ? detail : fallback);

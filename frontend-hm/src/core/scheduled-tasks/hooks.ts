@@ -26,8 +26,9 @@ function showScheduledTaskError(
   error: Error,
   fallback: string,
   strings: Parameters<typeof scheduledTaskRefusal>[1],
+  locale: string,
 ) {
-  const refusal = scheduledTaskRefusal(error, strings);
+  const refusal = scheduledTaskRefusal(error, strings, locale);
   if (refusal) {
     toast.error(refusal.sentence, { description: refusal.detail });
   } else {
@@ -114,7 +115,7 @@ export function useScheduledTaskRuns(taskId: string | null | undefined) {
 
 export function useCreateScheduledTask() {
   const queryClient = useQueryClient();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   return useMutation({
     mutationFn: (payload: ScheduledTaskPayload) => createScheduledTask(payload),
     onSuccess: () => {
@@ -125,6 +126,7 @@ export function useCreateScheduledTask() {
         error,
         t.scheduledTasks.errors.create,
         t.scheduledTasks.refusals,
+        locale,
       );
     },
   });
@@ -132,7 +134,7 @@ export function useCreateScheduledTask() {
 
 export function useUpdateScheduledTask(taskId: string) {
   const queryClient = useQueryClient();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   return useMutation({
     mutationFn: (
       payload: Partial<
@@ -150,6 +152,7 @@ export function useUpdateScheduledTask(taskId: string) {
         error,
         t.scheduledTasks.errors.update,
         t.scheduledTasks.refusals,
+        locale,
       );
     },
   });
@@ -157,7 +160,7 @@ export function useUpdateScheduledTask(taskId: string) {
 
 export function usePauseScheduledTask() {
   const queryClient = useQueryClient();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   return useMutation({
     mutationFn: (taskId: string) => pauseScheduledTask(taskId),
     onSuccess: () => {
@@ -171,6 +174,7 @@ export function usePauseScheduledTask() {
         error,
         t.scheduledTasks.errors.pause,
         t.scheduledTasks.refusals,
+        locale,
       );
     },
   });
@@ -178,7 +182,7 @@ export function usePauseScheduledTask() {
 
 export function useResumeScheduledTask() {
   const queryClient = useQueryClient();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   return useMutation({
     mutationFn: (taskId: string) => resumeScheduledTask(taskId),
     onSuccess: () => {
@@ -192,6 +196,7 @@ export function useResumeScheduledTask() {
         error,
         t.scheduledTasks.errors.resume,
         t.scheduledTasks.refusals,
+        locale,
       );
     },
   });
@@ -199,7 +204,7 @@ export function useResumeScheduledTask() {
 
 export function useTriggerScheduledTask() {
   const queryClient = useQueryClient();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   return useMutation({
     mutationFn: (taskId: string) => triggerScheduledTask(taskId),
     onSuccess: (_result, taskId) => {
@@ -216,6 +221,7 @@ export function useTriggerScheduledTask() {
         error,
         t.scheduledTasks.errors.trigger,
         t.scheduledTasks.refusals,
+        locale,
       );
     },
   });
@@ -223,7 +229,7 @@ export function useTriggerScheduledTask() {
 
 export function useDeleteScheduledTask() {
   const queryClient = useQueryClient();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   return useMutation({
     mutationFn: (taskId: string) => deleteScheduledTask(taskId),
     onSuccess: () => {
@@ -237,6 +243,7 @@ export function useDeleteScheduledTask() {
         error,
         t.scheduledTasks.errors.delete,
         t.scheduledTasks.refusals,
+        locale,
       );
     },
   });

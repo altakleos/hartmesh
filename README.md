@@ -5454,6 +5454,8 @@ In the web workspace, scheduled failures and automatic pauses appear above the
 current page with a link to the task. Opening that task or dismissing the notice
 clears it across browsers. The Scheduled tasks list still shows which recurring
 tasks are failing, and run history links to conversations that started.
+Scheduled-task actions explain why they could not complete and what to do next.
+When an edit is refused, the form keeps the values you entered.
 
 DeerFlow now includes a first-class scheduled-task MVP in the workspace.
 
