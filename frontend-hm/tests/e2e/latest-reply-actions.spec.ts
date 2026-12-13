@@ -24,23 +24,25 @@ const presenting = {
   ],
 };
 
+const fileReplies = [
+  {
+    name: "text with files",
+    answer: [{ ...presenting, content: "Here are the dispatch documents." }],
+    copy: true,
+  },
+  {
+    name: "files and an empty closing message",
+    answer: [
+      { ...presenting, content: "Here are the dispatch documents." },
+      { type: "ai", id: "closing", content: "" },
+    ],
+    copy: true,
+  },
+  { name: "files without text", answer: [presenting], copy: false },
+];
+
 for (const previousReply of [false, true]) {
-  for (const { name, answer, copy } of [
-    {
-      name: "text with files",
-      answer: [{ ...presenting, content: "Here are the dispatch documents." }],
-      copy: true,
-    },
-    {
-      name: "files and an empty closing message",
-      answer: [
-        { ...presenting, content: "Here are the dispatch documents." },
-        { type: "ai", id: "closing", content: "" },
-      ],
-      copy: true,
-    },
-    { name: "files without text", answer: [presenting], copy: false },
-  ]) {
+  for (const { name, answer, copy } of fileReplies) {
     test(
       `places the newest reply actions below ${name}${previousReply ? " after a previous reply" : ""}`,
       { tag: "@phone" },
@@ -85,6 +87,77 @@ for (const previousReply of [false, true]) {
             );
           }),
         ).toBe(true);
+      },
+    );
+  }
+}
+
+for (const { name, answer } of fileReplies) {
+  for (const locale of ["en-US", "zh-CN"]) {
+    test(
+      `earlier replies keep their own actions before ${name} in ${locale}`,
+      { tag: "@workspace-smoke" },
+      async ({ page, baseURL, hasTouch }) => {
+        test.skip(hasTouch, "This scenario uses a hovering pointer.");
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await page
+          .context()
+          .addCookies([{ name: "locale", value: locale, url: baseURL! }]);
+        mockLangGraphAPI(page, {
+          threads: [
+            {
+              thread_id: MOCK_THREAD_ID,
+              title: "Dispatch planning",
+              messages: [...earlier, question, ...answer],
+              artifacts,
+            },
+          ],
+        });
+        await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+
+        const english = locale === "en-US";
+        const earlierReply = page
+          .locator("[data-assistant-turn]")
+          .filter({ hasText: earlier[1]!.content });
+        const copy = earlierReply.getByRole("button", {
+          name: english ? "Copy" : "复制",
+          exact: true,
+        });
+        const branch = earlierReply.getByRole("button", {
+          name: english ? "Branch conversation" : "分叉",
+          exact: true,
+        });
+        await earlierReply.hover();
+        await expect(copy).toBeEnabled();
+        await expect(branch).toBeEnabled();
+        await expect(branch.locator("..")).toHaveCSS("opacity", "1");
+        await expect(earlierReply.getByRole("button")).toHaveCount(2);
+        await expect(
+          page.getByRole("button", { name: /^(Regenerate|重新生成)$/ }),
+        ).toHaveCount(0);
+
+        await page.mouse.move(0, 0);
+        await expect(branch.locator("..")).toHaveCSS("opacity", "0");
+        await copy.focus();
+        await page.keyboard.press("Tab");
+        await expect(branch).toBeFocused();
+        await expect(branch.locator("..")).toHaveCSS("opacity", "1");
+        await expect(branch).not.toHaveCSS("box-shadow", "none");
+        await page.keyboard.press("Shift+Tab");
+        await expect(copy).toBeFocused();
+        await expect(copy).not.toHaveCSS("box-shadow", "none");
+
+        await page
+          .getByTestId("latest-reply-actions")
+          .getByRole("button", { name: english ? "More" : "更多", exact: true })
+          .click();
+        await expect(
+          page
+            .getByRole("dialog", { name: english ? "This reply" : "此回复" })
+            .getByRole("button", {
+              name: english ? /^Ask again/ : /^再问一次/,
+            }),
+        ).toBeEnabled();
       },
     );
   }

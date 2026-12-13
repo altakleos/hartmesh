@@ -108,8 +108,11 @@ function show(messages: Message[], props: Partial<Props> = {}) {
 const rows = () => screen.getAllByRole("listitem").map((row) => within(row));
 const offers = (name: string) => screen.queryAllByRole("button", { name });
 const EDIT = enUS.reply.edit;
-const REGENERATE = enUS.common.regenerate;
 const BRANCH = enUS.common.branch;
+function openReplyMenu() {
+  fireEvent.click(screen.getByRole("button", { name: enUS.reply.more }));
+  return within(screen.getByRole("dialog", { name: enUS.reply.menuTitle }));
+}
 afterEach(cleanSynth);
 
 test("each message of a synth's conversation names its sender, and none is named from anything but the stamp", () => {
@@ -131,14 +134,25 @@ test("an ordinary chat names no senders", () => {
   expect(screen.queryByTestId("message-sender")).toBeNull();
 });
 test("a person edits and repeats only their own message and its answer", () => {
-  let view = show([human("1", "Hello", "ben"), reply("2", "Hi Ben")]);
+  let view = show([human("1", "Hello", "ben"), reply("2", "Hi Ben")], {
+    replyIssues: [],
+  });
   expect(offers(EDIT)).toHaveLength(1);
-  expect(offers(REGENERATE)).toHaveLength(1);
+  expect(
+    openReplyMenu().queryAllByRole("button", { name: /^Ask again/ }),
+  ).toHaveLength(1);
   view.unmount();
-  view = show([human("1", "Hello", "ana"), reply("2", "Hi Ana")]);
+  view = show([human("1", "Hello", "ana"), reply("2", "Hi Ana")], {
+    replyIssues: [],
+  });
   expect(offers(EDIT)).toHaveLength(0);
-  expect(offers(REGENERATE)).toHaveLength(0);
-  expect(offers(BRANCH)).toHaveLength(1);
+  const otherReply = openReplyMenu();
+  expect(
+    otherReply.queryAllByRole("button", { name: /^Ask again/ }),
+  ).toHaveLength(0);
+  expect(
+    otherReply.queryAllByRole("button", { name: /^Branch conversation/ }),
+  ).toHaveLength(1);
 });
 test("in a branch the copied messages of others, and those without a stamp, are nobody's to change", () => {
   for (const [sender, offered] of [
@@ -146,12 +160,14 @@ test("in a branch the copied messages of others, and those without a stamp, are 
     [undefined, 0],
     ["ben", 1],
   ] as const) {
-    const view = show([
-      human("1", "Hello", sender, "branch-seed-1"),
-      reply("2", "Hi"),
-    ]);
+    const view = show(
+      [human("1", "Hello", sender, "branch-seed-1"), reply("2", "Hi")],
+      { replyIssues: [] },
+    );
     expect(offers(EDIT)).toHaveLength(offered);
-    expect(offers(REGENERATE)).toHaveLength(offered);
+    expect(
+      openReplyMenu().queryAllByRole("button", { name: /^Ask again/ }),
+    ).toHaveLength(offered);
     view.unmount();
   }
 });
