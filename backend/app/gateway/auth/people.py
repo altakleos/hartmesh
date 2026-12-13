@@ -45,7 +45,7 @@ async def lookup_people(*, query: str | None, ids: list[str] | None, limit: int)
         active = await run_file_io(lambda: [account_refusal(user) is None for user in users])
         for user, live in zip(users, active, strict=True):
             identity = str(user.id)
-            if identity in seen or (ids is None and not live):
+            if identity in seen or user.released_at is not None or (ids is None and not live):
                 continue
             person = {"id": identity, "email": user.email, "name": user.display_name, "active": live}
             seen.add(identity)

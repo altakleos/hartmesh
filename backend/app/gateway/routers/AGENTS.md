@@ -14,7 +14,7 @@ observations. Managed Shared removes require a selected revision, an explicit
 publication ID (null for an unrecorded operator file) and a fresh operation ID.
 Exact confirmed replays recheck access. Only a new managed publish can return the
 original descriptor’s revision for Undo. Unknown operations stay unavailable on older workers.
-Use the observed copy and exact source owner for personal share marks.
+Share marks use the verified copy and source owner. Hide released addresses.
 
 Bootstrap counts are global except `mine`. Own-file status closes SQL before
 kernel proof, uses assignable slots rather than seat vacancy, and projects failures

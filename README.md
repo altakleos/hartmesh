@@ -469,6 +469,8 @@ tab, **Upload** and **New folder** use the current writable Home folder.
 Use **Share with everyone** to publish a company-visible copy. Sharing a
 changed file from the same path in My files replaces the copies you previously
 published from there. If publishing fails, the earlier copies stay available.
+Shared files and conversations keep the publisher's identity after an account
+is released, while the replacement address stays hidden.
 Older Gateways supply their existing file lists to the browser. Eligible new publications offer **Undo** when the
 Gateway can verify that exact copy. If report download availability cannot be
 checked, the card offers **Retry check**; it checks the files again without

@@ -2616,3 +2616,11 @@ With ordinary storage, the shared folder and selection reads supply
 `DELETE /api/shared/{path}?expected_publication_id=...`. Their advertised
 `remove` uses that route. Managed storage keeps its selected-removal
 protocol.
+
+
+Shared file listings and publish results include `published_by_id`. The
+selected Shared file also includes `published_at`. Both are null for an
+unrecorded file. Shared conversation summaries, details, retired responses and
+retained files include `publisher_id`. These are directory user IDs. The
+existing address fields are null for a released account, and the directory
+omits those accounts from ID lookups.

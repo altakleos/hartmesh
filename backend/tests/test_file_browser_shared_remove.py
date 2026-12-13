@@ -51,6 +51,8 @@ async def test_managed_remove_and_replay_leave_later_publication_alone(feature_a
     assert duplicate.status_code == 200 and not duplicate.json().get("revision")
     selected = (await client.get(ROUTE + "/selection", params={"path": path.name})).json()
     assert selected["can_remove"] and selected["publication_id"] == receipt["publication_id"]
+    assert selected["published_by_id"] == str(alice.id)
+    assert selected["published_at"] == receipt["published_at"]
     assert selected["revision"] == receipt["revision"]
     body = remove_body(selected)
     missing = dict(body)

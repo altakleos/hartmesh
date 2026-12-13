@@ -34,6 +34,7 @@ class SnapshotSummary(SnapshotModel):
     publication_id: str
     title: str
     publisher: str | None
+    publisher_id: str
     published_at: str
 
 
@@ -190,7 +191,7 @@ async def _reader(request, publication_id, *, allow_folder):
     names = await _publisher_names([row])
     publisher = names.get(row["published_by"])
     if row["removed_at"] is not None:
-        raise HTTPException(410, {"code": "snapshot_removed", "publisher": publisher, "published_at": row["published_at"]})
+        raise HTTPException(410, {"code": "snapshot_removed", "publisher": publisher, "publisher_id": row["published_by"], "published_at": row["published_at"]})
     live = await repo.live_publication(row["path"])
     if not live or live["publication_id"] != publication_id:
         raise _not_found()
@@ -232,6 +233,7 @@ async def _reader(request, publication_id, *, allow_folder):
         title=doc.title,
         published_at=row["published_at"],
         publisher=publisher,
+        publisher_id=row["published_by"],
         with_agent=doc.with_agent,
         messages=doc.messages,
         transcript=members[0],
@@ -265,7 +267,7 @@ async def read_collection(request: Request, limit: int, before: str | None = Non
         if doc := await run_file_io(_manifest_document, row):
             live = await repo.live_publication(row["path"])
             if live and live["publication_id"] == row["publication_id"]:
-                items.append(SnapshotSummary(publication_id=row["publication_id"], title=doc.title, published_at=row["published_at"], publisher=names.get(row["published_by"])))
+                items.append(SnapshotSummary(publication_id=row["publication_id"], title=doc.title, published_at=row["published_at"], publisher=names.get(row["published_by"]), publisher_id=row["published_by"]))
     return {"conversations": items, "truncated": len(rows) > limit, "next_before": rows[limit - 1]["publication_id"] if len(rows) > limit else None}
 
 

@@ -2,7 +2,7 @@
 
 import os
 import stat
-from datetime import UTC
+from datetime import UTC, datetime
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
@@ -166,6 +166,22 @@ async def select_personal(request: Request, response: Response, path: str = Quer
 class SharedSelection(SelectedEntry):
     publication_id: str | None = None
     can_remove: bool = False
+    published_by_id: str | None
+    published_at: datetime | None
+
+    @classmethod
+    def of(cls, selected, record, *, can_remove, publication_known):
+        result = cls(
+            **selected.model_dump(),
+            can_remove=can_remove,
+            published_by_id=record["published_by"] if record else None,
+            published_at=record["published_at"] if record else None,
+        )
+        # An unattributed file has no publication. A mismatched record gives
+        # no identity that can be used to remove the file.
+        if publication_known:
+            result.publication_id = record["publication_id"] if record else None
+        return result
 
 
 @router.get("/shared/selection", response_model=SharedSelection, response_model_exclude_unset=True)
@@ -178,7 +194,7 @@ async def select_shared(request: Request, response: Response, path: str = Query(
         repo = getattr(request.app.state, "shared_publications_repo", None)
         if repo is None:
             selected = await run_file_io(_collection_entry, path, personal=False, owner=None)
-            return SharedSelection(**selected.model_dump(), can_remove=False)
+            return SharedSelection.of(selected, None, can_remove=False, publication_known=False)
 
         def observe_ordinary():
             source = resolve_shared_file(path)
@@ -199,10 +215,7 @@ async def select_shared(request: Request, response: Response, path: str = Query(
             selected, record = await run_file_io(observe_ordinary)
         auth = get_auth_context(request)
         allowed = bool((raw is None or record is not None) and auth and auth.has_permission("threads", "delete") and _may_remove(record, user_id=acting_user_id(request), admin=await is_admin_user(request)))
-        result = SharedSelection(**selected.model_dump(), can_remove=allowed)
-        if raw is None or record is not None:
-            result.publication_id = record["publication_id"] if record else None
-        return result
+        return SharedSelection.of(selected, record, can_remove=allowed, publication_known=raw is None or record is not None)
     if normalize_relative_path(path) != path:
         raise HTTPException(400, "Use a relative file path")
 
@@ -232,11 +245,7 @@ async def select_shared(request: Request, response: Response, path: str = Query(
         and auth.has_permission("threads", "delete")
         and _may_remove(record, user_id=acting_user_id(request), admin=await is_admin_user(request))
     )
-    result = SharedSelection(**selected.model_dump(), can_remove=can_remove)
-    # Only an actual absence is encoded as null. A mismatched record provides no identity.
-    if raw is None or record is not None:
-        result.publication_id = record["publication_id"] if record else None
-    return result
+    return SharedSelection.of(selected, record, can_remove=can_remove, publication_known=raw is None or record is not None)
 
 
 class RemoveSelectedShared(StrictRequest):

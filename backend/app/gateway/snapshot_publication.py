@@ -285,7 +285,7 @@ async def remove_snapshot(request, publication_id, *, undo=None):
             continue
         if row["published_by"] != manifest["published_by"]:
             names = await _publisher_names([row])
-            retained.append({"path": path, "publisher": names.get(row["published_by"])})
+            retained.append({"path": path, "publisher": names.get(row["published_by"]), "publisher_id": row["published_by"]})
             continue
         await wait.call(remove_shared, request=request, path=path, expected_publication_id=identifier)
         removed.append(identifier)

@@ -111,6 +111,7 @@ class SharedFileInfo(BaseModel):
     # record does not know (a file placed on the disk by hand) or when the
     # account behind the record is gone.
     published_by: str | None = None
+    published_by_id: str | None = None
     published_at: datetime | None = None
     from_thread_id: str | None = None
     # Whether the caller may take this one out: its publisher, or an admin.
@@ -132,6 +133,7 @@ class SharedFileInfo(BaseModel):
             virtual_path=entry.virtual_path,
             url=entry.url,
             published_by=publisher,
+            published_by_id=None if record is None else record["published_by"],
             published_at=None if record is None else record.get("published_at"),
             from_thread_id=None if record is None else record.get("from_thread_id"),
             can_remove=can_remove,
@@ -171,8 +173,8 @@ async def _publisher_names(records: list[dict | None]) -> dict[str, str]:
     """A recognisable name for each distinct publisher in *records*.
 
     The record stores the user id, which means nothing to the colleague
-    reading the page. Ids the users table cannot resolve are simply absent,
-    so a listing still renders when an account is gone.
+    reading the page. Released or missing people have no display address,
+    while the publication still attributes their user ID.
     """
     ids = {record["published_by"] for record in records if record and record.get("published_by")}
     if not ids:
@@ -187,7 +189,7 @@ async def _publisher_names(records: list[dict | None]) -> dict[str, str]:
         except Exception:
             logger.warning("Could not look up the publisher %s for the Shared listing", user_id, exc_info=True)
             continue
-        if user is not None:
+        if user is not None and user.released_at is None:
             names[user_id] = user.email
     return names
 

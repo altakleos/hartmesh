@@ -66,10 +66,13 @@ async def test_snapshot_publish_group_read_duplicate_undo_and_retired_view(share
         assert with_again.json()["created_publication_ids"] == []
         detail = client.get(prefix + "/" + pid).json()
         assert detail["title"] == "Meeting" and detail["with"] is None and detail["can_remove"]
+        assert detail["publisher_id"] == str(user.id)
         assert detail["answerer"] == {"kind": "assistant"}
         assert [r["type"] for r in detail["messages"]] == ["human", "ai"]
         assert detail["files"][0]["available"] and detail["files"][0]["shared_path"].endswith("/files/note.txt")
-        assert client.get(prefix).json()["conversations"][0]["publication_id"] == pid
+        summary = client.get(prefix).json()["conversations"][0]
+        assert summary["publication_id"] == pid
+        assert summary["publisher_id"] == str(user.id)
         rows = client.get("/api/shared").json()["files"]
         assert len(rows) == 3 and all(row["snapshot_publication_id"] == pid for row in rows)
         add = client.post("/api/shared/publish", json={"path": _own_file(paths, user, "another.txt", b"ordinary"), "folder": rows[0]["path"].split("/files/")[0] if "/files/" in rows[0]["path"] else rows[0]["path"].rsplit("/", 1)[0]})
@@ -80,7 +83,8 @@ async def test_snapshot_publish_group_read_duplicate_undo_and_retired_view(share
         assert removed.status_code == 200, removed.text
         assert set(removed.json()["removed_publication_ids"]) == set(ids)
         retired = client.get(prefix + "/" + pid)
-        assert retired.status_code == 410 and set(retired.json()["detail"]) == {"code", "publisher", "published_at"}
+        assert retired.status_code == 410 and set(retired.json()["detail"]) == {"code", "publisher", "publisher_id", "published_at"}
+        assert retired.json()["detail"]["publisher_id"] == str(user.id)
         remaining = client.get("/api/shared").json()["files"]
         assert len(remaining) == 1 and remaining[0]["publication_id"] == add.json()["publication_id"]
         assert client.portal.call(repo.publication, ids[1])["from_path"] == TRANSCRIPT_SOURCE
@@ -185,18 +189,25 @@ async def test_recognized_document_reads_version_one_agent_metadata_and_only_hos
 
 
 @pytest.mark.anyio
-async def test_concurrent_colleague_file_is_retained_when_a_snapshot_is_removed(share, paths, repo):
+async def test_concurrent_colleague_file_is_retained_when_a_snapshot_is_removed(share, paths, repo, monkeypatch):
     from test_shared_router import _user
 
     client, _, _ = share
     digest = client.get("/api/shared-conversations/draft", params={"thread_id": THREAD}).json()["snapshot"]
+    from datetime import UTC, datetime
+
     other = _user("colleague")
+    lookup = AsyncMock(side_effect=lambda identity: other if identity == str(other.id) else None)
+    monkeypatch.setattr("app.gateway.routers.shared.get_user_repo", lambda: SimpleNamespace(get_user_by_id=lookup))
     with _client(repo, other)[0] as colleague:
         first = colleague.post("/api/shared/publish", json={"folder": f"Conversations/Meeting · {digest[:8]}/files", "path": _own_file(paths, other, "note.txt", b"blue")}).json()
         created = client.post("/api/shared-conversations", json={"thread_id": THREAD, "snapshot": digest}).json()
         assert first["publication_id"] not in created["created_publication_ids"]
+        lookup.side_effect = lambda identity: other.model_copy(update={"email": "archived-fake@released.example", "released_at": datetime.now(UTC)}) if identity == str(other.id) else None
         removed = client.delete("/api/shared-conversations/" + created["publication_id"])
-        assert removed.status_code == 200 and removed.json()["retained"][0]["path"] == first["path"]
+        assert removed.status_code == 200, removed.text
+        assert removed.json()["retained"] == [{"path": first["path"], "publisher": None, "publisher_id": str(other.id)}]
+        assert "@released." not in removed.text
         assert colleague.get("/api/shared/" + first["path"]).content == b"blue"
 
 
@@ -350,7 +361,7 @@ async def test_damaged_snapshot_offers_only_its_current_folder_under_shared_read
     result = client.delete("/api/shared/" + folder + "/conversation.json", params={"expected_publication_id": publication})
     assert result.status_code == 200
     retired = client.get(url)
-    assert retired.status_code == 410 and set(retired.json()["detail"]) == {"code", "publisher", "published_at"}
+    assert retired.status_code == 410 and set(retired.json()["detail"]) == {"code", "publisher", "publisher_id", "published_at"}
 
 
 @pytest.mark.anyio
@@ -492,3 +503,32 @@ async def test_snapshot_caller_owns_ordinary_shared_lock_retries(paths, repo, ho
         release_once()
     async with shared._shared_mutation(repo):
         pass
+
+
+@pytest.mark.anyio
+async def test_conversation_attribution_survives_the_publishers_release(share, paths, repo, monkeypatch):
+    from datetime import UTC, datetime
+
+    client, publisher, _ = share
+    repo_lookup = AsyncMock(return_value=publisher)
+    monkeypatch.setattr("app.gateway.routers.shared.get_user_repo", lambda: SimpleNamespace(get_user_by_id=repo_lookup))
+    prefix = "/api/shared-conversations"
+    draft = client.get(prefix + "/draft", params={"thread_id": THREAD}).json()
+    receipt = client.post(prefix, json={"thread_id": THREAD, "snapshot": draft["snapshot"]})
+    assert receipt.status_code == 201, receipt.text
+    publication_id = receipt.json()["publication_id"]
+    route = f"{prefix}/{publication_id}"
+    repo_lookup.return_value = publisher.model_copy(update={"email": "archived-fake@released.example", "released_at": datetime.now(UTC)})
+    listing = client.get(prefix)
+    assert listing.status_code == 200 and "@released." not in listing.text
+    assert listing.json()["conversations"][0]["publisher"] is None
+    assert listing.json()["conversations"][0]["publisher_id"] == str(publisher.id)
+    detail = client.get(route)
+    assert detail.status_code == 200 and "@released." not in detail.text
+    assert detail.json()["publisher"] is None
+    assert detail.json()["publisher_id"] == str(publisher.id)
+    assert client.delete(route).status_code == 200
+    retired = client.get(route)
+    assert retired.status_code == 410 and "@released." not in retired.text
+    assert retired.json()["detail"]["publisher"] is None
+    assert retired.json()["detail"]["publisher_id"] == str(publisher.id)
