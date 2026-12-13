@@ -1,20 +1,21 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { XIcon } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { Check, Plus, X } from "lucide-react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
   DialogFooter,
+  DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { StatusBlock } from "@/components/ui/status-block";
 import { PeoplePicker } from "@/components/workspace/people-picker";
 import { PersonIdentityById } from "@/components/workspace/person-identity";
 import { usePersonNames } from "@/components/workspace/person-name";
-import { InstanceApiError } from "@/core/agent-instances/api";
 import { synthRefusal } from "@/core/agent-instances/refusals";
 import {
   changeSharing,
@@ -27,6 +28,7 @@ import { awaitAbortable } from "@/core/api/abort";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
+import { cn } from "@/lib/utils";
 
 interface Named {
   id: string;
@@ -49,28 +51,48 @@ async function readPeople(synths: Named[], signal: AbortSignal) {
   return answers;
 }
 
-/** Opened for shared synths of the person only; it changes nobody else's work. */
 export function ShareDialog({
   synths,
   onClose,
   changed,
+  onCancel,
+  onAddToConversation,
+  onPeopleAdded,
+  returnFocus,
+  focusAfterChange,
+  onCloseAutoFocus,
 }: {
   synths: Named[];
   onClose: () => void;
   changed: () => void;
+  onCancel?: () => void;
+  onAddToConversation?: () => void;
+  onPeopleAdded?: (count: number) => void;
+  returnFocus?: React.RefObject<HTMLElement | null>;
+  focusAfterChange?: React.RefObject<HTMLElement | null>;
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const { user } = useAuth();
   const { t } = useI18n();
   const copy = t.synths.share;
   const captureSignal = useSpaceActionSignal();
-  const id = useId();
+  const single = synths.length === 1 ? synths[0] : undefined;
   const [add, setAdd] = useState<string[]>([]);
   const [remove, setRemove] = useState<string[]>([]);
   const [tooMany, setTooMany] = useState(false);
   const [busy, setBusy] = useState(false);
-  const busyRef = useRef(false);
-  const [failure, setFailure] = useState<"unconfirmed" | "refused">();
+  const [invalid, setInvalid] = useState(false);
+  const [failure, setFailure] = useState<{ bottom: number | undefined }>();
+  const hasWayBack = onAddToConversation !== undefined;
   const [results, setResults] = useState<ShareResult[]>();
+  const busyRef = useRef(false);
+  const panel = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const previous = useRef<HTMLElement>(null);
+  const failureBlock = useRef<HTMLDivElement>(null);
+  const primaryButton = useRef<HTMLButtonElement>(null);
+  const resultButton = useRef<HTMLButtonElement>(null);
+  const addHereButton = useRef<HTMLButtonElement>(null);
   const ids = synths.map((synth) => synth.id);
   const sharing = useQuery({
     queryKey: [
@@ -88,9 +110,10 @@ export function ShareDialog({
     refetchOnWindowFocus: false,
   });
   const people = new Map<string, number>();
-  for (const answer of sharing.data ?? [])
+  for (const answer of sharing.data ?? []) {
     for (const person of answer.people)
       people.set(person.user_id, (people.get(person.user_id) ?? 0) + 1);
+  }
   const onAll = [...people]
     .filter(([, count]) => count === synths.length)
     .map(([person]) => person);
@@ -102,6 +125,35 @@ export function ShareDialog({
     ),
   ]);
   const nameOf = (person: string) => names.get(person) ?? "…";
+  const addCount = countAddedPeople(results);
+  const hasChange =
+    addCount > 0 ||
+    (results?.some((result) =>
+      result.people?.some((person) => person.outcome === "done"),
+    ) ??
+      false);
+  const inputTitle = single
+    ? copy.titleOne(single.name)
+    : copy.titleMany(synths.length);
+  const primary = !single
+    ? copy.apply
+    : add.length === 0
+      ? t.synths.select.share
+      : add.length === 1
+        ? copy.shareOnePerson
+        : copy.sharePeople(add.length);
+
+  useLayoutEffect(() => {
+    if (results)
+      (hasWayBack ? addHereButton : resultButton).current?.focus({
+        preventScroll: true,
+      });
+  }, [results, hasWayBack]);
+  useLayoutEffect(() => {
+    if (!failure || results) return;
+    failureBlock.current?.scrollIntoView({ block: "nearest" });
+    primaryButton.current?.focus({ preventScroll: true });
+  }, [failure, results]);
 
   function addPerson(person: string) {
     if (add.includes(person)) return;
@@ -109,36 +161,62 @@ export function ShareDialog({
       setTooMany(true);
       return;
     }
+    setInvalid(false);
+    setTooMany(false);
     setRemove(remove.filter((value) => value !== person));
     setAdd([...add, person]);
   }
+
+  function removeChosen(person: string) {
+    setTooMany(false);
+    setAdd(add.filter((value) => value !== person));
+    field.current?.focus({ preventScroll: true });
+  }
+
   function tick(person: string, value: boolean) {
-    setTooMany(value && remove.length >= MAX_SHARED_PEOPLE);
-    if (!value) setRemove(remove.filter((other) => other !== person));
-    else if (remove.length < MAX_SHARED_PEOPLE) {
+    if (value && remove.length >= MAX_SHARED_PEOPLE) {
+      setTooMany(true);
+      return;
+    }
+    setTooMany(false);
+    if (!value) {
+      setRemove(remove.filter((other) => other !== person));
+    } else {
+      setInvalid(false);
       setAdd(add.filter((other) => other !== person));
       setRemove([...remove, person]);
     }
   }
+
   async function apply() {
-    if (busyRef.current || (!add.length && !remove.length)) return;
+    if (busyRef.current) return;
+    if (!add.length && !remove.length) {
+      setInvalid(true);
+      field.current?.focus({ preventScroll: true });
+      return;
+    }
     busyRef.current = true;
     setBusy(true);
-    setFailure(undefined);
+    const bottom = panel.current?.getBoundingClientRect().bottom;
+    const roomBelow =
+      bottom === undefined ? undefined : window.innerHeight - bottom;
     const signal = captureSignal();
     try {
       const answer = await awaitAbortable(
-        changeSharing({ instance_ids: ids, add, remove }, signal),
+        changeSharing(
+          { instance_ids: ids, add, remove: single ? [] : remove },
+          signal,
+        ),
         signal,
       );
       signal.throwIfAborted();
       setResults(answer.results);
+      onPeopleAdded?.(countAddedPeople(answer.results));
       changed();
-    } catch (error) {
-      if (!signal.aborted)
-        setFailure(
-          error instanceof InstanceApiError ? "refused" : "unconfirmed",
-        );
+    } catch {
+      if (!signal.aborted) {
+        setFailure({ bottom: roomBelow });
+      }
     } finally {
       if (!signal.aborted) {
         busyRef.current = false;
@@ -147,6 +225,33 @@ export function ShareDialog({
     }
   }
 
+  function restoreFocus(event: Event) {
+    onCloseAutoFocus?.(event);
+    if (event.defaultPrevented) return;
+    const alternate = hasChange ? focusAfterChange?.current : null;
+    const opener = returnFocus ? returnFocus.current : previous.current;
+    const destination = [alternate, opener].find(
+      (element) => element?.isConnected && element !== document.body,
+    );
+    if (destination) {
+      event.preventDefault();
+      destination.focus({ preventScroll: true });
+      return;
+    }
+    const workspace = document.querySelector("#workspace-content");
+    const content = workspace?.querySelector("main") ?? workspace;
+    const heading = content?.querySelector<HTMLElement>(
+      ":is(h1,h2,h3,h4,h5,h6,[role=heading])",
+    );
+    if (heading) {
+      event.preventDefault();
+      if (!heading.hasAttribute("tabindex")) heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+    }
+  }
+
+  const formBottom = failure?.bottom;
+  const holdFooter = !results && formBottom !== undefined;
   return (
     <Dialog
       open
@@ -155,128 +260,227 @@ export function ShareDialog({
       }}
     >
       <DialogContent
-        className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
+        ref={panel}
+        className={cn(
+          "grid-rows-[auto_minmax(0,1fr)_auto] gap-3 overflow-hidden! [scrollbar-gutter:auto]! md:max-w-[520px]",
+          holdFooter &&
+            "md:top-auto! md:bottom-[var(--share-form-bottom)]! md:max-h-[calc(100dvh-var(--share-form-bottom)-24px)]! md:transform-[translateX(-50%)]!",
+        )}
+        style={
+          holdFooter
+            ? ({
+                "--share-form-bottom": `${formBottom}px`,
+              } as React.CSSProperties)
+            : undefined
+        }
         aria-describedby={undefined}
         showCloseButton={!busy}
+        onOpenAutoFocus={(event) => {
+          previous.current =
+            document.activeElement instanceof HTMLElement
+              ? document.activeElement
+              : null;
+          if (field.current) {
+            event.preventDefault();
+            field.current.focus({ preventScroll: true });
+          }
+        }}
+        onCloseAutoFocus={restoreFocus}
       >
-        <DialogTitle>
-          {synths.length === 1
-            ? copy.titleOne(synths[0]!.name)
-            : copy.titleMany(synths.length)}
-        </DialogTitle>
+        <DialogHeader className="border-b">
+          <DialogTitle className="text-[17px] font-semibold wrap-anywhere">
+            {results && hasChange
+              ? single
+                ? copy.sharedTitle
+                : copy.changedTitle
+              : inputTitle}
+          </DialogTitle>
+        </DialogHeader>
         {results ? (
-          <div className="space-y-4">
-            {results.map((result) => (
-              <ResultBlock
-                key={result.instance_id}
-                result={result}
-                name={
-                  synths.find((synth) => synth.id === result.instance_id)
-                    ?.name ?? ""
-                }
-                nameOf={nameOf}
+          <div className="min-h-0 min-w-0 space-y-3 overflow-y-auto overscroll-contain py-1">
+            {single && addCount > 0 && (
+              <StatusBlock
+                kind="kept"
+                role="status"
+                title={copy.sharedCount(single.name, addCount)}
               />
-            ))}
+            )}
+            {synths.map((synth) => {
+              const result = results.find(
+                (item) => item.instance_id === synth.id,
+              );
+              return result ? (
+                <ResultBlock
+                  key={synth.id}
+                  result={result}
+                  name={synth.name}
+                  showHeading={!single}
+                  nameOf={nameOf}
+                />
+              ) : null;
+            })}
           </div>
         ) : (
-          <>
+          <div className="min-h-0 min-w-0 space-y-3 overflow-y-auto overscroll-contain px-1 py-1 text-sm">
+            {!single && (
+              <p className="text-muted-foreground wrap-anywhere">
+                {synths.map((synth) => synth.name).join(" · ")}
+              </p>
+            )}
             <PeoplePicker
+              inputRef={field}
               label={copy.add}
               existingIds={onAll}
+              selectedIds={add}
+              invalidMessage={
+                invalid
+                  ? single
+                    ? copy.chooseOne
+                    : copy.chooseMany
+                  : undefined
+              }
               disabled={busy}
               onChange={(person) => addPerson(person.id)}
             />
             {add.length > 0 && (
-              <ul className="flex flex-wrap gap-2">
+              <ul className="space-y-2">
                 {add.map((person) => (
                   <li
                     key={person}
-                    className="bg-muted flex max-w-full min-w-0 items-center gap-1 rounded-2xl px-3 py-1 text-sm"
+                    className="flex min-w-0 items-center justify-between gap-2 rounded border py-1 pr-1 pl-2"
                   >
-                    <PersonIdentityById id={person} fallback={nameOf(person)} />
-                    <button
+                    <PersonIdentityById
+                      id={person}
+                      fallback={nameOf(person)}
+                      withInitials
+                    />
+                    <Button
                       type="button"
-                      className="shrink-0"
-                      aria-label={`${t.synths.people.remove} ${nameOf(person)}`}
+                      variant="ghost"
+                      size="icon"
+                      aria-label={copy.takeOff(nameOf(person))}
                       disabled={busy}
-                      onClick={() =>
-                        setAdd(add.filter((value) => value !== person))
-                      }
+                      onClick={() => removeChosen(person)}
                     >
-                      <XIcon className="size-3" aria-hidden />
-                    </button>
+                      <X aria-hidden="true" />
+                    </Button>
                   </li>
                 ))}
               </ul>
             )}
-            {people.size > 0 && (
-              <fieldset className="space-y-2" disabled={busy}>
-                <legend className="font-medium">{copy.remove}</legend>
+            {!single && people.size > 0 && (
+              <fieldset className="min-w-0 space-y-2" disabled={busy}>
+                <legend className="mb-2 font-semibold">{copy.remove}</legend>
                 {[...people].map(([person, count]) => (
                   <label
                     key={person}
-                    htmlFor={`${id}-${person}`}
-                    className="flex items-center gap-2"
+                    className="control-target flex items-center gap-2 rounded border p-2"
                   >
                     <input
-                      id={`${id}-${person}`}
                       type="checkbox"
+                      aria-label={nameOf(person)}
                       checked={remove.includes(person)}
                       onChange={(event) => tick(person, event.target.checked)}
                     />
-                    <PersonIdentityById id={person} fallback={nameOf(person)} />
-                    {synths.length > 1 && (
-                      <span className="text-muted-foreground shrink-0 text-sm">
-                        {copy.onSome(count)}
-                      </span>
-                    )}
+                    <PersonIdentityById
+                      id={person}
+                      fallback={nameOf(person)}
+                      withInitials
+                      detail={copy.onSome(count, synths.length)}
+                    />
                   </label>
                 ))}
               </fieldset>
             )}
+            <div className="text-muted-foreground space-y-2 text-[13px] leading-5 wrap-anywhere">
+              <p>{single ? copy.givesOne(single.name) : copy.gives}</p>
+              {remove.length > 0 && <p>{copy.removes}</p>}
+              {synths.map((synth) => (
+                <p key={synth.id}>
+                  {t.synths.memoryNoticeForOwner(synth.name)}
+                </p>
+              ))}
+            </div>
+            {tooMany && (
+              <p role="alert" className="text-bad">
+                {copy.tooManyPeople}
+              </p>
+            )}
             {sharing.isError && (
               <p role="alert">{t.agentInstances.operationError}</p>
             )}
-            {tooMany && <p role="alert">{copy.tooManyPeople}</p>}
-            <p className="text-sm">{copy.gives}</p>
-            {synths.map((synth) => (
-              <p key={synth.id} className="text-sm">
-                {t.synths.memoryNoticeForOwner(synth.name)}
-              </p>
-            ))}
-            {remove.length > 0 && <p className="text-sm">{copy.removes}</p>}
             {failure && (
-              <p role="alert">
-                {failure === "unconfirmed"
-                  ? t.agentInstances.unconfirmed
-                  : t.agentInstances.operationError}
-              </p>
+              <StatusBlock
+                ref={failureBlock}
+                kind="failed"
+                role="alert"
+                title={single ? copy.failedOne(single.name) : copy.failedMany}
+              />
             )}
-          </>
+          </div>
         )}
-        <DialogFooter>
+        <DialogFooter
+          className={cn(
+            "grid border-t md:flex [&>button]:h-auto [&>button]:font-semibold",
+            results && !onAddToConversation
+              ? "grid-cols-1"
+              : "grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]",
+          )}
+        >
           {results ? (
-            <Button type="button" onClick={onClose}>
-              {copy.done}
-            </Button>
+            <>
+              <Button
+                ref={resultButton}
+                type="button"
+                variant={onAddToConversation ? "outline" : "default"}
+                onClick={onClose}
+              >
+                {copy.done}
+              </Button>
+              {onAddToConversation && (
+                <Button
+                  ref={addHereButton}
+                  type="button"
+                  onClick={onAddToConversation}
+                  className="h-auto whitespace-normal"
+                >
+                  <Plus aria-hidden="true" />
+                  {t.synths.people.addOneHere}
+                </Button>
+              )}
+            </>
           ) : (
             <>
               <Button
                 type="button"
                 variant="outline"
                 disabled={busy}
-                onClick={onClose}
+                onClick={onCancel ?? onClose}
               >
                 {t.common.cancel}
               </Button>
               <Button
+                ref={primaryButton}
                 type="button"
-                disabled={busy || (!add.length && !remove.length)}
+                aria-disabled={busy}
+                className="h-auto whitespace-normal"
                 onClick={() => void apply()}
               >
-                {failure === "unconfirmed"
-                  ? t.agentInstances.retry
-                  : copy.apply}
+                {failure ? (
+                  <span className="grid">
+                    <span
+                      aria-hidden="true"
+                      className="invisible col-start-1 row-start-1"
+                    >
+                      {primary}
+                    </span>
+                    <span className="col-start-1 row-start-1">
+                      {t.agentInstances.retry}
+                    </span>
+                  </span>
+                ) : (
+                  primary
+                )}
               </Button>
             </>
           )}
@@ -286,43 +490,78 @@ export function ShareDialog({
   );
 }
 
+function countAddedPeople(results: ShareResult[] | undefined) {
+  return new Set(
+    (results ?? []).flatMap((result) =>
+      (result.people ?? [])
+        .filter(
+          (person) => person.change === "add" && person.outcome === "done",
+        )
+        .map((person) => person.user_id),
+    ),
+  ).size;
+}
+
 function ResultBlock({
   result,
   name,
+  showHeading,
   nameOf,
 }: {
   result: ShareResult;
   name: string;
+  showHeading: boolean;
   nameOf: (person: string) => string;
 }) {
   const { t } = useI18n();
   const copy = t.synths.share.result;
   const reader = { name, isOwner: true, owner: t.people.you };
   return (
-    <section aria-label={name}>
-      <h3 className="font-medium">{name}</h3>
+    <section aria-label={name} className="space-y-2">
+      {showHeading && <h3 className="font-medium wrap-anywhere">{name}</h3>}
       {result.outcome === "refused" ? (
-        <p>
-          {synthRefusal(t, result.reason, reader) ??
-            t.agentInstances.operationError}
-        </p>
+        <StatusBlock
+          kind="failed"
+          role="alert"
+          title={
+            synthRefusal(t, result.reason, reader) ??
+            t.agentInstances.operationError
+          }
+        />
       ) : (
-        <ul>
+        <ul className="divide-y">
           {result.people?.map((person) => {
             const shown = nameOf(person.user_id);
             const text =
               person.outcome === "refused"
-                ? (synthRefusal(t, person.reason, reader, {
-                    person: shown,
-                  }) ?? t.agentInstances.operationError)
+                ? (synthRefusal(t, person.reason, reader, { person: shown }) ??
+                  t.agentInstances.operationError)
                 : person.change === "add"
                   ? person.outcome === "done"
-                    ? copy.added(shown)
-                    : copy.alreadyShared(shown)
+                    ? copy.added
+                    : copy.alreadyShared
                   : person.outcome === "done"
-                    ? copy.removed(shown)
-                    : copy.notShared(shown);
-            return <li key={`${person.change}:${person.user_id}`}>{text}</li>;
+                    ? copy.removed
+                    : copy.notShared;
+            return (
+              <li
+                key={`${person.change}:${person.user_id}`}
+                className="flex min-w-0 items-center justify-between gap-2 py-2"
+              >
+                <PersonIdentityById
+                  id={person.user_id}
+                  fallback={shown}
+                  withInitials
+                  detail={text}
+                />
+                {person.outcome !== "refused" && (
+                  <Check
+                    aria-hidden="true"
+                    className="text-ok size-4 shrink-0"
+                  />
+                )}
+              </li>
+            );
           })}
         </ul>
       )}

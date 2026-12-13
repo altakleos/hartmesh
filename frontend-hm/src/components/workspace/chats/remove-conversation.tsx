@@ -46,11 +46,13 @@ export function RemoveConversationDialog({
   threadId,
   onClose,
   removed,
+  onCloseAutoFocus,
 }: {
   instance: { id: string; name: string };
   threadId: string;
   onClose: () => void;
   removed: () => void;
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const { user } = useAuth();
   const { t } = useI18n();
@@ -146,6 +148,7 @@ export function RemoveConversationDialog({
       <DialogContent
         showCloseButton={!busy}
         role="alertdialog"
+        onCloseAutoFocus={onCloseAutoFocus}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           cancelButton.current?.focus();

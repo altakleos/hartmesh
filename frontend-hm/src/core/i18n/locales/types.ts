@@ -393,12 +393,15 @@ export interface Translations {
     };
     welcome: {
       title: (name: string) => string;
-      body: (name: string) => string;
-      sharedReadable: (name: string) => string;
+      body: string;
+      onlyYouOwn: string;
+      shareLater: string;
+      sharedHere: (count: number) => string;
+      addHereHelp: string;
       prefilled: string;
       firstMessage: (name: string) => string;
       tipFiles: (name: string) => string;
-      tipWork: (name: string) => string;
+      tipWork: string;
     };
     chat: { alsoWorking: string };
     busy: (name: string) => string;
@@ -503,7 +506,6 @@ export interface Translations {
       find: string;
       notFoundFull: string;
       searchFailed: string;
-      alreadyHasAccess: (person: string) => string;
     };
     interrupt: {
       title: (name: string) => string;
@@ -623,17 +625,30 @@ export interface Translations {
       titleMany: (count: number) => string;
       add: string;
       remove: string;
-      onSome: (count: number) => string;
+      onSome: (count: number, total: number) => string;
+      alreadyShared: string;
+      chosen: string;
+      chooseOne: string;
+      chooseMany: string;
+      shareOnePerson: string;
+      sharePeople: (count: number) => string;
+      takeOff: (person: string) => string;
+      givesOne: (name: string) => string;
+      failedOne: (name: string) => string;
+      failedMany: string;
+      sharedTitle: string;
+      changedTitle: string;
+      sharedCount: (name: string, count: number) => string;
       tooManyPeople: string;
       gives: string;
       removes: string;
       apply: string;
       done: string;
       result: {
-        added: (person: string) => string;
-        alreadyShared: (person: string) => string;
-        removed: (person: string) => string;
-        notShared: (person: string) => string;
+        added: string;
+        alreadyShared: string;
+        removed: string;
+        notShared: string;
       };
     };
     create: {
@@ -724,9 +739,25 @@ export interface Translations {
       add: string;
       addHint: (name: string) => string;
       addNone: (name: string) => string;
-      addTitle: (person: string) => string;
+      nobodyCanUse: (name: string) => string;
+      shareFirst: (name: string) => string;
+      shareThis: string;
+      shareSomeoneElse: string;
+      onlyOwnerCanShare: (owner: string, name: string) => string;
+      ownerlessCannotShare: (name: string) => string;
+      back: string;
+      addTitle: string;
       addWarning: (person: string) => string;
-      addSubmit: (person: string) => string;
+      cannotUndo: string;
+      cannotUndoHelp: string;
+      addSubmit: string;
+      addFailed: (person: string) => string;
+      cannotAdd: (person: string) => string;
+      addRetry: string;
+      backToList: string;
+      added: (person: string) => string;
+      addedHelp: string;
+      addOneHere: string;
       telegramOnly: (name: string) => string;
     };
     ownerless: { notice: (name: string, date: string) => string };
@@ -741,6 +772,11 @@ export interface Translations {
     };
     conversation: {
       added: (adder: string, person: string) => string;
+      paused: (name: string) => string;
+      pausedWithoutOwner: (name: string) => string;
+      pausedOwnerHelp: string;
+      pausedReaderHelp: (owner: string) => string;
+      pausedWithoutOwnerHelp: string;
       removeFromList: string;
       removeTitle: string;
       removeBody: string;

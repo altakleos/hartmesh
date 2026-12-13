@@ -90,6 +90,16 @@ its revision, publication and your current access. Undo uses the receipt from a
 new copy. A duplicate returns the existing file. If an operation is missing,
 keep it unavailable.
 
+From a synth’s page, **Share** adds colleagues to that synth. Remove access
+from **Shared with** in its Settings. When several synths are selected on
+the list, sharing can add and remove people together.
+
+In a shared synth conversation, open **People in this conversation** to add a
+colleague who can use the synth. Owners can share the synth from the same
+flow, then come back and add the colleague. Confirming the add gives them
+access to the whole conversation and its files. Owners can also resume a
+paused synth above its message box.
+
 An ordinary conversation’s owner can choose **Share conversation with everyone**
 to review the current messages and presented files before publishing a frozen
 copy. Find it in **Files → Company shared → Conversations**.

@@ -100,7 +100,9 @@ for (const mode of ["name_or_address", "prefix", "exact"] as const) {
       await field.press("ArrowDown");
       await expect(field).toBeFocused();
       await field.press("Enter");
-      await expect(dialog.getByRole("button", { name: "Apply" })).toBeEnabled();
+      await expect(
+        dialog.getByRole("button", { name: "Share with 1 person" }),
+      ).toBeEnabled();
     },
   );
 }
