@@ -223,6 +223,61 @@ test("refresh keeps More open, and Run now focuses the conversation @phone", asy
   ).toBeFocused();
 });
 
+test("a queued manual start reports where focus went and the later refresh leaves it alone @phone", async ({
+  page,
+}) => {
+  let task: ScheduledTask = {
+    ...sample,
+    last_run_at: "2026-11-13T13:30:00Z",
+    latest_scheduled_run: {
+      status: "failed",
+      error: "the task stopped before it finished",
+      finished_at: "2026-11-13T13:32:00Z",
+    },
+  };
+  await setup(page, [task]);
+  await page.clock.install({ time: new Date("2026-11-14T20:00:00Z") });
+  await page.route("**/api/scheduled-tasks", (request) =>
+    request.request().method() === "GET"
+      ? request.fulfill({ json: [task] })
+      : request.fallback(),
+  );
+  await page.route("**/api/scheduled-tasks/stock-check/trigger", (request) =>
+    request.fulfill({
+      json: {
+        id: sample.id,
+        triggered: true,
+        outcome: "queued",
+        thread_id: MOCK_THREAD_ID,
+      },
+    }),
+  );
+  await page.goto(pagePath + "?task=stock-check");
+  const detail = page.getByTestId("scheduled-task-detail");
+  await nativeKey(
+    page,
+    detail.getByRole("button", { name: "Run now", exact: true }),
+  );
+  const waiting = detail.getByRole("status");
+  await expect(waiting).toContainText("Waiting to start.");
+  await expect(waiting).toBeFocused();
+  const more = detail.getByRole("button", { name: "More", exact: true });
+  await more.evaluate((element) => element.focus({ preventScroll: true }));
+  await expect(more).toBeFocused();
+  task = {
+    ...task,
+    active_run_status: "running",
+    last_run_id: "started-manual-run",
+    last_thread_id: MOCK_THREAD_ID,
+    updated_at: "2026-11-14T20:00:05Z",
+  };
+  await page.clock.fastForward(30_001);
+  await expect(
+    detail.getByRole("link", { name: "Open the conversation", exact: true }),
+  ).toBeVisible();
+  await expect(more).toBeFocused();
+});
+
 test("finished tasks open twenty more and focus the first one added @phone", async ({
   page,
 }) => {

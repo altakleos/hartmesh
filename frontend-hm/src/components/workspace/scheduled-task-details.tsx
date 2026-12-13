@@ -203,6 +203,7 @@ export function ScheduledTaskDetails({
   hasOlder,
   showOlder,
   heading,
+  focusStatus,
   stateOverride,
   manualStartedAt,
   schedulerNotice,
@@ -218,6 +219,7 @@ export function ScheduledTaskDetails({
   hasOlder: boolean;
   showOlder: () => void;
   heading: RefObject<HTMLHeadingElement | null>;
+  focusStatus?: RefObject<HTMLDivElement | null>;
   stateOverride?: ReactNode;
   manualStartedAt?: string;
   schedulerNotice?: ReactNode;
@@ -442,7 +444,12 @@ export function ScheduledTaskDetails({
               )}
               aria-hidden
             />
-            <div role="status" className="space-y-1">
+            <div
+              role="status"
+              ref={focusStatus}
+              tabIndex={-1}
+              className="space-y-1"
+            >
               {stateOverride ?? (
                 <>
                   {headline && <p className="font-bold">{headline}</p>}

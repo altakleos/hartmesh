@@ -187,11 +187,12 @@ export default function ScheduledTasksPage() {
   const cancel = useRef<HTMLButtonElement>(null);
   const focusOpen = useRef<HTMLAnchorElement>(null);
   const focusResume = useRef<HTMLButtonElement>(null);
+  const focusStatus = useRef<HTMLDivElement>(null);
   const refusalRef = useRef<HTMLDivElement>(null);
   const listPosition = useRef(0);
   const listScroll = useRef<HTMLDivElement>(null);
   const nextFocus = useRef<
-    "heading" | "opener" | "open" | "resume" | "list" | null
+    "heading" | "opener" | "open" | "resume" | "status" | "list" | null
   >(null);
   const acknowledged = useRef<string | null>(null);
   const [menu, setMenu] = useState<"more" | "delete" | null>(null);
@@ -319,18 +320,23 @@ export default function ScheduledTasksPage() {
           ? focusOpen.current
           : focus === "resume"
             ? focusResume.current
-            : focus === "opener"
-              ? opener.current?.isConnected
-                ? opener.current
-                : (row ?? listHeading.current)
-              : focus
-                ? listHeading.current
-                : null;
+            : focus === "status"
+              ? focusStatus.current
+              : focus === "opener"
+                ? opener.current?.isConnected
+                  ? opener.current
+                  : (row ?? listHeading.current)
+                : focus
+                  ? listHeading.current
+                  : null;
     if (!target || (target instanceof HTMLButtonElement && target.disabled))
       return;
     if (focus === "opener" && listScroll.current)
       listScroll.current.scrollTop = listPosition.current;
-    target.focus({ preventScroll: focus !== "open" && focus !== "resume" });
+    target.focus({
+      preventScroll:
+        focus !== "open" && focus !== "resume" && focus !== "status",
+    });
     if (document.activeElement === target) nextFocus.current = null;
   });
 
@@ -451,7 +457,10 @@ export default function ScheduledTasksPage() {
         trigger.mutate(id, {
           onError,
           onSuccess: (result) => {
-            if (result.thread_id) nextFocus.current = "open";
+            nextFocus.current =
+              result.thread_id && result.outcome !== "queued"
+                ? "open"
+                : "status";
             setOutcome({
               taskId: id,
               runThread: result.thread_id ?? null,
@@ -779,6 +788,7 @@ export default function ScheduledTasksPage() {
                   task={task}
                   history={history}
                   heading={heading}
+                  focusStatus={focusStatus}
                   administrator={administrator}
                   provider={provider}
                   conversationTitle={conversationTitle}
