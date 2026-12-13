@@ -8,7 +8,7 @@ import {
   PencilIcon,
   TrashIcon,
 } from "lucide-react";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useId, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -44,6 +44,7 @@ import {
 import { type TelegramKey, telegramText } from "@/core/telegram-bots/text";
 import { displayNameOf } from "@/core/telegram-bots/username";
 import { telegramTargetOf } from "@/core/telegram-bots/web-pages";
+import { cn } from "@/lib/utils";
 
 import { BotPicture } from "./bot-picture";
 import type { TelegramRowDialogState } from "./row-dialogs";
@@ -102,6 +103,12 @@ export function TelegramBotRow({
   const blockedId = useId();
   const [menuOpen, setMenuOpen] = useState(false);
   const menu = useRef<HTMLButtonElement>(null);
+  const focusRenewedLink = useRef(false);
+  const setRenewedLink = useCallback((link: HTMLAnchorElement | null) => {
+    if (!link || !focusRenewedLink.current) return;
+    focusRenewedLink.current = false;
+    link.focus();
+  }, []);
 
   const liveConnect = liveConnectOf(
     bot ? connects.get(bot.id) : undefined,
@@ -116,6 +123,11 @@ export function TelegramBotRow({
     }
     if (!bot) {
       return;
+    }
+    if (key === "action.newLink") {
+      if (busy) return;
+      opener?.focus({ preventScroll: true });
+      focusRenewedLink.current = true;
     }
     const dialogs: Partial<Record<TelegramKey, TelegramRowDialogState>> = {
       "action.pasteToken": { kind: "token", bot, name },
@@ -134,7 +146,9 @@ export function TelegramBotRow({
       if (key === "action.reconnect" || key === "action.openChat") {
         await connect.request({ open: true });
       } else if (key === "action.newLink") {
-        await connect.request({ open: false });
+        if (!(await connect.request({ open: false }))) {
+          focusRenewedLink.current = false;
+        }
       } else if (key === "action.tryNow") {
         await retryTelegramBot(bot.id);
         await refresh();
@@ -145,6 +159,7 @@ export function TelegramBotRow({
         await refresh();
       }
     } catch (error) {
+      if (key === "action.newLink") focusRenewedLink.current = false;
       failure.show(error, name);
     } finally {
       setBusy(false);
@@ -233,6 +248,7 @@ export function TelegramBotRow({
       <div className="col-span-2 flex max-w-full flex-wrap items-center gap-2 min-[1024px]:col-span-1 min-[1024px]:justify-end">
         {view.buttons.map((key) => {
           const href = linkOf(key);
+          const renew = key === "action.newLink";
           return href ? (
             <Button
               key={key}
@@ -242,6 +258,7 @@ export function TelegramBotRow({
               className={`${WRAPS} flex-1 min-[1024px]:flex-none`}
             >
               <a
+                ref={key === "action.openChat" ? setRenewedLink : undefined}
                 href={href}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -257,14 +274,31 @@ export function TelegramBotRow({
               type="button"
               size="sm"
               variant={key === "action.openChat" ? "default" : "outline"}
-              className={`${WRAPS} flex-1 min-[1024px]:flex-none`}
-              disabled={busy || (key === "action.connect" && !!disabledBecause)}
+              className={cn(
+                WRAPS,
+                "flex-1 min-[1024px]:flex-none",
+                renew &&
+                  busy &&
+                  "bg-muted text-muted-foreground pointer-events-none",
+              )}
+              disabled={
+                (!renew && busy) ||
+                (key === "action.connect" && !!disabledBecause)
+              }
+              aria-disabled={renew && busy ? true : undefined}
               aria-describedby={
                 key === "action.connect" && disabledBecause
                   ? blockedId
                   : undefined
               }
               data-telegram-connect={key === "action.connect" ? "" : undefined}
+              onBlur={
+                renew
+                  ? (event) => {
+                      if (event.relatedTarget) focusRenewedLink.current = false;
+                    }
+                  : undefined
+              }
               onClick={(event) => void run(key, event.currentTarget)}
             >
               {label(key)}

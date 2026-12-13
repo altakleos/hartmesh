@@ -113,14 +113,16 @@ export function useTelegramConnect(
 
   const request = async ({ open }: { open: boolean }) => {
     if (!bot || busy) {
-      return;
+      return false;
     }
     setBusy(true);
+    let accepted = false;
     const tab = open ? prepareConnectWindow() : null;
     const epoch = telegramConnectEpoch();
     try {
       const connect = await requestTelegramConnect(bot.id);
-      if (!holdTelegramConnect(bot.id, connect, epoch)) {
+      accepted = holdTelegramConnect(bot.id, connect, epoch);
+      if (!accepted) {
         closeConnectWindow(tab);
       } else if (open) {
         openConnectUrl(connect.url, tab);
@@ -136,6 +138,7 @@ export function useTelegramConnect(
     }
     await refresh();
     setBusy(false);
+    return accepted;
   };
 
   return { busy, request };

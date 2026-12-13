@@ -344,10 +344,9 @@ test.describe("Telegram bots", () => {
     await page.goto(DEEP_LINK);
     await expect(page.getByText(strings.state.expired)).toBeVisible();
     await page.getByRole("button", { name: strings.action.newLink }).click();
-    await expect(page.getByRole("link", { name: OPEN_CHAT })).toHaveAttribute(
-      "href",
-      CONNECT.url,
-    );
+    const link = page.getByRole("link", { name: OPEN_CHAT });
+    await expect(link).toHaveAttribute("href", CONNECT.url);
+    await expect(link).toBeFocused();
   });
 
   test(
@@ -407,6 +406,82 @@ test.describe("Telegram bots", () => {
       await expect(link).toHaveAttribute("href", CONNECT.url);
       await expect(link).toBeFocused();
       await expect(renew).toHaveCount(0);
+    },
+  );
+
+  test.describe(
+    "renewing an expired link on a bot's card",
+    { tag: "@phone" },
+    () => {
+      test.beforeEach(async ({ page, isMobile, browserName }) => {
+        await page.setViewportSize(
+          isMobile
+            ? browserName === "webkit"
+              ? { width: 375, height: 667 }
+              : { width: 360, height: 640 }
+            : { width: 1280, height: 800 },
+        );
+      });
+
+      test("focuses the replacement link after a keyboard press", async ({
+        page,
+      }) => {
+        const state = await mockTelegram(page, {
+          bots: [
+            bot({ ...WAITING, connect_expires_at: "2020-01-01T00:00:00Z" }),
+          ],
+          answers: {
+            "POST /link-a/connect": () => {
+              state.bots = [bot({ ...WAITING })];
+              return [200, CONNECT];
+            },
+          },
+        });
+        await page.goto(DEEP_LINK);
+        const card = page.locator('[data-telegram-target="chat"]');
+        const renew = card.getByRole("button", {
+          name: strings.action.newLink,
+        });
+        await renew.focus();
+        await page.keyboard.press("Enter");
+        const link = card.getByRole("link", { name: OPEN_CHAT });
+        await expect(link).toHaveAttribute("href", CONNECT.url);
+        await expect(link).toBeFocused();
+        await expect(card.locator("a:focus-visible")).toHaveText(OPEN_CHAT);
+        await expect(link).not.toHaveCSS("box-shadow", "none");
+      });
+
+      test("keeps focus on the button if renewal is refused", async ({
+        page,
+      }) => {
+        const state = await mockTelegram(page, {
+          bots: [
+            bot({ ...WAITING, connect_expires_at: "2020-01-01T00:00:00Z" }),
+          ],
+          answers: { "POST /link-a/connect": refused(409, "renewal-refused") },
+        });
+        await page.goto(DEEP_LINK);
+        const card = page.locator('[data-telegram-target="chat"]');
+        const renew = card.getByRole("button", {
+          name: strings.action.newLink,
+        });
+        await renew.focus();
+        await page.keyboard.press("Enter");
+        await expect(
+          page.getByText(strings.refusal.failed, { exact: true }),
+        ).toBeVisible();
+        await expect(renew).toBeEnabled();
+        await expect(renew).toBeFocused();
+        await expect(card.getByRole("link", { name: OPEN_CHAT })).toHaveCount(
+          0,
+        );
+        expect(
+          state.calls.filter(
+            ({ method, path }) =>
+              method === "POST" && path === "/link-a/connect",
+          ),
+        ).toHaveLength(1);
+      });
     },
   );
 
