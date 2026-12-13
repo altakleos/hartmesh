@@ -162,7 +162,7 @@ describe("Scheduled task list states", () => {
     expect(screen.getByText(`${count} of 20`)).toBeTruthy();
     expect(
       screen.getByText(
-        count === 20 ? copy.newLimit(count, 20) : copy.overLimit(count, 20),
+        count === 20 ? copy.newLimit(20) : copy.overLimit(count, 20),
       ),
     ).toBeTruthy();
     expect(screen.getByText(copy.resumeLimit(count, 20))).toBeTruthy();
@@ -174,7 +174,6 @@ describe("Scheduled task list states", () => {
     expect(
       screen.getByRole<HTMLButtonElement>("button", {
         name: "Resume",
-        exact: true,
       }).disabled,
     ).toBe(true);
   });
@@ -238,9 +237,7 @@ describe("Scheduled task list states", () => {
       params,
     );
     renderPage();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Run now", exact: true }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Run now" }));
     if (code === "task_not_found") {
       const gone = screen.getByRole("heading", { name: text });
       expect(document.activeElement).toBe(gone);
