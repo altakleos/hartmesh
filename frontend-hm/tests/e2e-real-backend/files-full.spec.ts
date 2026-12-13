@@ -229,7 +229,9 @@ test("a deployment whose storage is too small reads differently for a user and a
     page.getByText(enUS.agentInstances.unavailable.reference("disk-too-small")),
   ).toBeVisible();
   await userReader(page);
-  await expect(page.getByText(enUS.chat.filesUnavailable)).toBeVisible();
+  await expect(
+    page.getByText(enUS.agentInstances.unavailable.diskTooSmall(null)),
+  ).toBeVisible();
   await expect(
     page.getByText(enUS.agentInstances.unavailable.askAdmin),
   ).toBeVisible();
@@ -237,13 +239,25 @@ test("a deployment whose storage is too small reads differently for a user and a
     page.getByText(enUS.agentInstances.unavailable.reference("disk-too-small")),
   ).toHaveCount(0);
   await page.getByRole("link", { name: "Files", exact: true }).click();
-  await expect(page.getByText(enUS.chat.filesUnavailable)).toBeVisible();
+  await expect(
+    page.getByText(enUS.agentInstances.unavailable.diskTooSmall(null)),
+  ).toBeVisible();
+  await expect(
+    page.getByText(enUS.agentInstances.unavailable.askAdmin),
+  ).toBeVisible();
+  await expect(page.getByText(/Acme|Reference for support:/)).toHaveCount(0);
   await page.getByRole("button", { name: "Locations", exact: true }).click();
   await page
     .getByRole("dialog")
     .getByRole("link", { name: "Company shared" })
     .click();
-  await expect(page.getByText(enUS.chat.filesUnavailable)).toBeVisible();
+  await expect(
+    page.getByText(enUS.agentInstances.unavailable.diskTooSmall(null)),
+  ).toBeVisible();
+  await expect(
+    page.getByText(enUS.agentInstances.unavailable.askAdmin),
+  ).toBeVisible();
+  await expect(page.getByText(/Acme|Reference for support:/)).toHaveCount(0);
   noGeometry(await page.locator("main").last().innerText());
 });
 
