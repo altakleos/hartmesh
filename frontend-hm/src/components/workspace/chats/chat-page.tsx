@@ -7,6 +7,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -54,7 +55,7 @@ import {
   useNewestAgentRun,
 } from "@/core/agent-instances/newest-run";
 import { agentBlock, hasCeiling } from "@/core/agent-instances/presentation";
-import { filesFull, pausedNotice } from "@/core/agent-instances/refusals";
+import { filesFull } from "@/core/agent-instances/refusals";
 import { isOwner } from "@/core/agent-instances/synths";
 import { useConversationSharing } from "@/core/artifacts/conversation-sharing";
 import { useAuth } from "@/core/auth/AuthProvider";
@@ -89,16 +90,18 @@ import { textOfMessage } from "@/core/threads/utils";
 import { env } from "@/env";
 import { cn } from "@/lib/utils";
 
-import { AgentWelcome } from "./agent-welcome";
+import { AgentWelcome, PrefilledMessageNotice } from "./agent-welcome";
 import { branchRefusal } from "./branch-refusal";
 import { ChatBox } from "./chat-box";
 import { ChatHeaderFrame, NewChatHeader } from "./chat-header-frame";
 import { ConversationAttachmentChips } from "./conversation-attachment-chips";
 import { ConversationFileDropHint } from "./conversation-file-drop-hint";
 import { ConversationFilesContext } from "./conversation-files";
+import { ConversationPeople } from "./conversation-people";
 import { ConversationPrivacy } from "./conversation-privacy";
 import { FilesStateNotice } from "./files-state-notice";
 import { InstanceRunNotice } from "./instance-run-notice";
+import { PausedSynthNotice } from "./paused-synth-notice";
 import { useSpecificChatMode } from "./use-chat-mode";
 import { useConversationStop } from "./use-conversation-stop";
 import { usePrewarmWorkspace } from "./use-prewarm-workspace";
@@ -131,15 +134,31 @@ export default function ChatPage() {
   const router = useRouter();
   const { threadId, setThreadId, isNewThread, setIsNewThread, isMock } =
     useThreadChat();
-  const [welcomeFocus, setWelcomeFocus] = useState<string | null>(null);
-  const requestWelcomeFocus = useCallback(
-    () => setWelcomeFocus(threadId),
+  const pausedNoticeId = useId();
+  const [prefilled, setPrefilled] = useState<{
+    thread: string;
+    value: string;
+  } | null>(null);
+  const [composerFocus, setComposerFocus] = useState<string | null>(null);
+  const onPrefilled = useCallback(
+    (value: string) => {
+      setPrefilled({ thread: threadId, value });
+      setComposerFocus(threadId);
+    },
     [threadId],
   );
-  const finishWelcomeFocus = useCallback(
-    () => setWelcomeFocus((current) => (current === threadId ? null : current)),
+  const resumeFocus = useCallback(() => setComposerFocus(threadId), [threadId]);
+  const finishComposerFocus = useCallback(
+    () =>
+      setComposerFocus((current) => (current === threadId ? null : current)),
     [threadId],
   );
+  const [welcomePeople, setWelcomePeople] = useState<string | null>(null);
+  const welcomePeopleOpener = useRef<HTMLElement>(null);
+  function openWelcomePeople(opener: HTMLButtonElement) {
+    welcomePeopleOpener.current = opener;
+    setWelcomePeople(threadId);
+  }
   useConversationSharing(threadId, !isNewThread && !isMock);
   // A new thread's sandbox starts building the moment the page opens, so the
   // first turn does not pay the cold start while the person watches.
@@ -359,13 +378,10 @@ export default function ChatPage() {
   const fileLocked =
     !legacyCapabilities && (!binding || !instance || withdrawn);
   const availability = instance ? agentBlock(instance, feature) : null;
+  const paused = sendBlock === "suspended" || sendBlock === "changing";
   const sendNotice =
-    binding && sendBlock ? (
-      sendBlock === "suspended" ? (
-        pausedNotice(t, reader)
-      ) : sendBlock === "changing" ? (
-        t.agentInstances.pending(binding.name)
-      ) : sendBlock === "withdrawn" ? (
+    binding && sendBlock && !paused ? (
+      sendBlock === "withdrawn" ? (
         t.synths.conversation.unavailable
       ) : sendBlock === "assignment" ? (
         t.synths.conversation.assignment
@@ -667,7 +683,14 @@ export default function ChatPage() {
                             binding={binding}
                             detail={instance}
                             threadId={threadId}
-                            onReady={requestWelcomeFocus}
+                            canAddPeople={
+                              people.kind === "conversation" &&
+                              !!people.people &&
+                              hasCeiling(user?.permissions, "threads:write")
+                            }
+                            onAddPeople={openWelcomePeople}
+                            onPrefilled={onPrefilled}
+                            refreshSynth={() => void resident.refresh()}
                           />
                         ) : (
                           <SharedHistoryBoundary
@@ -880,10 +903,34 @@ export default function ChatPage() {
                               }
                               isRunning={thread.isLoading}
                             />
+                            {binding && (
+                              <PausedSynthNotice
+                                key={threadId}
+                                id={pausedNoticeId}
+                                reader={reader}
+                                visible={paused}
+                                changing={sendBlock === "changing"}
+                                instance={instance}
+                                operations={resident.operations}
+                                refresh={async () => {
+                                  await resident.refresh();
+                                }}
+                                onResumed={resumeFocus}
+                              />
+                            )}
+                            {prefilled?.thread === threadId &&
+                              !hasThreadMessages && (
+                                <PrefilledMessageNotice
+                                  value={prefilled.value}
+                                />
+                              )}
                             <InputBox
-                              onWelcomeFocus={
-                                welcomeFocus === threadId
-                                  ? finishWelcomeFocus
+                              messageDescription={
+                                paused ? pausedNoticeId : undefined
+                              }
+                              onReadyFocus={
+                                composerFocus === threadId
+                                  ? finishComposerFocus
                                   : undefined
                               }
                               sendFailure={composerSendFailure}
@@ -980,6 +1027,25 @@ export default function ChatPage() {
                                 canSendInput ? sendInput : undefined
                               }
                             />
+                            {welcomePeople === threadId &&
+                              instance &&
+                              people.kind &&
+                              people.people && (
+                                <ConversationPeople
+                                  synth={instance}
+                                  threadId={threadId}
+                                  kind={people.kind}
+                                  requesterId={people.requesterId}
+                                  people={people.people}
+                                  changed={() => void people.refresh()}
+                                  removed={() =>
+                                    router.replace("/workspace/chats/new")
+                                  }
+                                  close={() => setWelcomePeople(null)}
+                                  returnFocus={welcomePeopleOpener}
+                                  startAtAdd
+                                />
+                              )}
                             {binding && instance && (
                               <ConversationPrivacy
                                 synth={instance}

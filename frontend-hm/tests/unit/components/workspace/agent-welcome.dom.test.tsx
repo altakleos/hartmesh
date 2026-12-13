@@ -1,10 +1,16 @@
 import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
 import { screen } from "@testing-library/react";
+import { useState } from "react";
 
 const state = rs.hoisted(() => ({
   query: "welcome=1",
   input: "",
   setInput: rs.fn(),
+}));
+rs.mock("@/core/auth/AuthProvider", () => ({
+  useAuth: () => ({
+    user: { id: "owner-1", permissions: ["agents:write", "threads:write"] },
+  }),
 }));
 rs.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(state.query),
@@ -18,7 +24,10 @@ rs.mock("@/components/workspace/telegram/instance-controls", () => ({
   TelegramInstanceTip: () => null,
 }));
 
-import { AgentWelcome } from "@/components/workspace/chats/agent-welcome";
+import {
+  AgentWelcome,
+  PrefilledMessageNotice,
+} from "@/components/workspace/chats/agent-welcome";
 import type { SynthDetail } from "@/core/agent-instances/synths";
 import { enUS } from "@/core/i18n/locales/en-US";
 
@@ -35,14 +44,31 @@ const binding = {
 const opened = (open_conversations: number) => ({
   activity: { assignments: [], last_active_at: null, open_conversations },
 });
-const show = (overrides: Partial<SynthDetail> = {}) =>
-  renderSynth(
-    <AgentWelcome
-      binding={binding}
-      detail={synthDetail(overrides)}
-      threadId="thread"
-    />,
+function WelcomeAndComposer({
+  overrides,
+}: {
+  overrides: Partial<SynthDetail>;
+}) {
+  const [prefilled, setPrefilled] = useState<string>();
+  return (
+    <>
+      <div data-testid="welcome">
+        <AgentWelcome
+          binding={binding}
+          detail={synthDetail(overrides)}
+          threadId="thread"
+          onPrefilled={setPrefilled}
+        />
+      </div>
+      <div data-testid="composer">
+        {prefilled && <PrefilledMessageNotice value={prefilled} />}
+        <textarea aria-label="Message" />
+      </div>
+    </>
   );
+}
+const show = (overrides: Partial<SynthDetail> = {}) =>
+  renderSynth(<WelcomeAndComposer overrides={overrides} />);
 beforeEach(() => {
   state.query = "welcome=1";
   state.input = "";
@@ -58,19 +84,21 @@ test("welcome prefills one unsent first message and removes its one-time URL par
   await screen.findByText(copy.title("Nova"));
   expect(state.setInput).toHaveBeenCalledWith(copy.firstMessage("Nova"));
   expect(location.search).toBe("");
-  expect(screen.getByText(copy.prefilled)).toBeDefined();
+  const notice = screen.getByText(copy.prefilled);
+  expect(notice.getAttribute("role")).toBe("status");
+  expect(screen.getByTestId("welcome").contains(notice)).toBe(false);
+  expect(notice.nextElementSibling).toBe(
+    screen.getByRole("textbox", { name: "Message" }),
+  );
   expect(
-    screen
-      .getByRole("link", { name: copy.tipWork("Nova") })
-      .getAttribute("href"),
+    screen.getByRole("link", { name: copy.tipWork }).getAttribute("href"),
   ).toContain("tab=work");
 });
 test("the first conversation says who reads the files, and that a private synth is only its owner's", () => {
   state.query = "";
   for (const sharing of ["shared", "private"] as const) {
     const view = show({ sharing, ...opened(1) });
-    expect(screen.getByText(copy.body("Nova"))).toBeDefined();
-    expect(screen.getByText(copy.sharedReadable("Nova"))).toBeDefined();
+    expect(screen.getByText(copy.body)).toBeDefined();
     expect(screen.queryByText(enUS.synths.privateNotice("Nova")) !== null).toBe(
       sharing === "private",
     );
@@ -78,11 +106,15 @@ test("the first conversation says who reads the files, and that a private synth 
     view.unmount();
   }
 });
-test("the form of the welcome depends on the sharing chosen at creation, not on how many people it has", () => {
+test("the welcome keeps its text when a shared synth already has colleagues, and only the invitation goes", () => {
   const texts = [0, 3].map((shared_count) => {
     state.input = "My own draft";
     const view = show({ shared_count });
-    const text = document.body.textContent;
+    expect(
+      screen.queryByRole("button", { name: enUS.synths.people.shareThis }) !==
+        null,
+    ).toBe(shared_count === 0);
+    const text = screen.getByText(copy.body).textContent;
     view.unmount();
     return text;
   });
@@ -92,7 +124,7 @@ test("a later conversation shows only who it is", () => {
   state.query = "";
   show(opened(4));
   expect(screen.getByRole("heading", { name: "Nova" })).toBeDefined();
-  expect(screen.queryByText(copy.body("Nova"))).toBeNull();
+  expect(screen.queryByText(copy.body)).toBeNull();
   expect(screen.queryByRole("link")).toBeNull();
 });
 test("an existing draft is preserved and welcome still consumes the parameter", async () => {
@@ -101,4 +133,13 @@ test("an existing draft is preserved and welcome still consumes the parameter", 
   await screen.findByText(copy.title("Nova"));
   expect(state.setInput).not.toHaveBeenCalled();
   expect(location.search).toBe("");
+});
+
+test("a colleague sees no sharing invitation at the start", () => {
+  state.query = "";
+  show({ sharing: "shared", access: "shared", shared_count: 0, ...opened(1) });
+  expect(screen.getByText(copy.body)).toBeDefined();
+  expect(
+    screen.queryByRole("button", { name: enUS.synths.people.shareThis }),
+  ).toBeNull();
 });

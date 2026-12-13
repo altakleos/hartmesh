@@ -37,8 +37,13 @@ const names = rs.hoisted(
 );
 rs.mock("@/components/workspace/person-name", () => ({
   usePersonName: (id: string) => names.get(id) ?? null,
-  usePersonNames: (ids: string[]) =>
-    new Map(ids.map((id) => [id, names.get(id) ?? null])),
+  usePersonNames: (ids: string[], inline = false) =>
+    new Map(
+      ids.map((id) => [
+        id,
+        id === auth.id && inline ? "you" : (names.get(id) ?? null),
+      ]),
+    ),
 }));
 rs.mock("@/core/agent-instances/synths", { spy: true });
 
@@ -141,10 +146,10 @@ test("lists who is in the conversation, the reader first, with who added them an
   expect(
     dialog()
       .getAllByRole("listitem")
-      .map((row) => row.textContent),
+      .map((row) => row.lastElementChild?.textContent),
   ).toEqual([
     `You (you)${copy.started}`,
-    `Ben${copy.addedBy("You", "Nov 2, 2026")}`,
+    `Ben${copy.addedBy("you", "Nov 2, 2026")}`,
   ]);
 });
 test("names the reader and distinguishes people with the same name by address", () => {
@@ -188,17 +193,20 @@ test("adds a person with access who is not in it yet, after saying what they wil
   open();
   fireEvent.click(dialog().getByRole("button", { name: copy.add }));
   await screen.findByText(copy.addHint("Nova"));
-  const choices = within(screen.getByRole("region", { name: copy.add }));
+  const choices = within(screen.getByRole("dialog", { name: copy.add }));
+  const choicesByOrder = choices.getAllByRole("listitem");
+  expect(choicesByOrder).toHaveLength(2);
   expect(
-    choices.getAllByRole("button").map((button) => button.textContent),
-  ).toEqual(["Kim", "Lee"]);
+    within(choicesByOrder[0]!).getByRole("button", { name: "Kim" }),
+  ).toBeDefined();
+  expect(
+    within(choicesByOrder[1]!).getByRole("button", { name: "Lee" }),
+  ).toBeDefined();
   fireEvent.click(choices.getByRole("button", { name: "Lee" }));
-  expect(dialog().getByText(copy.addTitle("Lee"))).toBeDefined();
+  expect(dialog().getByText(copy.addTitle)).toBeDefined();
   expect(dialog().getByText(copy.addWarning("Lee"))).toBeDefined();
   expect(synths.addParticipant).not.toHaveBeenCalled();
-  fireEvent.click(
-    dialog().getByRole("button", { name: copy.addSubmit("Lee") }),
-  );
+  fireEvent.click(dialog().getByRole("button", { name: copy.addSubmit }));
   await waitFor(() => expect(changed).toHaveBeenCalledOnce());
   expect(rs.mocked(synths.addParticipant).mock.calls[0]!.slice(0, 3)).toEqual([
     SYNTH_ID,
@@ -213,7 +221,9 @@ test("says when everyone with access is in it already", async () => {
   });
   open();
   fireEvent.click(dialog().getByRole("button", { name: copy.add }));
-  await screen.findByText(copy.addNone("Nova"));
+  await screen.findByText(
+    "Everyone Nova is shared with is already in this conversation.",
+  );
 });
 test.each([
   [
@@ -235,12 +245,113 @@ test.each([
     open({ synth });
     fireEvent.click(dialog().getByRole("button", { name: copy.add }));
     fireEvent.click(await screen.findByRole("button", { name: "Lee" }));
-    fireEvent.click(
-      dialog().getByRole("button", { name: copy.addSubmit("Lee") }),
+    fireEvent.click(dialog().getByRole("button", { name: copy.addSubmit }));
+    const failure = await screen.findByRole("alert");
+    expect(failure.textContent).toBe(sentence());
+    expect(dialog().queryByText(copy.addWarning("Lee"))).toBeNull();
+    expect(document.activeElement).toBe(
+      dialog().getByRole("button", { name: copy.backToList }),
     );
-    await screen.findByText(sentence());
     expect(document.body.textContent).not.toContain("DIAGNOSTIC");
     expect(changed).not.toHaveBeenCalled();
+  },
+);
+test("an unanswered add stays in the question and retries the same person", async () => {
+  const joined = { ...ben, user_id: "lee" };
+  rs.mocked(synths.addParticipant)
+    .mockRejectedValueOnce(new Error("interrupted"))
+    .mockResolvedValueOnce(joined);
+  open();
+  fireEvent.click(dialog().getByRole("button", { name: copy.add }));
+  fireEvent.click(await screen.findByRole("button", { name: "Lee" }));
+  expect(document.activeElement).toBe(
+    dialog().getByRole("button", { name: "Cancel" }),
+  );
+  fireEvent.click(
+    dialog().getByRole("button", { name: "Add to this conversation" }),
+  );
+  const warning = await screen.findByRole("alert");
+  expect(warning.textContent).toBe("Lee could not be added. Try again.");
+  expect(dialog().getByText(copy.addWarning("Lee"))).toBeDefined();
+  fireEvent.click(dialog().getByRole("button", { name: "Try again" }));
+  const status = await screen.findByRole("status");
+  expect(status.textContent).toBe(
+    "Lee was added. They can read this whole conversation and write in it.",
+  );
+  expect(dialog().getByText("Lee", { exact: true })).toBeDefined();
+  expect(document.activeElement).toBe(
+    dialog().getByRole("button", { name: copy.add }),
+  );
+  expect(synths.addParticipant).toHaveBeenCalledTimes(2);
+  expect(changed).toHaveBeenCalledOnce();
+});
+test.each([
+  [
+    "the owner without colleagues",
+    {},
+    [],
+    "Nobody else can use Nova yet.",
+    "Share this synth",
+  ],
+  [
+    "the owner with no one left to add",
+    {},
+    [{ user_id: "ben" }],
+    "Everyone Nova is shared with is already in this conversation.",
+    "Share it with someone else",
+  ],
+  [
+    "a colleague",
+    { access: "shared", owner_id: "ben" },
+    [{ user_id: "ana" }],
+    "Only Ben can share Nova with more people.",
+    null,
+  ],
+  [
+    "a colleague without an owner",
+    { access: "shared", owner_id: null },
+    [{ user_id: "ana" }],
+    "Nobody can share Nova with more people until an administrator assigns an owner.",
+    null,
+  ],
+] as const)(
+  "%s reads why nobody can be added",
+  async (_, synth, shared, words, action) => {
+    rs.mocked(synths.getSharing).mockResolvedValue({
+      owner_id: "owner_id" in synth ? synth.owner_id : "ana",
+      people: [...shared],
+    });
+    open({ synth });
+    fireEvent.click(dialog().getByRole("button", { name: copy.add }));
+    await screen.findByText(words);
+    expect(dialog().queryByRole("listitem")).toBeNull();
+    for (const name of [copy.shareThis, copy.shareSomeoneElse]) {
+      expect(dialog().queryByRole("button", { name }) !== null).toBe(
+        action === name,
+      );
+    }
+  },
+);
+test.each(["already-participant", "person-unavailable", "unknown"] as const)(
+  "%s uses an alert and only known refusals replace the warning",
+  async (reason) => {
+    rs.mocked(synths.addParticipant).mockRejectedValue(
+      new InstanceApiError(409, "DIAGNOSTIC", reason),
+    );
+    open();
+    fireEvent.click(dialog().getByRole("button", { name: copy.add }));
+    fireEvent.click(await screen.findByRole("button", { name: "Lee" }));
+    fireEvent.click(dialog().getByRole("button", { name: copy.addSubmit }));
+    const failure = await screen.findByRole("alert");
+    expect(failure.textContent).toBe(
+      reason === "unknown"
+        ? "Lee could not be added. Try again."
+        : enUS.synths.refusals[reason]("Lee"),
+    );
+    expect(dialog().queryByText(copy.addWarning("Lee")) !== null).toBe(
+      reason === "unknown",
+    );
+    expect(document.body.textContent).not.toContain("DIAGNOSTIC");
   },
 );
 test("offers no way to add a person to a private synth's conversation", () => {

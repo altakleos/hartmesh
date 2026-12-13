@@ -159,6 +159,7 @@ export function useConversationDetails(
     detail: current,
     filesFull: detail.data?.filesFull ?? fullRefusal !== null,
     status,
+    operations: lifecycle.isError ? [] : (lifecycle.data?.operations ?? []),
     pending:
       !lifecycle.isError &&
       lifecycle.data?.operations.some((operation) => !operation.complete) ===

@@ -306,7 +306,8 @@ export function InputBox({
   stopDisabled = false,
   disabled,
   autoFocus,
-  onWelcomeFocus,
+  onReadyFocus,
+  messageDescription,
   status = "ready",
   context,
   extraHeader,
@@ -358,7 +359,8 @@ export function InputBox({
   allowStop?: boolean;
   stopDisabled?: boolean;
   status?: ChatStatus;
-  onWelcomeFocus?: () => void;
+  onReadyFocus?: () => void;
+  messageDescription?: string;
   disabled?: boolean;
   context: Omit<
     AgentThreadContext,
@@ -1930,17 +1932,17 @@ export function InputBox({
   }, [composerLocked, status, threadId]);
   useLayoutEffect(() => {
     if (
-      !onWelcomeFocus ||
+      !onReadyFocus ||
       composerLocked ||
       earlyComposer ||
-      status !== "ready"
+      status === "streaming"
     )
       return;
     const field = inlineSkillTextRef.current ?? textareaRef.current;
     if (!field) return;
     field.focus({ preventScroll: true });
-    onWelcomeFocus();
-  }, [composerLocked, earlyComposer, onWelcomeFocus, status]);
+    onReadyFocus();
+  }, [composerLocked, earlyComposer, onReadyFocus, status]);
   const canAddAttachments =
     allowAttachments && !attachmentsUnavailable && !steering && !composerLocked;
   const toggleRecording = () => {
@@ -3342,6 +3344,7 @@ export function InputBox({
                 aria-placeholder={t.composer.placeholder}
                 ref={inlineSkillTextRef}
                 role="textbox"
+                aria-describedby={messageDescription}
                 suppressContentEditableWarning
                 className={cn(
                   "outline-none",
@@ -3364,6 +3367,7 @@ export function InputBox({
               disabled={!earlyComposer && composerLocked}
               preserveNativeText={preserveNativeText}
               aria-label={t.composer.message}
+              aria-describedby={messageDescription}
               placeholder={t.composer.placeholder}
               autoFocus={autoFocus}
               defaultValue={initialValue}

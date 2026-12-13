@@ -404,15 +404,21 @@ export function createEnUS(product: string): Translations {
       },
       welcome: {
         title: (name) => `${name} is ready`,
-        body: (name) =>
-          `${name} keeps files and a memory from one conversation to the next.`,
-        sharedReadable: (name) => `${name} can read Company shared.`,
+        body: "It keeps files and a memory from one conversation to the next. It can read Company shared.",
+        onlyYouOwn: "So far only you can use it.",
+        shareLater: "You can share it now or later.",
+        sharedHere: (count) =>
+          count === 1
+            ? "Shared with 1 person."
+            : `Shared with ${count} people.`,
+        addHereHelp:
+          "To bring one of them into this conversation, add them here. They then see all of it.",
         prefilled:
           "A first message is ready in the message box. Nothing is sent until you press Send.",
         firstMessage: (name) =>
           `Hello ${name}. Please give a short introduction: the role, the kind of work to ask for, and how to hand over files.`,
         tipFiles: (name) => `Attach a file to give it to ${name}.`,
-        tipWork: (name) => `Give ${name} an assignment on the Assignments tab.`,
+        tipWork: "Give it an assignment on its Assignments tab.",
       },
       chat: { alsoWorking: "Also working on something else" },
       busy: (name) =>
@@ -875,11 +881,30 @@ export function createEnUS(product: string): Translations {
         add: "Add a person",
         addHint: (name) => `You can add only people ${name} is shared with.`,
         addNone: (name) =>
-          `Nobody else can be added: everyone who can use ${name} is already in this conversation.`,
-        addTitle: (person) => `Add ${person} to this conversation?`,
+          `Everyone ${name} is shared with is already in this conversation.`,
+        nobodyCanUse: (name) => `Nobody else can use ${name} yet.`,
+        shareFirst: (name) =>
+          `To add a colleague to this conversation, first share ${name} with them.`,
+        shareThis: "Share this synth",
+        shareSomeoneElse: "Share it with someone else",
+        onlyOwnerCanShare: (owner, name) =>
+          `Only ${owner} can share ${name} with more people.`,
+        ownerlessCannotShare: (name) =>
+          `Nobody can share ${name} with more people until an administrator assigns an owner.`,
+        back: "Back",
+        addTitle: "Add to this conversation?",
         addWarning: (person) =>
-          `${person} will see this whole conversation from its start, and all its files, and can write here too. Everyone in the conversation will see that you added ${person}. This cannot be undone: nobody can remove another person from a conversation.`,
-        addSubmit: (person) => `Add ${person}`,
+          `${person} will see this whole conversation from its start, and all its files, and can write here too. Everyone in the conversation will see that you added them.`,
+        cannotUndo: "This cannot be undone:",
+        cannotUndoHelp: "nobody can remove another person from a conversation.",
+        addSubmit: "Add to this conversation",
+        addFailed: (person) => `${person} could not be added.`,
+        cannotAdd: (person) => `${person} cannot be added:`,
+        addRetry: "Try again.",
+        backToList: "Back to the list",
+        added: (person) => `${person} was added.`,
+        addedHelp: "They can read this whole conversation and write in it.",
+        addOneHere: "Add one of them here",
         telegramOnly: (name) =>
           `A conversation held on Telegram stays between one person and ${name}.`,
       },
@@ -901,6 +926,14 @@ export function createEnUS(product: string): Translations {
       },
       conversation: {
         added: (adder, person) => `${adder} added ${person}`,
+        paused: (name) => `${name} is paused.`,
+        pausedWithoutOwner: (name) => `${name} is paused and has no owner.`,
+        pausedOwnerHelp:
+          "Nobody can talk to it or start its assignments until you resume it.",
+        pausedReaderHelp: (owner) =>
+          `You can read your conversations, the library and the assignments, but nobody can send messages until ${owner} resumes it.`,
+        pausedWithoutOwnerHelp:
+          "It stays paused until an administrator assigns an owner who resumes it.",
         removeFromList: "Remove from my list",
         removeTitle: "Remove this conversation from your list?",
         removeBody:
@@ -1064,9 +1097,9 @@ export function createEnUS(product: string): Translations {
           `${person} does not have an active account here, so nothing was changed for them.`,
         "no-access": {
           owner: (person, name) =>
-            `${person} cannot be added: ${name} is not shared with them. Share ${name} with ${person} first.`,
+            `${person} cannot be added: ${name} is not shared with them. Share ${name} with them first.`,
           participant: (person, name, owner) =>
-            `${person} cannot be added: ${name} is not shared with them. Ask ${owner} to share ${name} with ${person} first.`,
+            `${person} cannot be added: ${name} is not shared with them. Ask ${owner} to share ${name} with them first.`,
           participantOwnerless: (person, name) =>
             `${person} cannot be added: ${name} is not shared with them, and nobody can share ${name} until an administrator assigns an owner.`,
         },

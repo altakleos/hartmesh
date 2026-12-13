@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { XIcon } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -54,10 +54,20 @@ export function ShareDialog({
   synths,
   onClose,
   changed,
+  onCancel,
+  onAddToConversation,
+  onPeopleAdded,
+  returnFocus,
+  onCloseAutoFocus,
 }: {
   synths: Named[];
   onClose: () => void;
   changed: () => void;
+  onCancel?: () => void;
+  onAddToConversation?: () => void;
+  onPeopleAdded?: (count: number) => void;
+  returnFocus?: React.RefObject<HTMLElement | null>;
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const { user } = useAuth();
   const { t } = useI18n();
@@ -69,9 +79,16 @@ export function ShareDialog({
   const [tooMany, setTooMany] = useState(false);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  const addToConversationButton = useRef<HTMLButtonElement>(null);
   const [failure, setFailure] = useState<"unconfirmed" | "refused">();
   const [results, setResults] = useState<ShareResult[]>();
   const ids = synths.map((synth) => synth.id);
+  const canAddToConversation =
+    onAddToConversation !== undefined && countAddedPeople(results) > 0;
+  useEffect(() => {
+    if (canAddToConversation)
+      addToConversationButton.current?.focus({ preventScroll: true });
+  }, [canAddToConversation]);
   const sharing = useQuery({
     queryKey: [
       "agent-instances",
@@ -133,6 +150,7 @@ export function ShareDialog({
       );
       signal.throwIfAborted();
       setResults(answer.results);
+      onPeopleAdded?.(countAddedPeople(answer.results));
       changed();
     } catch (error) {
       if (!signal.aborted)
@@ -158,6 +176,8 @@ export function ShareDialog({
         className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
         aria-describedby={undefined}
         showCloseButton={!busy}
+        returnFocus={returnFocus}
+        onCloseAutoFocus={onCloseAutoFocus}
       >
         <DialogTitle>
           {synths.length === 1
@@ -256,16 +276,31 @@ export function ShareDialog({
         )}
         <DialogFooter>
           {results ? (
-            <Button type="button" onClick={onClose}>
-              {copy.done}
-            </Button>
+            <>
+              <Button
+                type="button"
+                variant={canAddToConversation ? "outline" : "default"}
+                onClick={onClose}
+              >
+                {copy.done}
+              </Button>
+              {canAddToConversation && (
+                <Button
+                  ref={addToConversationButton}
+                  type="button"
+                  onClick={onAddToConversation}
+                >
+                  {t.synths.people.addOneHere}
+                </Button>
+              )}
+            </>
           ) : (
             <>
               <Button
                 type="button"
                 variant="outline"
                 disabled={busy}
-                onClick={onClose}
+                onClick={onCancel ?? onClose}
               >
                 {t.common.cancel}
               </Button>
@@ -284,6 +319,18 @@ export function ShareDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+function countAddedPeople(results: ShareResult[] | undefined) {
+  return new Set(
+    (results ?? []).flatMap((result) =>
+      (result.people ?? [])
+        .filter(
+          (person) => person.change === "add" && person.outcome === "done",
+        )
+        .map((person) => person.user_id),
+    ),
+  ).size;
 }
 
 function ResultBlock({

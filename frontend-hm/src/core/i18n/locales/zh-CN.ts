@@ -381,13 +381,17 @@ export function createZhCN(product: string): Translations {
       },
       welcome: {
         title: (name) => `${name} 已准备好`,
-        body: (name) => `${name} 会在对话之间保留文件和记忆。`,
-        sharedReadable: (name) => `${name} 可以读取公司共享。`,
+        body: "它会在对话之间保留文件和记忆，也可以读取公司共享。",
+        onlyYouOwn: "目前只有你可以使用它。",
+        shareLater: "你可以现在共享，也可以稍后共享。",
+        sharedHere: (count) => `已共享给 ${count} 人。`,
+        addHereHelp:
+          "要让其中一人参与这次对话，请在这里添加对方。对方随后可以看到整个对话。",
         prefilled: "消息框中已准备好第一条消息。只有点击发送后才会发送。",
         firstMessage: (name) =>
           `你好，${name}。请简要介绍你的角色、可以交给你的工作，以及如何交接文件。`,
         tipFiles: (name) => `附加文件以交给 ${name}。`,
-        tipWork: (name) => `在任务标签页给 ${name} 分配任务。`,
+        tipWork: "在它的任务标签页给它分配任务。",
       },
       chat: { alsoWorking: "同时也在处理其他事情" },
       busy: (name) =>
@@ -818,12 +822,30 @@ export function createZhCN(product: string): Translations {
         since: (date) => `自 ${date} 起在此对话中`,
         add: "添加人员",
         addHint: (name) => `只能添加共享给 ${name} 的人。`,
-        addNone: (name) =>
-          `没有其他人可以添加：能使用 ${name} 的每个人都已在此对话中。`,
-        addTitle: (person) => `将 ${person} 添加到此对话？`,
+        addNone: (name) => `与 ${name} 共享的所有人都已在此对话中。`,
+        nobodyCanUse: (name) => `其他人还不能使用 ${name}。`,
+        shareFirst: (name) =>
+          `要将同事添加到此对话，请先将 ${name} 共享给对方。`,
+        shareThis: "共享此 Synth",
+        shareSomeoneElse: "再共享给其他人",
+        onlyOwnerCanShare: (owner, name) =>
+          `只有 ${owner} 可以将 ${name} 共享给更多人。`,
+        ownerlessCannotShare: (name) =>
+          `在管理员指定所有者之前，任何人都无法将 ${name} 共享给更多人。`,
+        back: "返回",
+        addTitle: "添加到此对话？",
         addWarning: (person) =>
-          `${person} 将看到此对话从开始到现在的全部内容和所有文件，也可以在这里发言。对话中的每个人都会看到是你添加了 ${person}。此操作无法撤销：任何人都不能把别人移出对话。`,
-        addSubmit: (person) => `添加 ${person}`,
+          `${person} 将看到此对话从开始到现在的全部内容和所有文件，也可以在这里发言。对话中的每个人都会看到是你添加了对方。`,
+        cannotUndo: "此操作无法撤销：",
+        cannotUndoHelp: "任何人都不能把别人移出对话。",
+        addSubmit: "添加到此对话",
+        addFailed: (person) => `无法添加 ${person}。`,
+        cannotAdd: (person) => `无法添加 ${person}：`,
+        addRetry: "请重试。",
+        backToList: "返回列表",
+        added: (person) => `已添加 ${person}。`,
+        addedHelp: "对方可以阅读整个对话并在这里发言。",
+        addOneHere: "在此添加其中一人",
         telegramOnly: (name) =>
           `通过 Telegram 进行的对话只属于一个人和 ${name}。`,
       },
@@ -845,6 +867,14 @@ export function createZhCN(product: string): Translations {
       },
       conversation: {
         added: (adder, person) => `${adder} 添加了 ${person}`,
+        paused: (name) => `${name} 已暂停。`,
+        pausedWithoutOwner: (name) => `${name} 已暂停且没有所有者。`,
+        pausedOwnerHelp:
+          "在你恢复它之前，任何人都不能与它对话，也不能启动它的任务。",
+        pausedReaderHelp: (owner) =>
+          `你可以查看自己的对话、资料库和任务，但在 ${owner} 恢复它之前，任何人都不能发送消息。`,
+        pausedWithoutOwnerHelp:
+          "它将保持暂停，直到管理员指定一位所有者并由该所有者恢复它。",
         removeFromList: "从我的列表中移除",
         removeTitle: "将此对话从你的列表中移除？",
         removeBody:
@@ -999,9 +1029,9 @@ export function createZhCN(product: string): Translations {
           `${person} 在此没有可用的账号，因此未作任何更改。`,
         "no-access": {
           owner: (person, name) =>
-            `无法添加 ${person}：${name} 没有共享给对方。请先将 ${name} 共享给 ${person}。`,
+            `无法添加 ${person}：${name} 没有共享给对方。请先将 ${name} 共享给对方。`,
           participant: (person, name, owner) =>
-            `无法添加 ${person}：${name} 没有共享给对方。请先联系 ${owner} 将 ${name} 共享给 ${person}。`,
+            `无法添加 ${person}：${name} 没有共享给对方。请先联系 ${owner} 将 ${name} 共享给对方。`,
           participantOwnerless: (person, name) =>
             `无法添加 ${person}：${name} 没有共享给对方。在管理员指定所有者之前，任何人都无法共享 ${name}。`,
         },

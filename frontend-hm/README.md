@@ -179,6 +179,14 @@ to in-app menu links while an editable draft exists. The operation ID and exact
 body survive unconfirmed sends. The first conversation consumes the `welcome`
 flag to prefill and focus the composer once it is ready.
 
+### Conversation components
+
+The people dialog owns its list, add choices and confirmation views.
+`ShareDialog` optionally hands control back to that dialog after sharing a
+synth. The participant and sharing APIs keep their normal authorization.
+The paused-conversation notice reuses the lifecycle action provider
+and its receipt so retries keep the same operation identity.
+
 ## License
 
 MIT License. See [LICENSE](../LICENSE) for details.
