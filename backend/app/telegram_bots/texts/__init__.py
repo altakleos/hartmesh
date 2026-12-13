@@ -57,6 +57,8 @@ FIRST_KEYS: frozenset[str] = frozenset(
         "access.off",
         "access.back",
         "delivery.failed",
+        "scheduled.failed",
+        "scheduled.paused",
         "policy.protected",
         "policy.unprotected",
         "policy.off",

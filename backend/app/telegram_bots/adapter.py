@@ -1734,7 +1734,12 @@ class TelegramBotChannel(TelegramChannel):
         self._callback_locale = (link.owner_user_id, link.binding_generation, settings.locale)
         renderer = render_plain if plain else render
         try:
-            text = renderer(source["key"], settings.locale, **{"product": self._services.product_name, **source["values"]})
+            values = source["values"]
+            if source["key"] == "scheduled.failed":
+                from app.telegram_bots.scheduled_notices import scheduled_notice_values
+
+                values = await await_drained(asyncio.to_thread(scheduled_notice_values, values, settings, now=self._now()))
+            text = renderer(source["key"], settings.locale, **{"product": self._services.product_name, **values})
         except (KeyError, TypeError, ValueError):
             raise PermanentDeliveryError("invalid-product-source") from None
 

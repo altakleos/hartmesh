@@ -491,8 +491,8 @@ TEXTS: dict[str, str] = {
     "web.addSynth": "请在 {product} 网页版创建 Synth。",
     "web.telegram": "请在 {product} 网页版连接机器人，因为绝不能在聊天中输入机器人令牌。",
     "web.timezone": "请在 {product} 网页版修改时区。",
-    "scheduled.failed": "定时任务“{task}”运行失败。请在网页版的“定时任务”中查看。",
-    "scheduled.paused": "定时任务“{task}”已暂停。请在网页版的“定时任务”中查看。",
+    "scheduled.failed": "未完成：“{task}”\n此定时任务未完成。原定于 {time} 执行。原因和处理方法可在 {product} 网页版的“定时任务”中查看。",
+    "scheduled.paused": "已暂停：“{task}”\n{product} 暂停了此定时任务。恢复后它才会继续执行。原因可在 {product} 网页版的“定时任务”中查看。",
     "web.scheduled": "请在 {product} 网页版设置定时任务。",
     "web.account": "你的账号和管理功能都在 {product} 网页版中。",
     "web.fileTooLarge": "此文件超过 20 MB，这是 Telegram 机器人能接收的上限。请在 {product} 网页版添加。",
@@ -540,6 +540,11 @@ TEXTS: dict[str, str] = {
 }
 
 FORMS: dict[str, dict[str, str]] = {
+    "scheduled.failed": {
+        "no_time": "未完成：“{task}”\n此定时任务未完成。原因和处理方法可在 {product} 网页版的“定时任务”中查看。",
+        "concealed": "有一项定时任务未完成。",
+    },
+    "scheduled.paused": {"concealed": "有一项定时任务已暂停。"},
     "file.own_no_seat": {"administrator": "你的账号无法使用文件，未能保存 {file}，此聊天不使用文件。这里的账号数量多于名额。请联系{provider}增加名额。"},
 }
 

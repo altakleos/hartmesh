@@ -3,6 +3,7 @@
 import asyncio
 import secrets
 from datetime import UTC, datetime, timedelta
+from html import unescape
 from types import SimpleNamespace
 
 import pytest
@@ -86,13 +87,14 @@ async def test_first_failure_after_acknowledgment_or_success(repositories):
     for offset in range(1, 4):
         await finish(tasks, runs, f"failure-{offset}", offset=offset, status="failed", error="Execution detail")
     (initial,) = await notices(store)
+    assert "url_button" not in initial.parts[0]
     assert (initial.owner_user_id, initial.link_id) == ("user-1", bot.id)
     assert initial.link_id != other.id
     ref = initial.parts[0]["source_ref"]
-    assert "task-1" in render(ref["key"], "en", **ref["values"])
-    assert "failed" in render(ref["key"], "en", **ref["values"])
-    assert "Scheduled tasks" in render(ref["key"], "en", **ref["values"])
-    assert "定时任务" in render(ref["key"], "zh-CN", **ref["values"])
+    assert "task-1" in render(ref["key"], "en", product="Example", **ref["values"])
+    assert render(ref["key"], "en", product="Example", time="07:00", **ref["values"]).splitlines()[0] == 'Did not finish: "task-1"'
+    assert "Scheduled tasks" in render(ref["key"], "en", product="Example", **ref["values"])
+    assert "定时任务" in render(ref["key"], "zh-CN", product="Example", **ref["values"])
     assert "Execution detail" not in str(ref)
 
     (web,) = await tasks.list_web_notices("user-1")
@@ -171,8 +173,8 @@ async def test_stop_trial_and_unmet_goal_quiet_and_rowless_pause_notified(reposi
     )
     _, notice = await notices(store)
     ref = notice.parts[0]["source_ref"]
-    assert "paused" in render(ref["key"], "en", **ref["values"])
-    assert "暂停" in render(ref["key"], "zh-CN", **ref["values"])
+    assert render(ref["key"], "en", product="Example", **ref["values"]).splitlines()[0] == 'Paused: "task-1"'
+    assert "暂停" in render(ref["key"], "zh-CN", product="Example", **ref["values"])
 
 
 async def test_quiet_notice_reaches_the_ordinary_telegram_chat_through_the_sender(repositories):
@@ -232,7 +234,7 @@ async def test_quiet_notice_reaches_the_ordinary_telegram_chat_through_the_sende
         return await channel.send_part(**claim)
 
     sender = OutboxSender(outbox, run_id="scheduled-notice", deliver_part=deliver, eligibility=allow, proactive=True)
-    request.enqueue("sendMessage", result={"message_id": 701, "date": int(clock.now().timestamp()), "chat": {"id": link.chat_id, "type": "private"}, "text": "Task failed"})
+    request.enqueue("sendMessage", result={"message_id": 701, "date": int(clock.now().timestamp()), "chat": {"id": link.chat_id, "type": "private"}, "text": "Scheduled task notice"})
     try:
         assert await sender.tick() == 1
         await sender.drain()
@@ -243,6 +245,63 @@ async def test_quiet_notice_reaches_the_ordinary_telegram_chat_through_the_sende
         assert call.parameters["chat_id"] == link.chat_id
         assert call.parameters["disable_notification"] is True
         assert "task-1" in call.parameters["text"]
-        assert "https://workspace.example.test/workspace/scheduled-tasks" in str(call.parameters["reply_markup"])
+        assert unescape(call.parameters["text"]).splitlines()[0] == 'Did not finish: "task-1"'
+        assert "It was due at " in call.parameters["text"]
+        assert "https://workspace.example.test/workspace/scheduled-tasks?task_id=task-1" in str(call.parameters["reply_markup"])
+        assert "Open scheduled tasks" in str(call.parameters["reply_markup"])
     finally:
         await channel.stop()
+
+
+@pytest.mark.parametrize(
+    ("locale", "key", "heading", "body", "hidden"),
+    [
+        ("en", "scheduled.failed", 'Did not finish: "Morning summary"', "This scheduled task did not finish. It was due at 07:00. Why, and what to do, is under Scheduled tasks in Example on the web.", "A scheduled task did not finish."),
+        ("en", "scheduled.paused", 'Paused: "Morning summary"', "Example paused this scheduled task, and it will not run until you resume it. Why is under Scheduled tasks in Example on the web.", "A scheduled task was paused."),
+        ("zh-CN", "scheduled.failed", "未完成：“Morning summary”", "此定时任务未完成。原定于 07:00 执行。原因和处理方法可在 Example 网页版的“定时任务”中查看。", "有一项定时任务未完成。"),
+        ("zh-CN", "scheduled.paused", "已暂停：“Morning summary”", "Example 暂停了此定时任务。恢复后它才会继续执行。原因可在 Example 网页版的“定时任务”中查看。", "有一项定时任务已暂停。"),
+    ],
+)
+async def test_scheduled_notice_words_fit_the_first_line_and_have_hidden_forms(locale, key, heading, body, hidden):
+    import re
+
+    from app.telegram_bots.render import render_plain
+    from app.telegram_bots.texts import forms
+
+    message = render_plain(key, locale, task="Morning summary", product="Example", time="07:00")
+    assert message == heading + "\n" + body
+    assert not re.search(r"\b(?:failed|error)\b|\b(?:a|the|this) run\b|失败|错误", message, re.IGNORECASE)
+    clipped = render_plain(key, locale, task="A" * 130, product="Example", time="Fri 16 Oct, 18:00").splitlines()
+    assert len(clipped[0]) <= 60
+    assert clipped[0].endswith('…"' if locale == "en" else "…”")
+    assert clipped[1] == body.replace("07:00", "Fri 16 Oct, 18:00")
+    assert forms(locale)[key]["concealed"] == hidden
+
+
+@pytest.mark.parametrize(
+    ("locale", "now", "due", "clock"),
+    [
+        ("en", datetime(2026, 10, 16, 12, tzinfo=UTC), "2026-10-16T09:00:00+00:00", "07:00"),
+        ("en", datetime(2026, 10, 17, 12, tzinfo=UTC), "2026-10-16T20:00:00+00:00", "Fri 16 Oct, 18:00"),
+        ("zh-CN", datetime(2026, 10, 16, 12, tzinfo=UTC), "2026-10-16T09:00:00+00:00", "07:00"),
+        ("zh-CN", datetime(2026, 10, 17, 12, tzinfo=UTC), "2026-10-16T20:00:00+00:00", "周五 10月16日，18:00"),
+    ],
+)
+async def test_due_clock_uses_the_recipients_day_and_time_zone(locale, now, due, clock):
+    from app.telegram_bots.render import render_plain
+    from app.telegram_bots.scheduled_notices import scheduled_notice_values
+
+    prefs = SimpleNamespace(locale=locale, timezone="America/Noronha")
+    values = scheduled_notice_values({"task": "Morning summary", "due_at": due}, prefs, now=now)
+    assert values["time"] == clock
+    notice = render_plain("scheduled.failed", locale, product="Example", **values)
+    assert (f"It was due at {clock}." if locale == "en" else f"原定于 {clock} 执行。") in notice
+
+
+async def test_a_queued_notice_without_a_due_time_does_not_invent_one():
+    from app.telegram_bots.render import render_plain
+
+    message = render_plain("scheduled.failed", "en", task="Morning summary", product="Example")
+    assert message.splitlines()[0] == 'Did not finish: "Morning summary"'
+    assert "It was due at" not in message
+    assert "Scheduled tasks in Example on the web" in message
