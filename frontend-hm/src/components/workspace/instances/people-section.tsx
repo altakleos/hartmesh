@@ -14,6 +14,7 @@ import {
 import { PersonIdentityById } from "@/components/workspace/person-identity";
 import { usePersonNames } from "@/components/workspace/person-name";
 import { InstanceApiError } from "@/core/agent-instances/api";
+import { dateText } from "@/core/agent-instances/dates";
 import { hasCeiling } from "@/core/agent-instances/presentation";
 import { synthRefusal } from "@/core/agent-instances/refusals";
 import {
@@ -125,6 +126,7 @@ function PeopleList({
   return (
     <div className="space-y-3">
       <h3 className="text-lg font-medium">{copy.heading}</h3>
+      <OwnerSetLine instance={instance} />
       {sharing.isPending ? (
         <p role="status">{t.agentInstances.loading}</p>
       ) : !data ? (
@@ -224,5 +226,32 @@ function PeopleList({
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+/** Says who made the present owner the owner, until that changes again. */
+function OwnerSetLine({ instance }: { instance: SynthView }) {
+  const { t, locale } = useI18n();
+  const copy = t.synths.header;
+  const how = instance.owner_set_how;
+  const ownerId = instance.owner_id;
+  const actorId = instance.owner_set_by;
+  const names = usePersonNames([ownerId, actorId].filter((id) => id !== null));
+  if (
+    !ownerId ||
+    (how !== "hand-over" && how !== "assigned" && how !== "changed")
+  )
+    return null;
+  const date = dateText(instance.owner_since, locale);
+  const owner = names.get(ownerId) ?? "…";
+  const actor = actorId === null ? copy.provider : (names.get(actorId) ?? "…");
+  return (
+    <p className="text-muted-foreground text-sm wrap-anywhere">
+      {how === "hand-over"
+        ? copy.handedOver(actor, instance.name, owner, date)
+        : actorId === ownerId
+          ? copy.ownerSetSelf(owner, date)
+          : copy.ownerSet(actor, owner, date)}
+    </p>
   );
 }

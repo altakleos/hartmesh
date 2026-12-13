@@ -46,19 +46,8 @@ rs.mock("@/components/workspace/person-name", () => ({
 rs.mock("@/components/workspace/workspace-container", () => ({
   WorkspaceContainer: ({ children }: { children: React.ReactNode }) => children,
   WorkspaceBody: ({ children }: { children: React.ReactNode }) => children,
-  WorkspaceHeader: ({
-    breadcrumbSection,
-    children,
-  }: {
-    breadcrumbSection?: { label: string; href: string };
-    children?: React.ReactNode;
-  }) => (
-    <nav>
-      {breadcrumbSection && (
-        <a href={breadcrumbSection.href}>{breadcrumbSection.label}</a>
-      )}
-      {children}
-    </nav>
+  WorkspaceHeader: ({ backLink }: { backLink?: React.ReactNode }) => (
+    <header>{backLink}</header>
   ),
 }));
 rs.mock("@/components/workspace/instances/work-panel", () => ({
@@ -148,12 +137,13 @@ test("opens on Conversations with four tabs for everyone with access", async () 
     view.unmount();
   }
 });
-test("the breadcrumb leads to the list and names the synth", async () => {
+test("the bar leads to the list and the content names the synth", async () => {
   show();
   await screen.findByText("Conversations shown");
   expect(
     screen.getByRole("link", { name: "Synths" }).getAttribute("href"),
   ).toBe("/workspace/synths");
+  expect(screen.getByRole("heading", { name: "Researcher" })).toBeDefined();
 });
 test("the former Memory and Access tabs open Settings", async () => {
   for (const tab of ["memory", "access"]) {
@@ -183,7 +173,10 @@ test("the Files tab receives the place and folder of the address", async () => {
 test("a synth just created whose conversation did not open says so", async () => {
   state.query = `instance=${SYNTH_ID}&added=1`;
   show();
-  await screen.findByText(enUS.synths.create.noConversation("Researcher"));
+  const title = await screen.findByText(enUS.synths.page.created("Researcher"));
+  expect(title.closest("[role=status]")?.textContent).toBe(
+    enUS.synths.create.noConversation("Researcher"),
+  );
 });
 test("only the owner reads the changes in progress", async () => {
   rs.mocked(api.getInstanceLifecycle).mockResolvedValue({

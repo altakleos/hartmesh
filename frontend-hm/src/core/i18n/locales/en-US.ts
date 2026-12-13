@@ -831,8 +831,16 @@ export function createEnUS(product: string): Translations {
           `${name} was created. A first conversation could not be opened; press New conversation to try again.`,
       },
       page: {
-        youOwn: (name) => `You own ${name}`,
-        editBrief: "Change the brief on the Settings tab.",
+        youOwn: "You own this synth",
+        pausedTitle: (name) => `${name} is paused.`,
+        pausedOwnerHelp:
+          "Nobody can talk to it or start its assignments until you resume it.",
+        pausedReaderHelp: (owner) =>
+          `You can read your conversations, the library and the assignments, but nobody can send messages until ${owner} resumes it.`,
+        resumed: (name) => `${name} is working again.`,
+        created: (name) => `${name} was created.`,
+        createdHelp:
+          "A first conversation could not be opened; press New conversation to try again.",
         pausedNotice: (name) =>
           `${name} is paused. Resume it on the Settings tab.`,
         pausedNoticeOther: (name, owner) =>
@@ -925,8 +933,9 @@ export function createEnUS(product: string): Translations {
           `A conversation held on Telegram stays between one person and ${name}.`,
       },
       ownerless: {
-        notice: (name, date) =>
-          `${name} has had no owner since ${date}. You can keep talking to ${name} and using its library. Nothing about ${name} can change, and its assignments' questions wait, until an administrator assigns an owner.`,
+        title: (name, date) => `${name} has had no owner since ${date}.`,
+        detail:
+          "You can keep talking to it and using its library. Nothing about it can change, and its assignments' questions wait, until an administrator assigns an owner.",
       },
       handOver: {
         button: "Hand over",

@@ -1,11 +1,12 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChevronLeft } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
-import { BreadcrumbItem, BreadcrumbPage } from "@/components/ui/breadcrumb";
+import { Button } from "@/components/ui/button";
 import { BrowserLocations } from "@/components/workspace/file-browser/locations";
 import {
   AgentHeader,
@@ -32,6 +33,7 @@ import {
   readSynthAddress,
   SYNTH_TABS,
   synthURL,
+  type SynthTab,
 } from "@/core/agent-instances/addresses";
 import * as api from "@/core/agent-instances/api";
 import { agentBlock, hasCeiling } from "@/core/agent-instances/presentation";
@@ -43,8 +45,8 @@ import {
 import type { WorkPolicy } from "@/core/agents/types";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useAgentInstances, useDocumentTitle } from "@/core/features";
-import { useBrowserProtocol } from "@/core/file-areas/browser-protocol";
 import { useI18n } from "@/core/i18n/hooks";
+import { cn } from "@/lib/utils";
 
 export default function InstancesPage() {
   const { user } = useAuth();
@@ -61,33 +63,26 @@ export default function InstancesPage() {
     selected &&
     search.get("tab") === "files" &&
     (feature.isLoading || !feature.known);
-  const scope = JSON.stringify([
-    user?.id,
-    user?.system_role,
-    user?.permissions,
-    selected,
-  ]);
-  const [known, setKnown] = useState<{ scope: string; name: string }>();
-  const name = known?.scope === scope ? known.name : null;
   useEffect(() => {
     if (!requested) router.replace("/workspace/synths");
   }, [requested, router]);
   return (
     <WorkspaceContainer>
       <WorkspaceHeader
-        breadcrumbSection={{
-          label: t.synths.list.title,
-          href: "/workspace/synths",
-        }}
-      >
-        {name && (
-          <BreadcrumbItem>
-            <BreadcrumbPage>{name}</BreadcrumbPage>
-          </BreadcrumbItem>
-        )}
-      </WorkspaceHeader>
+        backLink={
+          <Button asChild variant="ghost">
+            <Link href="/workspace/synths">
+              <ChevronLeft aria-hidden />
+              {t.synths.list.title}
+            </Link>
+          </Button>
+        }
+      />
       <WorkspaceBody>
-        <div className="mx-auto h-full w-full max-w-5xl space-y-5 overflow-y-auto p-6">
+        <div
+          data-synth-detail-scroll
+          className="h-full w-full overflow-y-auto px-4 pt-4 pb-[calc(2rem+var(--synth-refusal-room,0px))] sm:px-6 sm:pt-6"
+        >
           {feature.isLoading || !requested ? (
             <p role="status">{t.agentInstances.loading}</p>
           ) : !feature.known || !feature.enabled || !canRead ? (
@@ -96,7 +91,6 @@ export default function InstancesPage() {
             <InstanceDetail
               key={`${user?.id}:${user?.system_role}:${user?.permissions?.join(",")}:${selected}`}
               id={selected}
-              onName={(value) => setKnown({ scope, name: value })}
             />
           ) : (
             <NotFound />
@@ -113,21 +107,15 @@ export default function InstancesPage() {
 function NotFound() {
   const { t } = useI18n();
   return (
-    <>
-      <p role="alert">{t.agentInstances.notFound}</p>
-      <Link className="underline" href="/workspace/synths">
-        {t.agentInstances.backToList}
-      </Link>
-    </>
+    <div className="mx-auto w-full max-w-[672px] space-y-4">
+      <h1 className="text-xl font-semibold">{t.agentInstances.notFound}</h1>
+      <Button asChild>
+        <Link href="/workspace/synths">{t.agentInstances.backToList}</Link>
+      </Button>
+    </div>
   );
 }
-function InstanceDetail({
-  id,
-  onName,
-}: {
-  id: string;
-  onName: (name: string) => void;
-}) {
+function InstanceDetail({ id }: { id: string }) {
   const { user } = useAuth();
   const { t } = useI18n();
   const client = useQueryClient();
@@ -151,12 +139,6 @@ function InstanceDetail({
       ? detail.data
       : undefined;
   const name = current?.name;
-  useEffect(() => {
-    // A synth that is no longer available leaves no name behind.
-    onName(name ?? "");
-    // The name is reported when it changes, not on every render of the page.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [name]);
   useDocumentTitle(name ?? t.synths.list.title, t.pages.appName);
   const readable = !!current && current.status !== "provisioning";
   const [observeDeletion, setObserveDeletion] = useState(false);
@@ -208,14 +190,38 @@ function InstanceContent({
   refresh: () => void;
 }) {
   const { user } = useAuth();
-  const { t } = useI18n();
-  const copy = t.agentInstances;
   const search = useSearchParams();
   const feature = useAgentInstances();
-  const protocol = useBrowserProtocol();
-  const { pending: changing } = useLifecycleActions();
+  const actions = useLifecycleActions();
+  const changing = actions.pending;
   const address = readSynthAddress(search);
   const { tab } = address;
+  const [selectedTab, setSelectedTab] = useState(tab);
+  const [resumeFrom, setResumeFrom] = useState<{
+    previous?: string;
+  } | null>(null);
+  if (selectedTab !== tab) {
+    setSelectedTab(tab);
+    setResumeFrom(null);
+  }
+  const lastApplied = actions.lastApplied;
+  const resumed =
+    selectedTab === tab &&
+    resumeFrom !== null &&
+    lastApplied?.body.action === "restore" &&
+    lastApplied.body.operation_id !== resumeFrom.previous &&
+    current.status === "active";
+  const resumeUnavailable =
+    !actions.canManage ||
+    changing ||
+    actions.busy ||
+    !actions.canApply("restore");
+  function resume() {
+    if (resumeUnavailable) return;
+    setResumeFrom({ previous: lastApplied?.body.operation_id });
+    void actions.change({ action: "restore" });
+  }
+  const tabId = useId();
   const readable = current.status !== "provisioning";
   const definition = useDefinition(readable);
   const brief = definition.isError ? undefined : definition.data?.brief;
@@ -226,86 +232,126 @@ function InstanceContent({
   return (
     <>
       <DeletedAgentNavigation />
-      {tab === "files" && protocol.supports("agent", "folder") ? (
-        <div className="flex min-w-0 flex-wrap items-center gap-3">
-          <h2 className="text-lg font-semibold">{current.name}</h2>
-          <Link
-            className="text-sm underline"
-            href={synthURL(current.id, { tab: "conversations" })}
-          >
-            {copy.tabs.conversations}
-          </Link>
-        </div>
-      ) : (
+      <div className="mx-auto w-full max-w-[672px]">
         <AgentHeader
           changed={refresh}
           instance={current}
           lifecyclePending={changing}
-          brief={brief}
+          createdWithoutConversation={address.added}
+          resumed={resumed}
+          resume={resume}
+          resumeUnavailable={resumeUnavailable}
+          lifecycleState={<LifecycleState />}
         />
-      )}
-      <LifecycleState />
-      {!readable ? (
-        <UnfinishedCard
-          entry={current}
-          executable={feature.execution === "ready"}
-          notice={
-            block ? (
-              <AgentAvailabilityNotice instance={current} block={block} />
-            ) : undefined
-          }
-          refresh={refresh}
-        />
-      ) : (
-        <>
-          {address.added && (
-            <p role="status">{t.synths.create.noConversation(current.name)}</p>
+        {!readable && (
+          <UnfinishedCard
+            entry={current}
+            executable={feature.execution === "ready"}
+            notice={
+              block ? (
+                <AgentAvailabilityNotice instance={current} block={block} />
+              ) : undefined
+            }
+            refresh={refresh}
+          />
+        )}
+        {readable && (
+          <InstanceTabs id={tabId} instance={current} selected={tab} />
+        )}
+      </div>
+      {readable && (
+        <div
+          id={`${tabId}-panel`}
+          role="tabpanel"
+          aria-labelledby={`${tabId}-${tab}`}
+          className={cn(
+            "mx-auto w-full pt-4",
+            tab === "conversations" ? "max-w-[672px]" : "max-w-5xl",
           )}
-          <nav
-            role="tablist"
-            aria-label={current.name}
-            className="flex flex-wrap gap-2 border-b pb-2"
-          >
-            {SYNTH_TABS.map((item) => (
-              <Link
-                role="tab"
-                aria-selected={tab === item}
-                key={item}
-                className="aria-selected:bg-muted rounded px-3 py-2 text-sm"
-                href={synthURL(current.id, { tab: item })}
-              >
-                {copy.tabs[item]}
-              </Link>
-            ))}
-          </nav>
-          <div role="tabpanel" aria-label={copy.tabs[tab]}>
-            {tab === "conversations" && <ConversationsTab instance={current} />}
-            {tab === "files" && (
-              <FilesTab
-                instance={current}
-                place={address.place}
-                folder={address.folder}
-                changed={refresh}
-              />
-            )}
-            {tab === "work" && (
-              <WorkPanel
-                instance={current}
-                unavailable={block}
-                policy={policy}
-                canRead={hasCeiling(user?.permissions, "agents:read")}
-                canWrite={hasCeiling(user?.permissions, "agents:write")}
-                canActivate={hasCeiling(user?.permissions, "runs:create")}
-                canStop={hasCeiling(user?.permissions, "runs:cancel")}
-                initialWork={search.get("work")}
-                lifecyclePending={changing}
-                lifecycleOperations={operations}
-              />
-            )}
-            {tab === "settings" && <SettingsTab />}
-          </div>
-        </>
+        >
+          {tab === "conversations" && <ConversationsTab instance={current} />}
+          {tab === "files" && (
+            <FilesTab
+              instance={current}
+              place={address.place}
+              folder={address.folder}
+              changed={refresh}
+            />
+          )}
+          {tab === "work" && (
+            <WorkPanel
+              instance={current}
+              unavailable={block}
+              policy={policy}
+              canRead={hasCeiling(user?.permissions, "agents:read")}
+              canWrite={hasCeiling(user?.permissions, "agents:write")}
+              canActivate={hasCeiling(user?.permissions, "runs:create")}
+              canStop={hasCeiling(user?.permissions, "runs:cancel")}
+              initialWork={search.get("work")}
+              lifecyclePending={changing}
+              lifecycleOperations={operations}
+            />
+          )}
+          {tab === "settings" && <SettingsTab brief={brief} />}
+        </div>
       )}
     </>
+  );
+}
+
+function InstanceTabs({
+  id,
+  instance,
+  selected,
+}: {
+  id: string;
+  instance: SynthDetail;
+  selected: SynthTab;
+}) {
+  const { t } = useI18n();
+  const router = useRouter();
+  const links = useRef<Partial<Record<SynthTab, HTMLAnchorElement | null>>>({});
+  return (
+    <nav
+      role="tablist"
+      aria-label={instance.name}
+      className="-mx-4 mt-4 grid grid-cols-2 border-b px-2 min-[360px]:flex min-[360px]:justify-between sm:mx-0 sm:px-0 md:justify-start md:gap-2"
+    >
+      {SYNTH_TABS.map((tab, index) => {
+        const active = tab === selected;
+        return (
+          <Link
+            key={tab}
+            id={`${id}-${tab}`}
+            ref={(node) => {
+              links.current[tab] = node;
+            }}
+            role="tab"
+            aria-selected={active}
+            aria-controls={`${id}-panel`}
+            tabIndex={active ? 0 : -1}
+            className="text-muted-foreground focus-visible:outline-ring aria-selected:border-primary aria-selected:text-foreground flex min-h-(--control-target-size) min-w-(--control-target-size) items-center justify-center border-b-[3px] border-transparent px-1.5 pt-[3px] text-sm focus-visible:outline-2 focus-visible:-outline-offset-2 aria-selected:font-semibold md:px-3"
+            href={synthURL(instance.id, { tab })}
+            scroll={false}
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowRight" && event.key !== "ArrowLeft")
+                return;
+              event.preventDefault();
+              const offset = event.key === "ArrowRight" ? 1 : -1;
+              const next =
+                SYNTH_TABS[
+                  (index + offset + SYNTH_TABS.length) % SYNTH_TABS.length
+                ]!;
+              links.current[next]?.focus({ preventScroll: true });
+              router.push(synthURL(instance.id, { tab: next }), {
+                scroll: false,
+              });
+            }}
+          >
+            {t.agentInstances.tabs[tab]}
+          </Link>
+        );
+      })}
+    </nav>
   );
 }

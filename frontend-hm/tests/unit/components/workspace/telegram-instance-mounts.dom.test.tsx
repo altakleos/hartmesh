@@ -9,7 +9,12 @@ import {
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 
-const state = rs.hoisted(() => ({ held: false }));
+const state = rs.hoisted(() => ({
+  held: false,
+  role: "user",
+  telegramEnabled: true,
+  telegramReason: null as "secret-missing" | null,
+}));
 const features = rs.hoisted(() => ({
   useAgentInstances: () => ({
     known: true,
@@ -20,9 +25,9 @@ const features = rs.hoisted(() => ({
   }),
   useTelegram: () => ({
     known: true,
-    enabled: true,
-    bots: "ready",
-    reason: null,
+    enabled: state.telegramEnabled,
+    bots: state.telegramReason ? "unavailable" : "ready",
+    reason: state.telegramReason,
   }),
   useBranding: () => ({ providerName: "Provider", supportURL: null }),
   useStorage: () => ({ reason: null }),
@@ -36,7 +41,7 @@ rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({
     user: {
       id: "owner-1",
-      system_role: "user",
+      system_role: state.role,
       permissions: ["agents:read", "agents:write", "threads:write"],
     },
   }),
@@ -94,6 +99,9 @@ function show(children: ReactNode, detail = instance) {
 }
 beforeEach(() => {
   state.held = false;
+  state.role = "user";
+  state.telegramEnabled = true;
+  state.telegramReason = null;
   rs.mocked(telegram.listTelegramBots).mockResolvedValue(listOf([]));
   rs.mocked(telegram.getTelegramPolicy).mockResolvedValue({
     policy: "allowed",
@@ -107,15 +115,18 @@ afterEach(() => {
   rs.clearAllMocks();
 });
 
-it("mounts a header Connect independently of paused work and busy files", async () => {
+it("offers Connect in Settings independently of paused work and busy files", async () => {
+  const paused = synthDetail({
+    name: "Mira",
+    status: "suspended",
+    home: { workspace: "absent", state: "busy" },
+  });
   show(
-    <AgentHeader
-      instance={synthDetail({
-        name: "Mira",
-        status: "suspended",
-        home: { workspace: "absent", state: "busy" },
-      })}
-    />,
+    <>
+      <AgentHeader instance={paused} />
+      <SettingsTab />
+    </>,
+    paused,
   );
   const connect = await screen.findByRole<HTMLButtonElement>("button", {
     name: "Connect Telegram",
@@ -124,12 +135,12 @@ it("mounts a header Connect independently of paused work and busy files", async 
   const start = screen.getByRole<HTMLButtonElement>("button", {
     name: "New conversation",
   });
-  expect(start.disabled).toBe(true);
+  expect(start.getAttribute("aria-disabled")).toBe("true");
   expect(
     start.compareDocumentPosition(connect) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
 });
-it("mounts the header bot link and current Telegram state", async () => {
+it("keeps the bot link and state in Settings", async () => {
   rs.mocked(telegram.listTelegramBots).mockResolvedValue(
     listOf([
       bot({
@@ -139,10 +150,49 @@ it("mounts the header bot link and current Telegram state", async () => {
       }),
     ]),
   );
-  show(<AgentHeader instance={instance} />);
+  const view = show(<AgentHeader instance={instance} />);
+  expect(screen.queryByRole("link", { name: "Open in Telegram" })).toBeNull();
+  view.unmount();
+  show(<SettingsTab />);
   await screen.findByRole("link", { name: "Open in Telegram" });
   await screen.findByText("Connected as Rosa");
 });
+it("a colleague reads the brief in Settings", () => {
+  show(
+    <SettingsTab brief="Read the reports." />,
+    synthDetail({ access: "shared" }),
+  );
+  expect(screen.getByRole("heading", { name: "Brief" })).toBeDefined();
+  expect(screen.getByText("Read the reports.")).toBeDefined();
+  expect(screen.queryByRole("link", { name: /change the brief/i })).toBeNull();
+});
+it.each([
+  ["user", false, null],
+  ["admin", false, null],
+  ["user", true, "secret-missing"],
+  ["admin", true, "secret-missing"],
+] as const)(
+  "omits Connect for a %s with no bot when Telegram cannot be set up",
+  async (role, enabled, reason) => {
+    state.role = role;
+    state.telegramEnabled = enabled;
+    state.telegramReason = reason;
+    show(
+      <>
+        <AgentHeader instance={instance} />
+        <SettingsTab />
+      </>,
+    );
+    await screen.findByRole("radio", { name: "Yes" });
+    await waitFor(() => expect(telegram.listTelegramBots).toHaveBeenCalled());
+    expect(
+      screen.queryByRole("button", { name: "Connect Telegram" }),
+    ).toBeNull();
+    expect(
+      screen.queryByText(/setting that encrypts their tokens is missing/),
+    ).toBeNull();
+  },
+);
 it("keeps the owner's Telegram setting on every synth, editable during an execution hold", async () => {
   state.held = true;
   for (const sharing of ["shared", "private"] as const) {

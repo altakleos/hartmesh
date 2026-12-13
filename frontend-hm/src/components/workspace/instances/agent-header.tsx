@@ -1,25 +1,30 @@
 "use client";
 
+import { SquarePen, UserRoundPlus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useId, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { StatusBlock } from "@/components/ui/status-block";
 import { usePersonNames } from "@/components/workspace/person-name";
-import {
-  TelegramInstanceConnect,
-  TelegramInstanceState,
-} from "@/components/workspace/telegram/instance-controls";
 import { synthURL } from "@/core/agent-instances/addresses";
 import * as api from "@/core/agent-instances/api";
-import { dateText, dateTimeText } from "@/core/agent-instances/dates";
+import { dateText } from "@/core/agent-instances/dates";
 import {
   agentBlock,
   hasCeiling,
   type AgentBlock,
 } from "@/core/agent-instances/presentation";
-import { pausedNotice, synthRefusal } from "@/core/agent-instances/refusals";
+import { synthRefusal } from "@/core/agent-instances/refusals";
 import { isOwner, type SynthDetail } from "@/core/agent-instances/synths";
 import { awaitAbortable } from "@/core/api/abort";
 import { useAuth } from "@/core/auth/AuthProvider";
@@ -30,7 +35,6 @@ import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 
 import { AgentAvatar } from "./agent-avatar";
 import { ExecutionNotice } from "./execution-notice";
-import { ConnectionDisclosure } from "./instance-connections";
 import { ShareDialog } from "./share-dialog";
 
 export function AgentAvailabilityNotice({
@@ -41,15 +45,18 @@ export function AgentAvailabilityNotice({
   block: AgentBlock;
 }) {
   const { user } = useAuth();
+  const { t } = useI18n();
   const branding = useBranding();
   const storage = useStorage();
+  const administrator = user?.system_role === "admin";
   return (
     <ExecutionNotice
       area="agent"
       name={instance.name}
       reason={block.reason}
       busy={block.busy}
-      administrator={user?.system_role === "admin"}
+      administrator={administrator}
+      operatorHoldMessage={administrator ? undefined : t.synths.list.paused}
       provider={branding.providerName}
       supportURL={branding.supportURL}
       storageReason={storage?.reason}
@@ -60,7 +67,11 @@ export function AgentAvailabilityNotice({
 type HeaderProps = {
   instance: SynthDetail;
   lifecyclePending?: boolean;
-  brief?: string;
+  createdWithoutConversation?: boolean;
+  resumed?: boolean;
+  resume?: () => void;
+  resumeUnavailable?: boolean;
+  lifecycleState?: ReactNode;
   changed?: () => void;
 };
 export function AgentHeader(props: HeaderProps) {
@@ -73,73 +84,14 @@ export function AgentHeader(props: HeaderProps) {
   );
 }
 
-function StateLine({
-  instance,
-  lifecyclePending,
-  block,
-}: {
-  instance: SynthDetail;
-  lifecyclePending: boolean;
-  block: AgentBlock | null;
-}) {
-  const { t, locale } = useI18n();
-  const copy = t.agentInstances.state;
-  const status = instance.status;
-  const last = instance.activity.last_active_at;
-  return (
-    <p role="status">
-      {status === "provisioning"
-        ? copy.unfinished
-        : lifecyclePending
-          ? copy.changing
-          : status === "suspended"
-            ? copy.paused
-            : block
-              ? copy.unavailable
-              : instance.working
-                ? copy.working
-                : `${copy.idle}, ${last ? copy.lastActive(dateTimeText(last, locale)) : copy.neverUsed}`}
-    </p>
-  );
-}
-
-/** Says who made the present owner the owner, until that changes again. */
-function OwnerSetLine({
-  instance,
-  names,
-}: {
-  instance: SynthDetail;
-  names: ReadonlyMap<string, string | null>;
-}) {
-  const { t, locale } = useI18n();
-  const copy = t.synths.header;
-  const how = instance.owner_set_how;
-  if (
-    instance.owner_id === null ||
-    (how !== "hand-over" && how !== "assigned" && how !== "changed")
-  )
-    return null;
-  const date = dateText(instance.owner_since, locale);
-  const owner = names.get(instance.owner_id) ?? "…";
-  const actor =
-    instance.owner_set_by === null
-      ? copy.provider
-      : (names.get(instance.owner_set_by) ?? "…");
-  return (
-    <p className="text-muted-foreground text-sm">
-      {how === "hand-over"
-        ? copy.handedOver(actor, instance.name, owner, date)
-        : instance.owner_set_by === instance.owner_id
-          ? copy.ownerSetSelf(owner, date)
-          : copy.ownerSet(actor, owner, date)}
-    </p>
-  );
-}
-
 function HeaderContent({
   instance,
   lifecyclePending = false,
-  brief,
+  createdWithoutConversation,
+  resumed,
+  resume,
+  resumeUnavailable,
+  lifecycleState,
   changed,
 }: HeaderProps) {
   const { user } = useAuth();
@@ -150,9 +102,7 @@ function HeaderContent({
   const router = useRouter();
   const owner = isOwner(instance);
   const shared = instance.sharing === "shared";
-  const names = usePersonNames(
-    [instance.owner_id, instance.owner_set_by].filter((id) => id !== null),
-  );
+  const names = usePersonNames(instance.owner_id ? [instance.owner_id] : []);
   const ownerName =
     instance.owner_id === null ? null : (names.get(instance.owner_id) ?? "…");
   const reader = { name: instance.name, isOwner: owner, owner: ownerName };
@@ -165,8 +115,55 @@ function HeaderContent({
   const [busy, setBusy] = useState(false);
   const [sharing, setSharing] = useState(false);
   const shareTrigger = useRef<HTMLButtonElement>(null);
+  const startButton = useRef<HTMLButtonElement>(null);
+  const buttonBeforeError = useRef<number | undefined>(undefined);
+  const expandedScroller = useRef<HTMLElement>(null);
   const [error, setError] = useState<api.InstanceApiError | true | null>(null);
   const hintId = useId();
+  const success = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (resumed) success.current?.focus({ preventScroll: true });
+  }, [resumed]);
+  useLayoutEffect(() => {
+    const before = buttonBeforeError.current;
+    buttonBeforeError.current = undefined;
+    const button = startButton.current;
+    const scroller = button?.closest<HTMLElement>("[data-synth-detail-scroll]");
+    if (before === undefined || !button || !scroller) return;
+    const destination =
+      scroller.scrollTop + button.getBoundingClientRect().top - before;
+    const end = scroller.lastElementChild?.getBoundingClientRect().bottom;
+    if (
+      end !== undefined &&
+      destination > scroller.scrollHeight - scroller.clientHeight
+    ) {
+      const contentEnd =
+        end - scroller.getBoundingClientRect().top + scroller.scrollTop;
+      const bottomPadding = Number.parseFloat(
+        getComputedStyle(scroller).paddingBottom,
+      );
+      const shortfall =
+        destination + scroller.clientHeight - contentEnd - bottomPadding;
+      if (shortfall > 0) {
+        const previousRoom =
+          Number.parseFloat(
+            scroller.style.getPropertyValue("--synth-refusal-room"),
+          ) || 0;
+        scroller.style.setProperty(
+          "--synth-refusal-room",
+          `${previousRoom + Math.ceil(shortfall)}px`,
+        );
+        expandedScroller.current = scroller;
+      }
+    }
+    scroller.scrollTop = destination;
+  }, [error]);
+  useEffect(
+    () => () => {
+      expandedScroller.current?.style.removeProperty("--synth-refusal-room");
+    },
+    [],
+  );
   const status = instance.status;
   const usable = status === "active" || status === "suspended";
   const canWrite =
@@ -178,7 +175,6 @@ function HeaderContent({
     if (busyRef.current || disabled) return;
     busyRef.current = true;
     setBusy(true);
-    setError(null);
     const signal = captureSignal();
     creation.current ??= api.operationID();
     try {
@@ -191,6 +187,8 @@ function HeaderContent({
     } catch (failure) {
       if (signal.aborted) return;
       if (failure instanceof api.InstanceApiError) creation.current = null;
+      buttonBeforeError.current =
+        startButton.current?.getBoundingClientRect().top;
       setError(failure instanceof api.InstanceApiError ? failure : true);
       if (failure instanceof api.InstanceApiError) changed?.();
     } finally {
@@ -204,125 +202,146 @@ function HeaderContent({
     instance.shared_count === 0
       ? synths.company.sharedWithNobody
       : synths.card.sharedWith(instance.shared_count);
+  const state =
+    status === "provisioning"
+      ? copy.state.unfinished
+      : lifecyclePending
+        ? copy.state.changing
+        : status === "suspended"
+          ? copy.state.paused
+          : block
+            ? copy.state.unavailable
+            : instance.working
+              ? copy.state.working
+              : null;
+  const described = !!block || lifecyclePending || status === "suspended";
   return (
-    <header className="space-y-4 rounded-lg border p-4">
-      <div className="flex items-start gap-4">
-        <AgentAvatar instance={instance} />
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl font-semibold break-words">
-              {instance.name}
-            </h1>
+    <header className="grid gap-3">
+      <div className="flex items-start gap-3">
+        <AgentAvatar instance={instance} className="size-11" />
+        <div className="min-w-0 space-y-1.5">
+          <h1 className="text-[22px] leading-7 font-semibold wrap-anywhere">
+            {instance.name}
+          </h1>
+          <div className="flex flex-wrap gap-1.5">
             <Badge variant="outline">
               {shared ? synths.sharing.shared : synths.sharing.private}
             </Badge>
-          </div>
-          <p className="[overflow-wrap:anywhere]">
-            {owner
-              ? synths.page.youOwn(instance.name)
-              : ownerName === null
-                ? synths.card.noOwner
-                : synths.card.owner(ownerName)}
-            {shared && (
-              <>
-                {" · "}
-                <Link
-                  className="underline"
-                  href={synthURL(instance.id, {
-                    tab: "settings",
-                    section: "people",
-                  })}
-                >
-                  {sharedWith}
-                </Link>
-              </>
+            {state && (
+              <Badge variant="secondary" role="status">
+                {state}
+              </Badge>
             )}
-          </p>
-          <OwnerSetLine instance={instance} names={names} />
-          <StateLine
-            instance={instance}
-            lifecyclePending={lifecyclePending}
-            block={block}
-          />
-          <p className="text-muted-foreground text-xs">
-            {!shared
-              ? synths.privateNotice(instance.name)
-              : owner
-                ? synths.memoryNoticeForOwner(instance.name)
-                : ownerName === null
-                  ? synths.memoryNoticeOwnerless(instance.name)
-                  : synths.memoryNotice(instance.name, ownerName)}
-          </p>
+          </div>
         </div>
       </div>
-      {usable && (
+      <p
+        className={
+          shared ? "-my-2 text-sm wrap-anywhere" : "text-sm wrap-anywhere"
+        }
+      >
+        {owner
+          ? synths.page.youOwn
+          : ownerName === null
+            ? synths.card.noOwner
+            : synths.card.owner(ownerName)}
+        {shared && (
+          <>
+            {" · "}
+            <Link
+              className="text-primary inline-flex min-h-(--control-target-size) items-center wrap-anywhere underline"
+              href={synthURL(instance.id, {
+                tab: "settings",
+                section: "people",
+              })}
+            >
+              {sharedWith}
+            </Link>
+          </>
+        )}
+      </p>
+      <p className="text-muted-foreground text-[13px] leading-5 wrap-anywhere">
+        {!shared
+          ? synths.privateNotice(instance.name)
+          : owner
+            ? synths.memoryNoticeForOwner(instance.name)
+            : ownerName === null
+              ? synths.memoryNoticeOwnerless(instance.name)
+              : synths.memoryNotice(instance.name, ownerName)}
+      </p>
+      {createdWithoutConversation && owner && (
+        <StatusBlock
+          kind="kept"
+          role="status"
+          inlineTitle
+          title={synths.page.created(instance.name)}
+        >
+          {synths.page.createdHelp}
+        </StatusBlock>
+      )}
+      {(described || ownerName === null) && usable && (
         <div id={hintId} className="space-y-2">
-          {status === "suspended" && !lifecyclePending && (
-            <p>{pausedNotice(t, reader)}</p>
+          {status === "suspended" && (
+            <StatusBlock
+              kind="incomplete"
+              role="status"
+              inlineTitle
+              title={
+                ownerName === null
+                  ? synths.page.pausedNoticeOtherOwnerless(instance.name)
+                  : synths.page.pausedTitle(instance.name)
+              }
+              action={
+                owner &&
+                resume && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={resumeUnavailable}
+                    onClick={resume}
+                  >
+                    {synths.pause.resume}
+                  </Button>
+                )
+              }
+            >
+              {owner
+                ? synths.page.pausedOwnerHelp
+                : ownerName !== null
+                  ? synths.page.pausedReaderHelp(ownerName)
+                  : undefined}
+            </StatusBlock>
           )}
           {status === "active" && ownerName === null && (
-            <p>
-              {synths.ownerless.notice(
+            <StatusBlock
+              kind="incomplete"
+              role="status"
+              inlineTitle
+              title={synths.ownerless.title(
                 instance.name,
                 dateText(instance.ownerless_since, locale),
               )}
-            </p>
+            >
+              {synths.ownerless.detail}
+            </StatusBlock>
           )}
-          {lifecyclePending && <p>{copy.pending(instance.name)}</p>}
+          {lifecyclePending && !lifecycleState && (
+            <p role="status">{copy.pending(instance.name)}</p>
+          )}
           {block && (
             <AgentAvailabilityNotice instance={instance} block={block} />
           )}
+          {lifecyclePending && lifecycleState}
         </div>
       )}
-      {feature.connections && status === "active" && (
-        <ConnectionDisclosure instance={instance} />
-      )}
-      <TelegramInstanceState instance={instance} />
-      {usable && (
-        <div className="flex flex-wrap gap-2">
-          <Button
-            type="button"
-            disabled={disabled}
-            aria-describedby={hintId}
-            onClick={() => void start()}
-          >
-            {copy.start}
-          </Button>
-          {owner && shared && hasCeiling(user?.permissions, "agents:write") && (
-            <Button
-              type="button"
-              variant="outline"
-              ref={shareTrigger}
-              onClick={() => setSharing(true)}
-            >
-              {synths.select.share}
-            </Button>
-          )}
-        </div>
-      )}
-      <TelegramInstanceConnect instance={instance} />
-      {brief !== undefined && usable && (
-        <details>
-          <summary>{synths.create.brief}</summary>
-          <p className="mt-2 whitespace-pre-wrap">{brief}</p>
-          {owner && (
-            <p className="mt-2">
-              <Link
-                className="underline"
-                href={synthURL(instance.id, { tab: "settings" })}
-              >
-                {synths.page.editBrief}
-              </Link>
-            </p>
-          )}
-        </details>
-      )}
-      {sharing && (
-        <ShareDialog
-          synths={[instance]}
-          onClose={() => setSharing(false)}
-          returnFocus={shareTrigger}
-          changed={() => changed?.()}
+      {!lifecyclePending && lifecycleState}
+      {resumed && (
+        <StatusBlock
+          ref={success}
+          kind="kept"
+          role="status"
+          tabIndex={-1}
+          title={synths.page.resumed(instance.name)}
         />
       )}
       {error &&
@@ -338,11 +357,50 @@ function HeaderContent({
             }}
           />
         ) : (
-          <p role="alert">
-            {(error === true ? null : synthRefusal(t, error.reason, reader)) ??
-              copy.operationError}
-          </p>
+          <StatusBlock
+            kind="failed"
+            role="alert"
+            title={
+              (error === true ? null : synthRefusal(t, error.reason, reader)) ??
+              copy.operationError
+            }
+          />
         ))}
+      {usable && (
+        <div className="flex flex-wrap gap-2">
+          <Button
+            ref={startButton}
+            type="button"
+            className="min-w-fit flex-[1.08] aria-disabled:opacity-50 md:flex-none"
+            aria-disabled={disabled || undefined}
+            aria-describedby={described ? hintId : undefined}
+            onClick={() => void start()}
+          >
+            <SquarePen aria-hidden />
+            {copy.start}
+          </Button>
+          {owner && shared && hasCeiling(user?.permissions, "agents:write") && (
+            <Button
+              type="button"
+              variant="outline"
+              className="min-w-fit flex-1 md:flex-none"
+              ref={shareTrigger}
+              onClick={() => setSharing(true)}
+            >
+              <UserRoundPlus aria-hidden />
+              {synths.select.share}
+            </Button>
+          )}
+        </div>
+      )}
+      {sharing && (
+        <ShareDialog
+          synths={[instance]}
+          onClose={() => setSharing(false)}
+          returnFocus={shareTrigger}
+          changed={() => changed?.()}
+        />
+      )}
     </header>
   );
 }

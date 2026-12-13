@@ -774,8 +774,14 @@ export function createZhCN(product: string): Translations {
           `${name} 已创建，但未能打开第一个对话。请点击“新对话”重试。`,
       },
       page: {
-        youOwn: (name) => `你是 ${name} 的所有者`,
-        editBrief: "在设置标签页修改职责说明。",
+        youOwn: "你是此 Synth 的所有者",
+        pausedTitle: (name) => `${name} 已暂停。`,
+        pausedOwnerHelp: "在你恢复它之前，任何人都无法与它对话或启动它的任务。",
+        pausedReaderHelp: (owner) =>
+          `你可以阅读自己的对话、资料库和任务，但在 ${owner} 恢复之前，任何人都无法发送消息。`,
+        resumed: (name) => `${name} 已恢复工作。`,
+        created: (name) => `${name} 已创建。`,
+        createdHelp: "未能打开第一个对话。请点击“新对话”重试。",
         pausedNotice: (name) => `${name} 已暂停。请在设置标签页恢复。`,
         pausedNoticeOther: (name, owner) =>
           `${name} 已暂停。你可以阅读自己的对话、资料库和任务，但在 ${owner} 恢复之前，任何人都无法发送消息。`,
@@ -864,8 +870,9 @@ export function createZhCN(product: string): Translations {
           `通过 Telegram 进行的对话只属于一个人和 ${name}。`,
       },
       ownerless: {
-        notice: (name, date) =>
-          `${name} 自 ${date} 起无所有者。你可以继续与 ${name} 对话并使用它的资料库。在管理员指定所有者之前，${name} 的任何设置都无法更改，它的任务问题也会一直等待。`,
+        title: (name, date) => `${name} 自 ${date} 起无所有者。`,
+        detail:
+          "你可以继续与它对话并使用它的资料库。在管理员指定所有者之前，它的任何设置都无法更改，它的任务问题也会一直等待。",
       },
       handOver: {
         button: "移交",

@@ -534,7 +534,7 @@ export function LifecycleState() {
   const waiting = actions.receipt?.phase === "waiting";
   const abandoned = actions.operations[0]?.abandoned;
   return (
-    <div className="space-y-3">
+    <div className="space-y-3 empty:hidden">
       {!actions.modal &&
         (!!server || unknown || actions.receipt?.phase === "pending") && (
           <div role="status" className="space-y-2">

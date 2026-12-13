@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 
 const state = rs.hoisted(() => ({
   feature: {} as Record<string, unknown>,
+  role: "user",
   push: rs.fn(),
 }));
 rs.mock("next/navigation", () => ({
@@ -14,7 +15,7 @@ rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({
     user: {
       id: "owner-1",
-      system_role: "user",
+      system_role: state.role,
       permissions: ["agents:write", "threads:write"],
     },
   }),
@@ -47,6 +48,7 @@ rs.mock("@/core/agent-instances/api", () => ({
 rs.mock("@/core/agent-instances/synths", { spy: true });
 
 import { AgentHeader } from "@/components/workspace/instances/agent-header";
+import { PeopleSection } from "@/components/workspace/instances/people-section";
 import * as api from "@/core/agent-instances/api";
 import * as synths from "@/core/agent-instances/synths";
 import type { SynthDetail } from "@/core/agent-instances/synths";
@@ -60,12 +62,10 @@ const DATE = "Nov 2, 2026";
 const header = (
   overrides: Partial<SynthDetail> = {},
   lifecyclePending = false,
-  brief?: string,
 ) => (
   <AgentHeader
     instance={synthDetail({ name: "Nova", ...overrides })}
     lifecyclePending={lifecyclePending}
-    brief={brief}
   />
 );
 const show = (...args: Parameters<typeof header>) =>
@@ -73,6 +73,7 @@ const show = (...args: Parameters<typeof header>) =>
 const start = () =>
   screen.getByRole<HTMLButtonElement>("button", { name: "New conversation" });
 beforeEach(() => {
+  state.role = "user";
   state.feature = {
     known: true,
     enabled: true,
@@ -93,13 +94,13 @@ test("shows whose synth it is, how it is shared, its state and no access level",
   show();
   expect(screen.getByRole("heading", { name: "Nova" })).toBeDefined();
   expect(screen.getByText(copy.sharing.shared)).toBeDefined();
-  expect(screen.getByText(/You own Nova/)).toBeDefined();
+  expect(screen.getByText(/You own this synth/)).toBeDefined();
   expect(
     screen
       .getByRole("link", { name: copy.card.sharedWith(2) })
       .getAttribute("href"),
   ).toContain("tab=settings&section=people");
-  expect(screen.getByText(/Idle.*not used yet/)).toBeDefined();
+  expect(screen.queryByText(/Idle.*not used yet/)).toBeNull();
   expect(document.body.textContent).not.toMatch(
     /Can chat|Can see|Can manage|supervised|AI assistant|AI employee|Your access/,
   );
@@ -117,15 +118,14 @@ test.each([
     () => copy.memoryNoticeOwnerless("Nova"),
   ],
 ] as const)(
-  "a shared synth says what it remembers to %s, whoever it is shared with and whatever its brief says",
+  "a shared synth says what it remembers to %s, whoever it is shared with",
   (_, overrides, notice) => {
-    for (const shared_count of [0, 1, 0])
-      for (const brief of ["", "Keep everything to yourself."]) {
-        const view = show({ ...overrides, shared_count }, false, brief);
-        expect(screen.getByText(notice())).toBeDefined();
-        expect(screen.queryByText(copy.privateNotice("Nova"))).toBeNull();
-        view.unmount();
-      }
+    for (const shared_count of [0, 1, 0]) {
+      const view = show({ ...overrides, shared_count });
+      expect(screen.getByText(notice())).toBeDefined();
+      expect(screen.queryByText(copy.privateNotice("Nova"))).toBeNull();
+      view.unmount();
+    }
   },
 );
 test("a private synth says only that it stays its owner's", () => {
@@ -165,14 +165,31 @@ test.each([
     { owner_set_how: "assigned", owner_set_by: "kim", owner_id: "kim" },
     copy.header.ownerSetSelf("Kim", DATE),
   ],
-] as const)("says who set the owner and when: %j", (how, line) => {
-  show({ ...how, access: "shared", owner_since: "2026-11-02T10:00:00Z" });
-  expect(screen.getByText(line)).toBeDefined();
-});
+] as const)(
+  "says who set the owner and when in Shared with: %j",
+  (how, line) => {
+    const detail = synthDetail({
+      ...how,
+      name: "Nova",
+      access: "shared",
+      owner_since: "2026-11-02T10:00:00Z",
+    });
+    const view = renderSynth(<AgentHeader instance={detail} />);
+    expect(screen.queryByText(line)).toBeNull();
+    view.show(<PeopleSection instance={detail} changed={rs.fn()} />);
+    expect(screen.getByText(line)).toBeDefined();
+  },
+);
 test.each(["created", "upgrade", "returned"] as const)(
   "says nothing about the owner after %s",
-  (owner_set_how) => {
-    show({ owner_set_how, owner_set_by: null });
+  async (owner_set_how) => {
+    const detail = synthDetail({
+      name: "Nova",
+      owner_set_how,
+      owner_set_by: null,
+    });
+    renderSynth(<PeopleSection instance={detail} changed={rs.fn()} />);
+    await screen.findByText(copy.people.none("Nova"));
     expect(document.body.textContent).not.toMatch(/handed|made .* the owner/);
   },
 );
@@ -182,15 +199,18 @@ test("a synth without an owner says since when, and stays usable", () => {
     owner_id: null,
     ownerless_since: "2026-11-02T10:00:00Z",
   });
-  expect(screen.getByText(copy.ownerless.notice("Nova", DATE))).toBeDefined();
+  expect(screen.getByText(copy.ownerless.title("Nova", DATE))).toBeDefined();
+  expect(document.querySelectorAll("[role=status]")[0]?.textContent).toContain(
+    copy.ownerless.detail,
+  );
   expect(start().disabled).toBe(false);
 });
 test.each([
-  ["the owner", {}, copy.page.pausedNotice("Nova")],
+  ["the owner", {}, copy.page.pausedOwnerHelp],
   [
     "anyone else",
     { access: "shared", owner_id: "kim" },
-    copy.page.pausedNoticeOther("Nova", "Kim"),
+    copy.page.pausedReaderHelp("Kim"),
   ],
   [
     "anyone, without an owner",
@@ -202,7 +222,8 @@ test.each([
   (_, overrides, text) => {
     show({ ...overrides, status: "suspended" });
     expect(screen.getByText(text)).toBeDefined();
-    expect(start().disabled).toBe(true);
+    expect(start().getAttribute("aria-disabled")).toBe("true");
+    expect(start().disabled).toBe(false);
   },
 );
 test.each([
@@ -212,15 +233,6 @@ test.each([
 ] as const)("shows $expected for $status / $pending", (row) => {
   show({ status: row.status }, row.pending);
   expect(screen.getByText(row.expected)).toBeDefined();
-});
-test("the brief is readable, and only its owner is led to where it changes", () => {
-  const view = show({}, false, "Read the reports.");
-  expect(screen.getByText("Read the reports.")).toBeDefined();
-  expect(screen.getByRole("link", { name: copy.page.editBrief })).toBeDefined();
-  view.unmount();
-  show({ access: "shared", owner_id: "kim" }, false, "Read the reports.");
-  expect(screen.getByText("Read the reports.")).toBeDefined();
-  expect(screen.queryByRole("link", { name: copy.page.editBrief })).toBeNull();
 });
 test.each(["starting", "absent"] as const)(
   "workspace %s does not disable a new conversation",
@@ -232,20 +244,26 @@ test.each(["starting", "absent"] as const)(
     );
   },
 );
-test("deployment holds take priority over local verification and busy files", () => {
-  state.feature.execution = "unavailable";
-  state.feature.reason = "operator-hold";
-  show({
-    execution: { execution: "unavailable", reason: "space-unverified" },
-    home: { state: "busy", workspace: "absent" },
-  });
-  expect(screen.getByText("Cannot work right now")).toBeDefined();
-  expect(
-    screen.getAllByText("Synths are paused by Provider.").length,
-  ).toBeGreaterThan(0);
-  expect(screen.queryByText(/files did not pass/)).toBeNull();
-  expect(start().disabled).toBe(true);
-});
+test.each([
+  ["admin", "Synths are paused by Provider."],
+  ["user", "Synths are paused."],
+])(
+  "deployment holds take priority over local verification for %s",
+  (role, message) => {
+    state.role = role;
+    state.feature.execution = "unavailable";
+    state.feature.reason = "operator-hold";
+    show({
+      execution: { execution: "unavailable", reason: "space-unverified" },
+      home: { state: "busy", workspace: "absent" },
+    });
+    expect(screen.getByText("Cannot work right now")).toBeDefined();
+    expect(screen.getAllByText(message).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/files did not pass/)).toBeNull();
+    expect(start().getAttribute("aria-disabled")).toBe("true");
+    expect(start().disabled).toBe(false);
+  },
+);
 test("shows that it is working without saying for whom", () => {
   show({ working: true });
   expect(screen.getByText("Working now")).toBeDefined();
@@ -296,6 +314,6 @@ test("a refused new conversation displays its execution reason and keeps diagnos
   );
   show();
   fireEvent.click(start());
-  await screen.findByText("Synths are paused by Provider.");
+  await screen.findByText("Synths are paused.");
   expect(screen.queryByText("private diagnostic")).toBeNull();
 });
