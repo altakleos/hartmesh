@@ -113,6 +113,37 @@ afterEach(() => {
   refusal.reads.mockClear();
 });
 
+function selectActiveTask() {
+  const stamp = "2026-11-20T13:00:00Z";
+  data.selected = "review";
+  data.tasks = [
+    {
+      id: data.selected,
+      title: "Review the shipment",
+      prompt: "Check the counts.",
+      thread_id: null,
+      last_thread_id: null,
+      context_mode: "fresh_thread_per_run",
+      status: "enabled",
+      schedule_type: "cron",
+      schedule_spec: { cron: "0 8 * * *" },
+      timezone: "UTC",
+      next_run_at: stamp,
+      last_run_at: stamp,
+      last_run_id: "previous",
+      last_error: "the task stopped before it finished",
+      latest_scheduled_run: {
+        status: "failed",
+        error: "the task stopped before it finished",
+        finished_at: stamp,
+      },
+      run_count: 1,
+      created_at: stamp,
+      updated_at: stamp,
+    },
+  ];
+}
+
 describe("Scheduled task list states", () => {
   it.each(["admin", "member"])(
     "shows an empty list and a creation action for %s",
@@ -203,35 +234,8 @@ describe("Scheduled task list states", () => {
     ],
     ["task_not_found", {}, enUS.scheduledTasks.overview.taskGone],
   ] as const)("announces the safe refusal for %s", (code, params, text) => {
-    const stamp = "2026-11-20T13:00:00Z";
     reader.role = "member";
-    data.selected = "review";
-    data.tasks = [
-      {
-        id: data.selected,
-        title: "Review the shipment",
-        prompt: "Check the counts.",
-        thread_id: null,
-        last_thread_id: null,
-        context_mode: "fresh_thread_per_run",
-        status: "enabled",
-        schedule_type: "cron",
-        schedule_spec: { cron: "0 8 * * *" },
-        timezone: "UTC",
-        next_run_at: stamp,
-        last_run_at: stamp,
-        last_run_id: "previous",
-        last_error: "the task stopped before it finished",
-        latest_scheduled_run: {
-          status: "failed",
-          error: "the task stopped before it finished",
-          finished_at: stamp,
-        },
-        run_count: 1,
-        created_at: stamp,
-        updated_at: stamp,
-      },
-    ];
+    selectActiveTask();
     refusal.error = new GatewayApiError(
       "A server failure",
       code,
@@ -258,6 +262,44 @@ describe("Scheduled task list states", () => {
     );
     if (code === "task_changed") expect(refusal.reads).toHaveBeenCalledOnce();
   });
+
+  it.each([
+    ["trigger_failed", true],
+    ["invalid_request", true],
+    ["invalid_schedule", true],
+    ["invalid_schedule_type", false],
+    ["unknown_refusal", true],
+    ["task_changed", false],
+  ] as const)(
+    "controls administrator access to details for %s",
+    (code, hasDetail) => {
+      selectActiveTask();
+      refusal.error = new GatewayApiError(
+        "A server failure",
+        code,
+        "Synthetic refusal text.",
+        {},
+      );
+      renderPage();
+      fireEvent.click(screen.getByRole("button", { name: "Run now" }));
+
+      const alert = screen.getByRole("alert");
+      const disclosure = alert.querySelector("details");
+      expect(Boolean(disclosure)).toBe(hasDetail);
+      if (disclosure) {
+        expect(disclosure.open).toBe(false);
+        expect(disclosure.querySelector("summary")?.textContent).toBe(
+          "Details",
+        );
+        expect(disclosure.querySelector("p")?.textContent).toBe(
+          "Detail: Synthetic refusal text.",
+        );
+      } else {
+        expect(alert.textContent).not.toContain("Synthetic refusal text.");
+      }
+      expect(document.activeElement).toBe(alert);
+    },
+  );
 
   it("names the loading rows", () => {
     data.pending = true;

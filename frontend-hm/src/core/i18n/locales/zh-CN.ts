@@ -2148,6 +2148,7 @@ export function createZhCN(product: string): Translations {
           askAdd: (provider: string) => `请联系 ${provider} 添加定时任务支持。`,
         },
         askAdmin: "请联系管理员。",
+        showDetails: "详细信息",
         detail: (message: string) => `详细信息：${message}`,
       },
       quota: {

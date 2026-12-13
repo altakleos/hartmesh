@@ -224,6 +224,7 @@ export const scheduledTaskOverviewEnglish = {
     askAdd: (provider: string) => `Ask ${provider} to add them.`,
   },
   askAdmin: "Ask an administrator.",
+  showDetails: "Details",
   detail: (message: string) => `Detail: ${message}`,
 };
 

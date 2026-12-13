@@ -62,6 +62,7 @@ import {
   useThreadScheduledTasks,
   useTriggerScheduledTask,
 } from "@/core/scheduled-tasks/hooks";
+import { scheduledTaskRefusal } from "@/core/scheduled-tasks/presentation";
 import { taskState } from "@/core/scheduled-tasks/task-overview";
 import type {
   ScheduledTask,
@@ -968,7 +969,7 @@ function Refusal({
   administrator: boolean;
   retry: () => void;
 }) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const { pageRefusal: copy, ...overview } = t.scheduledTasks.overview;
   const code = error instanceof GatewayApiError ? error.code : "";
   const params = error instanceof GatewayApiError ? error.params : {};
@@ -1003,11 +1004,9 @@ function Refusal({
         return generic();
     }
   })();
-  const detail =
-    administrator &&
-    error instanceof GatewayApiError &&
-    error.detail &&
-    (code === "trigger_failed" || text === generic());
+  const detail = administrator
+    ? scheduledTaskRefusal(error, t.scheduledTasks.refusals, locale)?.detail
+    : undefined;
   return (
     <div
       ref={noticeRef}
@@ -1016,8 +1015,13 @@ function Refusal({
       className="border-bad/40 bg-bad-bg space-y-2 rounded-lg border p-3 wrap-anywhere"
     >
       <p>{text}</p>
-      {detail && error instanceof GatewayApiError && (
-        <p>{overview.detail(error.detail)}</p>
+      {detail && (
+        <details>
+          <summary className="control-target cursor-pointer py-2">
+            {overview.showDetails}
+          </summary>
+          <p>{overview.detail(detail)}</p>
+        </details>
       )}
       {code === "trigger_failed" && (
         <Button variant="outline" onClick={retry}>
