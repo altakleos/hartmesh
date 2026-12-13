@@ -14,7 +14,7 @@ from deerflow.persistence.run import RunRepository
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.scheduled_task_runs.finalization import FinalizationObserver, automatic_runs_used, end_condition_reached, finalize_occurrence, finish_task_at_end_condition, is_host_pause_marker, utc
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
-from deerflow.persistence.scheduled_task_runs.notices import changes_failure_mark, record_failure, record_pause
+from deerflow.persistence.scheduled_task_runs.notices import WebNoticeObserver, changes_failure_mark, observe_web_notice, record_failure, record_pause
 from deerflow.persistence.scheduled_task_runs.projection import account_launch, can_project, keeps_pause
 from deerflow.persistence.scheduled_task_runs.retirement import EXECUTION_RETIREMENT_PENDING, holds_occurrence, retirement_pending
 from deerflow.persistence.scheduled_tasks.model import ACTIVE_RUN_STATUSES, ONCE_TASK_STATUS_BY_RUN_STATUS, TERMINAL_RUN_STATUSES, TERMINAL_TASK_STATUSES, ScheduledTaskRow
@@ -121,9 +121,13 @@ class ScheduledTaskRepository:
         self._run_repository = run_repository or RunRepository(session_factory)
         self._recovery_terminal_publisher = recovery_terminal_publisher
         self._finalization_observer: FinalizationObserver | None = None
+        self._web_notice_observer: WebNoticeObserver | None = None
 
     def set_finalization_observer(self, callback: FinalizationObserver | None) -> None:
         self._finalization_observer = callback
+
+    def set_web_notice_observer(self, callback: WebNoticeObserver | None) -> None:
+        self._web_notice_observer = callback
 
     @staticmethod
     def _row_to_dict(row: ScheduledTaskRow) -> dict[str, Any]:
@@ -699,6 +703,7 @@ class ScheduledTaskRepository:
                     row.last_error = last_error
             row.next_run_at = _coerce_datetime(next_run_at)
             row.last_run_at = _coerce_datetime(last_run_at)
+            previous_notice = row.web_notice
             if unrecorded_scheduled_failure:
                 finished_at = row.last_run_at or datetime.now(UTC)
                 row.last_occurrence_seq += 1
@@ -724,6 +729,7 @@ class ScheduledTaskRepository:
             # before this late write); clearing it would make that claim's
             # admission fail as stale and strand the task in "running".
             row.updated_at = datetime.now(UTC)
+            await observe_web_notice(self._web_notice_observer, session, row, occurrence, previous_notice)
             await session.commit()
             return True
 
@@ -868,7 +874,19 @@ class ScheduledTaskRepository:
             if occurrence.lease_owner == EXECUTION_RETIREMENT_PENDING or (only_if_active and occurrence.status not in ACTIVE_RUN_STATUSES):
                 await session.rollback()
                 return False
-            accepted = await finalize_occurrence(session, task, occurrence, status=status, error=error, finished_at=finished_at, run_id=run_id, goal_verdict=goal_verdict, observer=self._finalization_observer, stop_reason=stop_reason)
+            accepted = await finalize_occurrence(
+                session,
+                task,
+                occurrence,
+                status=status,
+                error=error,
+                finished_at=finished_at,
+                run_id=run_id,
+                goal_verdict=goal_verdict,
+                observer=self._finalization_observer,
+                web_notice_observer=self._web_notice_observer,
+                stop_reason=stop_reason,
+            )
             if accepted and retirement_pending:
                 # The run is still executing: it keeps its capacity charge until
                 # its worker retires (scheduled_task_runs/retirement.py).
@@ -944,6 +962,7 @@ class ScheduledTaskRepository:
                         run_id=run.run_id,
                         goal_verdict=run.goal_verdict,
                         observer=self._finalization_observer,
+                        web_notice_observer=self._web_notice_observer,
                         stop_reason=run.stop_reason,
                     )
                     await session.commit()

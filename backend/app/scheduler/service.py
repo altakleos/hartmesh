@@ -22,6 +22,7 @@ from deerflow.persistence.scheduled_task_events import ScheduledTaskEventReposit
 from deerflow.persistence.scheduled_task_runs import ActiveScheduledRunConflict, ScheduledTaskAdmissionRejected
 from deerflow.persistence.scheduled_task_runs.finalization import LIFECYCLE_EVENTS, RUN_EVENT_BY_STATUS, lifecycle_anchor, lifecycle_reason
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
+from deerflow.persistence.scheduled_task_runs.notices import WebNoticeObserver
 from deerflow.persistence.scheduled_task_runs.sql import run_number_expression
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.im_notifications import ImNotificationPreferencesRepository
@@ -222,6 +223,7 @@ class ScheduledTaskService:
         run_lease_grace_seconds: int = 10,
         connection_repo=None,
         notification_repo=None,
+        web_notice_observer: WebNoticeObserver | None = None,
         own_stop_available: bool | None = None,
         resolve_human_input_request: Callable[[RunRecord], Any] | None = None,
     ) -> None:
@@ -244,6 +246,7 @@ class ScheduledTaskService:
         # sends. Either being None sends no IM notices.
         self._connection_repo = connection_repo
         self._notification_repo = notification_repo
+        self._web_notice_observer = web_notice_observer
         self._resolve_human_input_request = resolve_human_input_request
         # Whether scheduled runs get stop_scheduled_task (scheduler.tool_enabled).
         # Decides how a launch phrases the user's stop rule (stop_rule.launch_prompt).
@@ -286,6 +289,8 @@ class ScheduledTaskService:
             register = getattr(repository, "set_finalization_observer", None)
             if callable(register):
                 register(self._on_finalization)
+            if self._web_notice_observer is not None:
+                repository.set_web_notice_observer(self._web_notice_observer)
 
     async def _on_finalization(self, session, task, occurrence, *, events: tuple[str, ...]) -> None:
         """Stage lifecycle obligations in the transaction that finalizes them.

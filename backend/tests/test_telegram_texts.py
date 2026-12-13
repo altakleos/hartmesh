@@ -135,6 +135,9 @@ MANAGEMENT_KEYS = frozenset(
 )
 
 
+SCHEDULED_NOTICE_KEYS = frozenset({"scheduled.failed", "scheduled.paused"})
+
+
 def test_text_catalog_locales_have_equal_keys():
     assert set(catalog("en")) == set(catalog("zh-CN"))
     assert (
@@ -152,6 +155,7 @@ def test_text_catalog_locales_have_equal_keys():
         | LIFECYCLE_KEYS
         | INSTANCE_FAILURE_KEYS
         | INSTANCE_AVAILABILITY_KEYS
+        | SCHEDULED_NOTICE_KEYS
         == {key for key in catalog("en") if not key.startswith(("label.", "menu."))}
     )
     assert catalog("zh_cn") is catalog("zh-CN")

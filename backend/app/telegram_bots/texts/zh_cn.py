@@ -491,6 +491,8 @@ TEXTS: dict[str, str] = {
     "web.addSynth": "请在 {product} 网页版创建 Synth。",
     "web.telegram": "请在 {product} 网页版连接机器人，因为绝不能在聊天中输入机器人令牌。",
     "web.timezone": "请在 {product} 网页版修改时区。",
+    "scheduled.failed": "定时任务“{task}”运行失败。请在网页版的“定时任务”中查看。",
+    "scheduled.paused": "定时任务“{task}”已暂停。请在网页版的“定时任务”中查看。",
     "web.scheduled": "请在 {product} 网页版设置定时任务。",
     "web.account": "你的账号和管理功能都在 {product} 网页版中。",
     "web.fileTooLarge": "此文件超过 20 MB，这是 Telegram 机器人能接收的上限。请在 {product} 网页版添加。",
