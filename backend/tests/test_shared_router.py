@@ -233,7 +233,7 @@ async def test_the_same_bytes_in_another_folder_are_a_new_publication(paths: Pat
 
 
 @pytest.mark.anyio
-async def test_a_file_shared_then_changed_is_shared_again_beside_the_old_one(paths: Paths, repo) -> None:
+async def test_a_file_shared_then_changed_replaces_the_old_copy(paths: Paths, repo) -> None:
     client, user = _client(repo)
     source = _own_file(paths, user, "august.pdf", b"%PDF august v1")
 
@@ -244,9 +244,12 @@ async def test_a_file_shared_then_changed_is_shared_again_beside_the_old_one(pat
         assert two.status_code == 201, two.text
 
     assert one["path"] == "august.pdf"
-    assert two.json()["path"] == "august_1.pdf"
-    assert (paths.shared_dir() / "august.pdf").read_bytes() == b"%PDF august v1"
-    assert (paths.shared_dir() / "august_1.pdf").read_bytes() == b"%PDF august v2"
+    assert two.json()["path"] == "august.pdf"
+    assert two.json()["replaced_publication_id"] == one["publication_id"]
+    assert [entry.name for entry in _shared_disk_entries(paths.shared_dir())] == ["august.pdf"]
+    assert (paths.shared_dir() / "august.pdf").read_bytes() == b"%PDF august v2"
+    old = await repo.publication(one["publication_id"])
+    assert old["removed_by"] == str(user.id) and old["removed_at"] is not None
 
 
 @pytest.mark.anyio

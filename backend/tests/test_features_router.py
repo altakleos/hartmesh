@@ -103,7 +103,7 @@ def test_features_reports_agents_api_enabled(monkeypatch) -> None:
     assert response.status_code == 200
     assert response.json() == {
         "shared_conversations": {"version": 1, "operations": ["read", "publish", "continue"]},
-        "file_browser": {"versions": [1], "storage_mode": "ordinary", "operations": {"personal": ["select", "folder"], "shared": ["select", "folder"], "agent": []}},
+        "file_browser": {"versions": [1], "storage_mode": "ordinary", "operations": {"personal": ["select", "folder"], "shared": ["select", "folder", "remove"], "agent": []}},
         "storage_spaces": {"enabled": False, "backend": None, "native_attachments": False, "editor_concurrency": None, "user_spaces": False, "state": "off", "reason": None, "own": "ready"},
         "accounts": {"seats": {"allowed": 0, "in_use": 0}},
         "agent_instances": {
@@ -365,7 +365,7 @@ def test_features_reports_agents_api_disabled(monkeypatch) -> None:
     assert response.status_code == 200
     assert response.json() == {
         "shared_conversations": {"version": 1, "operations": ["read", "publish", "continue"]},
-        "file_browser": {"versions": [1], "storage_mode": "ordinary", "operations": {"personal": ["select", "folder"], "shared": ["select", "folder"], "agent": []}},
+        "file_browser": {"versions": [1], "storage_mode": "ordinary", "operations": {"personal": ["select", "folder"], "shared": ["select", "folder", "remove"], "agent": []}},
         "storage_spaces": {"enabled": False, "backend": None, "native_attachments": False, "editor_concurrency": None, "user_spaces": False, "state": "off", "reason": None, "own": "ready"},
         "accounts": {"seats": {"allowed": 0, "in_use": 0}},
         "agent_instances": {

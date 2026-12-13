@@ -26,6 +26,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.gateway.authz import require_permission
+from app.gateway.personal_shares import PersonalShare, personal_shares
 from app.gateway.routers._file_http import DescriptorFileResponse, acting_user_id, existing_regular_file
 from app.gateway.storage_features import current_feature_service, storage_feature
 from deerflow.config.paths import VIRTUAL_PATH_PREFIX, Paths, get_paths
@@ -59,8 +60,12 @@ class UserFileInfo(BaseModel):
         return cls(path=entry.path, name=entry.name, size=entry.size, modified=entry.modified, virtual_path=entry.virtual_path, url=entry.url)
 
 
+class PersonalFileInfo(UserFileInfo):
+    shared: PersonalShare | None = None
+
+
 class UserFileListResponse(BaseModel):
-    files: list[UserFileInfo]
+    files: list[PersonalFileInfo]
     count: int
     # The listing stopped at its ceiling; what it holds is a prefix, not the whole.
     truncated: bool = False
@@ -85,14 +90,19 @@ def _existing_regular_file(user_id: str, path: str) -> Path:
     return existing_regular_file(lambda: resolve_user_file(user_id, path), label=path)
 
 
-@router.get("/api/files", response_model=UserFileListResponse, summary="List My Files")
+@router.get("/api/files", response_model=UserFileListResponse, response_model_exclude_none=True, summary="List My Files")
 @require_permission("threads", "read")
-@storage_feature("hm.my-files", write=False)
+@storage_feature("hm.my-files", personal_publications=True)
 async def list_files(request: Request) -> UserFileListResponse:
     """Every file the caller has kept, across all their conversations."""
     service = current_feature_service(request, "hm.my-files")
-    entries, truncated = await service.execute("list") if service else await asyncio.to_thread(list_user_files, acting_user_id(request))
-    return UserFileListResponse(files=[UserFileInfo.of(entry) for entry in entries], count=len(entries), truncated=truncated)
+    owner = acting_user_id(request)
+    entries, truncated = await service.execute("list") if service else await asyncio.to_thread(list_user_files, owner)
+    shares = await personal_shares(request, owner, entries)
+    rows = [PersonalFileInfo.of(entry) for entry in entries]
+    for row in rows:
+        row.shared = shares.get(row.path)
+    return UserFileListResponse(files=rows, count=len(rows), truncated=truncated)
 
 
 @router.get("/api/files/{path:path}", summary="Get One Of My Files")

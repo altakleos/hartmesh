@@ -466,8 +466,10 @@ managed Storage Spaces, choose **Spaces → your personal Space → files**, the
 **Upload file** or **New folder**. The Files
 browser shows the folder once it contains a visible file. In an agent’s Files
 tab, **Upload** and **New folder** use the current writable Home folder.
-Use **Share with everyone** to publish a company-visible copy. Older Gateways
-supply their existing file lists to the browser. Eligible new publications offer **Undo** when the
+Use **Share with everyone** to publish a company-visible copy. Sharing a
+changed file from the same path in My files replaces the copies you previously
+published from there. If publishing fails, the earlier copies stay available.
+Older Gateways supply their existing file lists to the browser. Eligible new publications offer **Undo** when the
 Gateway can verify that exact copy. If report download availability cannot be
 checked, the card offers **Retry check**; it checks the files again without
 regenerating them.

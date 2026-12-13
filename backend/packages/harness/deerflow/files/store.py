@@ -442,13 +442,15 @@ def _staged_copy(parent_fd: int) -> Iterator[tuple[int, int]]:
             logger.warning("Could not remove staging directory %s", staging, exc_info=True)
 
 
-def _publish_exclusive(stage_fd: int, parent_fd: int, safe_name: str) -> str:
+def _publish_exclusive(stage_fd: int, parent_fd: int, safe_name: str, before_name=None) -> str:
     """Atomically give a finished copy its next free name, without overwriting."""
     from deerflow.uploads.manager import claim_unique_filename
 
     seen = set(os.listdir(parent_fd))
     while True:
         candidate = claim_unique_filename(safe_name, seen)
+        if before_name is not None:
+            before_name(candidate)
         try:
             os.link("data", candidate, src_dir_fd=stage_fd, dst_dir_fd=parent_fd, follow_symlinks=False)
             return candidate
@@ -479,7 +481,7 @@ def _private_control(root: Path, control_root: Path, root_fd: int) -> int:
         raise
 
 
-def copy_into(root: Path, source: Path, *, name: str, folder: str | None, folder_mode: int, file_mode: int, control_root: Path | None = None) -> StoredFile:
+def copy_into(root: Path, source: Path, *, name: str, folder: str | None, folder_mode: int, file_mode: int, control_root: Path | None = None, before_name=None) -> StoredFile:
     """Copy *source*'s exact bytes under *root* as *name* in *folder*.
 
     A name that already exists is kept: the copy takes the next free
@@ -523,7 +525,8 @@ def copy_into(root: Path, source: Path, *, name: str, folder: str | None, folder
                 sha256 = _copy_bytes(source_fd, target_fd)
                 os.fchmod(target_fd, file_mode)
                 metadata = os.fstat(target_fd)
-                candidate = _publish_exclusive(stage_fd, walk.fd, safe_name)
+                remember = None if before_name is None else lambda leaf: before_name(relative_dir + leaf, metadata, sha256)
+                candidate = _publish_exclusive(stage_fd, walk.fd, safe_name, remember)
         finally:
             if control_fd is not None:
                 os.close(control_fd)

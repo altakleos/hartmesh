@@ -7,8 +7,8 @@ of something the caller already has -- one of their own files, or one of a
 conversation's uploads or outputs -- into Shared and records who published
 it, when, and from where. The same bytes already in that folder of Shared
 are not copied again: the route answers with what is there, so a second
-click, a second tab or a colleague's identical file lands once. Different
-bytes under a name already there keep both, nothing is overwritten.
+click, a second tab or a colleague's identical file lands once. A changed
+personal source replaces its earlier copies. Other name collisions keep both.
 ``DELETE`` is the publisher's or an admin's, and leaves the record with who
 removed it and when. The routes carry the same ``threads:*``
 authorities as the person's own files, for the same reason: the authority
@@ -120,6 +120,7 @@ class SharedFileInfo(BaseModel):
     publication_id: str | None = None
     snapshot_publication_id: str | None = None
     revision: str | None = None  # Present only on an observed new managed publication.
+    replaced_publication_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @classmethod
     def of(cls, entry: SharedFile, record: dict | None, *, can_remove: bool = False, publisher: str | None = None) -> SharedFileInfo:
@@ -135,6 +136,7 @@ class SharedFileInfo(BaseModel):
             from_thread_id=None if record is None else record.get("from_thread_id"),
             can_remove=can_remove,
             publication_id=None if record is None else record["publication_id"],
+            replaced_publication_id=None if record is None else record.get("replaced_publication_id"),
         )
 
 
@@ -267,9 +269,9 @@ async def publish(body: PublishRequest, request: Request, response: Response) ->
     The exact bytes are copied and the record says who, when and from where.
     The same bytes already published to that folder, and still there, are
     answered with ``200`` and the entry that holds them: nothing is copied
-    and no second record is written. Different bytes under a name already
-    taken are kept beside it with the next free ``_N`` suffix; nothing is
-    overwritten, and the source is untouched.
+    and no second record is written. A changed personal source replaces its
+    earlier copies, with the latest earlier publication identified in the
+    response. Other name collisions use the next free ``_N`` suffix.
     """
     result = await _publish(body, request, response)
     if result.from_thread_id in await private_snapshot_origins(request, [(result.path, result.from_thread_id)]):
@@ -355,7 +357,7 @@ async def _publish(body, request, response, *, generated=None):
         sha256 = await asyncio.to_thread(digest_of, source)
     except SharedFileError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
-    async with _shared_mutation(repo):
+    async with _shared_mutation(repo) as state:
         try:
             candidates = await repo.live_publications_holding(sha256, folder=folder)
         except Exception:
@@ -373,13 +375,14 @@ async def _publish(body, request, response, *, generated=None):
                 return SharedFileInfo.of(held, already, can_remove=_may_remove(already, user_id=user_id, admin=await is_admin_user(request)), publisher=names.get(already.get("published_by", "")))
 
         async def copy_and_record() -> tuple[SharedFile, dict]:
-            from deerflow.features.publications import PublicationUnavailable
-            from deerflow.features.publications import copy_and_record as controller_publish
+            from deerflow.features.publications import PublicationUnavailable, publish_copy
 
             try:
-                return await controller_publish(repo, source, name=name, folder=folder, user_id=user_id, thread_id=thread_id, source_path=normalized, copy=publish_file, remove=remove_shared_file)
+                return await publish_copy(repo, state, source, digest=sha256, name=name, folder=folder, user_id=user_id, thread_id=thread_id, source_path=normalized, copy=publish_file, remove=remove_shared_file)
             except SharedFileError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from None
+            except SharedPublicationChanged as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from None
             except PublicationUnavailable as exc:
                 raise HTTPException(status_code=503, detail=str(exc)) from None
 

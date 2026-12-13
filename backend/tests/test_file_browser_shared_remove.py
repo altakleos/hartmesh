@@ -152,7 +152,7 @@ async def test_ordinary_worker_withholds_selected_writes(paths, repo):
     published = client.post("/api/shared/publish", json={"path": source})
     assert published.status_code == 201 and not published.json().get("revision")
     selected = client.get(ROUTE + "/selection", params={"path": "paper.txt"})
-    assert selected.status_code == 200 and not selected.json()["can_remove"] and "publication_id" not in selected.json()
+    assert selected.status_code == 200 and selected.json()["can_remove"] and selected.json()["publication_id"] == published.json()["publication_id"]
     operation = remove_body({**selected.json(), "publication_id": published.json()["publication_id"]})
     assert client.post(ROUTE + "/remove", json=operation).status_code == 501
     assert (paths.shared_dir() / "paper.txt").read_bytes() == b"ordinary copy"

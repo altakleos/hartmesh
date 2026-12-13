@@ -2590,3 +2590,29 @@ The publication supplies its Shared path and name, publication ID, publication
 time, removal capability and, where managed storage supplies it, the revision
 for an exact removal. Removed or changed publications are omitted. The global
 Shared listing is unchanged.
+
+
+### Sharing status for personal files
+
+The file rows from `GET /api/files` and
+`GET /api/file-browser/v1/personal/folder`, and the entry from
+`GET /api/file-browser/v1/personal/selection`, can carry a `shared` object.
+It contains `publication_id`, the Company's `path` for the copy,
+`published_at`, `current` and `can_remove`. Managed storage also includes
+the copy's removal `revision`. The object is omitted unless a live copy
+from that personal path still exists under the caller's publication. When
+several copies qualify, the newest is shown. `current` compares the personal
+file's bytes with the published bytes.
+
+A successful `POST /api/shared/publish` of changed bytes from that personal
+path replaces the earlier copies and includes `replaced_publication_id`
+for the most recent one. A refused copy leaves the earlier copies available.
+Unchanged bytes already present in the chosen folder return the existing
+publication with status 200. Conversation-file sharing uses its existing
+publication behavior.
+
+With ordinary storage, the shared folder and selection reads supply
+`publication_id` and `can_remove` on the same authority as
+`DELETE /api/shared/{path}?expected_publication_id=...`. Their advertised
+`remove` uses that route. Managed storage keeps its selected-removal
+protocol.

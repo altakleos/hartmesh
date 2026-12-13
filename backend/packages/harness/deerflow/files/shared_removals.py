@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 from pathlib import Path
 from uuid import uuid4
@@ -103,7 +104,7 @@ class SharedMutationState:
     def open_removal(self, name: str) -> PendingRemoval:
         return PendingRemoval(self, name)
 
-    def stage(self, path: str, publication_id: str | None) -> PendingRemoval:
+    def stage(self, path: str, publication_id: str | None, *, for_publication: bool = False) -> PendingRemoval:
         assert self.state_fd is not None
         from deerflow.spaces.workflows import mark_effect
 
@@ -111,7 +112,8 @@ class SharedMutationState:
         name = f"remove-{uuid4().hex}"
         from deerflow.spaces.workflows import record_fact
 
-        record_fact("removal", {"journal": name, "path": normalize_relative_path(path), "publication_id": publication_id})
+        if not for_publication:
+            record_fact("removal", {"journal": name, "path": normalize_relative_path(path), "publication_id": publication_id})
         stage = PendingRemoval(self, name, new={"path": normalize_relative_path(path), "publication_id": publication_id, "removed": False})
         try:
             stage.write_journal()
@@ -221,6 +223,53 @@ class PendingRemoval:
     def mark_removed(self) -> None:
         self.journal["removed"] = True
         self.write_journal()
+
+    def remember_replacement(self, path: str, metadata: os.stat_result, digest: str) -> None:
+        """Record the exact new link before a replacement can be made public."""
+        self.journal["replacement"] = {"path": path, "device": metadata.st_dev, "inode": metadata.st_ino, "digest": digest}
+        self.write_journal()
+
+    def discard_uncommitted_replacement(self) -> None:
+        if self.journal is None or "replacement" not in self.journal:
+            return
+        expected = self.journal["replacement"]
+        if (
+            not isinstance(expected, dict)
+            or set(expected) != {"path", "device", "inode", "digest"}
+            or not isinstance(expected["path"], str)
+            or normalize_relative_path(expected["path"]) != expected["path"]
+            or type(expected["device"]) is not int
+            or type(expected["inode"]) is not int
+            or not isinstance(expected["digest"], str)
+            or re.fullmatch(r"[0-9a-f]{64}", expected["digest"]) is None
+        ):
+            raise StoreError("Invalid Shared replacement journal")
+        from deerflow.files.store import digest_open_file
+
+        path = Path(expected["path"])
+        try:
+            parent = open_directory_source(self.state.root / path.parent)
+        except FileNotFoundError:
+            return
+        try:
+            try:
+                descriptor = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+            except FileNotFoundError:
+                return
+            try:
+                initial = os.fstat(descriptor)
+                identity = (expected["device"], expected["inode"])
+                if not stat.S_ISREG(initial.st_mode) or (initial.st_dev, initial.st_ino) != identity:
+                    return
+                digest, current = digest_open_file(descriptor)
+                named = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+                if digest == expected["digest"] and (current.st_dev, current.st_ino) == (named.st_dev, named.st_ino) == identity:
+                    os.unlink(path.name, dir_fd=parent)
+                    os.fsync(parent)
+            finally:
+                os.close(descriptor)
+        finally:
+            os.close(parent)
 
     def restore(self) -> None:
         assert self.fd is not None

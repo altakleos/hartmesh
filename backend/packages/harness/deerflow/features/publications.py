@@ -5,8 +5,11 @@ import uuid
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from deerflow.config.paths import USER_FILES_VIRTUAL_PREFIX
 from deerflow.files.shared import shared_file_holding
-from deerflow.spaces.workflows import record_fact
+from deerflow.files.shared_attribution import observed_file, stage_observed
+from deerflow.files.store import StoreError
+from deerflow.spaces.workflows import _effect, mark_effect, record_fact
 from deerflow.utils.file_io import run_file_io
 
 FACT_BEFORE_NAME = "fact-before-name"
@@ -22,7 +25,7 @@ class PublicationUnavailable(Exception):
     pass
 
 
-async def copy_and_record(repo, source, *, name, folder, user_id, thread_id, source_path, copy, remove, copy_async=None, rollback_async=None, ordered_copy=None):
+async def copy_and_record(repo, source, *, name, folder, user_id, thread_id, source_path, copy, remove, copy_async=None, rollback_async=None, ordered_copy=None, replacements=()):
     publication_id = str(uuid.uuid4())
     fact = None
 
@@ -31,15 +34,25 @@ async def copy_and_record(repo, source, *, name, folder, user_id, thread_id, sou
         fact = {"publication_id": publication_id, "path": path, "size": size, "sha256": digest, "published_by": user_id, "from_thread_id": thread_id, "from_path": source_path}
         record_fact("publication", fact)
 
+    def before_name(path, metadata, digest):
+        for pending in replacements:
+            pending.remember_replacement(path, metadata, digest)
+        remember(path, metadata.st_size, digest)
+
+    replaced_ids = tuple(pending.publication_id for pending in replacements)
+    if replaced_ids:
+        await run_file_io(record_fact, "publication_replaces", list(replaced_ids))
     if ordered_copy is not None:
-        published = await ordered_copy(source, name=name, folder=folder, before_name=remember)
-        if fact is None or (fact["path"], fact["size"], fact["sha256"]) != (published.path, published.size, published.sha256):
-            raise PublicationUnavailable("The published file differs from its recorded candidate")
+        published = await ordered_copy(source, name=name, folder=folder, before_name=before_name)
+    elif replacements:
+        published = await run_file_io(copy, source, name=name, folder=folder, before_name=before_name)
     else:
         published = await copy_async(source, name=name, folder=folder) if copy_async is not None else await run_file_io(copy, source, name=name, folder=folder)
         await run_file_io(remember, published.path, published.size, published.sha256 or "")
+    if fact is None or (fact["path"], fact["size"], fact["sha256"]) != (published.path, published.size, published.sha256):
+        raise PublicationUnavailable("The published file differs from its recorded candidate")
     try:
-        record = await repo.record_publication(**fact)
+        record = await repo.record_publication(**fact, **({"replaces": replaced_ids} if replaced_ids else {}))
     except Exception as exc:
         try:
             committed = await repo.publication(publication_id)
@@ -49,9 +62,11 @@ async def copy_and_record(repo, source, *, name, folder, user_id, thread_id, sou
         if committed is not None:
             if any(committed.get(key) != value for key, value in fact.items()) or committed.get("removed_at") is not None:
                 raise PublicationUnavailable("Publication identity changed; preserve bytes for controller recovery") from exc
-            return published, committed
+            return published, _replacement_result(committed, replaced_ids)
         if rollback_async is not None:
             await rollback_async(published)
+        elif replacements:
+            await run_file_io(replacements[0].discard_uncommitted_replacement)
         else:
             held = await run_file_io(shared_file_holding, published.path, fact["sha256"])
             if held is None:
@@ -59,12 +74,66 @@ async def copy_and_record(repo, source, *, name, folder, user_id, thread_id, sou
             await run_file_io(remove, published.path)
         await run_file_io(record_fact, "publication_rolled_back", publication_id)
         raise PublicationUnavailable("The publication record was not committed; the owned copy was removed") from exc
-    return published, record
+    return published, _replacement_result(record, replaced_ids)
 
 
-async def recover_removals(repo, state):
+def _replacement_result(record, replaced_ids):
+    return {**record, "replaced_publication_id": replaced_ids[0]} if replaced_ids else record
+
+
+async def publish_copy(repo, state, source, *, digest, **destination):
+    """Stage earlier copies of this exact personal source before naming the new one."""
+    owner = destination["user_id"]
+    source_path = destination["source_path"]
+    if destination["thread_id"] is not None or not source_path.startswith(USER_FILES_VIRTUAL_PREFIX + "/"):
+        return await copy_and_record(repo, source, **destination)
+    try:
+        candidates = await repo.live_personal_sources(owner, [source_path])
+        latest = await repo.live_publications(paths=list({candidate["path"] for candidate in candidates}))
+    except Exception as exc:
+        raise PublicationUnavailable("Could not read the file's previous publications") from exc
+
+    def inspect():
+        live = []
+        for candidate in candidates:
+            current = latest.get(candidate["path"])
+            if current is None or current["publication_id"] != candidate["publication_id"]:
+                continue
+            try:
+                proof = observed_file(state.root / candidate["path"], use_cache=True)
+            except (OSError, StoreError):
+                continue
+            if proof.matches(candidate):
+                live.append((candidate, proof))
+        return live
+
+    originals = await run_file_io(inspect)
+    if not any(record["sha256"] != digest for record, _ in originals):
+        return await copy_and_record(repo, source, **destination)
+    pending = []
+    try:
+        # Complete restoration makes private removal staging a refused copy,
+        # rather than an unknown outcome in the managed workflow.
+        token = _effect.set([False])
+        try:
+            for record, proof in originals:
+                pending.append(await run_file_io(stage_observed, state, record["path"], record["publication_id"], proof, for_publication=True))
+        finally:
+            _effect.reset(token)
+        return await copy_and_record(repo, source, replacements=pending, **destination)
+    finally:
+        try:
+            for stage in pending:
+                await run_file_io(stage.close)
+            await recover_removals(repo, state, track_effect=False)
+        except BaseException:
+            mark_effect()
+            raise
+
+
+async def recover_removals(repo, state, *, track_effect=True):
     from deerflow.files.store import StoreError
-    from deerflow.spaces.workflows import _read_only, mark_effect
+    from deerflow.spaces.workflows import _read_only
 
     if _read_only.get():
         # A mounted reader holds the Space's shared host lock. It observes only public names.
@@ -72,7 +141,8 @@ async def recover_removals(repo, state):
     for name in await run_file_io(state.pending_names):
         pending = await run_file_io(state.open_removal, name)
         try:
-            mark_effect()
+            if track_effect:
+                mark_effect()
             removed = pending.journal is None or pending.journal["removed"]
             if pending.publication_id is not None:
                 record = await repo.publication(pending.publication_id)
@@ -81,7 +151,11 @@ async def recover_removals(repo, state):
                 if record.get("path") != pending.path:
                     raise StoreError("Shared removal publication does not match its staged path")
                 removed = record.get("removed_at") is not None
-            await run_file_io(pending.finish if removed else pending.restore)
+            if removed:
+                await run_file_io(pending.finish)
+            else:
+                await run_file_io(pending.discard_uncommitted_replacement)
+                await run_file_io(pending.restore)
         finally:
             await run_file_io(pending.close)
 
@@ -156,8 +230,16 @@ async def _settle_recorded_copy(repo, facts, intent, identity, holding):
     if held is None or held.size != fact.size:
         return WorkflowResolution.FAILED
     if record is None:
+        replaces = facts.get("publication_replaces", [])
+        if (
+            not isinstance(replaces, list)
+            or any(not isinstance(value, str) or not value or len(value) > 128 for value in replaces)
+            or len(set(replaces)) != len(replaces)
+            or (replaces and (source_thread is not None or not fact.from_path.startswith(USER_FILES_VIRTUAL_PREFIX + "/")))
+        ):
+            raise PublicationUnavailable("The replaced publication evidence is invalid")
         mark_effect()
-        await repo.record_publication(**fields)
+        await repo.record_publication(**fields, **({"replaces": tuple(replaces)} if replaces else {}))
     return {"publication_id": fact.publication_id, "published": True}
 
 

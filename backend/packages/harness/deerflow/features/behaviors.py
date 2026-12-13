@@ -2,7 +2,7 @@
 
 from contextlib import asynccontextmanager
 
-from deerflow.features.publications import PublicationUnavailable, copy_and_record, recover_removals
+from deerflow.features.publications import PublicationUnavailable, publish_copy, recover_removals
 from deerflow.files import manager, shared
 from deerflow.files.shared_attribution import observed_file, stage_observed, visible_records
 from deerflow.files.store import normalize_relative_path, selected_revision
@@ -51,9 +51,11 @@ class SharedBehavior:
                     held = await holding_async(record["path"], digest) if holding_async is not None else await run_file_io(shared.shared_file_holding, record["path"], digest)
                     if held is not None:
                         return held, record, False
-                published, record = await copy_and_record(
+                published, record = await publish_copy(
                     repo,
+                    state,
                     source,
+                    digest=digest,
                     name=values["name"],
                     folder=folder,
                     user_id=user_id,

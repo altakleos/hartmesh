@@ -100,7 +100,7 @@ class FileBrowserFeature(BaseModel):
     @classmethod
     def for_storage(cls, storage: StorageSpacesFeature, instances: AgentInstancesFeature):
         if storage.state == "off":
-            operations = FileBrowserOperations(personal=["select", "folder"], shared=["select", "folder"]) if supports_descriptor_reads() else FileBrowserOperations()
+            operations = FileBrowserOperations(personal=["select", "folder"], shared=["select", "folder", "remove"]) if supports_descriptor_reads() else FileBrowserOperations()
             return cls(storage_mode="ordinary", operations=operations)
         if storage.state == "unavailable":
             return cls(storage_mode="unavailable")
