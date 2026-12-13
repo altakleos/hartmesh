@@ -5,9 +5,12 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   createContext,
   type ReactNode,
+  type RefCallback,
+  useCallback,
   useContext,
   useEffect,
   useRef,
+  useState,
 } from "react";
 import { toast } from "sonner";
 
@@ -26,14 +29,20 @@ import {
   scheduledTaskNoticeText,
 } from "@/core/scheduled-tasks/presentation";
 
-const noticeId = "scheduled-task-notice";
 const chatToasterId = "chat-scheduled-task-notice";
 const tasksPath = "/workspace/scheduled-tasks";
 
 const ScheduledTaskNoticeContext = createContext(false);
+const ScheduledTaskListHeadingContext = createContext<
+  RefCallback<HTMLHeadingElement> | undefined
+>(undefined);
 
 export function useScheduledTaskNoticeVisible() {
   return useContext(ScheduledTaskNoticeContext);
+}
+
+export function useScheduledTaskListHeading() {
+  return useContext(ScheduledTaskListHeadingContext);
 }
 
 export function ScheduledTaskNoticeSlot() {
@@ -42,26 +51,48 @@ export function ScheduledTaskNoticeSlot() {
 
 export function ScheduledTaskNotices({ children }: { children: ReactNode }) {
   const { t, locale } = useI18n();
-  const { data: notices } = useScheduledTaskNotices();
-  const { mutateAsync: acknowledge } = useAcknowledgeScheduledTaskNotice();
+  const { data: notices, dataUpdatedAt } = useScheduledTaskNotices();
+  const { mutateAsync: acknowledge } = useAcknowledgeScheduledTaskNotice({
+    showErrorToast: false,
+  });
   const pathname = usePathname();
   const router = useRouter();
   const inline = workspaceHasComposer(pathname);
   const pending = useRef(false);
+  const presented = useRef<ReturnType<typeof toast> | undefined>(undefined);
+  const listHeading = useRef<HTMLHeadingElement | null>(null);
+  const focusOnListArrival = useRef(false);
+  const [failedDismissals, setFailedDismissals] = useState<string[]>([]);
   const copy = t.scheduledTasks.notice;
   const message = scheduledTaskNoticeText(notices ?? [], t, locale);
+  const dismissFailed = notices?.some(({ id }) =>
+    failedDismissals.includes(id),
+  );
 
-  useEffect(
-    () => () => {
-      toast.dismiss(noticeId);
+  const registerListHeading = useCallback(
+    (heading: HTMLHeadingElement | null) => {
+      listHeading.current = heading;
+      if (heading && focusOnListArrival.current) {
+        focusOnListArrival.current = false;
+        heading.focus();
+      }
     },
     [],
   );
 
+  const dismissToast = useCallback(() => {
+    const id = presented.current;
+    presented.current = undefined;
+    if (id !== undefined) toast.dismiss(id);
+  }, []);
+
+  useEffect(() => dismissToast, [dismissToast]);
+
+  // A successful poll can keep the same data and still need to restore the toast.
   useEffect(() => {
     const first = notices?.[0];
     if (!message || !first) {
-      toast.dismiss(noticeId);
+      dismissToast();
       return;
     }
     const multiple = notices.length > 1;
@@ -72,8 +103,16 @@ export function ScheduledTaskNotices({ children }: { children: ReactNode }) {
         const results = await Promise.allSettled(
           notices.map((notice) => acknowledge(notice)),
         );
-        if (results.some((result) => result.status === "rejected")) return;
+        const failed = notices
+          .filter((_, index) => results[index]?.status === "rejected")
+          .map(({ id }) => id);
+        setFailedDismissals(failed);
+        if (failed.length > 0) return;
         if (openList) {
+          focusOnListArrival.current = true;
+          if (window.location.pathname === tasksPath) {
+            registerListHeading(listHeading.current);
+          }
           router.push(tasksPath);
         } else if (window.location.pathname === pathname) {
           focusWorkspaceSkipDestination(pathname);
@@ -83,46 +122,75 @@ export function ScheduledTaskNotices({ children }: { children: ReactNode }) {
       }
     };
 
-    toast(<span role="status">{message}</span>, {
-      id: noticeId,
-      toasterId: inline ? chatToasterId : undefined,
-      testId: "scheduled-task-notices",
-      className: "scheduled-task-toast",
-      duration: Infinity,
-      dismissible: false,
-      closeButton: false,
-      action: (
-        <div className="scheduled-task-toast-actions">
-          <button
-            type="button"
-            data-button
-            data-action
-            onClick={() => {
-              if (multiple) {
-                void dismiss(true);
-              } else {
-                router.push(scheduledTaskNoticeHref(first.task_id, first.id));
-              }
-            }}
-          >
-            {multiple ? copy.openList : copy.open}
-          </button>
-          <button
-            type="button"
-            className="scheduled-task-toast-dismiss"
-            aria-label={copy.dismiss}
-            onClick={() => void dismiss(false)}
-          >
-            <XIcon aria-hidden className="size-4" />
-          </button>
-        </div>
-      ),
-    });
-  }, [acknowledge, copy, inline, message, notices, pathname, router]);
+    // Sonner schedules dismissal. Start with a fresh ID after a removal so
+    // a queued dismissal cannot remove a replacement.
+    presented.current = toast(
+      <>
+        <span role="status">{message}</span>
+        {dismissFailed && (
+          <p className="mt-1 font-medium" role="alert">
+            {copy.dismissFailed}
+          </p>
+        )}
+      </>,
+      {
+        id: presented.current,
+        toasterId: inline ? chatToasterId : undefined,
+        testId: "scheduled-task-notices",
+        className: "scheduled-task-toast",
+        duration: Infinity,
+        dismissible: false,
+        closeButton: false,
+        onDismiss: ({ id }) => {
+          if (presented.current === id) presented.current = undefined;
+        },
+        action: (
+          <div className="scheduled-task-toast-actions">
+            <button
+              type="button"
+              data-button
+              data-action
+              onClick={() => {
+                if (multiple) {
+                  void dismiss(true);
+                } else {
+                  router.push(scheduledTaskNoticeHref(first.task_id, first.id));
+                }
+              }}
+            >
+              {multiple ? copy.openList : copy.open}
+            </button>
+            <button
+              type="button"
+              className="scheduled-task-toast-dismiss"
+              aria-label={copy.dismiss}
+              onClick={() => void dismiss(false)}
+            >
+              <XIcon aria-hidden className="size-4" />
+            </button>
+          </div>
+        ),
+      },
+    );
+  }, [
+    acknowledge,
+    copy,
+    dataUpdatedAt,
+    dismissFailed,
+    dismissToast,
+    inline,
+    message,
+    notices,
+    pathname,
+    registerListHeading,
+    router,
+  ]);
 
   return (
     <ScheduledTaskNoticeContext.Provider value={Boolean(message)}>
-      {children}
+      <ScheduledTaskListHeadingContext.Provider value={registerListHeading}>
+        {children}
+      </ScheduledTaskListHeadingContext.Provider>
     </ScheduledTaskNoticeContext.Provider>
   );
 }

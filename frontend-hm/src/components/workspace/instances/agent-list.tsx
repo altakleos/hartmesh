@@ -291,7 +291,7 @@ function ScopedSynthList() {
   );
 
   return (
-    <WorkspaceContainer>
+    <WorkspaceContainer className="h-full min-h-0">
       <WorkspaceHeader />
       <WorkspaceBody>
         <div className="mx-auto h-full w-full max-w-5xl space-y-5 overflow-y-auto p-6">

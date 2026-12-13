@@ -28,7 +28,7 @@ export default function AttentionPage() {
   const work = search.get("work") ?? undefined;
   const id = search.get("request") ?? undefined;
   return (
-    <WorkspaceContainer>
+    <WorkspaceContainer className="h-full min-h-0">
       <WorkspaceHeader />
       <WorkspaceBody>
         <div className="mx-auto h-full w-full max-w-5xl space-y-4 overflow-y-auto p-6">

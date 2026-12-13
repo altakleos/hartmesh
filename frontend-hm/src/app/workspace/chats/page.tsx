@@ -97,7 +97,7 @@ function ChatList({ messageSearch }: { messageSearch: boolean }) {
   }, [fetchNextPage, hasNextPage, isFetchingNextPage, isSearching]);
 
   return (
-    <WorkspaceContainer>
+    <WorkspaceContainer className="h-full min-h-0">
       <WorkspaceHeader></WorkspaceHeader>
       <WorkspaceBody>
         <div className="flex size-full flex-col">

@@ -120,6 +120,127 @@ const longNotice = {
   title: "Monthly inventory and stock count ".repeat(4).slice(0, 130),
 };
 
+for (const { width, height, scroll } of [
+  { width: 320, height: 568 },
+  { width: 360, height: 640 },
+  { width: 375, height: 667 },
+  { width: 1280, height: 800 },
+  { width: 320, height: 568, scroll: true },
+]) {
+  test(
+    `keeps the starter cards still as the task notice arrives and goes at ${width}px${scroll ? " after scrolling" : ""}`,
+    { tag: "@phone" },
+    async ({ page, hasTouch }) => {
+      const touch = width < 768;
+      test.skip(hasTouch !== touch, "Uses the matching input device");
+      await page.setViewportSize({ width, height });
+      let notices = [longNotice];
+      await installRoutes(
+        page,
+        () => notices,
+        () => {
+          notices = [];
+        },
+      );
+      let releaseNotices!: () => void;
+      const arrival = new Promise<void>((resolve) => {
+        releaseNotices = resolve;
+      });
+      await page.route("**/api/scheduled-tasks/notices", async (route) => {
+        await arrival;
+        await route.fallback();
+      });
+      await page.addInitScript(() => {
+        Object.defineProperty(window, "SpeechRecognition", {
+          configurable: true,
+          value: class SpeechRecognition {},
+        });
+      });
+      await page.route("**/api/v1/auth/preferences", (route) =>
+        route.fulfill({ json: { first_reply_completed: false } }),
+      );
+      await page.goto("/workspace/chats/new");
+      const heading = page.getByRole("heading", { name: "New chat" });
+      const starters = page
+        .getByTestId("new-chat-starters")
+        .getByRole("button");
+      const composer = page.getByRole("textbox", { name: "Message" });
+      const box = composer.locator("xpath=ancestor::form");
+      const send = box.getByRole("button", { name: "Send", exact: true });
+      const banner = page.getByTestId("scheduled-task-notices");
+      await expect(starters).toHaveCount(3);
+      const controls = [heading, ...(await starters.all()), box, send];
+
+      const positions = async () => {
+        await expect(box).toBeInViewport({ ratio: 1 });
+        await expect(send).toBeInViewport({ ratio: 1 });
+        return Promise.all(controls.map((control) => control.boundingBox()));
+      };
+      const compare = (
+        before: Awaited<ReturnType<typeof positions>>,
+        after: Awaited<ReturnType<typeof positions>>,
+        action: string,
+      ) => {
+        for (const [index, rect] of before.entries()) {
+          const later = after[index]!;
+          expect
+            .soft(
+              Math.hypot(later.x - rect!.x, later.y - rect!.y),
+              `${action}: position of control ${index}`,
+            )
+            .toBeLessThanOrEqual(2);
+        }
+      };
+
+      await expect(heading).toBeVisible();
+      await expect(banner).toHaveCount(0);
+      // Wait two seconds after New chat is ready before answering its request.
+      await page.waitForTimeout(2000);
+      const before = await positions();
+      releaseNotices();
+      const dismiss = banner.getByRole("button", { name: "Dismiss" });
+      await expect(dismiss).toBeInViewport({ ratio: 1 });
+      const shown = await positions();
+      compare(before, shown, "Notice appears");
+
+      if (scroll) {
+        const lastCard = page.getByRole("button", { name: /^Type a question/ });
+        await expect(lastCard).not.toBeInViewport({ ratio: 1 });
+        await lastCard.scrollIntoViewIfNeeded();
+        await expect(lastCard).toBeInViewport({ ratio: 1 });
+      }
+      const beforeClose = scroll ? await positions() : shown;
+      const buttonBounds = (await dismiss.boundingBox())!;
+      const point = {
+        x: buttonBounds.x + buttonBounds.width / 2,
+        y: buttonBounds.y + buttonBounds.height / 2,
+      };
+      if (hasTouch) await page.touchscreen.tap(point.x, point.y);
+      else await page.mouse.click(point.x, point.y);
+      await expect(banner).toHaveCount(0);
+      const closed = await positions();
+      compare(beforeClose, closed, "Notice closes");
+      const controlAtPoint = await page
+        .getByTestId("new-chat-starters")
+        .evaluate((list, { x, y }) => {
+          const button = document.elementFromPoint(x, y)?.closest("button");
+          return Array.from(list.querySelectorAll("button")).findIndex(
+            (starter) => starter === button,
+          );
+        }, point);
+      if (controlAtPoint !== -1) {
+        const index = controlAtPoint + 1;
+        expect
+          .soft(
+            Math.abs(closed[index]!.y - beforeClose[index]!.y),
+            "A starter uncovered at the Dismiss point stays in place",
+          )
+          .toBeLessThanOrEqual(2);
+      }
+    },
+  );
+}
+
 const longDraft = Array.from(
   { length: 15 },
   (_, index) => `Check the stock in aisle ${index + 1}.`,
@@ -245,6 +366,49 @@ for (const { width, height, touch, notices, name, largeNoticeText } of [
       await starter.scrollIntoViewIfNeeded();
       await expect(starter).toBeInViewport();
       await expect(send).toBeInViewport({ ratio: 1 });
+    },
+  );
+}
+
+for (const path of [
+  "/workspace/chats",
+  "/workspace/files",
+  "/workspace/synths",
+  "/workspace/attention",
+  "/workspace/scheduled-tasks",
+  "/workspace/chats/new",
+]) {
+  test(
+    `keeps the scheduled notice through repeated fresh loads of ${path}`,
+    {
+      tag: "@phone",
+    },
+    async ({ page, isMobile, browserName }) => {
+      await page.setViewportSize(
+        isMobile
+          ? browserName === "webkit"
+            ? { width: 375, height: 667 }
+            : { width: 360, height: 640 }
+          : { width: 1280, height: 800 },
+      );
+      let acknowledgments = 0;
+      await installRoutes(
+        page,
+        () => [failureNotice],
+        () => {
+          acknowledgments += 1;
+        },
+      );
+      const notice = page.getByTestId("scheduled-task-notices");
+      for (let attempt = 1; attempt <= 5; attempt += 1) {
+        await test.step(`Fresh load ${attempt}`, async () => {
+          await page.goto(path);
+          // Check after a real three-second dwell so short-lived notices fail.
+          await page.waitForTimeout(3000);
+          expect.soft(await notice.isVisible()).toBe(true);
+          expect(acknowledgments).toBe(0);
+        });
+      }
     },
   );
 }
@@ -633,3 +797,299 @@ test(
     expect(acknowledged).toEqual([failureNotice.id, pauseNotice.id]);
   },
 );
+
+const taskDetails = "/workspace/scheduled-tasks?task_id=task-daily";
+const workspaceDestinations = [
+  taskDetails,
+  "/workspace/chats",
+  "/workspace/files",
+  "/workspace/synths",
+  "/workspace/attention",
+] as const;
+
+for (const { width, height, touch } of [
+  { width: 320, height: 568, touch: true },
+  { width: 360, height: 640, touch: true },
+  { width: 375, height: 667, touch: true },
+  { width: 640, height: 400, touch: false },
+  { width: 768, height: 1024, touch: false },
+  { width: 1280, height: 800, touch: false },
+]) {
+  test(
+    `a floating scheduled notice leaves the controls reachable at ${width} by ${height}`,
+    { tag: "@phone" },
+    async ({ page, hasTouch }) => {
+      test.skip(
+        hasTouch !== touch,
+        "Exercises the named viewport's input device",
+      );
+      test.setTimeout(60_000);
+      await page.setViewportSize({ width, height });
+      let notices = [longNotice];
+      await installRoutes(page, () => notices);
+      const notice = page.getByTestId("scheduled-task-notices");
+      const geometry = expect.configure({ soft: true });
+      for (const fixture of [[longNotice], threeNotices]) {
+        notices = fixture;
+        for (const path of width === 375
+          ? [taskDetails]
+          : workspaceDestinations) {
+          await test.step(`${path} with ${fixture.length} affected tasks`, async () => {
+            await page.goto(path);
+            await expect(notice.getByRole("status")).toBeVisible();
+            await expect(notice).toHaveAttribute("data-mounted", "true");
+            await expect
+              .poll(async () => {
+                const box = await notice.boundingBox();
+                return box ? Math.round(box.y + box.height) : Infinity;
+              })
+              .toBeLessThanOrEqual(height);
+            if (touch) {
+              await geometry
+                .poll(
+                  async () => {
+                    const box = await notice.boundingBox();
+                    return (
+                      box && [Math.round(box.x), Math.round(box.x + box.width)]
+                    );
+                  },
+                  { timeout: 1200 },
+                )
+                .toEqual([16, width - 16]);
+            }
+            if (width === 375) return;
+            if (path === taskDetails) {
+              await expect(
+                page.getByRole("heading", {
+                  name: dailyTask.title,
+                  exact: true,
+                }),
+              ).toBeVisible();
+            }
+            const blocked = await notice.evaluate((toast) => {
+              const content =
+                document.querySelector<HTMLElement>("#workspace-content")!;
+              for (const element of [
+                content,
+                ...content.querySelectorAll<HTMLElement>("*"),
+              ]) {
+                if (
+                  element.scrollHeight > element.clientHeight &&
+                  /^(auto|scroll)$/.test(getComputedStyle(element).overflowY)
+                ) {
+                  element.scrollTop = element.scrollHeight;
+                }
+              }
+              window.scrollTo(0, document.documentElement.scrollHeight);
+              const rect = toast.getBoundingClientRect();
+              return [
+                ...content.querySelectorAll<HTMLElement>(
+                  "a[href], button, input, select, textarea, [role='button'], [role='tab']",
+                ),
+              ].flatMap((control) => {
+                const bounds = control.getBoundingClientRect();
+                if (
+                  !bounds.width ||
+                  !bounds.height ||
+                  getComputedStyle(control).visibility !== "visible"
+                )
+                  return [];
+                const x = bounds.x + bounds.width / 2;
+                const y = bounds.y + bounds.height / 2;
+                if (
+                  x < rect.left ||
+                  x >= rect.right ||
+                  y < rect.top ||
+                  y >= rect.bottom
+                )
+                  return [];
+                return [
+                  control.getAttribute("aria-label") ??
+                    control.textContent?.trim() ??
+                    control.tagName,
+                ];
+              });
+            });
+            expect
+              .soft(
+                blocked,
+                "The notice must clear the controls at the end of the page",
+              )
+              .toEqual([]);
+          });
+        }
+      }
+    },
+  );
+}
+
+for (const { width, height } of [
+  { width: 1024, height: 768 },
+  { width: 1280, height: 800 },
+]) {
+  test(`the workspace menu stays in view while a task scrolls at ${width}px`, async ({
+    page,
+    hasTouch,
+  }) => {
+    test.skip(hasTouch, "Exercises a mouse wheel next to the docked menu");
+    await page.setViewportSize({ width, height });
+    await installRoutes(page, () => []);
+    await page.goto(taskDetails);
+    await expect(
+      page.getByRole("heading", { name: dailyTask.title, exact: true }),
+    ).toBeVisible();
+    const menu = page.locator('[data-slot="sidebar-container"]');
+    // Start at the top even when opening the addressed task has focused it.
+    await page.evaluate(() => {
+      window.scrollTo(0, 0);
+      const content =
+        document.querySelector<HTMLElement>("#workspace-content")!;
+      for (const element of [
+        content,
+        ...content.querySelectorAll<HTMLElement>("*"),
+      ]) {
+        if (element.scrollTop > 0) element.scrollTop = 0;
+      }
+    });
+    const bounds = async () => {
+      const box = await menu.boundingBox();
+      return (
+        box && {
+          top: Math.round(box.y),
+          bottom: Math.round(box.y + box.height),
+        }
+      );
+    };
+    await expect.poll(bounds).toEqual({ top: 0, bottom: height });
+    await page.mouse.move(width * 0.75, height * 0.75);
+    await page.mouse.wheel(0, 2000);
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const content =
+            document.querySelector<HTMLElement>("#workspace-content")!;
+          return Math.max(
+            window.scrollY,
+            ...[content, ...content.querySelectorAll<HTMLElement>("*")].map(
+              (element) => element.scrollTop,
+            ),
+          );
+        }),
+      )
+      .toBeGreaterThan(0);
+    await expect.poll(bounds).toEqual({ top: 0, bottom: height });
+    await expect(
+      menu.getByRole("link", { name: "New chat", exact: true }),
+    ).toBeInViewport({ ratio: 1 });
+    await expect(
+      menu.getByRole("button", { name: /Settings and more/ }),
+    ).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+}
+
+for (const usingKeyboard of [true, false]) {
+  test(
+    `opening the task list from a notice focuses the heading with ${usingKeyboard ? "the keyboard" : "a pointer"}`,
+    { tag: "@phone" },
+    async ({ page, isMobile, browserName, hasTouch }) => {
+      await page.setViewportSize(
+        isMobile
+          ? browserName === "webkit"
+            ? { width: 375, height: 667 }
+            : { width: 360, height: 640 }
+          : { width: 1280, height: 800 },
+      );
+      let pending = [...threeNotices];
+      await installRoutes(
+        page,
+        () => pending,
+        (id) => {
+          pending = pending.filter((notice) => notice.id !== id);
+        },
+      );
+      await page.goto("/workspace/chats/new");
+      const open = page.getByRole("button", {
+        name: "Open Scheduled tasks",
+        exact: true,
+      });
+      if (usingKeyboard) {
+        await open.focus();
+        await page.keyboard.press("Enter");
+      } else if (hasTouch) {
+        await open.tap();
+      } else {
+        await open.click();
+      }
+      await expect(page).toHaveURL(/\/workspace\/scheduled-tasks$/);
+      const heading = page.getByRole("heading", {
+        name: "Scheduled tasks",
+        exact: true,
+      });
+      await expect(heading).toBeFocused();
+      await expect(heading).toHaveCSS(
+        "outline-style",
+        usingKeyboard ? "solid" : "none",
+      );
+      expect(pending).toHaveLength(0);
+    },
+  );
+}
+
+for (const path of ["/workspace/scheduled-tasks", "/workspace/chats/new"]) {
+  test(
+    `a refused dismissal keeps the notice in view on ${path}`,
+    { tag: "@phone" },
+    async ({ page, isMobile, browserName }) => {
+      await page.setViewportSize(
+        isMobile
+          ? browserName === "webkit"
+            ? { width: 375, height: 667 }
+            : { width: 360, height: 640 }
+          : { width: 1280, height: 800 },
+      );
+      await installRoutes(
+        page,
+        () => [failureNotice],
+        () => 500,
+      );
+      await page.goto(path);
+      const notice = page.getByTestId("scheduled-task-notices");
+      await expect(notice).toHaveAttribute("data-visible", "true");
+      await notice.evaluate((toast) => {
+        toast.dataset.hiddenDuringDismiss = "false";
+        new MutationObserver((records) => {
+          if (
+            toast.getAttribute("data-visible") !== "true" ||
+            toast.getAttribute("data-removed") === "true" ||
+            records.some(
+              (record) =>
+                record.attributeName === "data-visible" &&
+                record.oldValue === "false",
+            )
+          ) {
+            toast.dataset.hiddenDuringDismiss = "true";
+          }
+        }).observe(toast, {
+          attributes: true,
+          attributeOldValue: true,
+          attributeFilter: ["data-visible", "data-removed"],
+        });
+      });
+      const dismiss = notice.getByRole("button", { name: "Dismiss" });
+      await dismiss.focus();
+      await dismiss.press("Enter");
+      await expect(
+        page.getByText("The task notice could not be cleared. Try again.", {
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(notice).toHaveAttribute(
+        "data-hidden-during-dismiss",
+        "false",
+      );
+      await expect(dismiss).toBeFocused();
+      await expect(dismiss).toBeInViewport({ ratio: 1 });
+    },
+  );
+}

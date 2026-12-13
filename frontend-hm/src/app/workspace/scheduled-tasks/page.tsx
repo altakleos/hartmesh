@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { useScheduledTaskListHeading } from "@/components/workspace/scheduled-task-notices";
 import {
   ScheduledTaskScheduleInput,
   type ScheduleValue,
@@ -159,6 +160,7 @@ function isPast(value: string | null): boolean {
 
 export default function ScheduledTasksPage() {
   const { t, locale } = useI18n();
+  const listHeadingRef = useScheduledTaskListHeading();
   const st = t.scheduledTasks;
   const developerSurfacesVisible = useDeveloperSurfacesVisible();
   const searchParams = useSearchParams();
@@ -376,11 +378,18 @@ export default function ScheduledTasksPage() {
   }, [selectedTask?.id]);
 
   return (
-    <WorkspaceContainer>
+    <WorkspaceContainer className="h-full min-h-0">
       <WorkspaceHeader />
-      <WorkspaceBody>
+      <WorkspaceBody className="overflow-y-auto overscroll-contain">
         <div className="mx-auto flex w-full max-w-(--container-width-md) flex-col gap-4 p-6">
-          <h1 className="text-2xl font-semibold">{t.sidebar.scheduledTasks}</h1>
+          <h1
+            ref={listHeadingRef}
+            className="self-start text-2xl font-semibold"
+            data-scheduled-tasks-heading
+            tabIndex={-1}
+          >
+            {t.sidebar.scheduledTasks}
+          </h1>
           {quota && (
             <p className="text-muted-foreground text-sm">
               {st.quota.count(quota.count, quota.limit)}
