@@ -19,7 +19,10 @@ Goal operation observation preserves producer artifacts when normalizing checkpo
 
 Interactive Queue/Steer inputs belong to the existing RunStore row. Accept only
 owner-bound input; acknowledge Steer after a durable graph receipt. Queue dispatch
-uses ordinary AgentRuns admission after the old worker finalizes. Steer releases
+uses ordinary AgentRuns admission after the old worker finalizes. A child can
+report success before its terminal write or while it still holds the thread.
+Wait for that child and check the final outcome before claiming the next item.
+Never retry a busy-thread conflict automatically. Steer releases
 a native `task()` wait without marking the child completed; the same executor
 owns cooperative pause, timeout and cancellation. A steer withdrawn before
 delivery resumes the children it paused, except those a delivered steer still

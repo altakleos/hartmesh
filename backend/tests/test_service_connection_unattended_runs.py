@@ -15,7 +15,7 @@ import pytest
 from _config_singleton_guard import restore_config_singletons  # noqa: F401 -- autouse fixture
 from _run_output_capture_test_support import capture_environment as capture_environment
 from _run_output_capture_test_support import output_store as output_store
-from _telegram_compose_turn_support import chat_completions_stream, install_provider_wire, render_compose_config
+from _telegram_compose_turn_support import _delivered, chat_completions_stream, install_provider_wire, render_compose_config
 from _telegram_work_worker_support import WorkerProviderWire, installed_worker, propose
 from sqlalchemy import select, text
 from support.service_endpoint_stub import Reply
@@ -27,13 +27,13 @@ from app.gateway.services import launch_scheduled_thread_run
 from app.scheduler.service import ScheduledTaskService
 from deerflow.agent_instances import connections
 from deerflow.mcp import personal_network
-from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
+from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.models.run_event import RunEventRow
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.scheduled_task_runs import ScheduledTaskRunRepository
 from deerflow.persistence.scheduled_tasks import ScheduledTaskRepository
 from deerflow.persistence.service_connections.model import ServiceConnectionRow
-from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow
+from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow
 
 pytestmark = pytest.mark.parametrize(("output_store", "installation"), [("sqlite", "sqlite"), ("postgres", "postgres")], indirect=True, ids=["sqlite", "postgres"])
 
@@ -187,3 +187,13 @@ async def test_assignment_attempt_saves_connection_refusal(capture_environment, 
                         assert work.outcome["statement"] == await _saved_result(reader, attempt.run_id)
                         break
                 await asyncio.sleep(0.1)
+
+        # Settlement precedes the Gateway output read and the Telegram receipt.
+        # Shutting down here can cancel that read or race the sender's SQL writer.
+        await worker.host.notifications.events.tick()
+        await asyncio.wait_for(_delivered(capture_environment, worker.host, worker.clock), 30)
+        async with capture_environment.sf() as reader:
+            settlement = select(AgentWorkEventRow.id).where(AgentWorkEventRow.work_id == attempt.work_id, AgentWorkEventRow.action == "attempt_settled").scalar_subquery()
+            receipt = await reader.scalar(select(TelegramOutboxRow).where(TelegramOutboxRow.event_id == settlement, TelegramOutboxRow.payload["work_event_intent"]["key"].as_string() == "review.ready"))
+            assert receipt is not None and receipt.state == "sent"
+            assert receipt.payload["work_event_intent"]["attempt_id"] == attempt.id

@@ -19,6 +19,7 @@ from app.gateway.authz import require_permission
 from app.gateway.deps import get_agent_runs, get_config, get_current_user, get_run_manager
 from deerflow.config.app_config import AppConfig
 from deerflow.runtime.runs.inputs import MAX_VISIBLE_INPUTS, InputCancelled, InputConflict, RunInputs, input_sender
+from deerflow.runtime.runs.manager import RunManager
 from deerflow.runtime.runs.schemas import RunStatus
 from deerflow.utils.file_io import await_drained, run_file_io
 
@@ -406,7 +407,33 @@ async def list_thread_inputs(thread_id: str, request: Request):
     return result
 
 
-async def dispatch_queued_inputs(inputs: RunInputs, *, agent_runs, thread_id: str):
+async def _queued_child_succeeded(run_manager: RunManager, thread_id: str, run_id: str, user_id: str | None) -> bool:
+    """Require the admitted child's final outcome before claiming a sibling."""
+    child = await run_manager.get(run_id, user_id=user_id)
+    if child is None or child.run_id != run_id or child.thread_id != thread_id or child.user_id != user_id:
+        return False
+
+    # AgentRuns can report success before the worker attaches its finalizer,
+    # or after the terminal write while cleanup still holds the thread.
+    task = child.finalization_task
+    if task is None and (child.finalizing or not child.terminal_status_persisted):
+        task = child.task
+    if task is not None:
+        if task is asyncio.current_task():
+            return False
+        if not task.done():
+            # Cancelling the dispatcher must never cancel the child's cleanup.
+            await asyncio.wait({task})
+        if task.cancelled() or task.exception() is not None:
+            return False
+
+    # The live record can change during finalization, including loss of ownership.
+    if child.finalizing or child.ownership_lost or child.evicted or not child.terminal_status_persisted:
+        return False
+    return child.status == RunStatus.success and not child.stop_reason
+
+
+async def dispatch_queued_inputs(inputs: RunInputs, *, agent_runs, run_manager: RunManager, thread_id: str):
     """Use normal admission/authorization and its stable idempotency key.
 
     This runs after the previous worker has fully finalized. No second main
@@ -427,14 +454,15 @@ async def dispatch_queued_inputs(inputs: RunInputs, *, agent_runs, thread_id: st
                 # admission. The atomic claim proves no Run was started.
                 logger.info("Skipping cancelled queued input %s for Run %s", entry["id"], inputs.run_id)
                 continue
+            child_id = run.run_id
             while run.status in ("pending", "running"):
                 # AgentRuns.wait retains its capped backoff and revocation
                 # checks; a long task exceeding a wait window is still live.
                 try:
-                    run = await agent_runs.wait(thread_id=thread_id, run_id=run.run_id, timeout=60)
+                    run = await agent_runs.wait(thread_id=thread_id, run_id=child_id, timeout=60)
                 except TimeoutError:
                     continue
-            if run.status != "success" or run.stop_reason:
+            if run.run_id != child_id or run.status != "success" or run.stop_reason or not await _queued_child_succeeded(run_manager, thread_id, child_id, inputs.user_id):
                 await inputs.pause()
                 return
         except Exception as exc:
