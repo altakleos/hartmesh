@@ -2,12 +2,16 @@ import { afterEach, beforeEach, expect, rs, test } from "@rstest/core";
 import { cleanup, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 
-import { ScheduledTaskNotices } from "@/components/workspace/scheduled-task-notices";
+import {
+  ScheduledTaskNotices,
+  ScheduledTaskNoticeSlot,
+} from "@/components/workspace/scheduled-task-notices";
 import { I18nProvider } from "@/core/i18n/context";
 import type { ScheduledTaskNotice } from "@/core/scheduled-tasks/types";
 
 const state = rs.hoisted(() => ({
   notices: [] as ScheduledTaskNotice[],
+  pathname: "/workspace/chats/new",
   updatedAt: 0,
   toast: Object.assign(rs.fn(), { dismiss: rs.fn() }),
   router: { push: rs.fn() },
@@ -16,7 +20,7 @@ const state = rs.hoisted(() => ({
 
 rs.mock("sonner", () => ({ toast: state.toast, Toaster: () => null }));
 rs.mock("next/navigation", () => ({
-  usePathname: () => "/workspace/chats/new",
+  usePathname: () => state.pathname,
   useRouter: () => state.router,
 }));
 rs.mock("@/core/scheduled-tasks/hooks", () => ({
@@ -45,10 +49,12 @@ const pause: ScheduledTaskNotice = {
   pause: { reason: "schedule_invalid", at: "2026-11-20T15:00:00Z" },
 };
 
-function noticeRegion() {
+function noticeRegion(withInlineSlot = true) {
   return (
     <I18nProvider initialLocale="en-US">
-      <ScheduledTaskNotices>{null}</ScheduledTaskNotices>
+      <ScheduledTaskNotices>
+        {withInlineSlot && <ScheduledTaskNoticeSlot />}
+      </ScheduledTaskNotices>
     </I18nProvider>
   );
 }
@@ -72,11 +78,41 @@ function showNotice(notices: ScheduledTaskNotice[]) {
 }
 
 beforeEach(() => {
+  state.pathname = "/workspace/chats/new";
   state.updatedAt = 0;
   state.toast.mockReset();
   state.toast.dismiss.mockClear();
 });
 afterEach(cleanup);
+
+test("leaves a floating notice in place until the chat can receive it", () => {
+  state.notices = [failure];
+  state.pathname = "/workspace/files";
+  state.toast.mockReturnValue(41);
+  const { rerender } = render(noticeRegion(false));
+  expect(state.toast).toHaveBeenCalledTimes(1);
+  expect(state.toast.mock.calls[0]?.[1]?.toasterId).toBeUndefined();
+
+  state.pathname = "/workspace/chats/new";
+  rerender(noticeRegion(false));
+  expect(state.toast).toHaveBeenCalledTimes(1);
+  expect(state.toast.dismiss).not.toHaveBeenCalled();
+
+  rerender(noticeRegion());
+  expect(state.toast).toHaveBeenCalledTimes(2);
+  expect(state.toast.mock.calls[1]?.[1]?.id).toBe(41);
+  expect(state.toast.mock.calls[1]?.[1]?.toasterId).toBeDefined();
+});
+
+test("opening a chat directly publishes the notice once in its inline slot", () => {
+  state.notices = [failure];
+  const { rerender } = render(noticeRegion(false));
+  expect(state.toast).not.toHaveBeenCalled();
+
+  rerender(noticeRegion());
+  expect(state.toast).toHaveBeenCalledTimes(1);
+  expect(state.toast.mock.calls[0]?.[1]?.toasterId).toBeDefined();
+});
 
 test("does not queue a dismissal before any notice has been shown", () => {
   state.notices = [];

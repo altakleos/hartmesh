@@ -5,7 +5,11 @@ import type {
   ScheduledTaskNotice,
 } from "@/core/scheduled-tasks/types";
 
-import { MOCK_THREAD_ID, mockLangGraphAPI } from "./utils/mock-api";
+import {
+  MOCK_THREAD_ID,
+  mockLangGraphAPI,
+  type MockThread,
+} from "./utils/mock-api";
 
 test.use({ timezoneId: "UTC" });
 
@@ -62,8 +66,9 @@ async function installRoutes(
   notices: () => ScheduledTaskNotice[],
   acknowledge?: (id: string) => number | void,
   scheduledTasks = [otherTask, dailyTask],
+  threads?: MockThread[],
 ) {
-  mockLangGraphAPI(page, { scheduledTasks });
+  mockLangGraphAPI(page, { scheduledTasks, threads });
   await page.route("**/api/scheduled-tasks/notices", (route) =>
     route.fulfill({ json: notices() }),
   );
@@ -119,6 +124,97 @@ const longNotice = {
   ...failureNotice,
   title: "Monthly inventory and stock count ".repeat(4).slice(0, 130),
 };
+
+for (const { from, to } of [
+  { from: "/workspace/scheduled-tasks", to: "/workspace/chats/new" },
+  { from: "/workspace/attention", to: "/workspace/chats/new" },
+  { from: "/workspace/chats", to: "/workspace/chats/new" },
+  { from: "/workspace/files", to: "/workspace/chats/new" },
+  { from: "/workspace/synths", to: "/workspace/chats/new" },
+  { from: "/workspace/chats", to: `/workspace/chats/${MOCK_THREAD_ID}` },
+]) {
+  test(
+    `moves the scheduled notice into the composer from ${from} to ${to}`,
+    { tag: "@phone" },
+    async ({ page, isMobile, browserName }) => {
+      await page.setViewportSize(
+        isMobile
+          ? browserName === "webkit"
+            ? { width: 375, height: 667 }
+            : { width: 360, height: 640 }
+          : { width: 1280, height: 800 },
+      );
+      let reads = 0;
+      const acknowledged: string[] = [];
+      const existingChat = to.endsWith(MOCK_THREAD_ID);
+      await installRoutes(
+        page,
+        () => {
+          reads += 1;
+          return [failureNotice];
+        },
+        (id) => {
+          acknowledged.push(id);
+        },
+        undefined,
+        existingChat
+          ? [{ thread_id: MOCK_THREAD_ID, title: "Delivery questions" }]
+          : undefined,
+      );
+
+      await page.goto(from);
+      const notice = page.getByTestId("scheduled-task-notices");
+      const content = page.locator("#workspace-content");
+      const inline = content.getByTestId("scheduled-task-notices");
+      await expect(notice).toBeVisible();
+      await expect(inline).toHaveCount(0);
+      await page.evaluate(() => {
+        document.body.dataset.noticeNavigation = "same-document";
+      });
+      const beforeNavigation = reads;
+
+      if (existingChat) {
+        await content.getByRole("link", { name: "Delivery questions" }).click();
+      } else {
+        if (isMobile) {
+          await page.getByRole("button", { name: "Open the menu" }).click();
+        }
+        await page
+          .locator("#workspace-menu")
+          .getByRole("link", { name: "New chat", exact: true })
+          .click();
+      }
+      await expect(page).toHaveURL(to);
+      await expect(
+        content.getByRole("textbox", { name: "Message" }),
+      ).toBeVisible();
+      await expect(inline).toBeVisible({ timeout: 1_000 });
+      await expect(notice).toHaveCount(1);
+      expect(reads).toBe(beforeNavigation);
+      await expect(page.locator("body")).toHaveAttribute(
+        "data-notice-navigation",
+        "same-document",
+      );
+      await page.waitForTimeout(2_000);
+      await expect(inline).toBeVisible();
+      if (to.endsWith("/new")) {
+        await page.reload();
+        await expect(inline).toBeVisible();
+        if (isMobile) {
+          await page.getByRole("button", { name: "Open the menu" }).click();
+        }
+        await page
+          .locator("#workspace-menu")
+          .getByRole("link", { name: "Files", exact: true })
+          .click();
+        await expect(page).toHaveURL("/workspace/files");
+        await expect(notice).toBeVisible();
+        await expect(inline).toHaveCount(0);
+      }
+      expect(acknowledged).toEqual([]);
+    },
+  );
+}
 
 for (const { width, height, scroll } of [
   { width: 320, height: 568 },
