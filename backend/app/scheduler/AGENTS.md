@@ -46,3 +46,5 @@ the scheduled task's writer lock. Stage the first eligible notice in the same
 transaction. A successful scheduled run opens a new notification period without
 clearing the web notice. User dismissal acknowledges the exact web-notice
 version and reopens the period.
+The Telegram sender rechecks the task owner and ordinary-chat binding alongside
+preferences and transport checks.
