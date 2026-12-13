@@ -9,6 +9,7 @@ const refusal = rs.hoisted(() => ({
 const data = rs.hoisted(() => ({
   pending: false,
   error: false,
+  failureMessage: "Synthetic list failure from the server.",
   tasks: [] as ScheduledTask[],
   selected: "",
 }));
@@ -55,6 +56,7 @@ rs.mock("@/core/scheduled-tasks/hooks", () => {
     data: data.pending || data.error ? undefined : data.tasks,
     isPending: data.pending,
     isError: data.error,
+    error: data.error ? new Error(data.failureMessage) : null,
     refetch: refusal.reads,
   });
   const mutation = () => ({ mutate: rs.fn(), isPending: false });
@@ -267,11 +269,21 @@ describe("Scheduled task list states", () => {
     expect(screen.queryByText("No scheduled tasks yet")).toBeNull();
   });
 
-  it("offers retry after the list fails", () => {
-    data.error = true;
-    renderPage();
-    expect(screen.getByTestId("scheduled-task-load-error")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
-    expect(screen.queryByText("No scheduled tasks yet")).toBeNull();
-  });
+  it.each(["admin", "member"])(
+    "offers retry in the product's words after the list fails for %s",
+    (role) => {
+      reader.role = role;
+      data.error = true;
+      renderPage();
+      const failure = screen.getByTestId("scheduled-task-load-error");
+      expect(failure.textContent).toContain(
+        "Your scheduled tasks could not be loaded. They are still saved, and they still run. Check your connection and try again.",
+      );
+      expect(failure.textContent).not.toContain(data.failureMessage);
+      expect(screen.queryByText("No scheduled tasks yet")).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      expect(refusal.reads).toHaveBeenCalledOnce();
+    },
+  );
 });
