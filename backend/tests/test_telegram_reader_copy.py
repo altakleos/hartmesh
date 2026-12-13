@@ -102,3 +102,35 @@ def test_fixed_chat_text_uses_product_and_readers_calendar(locale, due, day, qui
     link = SimpleNamespace(id="1" * 32)
     assert quiet_place in present(settings, link=link, product=brand)["values"]["body"]
     assert quiet_utc in present(SimpleNamespace(**{**base, "timezone": "UTC"}), link=link, product=brand)["values"]["body"]
+
+
+@pytest.mark.parametrize(
+    ("locale", "shown_at", "expected"),
+    [
+        ("en-US", "2026-10-16T15:00:00Z", "Accepted by you, 18:00."),
+        ("en-US", "2026-10-17T15:00:00Z", "Accepted by you, Fri 16 Oct, 18:00."),
+        ("zh-CN", "2026-10-16T15:00:00Z", "你已于 18:00 验收。"),
+        ("zh-CN", "2026-10-17T15:00:00Z", "你已于 周五 10月16日，18:00 验收。"),
+        ("en-US", None, "Accepted by you, 2026-10-16 18:00."),
+    ],
+)
+def test_acceptance_line_uses_the_frozen_reader_day(locale, shown_at, expected):
+    from app.telegram_bots.work_outcome_delivery import materialize
+
+    data = {
+        "act": {"id": "synthetic-acceptance", "kind": "accept", "state": "done"},
+        "accepted_at": "2026-10-16T22:00:00Z",
+        "name": "Tess",
+        "supervisor": "Jamie",
+        "person": None,
+        "purpose": "review",
+        "permissions": None,
+        "attempt_status": None,
+        "continued": False,
+        "protected": False,
+    }
+    if shown_at is not None:
+        data["shown_at"] = shown_at
+    parts, keyboard, _ = materialize(None, data, locale=locale, timezone="America/New_York", product="Lakeview Desk")
+    assert [part["visible_text"] for part in parts] == [expected]
+    assert not keyboard
