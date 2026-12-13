@@ -1240,7 +1240,6 @@ export function createEnUS(product: string): Translations {
       exportAsJSON: "Export as JSON",
       exportSuccess: "Conversation exported",
       exportFailed: "Failed to export conversation.",
-      regenerate: "Regenerate",
       editAndRerun: "Edit and rerun",
       updateAndRerun: "Update and rerun",
       editRerunWarning:
@@ -1737,8 +1736,6 @@ export function createEnUS(product: string): Translations {
       runInputRetry: "Send again",
       runInputCancel: "Remove this message",
       runInputDispatching: "Pending confirmation",
-      runInputReplayUnavailable:
-        "This run was adjusted while working. Send a new message to continue instead of replaying only part of it.",
     },
 
     chat: {
@@ -2439,6 +2436,7 @@ export function createEnUS(product: string): Translations {
       menuTitle: "This reply",
       again: "Ask again",
       againDetail: "Writes a new reply to the same message",
+      againFailed: "A new reply could not be started. Try again.",
       edit: "Edit my message and ask again",
       editDetail:
         "Files, memory and anything already done outside are not undone",

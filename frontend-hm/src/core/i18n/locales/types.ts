@@ -982,7 +982,6 @@ export interface Translations {
     exportAsJSON: string;
     exportSuccess: string;
     exportFailed: string;
-    regenerate: string;
     editAndRerun: string;
     updateAndRerun: string;
     editRerunWarning: string;
@@ -1376,7 +1375,6 @@ export interface Translations {
     runInputRetry: string;
     runInputCancel: string;
     runInputDispatching: string;
-    runInputReplayUnavailable: string;
   };
 
   // Sidebar
@@ -1900,6 +1898,7 @@ export interface Translations {
     more: string;
     menuTitle: string;
     again: string;
+    againFailed: string;
     againDetail: string;
     edit: string;
     editDetail: string;

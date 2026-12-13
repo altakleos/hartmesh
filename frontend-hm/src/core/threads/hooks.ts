@@ -1820,7 +1820,11 @@ function getStreamErrorMessage(error: unknown): string {
 }
 
 /** A refused replay of someone else's message reads as that, in the reader's language. */
-async function preparedReplayError(response: Response, t: Translations) {
+async function preparedReplayError(
+  response: Response,
+  t: Translations,
+  fallback?: string,
+) {
   const body: unknown = await response
     .clone()
     .json()
@@ -1832,7 +1836,7 @@ async function preparedReplayError(response: Response, t: Translations) {
   return new Error(
     reason === "not-your-message"
       ? t.synths.refusals["not-your-message"]
-      : await readResponseErrorMessage(response),
+      : (fallback ?? (await readResponseErrorMessage(response))),
   );
 }
 
@@ -2574,6 +2578,8 @@ export function useThreadStream({
       setOptimisticMessages([]);
       setOptimisticThreadId(null);
       setLiveMessagesThreadId(null);
+      const replyRetryRefused =
+        !meta && pendingPreparedReplayRef.current?.kind === "regenerate";
       pendingPreparedReplayRef.current = null;
       setPendingSupersededRunIds(new Set());
       setPendingSupersededMessageIds(new Set());
@@ -2594,7 +2600,11 @@ export function useThreadStream({
             !conversationView ||
             lastInterruptedRun.current !== (meta?.run_id ?? recoveryRun?.runId)
           )
-            toast.error(getStreamErrorToastMessage(error, t));
+            toast.error(
+              replyRetryRefused
+                ? t.reply.againFailed
+                : getStreamErrorToastMessage(error, t),
+            );
         }
       }
       pendingUsageBaselineMessageIdsRef.current = new Set(
@@ -3764,7 +3774,7 @@ export function useThreadStream({
             },
           );
           if (!response.ok) {
-            throw await preparedReplayError(response, t);
+            throw await preparedReplayError(response, t, t.reply.againFailed);
           }
           return (await response.json()) as RegeneratePrepareResponse;
         },

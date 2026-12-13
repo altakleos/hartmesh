@@ -149,8 +149,8 @@ message-history reads and replaces the composer with one reload notice on failur
 Within each thread, a run's last assistant bubble owns its workspace-change
 card (`core/messages/workspace-change-anchor.ts`). Status and duration can
 follow any group. Reply actions follow the latest visible answer or files.
-Copy uses the whole turn. Replay and branching use the final assistant
-message ID even when that message has no text.
+Copy uses the whole turn. Only the newest reply offers Ask again, with localized
+refusals. Replay and branching use the final assistant ID even for empty messages.
 
 Scope pre-admission errors to the current route and retry through the same form.
 Restore hidden sent text above any newer draft in the same conversation on

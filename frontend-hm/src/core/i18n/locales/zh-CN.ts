@@ -1163,7 +1163,6 @@ export function createZhCN(product: string): Translations {
       exportAsJSON: "导出为 JSON",
       exportSuccess: "对话已导出",
       exportFailed: "导出对话失败。",
-      regenerate: "重新生成",
       editAndRerun: "编辑并重新运行",
       updateAndRerun: "更新并重新运行",
       editRerunWarning:
@@ -1600,8 +1599,6 @@ export function createZhCN(product: string): Translations {
       runInputRetry: "重新发送",
       runInputCancel: "移除这条消息",
       runInputDispatching: "待确认",
-      runInputReplayUnavailable:
-        "这轮任务中途调整过，请发送新消息继续，暂不支持只重放其中一段。",
     },
 
     chat: {
@@ -2249,6 +2246,7 @@ export function createZhCN(product: string): Translations {
       more: "更多",
       menuTitle: "此回复",
       again: "再问一次",
+      againFailed: "未能开始新的回复。请重试。",
       againDetail: "为同一条消息重新撰写回复",
       edit: "编辑我的消息并再问一次",
       editDetail: "文件、记忆以及已在外部执行的操作不会撤销",

@@ -50,6 +50,7 @@ import {
 } from "@/core/api/submission-lifecycle";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
+import { zhCN } from "@/core/i18n/locales/zh-CN";
 import { DEFAULT_LOCAL_SETTINGS } from "@/core/settings/local";
 import { useThreadStream } from "@/core/threads/hooks";
 import { uploadFiles } from "@/core/uploads/api";
@@ -81,7 +82,10 @@ const full = {
   message:
     'HTTP 507: {"detail":{"code":"files-full","message":"raw server text"}}',
 };
-function start(agentInstanceId: string | undefined = "a".repeat(32)) {
+function start(
+  agentInstanceId: string | undefined = "a".repeat(32),
+  locale: "en-US" | "zh-CN" = "en-US",
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -89,7 +93,11 @@ function start(agentInstanceId: string | undefined = "a".repeat(32)) {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>
       <I18nContext.Provider
-        value={{ locale: "en-US", setLocale: () => undefined, t: enUS }}
+        value={{
+          locale,
+          setLocale: () => undefined,
+          t: locale === "en-US" ? enUS : zhCN,
+        }}
       >
         {children}
       </I18nContext.Provider>
@@ -139,6 +147,57 @@ const refusal = {
   message:
     'HTTP 409: {"reason":"run-limit","detail":"private server diagnostic"}',
 };
+test.each(["en-US", "zh-CN"] as const)(
+  "an Ask again preparation refusal uses the conversation's language (%s)",
+  async (locale) => {
+    const fetchResult = rs
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        Response.json({ detail: "Checkpoint already moved" }, { status: 409 }),
+      );
+    try {
+      const { result } = start(undefined, locale);
+      await act(async () => {
+        expect(
+          await result.current.regenerateMessage("thread", "last-answer"),
+        ).toBe(false);
+      });
+      expect(sdk.submit).not.toHaveBeenCalled();
+      expect(toasts.error).toHaveBeenCalledExactlyOnceWith(
+        (locale === "en-US" ? enUS : zhCN).reply.againFailed,
+      );
+    } finally {
+      fetchResult.mockRestore();
+    }
+  },
+);
+
+test("an Ask again admission refusal uses the reply failure notice", async () => {
+  const fetchResult = rs.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+    Response.json({
+      input: { messages: [{ type: "human", content: "Pick a shift." }] },
+      checkpoint: { checkpoint_id: "before-question" },
+      metadata: {},
+      target_run_id: "earlier-run",
+    }),
+  );
+  sdk.submit.mockImplementationOnce(async () => {
+    sdk.options!.onError(new Error("Checkpoint already moved"));
+  });
+  try {
+    const { result } = start();
+    await act(async () => {
+      await result.current.regenerateMessage("thread", "last-answer");
+    });
+    expect(sdk.submit).toHaveBeenCalledTimes(1);
+    expect(toasts.error).toHaveBeenCalledExactlyOnceWith(
+      enUS.reply.againFailed,
+    );
+  } finally {
+    fetchResult.mockRestore();
+  }
+});
+
 test.each(["another conversation", "return to original", "unmount"])(
   "a held Stop failure retires after %s without consuming another refusal",
   async (destination) => {

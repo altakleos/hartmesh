@@ -6,7 +6,6 @@ import {
   Loader2Icon,
   MessageCircleIcon,
   MessageSquarePlusIcon,
-  RefreshCcwIcon,
 } from "lucide-react";
 import {
   useCallback,
@@ -902,18 +901,6 @@ export function MessageList({
     [clearPendingHumanInput, onSubmitHumanInput, showReplyDetails],
   );
 
-  const latestAssistantGroupId = useMemo(() => {
-    if (thread.isLoading) {
-      return null;
-    }
-    for (let i = groupedMessages.length - 1; i >= 0; i -= 1) {
-      const group = groupedMessages[i];
-      if (group?.type === "assistant") {
-        return group.id;
-      }
-    }
-    return null;
-  }, [groupedMessages, thread.isLoading]);
   const { latestHumanGroupIndex, latestAnswerGroupIndex } = useMemo(() => {
     let latestAnswerGroupIndex = -1;
     for (let index = groupedMessages.length - 1; index >= 0; index -= 1) {
@@ -1194,7 +1181,6 @@ export function MessageList({
       messages: Message[],
       isStreaming: boolean,
       enableBranchForTurn: boolean,
-      enableRegenerateForTurn: boolean,
     ) => {
       const clipboardData = getAssistantTurnCopyData(messages, { isStreaming });
       const actionTarget = [...messages]
@@ -1248,68 +1234,16 @@ export function MessageList({
                 </Button>
               </Tooltip>
             )}
-          {enableRegenerateForTurn &&
-            !assistantMessageIds.some((id) => copiedTurns.frozen.has(id)) &&
-            actionTarget?.id &&
-            onRegenerateMessage && (
-              <Tooltip
-                content={
-                  isSteeredRun(actionTarget)
-                    ? t.inputBox.runInputReplayUnavailable
-                    : t.common.regenerate
-                }
-              >
-                <Button
-                  aria-label={t.common.regenerate}
-                  size="icon-sm"
-                  type="button"
-                  variant="ghost"
-                  disabled={
-                    !canRegenerate ||
-                    isSteeredRun(actionTarget) ||
-                    replayActionBusy ||
-                    regeneratingMessageId === actionTarget.id
-                  }
-                  onClick={() => {
-                    const targetId = actionTarget.id;
-                    if (!targetId) {
-                      return;
-                    }
-                    setRegeneratingMessageId(targetId);
-                    void Promise.resolve(
-                      onRegenerateMessage?.(targetId, assistantMessageIds),
-                    ).finally(() => {
-                      setRegeneratingMessageId(null);
-                    });
-                  }}
-                >
-                  <RefreshCcwIcon
-                    className={cn(
-                      "size-3",
-                      regeneratingMessageId === actionTarget.id &&
-                        "animate-spin",
-                    )}
-                  />
-                </Button>
-              </Tooltip>
-            )}
         </div>
       );
     },
     [
       branchingMessageId,
-      copiedTurns.frozen,
       canBranch,
       canHover,
-      canRegenerate,
-      isSteeredRun,
       onBranchTurn,
-      onRegenerateMessage,
-      regeneratingMessageId,
       replayActionBusy,
       t.common.branch,
-      t.common.regenerate,
-      t.inputBox.runInputReplayUnavailable,
     ],
   );
 
@@ -1753,8 +1687,6 @@ export function MessageList({
                         ),
                         group.id !== undefined &&
                           branchableAssistantGroupIds.has(group.id),
-                        group.id === latestAssistantGroupId &&
-                          !someoneElsesGroups.has(groupIndex),
                       )}
                   </div>,
                 );
