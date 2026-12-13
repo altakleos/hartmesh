@@ -1,6 +1,6 @@
 "use client";
 import { TriangleAlertIcon } from "lucide-react";
-import { useId, useState, type RefObject } from "react";
+import { useId, useRef, useState, type RefObject } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -103,12 +103,15 @@ export function AccountRow({
     null,
   );
   const fieldPrefix = useId();
+  const primaryAction = useRef<HTMLButtonElement>(null);
+  const sheetTitle = useRef<HTMLHeadingElement>(null);
   const [fields, setFields] = useState<Record<string, string>>({});
   const [message, setMessage] = useState("");
   const c = row[scope];
   if (c && !("method" in c)) return null;
   const method = c?.method ?? row.offered[scope];
   const keptOnly = reason === "no-secret";
+  const canCheck = c?.state === "connected" && !keptOnly;
   const date = dateText(c?.connected_at ?? null, locale);
   function close() {
     setDialog(null);
@@ -249,7 +252,7 @@ export function AccountRow({
             {busy ? t.common.loading : label}
           </Button>
         )}
-        {c?.state === "connected" && !keptOnly && (
+        {canCheck && (
           <Button
             size="sm"
             variant="outline"
@@ -438,9 +441,20 @@ export function AccountRow({
         className="space-y-1 [overflow-wrap:anywhere] md:max-w-[520px]"
         aria-describedby={undefined}
         returnFocus={sheet.opener}
+        onOpenAutoFocus={(event) => {
+          if (!c || canCheck) return;
+          const primary = primaryAction.current;
+          const action =
+            primary && !primary.disabled ? primary : sheetTitle.current;
+          if (!action) return;
+          event.preventDefault();
+          action.focus();
+        }}
       >
         <DialogHeader className="border-b pb-3">
-          <DialogTitle>{row.name}</DialogTitle>
+          <DialogTitle ref={sheetTitle} tabIndex={-1}>
+            {row.name}
+          </DialogTitle>
         </DialogHeader>
         <div className="min-w-0 space-y-4 text-sm">
           <div className="flex items-center gap-3">
@@ -460,6 +474,7 @@ export function AccountRow({
         <DialogFooter>
           {canStart ? (
             <Button
+              ref={primaryAction}
               className="w-full md:w-auto"
               disabled={
                 busy || (method === "sign-in" && reason === "no-public-host")
@@ -469,7 +484,11 @@ export function AccountRow({
               {busy ? fmt(copy.sheets.opening) : label}
             </Button>
           ) : (
-            <Button className="w-full md:w-auto" onClick={sheet.close}>
+            <Button
+              ref={primaryAction}
+              className="w-full md:w-auto"
+              onClick={sheet.close}
+            >
               {copy.sheets.done}
             </Button>
           )}

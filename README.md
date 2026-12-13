@@ -2081,8 +2081,10 @@ still retain their error or partial-result status.
 #### MCP Server
 
 Open **Settings → Connections** to sign in to an available service with your own
-account. Use **Check**, **Reconnect**, or **Disconnect** to manage it. The same
-page shows which company connections are working. Administrators can switch
+account. Use **Check**, **Reconnect**, or **Disconnect** to manage it. When a
+connection needs reconnecting, its sheet opens on **Reconnect**. An unavailable
+connection opens on **Done**. The same page shows which company connections are
+working. Administrators can switch
 services on, set up sign-in, and connect an account for the company. A company
 connection can be used in everyone’s chats and in the synths whose owners
 switch it on. During company setup, the title and the Cancel and Save buttons
@@ -5062,10 +5064,10 @@ scores, categories, and metadata. `fail_open` returns an empty result;
 partial memory list.
 
 Settings > Memory shows a summary and individual facts. Open a fact to read
-its source, change it or delete it. Add a fact from the list, or use
-**Forget everything** to clear the summary and facts. Confirmed edits stay
-visible if an older read finishes afterward. Failed edits keep the draft
-and leave the cached memory intact.
+its source, change it or delete it. Focus starts on the source conversation
+link or **Change**. Add a fact from the list, or use **Forget everything** to
+clear the summary and facts. Confirmed edits stay visible if an older read
+finishes afterward. Failed edits keep the draft and leave the cached memory intact.
 
 DeerMem debounces pending updates independently per conversation, user, and agent.
 `memory.backend_config.debounce_seconds` sets the quiet period (default 30 seconds),

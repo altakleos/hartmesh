@@ -384,6 +384,66 @@ test("a moved account has a warning and separate reconnect and disconnect action
   ).toBeVisible();
 });
 
+for (const connection of [
+  { name: "Sample Calendar", action: "Reconnect", administrator: true },
+  { name: "Sample Board", action: "Done", administrator: false },
+  { name: "Sample Board", action: "Done", administrator: true },
+  { name: "Sample Mail", action: "Check", administrator: true },
+  { name: "Sample Desk", action: "Connect", administrator: true },
+]) {
+  test(`opening ${connection.name} focuses ${connection.action} for a ${connection.administrator ? "administrator" : "member"} @phone`, async ({
+    page,
+    isMobile,
+  }) => {
+    const rows = services();
+    const removed = rows.find((row) => row.name === "Sample Board")!;
+    removed.status = "no-longer-offered";
+    removed.personal = { ...connected, state: "no-longer-offered" };
+    await start(page, { admin: connection.administrator, services: rows });
+    if (!connection.administrator) {
+      await page.route("**/api/v1/auth/me", (browserRoute) =>
+        browserRoute.fulfill({
+          json: {
+            id: "default",
+            email: "reader@example.test",
+            system_role: "user",
+            needs_setup: false,
+          },
+        }),
+      );
+    }
+    if (!isMobile) await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(settingsPath);
+    const row = page.getByRole("button", {
+      name: connection.name,
+      exact: true,
+    });
+    await row.evaluate((button: HTMLElement) =>
+      button.focus({ preventScroll: true }),
+    );
+    await expect(row).toBeFocused();
+    await page.keyboard.press("Enter");
+    const sheet = page.getByRole("dialog", {
+      name: connection.name,
+      exact: true,
+    });
+    const action = sheet.getByRole("button", {
+      name: connection.action,
+      exact: true,
+    });
+    await expect(action).toBeFocused();
+    await expect(action).toHaveCSS("outline-width", "2px");
+    if (connection.action === "Done" || connection.action === "Reconnect") {
+      await expect(
+        sheet.getByRole("button", { name: "Disconnect", exact: true }),
+      ).toBeVisible();
+    }
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    await expect(row).toBeFocused();
+  });
+}
+
 test("an administrator opens three panels and switches a service after confirmation @phone", async ({
   page,
 }) => {

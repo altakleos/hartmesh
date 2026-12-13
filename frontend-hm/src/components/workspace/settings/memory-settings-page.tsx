@@ -2,7 +2,7 @@
 
 import { ChevronRightIcon, InfoIcon, PlusIcon } from "lucide-react";
 import Link from "next/link";
-import { useId, useRef, useState } from "react";
+import { useCallback, useId, useRef, useState, type RefCallback } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -56,7 +56,13 @@ function summaryParagraphs({ user, history }: UserMemory) {
     .filter(Boolean);
 }
 
-function FactOrigin({ fact }: { fact: MemoryFact }) {
+function FactOrigin({
+  fact,
+  linkRef,
+}: {
+  fact: MemoryFact;
+  linkRef: RefCallback<HTMLAnchorElement>;
+}) {
   const { t, locale } = useI18n();
   const copy = t.settings.memory;
   const threadId =
@@ -80,6 +86,7 @@ function FactOrigin({ fact }: { fact: MemoryFact }) {
         !thread.isError &&
         thread.data?.thread_id === threadId && (
           <Link
+            ref={linkRef}
             href={pathOfThread(thread.data)}
             className="control-target text-primary inline-flex items-center align-middle underline"
           >
@@ -188,6 +195,20 @@ export function MemorySettingsPage() {
   const add = useRef<HTMLButtonElement>(null);
   const rowButtons = useRef(new Map<string, HTMLButtonElement>());
   const field = useRef<HTMLTextAreaElement>(null);
+  const changeFact = useRef<HTMLButtonElement>(null);
+  const factSource = useRef<HTMLAnchorElement>(null);
+  const waitingForFactSource = useRef(false);
+  const recordFactSource = useCallback((link: HTMLAnchorElement | null) => {
+    factSource.current = link;
+    if (
+      link &&
+      waitingForFactSource.current &&
+      link.ownerDocument.activeElement === changeFact.current
+    ) {
+      waitingForFactSource.current = false;
+      link.focus();
+    }
+  }, []);
   const contentId = useId();
   const contentErrorId = useId();
 
@@ -212,6 +233,7 @@ export function MemorySettingsPage() {
   function open(next: Sheet, element: HTMLElement) {
     opener.current = element;
     focusAfter.current = null;
+    waitingForFactSource.current = false;
     setFailed(false);
     setEmptyDraft(false);
     setEditing(false);
@@ -221,6 +243,10 @@ export function MemorySettingsPage() {
 
   function close() {
     if (!pending.current) setSheet(null);
+  }
+
+  function keepFactFocus() {
+    waitingForFactSource.current = false;
   }
 
   function focusResult(event: Event) {
@@ -461,6 +487,14 @@ export function MemorySettingsPage() {
           <DialogContent
             aria-describedby={undefined}
             returnFocus={opener}
+            onOpenAutoFocus={(event) => {
+              if (!selected || showingForm) return;
+              const action = factSource.current ?? changeFact.current;
+              if (!action) return;
+              event.preventDefault();
+              waitingForFactSource.current = factSource.current === null;
+              action.focus();
+            }}
             onCloseAutoFocus={focusResult}
             className="[overflow-wrap:anywhere]"
           >
@@ -521,7 +555,7 @@ export function MemorySettingsPage() {
                 <p className="text-sm whitespace-pre-wrap">
                   {selected.content}
                 </p>
-                <FactOrigin fact={selected} />
+                <FactOrigin fact={selected} linkRef={recordFactSource} />
               </div>
             ) : null}
             <DialogFooter
@@ -565,8 +599,12 @@ export function MemorySettingsPage() {
                     {t.common.delete}
                   </Button>
                   <Button
+                    ref={changeFact}
                     type="button"
                     variant="outline"
+                    onBlur={keepFactFocus}
+                    onKeyDown={keepFactFocus}
+                    onPointerDown={keepFactFocus}
                     onClick={(event) => {
                       event.preventDefault();
                       startEditing();

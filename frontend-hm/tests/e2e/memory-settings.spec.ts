@@ -265,6 +265,103 @@ test(
   },
 );
 
+for (const fact of [
+  { text: "Likes concise handover notes.", action: "Open the conversation" },
+  { text: "Keeps the checklist current.", action: "Change" },
+]) {
+  test(`opening a fact focuses ${fact.action} and returns to its row @phone`, async ({
+    page,
+    isMobile,
+  }) => {
+    await mockMemory(page);
+    if (!isMobile) await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(route);
+    const row = page.getByRole("button", { name: fact.text });
+    await row.evaluate((button: HTMLElement) =>
+      button.focus({ preventScroll: true }),
+    );
+    await expect(row).toBeFocused();
+    await page.keyboard.press("Enter");
+    const sheet = page.getByRole("dialog", { name: "A fact about you" });
+    const action = sheet.getByRole(
+      fact.action === "Change" ? "button" : "link",
+      { name: fact.action, exact: true },
+    );
+    await expect(action).toBeFocused();
+    await expect(action).toHaveCSS("outline-width", "2px");
+    const controls = sheet.locator("a[href], button");
+    await expect(controls).toHaveText(
+      fact.action === "Change"
+        ? ["Delete", "Change", "Close"]
+        : ["Open the conversation", "Delete", "Change", "Close"],
+    );
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    await expect(row).toBeFocused();
+  });
+}
+
+for (const key of ["Tab", "Space"]) {
+  test(`a delayed conversation link respects ${key} from Change @phone`, async ({
+    page,
+  }) => {
+    await mockMemory(page);
+    let finishLookup!: () => void;
+    const lookup = new Promise<void>((resolve) => {
+      finishLookup = resolve;
+    });
+    const sourcePath = `/threads/${source}`;
+    await page.route(`**${sourcePath}`, async (sourceRoute) => {
+      await lookup;
+      await sourceRoute.fallback();
+    });
+    try {
+      await page.goto(route);
+      const row = page.getByRole("button", {
+        name: "Likes concise handover notes.",
+      });
+      await row.evaluate((button: HTMLElement) =>
+        button.focus({ preventScroll: true }),
+      );
+      await expect(row).toBeFocused();
+      const requested = page.waitForRequest((request) =>
+        new URL(request.url()).pathname.endsWith(sourcePath),
+      );
+      await page.keyboard.press("Enter");
+      await requested;
+      const sheet = page.getByRole("dialog", { name: "A fact about you" });
+      const change = sheet.getByRole("button", { name: "Change", exact: true });
+      const close = sheet.getByRole("button", { name: "Close", exact: true });
+      await expect(change).toBeFocused();
+      if (key === "Tab") await page.keyboard.press(key);
+      else await page.keyboard.down(key);
+      finishLookup();
+      await expect(
+        sheet.getByRole("link", { name: "Open the conversation" }),
+      ).toBeVisible();
+      const destination = key === "Tab" ? close : change;
+      await expect(destination).toBeFocused();
+      expect(
+        await destination.evaluate(async (button) => {
+          for (let frame = 0; frame < 15; frame += 1) {
+            await new Promise(requestAnimationFrame);
+            if (document.activeElement !== button) return false;
+          }
+          return true;
+        }),
+      ).toBe(true);
+      if (key === "Space") {
+        await page.keyboard.up(key);
+        await expect(
+          page.getByRole("dialog", { name: "Change this fact" }),
+        ).toBeVisible();
+      }
+    } finally {
+      finishLookup();
+    }
+  });
+}
+
 test(
   "long fact text wraps in the sheet and clamps in the list",
   { tag: "@phone" },
