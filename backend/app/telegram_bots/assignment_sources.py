@@ -12,6 +12,7 @@ from app.telegram_bots.assignment_drafts import DraftProjection, snapshot_draft
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import ProductSourceRetired, _item
+from app.telegram_bots.settings import format_work_dates, format_work_due
 from app.telegram_bots.work_actions import _ACT_SCOPE, same_body, thaw
 from app.telegram_bots.work_details import WorkDetailProjection
 from app.telegram_bots.work_news_sources import WorkNewsRead
@@ -60,7 +61,7 @@ def private_source(link, root, *, instance, permissions, policy, held, clock, co
     expires = draft.created_at + timedelta(hours=config.callbacks.draft_ttl_hours)
     if phase == "draft" and clock.now() >= expires:
         phase = "expired"
-    due = draft.draft.due_at.astimezone(clock.zone).strftime("%Y-%m-%d %H:%M") if draft.draft.due_at is not None else None
+    due = format_work_due(draft.draft.due_at, clock.settings, zone=clock.zone)
     data = {
         "root": private_facts(root),
         "draft_id": root.id,
@@ -92,10 +93,7 @@ def private_source(link, root, *, instance, permissions, policy, held, clock, co
             if detail is None or detail.record["id"] != receipt["id"]:
                 raise ProductSourceRetired()
 
-            def date(value):
-                return datetime.fromisoformat(value).astimezone(clock.zone).strftime("%Y-%m-%d %H:%M") if value else None
-
-            data.update(detail=asdict(detail), detail_dates={"date": date(detail.record["created_at"]), "due": date(detail.record["due_at"])})
+            data.update(detail=asdict(detail), detail_dates=format_work_dates(detail.record, clock.settings, zone=clock.zone))
     data = thaw(data)
     return WorkNewsRead(None, "assignment.card", values, policy == "protected", data, digest([link.id, link.binding_generation, root.id, root.body["origin"]]), digest([data, values, permissions]))
 

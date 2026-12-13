@@ -73,7 +73,7 @@ TEXTS: dict[str, str] = {
     "work.stop_unconfirmed": "The change is saved. Stopping the earlier work is not confirmed yet. Retry action checks or repeats only that stop request.",
     "work.withdraw_confirm": 'Withdraw "{objective_full}"? {name} will not work on this assignment. A withdrawn assignment can be reopened on the web.',
     "work.withdraw_confirm_running": 'Withdraw "{objective_full}"? {name} is working on this now and will be stopped. Work so far is kept. A withdrawn assignment can be reopened on the web.',
-    "work.withdrawn": 'Withdrawn: "{objective_full}". Reopening is done in HartMesh on the web.',
+    "work.withdrawn": 'Withdrawn: "{objective_full}". Reopening is done in {product} on the web.',
     "label.edit": "Edit",
     "label.just_answer": "Just answer",
     "stop.unconfirmed": "The stop request is saved, but its outcome cannot be confirmed. Open the assignment to check.",
@@ -126,7 +126,8 @@ TEXTS: dict[str, str] = {
     "settings.overview": (
         "Your synths write first about: {value}.\n{quiet}\nMorning summary at {time}: {enabled}.\nLanguage: {language}.\nThese settings apply to all your chats with synths. The time zone is changed in {product} on the web."
     ),
-    "settings.quiet_on": "Quiet hours: {start} to {end}, {zone} time. In those hours messages arrive without sound, unless you wrote or tapped in that chat in the last 30 minutes.",
+    "settings.quiet_place": "{zone} time",
+    "settings.quiet_on": "Quiet hours: {start} to {end}, {zone}. In those hours messages arrive without sound, unless you wrote or tapped in that chat in the last 30 minutes.",
     "settings.quiet_off": "Quiet hours: off.",
     "settings.notify_all": "questions, results and problems",
     "settings.notify_questions": "only questions that need you",
@@ -196,7 +197,7 @@ TEXTS: dict[str, str] = {
     "interrupted.reason.idle": "The work was left unfinished, and {name}'s workspace closed after a period without activity.",
     "interrupted.reason.lifecycle": "{name}'s owner paused {name} or changed its brief, which stopped this work.",
     "interrupted.reason.storage-recovery": "{name}'s workspace closed during this assignment. Check the files before continuing.",
-    "interrupted.reason.operator": "{name}'s workspace was closed for maintenance by {provider}.",
+    "interrupted.reason.operator": "{name}'s workspace was closed for maintenance.",
     "interrupted.reason.host-replaced": "The service moved to a new server. {name}'s files are as of the last backup. Check the files before you continue.",
     "interrupted.reason.unknown": "This work was interrupted.",
     "attempt.work_kept": "Work so far is kept.",
@@ -405,7 +406,7 @@ TEXTS: dict[str, str] = {
     "net.blocked": (
         "{name} could not reach {host}, which is not on the list of sites allowed here. "
         "To allow {host} for a short time, ask {name} here to reach {host} and allow the site when asked. "
-        "Then ask {name} to try again. The permanent list is set by {provider}."
+        "Then ask {name} to try again. To have a site allowed for good, ask an administrator."
     ),
     "refused.interrupted": "{name}'s workspace was restarted, which stopped this answer. Your message is kept.",
     "chat.restarted": "The service restarted before this was answered. Your message is kept.",
@@ -485,16 +486,16 @@ TEXTS: dict[str, str] = {
     "link.limited": "Paused on this bot since another program used it. Open {product} on the web and replace the token or confirm it was you.",
     "link.back_online": "This chat was offline for a long time.\nMessages may have been missed. Send again anything that was not answered.",
     "link.removed": "This bot was disconnected from {product}.\nThis chat will no longer answer. To remove this conversation from Telegram, delete the chat.",
-    "access.off": "Your access to {product} has been turned off.\nThis chat will not answer. Ask your administrator. If the chat stays silent after your access is back, open {product} on the web and press Reconnect for this bot.",
+    "access.off": "Your access to {product} has been turned off.\nThis chat will not answer. Ask an administrator. If the chat stays silent after your access is back, open {product} on the web and press Reconnect for this bot.",
     "access.back": "Your access to {product} is back.\nMessages sent while it was off were not received. Send them again.",
     "custom_agent.deleted": "{agent} no longer exists in {product}, so this chat cannot answer. Remove this bot on the web.",
     "update.refused": "That message could not be read, so it was not passed on. Send it another way.",
-    "unavailable.off": "Synths are not offered here. {name} and its files are kept. Only {provider} can offer synths here.",
-    "unavailable.paused": "Synths are paused by {provider}. {name} and its files are kept.",
-    "unavailable.moved": "{name} cannot work yet: the service moved to a new server, and {provider} has to confirm the move. {name}'s files are kept.",
+    "unavailable.off": "Synths are not offered here. {name} and its files are kept. Ask an administrator.",
+    "unavailable.paused": "Synths are paused. {name} and its files are kept.",
+    "unavailable.moved": "{name} cannot work yet: the service moved to a new server, and the move is not confirmed yet. {name}'s files are kept.",
     "unavailable.files_unchecked": "{name}'s files did not pass the safety check, so {name} cannot work. The files are kept. Nothing else is affected.",
     "unavailable.fix": "{name} cannot work right now. Nothing is lost.",
-    "unavailable.ask_admin": "Ask your provider.",
+    "unavailable.ask_admin": "Ask an administrator.",
     "unavailable.next": "Ask {provider} to fix this.",
     "unavailable.reference": "Reference for support: {code}",
     "stale.other_person": "These buttons work only for the person who connected this chat.",
@@ -573,6 +574,17 @@ FORMS: dict[str, dict[str, str]] = {
         "concealed": "A scheduled task did not finish.",
     },
     "scheduled.paused": {"concealed": "A scheduled task was paused."},
+    "interrupted.reason.operator": {"administrator": "{name}'s workspace was closed for maintenance by {provider}."},
+    "unavailable.off": {"administrator": "Synths are not offered here. {name} and its files are kept. Only {provider} can offer synths here."},
+    "unavailable.paused": {"administrator": "Synths are paused by {provider}. {name} and its files are kept."},
+    "unavailable.moved": {"administrator": "{name} cannot work yet: the service moved to a new server, and {provider} has to confirm the move. {name}'s files are kept."},
+    "net.blocked": {
+        "administrator": (
+            "{name} could not reach {host}, which is not on the list of sites allowed here. "
+            "To allow {host} for a short time, ask {name} here to reach {host} and allow the site when asked. "
+            "Then ask {name} to try again. The permanent list is set by {provider}."
+        )
+    },
     "file.own_no_seat": {"administrator": "Files are not available for your account, so {file} was not saved, and this chat runs without files. More accounts exist here than seats. Ask {provider} for more seats."},
 }
 

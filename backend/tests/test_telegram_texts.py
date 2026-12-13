@@ -89,7 +89,7 @@ WORK_NEWS_KEYS |= WORK_NEWS_FIRST_KEYS | set("concealed.digest concealed.digest_
 
 WORK_NEWS_KEYS |= frozenset(
     (
-        "settings.state settings.overview settings.quiet_on settings.quiet_off settings.notify_all settings.notify_questions "
+        "settings.state settings.overview settings.quiet_on settings.quiet_place settings.quiet_off settings.notify_all settings.notify_questions "
         "settings.notify_none settings.on settings.off settings.label_notify settings.label_quiet settings.label_summary "
         "settings.label_locale settings.label_questions settings.label_none settings.other_hours settings.messages_choose settings.messages_questions "
         "settings.messages_off settings.quiet_choose settings.quiet_prompt settings.quiet_bad settings.summary_choose settings.language_choose"

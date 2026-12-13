@@ -1718,13 +1718,18 @@ class TelegramBotChannel(TelegramChannel):
 
         if set(source) != {"key", "values"} or not isinstance(source["key"], str) or not isinstance(source["values"], dict):
             raise PermanentDeliveryError("unsupported-source")
-        from app.telegram_bots.publication import PRESS_REPLIES
+        from app.telegram_bots.publication import PRESS_REPLIES, PROVIDER_COPY_KEYS
 
-        if link.agent_kind == "instance" and source["key"] in PRESS_REPLIES | {"net.blocked_ask", "file.out_busy"}:
+        if link.agent_kind == "instance" and source["key"] in PRESS_REPLIES | PROVIDER_COPY_KEYS | {"file.out_busy"}:
             from app.telegram_bots.publication import fixed_source
 
             current = await fixed_source(self._services, link, source["key"])
-            source = {"key": source["key"], "values": {**current["values"], **source["values"]}}
+            values = {**current["values"], **source["values"]}
+            if source["key"] in PROVIDER_COPY_KEYS:
+                # A queued reply cannot retain a former administrator's copy.
+                for field in ("reader_is_administrator", "provider"):
+                    values[field] = current["values"].get(field)
+            source = {"key": source["key"], "values": values}
         if link.agent_kind == "instance" and source["key"] in PRIVACY_KEYS:
             # A synth can change owner after the message was queued.
             source = {"key": source["key"], "values": {**source["values"], **await privacy_values(self._services.authority, link)}}

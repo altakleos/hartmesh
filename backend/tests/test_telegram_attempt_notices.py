@@ -12,7 +12,7 @@ from app.telegram_bots.producer import _item
 from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
 
 
-async def ended(e, kind, *, reason=None):
+async def ended(e, kind, *, reason=None, contained_reason="run-orphaned"):
     from test_telegram_work_event_intents import activate, setup
 
     from deerflow.persistence.models.run_event import RunEventRow
@@ -29,7 +29,38 @@ async def ended(e, kind, *, reason=None):
     async with e.db.sessions.begin() as writer:
         writer.add(RunRow(run_id=run.run_id, thread_id=run.thread_id, user_id=run.user_id, status=run.status, idempotency_key=run.idempotency_key, metadata_json={**run.metadata, "agent_instance_id": e.instance.id}, stop_reason=reason))
     if kind == "interrupted":
-        assert await scope.service.settle_contained(instance_id=e.instance.id, host_id="fixture-host", reason="run-orphaned", attachment_id=None, live_run_ids=frozenset()) == [scope.attempt_id]
+        attachment_id = None
+        if contained_reason == "operator":
+            from datetime import UTC, datetime
+            from uuid import uuid4
+
+            from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
+            from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceMountRow
+
+            attachment_id = uuid4().hex
+            async with e.db.engine.begin() as connection:
+                await connection.run_sync(lambda sync: SpaceAttachmentRow.__table__.create(sync, checkfirst=True))
+                await connection.run_sync(lambda sync: SpaceMountRow.__table__.create(sync, checkfirst=True))
+            async with e.db.sessions.begin() as writer:
+                writer.add(
+                    SpaceAttachmentRow(
+                        id=attachment_id,
+                        incarnation=uuid4().hex,
+                        actor_kind="nonhuman",
+                        actor_id=e.instance.principal.subject_id,
+                        host_id="fixture-host",
+                        container_id="a" * 64,
+                        phase="fenced",
+                        fenced_by_kind="host",
+                        fenced_by_id="fixture-host",
+                        fence_reason=contained_reason,
+                        fenced_at=datetime.now(UTC),
+                    )
+                )
+                await writer.flush()
+                writer.add(SpaceMountRow(attachment_id=attachment_id, space_id=e.instance.home_id, generation=execution.home_generation, alias="home", writable=1))
+                (await writer.get(AgentWorkAttemptRow, scope.attempt_id)).attachment_id = attachment_id
+        assert await scope.service.settle_contained(instance_id=e.instance.id, host_id="fixture-host", reason=contained_reason, attachment_id=attachment_id, live_run_ids=frozenset()) == [scope.attempt_id]
     else:
         await scope.finish(execution, run, settled=True)
     await worker.tick()
@@ -69,6 +100,28 @@ async def test_attempt_notice_delivers_from_actual_terminal_work_event(work_deli
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, item.id)
         assert row.state == "sent" and row.class_ == "interrupt"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("administrator", [False, True])
+async def test_operator_interruption_visibility_at_telegram_transport(work_delivery, monkeypatch, administrator):
+    from deerflow.persistence.user.model import UserRow
+
+    e = work_delivery
+    monkeypatch.setattr("deerflow.config.product_identity.identity_for", lambda _config: {"provider": {"name": "Harbor Support"}})
+    async with e.db.sessions.begin() as writer:
+        (await writer.get(UserRow, e.link.owner_user_id)).system_role = "admin" if administrator else "user"
+    item = await ended(e, "interrupted", contained_reason="operator")
+    await prepare(e, item=item)
+    message(e.channel.bot.request, identity=2802)
+    assert await e.sender.tick() == 1
+    await e.sender.drain()
+    assert not e.dispatch_errors, e.dispatch_errors
+    calls = [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"]
+    assert len(calls) == 1
+    expected = "was closed for maintenance by Harbor Support." if administrator else "was closed for maintenance."
+    assert expected in calls[0].parameters["text"]
+    assert ("Harbor Support" in calls[0].parameters["text"]) is administrator
 
 
 @pytest.mark.asyncio

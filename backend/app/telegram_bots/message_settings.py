@@ -89,7 +89,10 @@ def present(settings, *, link, product, settings_url=None, page="state", notice=
         return button(label, "settings_set", field=field, value=value)
 
     if page == "state":
-        quiet = text("quiet_on", start=clock_text(settings.quiet_start_minute), end=clock_text(settings.quiet_end_minute), zone=settings.timezone) if settings.quiet_enabled else text("quiet_off")
+        zone = settings.timezone
+        if "/" in zone and not zone.startswith("Etc/"):
+            zone = text("quiet_place", zone=zone.rsplit("/", 1)[1].replace("_", " "))
+        quiet = text("quiet_on", start=clock_text(settings.quiet_start_minute), end=clock_text(settings.quiet_end_minute), zone=zone) if settings.quiet_enabled else text("quiet_off")
         body = text(
             "overview",
             value=text("notify_" + settings.notify),

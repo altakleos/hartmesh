@@ -2376,7 +2376,9 @@ Settings closes. Agent avatars share Telegram bot initials and colors.
 In a synth chat, starting a new conversation keeps the synth’s
 memory, files and assignments. After **Confirm** or **Confirm and resume**, the
 decision receipt shows what you chose and when you decided, in your Telegram
-settings timezone. A protected availability notice reveals the assignment after
+settings timezone. A due time on a saved assignment always includes its day.
+Telegram names the provider only for administrators. A protected availability
+notice reveals the assignment after
 you tap **Show**. Starting it requires a separate press.
 
 Every synth has a Telegram setting. Its owner can allow Telegram, prevent forwarding

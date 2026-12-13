@@ -21,14 +21,14 @@ from app.telegram_bots.work_proposal_news import ProposalNews
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_resume_reminders import ResumeReminder
 from app.telegram_bots.work_status_text import STATUS_KEYS
-from app.telegram_bots.work_stop_news import STOP_KEYS, StopNews, prepare_news_clock
+from app.telegram_bots.work_stop_news import STOP_KEYS, NewsClock, StopNews, prepare_news_clock
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.agent_instances.work_contract import WorkCommand
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.spaces.contract import PrincipalRef
-from deerflow.utils.file_io import await_drained
+from deerflow.utils.file_io import await_drained, run_file_io
 
 COMMAND_KEYS = {"work.changed": "edit", "work.cancelled": "cancel", "work.reopened": "reopen", "result.accepted": "accept", "result.changes": "changes_requested", "decision.recorded": "decide"}
 _WORK = ("id", "instance_id", "objective", "creator_id", "revision", "assignment_revision", "status")
@@ -59,6 +59,11 @@ def same_news_origin(previous, current):
     return True
 
 
+@dataclass(frozen=True)
+class InterruptionClock(NewsClock):
+    provider: str | None
+
+
 class WorkNewsReader(WorkDetailsReader):
     def __init__(self, *, work, authority, links, clock=None):
         super().__init__(work=work, authority=authority, links=links)
@@ -71,7 +76,15 @@ class WorkNewsReader(WorkDetailsReader):
             raise ProductSourceRetired() from None
 
     async def prepare_clock(self, link, item):
-        return await prepare_news_clock(self, link, item)
+        clock = await prepare_news_clock(self, link, item)
+        if clock is None or item.payload.get("work_event_intent", {}).get("key") != "interrupted":
+            return clock
+        from deerflow.config.app_config import get_app_config
+        from deerflow.config.product_identity import identity_for
+
+        identity = await run_file_io(lambda: identity_for(get_app_config()))
+        provider = (identity.get("provider") or {}).get("name")
+        return InterruptionClock(clock.settings, clock.zone, clock.now, provider)
 
     async def _read(self, link, item, *, include_detail=True):
         authority = await self._current(link)
@@ -99,7 +112,7 @@ class WorkNewsProjection:
         if self.reminder:
             self.answer = ResumeReminder(link, item)
         self.proposal = ProposalNews(link, item, activation_id=activation_id if origin is not None else None, historical=historical and origin is not None) if item.payload.get("work_event_intent", {}).get("key") == "work.proposed" else None
-        self.notice = AttemptNotice(link, item) if item.payload.get("work_event_intent", {}).get("key") in ATTEMPT_KEYS else None
+        self.notice = AttemptNotice(link, item, provider=getattr(clock, "provider", None)) if item.payload.get("work_event_intent", {}).get("key") in ATTEMPT_KEYS else None
         from app.telegram_bots.work_details import WorkDetailProjection
         from app.telegram_bots.work_view_sources import detail_read
 

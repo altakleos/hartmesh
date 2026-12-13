@@ -88,7 +88,7 @@ class WorkChatRuntime:
         self.assignment_navigation = AssignmentDraftNavigation(self.assignments)
         host.assignment_sources = WorkNewsSources(self.assignments)
         host.assignment_prompt_sources = WorkNewsSources(self.assignment_prompts)
-        self.management = WorkManagementPlans(reader=WorkManagementReader(host.acts), **delivery)
+        self.management = WorkManagementPlans(reader=WorkManagementReader(host.acts, product=host.product_name), **delivery)
         self.management.fixed_refusals = self.saved_refusals
         self.management_edits = WorkManagementEdits(self.management)
         self.command_stops = WorkCommandStops(self)
