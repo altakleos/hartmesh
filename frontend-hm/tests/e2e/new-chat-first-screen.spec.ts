@@ -198,15 +198,20 @@ test(
       await route.fulfill({ response });
     });
     try {
-      await page.goto(conversation, { waitUntil: "domcontentloaded" });
-      await expect(page.getByText(/\| Item \| Count \|/)).toBeVisible();
+      try {
+        await page.goto(conversation, { waitUntil: "domcontentloaded" });
+        await expect(page.getByText(/\| Item \| Count \|/)).toBeVisible();
+      } finally {
+        release();
+      }
+      await expect(page.getByRole("table").getByText("Bolts")).toBeVisible();
+      await expect(page.locator(".katex").first()).toBeVisible();
+      await expect(
+        page.locator("pre").filter({ hasText: "const count = 14;" }).first(),
+      ).toBeVisible();
     } finally {
-      release();
+      // The formatted reply can render before unrelated intercepted chunks finish.
+      await page.unrouteAll({ behavior: "wait" });
     }
-    await expect(page.getByRole("table").getByText("Bolts")).toBeVisible();
-    await expect(page.locator(".katex").first()).toBeVisible();
-    await expect(
-      page.locator("pre").filter({ hasText: "const count = 14;" }).first(),
-    ).toBeVisible();
   },
 );
