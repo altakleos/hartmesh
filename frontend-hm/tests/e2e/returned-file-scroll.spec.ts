@@ -226,19 +226,24 @@ function waitForScrollToSettle(card: Locator) {
         );
         const viewport = region?.parentElement;
         if (!viewport) throw new Error("Conversation viewport is missing");
-        const distanceOnNextFrame = () =>
-          new Promise<number>((resolve) =>
-            requestAnimationFrame(() =>
-              resolve(
-                viewport.scrollHeight -
+        const sampleOnNextFrame = () =>
+          new Promise<{ distance: number; time: number }>((resolve) =>
+            requestAnimationFrame((time) =>
+              resolve({
+                distance:
+                  viewport.scrollHeight -
                   viewport.clientHeight -
                   viewport.scrollTop,
-              ),
+                time,
+              }),
             ),
           );
-        const distance = await distanceOnNextFrame();
-        for (let frame = 1; frame < 15; frame += 1) {
-          if ((await distanceOnNextFrame()) !== distance) return false;
+        const start = await sampleOnNextFrame();
+        let elapsed = 0;
+        for (let frame = 1; frame < 15 || elapsed < 250; frame += 1) {
+          const sample = await sampleOnNextFrame();
+          if (sample.distance !== start.distance) return false;
+          elapsed = sample.time - start.time;
         }
         return true;
       }),
