@@ -107,6 +107,7 @@ function measure(card: Locator) {
       x: rect.x + rect.width / 2,
       y: rect.y + rect.height / 2,
       top: rect.top,
+      bottom: rect.bottom,
       scrollTop: viewport.scrollTop,
       fromBottom:
         viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop,
@@ -136,6 +137,183 @@ async function centerCard(page: Page, card: Locator) {
   const before = await measure(card);
   expect(before.fromBottom).toBeGreaterThanOrEqual(200);
   return before;
+}
+
+async function openNewestFileReply(page: Page) {
+  const files = [
+    file,
+    ...Array.from(
+      { length: 5 },
+      (_, index) => `/mnt/user-data/outputs/stock-sheet-${index + 1}.md`,
+    ),
+  ];
+  const table = [
+    "| Stockroom | Available | Reserved | Check date |",
+    "| --- | ---: | ---: | --- |",
+    ...Array.from(
+      { length: 10 },
+      (_, index) => `| Row ${index + 1}, lower racks | 12 | 5 | Friday |`,
+    ),
+  ].join("\n");
+  mockLangGraphAPI(page, {
+    threads: [
+      {
+        thread_id: MOCK_THREAD_ID,
+        title: "Quarterly stock check",
+        artifacts: files,
+        messages: [
+          {
+            type: "human",
+            id: "stock-question",
+            content: "Prepare the stockroom check sheets.",
+          },
+          {
+            type: "ai",
+            id: "stock-step",
+            content: "",
+            tool_calls: [
+              {
+                id: "write-stock",
+                name: "write_file",
+                args: { path: file, content: "Check the loading racks." },
+              },
+            ],
+          },
+          {
+            type: "tool",
+            id: "stock-step-result",
+            name: "write_file",
+            tool_call_id: "write-stock",
+            content: "Saved the file.",
+          },
+          {
+            type: "ai",
+            id: "stock-answer",
+            content: `The count is ready.\n\n${table}\n\n${paragraph}`,
+            tool_calls: [
+              {
+                id: "present-stock",
+                name: "present_files",
+                args: { filepaths: files },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+  await page.route(`**/api/threads/${MOCK_THREAD_ID}/artifacts**`, (route) =>
+    route.fulfill({
+      contentType: "text/markdown",
+      body: "# Stockroom checks\n\nLeave the loading racks clear.",
+    }),
+  );
+  await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+  const card = page.getByRole("button", { name: /^Open delivery-note\.md,/ });
+  await expect(card).toBeAttached();
+  await expect
+    .poll(async () => (await measure(card)).fromBottom)
+    .toBeLessThanOrEqual(1);
+  return card;
+}
+
+async function scrollBackInNewestReply(page: Page, card: Locator) {
+  const end = await measure(card);
+  await page.mouse.move(end.x, end.viewportTop + end.viewportHeight / 2);
+  const wheelDistance = 250;
+  await page.mouse.wheel(0, -wheelDistance);
+  await expect
+    .poll(async () =>
+      Math.abs(end.scrollTop - (await measure(card)).scrollTop - wheelDistance),
+    )
+    .toBeLessThanOrEqual(1);
+  const before = await measure(card);
+  const actions = page.getByTestId("latest-reply-actions");
+  await expect(actions).toBeAttached();
+  const actionsTop = await actions.evaluate(
+    (row) => row.getBoundingClientRect().top,
+  );
+  expect(actionsTop - before.bottom).toBeGreaterThanOrEqual(200);
+  expect(before.fromBottom).toBeGreaterThanOrEqual(200);
+  return before;
+}
+
+for (const size of [
+  { width: 1280, height: 800 },
+  { width: 1920, height: 1080 },
+]) {
+  for (const activation of ["mouse", "keyboard"] as const) {
+    for (const alreadyOpen of [false, true]) {
+      test(
+        `${alreadyOpen ? "reopening" : "opening"} a file in the latest reply preserves its place at ${size.width} with ${activation}`,
+        { tag: "@file-dock" },
+        async ({ page }) => {
+          await page.setViewportSize(size);
+          const card = await openNewestFileReply(page);
+          const view = page.getByTestId("returned-file-view");
+          const close = view.getByRole("button", {
+            name: "Close",
+            exact: true,
+          });
+          if (alreadyOpen) {
+            const width = (await measure(card)).width;
+            await card.press("Enter");
+            await expect(close).toBeFocused();
+            await expect
+              .poll(async () => width - (await measure(card)).width)
+              .toBeGreaterThanOrEqual(439);
+          }
+          const before = await scrollBackInNewestReply(page, card);
+          // Locator clicks can scroll a clipped card into view before pressing it.
+          await card.evaluate((button) => {
+            button.addEventListener(
+              "click",
+              () => button.setAttribute("data-file-pressed", "true"),
+              { once: true },
+            );
+          });
+          if (activation === "mouse") {
+            expect(
+              await card.evaluate(
+                (button, { x, y }) =>
+                  button.contains(document.elementFromPoint(x, y)),
+                { x: before.x, y: before.y },
+              ),
+            ).toBe(true);
+            await page.mouse.click(before.x, before.y);
+          } else {
+            await card.evaluate((button: HTMLElement) =>
+              button.focus({ preventScroll: true }),
+            );
+            await page.keyboard.press("Enter");
+            await expect(close).toBeFocused();
+          }
+          await expect(card).toHaveAttribute("data-file-pressed", "true");
+          await expect(view).toBeVisible();
+          if (alreadyOpen) {
+            await page.evaluate(
+              () =>
+                new Promise<void>((resolve) => {
+                  requestAnimationFrame(() =>
+                    requestAnimationFrame(() => resolve()),
+                  );
+                }),
+            );
+            expect((await measure(card)).scrollTop).toBe(before.scrollTop);
+          } else {
+            await expect
+              .poll(async () => before.width - (await measure(card)).width)
+              .toBeGreaterThanOrEqual(439);
+            await expect
+              .poll(async () =>
+                Math.abs((await measure(card)).top - before.top),
+              )
+              .toBeLessThanOrEqual(24);
+          }
+        },
+      );
+    }
+  }
 }
 
 for (const size of [
