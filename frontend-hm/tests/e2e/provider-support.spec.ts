@@ -205,6 +205,18 @@ for (const surface of [
         },
       }),
     );
+    if (surface.path === "/workspace/synths") {
+      await page.route("**/api/agent-instances?*", (route) =>
+        route.fulfill({
+          json: {
+            instances: [],
+            synths: { allowed: 8, in_use: 0, per_user: 3, mine: 0 },
+            unfinished: [],
+            loaded_at: "2026-01-01T12:00:00Z",
+          },
+        }),
+      );
+    }
     await page.route("**/api/telegram-bots", (route) =>
       route.fulfill({
         json: {

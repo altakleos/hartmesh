@@ -71,37 +71,40 @@ test("puts Attention, Chats, Synths, Files and Scheduled tasks in order, and not
   expect(screen.queryByText("AI employees")).toBeNull();
   expect(screen.queryByText("Agents")).toBeNull();
 });
-test("keeps Synths and Attention reachable while synths are held for another reason", () => {
+test("keeps Synths and Attention reachable without a Synths explanation while paused", () => {
   state.agents.execution = "unavailable";
   state.agents.reason = "operator-hold";
   show();
   expect(
     screen.getByRole("link", { name: /Synths/ }).getAttribute("href"),
   ).toBe("/workspace/synths");
+  expect(screen.queryByText("Synths are not available right now.")).toBeNull();
   expect(
-    screen.getAllByText("Synths are not available right now.").length,
-  ).toBeGreaterThan(0);
+    screen.getByRole("link", { name: /Synths/ }).querySelector('[role="img"]'),
+  ).toBeNull();
   expect(screen.getByRole("link", { name: /Attention/ })).toBeDefined();
 });
 test.each(["loading", "unknown", "disabled"])(
-  "keeps Attention reachable without a count and greys Synths out when %s",
+  "keeps both entries reachable without a count when %s",
   (mode) => {
     state.agents.isLoading = mode === "loading";
     state.agents.known = mode !== "unknown";
     if (mode === "disabled") state.agents.enabled = false;
     show();
-    expect(screen.queryByRole("link", { name: /Synths/ })).toBeNull();
+    expect(
+      screen.getByRole("link", { name: /Synths/ }).getAttribute("href"),
+    ).toBe("/workspace/synths");
     expect(screen.getByRole("link", { name: "Attention" })).toBeDefined();
     expect(screen.queryByLabelText("3 waiting for your reply")).toBeNull();
     expect(
       screen
-        .getByRole("button", { name: /Synths/ })
+        .getByRole("link", { name: /Synths/ })
         .getAttribute("aria-disabled"),
-    ).toBe("true");
+    ).toBeNull();
   },
 );
 test.each(["none allowed", "agents-none"])(
-  "greys Synths out and says they are not offered: %s",
+  "opens Synths without a menu explanation when they are not offered: %s",
   (mode) => {
     if (mode === "none allowed") state.agents.synths.allowed = 0;
     else {
@@ -110,8 +113,10 @@ test.each(["none allowed", "agents-none"])(
     }
     state.notices = { newForMe: 2, ownerless: 0 };
     show();
-    expect(screen.queryByRole("link", { name: /Synths/ })).toBeNull();
-    expect(screen.getByText("Synths are not offered here.")).toBeDefined();
+    expect(
+      screen.getByRole("link", { name: /Synths/ }).getAttribute("href"),
+    ).toBe("/workspace/synths");
+    expect(screen.queryByText("Synths are not offered here.")).toBeNull();
     expect(screen.queryByLabelText("2 new")).toBeNull();
   },
 );

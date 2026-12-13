@@ -16,10 +16,12 @@ import { cn } from "@/lib/utils";
 export function ProviderSupportLink({
   provider,
   supportURL,
+  label,
   className = "control-target inline-flex max-w-full items-center [overflow-wrap:anywhere]",
 }: {
   provider?: string | null;
   supportURL?: string | null;
+  label?: string;
   className?: string;
 }) {
   const { t } = useI18n();
@@ -32,9 +34,10 @@ export function ProviderSupportLink({
       rel="noopener noreferrer"
       referrerPolicy="no-referrer"
     >
-      {provider
-        ? t.workspace.providerSupport(provider)
-        : t.workspace.contactSupport}
+      {label ??
+        (provider
+          ? t.workspace.providerSupport(provider)
+          : t.workspace.contactSupport)}
     </a>
   ) : null;
 }
@@ -89,6 +92,7 @@ function isStorageReason(
 export function ExecutionNotice({
   reason,
   message,
+  memberHelp,
   administrator,
   provider,
   supportURL,
@@ -99,6 +103,7 @@ export function ExecutionNotice({
 }: {
   reason: StorageReason | ExecutionReason | null;
   message?: string;
+  memberHelp?: string;
   administrator: boolean;
   provider?: string | null;
   supportURL?: string | null;
@@ -186,7 +191,7 @@ export function ExecutionNotice({
             )}
           </>
         ) : (
-          <p>{t.agentInstances.unavailable.askAdmin}</p>
+          <p>{memberHelp ?? unavailable.askAdmin}</p>
         ))}
     </div>
   );

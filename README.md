@@ -121,6 +121,8 @@ For a legacy Shared directory, preserve its private `.shared-state` folder
 together with Shared storage and the publication database when backing up or restoring.
 
 [Synths](docs/AGENT_EXECUTION.md) have their own persistent storage and a brief.
+A synth card opens the synth from anywhere on the card. Open **Share several**
+under **Mine** to add or remove people on several shared synths at once.
 A private synth is for its owner. The owner of a shared synth can give colleagues
 access. A shared synth can keep working for those colleagues while it has no owner. The opt-in management
 API supports inspection, generation-checked rename and instance conversations.

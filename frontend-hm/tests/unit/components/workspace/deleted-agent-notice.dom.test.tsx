@@ -35,11 +35,9 @@ test("a clearing notice refreshes actual feature counts every fifteen seconds fo
   state.query = "deleted=Researcher&clearing=1";
   rs.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   const view = show();
-  expect(
-    screen.getByText(
-      "Researcher was deleted. Its files are still being cleared; this takes a few minutes and needs nothing from you.",
-    ),
-  ).toBeDefined();
+  expect(screen.getByRole("status").textContent).toBe(
+    "Researcher was deleted. Its files are still being cleared; this takes a few minutes and needs nothing from you.",
+  );
   expect(view.invalidations).toHaveBeenCalledTimes(1);
   await act(async () => {
     await rs.advanceTimersByTimeAsync(180_000);

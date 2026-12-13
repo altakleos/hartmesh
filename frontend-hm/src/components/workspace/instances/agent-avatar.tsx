@@ -12,25 +12,17 @@ export function AgentAvatar({
   className?: string;
 }) {
   const { t } = useI18n();
-  const { initials, color } = pictureOf(instance.name, instance.id);
-  const label = t.synths.avatar.label;
+  const { initials } = pictureOf(instance.name, instance.id);
   return (
     <span
+      role="img"
+      aria-label={t.synths.avatar.label}
       className={cn(
-        "relative inline-flex size-10 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white",
+        "bg-accent text-primary inline-flex size-10 shrink-0 items-center justify-center rounded-xl text-sm font-semibold",
         className,
       )}
-      style={{ backgroundColor: color }}
     >
       <span aria-hidden>{initials}</span>
-      <span
-        role="img"
-        aria-label={label}
-        title={label}
-        className="bg-foreground text-background absolute -right-1 -bottom-1 rounded px-1 text-[10px] leading-4"
-      >
-        {t.agentInstances.marker.ai}
-      </span>
     </span>
   );
 }

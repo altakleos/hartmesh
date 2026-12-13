@@ -13,6 +13,13 @@ for (const mode of ["name_or_address", "prefix", "exact"] as const) {
       test.setTimeout(90_000);
       const state = await setupAgents(page, {
         instance: agent({ sharing: "shared" }),
+        extraSynths: [
+          agent({
+            id: "b".repeat(32),
+            name: "Checklist reviewer",
+            sharing: "shared",
+          }),
+        ],
       });
       state.feature.people_search = mode;
       await page.route("**/api/v1/auth/users?**", (route) => {
@@ -36,7 +43,10 @@ for (const mode of ["name_or_address", "prefix", "exact"] as const) {
       });
 
       await page.goto("/workspace/synths");
-      await page.getByRole("checkbox", { name: "Select Researcher" }).check();
+      await page.getByRole("button", { name: "Share several" }).click();
+      await page
+        .getByRole("checkbox", { name: "Researcher", exact: true })
+        .check();
       await page.getByRole("button", { name: "Share", exact: true }).click();
 
       const field = page.getByRole("combobox", { name: "Add people" });
@@ -52,7 +62,7 @@ for (const mode of ["name_or_address", "prefix", "exact"] as const) {
         "inputmode",
         mode === "name_or_address" ? "text" : "email",
       );
-      await field.focus();
+      await field.evaluate((element) => element.focus({ preventScroll: true }));
 
       for (const width of [320, 360, 375, 768, 1280]) {
         await page.setViewportSize({ width, height: width < 768 ? 640 : 800 });

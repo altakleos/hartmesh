@@ -46,7 +46,7 @@ test.describe("Sidebar navigation", () => {
     ).toBeVisible();
   });
 
-  test("Synths button is disabled with a hover tooltip when agent_instances is off", async ({
+  test("Synths opens the availability explanation from an ordinary sidebar link", async ({
     page,
   }) => {
     mockLangGraphAPI(page);
@@ -68,34 +68,23 @@ test.describe("Sidebar navigation", () => {
     await page.goto("/workspace/chats/new");
 
     const sidebar = page.locator("[data-sidebar='sidebar']");
-    // Chats remains a real link; Synths is no longer a navigable link.
     await expect(sidebar.locator("a[href='/workspace/chats']")).toBeVisible({
       timeout: 15_000,
     });
-    await expect(sidebar.locator("a[href='/workspace/synths']")).toHaveCount(0);
-
-    // The disabled Synths button is rendered and announces its disabled state.
-    const button = sidebar.getByRole("button", { name: "Synths" });
-    await expect(button).toHaveAttribute("aria-disabled", "true");
-    // Its reason arrives with the features, which replace the first rendering.
-    await expect(button).toHaveAttribute("aria-describedby", /.+/);
-
-    // The button itself has pointer-events suppressed; force the hover so the
-    // event reaches the wrapping tooltip-trigger span that surfaces the tooltip.
-    await button.hover({ force: true });
+    const link = sidebar.getByRole("link", { name: "Synths", exact: true });
+    await expect(link).toBeVisible();
+    await expect(link).not.toHaveAttribute("aria-disabled");
+    await expect(link).not.toHaveAttribute("aria-describedby");
+    await link.hover();
     const reason = "Synths are not available right now.";
-    await expect(page.getByText(reason).first()).toBeVisible({
-      timeout: 5_000,
-    });
-
-    // Keyboard/screen-reader users get the reason too: the disabled entry
-    // stays in the tab order (focusable) and is wired to a visually-hidden
-    // description rather than relying on the hover-only tooltip.
-    const describedById = await button.getAttribute("aria-describedby");
-    expect(describedById).toBeTruthy();
-    await expect(page.locator(`#${describedById}`)).toHaveText(reason);
-    await button.focus();
-    await expect(button).toBeFocused();
+    await expect(page.getByText(reason)).toHaveCount(0);
+    await link.evaluate((element: HTMLElement) =>
+      element.focus({ preventScroll: true }),
+    );
+    await expect(link).toBeFocused();
+    await page.keyboard.press("Enter");
+    await page.waitForURL("**/workspace/synths");
+    await expect(page.getByText(reason, { exact: true })).toBeVisible();
   });
 
   test(

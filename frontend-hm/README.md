@@ -162,6 +162,15 @@ src/
 - Environment validation can be skipped with `SKIP_ENV_VALIDATION=1` (useful for Docker)
 - Backend API URLs are optional; nginx proxy is used by default in development
 
+## Synth workflows
+
+### Synth interface components
+
+The synth list keeps Mine and Shared with me independently readable. A synth
+card is one link in the list and one native checkbox target in multi-share mode.
+The selection bar sits outside the scrolling list. The restricted provider
+wording and support link use the signed-in person's system role.
+
 ## License
 
 MIT License. See [LICENSE](../LICENSE) for details.

@@ -50,12 +50,11 @@ for (const [locale, label] of [
   ["en-US", "Synths"],
   ["zh-CN", "Synth"],
 ] as const) {
-  it(`localizes the list breadcrumb in ${locale}`, () => {
+  it(`localizes the plain list title in ${locale}`, () => {
     state.path = "/workspace/synths";
     renderHeader({}, locale);
-    expect(screen.getByRole("link", { name: label }).getAttribute("href")).toBe(
-      "/workspace/synths",
-    );
+    expect(screen.getByText(label)).toBeDefined();
+    expect(screen.queryByRole("link", { name: label })).toBeNull();
   });
 }
 it("a synth's page returns to the list instead of the internal route", () => {

@@ -1,8 +1,9 @@
 # AGENTS.md
 
-Product code lives in `frontend-hm/`; `CLAUDE.md` imports this guide. Never import
-from the pinned upstream `../frontend/`; port deliberately. HTTP/SSE/WebSocket
-and `../contracts/` define the backend boundary; see [isolation](../docs/FRONTEND_ISOLATION.md).
+`CLAUDE.md` imports this guide. Build in `frontend-hm/`. Never import from
+pinned `../frontend/`; port deliberately. HTTP, SSE, WebSocket and `../contracts/`
+are the backend boundary. [Isolation](../docs/FRONTEND_ISOLATION.md) and
+[synth workflows](README.md#synth-workflows).
 
 Management UI uses `useCustomerAdministration()` from `/api/features`, keyed by
 account ID and role, with missing flags denied. Private skill management requires

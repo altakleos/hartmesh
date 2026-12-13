@@ -579,8 +579,17 @@ export interface Translations {
       mineEmpty: string;
       sharedEmpty: string;
       failed: string;
+      retry: string;
+      loading: string;
+      support: string;
+      unavailableHelp: (provider: string) => string;
+      askAdministrator: string;
+      noStorageMember: string;
+      paused: string;
+      pausedHelp: (provider: string) => string;
+      pausedHelpMember: string;
       deleted: (name: string) => string;
-      deletedClearing: (name: string) => string;
+      filesClearing: string;
       companyLink: (
         inUse: number,
         allowed: number,
@@ -596,15 +605,20 @@ export interface Translations {
       handedBy: (person: string, date: string) => string;
       assignedBy: (person: string, date: string) => string;
       assignedByProvider: (date: string) => string;
+      assignedWithoutActor: (date: string) => string;
       new: string;
       paused: string;
       working: string;
-      select: (name: string) => string;
     };
     select: {
       count: (count: number) => string;
       share: string;
-      clear: string;
+      start: string;
+      title: string;
+      description: string;
+      privateCard: string;
+      none: string;
+      cancel: string;
       tooMany: string;
     };
     share: {
