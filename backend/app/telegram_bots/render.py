@@ -44,7 +44,7 @@ def _first_line(template: str, values: dict[str, Any]) -> dict[str, Any]:
             continue
         while len(_format(template, first_values, html=False)) > FIRST_LINE_MAX and len(str(first_values[name])) > 1:
             excess = len(_format(template, first_values, html=False)) - FIRST_LINE_MAX
-            first_values[name] = _clip(str(first_values[name]), max(1, len(str(first_values[name])) - excess), at_word=name == "objective")
+            first_values[name] = _clip(str(first_values[name]), max(1, len(str(first_values[name])) - excess), at_word=name in {"objective", "task"})
     return first_values
 
 
@@ -78,6 +78,8 @@ def _render(
     texts = catalog(locale)
     template = texts[key]  # Missing keys are always an error, including gated lines.
     variants = forms(locale).get(key, {})
+    if key == "scheduled.failed" and not values.get("time"):
+        template = variants["no_time"]
     if key in {"refused.files_full", "file.files_full"} and values.get("reader_is_manager") is not True:
         template, variants = texts[key + "_ask"], forms(locale)[key + "_ask"]
     vocabulary = words(locale)

@@ -701,6 +701,7 @@ class ScheduledTaskRepository:
                 row.status = status
                 if not keep_pause_marker:
                     row.last_error = last_error
+            previous_due_at = row.next_run_at
             row.next_run_at = _coerce_datetime(next_run_at)
             row.last_run_at = _coerce_datetime(last_run_at)
             previous_notice = row.web_notice
@@ -711,6 +712,7 @@ class ScheduledTaskRepository:
                     "sequence": row.last_occurrence_seq,
                     "error": last_error,
                     "finished_at": coerce_iso(finished_at),
+                    "scheduled_for": coerce_iso(previous_due_at or finished_at),
                 }
                 record_failure(row, when=finished_at)
             if previous_status != "paused" and row.status == "paused" and last_error and last_error.startswith(UNSCHEDULABLE_ERROR_PREFIX) and (unrecorded_scheduled_failure or (occurrence is not None and occurrence.trigger == "scheduled")):

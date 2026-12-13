@@ -69,6 +69,7 @@ def page_address(
     thread_id: str | None = None,
     work_id: str | None = None,
     request_id: str | None = None,
+    task_id: str | None = None,
     target: tuple[str, str] | None = None,
     permissions: str | None = None,
     ceilings: frozenset[str] | None = None,
@@ -110,7 +111,7 @@ def page_address(
     if key == "web.timezone":
         return workspace(settings="channels")
     if key == "web.scheduled":
-        return workspace("/scheduled-tasks")
+        return workspace("/scheduled-tasks", task_id=task_id) if task_id else workspace("/scheduled-tasks")
     if key == "web.account":
         return workspace(settings="account")
     if key == "web.request":

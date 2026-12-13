@@ -10,10 +10,12 @@ from sqlalchemy import select
 from app.telegram_bots.links import _snapshot
 from app.telegram_bots.pages import page_address
 from app.telegram_bots.producer import Outbox
+from app.telegram_bots.settings import format_time
 from app.telegram_bots.token_pattern import TOKEN_IN_TEXT
 from deerflow.persistence.channel_connections.model import ChannelConnectionRow
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramPersonSettingsRow
+from deerflow.utils.time import coerce_iso
 
 SCHEDULED_NOTICE_KEYS = frozenset({"scheduled.failed", "scheduled.paused"})
 _TEXT_PART_FIELDS = frozenset(
@@ -33,6 +35,28 @@ _TEXT_PART_FIELDS = frozenset(
         "protect_content",
     }
 )
+
+
+def _due_time(value):
+    if type(value) is not str or len(value) > 40:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
+def scheduled_notice_values(values, settings, *, now):
+    """Format a captured due time with the recipient's current preferences."""
+    due = _due_time(values.get("due_at"))
+    return {**values, "time": format_time(due, settings, now=now)} if due is not None else values
+
+
+def _valid_values(key, values):
+    if type(values) is not dict or type(values.get("task")) is not str:
+        return False
+    return set(values) == {"task"} or (key == "scheduled.failed" and set(values) == {"task", "due_at"} and _due_time(values["due_at"]) is not None)
 
 
 def valid_scheduled_notice(item, part, link, *, config):
@@ -55,16 +79,18 @@ def valid_scheduled_notice(item, part, link, *, config):
         or set(source) != {"key", "values"}
         or type(source["key"]) is not str
         or source["key"] not in SCHEDULED_NOTICE_KEYS
-        or type(source["values"]) is not dict
-        or set(source["values"]) != {"task"}
-        or type(source["values"]["task"]) is not str
+        or not _valid_values(source["key"], source["values"])
     ):
         return False
     button = part.get("url_button")
     if button is None:
         return True
-    expected_url = page_address("web.scheduled", link, public_base_url=config.public_base_url)
-    return expected_url is not None and button == {"page": "web.scheduled", "url": expected_url}
+    # Messages already queued may link to the list without a task selection.
+    for selection in (task_id, None):
+        expected = page_address("web.scheduled", link, task_id=selection, public_base_url=config.public_base_url)
+        if expected is not None and button == {"page": "web.scheduled", "url": expected}:
+            return True
+    return False
 
 
 def scheduled_notice_observer(session_factory, config):
@@ -123,9 +149,12 @@ async def _enqueue_scheduled_notice(session, task, occurrence, previous, *, conf
     key = "scheduled.paused" if is_pause else "scheduled.failed"
     identity = occurrence.id if occurrence is not None else stamp
     digest = sha256(f"{task.id}\0{identity}\0{key}\0{link.binding_generation}".encode()).hexdigest()
-    title = re.sub(TOKEN_IN_TEXT, "…", task.title)
-    part = {"kind": "text", "source_ref": {"key": key, "values": {"task": title}}}
-    url = page_address("web.scheduled", link, public_base_url=config.public_base_url)
+    title = re.sub(TOKEN_IN_TEXT, "…", " ".join(task.title.split()))
+    values = {"task": title}
+    if not is_pause:
+        values["due_at"] = coerce_iso(occurrence.scheduled_for) if occurrence is not None else (task.unrecorded_scheduled_failure or {}).get("scheduled_for", coerce_iso(when))
+    part = {"kind": "text", "source_ref": {"key": key, "values": values}}
+    url = page_address("web.scheduled", link, task_id=task.id, public_base_url=config.public_base_url)
     if url and "\\" not in url and not re.search(TOKEN_IN_TEXT, url):
         part["url_button"] = {"page": "web.scheduled", "url": url}
     await outbox.add(
