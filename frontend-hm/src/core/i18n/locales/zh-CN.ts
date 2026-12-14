@@ -636,6 +636,13 @@ export function createZhCN(product: string): Translations {
         `${name} 会记住它在每个对话和任务中了解到的内容，并可能在与任何共享对象（无论现在还是以后）交谈时用到这些内容。它的下一位所有者将能查看这些记忆。`,
       avatar: { label: "Synth" },
       sharing: { private: "私有", shared: "共享" },
+      firstOffer: {
+        question: "你经常需要做这类事吗？",
+        description:
+          "Synth 是一位 AI 同事，有自己的名字、职责说明、记忆和文件。它能记住上一次对话中的内容。",
+        create: "创建 Synth",
+        dismiss: "暂不",
+      },
       list: {
         title: "Synth",
         description:

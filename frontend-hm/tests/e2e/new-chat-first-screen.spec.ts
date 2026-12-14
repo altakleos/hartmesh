@@ -184,34 +184,48 @@ test(
       ],
     });
     const conversation = `/workspace/chats/${MOCK_THREAD_ID}`;
+    // Find the renderer's hashed script through an ordinary navigation.
+    const [renderer] = await Promise.all([
+      page.waitForResponse(async (response) => {
+        if (
+          !response.ok() ||
+          response.request().resourceType() !== "script" ||
+          !new URL(response.url()).pathname.includes("/_next/static/chunks/")
+        ) {
+          return false;
+        }
+        return (await response.text()).includes(
+          "conversation-file-import-receipt",
+        );
+      }),
+      page.goto(conversation, { waitUntil: "domcontentloaded" }),
+    ]);
+    const table = page.getByRole("table");
+    await expect(table.getByText("Bolts")).toBeVisible();
+
+    let rendererRequested = false;
     let release!: () => void;
     const releaseRenderer = new Promise<void>((resolve) => {
       release = resolve;
     });
-    await page.route("**/_next/static/chunks/*.js", async (route) => {
-      const response = await route.fetch();
-      if (
-        (await response.text()).includes("conversation-file-import-receipt")
-      ) {
-        await releaseRenderer;
-      }
-      await route.fulfill({ response });
+    await page.route(renderer.url(), async (route) => {
+      rendererRequested = true;
+      await releaseRenderer;
+      await route.continue();
     });
+
     try {
-      try {
-        await page.goto(conversation, { waitUntil: "domcontentloaded" });
-        await expect(page.getByText(/\| Item \| Count \|/)).toBeVisible();
-      } finally {
-        release();
-      }
-      await expect(page.getByRole("table").getByText("Bolts")).toBeVisible();
-      await expect(page.locator(".katex").first()).toBeVisible();
-      await expect(
-        page.locator("pre").filter({ hasText: "const count = 14;" }).first(),
-      ).toBeVisible();
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await expect.poll(() => rendererRequested).toBe(true);
+      await expect(page.getByText(/\| Item \| Count \|/)).toBeVisible();
+      await expect(table).toHaveCount(0);
     } finally {
-      // The formatted reply can render before unrelated intercepted chunks finish.
-      await page.unrouteAll({ behavior: "wait" });
+      release();
     }
+    await expect(table.getByText("Bolts")).toBeVisible();
+    await expect(page.locator(".katex").first()).toBeVisible();
+    await expect(
+      page.locator("pre").filter({ hasText: "const count = 14;" }).first(),
+    ).toBeVisible();
   },
 );

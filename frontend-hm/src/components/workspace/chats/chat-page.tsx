@@ -54,7 +54,11 @@ import {
   hasFinalAgentAnswer,
   useNewestAgentRun,
 } from "@/core/agent-instances/newest-run";
-import { agentBlock, hasCeiling } from "@/core/agent-instances/presentation";
+import {
+  agentBlock,
+  canOfferFirstSynth,
+  hasCeiling,
+} from "@/core/agent-instances/presentation";
 import { filesFull } from "@/core/agent-instances/refusals";
 import { isOwner } from "@/core/agent-instances/synths";
 import { useConversationSharing } from "@/core/artifacts/conversation-sharing";
@@ -81,6 +85,7 @@ import { useLocalSettings, useThreadSettings } from "@/core/settings";
 import { subagentBatchesKey } from "@/core/subagent-batches";
 import type { AgentTarget } from "@/core/telegram-bots/web-pages";
 import { useFirstReply } from "@/core/threads/first-reply";
+import { useFirstSynthOffer } from "@/core/threads/first-synth-offer";
 import {
   useBranchThread,
   useThreadMetadata,
@@ -100,6 +105,7 @@ import { ConversationFilesContext } from "./conversation-files";
 import { ConversationPeople } from "./conversation-people";
 import { ConversationPrivacy } from "./conversation-privacy";
 import { FilesStateNotice } from "./files-state-notice";
+import { FirstSynthOffer } from "./first-synth-offer";
 import { InstanceRunNotice } from "./instance-run-notice";
 import { PausedSynthNotice } from "./paused-synth-notice";
 import { useSpecificChatMode } from "./use-chat-mode";
@@ -147,7 +153,10 @@ export default function ChatPage() {
     },
     [threadId],
   );
-  const resumeFocus = useCallback(() => setComposerFocus(threadId), [threadId]);
+  const focusComposer = useCallback(
+    () => setComposerFocus(threadId),
+    [threadId],
+  );
   const finishComposerFocus = useCallback(
     () =>
       setComposerFocus((current) => (current === threadId ? null : current)),
@@ -193,6 +202,20 @@ export default function ChatPage() {
   });
   const binding = identity.agent;
   const legacyCapabilities = identity.legacyCapabilities;
+  const ordinaryOwnedChat =
+    !isNewThread &&
+    !isMock &&
+    legacyCapabilities &&
+    !binding &&
+    !threadMetadata.data?.metadata?.agent_name &&
+    !!user &&
+    (locallyCreated.current === threadId ||
+      threadMetadata.data?.owner_user_id === user.id);
+  const lead = useFirstSynthOffer(
+    user?.id,
+    threadId,
+    ordinaryOwnedChat && canOfferFirstSynth(feature, user?.permissions),
+  );
   const branchThread = useBranchThread();
   const [composerMounted, setComposerMounted] = useState(false);
   useSpecificChatMode();
@@ -728,6 +751,20 @@ export default function ChatPage() {
                             >
                               <MessageList
                                 sentTurn={sentTurn}
+                                firstSynthOffer={
+                                  lead.visible && (
+                                    <FirstSynthOffer
+                                      create={() => {
+                                        if (lead.rememberAnswer())
+                                          router.push("/workspace/synths/new");
+                                      }}
+                                      dismiss={() => {
+                                        if (lead.rememberAnswer())
+                                          focusComposer();
+                                      }}
+                                    />
+                                  )
+                                }
                                 activeRunId={activeRunId}
                                 activeRunStartedAt={activeRunStartedAt}
                                 agentTarget={agentTarget}
@@ -915,7 +952,7 @@ export default function ChatPage() {
                                 refresh={async () => {
                                   await resident.refresh();
                                 }}
-                                onResumed={resumeFocus}
+                                onResumed={focusComposer}
                               />
                             )}
                             {prefilled?.thread === threadId &&

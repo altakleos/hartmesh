@@ -568,6 +568,12 @@ export interface Translations {
     memoryNoticeOwnerless: (name: string) => string;
     avatar: { label: string };
     sharing: { private: string; shared: string };
+    firstOffer: {
+      question: string;
+      description: string;
+      create: string;
+      dismiss: string;
+    };
     list: {
       title: string;
       description: string;

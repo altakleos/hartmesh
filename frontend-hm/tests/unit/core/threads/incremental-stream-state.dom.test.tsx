@@ -1,7 +1,7 @@
 import type { Message } from "@langchain/langgraph-sdk";
-import { expect, rs, test } from "@rstest/core";
+import { afterEach, expect, rs, test } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 
 import { I18nContext } from "@/core/i18n/context";
@@ -42,6 +42,8 @@ const streamMockState = rs.hoisted(() => {
 });
 
 const existingMessage = streamMockState.existingMessage;
+
+afterEach(cleanup);
 
 rs.mock("@langchain/langgraph-sdk/react", () => ({
   useStream: (options: StreamOptions) => {
