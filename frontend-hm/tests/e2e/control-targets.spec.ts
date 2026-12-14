@@ -470,7 +470,11 @@ test.describe("360px workspace layout", () => {
         ],
         [
           "/workspace/scheduled-tasks",
-          page.getByRole("heading", { name: "Scheduled tasks" }),
+          page.getByRole("heading", {
+            name: "Scheduled tasks",
+            exact: true,
+            level: 1,
+          }),
         ],
       ] as const;
       const measurements: Record<
