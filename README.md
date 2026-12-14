@@ -454,6 +454,8 @@ the list on wider screens. Use **Download** at the foot to save the file or
 **More** for the actions you can take. Browser Back returns to the selected row
 and folder. The current folder and file are part of the address. Text, Markdown,
 PDFs, pictures, sound and video can be previewed from the file's page.
+Screen readers can jump to **Files**, the current folder, or the open file
+using the page's main heading.
 
 In a synth's Files tab, use **Locations** to reach the other places you can
 open. Searches in that tab filter the current folder.

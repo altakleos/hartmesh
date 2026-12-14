@@ -54,6 +54,8 @@ test(
       route.fulfill({ json: { files: [], count: 0, truncated: false } }),
     );
     await page.goto("/workspace/files?tab=unknown");
+    const pageHeading = page.getByRole("heading", { level: 1 });
+    await expect(pageHeading).toHaveText(["Files"]);
     const personal = page.getByRole("tab", { name: "My files" });
     const shared = page.getByRole("tab", { name: "Company shared" });
     const synths = page.getByRole("tab", { name: "Synths" });
@@ -69,11 +71,13 @@ test(
     await page.keyboard.press("ArrowRight");
     await expect(shared).toBeFocused();
     await expect(shared).toHaveAttribute("aria-selected", "true");
+    await expect(pageHeading).toHaveText(["Files"]);
     await expect(page.getByText("Nothing is shared yet.")).toBeVisible();
     await page.goBack();
     await expect(personal).toHaveAttribute("aria-selected", "true");
     await pressControl(page, synths);
     await expect(synths).toHaveAttribute("aria-selected", "true");
+    await expect(pageHeading).toHaveText(["Files"]);
     await expect(
       page.getByText("Each synth keeps its own files.", { exact: false }),
     ).toBeVisible();
@@ -93,6 +97,7 @@ test(
     await expect(
       page.getByRole("heading", { name: "North", exact: true }),
     ).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(["North"]);
     await expect(
       page.getByRole("navigation", { name: "Where this folder is" }),
     ).toBeVisible();
@@ -108,6 +113,9 @@ test(
     await expect(
       page.getByRole("region", { name: "Contents of the file" }),
     ).toContainText("The example budget is ready.");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText([
+      testFile,
+    ]);
     if (page.viewportSize()!.width < 1024) {
       await expect(
         page.getByRole("link", { name: "Back to North" }),
@@ -189,6 +197,9 @@ for (const width of [360, 1024, 1280]) {
         exact: true,
       });
       await expect(heading).toBeFocused();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText([
+        testFile,
+      ]);
       if (width === 360) {
         await expect(row).toBeHidden();
       } else {
@@ -199,6 +210,9 @@ for (const width of [360, 1024, 1280]) {
       }
       await page.reload();
       await expect(heading).toBeVisible();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText([
+        testFile,
+      ]);
       await page.goBack();
       await expect(row).toBeFocused();
       await expect

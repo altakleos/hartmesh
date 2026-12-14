@@ -220,6 +220,7 @@ function FolderPath({
 type FileListProps = {
   place: Exclude<FilesPlace, "synths">;
   folder: string;
+  folderIsPageHeading?: boolean;
   scope: string;
   files: readonly WorkspaceFileRow[];
   filePath: string | null;
@@ -241,6 +242,7 @@ type FileListProps = {
 export function WorkspaceFilesList({
   place,
   folder,
+  folderIsPageHeading,
   scope,
   files,
   filePath,
@@ -263,6 +265,7 @@ export function WorkspaceFilesList({
   const personal = place === "personal";
   const root = personal ? copy.personal : copy.company;
   const title = folder ? (folder.split("/").at(-1) ?? root) : root;
+  const Heading = folderIsPageHeading ? "h1" : "h2";
   const ready = !loading && !failure && !notice && !missing;
   const { container, heading, view, save } = useBrowserHistory(
     place,
@@ -380,7 +383,7 @@ export function WorkspaceFilesList({
       }
       className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 sm:px-6"
     >
-      <h1
+      <Heading
         ref={heading}
         tabIndex={-1}
         className={cn(
@@ -389,7 +392,7 @@ export function WorkspaceFilesList({
         )}
       >
         {title}
-      </h1>
+      </Heading>
       {folder && <FolderPath folder={folder} place={place} />}
       <p className="text-muted-foreground flex items-center gap-2 pt-3 pb-2 text-sm">
         <Audience aria-hidden className="size-4 shrink-0" />

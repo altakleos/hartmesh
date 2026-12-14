@@ -229,6 +229,18 @@ function FileGone({ place, close }: { place: FileArea; close: () => void }) {
   );
 }
 
+function FileLoading() {
+  const { t } = useI18n();
+  return (
+    <>
+      <h1 className="sr-only">{t.files.pageTitle}</h1>
+      <p role="status" className="p-4">
+        {t.common.loading}
+      </p>
+    </>
+  );
+}
+
 export default function FilesPage() {
   const { t, locale } = useI18n();
   const copy = workspaceFilesTranslations(locale);
@@ -323,13 +335,16 @@ export default function FilesPage() {
     openFile,
     closeFile,
   };
+  const hasBackLink = hasFile || Boolean(folder);
+  const loadingFolder = Boolean(folder) && !hasFile && !browserProtocol.settled;
   const backStyle =
     "control-target inline-flex min-w-0 items-center gap-1 px-2 text-sm font-semibold wrap-anywhere";
   return (
     <WorkspaceContainer className="h-full min-h-0 max-md:[--control-target-size:44px]">
       <WorkspaceHeader
+        titleAsHeading
         backLink={
-          hasFile || folder ? (
+          hasBackLink ? (
             <>
               {hasFile && (
                 <Link
@@ -378,6 +393,11 @@ export default function FilesPage() {
         }
       />
       <WorkspaceBody>
+        {hasBackLink && (denied || place === "synths" || loadingFolder) && (
+          <h1 className="sr-only">
+            {denied || place === "synths" ? t.files.pageTitle : folderName}
+          </h1>
+        )}
         {denied && place !== "synths" ? (
           <FilesColumns
             place={place}
@@ -416,9 +436,7 @@ export default function FilesPage() {
               folder === null ? (
                 <FileGone place={place} close={closeFile} />
               ) : (
-                <p role="status" className="p-4">
-                  {t.common.loading}
-                </p>
+                <FileLoading />
               )
             }
           />
@@ -676,6 +694,7 @@ function MyFiles({
         <WorkspaceFilesList
           place="personal"
           folder={folder}
+          folderIsPageHeading={!!folder && !hasFile}
           scope={scope}
           files={rows}
           filePath={filePath}
@@ -719,9 +738,7 @@ function MyFiles({
             working={publish.isPending}
           />
         ) : loading ? (
-          <p role="status" className="p-4">
-            {t.common.loading}
-          </p>
+          <FileLoading />
         ) : (
           <FileGone place="personal" close={closeFile} />
         )
@@ -947,6 +964,7 @@ function SharedFiles({
           <WorkspaceFilesList
             place="shared"
             folder={folder}
+            folderIsPageHeading={!!folder && !hasFile}
             scope={scope}
             files={rows}
             filePath={filePath}
@@ -1014,9 +1032,7 @@ function SharedFiles({
             }
           />
         ) : loading ? (
-          <p role="status" className="p-4">
-            {t.common.loading}
-          </p>
+          <FileLoading />
         ) : (
           <FileGone place="shared" close={closeFile} />
         )
