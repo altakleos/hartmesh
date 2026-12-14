@@ -1049,6 +1049,7 @@ export function TelegramSetupDialog({ target }: { target: AgentTarget }) {
   return (
     <Dialog
       open
+      historyEntry={false}
       onOpenChange={(open) => {
         if (!open) closeTelegramSetup();
       }}

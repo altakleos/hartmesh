@@ -1613,6 +1613,7 @@ test.describe("Telegram synth bots", () => {
       .getByRole("button", { name: strings.policy.offConfirm.button })
       .click();
     await expect.poll(() => state.policy).toBe("off");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await page.goto(DEEP_LINK);
     await expect(instanceRow(page)).toContainText(
       strings.state.notAllowed({ name: "Mira" }),
