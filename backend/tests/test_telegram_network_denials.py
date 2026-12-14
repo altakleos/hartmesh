@@ -97,7 +97,8 @@ async def test_manager_dropped_denial_explains_how_to_request_access_without_a_c
         await drain(e)
     messages = [call.parameters for call in e.request.calls if call.endpoint == "sendMessage"]
     assert len(messages) == 2
-    assert "allow the site when asked" in messages[-1]["text"] and "permanent list" in messages[-1]["text"]
+    assert "allow the site when asked" in messages[-1]["text"]
+    assert messages[-1]["text"].endswith("To have a site allowed for good, ask an administrator.")
     assert "reply_markup" not in messages[-1] or not messages[-1]["reply_markup"]["inline_keyboard"]
 
 
