@@ -62,6 +62,7 @@ export function useInstanceTelegram(instance: SynthDetail) {
   return {
     telegram,
     bot,
+    readingBots: list.isLoading,
     view,
     block,
     companySetupNeeded:

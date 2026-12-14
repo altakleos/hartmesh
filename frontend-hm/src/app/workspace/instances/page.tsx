@@ -275,10 +275,13 @@ function InstanceContent({
     focusAfterHandOver.current = false;
     document.getElementById("synth-page-name")?.focus({ preventScroll: true });
   }, [current, focusAfterHandOver, tab]);
-  const settingsSection =
-    address.section === "people" && current.sharing === "private"
-      ? null
-      : address.section;
+  const unavailableSection =
+    (address.section === "people" && current.sharing === "private") ||
+    (address.section === "memory" && !isOwner(current)) ||
+    (address.section === "connections" &&
+      isOwner(current) &&
+      !feature.connections);
+  const settingsSection = unavailableSection ? null : address.section;
   const settingsScreen = !!settingsSection && narrow;
   const [selectedTab, setSelectedTab] = useState(tab);
   const [resumeFrom, setResumeFrom] = useState<{
@@ -396,6 +399,13 @@ function InstanceContent({
               briefFailed={definition.isError}
               refreshBrief={() => void definition.refetch()}
               section={settingsSection}
+              onUnavailableSection={() => {
+                window.history.replaceState(
+                  null,
+                  "",
+                  synthURL(current.id, { tab: "settings" }),
+                );
+              }}
               onHandedOver={() => {
                 focusAfterHandOver.current = true;
                 window.history.replaceState(

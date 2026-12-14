@@ -272,19 +272,21 @@ export function SettingsTab({
   refreshBrief,
   section = null,
   onHandedOver,
+  onUnavailableSection,
 }: {
   brief?: string;
   briefFailed?: boolean;
   refreshBrief?: () => void;
   section?: SettingsSection | null;
   onHandedOver?: () => void;
+  onUnavailableSection?: () => void;
 }) {
   const actions = useLifecycleActions();
   const { instance } = actions;
   const { t, locale } = useI18n();
   const copy = synthSettingsTranslations(locale);
   const feature = useAgentInstances();
-  const { telegram, bot } = useInstanceTelegram(instance);
+  const { telegram, bot, readingBots } = useInstanceTelegram(instance);
   const narrow = useIsMobile(1024);
   const owner = isOwner(instance);
   const shared = instance.sharing === "shared";
@@ -308,6 +310,12 @@ export function SettingsTab({
   const blockId = useId();
   const paused = instance.status === "suspended";
   const pauseAction = paused ? "restore" : "suspend";
+  const unavailableTelegram =
+    selected === "telegram" && telegram.known && !readingBots && !hasTelegram;
+
+  useLayoutEffect(() => {
+    if (unavailableTelegram) onUnavailableSection?.();
+  }, [onUnavailableSection, unavailableTelegram]);
 
   useLayoutEffect(() => {
     if (lastSection.current === selected) return;

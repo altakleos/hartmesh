@@ -351,6 +351,41 @@ for (const [query, title] of [
 }
 
 test(
+  "an old address for an unavailable section keeps the Settings rows accessible",
+  { tag: tags },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    const state = await setup(page, agent({ name, sharing: "private" }));
+    const tab = page.getByRole("tab", { name: "Settings", exact: true });
+    await page.goto(`${settings}&section=people`);
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    await expect(sectionRow(page, "people")).toHaveCount(0);
+    await expect(
+      page.getByText("This is a private synth.", { exact: false }).last(),
+    ).toBeVisible();
+    state.instance = agent({
+      name,
+      access: "shared",
+      owner_id: COLLEAGUE.id,
+      shared_count: 2,
+    });
+    await page.goto(`${settings}&section=memory`);
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    await expect(sectionRow(page, "memory")).toHaveCount(0);
+    await expect(sectionRow(page, "people")).toBeVisible();
+    state.feature.telegram = {
+      enabled: false,
+      bots: "unavailable",
+      reason: "disabled",
+    };
+    await page.goto(`${settings}&section=telegram`);
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    await expect(sectionRow(page, "people")).toBeVisible();
+    await expect(sectionRow(page, "telegram")).toHaveCount(0);
+  },
+);
+
+test(
   "Rename validates the field and restores focus after saving",
   { tag: tags },
   async ({ page }) => {
