@@ -91,7 +91,7 @@ export function WorkspacePersonalFileDetail({
   } | null>(null);
   const more = useRef<HTMLButtonElement>(null);
   const undo = useRef<HTMLButtonElement>(null);
-  const companyCopy = useRef<HTMLAnchorElement>(null);
+  const sharedFileLink = useRef<HTMLAnchorElement>(null);
   const focusOnClose = useRef<"undo" | "copy" | null>(null);
   const focusAfterInlineShare = useRef(false);
   const receipt =
@@ -127,7 +127,7 @@ export function WorkspacePersonalFileDetail({
   useLayoutEffect(() => {
     if (!focusAfterInlineShare.current) return;
     focusAfterInlineShare.current = false;
-    companyCopy.current?.focus({ preventScroll: true });
+    sharedFileLink.current?.focus({ preventScroll: true });
   }, [receipt]);
 
   function refreshPersonal() {
@@ -270,7 +270,7 @@ export function WorkspacePersonalFileDetail({
     return (
       <Button variant="outline" asChild>
         <Link
-          ref={companyCopy}
+          ref={sharedFileLink}
           href={workspaceFileHref("shared", parentFolder(path), path)}
           scroll={false}
         >
@@ -507,7 +507,7 @@ export function WorkspacePersonalFileDetail({
           focusOnClose.current === "undo"
             ? undo.current
             : focusOnClose.current === "copy"
-              ? companyCopy.current
+              ? sharedFileLink.current
               : null;
         focusOnClose.current = null;
         if (target) {
