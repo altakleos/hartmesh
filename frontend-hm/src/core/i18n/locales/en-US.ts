@@ -1,4 +1,4 @@
-export { createEnUS, enUS, scheduledTaskOverviewEnglish } from "./en-US-base";
+export { createEnUS, enUS } from "./en-US-base";
 
 export const synthSettingsEnUS = {
   empty: "Empty",

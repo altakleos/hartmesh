@@ -111,6 +111,7 @@ rs.mock("@/core/scheduled-tasks/hooks", () => {
 import ScheduledTasksPage from "@/app/workspace/scheduled-tasks/page";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
+import { scheduledTaskOverviewTranslations } from "@/core/i18n/locales/scheduled-task-overview";
 
 function renderPage() {
   return render(
@@ -146,9 +147,12 @@ describe("scheduled tasks page when the scheduler is not running", () => {
 
     const notice = screen.getByTestId("scheduler-off-notice");
     expect(notice.textContent).toContain(
-      enUS.scheduledTasks.overview.schedulerCopy.disabled_by_configuration,
+      scheduledTaskOverviewTranslations("en-US").schedulerCopy
+        .disabled_by_configuration,
     );
-    expect(notice.textContent).toContain(enUS.scheduledTasks.overview.askAdmin);
+    expect(notice.textContent).toContain(
+      scheduledTaskOverviewTranslations("en-US").askAdmin,
+    );
   });
 
   it("distinguishes a scheduler that is turned on but not running", () => {
@@ -167,11 +171,14 @@ describe("scheduled tasks page when the scheduler is not running", () => {
     // Title and body from the same branch: a page that exists to end a status
     // contradiction must not open one of its own.
     expect(notice.textContent).toContain(
-      enUS.scheduledTasks.overview.schedulerCopy.not_running,
+      scheduledTaskOverviewTranslations("en-US").schedulerCopy.not_running,
     );
-    expect(notice.textContent).toContain(enUS.scheduledTasks.overview.askAdmin);
+    expect(notice.textContent).toContain(
+      scheduledTaskOverviewTranslations("en-US").askAdmin,
+    );
     expect(notice.textContent).not.toContain(
-      enUS.scheduledTasks.overview.schedulerCopy.disabled_by_configuration,
+      scheduledTaskOverviewTranslations("en-US").schedulerCopy
+        .disabled_by_configuration,
     );
   });
 
@@ -189,15 +196,19 @@ describe("scheduled tasks page when the scheduler is not running", () => {
 
     const notice = screen.getByTestId("scheduler-off-notice");
     expect(notice.textContent).toContain(
-      enUS.scheduledTasks.overview.schedulerCopy.unavailable,
+      scheduledTaskOverviewTranslations("en-US").schedulerCopy.unavailable,
     );
-    expect(notice.textContent).toContain(enUS.scheduledTasks.overview.askAdmin);
+    expect(notice.textContent).toContain(
+      scheduledTaskOverviewTranslations("en-US").askAdmin,
+    );
   });
 
   it("replaces the next time with the stopped state", () => {
     renderPage();
     const row = screen.getByTestId("scheduled-task-item-task-1");
-    expect(row.textContent).toContain(enUS.scheduledTasks.overview.notRunning);
+    expect(row.textContent).toContain(
+      scheduledTaskOverviewTranslations("en-US").notRunning,
+    );
     expect(row.textContent).not.toContain("Next:");
   });
 
@@ -222,7 +233,7 @@ describe("scheduled tasks page when the scheduler is not running", () => {
       };
       renderPage();
       expect(screen.getByTestId("scheduler-off-notice").textContent).toContain(
-        enUS.scheduledTasks.overview.askAdmin,
+        scheduledTaskOverviewTranslations("en-US").askAdmin,
       );
       expect(screen.queryByRole("link", { name: /Depot Tools/ })).toBeNull();
       cleanup();
@@ -235,7 +246,7 @@ describe("scheduled tasks page when the scheduler is not running", () => {
         screen.getByRole("link", { name: /Depot Tools/ }).getAttribute("href"),
       ).toBe("https://support.example.test/");
       expect(
-        screen.queryByText(enUS.scheduledTasks.overview.askAdmin),
+        screen.queryByText(scheduledTaskOverviewTranslations("en-US").askAdmin),
       ).toBeNull();
     },
   );

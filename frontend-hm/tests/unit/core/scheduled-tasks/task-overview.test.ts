@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 
-import { createEnUS } from "@/core/i18n/locales/en-US";
-import { createZhCN } from "@/core/i18n/locales/zh-CN";
+import { scheduledTaskOverviewTranslations } from "@/core/i18n/locales/scheduled-task-overview";
 import {
   describeTaskSchedule,
   scheduleClock,
@@ -119,8 +118,8 @@ describe("Scheduled task state", () => {
 });
 
 describe("Scheduled task calendar and cadence", () => {
-  const english = createEnUS("Depot Desk").scheduledTasks.overview;
-  const chinese = createZhCN("Depot Desk").scheduledTasks.overview;
+  const english = scheduledTaskOverviewTranslations("en-US");
+  const chinese = scheduledTaskOverviewTranslations("zh-CN");
   it.each([
     ["0 8 * * *", "Every day at 8:00 AM"],
     ["0 7 * * 1,2,3,4,5", "Every weekday at 7:00 AM"],

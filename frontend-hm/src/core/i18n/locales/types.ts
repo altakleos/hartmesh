@@ -1,5 +1,4 @@
 import type { connectionsEn } from "./connections-en";
-import type { scheduledTaskOverviewEnglish } from "./en-US";
 
 export interface StorageUnavailableTranslations {
   serverNotReady: string;
@@ -1650,7 +1649,6 @@ export interface Translations {
 
   // Scheduled tasks
   scheduledTasks: {
-    overview: typeof scheduledTaskOverviewEnglish;
     quota: {
       count: (count: number, limit: number) => string;
       atLimit: string;

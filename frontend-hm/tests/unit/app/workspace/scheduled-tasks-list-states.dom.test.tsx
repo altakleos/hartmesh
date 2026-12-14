@@ -90,6 +90,7 @@ import ScheduledTasksPage from "@/app/workspace/scheduled-tasks/page";
 import { GatewayApiError } from "@/core/api/errors";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
+import { scheduledTaskOverviewTranslations } from "@/core/i18n/locales/scheduled-task-overview";
 import type { ScheduledTask } from "@/core/scheduled-tasks/types";
 
 function renderPage() {
@@ -191,7 +192,7 @@ describe("Scheduled task list states", () => {
       })),
     ];
     renderPage();
-    const copy = enUS.scheduledTasks.overview;
+    const copy = scheduledTaskOverviewTranslations("en-US");
     expect(screen.getByText(`${count} of 20`)).toBeTruthy();
     expect(
       screen.getByText(
@@ -211,7 +212,7 @@ describe("Scheduled task list states", () => {
     ).toBe(true);
   });
 
-  const messages = enUS.scheduledTasks.overview.pageRefusal;
+  const messages = scheduledTaskOverviewTranslations("en-US").pageRefusal;
   it.each([
     ["task_running", {}, messages.task_running],
     ["run_queued", {}, messages.run_queued],
@@ -232,7 +233,7 @@ describe("Scheduled task list states", () => {
       {},
       messages.other(enUS.pages.appName, "an administrator"),
     ],
-    ["task_not_found", {}, enUS.scheduledTasks.overview.taskGone],
+    ["task_not_found", {}, scheduledTaskOverviewTranslations("en-US").taskGone],
   ] as const)("announces the safe refusal for %s", (code, params, text) => {
     reader.role = "member";
     selectActiveTask();

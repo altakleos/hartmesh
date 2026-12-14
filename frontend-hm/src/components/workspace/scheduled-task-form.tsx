@@ -12,6 +12,7 @@ import {
   type ScheduleValue,
 } from "@/components/workspace/scheduled-task-schedule-input";
 import { useI18n } from "@/core/i18n/hooks";
+import { scheduledTaskOverviewTranslations } from "@/core/i18n/locales/scheduled-task-overview";
 import { storedScheduleSpec } from "@/core/scheduled-tasks/cron";
 import {
   useCreateScheduledTask,
@@ -32,7 +33,7 @@ export function ScheduledTaskForm({
   limit: string | null;
   onSaved: (task: ScheduledTask) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const copy = t.scheduledTasks;
   const task = editing ?? source;
   const created = useCreateScheduledTask();
@@ -43,7 +44,10 @@ export function ScheduledTaskForm({
   );
   const [target, setTarget] = useState(task?.thread_id ?? conversation ?? "");
   const [title, setTitle] = useState(
-    editing?.title ?? (source ? copy.overview.copyTitle(source.title) : ""),
+    editing?.title ??
+      (source
+        ? scheduledTaskOverviewTranslations(locale).copyTitle(source.title)
+        : ""),
   );
   const [prompt, setPrompt] = useState(task?.prompt ?? "");
   const [error, setError] = useState<string | null>(null);

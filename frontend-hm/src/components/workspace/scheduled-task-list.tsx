@@ -13,6 +13,10 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/core/i18n/hooks";
 import {
+  scheduledTaskOverviewTranslations,
+  type ScheduledTaskOverviewCopy,
+} from "@/core/i18n/locales/scheduled-task-overview";
+import {
   describeTaskSchedule,
   scheduleDay,
   scheduleClock,
@@ -23,10 +27,6 @@ import {
 import type { ScheduledTask } from "@/core/scheduled-tasks/types";
 import { cn } from "@/lib/utils";
 
-type OverviewCopy = ReturnType<
-  typeof useI18n
->["t"]["scheduledTasks"]["overview"];
-
 function cap(value: string, locale: string) {
   return value.charAt(0).toLocaleUpperCase(locale) + value.slice(1);
 }
@@ -34,7 +34,7 @@ function cap(value: string, locale: string) {
 export function taskTimeFormat(
   task: ScheduledTask,
   locale: string,
-  copy: OverviewCopy,
+  copy: ScheduledTaskOverviewCopy,
 ) {
   const deviceZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
   let zone = task.timezone || "UTC";
@@ -75,7 +75,7 @@ export function ScheduledTaskList({
   onOpen: (task: ScheduledTask, element: HTMLButtonElement) => void;
 }) {
   const { t, locale } = useI18n();
-  const copy = t.scheduledTasks.overview;
+  const copy = scheduledTaskOverviewTranslations(locale);
   const grouped = taskGroups(tasks);
   const [finishedCount, setFinishedCount] = useState(5);
   const awaiting = useRef<string | null>(null);

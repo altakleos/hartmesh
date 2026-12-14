@@ -24,6 +24,10 @@ import {
   taskTimeFormat,
 } from "@/components/workspace/scheduled-task-list";
 import { useI18n } from "@/core/i18n/hooks";
+import {
+  scheduledTaskOverviewTranslations,
+  type ScheduledTaskOverviewCopy,
+} from "@/core/i18n/locales/scheduled-task-overview";
 import { parseCron } from "@/core/scheduled-tasks/cron";
 import { scheduledTaskErrorReason } from "@/core/scheduled-tasks/presentation";
 import {
@@ -37,11 +41,9 @@ import type {
 import { pathOfThread } from "@/core/threads/utils";
 import { cn } from "@/lib/utils";
 
-type Copy = ReturnType<typeof useI18n>["t"]["scheduledTasks"]["overview"];
-
 function explainFailure(
   error: string | null | undefined,
-  copy: Copy,
+  copy: ScheduledTaskOverviewCopy,
   product: string,
   provider: string | undefined,
 ) {
@@ -128,8 +130,8 @@ export function TaskOverviewActions({
   focusOpen: RefObject<HTMLAnchorElement | null>;
   focusResume: RefObject<HTMLButtonElement | null>;
 }) {
-  const { t } = useI18n();
-  const copy = t.scheduledTasks.overview;
+  const { t, locale } = useI18n();
+  const copy = scheduledTaskOverviewTranslations(locale);
   const state = taskState(task);
   const open =
     state === "running" ||
@@ -231,7 +233,7 @@ export function ScheduledTaskDetails({
   provider?: string;
 }) {
   const { t, locale } = useI18n();
-  const copy = t.scheduledTasks.overview;
+  const copy = scheduledTaskOverviewTranslations(locale);
   const { day, clock, when, place } = taskTimeFormat(task, locale, copy);
   const [showPrompt, setShowPrompt] = useState(false);
   const [promptOverflow, setPromptOverflow] = useState(false);

@@ -49,6 +49,7 @@ import { useAuth } from "@/core/auth/AuthProvider";
 import { useDocumentTitle, useFeatures } from "@/core/features";
 import { selectScheduledTaskLimit } from "@/core/features/api";
 import { useI18n } from "@/core/i18n/hooks";
+import { scheduledTaskOverviewTranslations } from "@/core/i18n/locales/scheduled-task-overview";
 import { useProductIdentity } from "@/core/product/context";
 import {
   useAcknowledgeScheduledTaskNotice,
@@ -108,12 +109,13 @@ function SchedulerNotice({
   details?: boolean;
   children?: ReactNode;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { user } = useAuth();
   const identity = useProductIdentity();
   const provider =
     user?.system_role === "admin" ? identity?.provider : undefined;
-  const { schedulerCopy: copy, askAdmin } = t.scheduledTasks.overview;
+  const { schedulerCopy: copy, askAdmin } =
+    scheduledTaskOverviewTranslations(locale);
   if (state.state === "running") return null;
   const description = details
     ? {
@@ -164,7 +166,7 @@ export default function ScheduledTasksPage() {
   const identity = useProductIdentity();
   const administrator = user?.system_role === "admin";
   const provider = administrator ? identity?.provider?.name : undefined;
-  const copy = t.scheduledTasks.overview;
+  const copy = scheduledTaskOverviewTranslations(locale);
   const params = useSearchParams();
   const taskId = params.get("task") ?? params.get("task_id");
   const conversation = params.get("conversation") ?? params.get("thread_id");
@@ -966,7 +968,8 @@ function Refusal({
   retry: () => void;
 }) {
   const { locale, t } = useI18n();
-  const { pageRefusal: copy, ...overview } = t.scheduledTasks.overview;
+  const { pageRefusal: copy, ...overview } =
+    scheduledTaskOverviewTranslations(locale);
   const code = error instanceof GatewayApiError ? error.code : "";
   const params = error instanceof GatewayApiError ? error.params : {};
   const generic = () =>
