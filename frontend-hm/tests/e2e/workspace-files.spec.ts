@@ -62,9 +62,8 @@ test(
     await expect(personal).toHaveAttribute("aria-selected", "true");
     await expect(synths).toBeVisible();
     await expect(page.getByText("Locations", { exact: true })).toHaveCount(0);
-    await expect(
-      page.getByRole("link", { name: new RegExp(testFile) }),
-    ).toBeVisible();
+    const personalFile = page.getByRole("link", { name: new RegExp(testFile) });
+    await expect(personalFile).toBeVisible();
     await personal.evaluate((element) =>
       element.focus({ preventScroll: true }),
     );
@@ -75,6 +74,7 @@ test(
     await expect(page.getByText("Nothing is shared yet.")).toBeVisible();
     await page.goBack();
     await expect(personal).toHaveAttribute("aria-selected", "true");
+    await expect(personalFile).toBeVisible();
     await pressControl(page, synths);
     await expect(synths).toHaveAttribute("aria-selected", "true");
     await expect(pageHeading).toHaveText(["Files"]);
