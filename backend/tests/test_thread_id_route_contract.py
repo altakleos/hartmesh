@@ -7,6 +7,8 @@ Two complementary guards:
    route handler that declares a ``thread_id`` parameter annotates it
    ``ThreadId`` — this is what prevents new routes from silently landing
    with a raw ``str`` again (the suggestions/thread_runs/threads gaps).
+   The optional shared-conversation query preserves the same validation
+   whenever a value is supplied.
 2. A runtime sweep hitting every ``{thread_id}`` route with a non-canonical
    ID and asserting a 422 whose error location names ``thread_id``.
 
@@ -42,7 +44,7 @@ _ROUTE_DECORATOR_RE = re.compile(r"router\.(get|post|delete|put|patch|websocket)
 
 
 def _iter_route_handlers(path: Path):
-    """Yield (handler_name, has_thread_id_param, annotation) for route handlers."""
+    """Yield (handler_name, annotation) for route handlers with thread_id."""
     tree = ast.parse(path.read_text())
     for node in ast.walk(tree):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -62,9 +64,25 @@ def test_every_thread_id_route_handler_uses_canonical_type():
         for handler, annotation in _iter_route_handlers(path):
             if handler in STATIC_WHITELIST:
                 continue
-            if annotation != "ThreadId":
+            expected = "ThreadId"
+            if (path.stem, handler) == ("shared_conversations", "mine"):
+                expected = "ThreadId | None"
+            if annotation != expected:
                 violations.append(f"{path.name}:{handler} -> {annotation!r}")
     assert not violations, "route handlers with non-canonical thread_id:\n" + "\n".join(violations)
+
+
+def test_shared_conversations_filter_validates_optional_thread_id():
+    from app.gateway.routers import shared_conversations
+
+    app = make_authed_test_app()
+    app.include_router(shared_conversations.router)
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get("/api/shared-conversations/mine", params={"thread_id": BAD_THREAD_ID})
+
+    assert response.status_code == 422
+    assert any(error["loc"] == ["query", "thread_id"] for error in response.json()["detail"])
 
 
 def _collect_thread_id_routes():
