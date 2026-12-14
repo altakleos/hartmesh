@@ -78,7 +78,7 @@ def edit_and_answer(page, session, origin, thread_id, decision, read_policy, evi
             time.sleep(0.2)
 
     def send(text):
-        composer = page.get_by_placeholder("How can I assist you today?", exact=True)
+        composer = page.get_by_role("textbox", name="Message", exact=True)
         composer.fill(text, timeout=30_000)
         with post_response(stream) as submitted:
             page.get_by_role("button", name="Send", exact=True).click(timeout=30_000)
@@ -97,8 +97,9 @@ def edit_and_answer(page, session, origin, thread_id, decision, read_policy, evi
     expect(transcript.get_by_text(ORIGINAL_REPLY, exact=True)).to_be_visible(timeout=60_000)
     wait_success(source_run)
     transcript.get_by_text(ORIGINAL, exact=True).hover()
-    transcript.get_by_role("button", name="Edit and rerun", exact=True).click()
-    editor = transcript.locator("textarea")
+    edit_label = "Edit my message and ask again"
+    transcript.get_by_role("button", name=edit_label, exact=True).click()
+    editor = transcript.get_by_role("textbox", name=edit_label, exact=True)
     expect(editor).to_have_value(ORIGINAL)
     editor.fill(EDITED)
     with post_response(stream) as rerun, post_response(endpoint + "/runs/edit-regenerate/prepare") as prepared_edit:
@@ -170,23 +171,33 @@ def edit_and_answer(page, session, origin, thread_id, decision, read_policy, evi
         expect(decision_reply).to_have_count(1, timeout=30_000)
         expect(decision_reply).to_be_visible()
         if read_effect:
-            answer_row = transcript.locator("[data-assistant-turn]").filter(has=page.get_by_text(DECISION_REPLY, exact=True))
-            expect(answer_row).to_have_count(1)
-            # The workspace change badge also names the edited file. The
-            # presented artifact has its own titled card and download action.
-            title = page.locator('[data-slot="card-title"]').get_by_text(DECISION_ARTIFACT, exact=True)
-            file_card = answer_row.locator('[data-slot="card"]').filter(has=title)
+            reply_group = transcript.locator("[data-message-group-index]").filter(has=page.get_by_text(DECISION_REPLY, exact=True))
+            expect(reply_group).to_have_count(1)
+            # The current presentation may group the reply's returned files
+            # separately from its text. They still precede its reply actions.
+            open_label = f"Open {DECISION_ARTIFACT}, Text document"
+            open_file = page.get_by_role("button", name=open_label, exact=True)
+            file_row = transcript.get_by_role("listitem").filter(has=open_file)
             if decision == "allow_temporary":
-                expect(file_card).to_have_count(1, timeout=30_000)
-                expect(file_card).to_be_visible()
-                download = file_card.get_by_role("link", name="Download", exact=True)
-                expect(download).to_be_visible()
-                href = urlsplit(download.get_attribute("href") or "")
+                expect(file_row).to_have_count(1, timeout=30_000)
+                expect(file_row.get_by_role("button", name=open_label, exact=True)).to_be_visible()
+                file_group = file_row.locator("xpath=ancestor::*[@data-message-group-index][1]")
+                actions_group = transcript.locator("[data-message-group-index]").filter(has=page.get_by_test_id("latest-reply-actions"))
+                reply_index = int(reply_group.get_attribute("data-message-group-index"))
+                file_index = int(file_group.get_attribute("data-message-group-index"))
+                actions_index = int(actions_group.get_attribute("data-message-group-index"))
+                assert reply_index <= file_index <= actions_index
+                with page.expect_download() as received:
+                    file_row.get_by_role("button", name=f"Download {DECISION_ARTIFACT}", exact=True).click()
+                download = received.value
+                href = urlsplit(download.url)
                 assert href.path == f"{endpoint}/artifacts/mnt/user-data/outputs/{DECISION_ARTIFACT}"
                 assert href.query == "download=true"
+                assert download.suggested_filename == DECISION_ARTIFACT
+                assert download.path().read_bytes() == b"approved once\n"
                 shows_presentation = True
             else:
-                expect(file_card).to_have_count(0)
+                expect(file_row).to_have_count(0)
                 expect(transcript.get_by_text(DECISION_ARTIFACT, exact=True)).to_have_count(0)
                 shows_presentation = False
     except AssertionError:

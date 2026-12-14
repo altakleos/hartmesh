@@ -32,7 +32,7 @@ class AttachmentBrowser:
 
     def submit(self, endpoint, name, content):
         self.page.goto(f"{self.origin}/workspace/chats/{self.thread}", wait_until="domcontentloaded")
-        attach = self.page.get_by_role("button", name=f"Attach a file for {self.agent['name']}", exact=True)
+        attach = self.page.get_by_role("button", name="Attach", exact=True)
         expect(attach).to_be_enabled(timeout=30000)
 
         def request_seen(request):
@@ -50,8 +50,9 @@ class AttachmentBrowser:
         self.page.on("request", request_seen)
         self.page.on("response", response_seen)
         attach.click()
+        dialog = self.page.get_by_role("dialog", name=f"Attach a file for {self.agent['name']}", exact=True)
         with self.page.expect_file_chooser() as chooser:
-            self.page.get_by_role("menuitem", name="Upload from device", exact=True).click()
+            dialog.get_by_role("button", name=re.compile(r"^Choose a file or take a photo\b")).click()
         with self.page.expect_request(lambda request: urlsplit(request.url).path == endpoint and request.method == "POST", timeout=20000) as sent:
             chooser.value.set_files({"name": name, "mimeType": "text/plain", "buffer": content})
         (operation,) = parse_qs(urlsplit(sent.value.url).query)["operation_id"]
