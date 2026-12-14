@@ -35,7 +35,7 @@ export function browserOperations(features: FeaturesResponse) {
 }
 export function useBrowserProtocol() {
   const result = useFeatures((features) => ({
-    operations: browserOperations(features),
+    ...browserOperations(features),
     ordinary: features.file_browser?.storage_mode === "ordinary",
   }));
   return {
@@ -44,8 +44,8 @@ export function useBrowserProtocol() {
     ordinary: result.data?.ordinary === true,
     supports: (source: BrowserArea, operation: string) =>
       !result.isError &&
-      Array.isArray(result.data?.operations?.[source]) &&
-      result.data.operations[source].includes(operation),
+      Array.isArray(result.data?.[source]) &&
+      result.data[source].includes(operation),
     refresh: result.refetch,
   };
 }
