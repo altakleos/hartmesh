@@ -168,7 +168,7 @@ test("ordinary skill archives produce rich views through real owner APIs and too
   };
   expect(features.file_browser.storage_mode).toBe("ordinary");
   expect(features.file_browser.operations.shared).toContain("select");
-  expect(features.file_browser.operations.shared).not.toContain("remove");
+  expect(features.file_browser.operations.shared).toContain("remove");
   const permissions = features.customer_administration;
   expect(permissions.local_skill_management).toBe(true);
   expect(permissions.plugin_management).toBe(false);
