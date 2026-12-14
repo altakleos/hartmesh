@@ -502,11 +502,7 @@ export default function ScheduledTasksPage() {
     </Button>
   );
   const moreMenu = task && menu && (
-    <Dialog
-      open
-      workspaceHistory
-      onOpenChange={(open) => !open && setMenu(null)}
-    >
+    <Dialog open onOpenChange={(open) => !open && setMenu(null)}>
       <DialogContent
         returnFocus={more}
         className="overflow-y-auto"
