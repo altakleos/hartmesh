@@ -31,6 +31,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { takeWorkspaceDialogDepth } from "@/components/ui/dialog-history";
 import { useSidebar } from "@/components/ui/sidebar";
 import { useArtifacts } from "@/components/workspace/artifacts/context";
 import { useMaybeBrowserView } from "@/components/workspace/browser-view/context";
@@ -231,6 +232,12 @@ export function ConversationHeader({
     close();
     action();
   };
+  const openDestination = (destination: string) => {
+    const replacesMenu = takeWorkspaceDialogDepth() > 0;
+    close();
+    if (replacesMenu) router.replace(destination);
+    else router.push(destination);
+  };
 
   return (
     <>
@@ -380,9 +387,7 @@ export function ConversationHeader({
                   detail={
                     synthWorking ? t.agentInstances.chat.alsoWorking : undefined
                   }
-                  onClick={() =>
-                    openPanel(() => router.push(synthURL(binding.id)))
-                  }
+                  onClick={() => openDestination(synthURL(binding.id))}
                 >
                   {copy.openSynth(binding.name)}
                 </ConversationActionRow>
@@ -456,10 +461,8 @@ export function ConversationHeader({
                       : undefined
                   }
                   onClick={() =>
-                    openPanel(() =>
-                      router.push(
-                        `/workspace/scheduled-tasks?thread_id=${encodeURIComponent(threadId)}`,
-                      ),
+                    openDestination(
+                      `/workspace/scheduled-tasks?thread_id=${encodeURIComponent(threadId)}`,
                     )
                   }
                 >
