@@ -221,7 +221,9 @@ test("bounded files stay scoped and usable across supported image pairings", asy
       if (currentGateway)
         expect(features.file_browser?.operations.shared).toContain("remove");
       else
-        expect(features.file_browser?.operations.shared).not.toContain("remove");
+        expect(features.file_browser?.operations.shared).not.toContain(
+          "remove",
+        );
     }
     const csrf = (await context.cookies()).find(
       (x) => x.name === "csrf_token",
