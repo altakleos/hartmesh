@@ -2,6 +2,7 @@ import { defineConfig, devices } from "@playwright/test";
 
 const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3000";
 const skipWebServer = process.env.PLAYWRIGHT_SKIP_WEB_SERVER === "1";
+const useExistingBuild = process.env.PLAYWRIGHT_USE_EXISTING_BUILD === "1";
 const productGatewayPort = process.env.E2E_PRODUCT_GATEWAY_PORT ?? "3019";
 const productGatewayURL = `http://127.0.0.1:${productGatewayPort}`;
 const phoneViewport = { width: 360, height: 640 };
@@ -54,8 +55,9 @@ export default defineConfig({
           env: { E2E_PRODUCT_GATEWAY_PORT: productGatewayPort },
         },
         {
-          command:
-            "./node_modules/.bin/next build && ./node_modules/.bin/next start",
+          command: useExistingBuild
+            ? "./node_modules/.bin/next start"
+            : "./node_modules/.bin/next build && ./node_modules/.bin/next start",
           url: baseURL,
           reuseExistingServer: !process.env.CI,
           timeout: 120_000,

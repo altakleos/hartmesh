@@ -104,9 +104,12 @@ export function ScheduledTaskScheduleInput({
   const [parts, setParts] = useState<CronParts>(
     () => parseCron(initialCron).parts,
   );
-  const [timezone, setTimezone] = useState<string>(
-    () => initial.timezone || detectBrowserTimezone(),
-  );
+  const hasDeviceDefault = useRef(!initial.timezone).current;
+  const [timezone, setTimezone] = useState(initial.timezone);
+  useEffect(() => {
+    // The server has no way to know the device's zone before hydration.
+    setTimezone((current) => current || detectBrowserTimezone());
+  }, []);
   const validTimezone = useMemo(() => {
     try {
       new Intl.DateTimeFormat("en-US", { timeZone: timezone });
@@ -119,7 +122,7 @@ export function ScheduledTaskScheduleInput({
   // A later daylight-saving fold and sub-millisecond digits cannot be
   // reconstructed from the native input's wall time alone.
   const originalInstant = useRef(
-    validTimezone &&
+    (!timezone || validTimezone) &&
       initial.schedule_type === "once" &&
       storedRunAt &&
       /[T ].*(?:Z|[+-]\d{2}(?::?\d{2})?)$/i.test(storedRunAt) &&
@@ -128,7 +131,7 @@ export function ScheduledTaskScheduleInput({
       : undefined,
   );
   const [runAtLocal, setRunAtLocal] = useState<string>(
-    validTimezone &&
+    (!timezone || validTimezone) &&
       initial.schedule_type === "once" &&
       initial.schedule_spec.run_at
       ? utcToZonedLocalInput(
@@ -145,10 +148,9 @@ export function ScheduledTaskScheduleInput({
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
 
-  // Emit on every change including mount. On mount this syncs the parent with
-  // the browser-detected timezone and the canonicalized cron, so the submitted
-  // value always matches what the user sees in the preview.
+  // Once the zone is known, sync the parent with the schedule shown in the form.
   useEffect(() => {
+    if (!timezone) return;
     if (!validTimezone) {
       onChangeRef.current({
         schedule_type: scheduleType,
@@ -213,10 +215,12 @@ export function ScheduledTaskScheduleInput({
     });
   }
 
-  const preview = describeSchedule(
-    { scheduleType, preset, parts, runAtLocal, timezone },
-    schedLocale,
-  );
+  const preview = timezone
+    ? describeSchedule(
+        { scheduleType, preset, parts, runAtLocal, timezone },
+        schedLocale,
+      )
+    : null;
 
   return (
     <div className="flex flex-col gap-2" data-testid="schedule-input">
@@ -342,7 +346,7 @@ export function ScheduledTaskScheduleInput({
           step="any"
           // The native control accepts at most milliseconds. The form state
           // retains API-created microseconds until the user edits this field.
-          value={runAtLocal.replace(/(\.\d{3})\d+$/, "$1")}
+          value={timezone ? runAtLocal.replace(/(\.\d{3})\d+$/, "$1") : ""}
           onChange={(e) => {
             originalInstant.current = undefined;
             setRunAtLocal(e.target.value);
@@ -359,7 +363,9 @@ export function ScheduledTaskScheduleInput({
         }}
       >
         <SelectTrigger className="w-full" data-testid="schedule-timezone">
-          <SelectValue />
+          <SelectValue>
+            {hasDeviceDefault && validTimezone ? timezone : undefined}
+          </SelectValue>
         </SelectTrigger>
         <SelectContent>
           {TIMEZONE_OPTIONS.map((tzOption) => (
