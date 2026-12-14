@@ -5,7 +5,7 @@ const translationLoaders: Record<
   Locale,
   () => Promise<(productName: string) => Translations>
 > = {
-  "en-US": async () => (await import("./locales/en-US")).createEnUS,
+  "en-US": async () => (await import("./locales/en-US-base")).createEnUS,
   "zh-CN": async () => (await import("./locales/zh-CN")).createZhCN,
 };
 
