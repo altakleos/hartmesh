@@ -564,16 +564,11 @@ export function createZhCN(product: string): Translations {
           `保存职责说明会停止 ${name} 当前的工作，下一条消息会让它重新开始。之后，未完成的任务需要你在任务标签页确认后才能继续。`,
         briefApplied: "职责说明已保存。",
         runningNow: (name) => `${name} 正在工作，这项工作会停止。`,
-        deleteConfirm: (name) =>
-          `这会删除 ${name}、它的记忆、资料库及其所有文件，且无法撤销。之后任何人都无法再打开与 ${name} 的对话。它的文件清理完成后（需要几分钟），名额即可用于新的 Synth。`,
         deleteUnverified: (name, provider) =>
           `${name} 的文件未能通过检查，因此现在无法删除；${provider ? `${provider} 可稍后删除这些文件。` : "可以稍后删除这些文件。"}${name} 将被删除，不再计入允许的数量。`,
-        typeName: (name) => `输入 ${name} 以确认`,
         deleting: (name) => `正在删除 ${name}…`,
         abandonConfirm: (name) => `放弃这项更改？${name} 会保持更改前的状态。`,
         abandonRefused: "暂时无法放弃这项更改。请重试。",
-        automatic: (name) =>
-          `不会按时间表启动 ${name}。只有在有人发送消息或启动任务时，${name} 才会工作。`,
       },
       administratorSupport: "管理员",
       providerFallback: "服务提供方",
@@ -833,8 +828,6 @@ export function createZhCN(product: string): Translations {
       pause: {
         button: "暂停",
         title: (name) => `暂停 ${name}？`,
-        body: (name) =>
-          `暂停期间，任何人都无法与 ${name} 对话或开始它的任务。对话、资料库和记忆仍可由现在能阅读它们的人阅读。你可以随时恢复 ${name}。`,
         resume: "恢复",
       },
       people: {
@@ -843,8 +836,6 @@ export function createZhCN(product: string): Translations {
         readOnly: (owner, name) => `只有 ${owner} 可以更改 ${name} 共享给谁。`,
         readOnlyOwnerless: (name) =>
           `在管理员指定所有者之前，任何人都无法更改 ${name} 共享给谁。`,
-        none: (name) =>
-          `${name} 目前没有共享给任何人。使用本页顶部的“共享”添加同事。`,
         remove: "移除",
         removeTitle: (person, name) => `将 ${person} 从 ${name} 中移除？`,
         panelTitle: "本对话中的人",
@@ -889,12 +880,8 @@ export function createZhCN(product: string): Translations {
         button: "移交",
         title: (name) => `移交 ${name}`,
         choose: (name) => `谁将成为 ${name} 的所有者？`,
-        gets: (person, name) =>
-          `${person} 将获得 ${name} 的职责说明、记忆、资料库、任务、设置以及共享名单。${person} 不会获得自己未参与的任何对话。移交立即生效，不需要 ${person} 同意。`,
         getsBeforeUpgrade: (person) =>
           `${person} 还将获得“升级前的文件”文件夹，你将无法再打开它。`,
-        youStay: (name, person) =>
-          `你会留在 ${name} 的共享名单中，你的对话仍归你所有，直到 ${person} 将你移除。`,
         done: (name, person) => `${name} 现在归 ${person} 所有。`,
       },
       conversation: {

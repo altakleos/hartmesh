@@ -148,7 +148,11 @@ export function RenameQuestion({
             }}
           />
           {fieldError && (
-            <p id={`${id}-invalid`} role="alert">
+            <p
+              id={`${id}-invalid`}
+              role="alert"
+              className="text-destructive text-sm"
+            >
               {fieldError}
             </p>
           )}

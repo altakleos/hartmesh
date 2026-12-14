@@ -554,13 +554,10 @@ export interface Translations {
       briefNote: (name: string) => string;
       briefApplied: string;
       runningNow: (name: string) => string;
-      deleteConfirm: (name: string) => string;
       deleteUnverified: (name: string, provider: string | null) => string;
-      typeName: (name: string) => string;
       deleting: (name: string) => string;
       abandonConfirm: (name: string) => string;
       abandonRefused: string;
-      automatic: (name: string) => string;
     };
   };
   /** Each `Ownerless` key is the form for a synth that has no owner. */
@@ -735,7 +732,6 @@ export interface Translations {
     pause: {
       button: string;
       title: (name: string) => string;
-      body: (name: string) => string;
       resume: string;
     };
     people: {
@@ -743,7 +739,6 @@ export interface Translations {
       ownerTag: string;
       readOnly: (owner: string, name: string) => string;
       readOnlyOwnerless: (name: string) => string;
-      none: (name: string) => string;
       remove: string;
       removeTitle: (person: string, name: string) => string;
       panelTitle: string;
@@ -782,9 +777,7 @@ export interface Translations {
       button: string;
       title: (name: string) => string;
       choose: (name: string) => string;
-      gets: (person: string, name: string) => string;
       getsBeforeUpgrade: (person: string) => string;
-      youStay: (name: string, person: string) => string;
       done: (name: string, person: string) => string;
     };
     conversation: {

@@ -43,6 +43,10 @@ test("sharing with a colleague says what the colleague gets and shows them in th
     .getByRole("button", { name: copy.share.done, exact: true })
     .click();
   expect(state.people).toEqual([COLLEAGUE.id]);
+  await page
+    .getByRole("tabpanel", { name: "Settings" })
+    .getByRole("link", { name: /^Shared with/ })
+    .click();
   await expect(
     page.getByRole("button", { name: "Remove Alex Rivera" }),
   ).toBeVisible();

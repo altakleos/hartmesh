@@ -316,7 +316,7 @@ function PeopleList({
           <div className="min-h-0 space-y-3 overflow-y-auto wrap-anywhere">
             {target && (
               <div className="bg-muted rounded-lg p-3">
-                <PersonIdentity person={target} />
+                <PersonIdentity person={target} withInitials />
               </div>
             )}
             <DialogDescription>
