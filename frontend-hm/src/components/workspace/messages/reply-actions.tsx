@@ -18,6 +18,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { takeWorkspaceDialogDepth } from "@/components/ui/dialog-history";
 import { writeTextToClipboard } from "@/core/clipboard";
 import { useI18n } from "@/core/i18n/hooks";
 
@@ -59,7 +60,17 @@ export function ReplyActions({
       icon: <GitBranchPlus />,
       label: t.common.branch,
       detail: copy.branchDetail,
-      action: branch,
+      action: branch
+        ? () => {
+            if (!takeWorkspaceDialogDepth()) {
+              branch();
+              return;
+            }
+            // Let the reply menu's Back finish before opening the new chat.
+            window.addEventListener("popstate", branch, { once: true });
+            window.history.back();
+          }
+        : undefined,
     },
   ];
   const available = actions.filter(({ action }) => action !== undefined);

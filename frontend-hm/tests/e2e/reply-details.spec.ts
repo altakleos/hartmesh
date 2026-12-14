@@ -150,7 +150,11 @@ test("@phone the latest reply exposes Copy, repeat, edit, and branch without hov
   await expect(page).toHaveURL(
     new RegExp(`/workspace/chats/${MOCK_THREAD_ID_2}$`),
   );
-  await page.goto(chat);
+  await page.goBack();
+  await expect(page).toHaveURL(
+    new RegExp(`/workspace/chats/${MOCK_THREAD_ID}$`),
+  );
+  await expect(menu).toHaveCount(0);
   await openReplyMenu(page);
   await menu
     .getByRole("button", { name: /Ask again/ })
