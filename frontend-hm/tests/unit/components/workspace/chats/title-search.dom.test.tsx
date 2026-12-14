@@ -16,6 +16,8 @@ const context = rs.hoisted(() => ({
   demo: false,
   messages: false,
   failedFeatures: false,
+  recentTitle: "Recent conversation",
+  updatedAt: undefined as string | undefined,
 }));
 rs.mock("@/core/config", () => ({ getBackendBaseURL: () => "" }));
 rs.mock("@/core/api/fetcher", () => ({ fetch: rs.fn() }));
@@ -34,12 +36,21 @@ rs.mock("@/core/features", () => ({
     isError: context.failedFeatures,
   }),
 }));
-rs.mock("@/core/i18n/hooks", () => ({ useI18n: () => ({ t: enUS }) }));
+rs.mock("@/core/i18n/hooks", () => ({
+  useI18n: () => ({ t: enUS, locale: "en-US" }),
+}));
+rs.mock("@/components/ui/sidebar", () => ({ SidebarTrigger: () => null }));
 rs.mock("@/core/threads/hooks", () => ({
   useInfiniteThreads: () => ({
     data: {
       pages: [
-        [{ thread_id: "recent", values: { title: "Recent conversation" } }],
+        [
+          {
+            thread_id: "recent",
+            updated_at: context.updatedAt,
+            values: { title: context.recentTitle },
+          },
+        ],
       ],
     },
     hasNextPage: false,
@@ -86,10 +97,27 @@ beforeEach(() => {
   context.demo = false;
   context.messages = false;
   context.failedFeatures = false;
+  context.recentTitle = "Recent conversation";
+  context.updatedAt = undefined;
 });
 afterEach(() => {
   cleanup();
   client.clear();
+});
+
+it("shows the whole title, its calendar day and a separate actions button without focusing search", () => {
+  context.recentTitle = "P".repeat(120);
+  context.updatedAt = new Date().toISOString();
+  render(app());
+  expect(screen.getByRole("heading", { name: "Chats" })).toBeTruthy();
+  const search = screen.getByRole("searchbox", { name: "Search chats" });
+  expect(document.activeElement).not.toBe(search);
+  const link = screen.getByRole("link", { name: /Today/ });
+  expect(link.textContent).toContain(context.recentTitle);
+  expect(within(link).queryByRole("button")).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "More for " + context.recentTitle }),
+  ).toBeTruthy();
 });
 
 it("debounces title-only requests and uses the search cursor for older hits", async () => {
@@ -97,9 +125,7 @@ it("debounces title-only requests and uses the search cursor for older hits", as
     .mockResolvedValueOnce(page("Older title", "next"))
     .mockResolvedValueOnce(page("Another title"));
   render(app());
-  expect(
-    screen.getByRole("searchbox", { name: "Search conversation titles" }),
-  ).toBeTruthy();
+  expect(screen.getByRole("searchbox", { name: "Search chats" })).toBeTruthy();
   type("Old");
   type("Older");
   expect(request).not.toHaveBeenCalled();
@@ -160,9 +186,9 @@ it("distinguishes an unavailable search from an empty result and retries", async
   render(app());
   type("Henderson");
   await screen.findByText("Conversation search is unavailable.");
-  expect(screen.queryByText(/No conversation title contains/)).toBeNull();
+  expect(screen.queryByText(/No chat matches/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  await screen.findByText("No conversation title contains “Henderson”.");
+  await screen.findByText("No chat matches “Henderson”.");
   expect(screen.queryByText(/message search/i)).toBeNull();
 });
 
@@ -250,9 +276,7 @@ it("shows both groups and safely marks snippets, including separate hits in the 
       : page("Older title"),
   );
   render(app());
-  expect(
-    screen.getByRole("searchbox", { name: "Search conversations" }),
-  ).toBeTruthy();
+  expect(screen.getByRole("searchbox", { name: "Search chats" })).toBeTruthy();
   type("April");
   const titles = await screen.findByRole("region", { name: "Conversations" });
   expect(
@@ -292,7 +316,7 @@ it("keeps independent title results when the provider returns 503 and can retry 
   ).toHaveLength(1);
 });
 
-it("removes a disabled worker's message view and uses the title label", async () => {
+it("removes a disabled worker's message view and keeps the search label", async () => {
   context.messages = true;
   request.mockImplementation(async (_url, init) =>
     searchBody(init).types[0] === "thread"
@@ -306,8 +330,10 @@ it("removes a disabled worker's message view and uses the title label", async ()
   );
   render(app());
   type("April");
-  await screen.findByRole("searchbox", { name: "Search conversation titles" });
-  expect(screen.queryByRole("region", { name: "Messages" })).toBeNull();
+  await waitFor(() =>
+    expect(screen.queryByRole("region", { name: "Messages" })).toBeNull(),
+  );
+  expect(screen.getByRole("searchbox", { name: "Search chats" })).toBeTruthy();
   expect(await screen.findByRole("link", { name: /Title/ })).toBeTruthy();
 });
 
@@ -446,7 +472,7 @@ it("paginates messages independently and removes earlier words on a denied next 
   fireEvent.click(
     await within(section).findByRole("button", { name: "More results" }),
   );
-  await screen.findByRole("searchbox", { name: "Search conversation titles" });
+  await screen.findByRole("searchbox", { name: "Search chats" });
   expect(screen.queryByRole("button", { name: /We discussed/ })).toBeNull();
   expect(screen.getByRole("link", { name: /Title/ })).toBeTruthy();
   expect(request.mock.calls.at(-1)?.[1]?.body).toBe(
@@ -469,9 +495,7 @@ it("hides cached discovery and message words when the active feature read fails"
   await screen.findByRole("button", { name: /We discussed/ });
   context.failedFeatures = true;
   view.rerender(app());
-  expect(
-    screen.getByRole("searchbox", { name: "Search conversation titles" }),
-  ).toBeTruthy();
+  expect(screen.getByRole("searchbox", { name: "Search chats" })).toBeTruthy();
   expect(screen.queryByRole("region", { name: "Messages" })).toBeNull();
   expect(screen.getByRole("link", { name: /Title/ })).toBeTruthy();
 });

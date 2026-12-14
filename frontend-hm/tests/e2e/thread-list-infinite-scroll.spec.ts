@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { mockLangGraphAPI } from "./utils/mock-api";
 
@@ -30,6 +30,15 @@ const SECOND_PAGE_FIRST = `Conversation ${String(PAGE_SIZE + 1).padStart(3, "0")
 // near the scroll position exist, and the 51st need not be one of them. Any
 // row past the first page proves the next page arrived.
 const PAST_FIRST_PAGE = /^Conversation (?!0[0-4]\d|050)\d{3}$/;
+
+async function searchChats(page: Page, words: string) {
+  const main = page.getByRole("main");
+  await expect(main.getByText(FIRST_PAGE_LAST, { exact: true })).toBeVisible();
+  const field = main.getByRole("searchbox", { name: "Search chats" });
+  await field.evaluate((input) => input.focus({ preventScroll: true }));
+  await page.keyboard.insertText(words);
+  await expect(field).toHaveValue(words);
+}
 
 test.describe("Thread list infinite scroll (issue #3482)", () => {
   test("chats list page loads more threads when scrolling to the bottom", async ({
@@ -81,7 +90,7 @@ test.describe("Thread list infinite scroll (issue #3482)", () => {
   });
 
   for (const availability of [true, false, "missing", "unavailable"] as const) {
-    test(`search describes the available results when message search availability is ${availability}`, async ({
+    test(`one search field preserves the available results when message search availability is ${availability}`, async ({
       page,
     }) => {
       mockLangGraphAPI(page, { threads: THREADS });
@@ -101,15 +110,19 @@ test.describe("Thread list infinite scroll (issue #3482)", () => {
       await discovered;
       await expect(
         page.getByRole("searchbox", {
-          name:
-            availability === true
-              ? "Search conversations"
-              : "Search conversation titles",
+          name: "Search chats",
         }),
       ).toBeVisible();
       await expect(
         page.locator("main").getByText(/message search/i),
       ).toHaveCount(0);
+      await page.route("**/api/search", (route) =>
+        route.fulfill({ json: { cursor: null, items: [], indexing: false } }),
+      );
+      await searchChats(page, "example");
+      await expect(
+        page.getByRole("heading", { name: "Messages", exact: true }),
+      ).toHaveCount(availability === true ? 1 : 0);
     });
   }
 
@@ -187,9 +200,7 @@ test.describe("Thread list infinite scroll (issue #3482)", () => {
       });
     });
     await page.goto("/workspace/chats");
-    await page
-      .getByRole("searchbox", { name: "Search conversations" })
-      .fill("Henderson");
+    await searchChats(page, "Henderson");
     const hit = page
       .getByRole("region", { name: "Messages" })
       .getByRole("button", { name: /Tell the Henderson team first/ });
@@ -255,9 +266,7 @@ test.describe("Thread list infinite scroll (issue #3482)", () => {
       });
     });
     await page.goto("/workspace/chats");
-    await page
-      .getByRole("searchbox", { name: "Search conversations" })
-      .fill("note");
+    await searchChats(page, "note");
     const messages = page.getByRole("region", { name: "Messages" });
     await messages.getByRole("button", { name: "More results" }).click();
     await messages.getByRole("button", { name: "More results" }).click();
@@ -309,9 +318,7 @@ test.describe("Thread list infinite scroll (issue #3482)", () => {
     const main = page.locator("main");
     await expect(main.getByText(FIRST_PAGE_LAST)).toBeVisible();
     const before = listRequests;
-    await page
-      .getByRole("searchbox", { name: "Search conversation titles" })
-      .fill("Conversation");
+    await searchChats(page, "Conversation");
     await expect(page.getByTestId("chats-page-sentinel")).toHaveCount(0);
     await expect(
       main.getByRole("link", { name: /Conversation 106/ }),
@@ -319,7 +326,7 @@ test.describe("Thread list infinite scroll (issue #3482)", () => {
     await expect(
       main.getByRole("link", { name: /Conversation 106/ }),
     ).toContainText("Telegram");
-    await test.info().attach("Search conversation titles", {
+    await test.info().attach("Search chats", {
       contentType: "image/png",
       body: await page.screenshot(),
     });

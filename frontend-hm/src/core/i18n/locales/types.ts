@@ -2122,12 +2122,25 @@ export interface Translations {
 
   // Chats
   chats: {
+    searchChats: string;
+    clearSearch: string;
+    emptyTitle: string;
+    emptyHint: (product: string) => string;
+    loadFailed: string;
+    today: string;
+    yesterday: string;
+    moreForChat: (title: string) => string;
+    renameChatTitle: string;
+    chatName: string;
+    missingChatName: string;
+    deleteChatAction: string;
+    deleteChatTitle: string;
+    deleteChatHint: string;
+    deletedChat: (title: string) => string;
     deleteChat: string;
     deleteConfirm: (title: string) => string;
     deleteFailed: string;
     deleting: string;
-    searchTitles: string;
-    searchConversations: string;
     conversations: string;
     messages: string;
     userRole: string;

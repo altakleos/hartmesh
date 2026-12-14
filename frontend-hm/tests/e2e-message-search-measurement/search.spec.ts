@@ -18,7 +18,7 @@ test("searches through the installed conversation interface", async ({
   expect(await features.json()).toMatchObject({ message_search: active });
   await page.goto("/workspace/chats");
   const search = page.getByRole("searchbox", {
-    name: active ? "Search conversations" : "Search conversation titles",
+    name: "Search chats",
   });
   if (active) {
     await search.fill("saffron ledger witness");

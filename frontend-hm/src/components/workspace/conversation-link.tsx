@@ -1,35 +1,121 @@
+"use client";
+
+import { EllipsisIcon } from "lucide-react";
 import Link from "next/link";
+import type { ComponentProps } from "react";
 
-import {
-  ThreadChannelBadge,
-  ThreadChannelIcon,
-} from "@/components/workspace/thread-channel-source";
+import { Button } from "@/components/ui/button";
+import { useI18n } from "@/core/i18n/hooks";
 import type { ChannelThreadSource } from "@/core/threads/utils";
-import { formatTimeAgo } from "@/core/utils/datetime";
+import { cn } from "@/lib/utils";
 
-export function ConversationLink({
-  href,
-  title,
-  updatedAt,
-  source,
-}: {
-  href: string;
+export type ChatListEntry = {
+  id: string;
   title: string;
+  href: string;
   updatedAt?: string;
   source: ChannelThreadSource | null;
+};
+
+export type OpenChatOptions = (
+  entry: ChatListEntry,
+  opener: HTMLButtonElement,
+) => void;
+
+function dayOf(
+  updatedAt: string,
+  locale: string,
+  today: string,
+  yesterday: string,
+) {
+  const date = new Date(updatedAt);
+  if (!Number.isFinite(date.getTime())) return "";
+  const now = new Date();
+  const prior = new Date(now);
+  prior.setDate(prior.getDate() - 1);
+  if (date.toDateString() === now.toDateString()) return today;
+  if (date.toDateString() === prior.toDateString()) return yesterday;
+  return new Intl.DateTimeFormat(locale, {
+    month: "short",
+    day: "numeric",
+    ...(date.getFullYear() !== now.getFullYear() && { year: "numeric" }),
+  }).format(date);
+}
+
+export function ConversationLink({
+  entry,
+  layout,
+  onOptions,
+}: {
+  entry: ChatListEntry;
+  layout?: ComponentProps<"li">;
+  onOptions?: OpenChatOptions;
 }) {
+  const { t, locale } = useI18n();
+  const day = entry.updatedAt
+    ? dayOf(entry.updatedAt, locale, t.chats.today, t.chats.yesterday)
+    : "";
+  const details = [day, entry.source?.label].filter(Boolean).join(" · ");
   return (
-    <Link href={href} className="flex flex-col gap-2 border-b p-4">
-      <div className="flex min-w-0 items-center gap-2">
-        <ThreadChannelIcon source={source} />
-        <div className="min-w-0 flex-1 truncate">{title}</div>
-        <ThreadChannelBadge source={source} className="hidden sm:inline-flex" />
-      </div>
-      {updatedAt && (
-        <div className="text-muted-foreground text-sm">
-          {formatTimeAgo(updatedAt)}
-        </div>
+    <li
+      {...layout}
+      className={cn("flex min-w-0 items-center border-b", layout?.className)}
+      data-chat-list-row
+    >
+      <Link
+        href={entry.href}
+        prefetch={false}
+        className="control-target hover:bg-muted/45 min-w-0 flex-1 rounded-sm px-1 py-2.5"
+        data-chat-row-link
+      >
+        <span className="block leading-5 font-bold wrap-anywhere">
+          {entry.title}
+        </span>
+        {details && (
+          <span className="text-muted-foreground block text-sm">{details}</span>
+        )}
+      </Link>
+      {onOptions && (
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-11 shrink-0"
+          aria-label={t.chats.moreForChat(entry.title)}
+          aria-haspopup="dialog"
+          onClick={(event) => onOptions(entry, event.currentTarget)}
+        >
+          <EllipsisIcon aria-hidden />
+        </Button>
       )}
-    </Link>
+    </li>
+  );
+}
+
+export function ChatListLoading() {
+  const { t } = useI18n();
+  return (
+    <div role="status" aria-label={t.common.loading} className="space-y-3 py-3">
+      {Array.from({ length: 6 }, (_, index) => (
+        <div className="bg-muted h-11 rounded-md" key={index} aria-hidden />
+      ))}
+    </div>
+  );
+}
+
+export function ChatListNoMatch({
+  query,
+  clear,
+}: {
+  query: string;
+  clear: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div role="status" className="space-y-3 pt-7 pb-5">
+      <p>{t.chats.noMatchingTitle(query)}</p>
+      <Button variant="outline" onClick={clear}>
+        {t.chats.clearSearch}
+      </Button>
+    </div>
   );
 }

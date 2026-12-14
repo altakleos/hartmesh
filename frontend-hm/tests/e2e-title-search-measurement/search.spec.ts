@@ -191,7 +191,7 @@ test("searches two thousand conversation titles through the signed-in gateway", 
   const link = page.getByRole("link", { name: /Quarterly archive/ });
   await expect(link).toHaveCount(0);
   await page
-    .getByRole("searchbox", { name: "Search conversation titles" })
+    .getByRole("searchbox", { name: "Search chats" })
     .fill("Quarterly archive");
   await expect(link).toBeVisible();
   await expect(link).toHaveAttribute("href", "/workspace/chats/sample-0000");

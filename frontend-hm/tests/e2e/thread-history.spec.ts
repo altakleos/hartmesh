@@ -1089,6 +1089,6 @@ test.describe("Thread history", () => {
     await expect(mainThread.getByText("Feishu conversation")).toBeVisible({
       timeout: 15_000,
     });
-    await expect(mainThread.getByText("Feishu", { exact: true })).toBeVisible();
+    await expect(mainThread.getByText(/· Feishu$/)).toBeVisible();
   });
 });

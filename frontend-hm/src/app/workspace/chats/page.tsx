@@ -1,24 +1,23 @@
 "use client";
 
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { PencilIcon, SearchIcon } from "lucide-react";
+import Link from "next/link";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { ConversationLink } from "@/components/workspace/conversation-link";
-import { VirtualThreadList } from "@/components/workspace/thread-list-virtualizer";
+import { SidebarTrigger } from "@/components/ui/sidebar";
+import { ChatListOptions } from "@/components/workspace/chat-list-options";
 import {
-  WorkspaceBody,
-  WorkspaceContainer,
-  WorkspaceHeader,
-} from "@/components/workspace/workspace-container";
+  ChatListLoading,
+  ChatListNoMatch,
+  ConversationLink,
+  type ChatListEntry,
+  type OpenChatOptions,
+} from "@/components/workspace/conversation-link";
+import { VirtualThreadList } from "@/components/workspace/thread-list-virtualizer";
+import { WorkspaceContainer } from "@/components/workspace/workspace-container";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useDocumentTitle, useFeatures } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
@@ -65,12 +64,16 @@ function ChatList({ messageSearch }: { messageSearch: boolean }) {
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
+    isPending,
+    isError,
+    refetch,
   } = useInfiniteThreads();
   const threadListModel = useMemo(
     () => buildThreadListModel(infiniteThreads?.pages ?? []),
     [infiniteThreads?.pages],
   );
   const { threads } = threadListModel;
+  const hasNoChats = !isPending && !isError && threads.length === 0;
   const [search, setSearch] = useState("");
   const query = search.trim();
   const [unavailableQuery, setUnavailableQuery] = useState<string | null>(null);
@@ -79,16 +82,62 @@ function ChatList({ messageSearch }: { messageSearch: boolean }) {
     [query],
   );
   const showMessages = messageSearch && unavailableQuery !== query;
-  const searchLabel = showMessages
-    ? t.chats.searchConversations
-    : t.chats.searchTitles;
   const isSearching = query.length > 0;
   const staticDemo = isStaticWebsiteOnly();
-  const searching = (
-    <p role="status" className="text-muted-foreground p-4">
-      {t.chats.searching}
-    </p>
-  );
+  const [selected, setSelected] = useState<ChatListEntry | null>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const nextRow = useRef<HTMLAnchorElement | null>(null);
+  const waitingForRow = useRef<MutationObserver | null>(null);
+  useEffect(() => () => waitingForRow.current?.disconnect(), []);
+  const openOptions: OpenChatOptions = (entry, control) => {
+    waitingForRow.current?.disconnect();
+    opener.current = control;
+    const row = control.closest("[data-chat-list-row]");
+    nextRow.current =
+      row?.nextElementSibling?.querySelector<HTMLAnchorElement>(
+        "[data-chat-row-link]",
+      ) ??
+      row?.previousElementSibling?.querySelector<HTMLAnchorElement>(
+        "[data-chat-row-link]",
+      ) ??
+      null;
+    setSelected(entry);
+  };
+  const focusAfterDelete = () => {
+    const candidate = nextRow.current;
+    if (candidate?.isConnected) {
+      candidate.focus({ preventScroll: true });
+      return;
+    }
+    heading.current?.focus({ preventScroll: true });
+    const list = heading.current?.closest("main");
+    if (!candidate || !list) return;
+    const href = candidate.getAttribute("href");
+    // A search refresh can replace every result after the remote delete.
+    const focusNext = () => {
+      if (document.activeElement !== heading.current) {
+        waitingForRow.current?.disconnect();
+        return;
+      }
+      const link = Array.from(
+        list.querySelectorAll<HTMLAnchorElement>("[data-chat-row-link]"),
+      ).find((row) => row.getAttribute("href") === href);
+      if (link) {
+        link.focus({ preventScroll: true });
+        waitingForRow.current?.disconnect();
+      }
+    };
+    waitingForRow.current = new MutationObserver(focusNext);
+    waitingForRow.current.observe(list, { childList: true, subtree: true });
+    focusNext();
+  };
+  const clearSearch = () => {
+    setSearch("");
+    setUnavailableQuery(null);
+    searchInput.current?.focus({ preventScroll: true });
+  };
 
   useDocumentTitle(t.pages.chats, t.pages.appName);
 
@@ -106,14 +155,11 @@ function ChatList({ messageSearch }: { messageSearch: boolean }) {
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const element = sentinelRef.current;
-    if (!element || !hasNextPage || isSearching) {
-      return;
-    }
+    if (!element || !hasNextPage || isSearching) return;
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (entry?.isIntersecting && hasNextPage && !isFetchingNextPage) {
+        if (entry?.isIntersecting && hasNextPage && !isFetchingNextPage)
           void fetchNextPage();
-        }
       },
       { rootMargin: "200px 0px 200px 0px" },
     );
@@ -121,94 +167,146 @@ function ChatList({ messageSearch }: { messageSearch: boolean }) {
     return () => observer.disconnect();
   }, [fetchNextPage, hasNextPage, isFetchingNextPage, isSearching]);
 
+  const newChat = (
+    <Link href="/workspace/chats/new" prefetch={false}>
+      <PencilIcon aria-hidden />
+      {t.pages.newChat}
+    </Link>
+  );
+
   return (
     <WorkspaceContainer className="h-full min-h-0">
-      <WorkspaceHeader></WorkspaceHeader>
-      <WorkspaceBody>
-        <div className="flex size-full flex-col">
-          <header className="flex shrink-0 items-center justify-center pt-8">
-            <Input
-              type="search"
-              className="h-12 w-full max-w-(--container-width-md) text-xl"
-              aria-label={searchLabel}
-              placeholder={searchLabel}
-              maxLength={256}
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setUnavailableQuery(null);
-              }}
-            />
-          </header>
-          <main className="min-h-0 flex-1">
-            <ScrollArea className="size-full py-4">
-              <div className="mx-auto flex size-full max-w-(--container-width-md) flex-col">
-                {isSearching && !staticDemo ? (
-                  <>
-                    <section
-                      ref={titleSection}
-                      aria-label={
-                        showMessages ? t.chats.conversations : undefined
-                      }
-                    >
-                      {showMessages && (
-                        <h2 className="px-4 pt-4 font-medium">
-                          {t.chats.conversations}
-                        </h2>
-                      )}
-                      <Suspense fallback={searching}>
-                        <ConversationTitleResults
-                          key={query}
-                          query={query}
-                          knownThreads={threadListModel.byId}
-                        />
-                      </Suspense>
-                    </section>
-                    {showMessages && (
-                      <section aria-label={t.chats.messages}>
-                        <h2 className="px-4 pt-4 font-medium">
-                          {t.chats.messages}
-                        </h2>
-                        <Suspense fallback={searching}>
-                          <ConversationMessageResults
-                            key={query}
-                            query={query}
-                            onUnavailable={retireMessageResults}
-                            precedingSection={titleSection}
-                          />
-                        </Suspense>
-                      </section>
-                    )}
-                  </>
-                ) : (
-                  <VirtualThreadList
-                    estimateSize={76}
-                    items={listedThreads}
-                    scrollParentSelector='[data-slot="scroll-area-viewport"]'
-                    renderItem={(thread) => (
-                      <ConversationLink
-                        key={thread.thread_id}
-                        href={pathOfThread(thread)}
-                        title={titleOfThread(thread)}
-                        updatedAt={thread.updated_at}
-                        source={channelSourceOfThread(thread)}
-                      />
-                    )}
-                  />
-                )}
-                {hasNextPage && !isSearching && (
-                  <div
-                    ref={sentinelRef}
-                    aria-hidden="true"
-                    className="h-px w-full"
-                    data-testid="chats-page-sentinel"
-                  />
-                )}
-              </div>
-            </ScrollArea>
-          </main>
+      <header className="flex min-h-14 shrink-0 items-center justify-between gap-2 border-b px-2 sm:px-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <SidebarTrigger />
+          <h1 className="font-bold" tabIndex={-1} ref={heading}>
+            {t.pages.chats}
+          </h1>
         </div>
-      </WorkspaceBody>
+        <Button
+          asChild
+          variant="outline"
+          className="hidden min-[1024px]:inline-flex"
+        >
+          {newChat}
+        </Button>
+      </header>
+      <ScrollArea className="min-h-0 flex-1">
+        <div className="mx-auto w-full max-w-[44rem] min-w-0 px-4 pt-[26px] pb-4 min-[1024px]:pt-[34px]">
+          {(!hasNoChats || isSearching) && (
+            <div className="relative mb-1">
+              <SearchIcon
+                className="text-muted-foreground pointer-events-none absolute inset-y-0 left-3 z-10 my-auto size-4"
+                aria-hidden
+              />
+              <Input
+                ref={searchInput}
+                type="search"
+                className="control-target w-full pl-9 text-base"
+                aria-label={t.chats.searchChats}
+                placeholder={t.chats.searchChats}
+                maxLength={256}
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  setUnavailableQuery(null);
+                }}
+              />
+            </div>
+          )}
+          {isSearching && !staticDemo ? (
+            <>
+              <section
+                ref={titleSection}
+                aria-label={showMessages ? t.chats.conversations : undefined}
+              >
+                {showMessages && (
+                  <h2 className="py-3 font-medium">{t.chats.conversations}</h2>
+                )}
+                <Suspense fallback={<ChatListLoading />}>
+                  <ConversationTitleResults
+                  key={query}
+                  query={query}
+                  knownThreads={threadListModel.byId}
+                  clearSearch={clearSearch}
+                  onOptions={openOptions}
+                  />
+                </Suspense>
+              </section>
+              {showMessages && (
+                <Suspense fallback={<ChatListLoading />}>
+                  <ConversationMessageResults
+                  key={query}
+                  query={query}
+                  onUnavailable={retireMessageResults}
+                  precedingSection={titleSection}
+                  />
+                </Suspense>
+              )}
+            </>
+          ) : isPending ? (
+            <ChatListLoading />
+          ) : isError && !listedThreads.length ? (
+            <div role="status" className="space-y-3 py-5">
+              <p>{t.chats.loadFailed}</p>
+              <Button variant="outline" onClick={() => void refetch()}>
+                {t.chats.retrySearch}
+              </Button>
+            </div>
+          ) : !listedThreads.length ? (
+            isSearching ? (
+              <ChatListNoMatch query={query} clear={clearSearch} />
+            ) : (
+              <div className="space-y-3 pt-5">
+                <p className="text-lg font-bold">{t.chats.emptyTitle}</p>
+                <p className="text-muted-foreground wrap-anywhere">
+                  {t.chats.emptyHint(t.pages.appName)}
+                </p>
+                <Button asChild>{newChat}</Button>
+              </div>
+            )
+          ) : (
+            <div className="border-t">
+              <VirtualThreadList
+                estimateSize={61}
+                items={listedThreads}
+                listLabel={t.pages.chats}
+                scrollParentSelector='[data-slot="scroll-area-viewport"]'
+                renderItem={(thread, _, layout) => (
+                  <ConversationLink
+                    key={thread.thread_id}
+                    layout={layout}
+                    onOptions={staticDemo ? undefined : openOptions}
+                    entry={{
+                      id: thread.thread_id,
+                      href: pathOfThread(thread),
+                      title: titleOfThread(thread),
+                      updatedAt: thread.updated_at,
+                      source: channelSourceOfThread(thread),
+                    }}
+                  />
+                )}
+              />
+            </div>
+          )}
+          {hasNextPage && !isSearching && (
+            <div
+              ref={sentinelRef}
+              aria-hidden
+              className="h-px w-full"
+              data-testid="chats-page-sentinel"
+            />
+          )}
+        </div>
+      </ScrollArea>
+      {selected && (
+        <ChatListOptions
+          entry={selected}
+          opener={opener}
+          close={() => setSelected(null)}
+          focusAfterDelete={focusAfterDelete}
+        />
+      )}
     </WorkspaceContainer>
   );
 }
