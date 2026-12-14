@@ -232,6 +232,10 @@ PRESS_REPLIES = frozenset(
 )
 
 
+_AVAILABILITY_COPY = frozenset({"unavailable.off", "unavailable.paused", "unavailable.moved", "unavailable.files_unchecked", "unavailable.fix"})
+PROVIDER_COPY_KEYS = _AVAILABILITY_COPY | {"net.blocked", "net.blocked_ask"}
+
+
 async def fixed_source(host, link, key):
     """A fixed sentence with the values it needs. `host` is the supervisor or anything shaped like it."""
     values = {}
@@ -241,7 +245,7 @@ async def fixed_source(host, link, key):
         from app.telegram_bots.authority import is_administrator
 
         values = {"product": host.product_name, "reader_is_administrator": await is_administrator(link.owner_user_id)}
-    elif link.agent_kind == "instance" and key in {"unavailable.off", "unavailable.paused", "unavailable.moved", "unavailable.files_unchecked", "unavailable.fix"}:
+    elif link.agent_kind == "instance" and key in _AVAILABILITY_COPY:
         from app.telegram_bots.authority import is_administrator
 
         view = await await_drained(host.authority.instance_view(link))

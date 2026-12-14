@@ -1,9 +1,9 @@
 """Complete assignment previews beneath source-owned event handovers."""
 
 from dataclasses import replace
-from datetime import datetime
 
 from app.telegram_bots.attempt_text import ATTEMPT_KEYS
+from app.telegram_bots.settings import format_work_dates
 
 ACTION_NEWS_KEYS = frozenset({"decision.recorded", "result.changes", "attempt.stopped", "attempt.stopped_changed", "work.proposed", "request.answered"}) | ATTEMPT_KEYS
 
@@ -15,10 +15,8 @@ async def read_news_detail(reader, link, item):
 
 
 def detail_dates(detail, clock):
-    def date(value):
-        return datetime.fromisoformat(value).astimezone(clock.zone).strftime("%Y-%m-%d %H:%M") if value else None
 
-    return {"date": date(detail.record["created_at"]), "due": date(detail.record["due_at"])}
+    return format_work_dates(detail.record, clock.settings, zone=clock.zone)
 
 
 def present_news_detail(source, basis, link, view):

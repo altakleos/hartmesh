@@ -229,7 +229,7 @@ async def test_unavailable_presentation_limits_support_reference(admission, shar
     source = await fixed_source(e.channel._services, e.link, "unavailable.off")
     text = render_plain(source["key"], "en", **source["values"])
     assert text.startswith("Synths are not offered here. Fixture employee and its files are kept.") and "Reference" not in text
-    assert text.endswith("can offer synths here.")
+    assert text.endswith("can offer synths here." if administrator else "Ask an administrator.")
     source = await fixed_source(e.channel._services, e.link, "unavailable.moved")
     text = render_plain(source["key"], "en", code="server-moved", **source["values"])
     assert ("Reference for support: server-moved" in text) is administrator
@@ -237,6 +237,22 @@ async def test_unavailable_presentation_limits_support_reference(admission, shar
     paused = await fixed_source(e.channel._services, e.link, "unavailable.paused")
     text = render_plain(paused["key"], "en", **paused["values"])
     assert "Ask " not in text and "Reference" not in text
+    rendered = await e.channel._render_source(e.link, paused, plain=True)
+    assert rendered.startswith("Synths are paused by " if administrator else "Synths are paused. ")
+    assert "Fixture employee and its files are kept." in rendered
+    from test_telegram_bot_adapter import message
+
+    from app.telegram_bots.adapter import SendContext
+
+    request = e.channel.bot.request
+    message(request)
+    context = SendContext(e.link.id, e.link.chat_id, e.link.binding_generation, e.link.token_revision, "optional")
+    assert await e.channel.send_notice(paused["key"], context=context, **paused["values"]) == 501
+    assert rendered == request.calls[-1].parameters["text"]
+    if administrator:
+        async with e.db.sessions.begin() as writer:
+            await writer.execute(update(UserRow).where(UserRow.id == e.link.owner_user_id).values(system_role="user"))
+        assert (await e.channel._render_source(e.link, paused, plain=True)).startswith("Synths are paused. ")
 
 
 @pytest.mark.parametrize("reason,key", [("restarting", "refused.restarting"), ("execution-unavailable", "unavailable.paused")])

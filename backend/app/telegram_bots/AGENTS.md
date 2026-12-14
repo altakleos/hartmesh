@@ -83,13 +83,13 @@ check receipts before fresh admission. Full ACK seals input and continuation.
 Result refresh preserves media ACKs; changed origin events retire delivery.
 Notices, output, question/status updates, pins: [Work guide](../../docs/TELEGRAM_WORK.md).
 
-Product text lives in `texts/` in English and Chinese; keep locale keys equal
-and copy English wording from the design. `render` escapes values; `render_plain`
-preserves them for plain labels/alerts. `markdown` accepts only Telegram markup,
-and `split` counts visible UTF-16 units while retaining balanced tags and complete
-canonical content.
-`KEYBOARDS` supplies fixed, closed descriptions for current settings, help and
-new-conversation controls. `callbacks.py` owns canonical layout, saved authority,
+Product copy lives in `texts/`. Match the English wording and locale keys.
+`render` escapes values. `render_plain` preserves labels and alerts.
+Provider copy uses the administrator flag. `settings.py` owns time formatting.
+Keep saved outcome receipts reproducible. `markdown` accepts Telegram markup.
+`split` counts visible UTF-16 units and balances tags without losing content.
+`KEYBOARDS` defines fixed settings, help and new-conversation controls.
+`callbacks.py` owns canonical layout, saved authority,
 group adoption and prompt scope. Callback data carries only `h1:<random row id>`;
 never derive an action or target from Telegram message text. Compare original
 link/account/chat/topic/generation, anchor, presentation and the complete group.

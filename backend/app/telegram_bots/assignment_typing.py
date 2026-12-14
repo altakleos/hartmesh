@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from app.telegram_bots.assignment_prompt_sources import PURPOSES
 from app.telegram_bots.callbacks import CallbackRefused, _aware, _visibility
 from app.telegram_bots.render import render
+from app.telegram_bots.settings import format_work_due
 from app.telegram_bots.split import split_html, visible_text
 from app.telegram_bots.work_views import WorkViewPresentation
 
@@ -28,7 +29,7 @@ def prompt_preview(link, root, purpose, clock):
     else:
         saved = snapshot_draft(link, root)
         draft, due_note = saved.draft.model_dump(mode="json"), saved.due_note
-    due = datetime.fromisoformat(draft["due_at"]).astimezone(clock.zone).strftime("%Y-%m-%d %H:%M") if draft is not None and draft["due_at"] is not None else None
+    due = format_work_due(draft["due_at"], clock.settings, zone=clock.zone) if draft is not None else None
     return {"draft": draft, "words": words, "due": due, "due_note": due_note}
 
 

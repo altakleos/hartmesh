@@ -1,5 +1,7 @@
 """Draft previews use actual Telegram acknowledgements and current SQL custody."""
 
+from datetime import UTC, datetime
+
 import pytest
 from _telegram_bot_test_support import ManualClock, make_update
 from _telegram_repository_test_support import db as db
@@ -135,6 +137,47 @@ async def test_full_ack_save_owns_one_operation_and_current_saved_preview(work_d
         assert source["work_id"] is None
         assert any(control["kind"] == "work_start" for line in parent.payload["product_keyboard_basis"] for control in line)
         assert await reader.scalar(select(func.count()).select_from(AgentWorkRow)) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("locale", "due_copy"), [("en-US", "Due: Fri 16 Oct, 18:00"), ("zh-CN", "截止时间：周五 10月16日，18:00")])
+async def test_due_moment_survives_draft_save_and_opening_the_assignment(work_delivery, locale, due_copy):
+    from test_telegram_work_view_delivery import prepare_view
+
+    from app.telegram_bots.split import visible_text
+    from deerflow.persistence.telegram_bots.model import TelegramPersonSettingsRow
+
+    e = work_delivery
+    async with e.db.sessions.begin() as writer:
+        settings = await writer.get(TelegramPersonSettingsRow, e.link.owner_user_id)
+        settings.timezone = "America/New_York"
+        settings.locale = locale
+    due = datetime(2037, 10, 16, 22, tzinfo=UTC)
+    plans, draft, _ = await prepare_card(e, objective="Review the depot figures", due_at=due)
+    await dispatch(e, 4840)
+    assert not e.dispatch_errors, e.dispatch_errors
+    draft_messages = [visible_text(call.parameters["text"]) for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"]
+    assert any(due_copy in message for message in draft_messages), draft_messages
+    _, admitted = await save_card(e, plans)
+    saved = await e.acts.check(admitted.id)
+    assert saved.state == "done"
+    assert await plans.observe(e.link, draft.id) == e.identity
+    async with e.db.sessions() as reader:
+        parent = await reader.get(TelegramOutboxRow, e.identity)
+        assert any(due_copy in part["visible_text"] for part in parent.parts)
+
+    views, _ = await prepare_view(e)
+    await dispatch(e, 4841)
+    async with e.db.sessions() as reader:
+        lookup = await reader.scalar(select(TelegramCallbackRow).where(TelegramCallbackRow.target_id == saved.result["id"], TelegramCallbackRow.kind == "work_details", TelegramCallbackRow.message_id == 4841))
+        assert lookup is not None
+        button = lookup.id
+    await views.open(e.link, button, query_id="read-saved-due", chat_id=e.link.chat_id, message_id=4841, message_thread_id=None, guard=await guard_for(e))
+    previous = len(e.channel.bot.request.calls)
+    await dispatch(e, 4842)
+    assert not e.dispatch_errors, e.dispatch_errors
+    opened = [visible_text(call.parameters["text"]) for call in e.channel.bot.request.calls[previous:] if call.endpoint == "sendMessage"]
+    assert any(due_copy in message for message in opened), opened
 
 
 @pytest.mark.asyncio

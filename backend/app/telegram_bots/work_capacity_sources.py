@@ -1,7 +1,6 @@
 """Current full-consent capacity offers use the ordinary protected news owner."""
 
 from dataclasses import asdict, dataclass, replace
-from datetime import datetime
 
 from sqlalchemy import and_, select
 from sqlalchemy.orm import aliased
@@ -10,6 +9,7 @@ from app.telegram_bots.acts import _snapshot
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.producer import ProductSourceRetired, _item
 from app.telegram_bots.render import render
+from app.telegram_bots.settings import format_work_dates
 from app.telegram_bots.split import split_html, visible_text
 from app.telegram_bots.work_actions import same_body, thaw
 from app.telegram_bots.work_details import WorkDetailProjection
@@ -233,11 +233,8 @@ class WorkCapacityOfferProjection:
             return
         record = self.projection.source.record
 
-        def date(value):
-            return datetime.fromisoformat(value).astimezone(self.clock.zone).strftime("%Y-%m-%d %H:%M") if value else None
-
         data = thaw({"detail": asdict(self.projection.source), "waiting_act": act_facts(act), "origin": self.intent["origin"]})
-        values = {"date": date(record["created_at"]), "due": date(record["due_at"])}
+        values = format_work_dates(record, self.clock.settings, zone=self.clock.zone)
         if self.intent["version"] == 2:
             values["capacity_notice"] = True
         source = WorkNewsRead(act.work_id, "capacity.offer", values, self.projection.source.protected, data, digest([act.id, self.intent, thaw(act.body)]), digest([data, values]))

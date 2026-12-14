@@ -56,7 +56,8 @@ async def test_decision_resolves_both_historical_cards(work_delivery, monkeypatc
     calls = [call for call in e.channel.bot.request.calls if call.endpoint == "editMessageText"]
     assert calls and calls[-1].parameters["message_id"] == 802
     receipt = calls[-1].parameters["text"]
-    assert prefix in receipt and "2025-03-01 20:34" in receipt and primary.body["note"] in receipt
+    expected_time = "Sat 1 Mar, 20:34" if locale == "en-US" else "周六 3月1日，20:34"
+    assert prefix in receipt and expected_time in receipt and primary.body["note"] in receipt
     assert await plans.plan(e.link, primary.id, guard=await guard_for(e)) == identity
     async with e.db.sessions.begin() as writer:
         event = await writer.scalar(select(AgentWorkEventRow).where(AgentWorkEventRow.operation_id == primary.id))
@@ -72,7 +73,7 @@ async def test_decision_resolves_both_historical_cards(work_delivery, monkeypatc
     await dispatch_edit(e, 801)
     original = [call for call in e.channel.bot.request.calls if call.endpoint == "editMessageText"][-1].parameters
     assert original["message_id"] == 801 and prefix in original["text"]
-    assert "20:34" in original["text"] and primary.body["note"] in original["text"]
+    assert expected_time in original["text"] and primary.body["note"] in original["text"]
     assert not original.get("reply_markup", {}).get("inline_keyboard")
     async with e.db.sessions() as reader:
         assert (await reader.get(TelegramOutboxRow, identity)).state == "sent"

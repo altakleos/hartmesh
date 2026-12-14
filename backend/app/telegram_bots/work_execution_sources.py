@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from dataclasses import asdict
-from datetime import datetime
 
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import aliased
@@ -13,7 +12,7 @@ from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.execution_notices import execution_notice
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import ProductSourceRetired, _item
-from app.telegram_bots.settings import format_time
+from app.telegram_bots.settings import format_time, format_work_dates
 from app.telegram_bots.work_actions import _ACT_SCOPE, request_for, same_body, thaw
 from app.telegram_bots.work_command_stop_origins import CommandStopProof, source_marker
 from app.telegram_bots.work_details import WorkDetailProjection, _fields
@@ -545,14 +544,11 @@ class WorkExecutionProjection:
                 time=lambda value: format_time(value, self.clock.settings, now=self.clock.now(), zone=self.clock.zone),
             ) or render("busy.place_free", settings.locale, objective=record["objective"])
 
-        def date(value):
-            return datetime.fromisoformat(value).astimezone(self.clock.zone).strftime("%Y-%m-%d %H:%M") if value else None
-
         data = thaw(
             dict(
                 product=self.reader.product,
                 wait_seconds=self.reader.acts.outbox.config.queue.max_wait_seconds,
-                detail_dates={"date": date(record["created_at"]), "due": date(record["due_at"])},
+                detail_dates=format_work_dates(record, self.clock.settings, zone=self.clock.zone),
                 detail=asdict(detail),
                 act=act_facts(act),
                 original=original_facts,

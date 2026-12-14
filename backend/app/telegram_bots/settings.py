@@ -220,16 +220,52 @@ def silent_now(link: BotLink, settings: PersonSettings, config: TelegramBotsConf
     return link.last_update_at is None or moment - _aware(link.last_update_at) > timedelta(seconds=config.outbox.recent_act_seconds)
 
 
-def format_time(moment: datetime, settings: PersonSettings, *, now: datetime | None = None, zone: ZoneInfo | None = None) -> str:
-    """Format a notice's time in the reader's calendar; cold zone setup is I/O."""
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+def _chat_day(local: datetime, locale: str) -> str:
+    if locale == "zh-CN":
+        return f"{local.month}月{local.day}日"
+    return f"{local.day} {_MONTHS[local.month - 1]}"
+
+
+def format_time(
+    moment: datetime,
+    settings: PersonSettings,
+    *,
+    now: datetime | None = None,
+    zone: ZoneInfo | None = None,
+    always_day: bool = False,
+) -> str:
+    """Format a chat moment in the reader's calendar; cold zone setup is I/O."""
     zone = zone if zone is not None else ZoneInfo(settings.timezone)
     local = _aware(moment).astimezone(zone)
     today = _aware(now if now is not None else datetime.now(UTC)).astimezone(zone).date()
     clock = f"{local.hour:02}:{local.minute:02}"
-    if local.date() == today:
+    if not always_day and local.date() == today:
         return clock
+    day = _chat_day(local, settings.locale)
     if settings.locale == "zh-CN":
-        return f"周{'一二三四五六日'[local.weekday()]} {local.month}月{local.day}日，{clock}"
-    weekday = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")[local.weekday()]
-    month = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")[local.month - 1]
-    return f"{weekday} {local.day} {month}, {clock}"
+        return f"周{'一二三四五六日'[local.weekday()]} {day}，{clock}"
+    return f"{_WEEKDAYS[local.weekday()]} {day}, {clock}"
+
+
+def format_work_dates(record, settings: PersonSettings, *, zone: ZoneInfo) -> dict[str, str | None]:
+    """Keep dates printed on an assignment stable when the day changes."""
+    created, due = record["created_at"], record["due_at"]
+    return {
+        "date": _chat_day(_aware(datetime.fromisoformat(created)).astimezone(zone), settings.locale) if created else None,
+        "due": format_work_due(due, settings, zone=zone),
+    }
+
+
+def format_work_due(due: str | datetime | None, settings: PersonSettings, *, zone: ZoneInfo) -> str | None:
+    if not due:
+        return None
+    return format_time(datetime.fromisoformat(due) if isinstance(due, str) else due, settings, zone=zone, always_day=True)
+
+
+def legacy_receipt_time(value: str, *, zone: ZoneInfo) -> str:
+    """Reproduce the timestamp in a receipt saved before localized Work dates."""
+    return f"{_aware(datetime.fromisoformat(value)).astimezone(zone):%Y-%m-%d %H:%M}"

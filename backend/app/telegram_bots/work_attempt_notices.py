@@ -21,8 +21,8 @@ from deerflow.persistence.user.model import UserRow
 
 
 class AttemptNotice:
-    def __init__(self, link, item):
-        self.link, self.item = link, item
+    def __init__(self, link, item, *, provider=None):
+        self.link, self.item, self.provider = link, item, provider
         self.route_permissions = frozenset()
         self.no_result = item.payload.get("work_event_intent", {}).get("key") == "attempt.no_result"
 
@@ -114,6 +114,8 @@ class AttemptNotice:
             "open_files": contained and reason in FILES_REASONS or key == "attempt.failed" and reason == "files-full" and manager,
             "excerpt": excerpt,
         }
+        if contained and reason == "operator" and values["reader_is_administrator"] and self.provider:
+            values["provider"] = self.provider
         signature = digest(
             [
                 event_signature(event, None, intent),

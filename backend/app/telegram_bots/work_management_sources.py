@@ -1,7 +1,7 @@
 """Saved-work card sources join immutable drafts, Work and actual gestures."""
 
 from dataclasses import asdict
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from sqlalchemy import and_, false
 from sqlalchemy.orm import aliased
@@ -11,6 +11,7 @@ from app.telegram_bots.assignment_sources import private_facts, private_snapshot
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import ProductSourceRetired, _item
+from app.telegram_bots.settings import format_work_dates, format_work_due
 from app.telegram_bots.work_actions import same_body, thaw
 from app.telegram_bots.work_details import WorkDetailProjection
 from app.telegram_bots.work_edit_drafts import snapshot_edit
@@ -50,7 +51,7 @@ def management_intent(item):
     return value
 
 
-def management_source(link, item, intent, detail, root, act, event, *, instance, clock, config, editor_prompt=None, heard=None):
+def management_source(link, item, intent, detail, root, act, event, *, instance, clock, config, product=None, editor_prompt=None, heard=None):
     expires = aware(item.created_at) + timedelta(hours=config.callbacks.draft_ttl_hours)
     phase = "draft" if root is not None else "confirm"
     if root is not None:
@@ -123,9 +124,6 @@ def management_source(link, item, intent, detail, root, act, event, *, instance,
         elif root.id != editor["draft_id"] and edit_phase != "completed":
             raise ProductSourceRetired()
 
-    def date(value):
-        return datetime.fromisoformat(value).astimezone(clock.zone).strftime("%Y-%m-%d %H:%M") if value else None
-
     draft = root.body["draft"] if root is not None else None
     data = {
         "intent": intent,
@@ -135,7 +133,7 @@ def management_source(link, item, intent, detail, root, act, event, *, instance,
         "root": private_facts(root) if root is not None else None,
         "act": private_facts(act) if act is not None else None,
         "detail": asdict(detail),
-        "detail_dates": {"date": date(detail.record["created_at"]), "due": date(detail.record["due_at"])},
+        "detail_dates": format_work_dates(detail.record, clock.settings, zone=clock.zone),
         "objective": detail.record["objective"],
         "running": intent.get("act_id") is not None and act.stop_dispatch is not None or detail.record.get("attempt") is not None and detail.record["attempt"]["status"] in {"starting", "running", "stopping", "uncertain"},
         "expires_at": expires.isoformat(),
@@ -144,7 +142,9 @@ def management_source(link, item, intent, detail, root, act, event, *, instance,
         "notice": management_notice(act, now=clock.now(), config=config),
         "recovery": recovery_for(item),
     }
-    values = {"name": instance.name, "due": date(draft["due_at"]) if draft is not None else None}
+    values = {"name": instance.name, "due": format_work_due(draft["due_at"], clock.settings, zone=clock.zone) if draft is not None else None}
+    if phase == "withdrawn" and product is not None:
+        values["product"] = product
     if heard is not None:
         values["heard"] = heard
     data = thaw(data)
@@ -180,9 +180,9 @@ def management_notice(act, *, now, config):
 
 
 class WorkManagementReader(WorkViewReader):
-    def __init__(self, acts):
+    def __init__(self, acts, *, product=None):
         super().__init__(work=acts.work, authority=acts.authority, links=acts.links, clock=acts.outbox.clock)
-        self.acts, self.config = acts, acts.outbox.config
+        self.acts, self.config, self.product = acts, acts.outbox.config, product
 
     async def read(self, link, item):
         async def perform():
@@ -298,6 +298,7 @@ class WorkManagementProjection:
             instance=rows[0][1],
             clock=self.clock,
             config=self.reader.config,
+            product=self.reader.product,
             editor_prompt=rows[0][self.column + 5],
             heard=self.lineage.heard,
         )

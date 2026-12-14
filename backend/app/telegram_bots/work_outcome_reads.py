@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, false, literal, select
@@ -12,6 +12,7 @@ from sqlalchemy.orm import aliased
 from app.telegram_bots.attention_authority import current_attention
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import DeliveryRetry, ProductSourceRetired
+from app.telegram_bots.settings import format_work_dates
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_details import WorkDetailsReader
 from deerflow.agent_instances.work import UNRESOLVED
@@ -92,7 +93,7 @@ class WorkOutcomeReader:
                 if settings is None:
                     raise ProductSourceRetired()
                 zone = await asyncio.to_thread(ZoneInfo, settings.timezone)
-                dates = {key: datetime.fromisoformat(detail.record[field]).astimezone(zone).strftime("%Y-%m-%d %H:%M") if detail.record[field] else None for key, field in (("date", "created_at"), ("due", "due_at"))}
+                dates = format_work_dates(detail.record, settings, zone=zone)
             return WorkOutcomeRead(
                 act,
                 receipt,

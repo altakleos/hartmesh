@@ -21,7 +21,7 @@ from app.telegram_bots.links import prepare_publication_guard
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.pages import page_address
 from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryRetry, PermanentDeliveryError, ProductSourceRetired, keyboard_cleanup_row
-from app.telegram_bots.settings import _snapshot
+from app.telegram_bots.settings import _snapshot, format_time, legacy_receipt_time
 from app.telegram_bots.work_actions import same_body, thaw
 from app.telegram_bots.work_input_previews import input_identity
 from app.telegram_bots.work_outcome_reads import WorkOutcomeReader, _OutcomeProjection
@@ -78,10 +78,18 @@ def materialize(link, data, *, locale, timezone, product, comment=None):
     act = SimpleNamespace(**data["act"])
     accepted = data["accepted_at"]
     values = {"name": data["name"], "supervisor": data["supervisor"], "person": data["person"], "product": product}
-    if data.get("decided_at") is not None:
-        values["decision_time"] = datetime.fromisoformat(data["decided_at"]).astimezone(ZoneInfo(timezone)).strftime("%Y-%m-%d %H:%M")
-    if accepted is not None:
-        values["time"] = datetime.fromisoformat(accepted).astimezone(ZoneInfo(timezone)).strftime("%Y-%m-%d %H:%M")
+    timestamps = (("decision_time", data.get("decided_at")), ("time", accepted))
+    for label, value in timestamps:
+        if value is None:
+            continue
+        stamp = datetime.fromisoformat(value)
+        zone = ZoneInfo(timezone)
+        if data.get("shown_at") is not None:
+            settings = SimpleNamespace(locale=locale, timezone=timezone)
+            values[label] = format_time(stamp, settings, zone=zone, now=datetime.fromisoformat(data["shown_at"]))
+        else:
+            # Acknowledged outcomes must still reproduce the original receipt.
+            values[label] = legacy_receipt_time(value, zone=zone)
     shown = present_outcome(
         act, purpose=data["purpose"], permissions=data["permissions"], attempt_status=data["attempt_status"], continued=data["continued"], locale=locale, values=values, protected=data["protected"], file_answer=data.get("file_answer")
     )
@@ -372,6 +380,10 @@ class WorkOutcomePlans:
             from app.telegram_bots.work_comment_cards import read_comment
 
             comment = read_comment(link, read)
+            if data.get("decided_at") is not None or data["accepted_at"] is not None:
+                zone = await asyncio.to_thread(ZoneInfo, settings.timezone)
+                local = self.outbox.clock().astimezone(zone)
+                data["shown_at"] = local.replace(hour=12, minute=0, second=0, microsecond=0).isoformat()
             shown = await asyncio.to_thread(materialize, link, data, locale=settings.locale, timezone=settings.timezone, product=self.product, comment=comment)
             if shown is None:
                 return None
@@ -662,6 +674,17 @@ class WorkOutcomeSources:
             if "decided_at" not in basis["context"]:
                 # Earlier saved plans still own their original acknowledgement.
                 fresh.pop("decided_at", None)
+            if "shown_at" in basis["context"]:
+                fresh["shown_at"] = basis["context"]["shown_at"]
+            elif "detail" in fresh and fresh.get("detail_dates") != basis["context"].get("detail_dates"):
+                # A stored receipt may keep old date text for the same joined
+                # detail row. Compare it against the current raw dates in that
+                # exact format, leaving all source and authority checks intact.
+                record = fresh["detail"]["record"]
+                zone = await asyncio.to_thread(ZoneInfo, basis["timezone"])
+                legacy_dates = {label: legacy_receipt_time(record[field], zone=zone) if record[field] else None for label, field in (("date", "created_at"), ("due", "due_at"))}
+                if same_body(legacy_dates, basis["context"].get("detail_dates")):
+                    fresh["detail_dates"] = legacy_dates
             if not same_body(fresh, basis["context"]):
                 raise ProductSourceRetired()
             settings = await self.plans.settings.get(captured.link.owner_user_id)

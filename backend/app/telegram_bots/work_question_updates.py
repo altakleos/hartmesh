@@ -111,7 +111,7 @@ class QuestionUpdateProjection:
             except (KeyError, ValueError, TypeError):
                 raise ProductSourceRetired() from None
             stamp = aware(event.created_at)
-            values = {"decision": event.request["note"], "time": stamp.astimezone(self.clock.zone).strftime("%Y-%m-%d %H:%M")}
+            values = {"decision": event.request["note"], "time": format_time(stamp, self.clock.settings, now=self.clock.now(), zone=self.clock.zone)}
             signature = digest([event_signature(event, receipt, intent), stamp.isoformat()])
         elif event.action == "assess_input":
             body = {name: value for name, value in event.request.items() if name != "attempt_id"}

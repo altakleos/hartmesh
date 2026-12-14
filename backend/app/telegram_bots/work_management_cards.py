@@ -8,6 +8,7 @@ from app.telegram_bots.split import split_html, visible_text
 from app.telegram_bots.work_view_sources import present_view
 from app.telegram_bots.work_views import WorkViewPresentation
 from deerflow.agent_instances import agent_access
+from deerflow.config.ui_config import DEFAULT_PRODUCT_NAME
 
 MANAGEMENT_KEYS = frozenset({"management.edit", "management.withdraw"})
 
@@ -41,7 +42,7 @@ def present_management(source, basis, link):
         html = render("work.withdraw_confirm_running" if data["running"] else "work.withdraw_confirm", locale, name=source.values["name"], objective_full=data["objective"])
         keyboard = [[button("work_withdraw_confirm", "label.yes_withdraw", "work", source.work_id), button("back", "label.back", "work", source.work_id)]]
     elif source.key == "management.withdraw" and phase == "withdrawn":
-        html = render("work.withdrawn", locale, objective_full=data["objective"])
+        html = render("work.withdrawn", locale, objective_full=data["objective"], product=source.values.get("product", DEFAULT_PRODUCT_NAME))
         from app.telegram_bots.pages import page_address
 
         address = page_address("web.work", link, work_id=source.work_id, permissions=agent_access.SHARED, public_base_url=basis["public_base_url"])

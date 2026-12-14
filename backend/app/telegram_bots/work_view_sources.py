@@ -2,7 +2,6 @@
 
 import asyncio
 from dataclasses import asdict, fields, replace
-from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, false, select, true
@@ -11,7 +10,7 @@ from sqlalchemy.orm import aliased
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.producer import ProductSourceRetired, _item
 from app.telegram_bots.render import render
-from app.telegram_bots.settings import SettingsRepository
+from app.telegram_bots.settings import SettingsRepository, format_work_dates
 from app.telegram_bots.split import split_html, visible_text
 from app.telegram_bots.work_actions import same_body, thaw
 from app.telegram_bots.work_details import WorkDetailProjection, WorkDetailRead
@@ -90,10 +89,7 @@ class WorkViewReader(WorkViewsReader):
             else:
                 detail = await self.detail(link, intent["work_id"], ignore_activation=intent["origin"].get("waiting_act_id"))
 
-                def date(value):
-                    return datetime.fromisoformat(value).astimezone(clock.zone).strftime("%Y-%m-%d %H:%M") if value else None
-
-                data, protected, values = {"detail": asdict(detail)}, detail.protected, {"date": date(detail.record["created_at"]), "due": date(detail.record["due_at"])}
+                data, protected, values = {"detail": asdict(detail)}, detail.protected, format_work_dates(detail.record, clock.settings, zone=clock.zone)
             data.update(timezone=clock.settings.timezone, origin=intent["origin"])
             data = thaw(data)
             source = WorkNewsRead(item.work_id, intent["key"], values, protected, data, digest([link.id, link.binding_generation, intent]), digest([data, values]))
