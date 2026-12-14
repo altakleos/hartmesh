@@ -68,6 +68,7 @@ export class MyFilesRequestError extends FileAreaRequestError {
     status: number,
     message: string,
     refusal: StorageRefusal | null = null,
+    readonly fileChanged = false,
   ) {
     super(status, message, "MyFilesRequestError", refusal);
   }
@@ -123,9 +124,25 @@ export async function selectPersonalFile(path: string, signal: AbortSignal) {
   return selection;
 }
 
-export async function deleteMyFile(path: string): Promise<void> {
-  const response = await fetch(urlOfMyFile(path), { method: "DELETE" });
+export async function deleteMyFile(
+  path: string,
+  expectedRevision: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const query = new URLSearchParams({ expected_revision: expectedRevision });
+  const response = await fetch(`${urlOfMyFile(path)}?${query}`, {
+    method: "DELETE",
+    signal,
+  });
   if (!response.ok) {
+    const changed =
+      response.status === 409 &&
+      (
+        await response
+          .clone()
+          .json()
+          .catch(() => null)
+      )?.code === "file-changed";
     const failure = await readFileAreaFailure(
       response,
       "Failed to delete file",
@@ -134,6 +151,7 @@ export async function deleteMyFile(path: string): Promise<void> {
       response.status,
       failure.message,
       failure.refusal,
+      changed,
     );
   }
 }

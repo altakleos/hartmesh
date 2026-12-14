@@ -1833,8 +1833,8 @@ export function createEnUS(product: string): Translations {
       earlierMessagesFailed: "Earlier messages could not be loaded.",
       retryEarlierMessages: "Try again",
       reloadConversation: "Reload conversation",
-      filesFull: (support) =>
-        `Your files are full, so a new conversation cannot start. Delete files in My files or delete old conversations, then start the conversation again. If that is not enough, ask ${support} for more room.`,
+      filesFull: (support, canDelete) =>
+        `Your files are full, so a new conversation cannot start. ${canDelete ? "Delete files in My files or delete" : "Delete"} old conversations, then start the conversation again. If that is not enough, ask ${support} for more room.`,
       filesPreparing: (support) =>
         `Your files are being prepared. Chats run without them for now. If this lasts longer than an hour, ask ${support}.`,
       filesNoSeat: (administrator, provider) =>
@@ -1882,8 +1882,8 @@ export function createEnUS(product: string): Translations {
     },
 
     files: {
-      saveFull: (support) =>
-        `Your files are full, so the file could not be saved to My files. Delete files in My files or delete old conversations, then try again. If that is not enough, ask ${support} for more room.`,
+      saveFull: (support, canDelete) =>
+        `Your files are full, so the file could not be saved to My files. ${canDelete ? "Delete files in My files or delete" : "Delete"} old conversations, then try again. If that is not enough, ask ${support} for more room.`,
       busy: "Your files are being changed right now. Try again in a moment.",
       title: "My files",
       filterLabel: "Find loaded files",
@@ -1910,11 +1910,17 @@ export function createEnUS(product: string): Translations {
       actions: "Actions",
       download: "Download",
       delete: "Delete",
-      deleteTitle: "Delete file?",
-      deleteConfirm: (name) => `Delete ${name}? This cannot be undone.`,
+      deleteTitle: "Delete this file?",
+      deleteAction: "Delete…",
+      deleteConfirm: "It is deleted from My files and cannot be brought back.",
+      deleteSharedCopyStays:
+        "The copy shared with everyone stays in Company shared until you remove it there.",
+      deleteChanged:
+        "This file changed after you opened it, so it was not deleted.",
+      openAgain: "Open it again",
       deleting: "Deleting…",
-      deleted: (name) => `Deleted ${name}`,
-      deleteFailed: "Couldn't delete the file. Try again.",
+      deleted: (name) => `Deleted ${name}.`,
+      deleteFailed: "The file could not be deleted. Try again.",
       truncated: (count) =>
         `Showing the first ${count.toLocaleString()} files.`,
       saveToMyFiles: "Save to My files",
@@ -2862,8 +2868,8 @@ export function createEnUS(product: string): Translations {
 
     // Subtasks
     uploads: {
-      filesFull: (file, support) =>
-        `Your files are full, so ${file} was not added. Delete files in My files or delete old conversations, then try again. If that is not enough, ask ${support} for more room.`,
+      filesFull: (file, support, canDelete) =>
+        `Your files are full, so ${file} was not added. ${canDelete ? "Delete files in My files or delete" : "Delete"} old conversations, then try again. If that is not enough, ask ${support} for more room.`,
       uploading: "Uploading...",
       uploadingFiles: "Uploading files, please wait...",
       limitsHint: (

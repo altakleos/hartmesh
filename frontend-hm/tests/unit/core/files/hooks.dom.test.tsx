@@ -23,6 +23,7 @@ rs.mock("@/core/auth/AuthProvider", () => ({
 }));
 const storageState = rs.hoisted(() => ({ state: "off", own: "ready" }));
 rs.mock("@/core/features", () => ({
+  useFeatures: () => ({ data: undefined, isPending: false, isError: false }),
   useBranding: () => ({ providerName: "Acme", supportURL: null }),
   useStorage: () => storageState,
 }));

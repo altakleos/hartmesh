@@ -28,6 +28,7 @@ export function FilesStateNotice({
     support: copy.support,
     administrator: copy.administrator,
     filename,
+    canDeletePersonalFiles: copy.canDeletePersonalFiles,
   });
   if (
     refusal.code === "storage-unavailable" &&

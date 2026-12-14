@@ -1,3 +1,5 @@
+import { hasCeiling } from "@/core/agent-instances/presentation";
+import { useAuth } from "@/core/auth/AuthProvider";
 import { useFeatures, type FeaturesResponse } from "@/core/features";
 
 import type { BrowserArea } from "./browser";
@@ -48,4 +50,14 @@ export function useBrowserProtocol() {
       result.data[source].includes(operation),
     refresh: result.refetch,
   };
+}
+
+export function usePersonalFileRemoval() {
+  const { user } = useAuth();
+  const protocol = useBrowserProtocol();
+  return (
+    !!user &&
+    hasCeiling(user.permissions, "threads:delete") &&
+    protocol.supports("personal", "remove")
+  );
 }

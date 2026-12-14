@@ -83,6 +83,8 @@ export function WorkspaceFileDetail({
   onActionsCloseAutoFocus,
   moreButton,
   notice,
+  priorityNotice,
+  previewVersion,
   working,
   allowKindActions = true,
 }: {
@@ -96,12 +98,15 @@ export function WorkspaceFileDetail({
   confirmation?: {
     title: string;
     description: string;
+    emphasizedDescription?: boolean;
     body: (close: () => void) => ReactNode;
   };
   onActionsDismiss?: () => void;
   onActionsCloseAutoFocus?: (event: Event) => void;
   moreButton?: React.RefObject<HTMLButtonElement | null>;
   notice?: ReactNode;
+  priorityNotice?: ReactNode;
+  previewVersion?: string;
   working?: boolean;
   allowKindActions?: boolean;
 }) {
@@ -126,7 +131,8 @@ export function WorkspaceFileDetail({
       kind === "audio" ||
       kind === "video");
   const fileURL = personal ? urlOfMyFile : urlOfSharedFile;
-  const url = fileURL(file.path);
+  const url =
+    fileURL(file.path) + (previewVersion ? `?preview=${previewVersion}` : "");
   const text = useQuery({
     queryKey: [
       "workspace-file-preview",
@@ -136,6 +142,7 @@ export function WorkspaceFileDetail({
       file.path,
       file.modified,
       file.size,
+      previewVersion,
     ],
     queryFn: ({ signal }) => readSource(url, signal),
     enabled: canReadSource && !!user,
@@ -168,7 +175,7 @@ export function WorkspaceFileDetail({
 
   useLayoutEffect(() => {
     heading.current?.focus({ preventScroll: true });
-  }, [file.path]);
+  }, [file.path, previewVersion]);
 
   function closeMenu() {
     setMenu(false);
@@ -183,6 +190,20 @@ export function WorkspaceFileDetail({
         : kind === "slides"
           ? [words.unshowableSlides, words.downloadSlides]
           : [words.unshowableFile, words.downloadFile];
+
+  const dialogDescription = (
+    <DialogDescription
+      className={
+        confirmation?.emphasizedDescription
+          ? "text-foreground text-base font-semibold wrap-anywhere"
+          : confirmation
+            ? "wrap-anywhere"
+            : "sr-only"
+      }
+    >
+      {confirmation?.description ?? t.common.more}
+    </DialogDescription>
+  );
 
   return (
     <section
@@ -212,6 +233,7 @@ export function WorkspaceFileDetail({
           </Button>
         </div>
         <p className="text-muted-foreground text-sm wrap-anywhere">{facts}</p>
+        {priorityNotice}
         {audience !== null && (
           <p className="text-muted-foreground flex items-start gap-2 text-sm">
             <Audience className="mt-0.5 size-4 shrink-0" aria-hidden />
@@ -323,16 +345,17 @@ export function WorkspaceFileDetail({
                 }
               }}
             >
-              <DialogHeader>
+              <DialogHeader
+                className={
+                  confirmation?.emphasizedDescription ? "border-b" : undefined
+                }
+              >
                 <DialogTitle className="wrap-anywhere">
                   {confirmation?.title ?? file.name}
                 </DialogTitle>
-                <DialogDescription
-                  className={confirmation ? "wrap-anywhere" : "sr-only"}
-                >
-                  {confirmation?.description ?? t.common.more}
-                </DialogDescription>
+                {!confirmation?.emphasizedDescription && dialogDescription}
               </DialogHeader>
+              {confirmation?.emphasizedDescription && dialogDescription}
               {confirmation ? (
                 confirmation.body(closeMenu)
               ) : (

@@ -33,7 +33,7 @@ export interface Translations {
     earlierMessagesFailed: string;
     retryEarlierMessages: string;
     reloadConversation: string;
-    filesFull: (support: string) => string;
+    filesFull: (support: string, canDelete?: boolean) => string;
     filesPreparing: (support: string) => string;
     filesNoSeat: (administrator: boolean, provider: string) => string;
     filesFault: (support: string) => string;
@@ -1486,7 +1486,7 @@ export interface Translations {
 
   // My files: what the person kept, across conversations
   files: {
-    saveFull: (support: string) => string;
+    saveFull: (support: string, canDelete?: boolean) => string;
     busy: string;
     title: string;
     filterLabel: string;
@@ -1511,7 +1511,11 @@ export interface Translations {
     download: string;
     delete: string;
     deleteTitle: string;
-    deleteConfirm: (name: string) => string;
+    deleteAction: string;
+    deleteConfirm: string;
+    deleteSharedCopyStays: string;
+    deleteChanged: string;
+    openAgain: string;
     deleting: string;
     deleted: (name: string) => string;
     deleteFailed: string;
@@ -2224,7 +2228,7 @@ export interface Translations {
 
   // Uploads
   uploads: {
-    filesFull: (file: string, support: string) => string;
+    filesFull: (file: string, support: string, canDelete?: boolean) => string;
     uploading: string;
     uploadingFiles: string;
     limitsHint: (

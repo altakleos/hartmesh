@@ -29,6 +29,7 @@ const gate = rs.hoisted(() => ({
   permissions: undefined as string[] | undefined,
 }));
 rs.mock("@/core/file-areas/browser-protocol", () => ({
+  usePersonalFileRemoval: () => false,
   useBrowserProtocol: () => ({
     supports: () => gate.enabled,
     refresh: rs.fn(),

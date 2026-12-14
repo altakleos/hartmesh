@@ -824,3 +824,205 @@ test(
     expect(page.context().pages()).toHaveLength(1);
   },
 );
+
+async function deletablePersonalFiles(page: Page, paths: string[]) {
+  await listFiles(page, paths);
+  await page.route("**/api/features", (route) =>
+    route.fulfill({
+      json: {
+        agents_api: { enabled: false },
+        storage_spaces: { enabled: false, state: "off", own: "ready" },
+        file_browser: {
+          versions: [1],
+          storage_mode: "ordinary",
+          operations: { personal: ["select", "remove"], shared: [], agent: [] },
+        },
+      },
+    }),
+  );
+  const state = {
+    files: paths.map((path, index) => file(path, paths.length - index)),
+    revision: "a".repeat(64),
+    content: "Original document",
+    status: 200,
+    deletes: [] as string[],
+    selections: 0,
+  };
+  await page.route("**/api/files", (route) =>
+    route.fulfill({
+      json: { files: state.files, count: state.files.length, truncated: false },
+    }),
+  );
+  await page.route("**/api/file-browser/v1/personal/selection?**", (route) => {
+    const path = new URL(route.request().url()).searchParams.get("path");
+    const row = state.files.find((file) => file.path === path);
+    state.selections++;
+    return row
+      ? route.fulfill({
+          json: { ...row, kind: "file", revision: state.revision },
+        })
+      : route.fulfill({ status: 404, json: { detail: "Missing" } });
+  });
+  await page.route("**/api/files/**", (route) => {
+    if (route.request().method() === "GET")
+      return route.fulfill({ contentType: "text/plain", body: state.content });
+    const url = new URL(route.request().url());
+    state.deletes.push(url.searchParams.get("expected_revision") ?? "");
+    if (state.status === 409)
+      return route.fulfill({ status: 409, json: { code: "file-changed" } });
+    const removedPath = decodeURIComponent(
+      url.pathname.slice("/api/files/".length),
+    );
+    state.files = state.files.filter((file) => file.path !== removedPath);
+    return route.fulfill({ status: state.status, json: { success: true } });
+  });
+  return state;
+}
+
+async function askToDeletePersonalFile(page: Page) {
+  await pressControl(
+    page,
+    page.getByRole("button", { name: "More", exact: true }),
+  );
+  await pressControl(page, page.getByRole("button", { name: "Delete…" }));
+  return page.getByRole("dialog", { name: "Delete this file?" });
+}
+
+test(
+  "replaces the file menu with a single deletion question and preserves the file on close",
+  { tag: ["@phone", "@workspace-smoke"] },
+  async ({ page, hasTouch }) => {
+    const state = await deletablePersonalFiles(page, [testFile]);
+    await page.goto("/workspace/files");
+    await pressControl(
+      page,
+      page.getByRole("link", { name: new RegExp(testFile) }),
+    );
+    const more = page.getByRole("button", { name: "More", exact: true });
+    for (const dismiss of ["Escape", "Back", "Cancel", "outside"]) {
+      const question = await askToDeletePersonalFile(page);
+      const cancel = question.getByRole("button", { name: "Cancel" });
+      await expect(page.getByRole("dialog")).toHaveCount(1);
+      await expect(question.getByText(testFile)).toBeVisible();
+      await expect(cancel).toBeFocused();
+      if (dismiss === "Escape") await page.keyboard.press("Escape");
+      else if (dismiss === "Back") await page.goBack();
+      else if (dismiss === "Cancel") await pressControl(page, cancel);
+      else {
+        const overlay = page.locator('[data-slot="dialog-overlay"]');
+        const point = await overlay.evaluate((element) => {
+          for (const y of [8, 24, 48]) {
+            if (document.elementFromPoint(8, y) === element) return { x: 8, y };
+          }
+          return null;
+        });
+        expect(point).not.toBeNull();
+        if (hasTouch) await page.touchscreen.tap(point!.x, point!.y);
+        else await page.mouse.click(point!.x, point!.y);
+      }
+      await expect(question).toHaveCount(0);
+      await expect(more).toBeFocused();
+      await expect(page.getByRole("heading", { name: testFile })).toBeVisible();
+    }
+    expect(state.deletes).toEqual([]);
+  },
+);
+
+for (const { status, another } of [
+  { status: 200, another: true },
+  { status: 200, another: false },
+  { status: 404, another: false },
+]) {
+  test(
+    `returns to the ${another ? "next row" : "empty list heading"} with a notice after delete returns ${status}`,
+    { tag: ["@phone", "@workspace-smoke"] },
+    async ({ page }) => {
+      const next = "Later notes.txt";
+      const state = await deletablePersonalFiles(
+        page,
+        another ? [testFile, next] : [testFile],
+      );
+      state.status = status;
+      await page.goto("/workspace/files");
+      await pressControl(
+        page,
+        page.getByRole("link", { name: new RegExp(testFile) }),
+      );
+      const question = await askToDeletePersonalFile(page);
+      await pressControl(
+        page,
+        question.getByRole("button", { name: "Delete", exact: true }),
+      );
+      await expect(
+        page.getByRole("link", { name: new RegExp(testFile) }),
+      ).toHaveCount(0);
+      if (another) {
+        await expect(
+          page.getByRole("link", { name: new RegExp(next) }),
+        ).toBeFocused();
+      } else {
+        await expect(
+          page.getByRole("heading", { name: "My files", exact: true }),
+        ).toBeFocused();
+        await expect(
+          page.getByText("Nothing is kept here yet.", { exact: true }),
+        ).toBeVisible();
+      }
+      await expect(
+        page.getByText(`Deleted ${testFile}.`, { exact: true }),
+      ).toBeVisible();
+      expect(state.deletes).toEqual(["a".repeat(64)]);
+    },
+  );
+}
+
+test(
+  "keeps the opened revision across a refreshed selection until the user reopens the file",
+  { tag: ["@phone", "@workspace-smoke"] },
+  async ({ page }) => {
+    const state = await deletablePersonalFiles(page, [testFile]);
+    await page.goto("/workspace/files");
+    await pressControl(
+      page,
+      page.getByRole("link", { name: new RegExp(testFile) }),
+    );
+    const contents = page.getByRole("region", { name: "Contents of the file" });
+    await expect(contents).toHaveText("Original document");
+    const question = await askToDeletePersonalFile(page);
+    state.status = 409;
+    state.revision = "b".repeat(64);
+    state.content = "Updated document";
+    const priorSelections = state.selections;
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("visibilitychange")),
+    );
+    await expect.poll(() => state.selections).toBeGreaterThan(priorSelections);
+    await pressControl(
+      page,
+      question.getByRole("button", { name: "Delete", exact: true }),
+    );
+    await expect(question).toHaveCount(0);
+    const warning = page.getByRole("alert").filter({
+      hasText: "This file changed after you opened it, so it was not deleted.",
+    });
+    const reopen = warning.getByRole("button", { name: "Open it again" });
+    await expect(reopen).toBeFocused();
+    await expect(contents).toHaveText("Original document");
+    expect(state.files).toHaveLength(1);
+    expect(state.deletes).toEqual(["a".repeat(64)]);
+    await pressControl(page, reopen);
+    await expect(warning).toHaveCount(0);
+    await expect(contents).toHaveText("Updated document");
+    await expect(page.getByRole("heading", { name: testFile })).toBeFocused();
+    state.status = 200;
+    const reopenedQuestion = await askToDeletePersonalFile(page);
+    await pressControl(
+      page,
+      reopenedQuestion.getByRole("button", { name: "Delete", exact: true }),
+    );
+    await expect(
+      page.getByText(`Deleted ${testFile}.`, { exact: true }),
+    ).toBeVisible();
+    expect(state.deletes).toEqual(["a".repeat(64), "b".repeat(64)]);
+  },
+);

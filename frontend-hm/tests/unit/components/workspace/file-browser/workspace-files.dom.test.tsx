@@ -18,6 +18,7 @@ rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({ user: { id: "reader", system_role: "user" } }),
 }));
 rs.mock("@/core/features", () => ({
+  useFeatures: () => ({ data: undefined, isPending: false, isError: false }),
   useBranding: () => ({
     administrator: false,
     providerName: null,

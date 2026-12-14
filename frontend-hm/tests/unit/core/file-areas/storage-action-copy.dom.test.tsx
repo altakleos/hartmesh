@@ -2,13 +2,28 @@ import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { cleanup, render, renderHook, screen } from "@testing-library/react";
 import type { PropsWithChildren, ReactNode } from "react";
 
-const viewer = rs.hoisted(() => ({ role: "admin" }));
+import type { FeaturesResponse } from "@/core/features/api";
+
+const viewer = rs.hoisted(() => ({ role: "admin", personalRemove: false }));
 const errorToast = rs.hoisted(() => rs.fn(() => 1));
 rs.mock("sonner", () => ({ toast: { error: errorToast } }));
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({ user: { id: "viewer", system_role: viewer.role } }),
 }));
 rs.mock("@/core/features", () => ({
+  useFeatures: (select: (features: FeaturesResponse) => unknown) => ({
+    data: select({
+      file_browser: {
+        versions: [1],
+        storage_mode: "ordinary",
+        operations: {
+          personal: viewer.personalRemove ? ["select", "remove"] : ["select"],
+          shared: [],
+          agent: [],
+        },
+      },
+    }),
+  }),
   useBranding: () => ({
     administrator: viewer.role === "admin",
     providerName: viewer.role === "admin" ? "Acme" : null,
@@ -36,6 +51,7 @@ afterEach(() => {
   cleanup();
   errorToast.mockClear();
   viewer.role = "admin";
+  viewer.personalRemove = false;
 });
 describe("action and chip refusal support", () => {
   it.each(["files", "shared"] as const)(
@@ -85,6 +101,27 @@ describe("action and chip refusal support", () => {
       /\b(?:Space|slot|pool|GiB)\b/,
     );
   });
+  it.each([true, false])(
+    "mentions deleting only with the server capability (%s)",
+    (personalRemove) => {
+      viewer.personalRemove = personalRemove;
+      for (const area of ["files", "upload", "chat"] as const) {
+        const { result } = renderHook(() => useStorageCopy(area), {
+          wrapper: Wrapper,
+        });
+        const sentence = result.current.message(
+          { status: 507, code: "files-full" },
+          "fallback",
+          "sample.txt",
+        );
+        expect(sentence.includes("Delete files in My files")).toBe(
+          personalRemove,
+        );
+        expect(sentence).toMatch(/delete old conversations/i);
+        expect(sentence).toContain("ask Acme for more room.");
+      }
+    },
+  );
   it("keeps unverified action endings for a user without exposing provider support", () => {
     viewer.role = "user";
     const { result } = renderHook(() => useStorageCopy("files"), {

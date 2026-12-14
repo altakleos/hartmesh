@@ -19,6 +19,7 @@ export interface StorageCopyContext {
   support: string;
   administrator?: boolean;
   filename?: string;
+  canDeletePersonalFiles?: boolean;
 }
 
 /** Personal assignment never closes the company area. */
@@ -141,9 +142,14 @@ export function storageRefusalSentence(
   if (refusal.code === "files-full") {
     if (context.area === "shared") return t.shared.full(context.support);
     if (context.area === "upload")
-      return t.uploads.filesFull(context.filename ?? "", context.support);
-    if (context.area === "chat") return t.chat.filesFull(context.support);
-    return t.files.saveFull(context.support);
+      return t.uploads.filesFull(
+        context.filename ?? "",
+        context.support,
+        context.canDeletePersonalFiles,
+      );
+    if (context.area === "chat")
+      return t.chat.filesFull(context.support, context.canDeletePersonalFiles);
+    return t.files.saveFull(context.support, context.canDeletePersonalFiles);
   }
   if (refusal.code === "storage-busy")
     return context.area === "shared" ? t.shared.busy : t.files.busy;
