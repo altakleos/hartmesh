@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { BrowserLocations } from "@/components/workspace/file-browser/locations";
@@ -21,7 +21,10 @@ import {
   LifecycleState,
   useLifecycleActions,
 } from "@/components/workspace/instances/lifecycle-actions";
-import { SettingsTab } from "@/components/workspace/instances/settings-tab";
+import {
+  isSettingsNavigationClick,
+  SettingsTab,
+} from "@/components/workspace/instances/settings-tab";
 import { UnfinishedCard } from "@/components/workspace/instances/unfinished-card";
 import { WorkPanel } from "@/components/workspace/instances/work-panel";
 import {
@@ -46,6 +49,7 @@ import type { WorkPolicy } from "@/core/agents/types";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useAgentInstances, useDocumentTitle } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 
 export default function InstancesPage() {
@@ -66,16 +70,79 @@ export default function InstancesPage() {
   useEffect(() => {
     if (!requested) router.replace("/workspace/synths");
   }, [requested, router]);
+  if (
+    !feature.isLoading &&
+    feature.known &&
+    feature.enabled &&
+    canRead &&
+    selected
+  ) {
+    return (
+      <InstanceDetail
+        key={`${user?.id}:${user?.system_role}:${user?.permissions?.join(",")}:${selected}`}
+        id={selected}
+      />
+    );
+  }
   return (
-    <WorkspaceContainer>
+    <SynthPageFrame>
+      {feature.isLoading || !requested ? (
+        <p role="status">{t.agentInstances.loading}</p>
+      ) : !feature.known || !feature.enabled || !canRead ? (
+        <p>{t.sidebar.synthsUnavailable}</p>
+      ) : (
+        <NotFound />
+      )}
+      {showLocations && <BrowserLocations area="agent" instance={selected} />}
+    </SynthPageFrame>
+  );
+}
+
+function SynthPageFrame({
+  children,
+  settingsHref,
+}: {
+  children: React.ReactNode;
+  settingsHref?: string;
+}) {
+  const { t } = useI18n();
+  return (
+    <WorkspaceContainer className="h-auto min-h-0 flex-1">
       <WorkspaceHeader
         backLink={
-          <Button asChild variant="ghost">
-            <Link href="/workspace/synths">
-              <ChevronLeft aria-hidden />
-              {t.synths.list.title}
-            </Link>
-          </Button>
+          <>
+            <Button
+              asChild
+              variant="ghost"
+              className={settingsHref ? "max-lg:hidden" : undefined}
+            >
+              <Link href="/workspace/synths">
+                <ChevronLeft aria-hidden />
+                {t.synths.list.title}
+              </Link>
+            </Button>
+            {settingsHref && (
+              <Button asChild variant="ghost" className="lg:hidden">
+                <Link
+                  href={settingsHref}
+                  replace
+                  scroll={false}
+                  onClick={(event) => {
+                    if (
+                      isSettingsNavigationClick(event) &&
+                      window.history.state?.synthSettingsList === settingsHref
+                    ) {
+                      event.preventDefault();
+                      window.history.back();
+                    }
+                  }}
+                >
+                  <ChevronLeft aria-hidden />
+                  {t.agentInstances.tabs.settings}
+                </Link>
+              </Button>
+            )}
+          </>
         }
       />
       <WorkspaceBody>
@@ -83,21 +150,7 @@ export default function InstancesPage() {
           data-synth-detail-scroll
           className="h-full w-full overflow-y-auto px-4 pt-4 pb-[calc(2rem+var(--synth-refusal-room,0px))] sm:px-6 sm:pt-6"
         >
-          {feature.isLoading || !requested ? (
-            <p role="status">{t.agentInstances.loading}</p>
-          ) : !feature.known || !feature.enabled || !canRead ? (
-            <p>{t.sidebar.synthsUnavailable}</p>
-          ) : selected ? (
-            <InstanceDetail
-              key={`${user?.id}:${user?.system_role}:${user?.permissions?.join(",")}:${selected}`}
-              id={selected}
-            />
-          ) : (
-            <NotFound />
-          )}
-          {showLocations && (
-            <BrowserLocations area="agent" instance={selected} />
-          )}
+          {children}
         </div>
       </WorkspaceBody>
     </WorkspaceContainer>
@@ -119,6 +172,7 @@ function InstanceDetail({ id }: { id: string }) {
   const { user } = useAuth();
   const { t } = useI18n();
   const client = useQueryClient();
+  const focusAfterHandOver = useRef(false);
   const key = [
     "agent-instances",
     user?.id,
@@ -162,8 +216,19 @@ function InstanceDetail({ id }: { id: string }) {
     void client.invalidateQueries({ queryKey: ["agent-instances"] });
     void client.invalidateQueries({ queryKey: ["features"] });
   }
-  if (detail.isPending) return <p role="status">{t.agentInstances.loading}</p>;
-  if (!current) return <NotFound />;
+  if (detail.isPending) {
+    return (
+      <SynthPageFrame>
+        <p role="status">{t.agentInstances.loading}</p>
+      </SynthPageFrame>
+    );
+  }
+  if (!current)
+    return (
+      <SynthPageFrame>
+        <NotFound />
+      </SynthPageFrame>
+    );
   return (
     <LifecycleActionsProvider
       instance={current}
@@ -176,6 +241,7 @@ function InstanceDetail({ id }: { id: string }) {
         current={current}
         operations={lifecycle.data?.operations}
         refresh={refresh}
+        focusAfterHandOver={focusAfterHandOver}
       />
     </LifecycleActionsProvider>
   );
@@ -184,18 +250,39 @@ function InstanceContent({
   current,
   operations,
   refresh,
+  focusAfterHandOver,
 }: {
   current: SynthDetail;
   operations?: api.LifecycleOperation[];
   refresh: () => void;
+  focusAfterHandOver: React.RefObject<boolean>;
 }) {
   const { user } = useAuth();
   const search = useSearchParams();
   const feature = useAgentInstances();
+  const narrow = useIsMobile(1024);
   const actions = useLifecycleActions();
   const changing = actions.pending;
   const address = readSynthAddress(search);
   const { tab } = address;
+  useLayoutEffect(() => {
+    if (
+      !focusAfterHandOver.current ||
+      tab !== "conversations" ||
+      isOwner(current)
+    )
+      return;
+    focusAfterHandOver.current = false;
+    document.getElementById("synth-page-name")?.focus({ preventScroll: true });
+  }, [current, focusAfterHandOver, tab]);
+  const unavailableSection =
+    (address.section === "people" && current.sharing === "private") ||
+    (address.section === "memory" && !isOwner(current)) ||
+    (address.section === "connections" &&
+      isOwner(current) &&
+      !feature.connections);
+  const settingsSection = unavailableSection ? null : address.section;
+  const settingsScreen = !!settingsSection && narrow;
   const [selectedTab, setSelectedTab] = useState(tab);
   const [resumeFrom, setResumeFrom] = useState<{
     previous?: string;
@@ -230,9 +317,18 @@ function InstanceContent({
     : (definition.data?.settings.work_policy as WorkPolicy | undefined);
   const block = agentBlock(current, feature);
   return (
-    <>
+    <SynthPageFrame
+      settingsHref={
+        settingsSection ? synthURL(current.id, { tab: "settings" }) : undefined
+      }
+    >
       <DeletedAgentNavigation />
-      <div className="mx-auto w-full max-w-[672px]">
+      <div
+        className={cn(
+          "mx-auto w-full max-w-[672px]",
+          settingsSection && "max-lg:hidden",
+        )}
+      >
         <AgentHeader
           changed={refresh}
           instance={current}
@@ -241,7 +337,11 @@ function InstanceContent({
           resumed={resumed}
           resume={resume}
           resumeUnavailable={resumeUnavailable}
-          lifecycleState={<LifecycleState />}
+          lifecycleState={
+            <div id="synth-lifecycle-state">
+              <LifecycleState />
+            </div>
+          }
         />
         {!readable && (
           <UnfinishedCard
@@ -262,10 +362,11 @@ function InstanceContent({
       {readable && (
         <div
           id={`${tabId}-panel`}
-          role="tabpanel"
-          aria-labelledby={`${tabId}-${tab}`}
+          role={settingsScreen ? undefined : "tabpanel"}
+          aria-labelledby={settingsScreen ? undefined : `${tabId}-${tab}`}
           className={cn(
-            "mx-auto w-full pt-4",
+            "mx-auto w-full",
+            settingsSection ? "lg:pt-4" : "pt-4",
             tab === "conversations" ? "max-w-[672px]" : "max-w-5xl",
           )}
         >
@@ -292,10 +393,32 @@ function InstanceContent({
               lifecycleOperations={operations}
             />
           )}
-          {tab === "settings" && <SettingsTab brief={brief} />}
+          {tab === "settings" && (
+            <SettingsTab
+              brief={brief}
+              briefFailed={definition.isError}
+              refreshBrief={() => void definition.refetch()}
+              section={settingsSection}
+              onUnavailableSection={() => {
+                window.history.replaceState(
+                  null,
+                  "",
+                  synthURL(current.id, { tab: "settings" }),
+                );
+              }}
+              onHandedOver={() => {
+                focusAfterHandOver.current = true;
+                window.history.replaceState(
+                  null,
+                  "",
+                  synthURL(current.id, { tab: "conversations" }),
+                );
+              }}
+            />
+          )}
         </div>
       )}
-    </>
+    </SynthPageFrame>
   );
 }
 

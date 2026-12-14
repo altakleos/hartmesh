@@ -56,7 +56,7 @@ import { PeopleSection } from "@/components/workspace/instances/people-section";
 import * as api from "@/core/agent-instances/api";
 import * as synths from "@/core/agent-instances/synths";
 import type { SynthDetail } from "@/core/agent-instances/synths";
-import { enUS } from "@/core/i18n/locales/en-US";
+import { enUS, synthSettingsEnUS } from "@/core/i18n/locales/en-US";
 
 import { synthDetail } from "../../../fixtures/synth";
 import { cleanSynth, renderSynth } from "../../helpers/render-synth";
@@ -193,7 +193,7 @@ test.each(["created", "upgrade", "returned"] as const)(
       owner_set_by: null,
     });
     renderSynth(<PeopleSection instance={detail} changed={rs.fn()} />);
-    await screen.findByText(copy.people.none("Nova"));
+    await screen.findByText(synthSettingsEnUS.unshared("Nova"));
     expect(document.body.textContent).not.toMatch(/handed|made .* the owner/);
   },
 );

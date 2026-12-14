@@ -1,9 +1,15 @@
 import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({
-    user: { id: "owner-1", permissions: ["agents:read", "agents:write"] },
+    user: {
+      id: "owner-1",
+      name: "Morgan",
+      email: "morgan@example.test",
+      permissions: ["agents:read", "agents:write"],
+    },
   }),
 }));
 const names = rs.hoisted(
@@ -19,7 +25,23 @@ rs.mock("@/components/workspace/person-name", () => ({
   usePersonNames: (ids: string[]) =>
     new Map(ids.map((id) => [id, names.get(id) ?? null])),
 }));
-rs.mock("@/core/people/hooks", () => ({ usePeople: () => new Map() }));
+rs.mock("@/core/people/hooks", () => ({
+  usePeople: (ids: string[]) =>
+    new Map(
+      ids.map((id) => [
+        id,
+        {
+          status: "ready",
+          person: {
+            id,
+            name: names.get(id) ?? null,
+            email: `${id}@example.test`,
+            active: true,
+          },
+        },
+      ]),
+    ),
+}));
 const picker = rs.hoisted(() => ({ choices: ["kim", "lee"] }));
 rs.mock("@/components/workspace/people-picker", () => ({
   PeoplePicker: ({
@@ -54,11 +76,12 @@ rs.mock("@/components/workspace/people-picker", () => ({
 }));
 rs.mock("@/core/agent-instances/synths", { spy: true });
 
+import { HandOverDialog } from "@/components/workspace/instances/hand-over-dialog";
 import { PeopleSection } from "@/components/workspace/instances/people-section";
 import { ShareDialog } from "@/components/workspace/instances/share-dialog";
 import { InstanceApiError } from "@/core/agent-instances/api";
 import * as synths from "@/core/agent-instances/synths";
-import { enUS } from "@/core/i18n/locales/en-US";
+import { enUS, synthSettingsEnUS as words } from "@/core/i18n/locales/en-US";
 
 import { synthView, SYNTH_ID } from "../../../../fixtures/synth";
 import { cleanSynth, renderSynth } from "../../../helpers/render-synth";
@@ -367,7 +390,8 @@ test("removing a person from the page asks first and says what they lose", async
   expect(
     dialog.getByText(copy.people.removeTitle("Kim", "Nova")),
   ).toBeDefined();
-  expect(dialog.getByText(copy.share.removes)).toBeDefined();
+  expect(dialog.getByText(words.removeImpact("Nova"))).toBeDefined();
+  expect(dialog.getByText(words.removeCanShareAgain("Nova"))).toBeDefined();
   expect(synths.removeFromSharing).not.toHaveBeenCalled();
   fireEvent.click(dialog.getByRole("button", { name: copy.people.remove }));
   await waitFor(() => expect(changed).toHaveBeenCalledOnce());
@@ -389,16 +413,45 @@ test("a person it is shared with is offered no way to remove anyone's access, th
   expect(screen.getByText(copy.people.readOnly("Kim", "Nova"))).toBeDefined();
   await screen.findByText("Lee");
   expect(screen.queryAllByRole("button")).toHaveLength(0);
+  expect(screen.getByText("Morgan (you)")).toBeDefined();
+  expect(screen.getByText(copy.people.ownerTag)).toBeDefined();
+  expect(screen.queryByText("morgan@example.test")).toBeNull();
+  expect(screen.queryByText("kim@example.test")).toBeNull();
+  expect(screen.queryByText("lee@example.test")).toBeNull();
+});
+
+test("the owner's people list reveals addresses and returns focus after adding", async () => {
+  renderSynth(<PeopleSection instance={synthView()} changed={changed} />);
+  const rows = await screen.findAllByRole("listitem");
+  expect(rows.map((row) => row.textContent)).toEqual([
+    expect.stringContaining("Morgan (you)morgan@example.testOwner"),
+    expect.stringContaining("Kimkim@example.testRemove"),
+  ]);
+  expect(
+    within(rows[1]!).getByRole("button", { name: "Remove Kim" }),
+  ).toBeDefined();
+  const add = screen.getByRole("button", { name: words.addPeople });
+  fireEvent.click(add);
+  const dialog = await screen.findByRole("dialog", {
+    name: copy.share.titleOne("Nova"),
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(document.activeElement).toBe(add));
 });
 
 async function openHandOver(overrides: Partial<synths.SynthView> = {}) {
-  const view = renderSynth(
-    <PeopleSection instance={synthView(overrides)} changed={changed} />,
-  );
-  fireEvent.click(
-    await screen.findByRole("button", { name: copy.handOver.button }),
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Pick lee" }));
+  function Fixture() {
+    const [open, setOpen] = useState(true);
+    return open ? (
+      <HandOverDialog
+        synth={synthView(overrides)}
+        onClose={() => setOpen(false)}
+        changed={changed}
+      />
+    ) : null;
+  }
+  const view = renderSynth(<Fixture />);
+  fireEvent.click(await screen.findByRole("button", { name: "Pick lee" }));
   return view;
 }
 const confirmHandOver = () =>
@@ -410,8 +463,8 @@ const confirmHandOver = () =>
 test("handing over says what the person gets and that the owner stays on the list", async () => {
   const view = await openHandOver();
   expect(screen.getByText(copy.handOver.title("Nova"))).toBeDefined();
-  expect(screen.getByText(copy.handOver.gets("Lee", "Nova"))).toBeDefined();
-  expect(screen.getByText(copy.handOver.youStay("Nova", "Lee"))).toBeDefined();
+  expect(screen.getByText(words.handOverGets("Lee", "Nova"))).toBeDefined();
+  expect(screen.getByText(words.handOverStays)).toBeDefined();
   expect(screen.queryByText(copy.handOver.getsBeforeUpgrade("Lee"))).toBeNull();
   view.unmount();
   await openHandOver({ before_upgrade: true });

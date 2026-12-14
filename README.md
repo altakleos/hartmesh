@@ -139,6 +139,10 @@ first conversation when it succeeds.
 A synth's page opens on its conversations. Its name and sharing details stay above
 the tabs. Open a conversation from anywhere on its card. An owner can resume a
 paused synth from the notice above the tabs.
+Open **Settings** to see the current values and choose a section. On narrow
+screens a section opens on its own page. On wider screens it opens beside the
+rows. Owners can edit the brief, manage sharing, and pause, hand over or delete
+the synth from this tab. Colleagues can read the brief and see who has access.
 A private synth is for its owner. The owner of a shared synth can give colleagues
 access. A shared synth can keep working for those colleagues while it has no owner. The opt-in management
 API supports inspection, generation-checked rename and instance conversations.

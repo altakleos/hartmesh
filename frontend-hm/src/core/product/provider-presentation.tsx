@@ -4,7 +4,7 @@ import { useContext } from "react";
 
 import { useAuth } from "@/core/auth/AuthProvider";
 import { I18nContext } from "@/core/i18n/context";
-import { enUS } from "@/core/i18n/locales/en-US";
+import { enUS } from "@/core/i18n/locales/en-US-base";
 
 import { useProductIdentity } from "./context";
 import { providerForReader } from "./provider-display";

@@ -23,12 +23,14 @@ export const SYNTH_TABS: readonly SynthTab[] = [
   "settings",
 ];
 export type SettingsSection =
+  | "brief"
   | "people"
   | "connections"
   | "my-connections"
   | "memory"
   | "telegram";
 const SECTIONS: readonly string[] = [
+  "brief",
   "people",
   "connections",
   "my-connections",

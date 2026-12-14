@@ -5,6 +5,7 @@ const state = rs.hoisted(() => ({
   held: false,
   role: "user",
   connections: true,
+  models: [] as Model[],
   push: rs.fn(),
   refresh: rs.fn(),
 }));
@@ -45,7 +46,9 @@ rs.mock("@/components/workspace/person-name", () => ({
   PersonName: () => <>Kim</>,
 }));
 rs.mock("@/core/people/hooks", () => ({ usePeople: () => new Map() }));
-rs.mock("@/core/models/hooks", () => ({ useModels: () => ({ models: [] }) }));
+rs.mock("@/core/models/hooks", () => ({
+  useModels: () => ({ models: state.models }),
+}));
 rs.mock("@/core/agent-instances/api", () => ({
   ...rs.requireActual<typeof api>("@/core/agent-instances/api"),
   changeInstanceLifecycle: rs.fn(),
@@ -61,10 +64,12 @@ import {
   LifecycleState,
 } from "@/components/workspace/instances/lifecycle-actions";
 import { SettingsTab } from "@/components/workspace/instances/settings-tab";
+import type { SettingsSection } from "@/core/agent-instances/addresses";
 import * as api from "@/core/agent-instances/api";
 import * as synths from "@/core/agent-instances/synths";
 import type { SynthDetail } from "@/core/agent-instances/synths";
-import { enUS } from "@/core/i18n/locales/en-US";
+import { enUS, synthSettingsEnUS as words } from "@/core/i18n/locales/en-US";
+import type { Model } from "@/core/models/types";
 
 import { synthDetail, SYNTH_ID } from "../../../fixtures/synth";
 import { cleanSynth, renderSynth } from "../../helpers/render-synth";
@@ -74,7 +79,11 @@ const UNCONFIRMED =
   "It is not confirmed that the change was saved. Press Try again; nothing is done twice.";
 const REMOVED =
   /Retire|Can chat|Can see all work|Can manage|supervisor|proposal|custom agent|AI employee|AI assistant|accepts assignments/i;
-function show(overrides: Partial<SynthDetail> = {}) {
+function show(
+  overrides: Partial<SynthDetail> = {},
+  section?: SettingsSection,
+  brief?: string,
+) {
   const instance = synthDetail({
     name: "Researcher",
     generation: 1,
@@ -88,17 +97,22 @@ function show(overrides: Partial<SynthDetail> = {}) {
     >
       <LifecycleState />
       <DeletedAgentNavigation />
-      <SettingsTab />
+      <SettingsTab section={section} brief={brief} />
     </LifecycleActionsProvider>,
   );
 }
 const dialog = () => within(screen.getByRole("dialog"));
+const settingsAction = (label: string) =>
+  screen.getByRole<HTMLButtonElement>("button", {
+    name: (name) => name === label || name.startsWith(`${label} `),
+  });
 const sent = () =>
   rs.mocked(api.changeInstanceLifecycle).mock.calls.map((call) => call[1]);
 beforeEach(() => {
   state.held = false;
   state.role = "user";
   state.connections = true;
+  state.models = [];
   state.push.mockReset();
   state.refresh.mockReset();
   rs.mocked(api.renameInstance).mockReset().mockResolvedValue(synthDetail());
@@ -125,13 +139,19 @@ afterEach(cleanSynth);
 test("rename validates the name and remains usable during a deployment hold", async () => {
   state.held = true;
   show();
-  const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Name" });
+  fireEvent.click(settingsAction("Name"));
+  const field = dialog().getByRole<HTMLInputElement>("textbox", {
+    name: "Name",
+  });
   fireEvent.change(field, { target: { value: " " } });
-  fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+  fireEvent.click(dialog().getByRole("button", { name: "Save" }));
+  expect(dialog().getByText(words.nameMissing)).toBeDefined();
+  fireEvent.change(field, { target: { value: "x".repeat(129) } });
+  fireEvent.click(dialog().getByRole("button", { name: "Save" }));
   expect(screen.getByText("Use a name of 1 to 128 characters.")).toBeDefined();
   expect(api.renameInstance).not.toHaveBeenCalled();
   fireEvent.change(field, { target: { value: "New name" } });
-  fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+  fireEvent.click(dialog().getByRole("button", { name: "Save" }));
   await waitFor(() =>
     expect(api.renameInstance).toHaveBeenCalledWith(
       SYNTH_ID,
@@ -142,15 +162,16 @@ test("rename validates the name and remains usable during a deployment hold", as
   );
   await screen.findByText("Renamed.");
   expect(
-    screen.getByRole<HTMLButtonElement>("button", { name: "Pause" }).disabled,
+    settingsAction(words.pauseRow).getAttribute("aria-disabled") === "true",
   ).toBe(true);
 });
 test("pause asks for consent and sends one lifecycle action without idle negotiation", async () => {
   show();
-  fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+  fireEvent.click(settingsAction(words.pauseRow));
   expect(sent()).toHaveLength(0);
   expect(screen.getByText(copy.pause.title("Researcher"))).toBeDefined();
-  expect(screen.getByText(copy.pause.body("Researcher"))).toBeDefined();
+  expect(screen.getByText(words.pauseImpact("Researcher"))).toBeDefined();
+  expect(screen.getByText(words.pauseHelp)).toBeDefined();
   fireEvent.click(dialog().getByRole("button", { name: "Pause" }));
   await waitFor(() => expect(sent()).toHaveLength(1));
   expect(sent()[0]!.action).toBe("suspend");
@@ -163,13 +184,13 @@ test.each([
   "while the files are %s, Pause, Resume and Delete are held back: %s",
   (home, held) => {
     for (const [status, names] of [
-      ["active", ["Pause", "Delete"]],
-      ["suspended", ["Resume", "Delete"]],
+      ["active", [words.pauseRow, words.deleteRow]],
+      ["suspended", [copy.pause.resume, words.deleteRow]],
     ] as const) {
       const view = show({ status, home: { state: home, workspace: "absent" } });
       for (const name of names)
         expect(
-          screen.getByRole<HTMLButtonElement>("button", { name }).disabled,
+          settingsAction(name).getAttribute("aria-disabled") === "true",
         ).toBe(held);
       view.unmount();
     }
@@ -178,15 +199,18 @@ test.each([
 test("the brief cannot be changed while the files are being moved", async () => {
   show({ home: { state: "moving", workspace: "absent" } });
   expect(
-    (await screen.findByLabelText<HTMLTextAreaElement>(copy.create.brief))
-      .disabled,
+    (
+      await screen.findByRole<HTMLTextAreaElement>("textbox", {
+        name: copy.create.brief,
+      })
+    ).disabled,
   ).toBe(true);
 });
 test("resume is offered for a paused synth, whose brief cannot be changed", async () => {
   show({ status: "suspended" });
   expect(screen.queryByRole("textbox", { name: copy.create.brief })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+  expect(screen.queryByRole("button", { name: /^Pause…/ })).toBeNull();
+  fireEvent.click(settingsAction(copy.pause.resume));
   await waitFor(() => expect(sent()).toHaveLength(1));
   expect(sent()[0]!.action).toBe("restore");
 });
@@ -198,20 +222,20 @@ test("delete requires the exact name, warns about what goes, and returns to the 
     space_released: false,
   });
   show();
-  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-  expect(
-    dialog().getByText(
-      enUS.agentInstances.settings.deleteConfirm("Researcher"),
-    ),
-  ).toBeDefined();
+  fireEvent.click(settingsAction(words.deleteRow));
+  expect(dialog().getByText(words.deleteImpact("Researcher"))).toBeDefined();
   const field = dialog().getByRole("textbox", {
-    name: "Type Researcher to confirm",
+    name: words.deleteConfirm,
   });
   const button = dialog().getByRole<HTMLButtonElement>("button", {
     name: "Delete",
   });
   fireEvent.change(field, { target: { value: "researcher" } });
-  expect(button.disabled).toBe(true);
+  expect(button.disabled).toBe(false);
+  fireEvent.click(button);
+  expect(dialog().getByText(words.wrongName("Researcher"))).toBeDefined();
+  expect(sent()).toHaveLength(0);
+  expect(document.activeElement).toBe(field);
   fireEvent.change(field, { target: { value: "Researcher" } });
   fireEvent.click(button);
   await waitFor(() =>
@@ -226,8 +250,8 @@ test("an unanswered delete stays in its dialog and repeats the captured request"
     new TypeError("private transport"),
   );
   show();
-  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-  fireEvent.change(screen.getByLabelText("Type Researcher to confirm"), {
+  fireEvent.click(settingsAction(words.deleteRow));
+  fireEvent.change(screen.getByLabelText(words.deleteConfirm), {
     target: { value: "Researcher" },
   });
   fireEvent.click(dialog().getByRole("button", { name: "Delete" }));
@@ -246,11 +270,11 @@ test("unverified files permit Delete and the notice claims no place that frees i
   });
   show({ execution: { execution: "unavailable", reason: "space-unverified" } });
   expect(
-    screen.getByRole<HTMLButtonElement>("button", { name: "Pause" }).disabled,
+    settingsAction(words.pauseRow).getAttribute("aria-disabled") === "true",
   ).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  fireEvent.click(settingsAction(words.deleteRow));
   expect(screen.getByText(/they can be removed later/)).toBeDefined();
-  fireEvent.change(screen.getByLabelText("Type Researcher to confirm"), {
+  fireEvent.change(screen.getByLabelText(words.deleteConfirm), {
     target: { value: "Researcher" },
   });
   fireEvent.click(dialog().getByRole("button", { name: "Delete" }));
@@ -285,19 +309,29 @@ test("a brief may be emptied, and one that is too long is refused before it is s
   const save = screen.getByRole<HTMLButtonElement>("button", {
     name: copy.settings.saveBrief,
   });
-  expect(save.disabled).toBe(true);
+  expect(save.disabled).toBe(false);
+  fireEvent.click(save);
+  expect(
+    await screen.findByText(enUS.agentInstances.settings.briefApplied),
+  ).toBeDefined();
+  expect(sent()).toHaveLength(0);
   fireEvent.change(field, { target: { value: "x".repeat(65_537) } });
-  expect(save.disabled).toBe(true);
+  fireEvent.click(save);
+  expect(sent()).toHaveLength(0);
+  expect(document.activeElement).toBe(field);
   expect(
     screen.getByText(enUS.agentInstances.create.briefTooLong),
   ).toBeDefined();
   fireEvent.change(field, { target: { value: "" } });
   expect(save.disabled).toBe(false);
+  fireEvent.click(save);
+  await waitFor(() => expect(sent()[0]?.brief).toBe(""));
 });
 test("a changed model is sent with the brief, and only what changed", async () => {
   show();
   await screen.findByRole("textbox", { name: copy.create.brief });
-  fireEvent.change(screen.getByLabelText(enUS.agents.settingsTemperature), {
+  fireEvent.click(screen.getByText(words.advanced));
+  fireEvent.change(screen.getByLabelText(words.variation), {
     target: { value: "0.5" },
   });
   fireEvent.click(
@@ -309,6 +343,104 @@ test("a changed model is sent with the brief, and only what changed", async () =
     settings: { model: null, model_settings: { temperature: 0.5 } },
   });
 });
+
+test("the brief's advanced disclosure preserves model capabilities and focuses invalid fields", async () => {
+  state.models = [
+    {
+      id: "thoughtful",
+      model: "thoughtful",
+      name: "thoughtful",
+      display_name: "Thoughtful model",
+      supports_thinking: true,
+      supports_reasoning_effort: true,
+    },
+  ];
+  show();
+  await screen.findByRole("textbox", { name: copy.create.brief });
+  const summary = screen.getByText(words.advanced);
+  const disclosure = summary.closest("details")!;
+  expect(disclosure.open).toBe(false);
+  fireEvent.click(summary);
+  expect(disclosure.open).toBe(true);
+  expect(screen.getByText(words.advancedHelp)).toBeDefined();
+  fireEvent.change(screen.getByLabelText(words.model), {
+    target: { value: "thoughtful" },
+  });
+  expect(screen.getByLabelText(enUS.agents.settingsThinking)).toBeDefined();
+  expect(
+    screen.getByLabelText(enUS.agents.settingsReasoningEffort),
+  ).toBeDefined();
+  const save = screen.getByRole("button", { name: copy.settings.saveBrief });
+  const fields = [
+    [words.variation, "2.1", enUS.agents.settingsInvalidTemperature],
+    [words.longest, "0", enUS.agents.settingsInvalidMaxTokens],
+  ] as const;
+  for (const [label, value, message] of fields) {
+    const field = screen.getByLabelText<HTMLInputElement>(label);
+    fireEvent.change(field, { target: { value } });
+    fireEvent.click(summary);
+    expect(disclosure.open).toBe(false);
+    fireEvent.click(save);
+    expect(disclosure.open).toBe(true);
+    expect(document.activeElement).toBe(field);
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("alert").textContent).toBe(message);
+    expect(sent()).toHaveLength(0);
+    fireEvent.change(field, { target: { value: "" } });
+  }
+});
+
+test.each(["shared", "owner"] as const)(
+  "the %s reader sees the brief as complete text",
+  async (access) => {
+    const brief = "Review each handover.\n\nLook for missed orders.";
+    show(
+      {
+        access,
+        status: "suspended",
+        owner_id: access === "owner" ? "owner-1" : "kim",
+      },
+      "brief",
+      brief,
+    );
+    const section = screen.getByRole("region", { name: "Brief" });
+    expect(section.textContent).toContain(brief);
+    expect(within(section).queryByRole("textbox")).toBeNull();
+    expect(within(section).queryByRole("button")).toBeNull();
+    expect(
+      within(section).queryByText(words.briefReader("Kim", "Researcher")) !==
+        null,
+    ).toBe(access === "shared");
+  },
+);
+
+test.each(["shared", "owner"] as const)(
+  "Settings lists the %s controls in reading order",
+  async (access) => {
+    show({ access, shared_count: 2 });
+    await screen.findByText("2 people");
+    const labels = Array.from(
+      document.querySelectorAll("[data-synth-settings-row], button.border-b"),
+      (element) => element.querySelector("span > span")?.textContent,
+    );
+    expect(labels).toEqual(
+      access === "owner"
+        ? [
+            "Name",
+            "Brief",
+            "Shared with",
+            "Company connections",
+            "Your connections",
+            "Memory",
+            "Pause…",
+            "Hand over…",
+            "Delete…",
+          ]
+        : ["Brief", "Shared with", "Company connections", "Your connections"],
+    );
+    expect(screen.queryByRole("heading", { name: /^Settings$/ })).toBeNull();
+  },
+);
 test.each([
   ["shared", true],
   ["private", false],
@@ -316,7 +448,7 @@ test.each([
   "the brief editor of a %s synth says what the brief does, and never the creation suggestion",
   async (sharing, keeps) => {
     show({ sharing, shared_count: 0, owner_set_how: "upgrade" });
-    await screen.findByText(copy.settings.briefMemoryHelp("Researcher"));
+    await screen.findByText(words.briefMemory("Researcher"));
     expect(
       screen.queryByText(copy.settings.briefKeepHelp("Researcher")) !== null,
     ).toBe(keeps);
@@ -324,9 +456,9 @@ test.each([
   },
 );
 test("both brief helps say what a brief cannot keep from being remembered", () => {
-  const settingsHelp = copy.settings.briefMemoryHelp("Nova");
+  const settingsHelp = words.briefMemory("Nova");
   expect(settingsHelp).toContain(
-    "A line that only says not to pass something on does not keep Nova from remembering it.",
+    "A line that only says not to pass something on does not keep it from remembering it.",
   );
   expect(settingsHelp).toContain("say so in the brief");
   expect(copy.create.briefHelp).toContain(
@@ -339,17 +471,13 @@ test("a private synth has its note in place of the list of people and Hand over"
   show({ sharing: "private" });
   expect(await screen.findByText(copy.private.note)).toBeDefined();
   expect(screen.queryByText(copy.people.heading)).toBeNull();
-  expect(
-    screen.queryByRole("button", { name: copy.handOver.button }),
-  ).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Hand over…/ })).toBeNull();
   expect(synths.getSharing).not.toHaveBeenCalled();
 });
 test("a shared synth has its list of people and Hand over, also while nobody was added", async () => {
-  show({ shared_count: 0 });
-  await screen.findByText(copy.people.none("Researcher"));
-  expect(
-    screen.getByRole("button", { name: copy.handOver.button }),
-  ).toBeDefined();
+  show({ shared_count: 0 }, "people");
+  await screen.findByText(words.unshared("Researcher"));
+  expect(settingsAction(words.handOverRow)).toBeDefined();
   expect(screen.queryByText(copy.private.note)).toBeNull();
 });
 test("a person with shared access can read company connections but cannot manage them", async () => {
@@ -362,7 +490,7 @@ test("a person with shared access can read company connections but cannot manage
       ? []
       : [{ name: "Notes", host: null }],
   }));
-  show({ access: "shared", owner_id: "kim" });
+  show({ access: "shared", owner_id: "kim" }, "connections");
   await screen.findByText(copy.people.readOnly("Kim", "Researcher"));
   await screen.findByText(
     copy.connections.companyReadOnly("Researcher", "Kim", "Notes"),
@@ -385,7 +513,7 @@ test("says that nobody can change a synth without an owner until one is assigned
       ? []
       : [{ name: "Notes", host: null }],
   }));
-  show({ access: "shared", owner_id: null });
+  show({ access: "shared", owner_id: null }, "connections");
   await screen.findByText(copy.people.readOnlyOwnerless("Researcher"));
   await screen.findByText(
     copy.connections.companyReadOnlyOwnerless("Researcher", "Notes"),
@@ -395,7 +523,7 @@ test.each(["owner", "shared"] as const)(
   "no retired control, access level or supervisor is left for the %s",
   async (access) => {
     show({ access, status: "active" });
-    await screen.findByText(copy.people.heading);
+    await screen.findByRole("link", { name: /^Shared with/ });
     if (access === "owner")
       await screen.findByRole("textbox", { name: copy.create.brief });
     expect(document.body.textContent).not.toMatch(REMOVED);
@@ -433,7 +561,10 @@ test.each(["shared", "private"] as const)(
         };
       return { connections: [] };
     });
-    show({ sharing, access: sharing === "shared" ? "shared" : "owner" });
+    show(
+      { sharing, access: sharing === "shared" ? "shared" : "owner" },
+      "my-connections",
+    );
     const toggle = await screen.findByRole("switch", {
       name: "Let Researcher use your Sample Mail",
     });
@@ -473,7 +604,7 @@ test("switches belonging to a reader remain removable during an installation hol
         ]
       : [],
   }));
-  show({ access: "shared", owner_id: null });
+  show({ access: "shared", owner_id: null }, "my-connections");
   const mine = await screen.findByRole("switch", {
     name: "Let Researcher use your Sample Mail",
   });
@@ -523,7 +654,7 @@ test.each([
             : [],
       };
     });
-    show({ access: "shared" });
+    show({ access: "shared" }, "my-connections");
     const control = { name: "Let Researcher use your Sample Mail" };
     fireEvent.click(await screen.findByRole("switch", control));
     expect(await screen.findByText(message)).toBeTruthy();

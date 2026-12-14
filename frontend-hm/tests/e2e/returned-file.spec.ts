@@ -281,10 +281,25 @@ test(
       const noteCard = page.getByRole("button", {
         name: /^Open delivery-note\.md,/,
       });
-      await noteCard.focus();
+      // Resizing can replace the conversation row before the layout settles.
+      // Focus the live keyboard target before sending the native key.
+      await expect
+        .poll(() =>
+          noteCard.evaluate(async (card) => {
+            card.focus({ preventScroll: true });
+            for (let frame = 0; frame < 15; frame++) {
+              await new Promise(requestAnimationFrame);
+              if (!card.isConnected || document.activeElement !== card) {
+                return false;
+              }
+            }
+            return true;
+          }),
+        )
+        .toBe(true);
       await page.keyboard.press("Enter");
       const viewer = page.getByTestId("returned-file-view");
-      await expect(viewer).toBeVisible();
+      await expect(viewer, `file viewer at ${width}px`).toBeVisible();
       await expect
         .poll(async () => Math.round((await viewer.boundingBox())!.width))
         .toBe(width < 1280 ? width : 440);
@@ -305,6 +320,10 @@ test(
       }
       await page.keyboard.press("Escape");
       await expect(viewer).toBeHidden();
+      // The preview disappears before the sheet releases its focus scope.
+      await expect(
+        page.getByRole("dialog", { name: "File preview", includeHidden: true }),
+      ).toHaveCount(0);
       await expect(
         noteCard,
         `file opener after Escape at ${width}px`,

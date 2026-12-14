@@ -21,12 +21,14 @@ export function PersonIdentity({
   className,
   suffix,
   withInitials = false,
+  showAddress = true,
   detail,
 }: {
   person: Identity;
   className?: string;
   suffix?: string;
   withInitials?: boolean;
+  showAddress?: boolean;
   detail?: ReactNode;
 }) {
   const name = person.name?.trim();
@@ -44,7 +46,7 @@ export function PersonIdentity({
         {label}
         {suffix && ` ${suffix}`}
       </span>
-      {name && (
+      {name && showAddress && (
         <span className="text-muted-foreground block text-sm">
           {person.email}
         </span>

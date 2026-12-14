@@ -145,6 +145,8 @@ jobs:
             browser: chromium
           - project: webkit-phone
             browser: webkit
+            # The full phone suite exceeds the job limit with one WebKit worker.
+            workers: 2
           - project: webkit-desktop
             browser: webkit
     defaults:
@@ -161,7 +163,9 @@ jobs:
       - name: Install Playwright ${{ matrix.browser }}
         run: pnpm exec playwright install ${{ matrix.browser }} --with-deps
       - name: Run ${{ matrix.project }}
-        run: pnpm exec playwright test --project=${{ matrix.project }} --reporter=github,html
+        run: >-
+          pnpm exec playwright test --project=${{ matrix.project }}
+          --workers=${{ matrix.workers || 1 }} --reporter=github,html
         env:
           SKIP_ENV_VALIDATION: '1'
       - name: Upload Playwright report

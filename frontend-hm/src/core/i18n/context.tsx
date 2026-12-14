@@ -16,7 +16,7 @@ import type { Locale } from "@/core/i18n";
 import type { Translations } from "@/core/i18n/locales";
 import { DEFAULT_PRODUCT_NAME } from "@/core/product";
 
-import { createEnUS } from "./locales/en-US";
+import { createEnUS } from "./locales/en-US-base";
 
 let chinese: Promise<typeof createEnUS> | undefined;
 function loadChinese() {

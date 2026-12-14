@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { ChevronRight } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -16,6 +17,7 @@ import {
   thinkingEnabledToSelection,
   type ThinkingSelection,
 } from "@/components/workspace/agents/agent-settings-dialog-helpers";
+import { InstanceApiError } from "@/core/agent-instances/api";
 import {
   getSynthDefinition,
   type SynthDefinition,
@@ -24,11 +26,16 @@ import type { AgentModelSettings } from "@/core/agents/types";
 import { awaitAbortable } from "@/core/api/abort";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
+import { synthSettingsTranslations } from "@/core/i18n/locales/synth-settings";
 import { useModels } from "@/core/models/hooks";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 
 import { MAX_BRIEF } from "./brief-step";
-import { useLifecycleActions } from "./lifecycle-actions";
+import {
+  LifecycleFailure,
+  useLifecycleActions,
+  useLifecycleModal,
+} from "./lifecycle-actions";
 
 const EFFORTS = ["low", "medium", "high"];
 
@@ -56,9 +63,11 @@ export function useDefinition(enabled = true) {
 export function BriefSettings({
   disabled,
   onBusy,
+  visible = true,
 }: {
   disabled: boolean;
   onBusy: (busy: boolean) => void;
+  visible?: boolean;
 }) {
   const { t } = useI18n();
   const definition = useDefinition();
@@ -79,6 +88,7 @@ export function BriefSettings({
       definition={definition.data}
       disabled={disabled}
       onBusy={onBusy}
+      visible={visible}
     />
   );
 }
@@ -106,16 +116,19 @@ function BriefEditor({
   definition,
   disabled,
   onBusy,
+  visible,
 }: {
   definition: SynthDefinition;
   disabled: boolean;
   onBusy: (busy: boolean) => void;
+  visible: boolean;
 }) {
   const actions = useLifecycleActions();
   const { instance } = actions;
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const copy = t.agentInstances;
   const settings = t.synths.settings;
+  const words = synthSettingsTranslations(locale);
   const { models } = useModels();
   const id = useId();
   const captureSignal = useSpaceActionSignal();
@@ -124,35 +137,73 @@ function BriefEditor({
   const [draft, setDraft] = useState(initial);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  const briefField = useRef<HTMLTextAreaElement>(null);
+  const temperatureField = useRef<HTMLInputElement>(null);
+  const tokensField = useRef<HTMLInputElement>(null);
+  const advanced = useRef<HTMLDetailsElement>(null);
   useEffect(() => () => onBusy(false), [onBusy]);
   const [error, setError] = useState<string>();
+  const [invalid, setInvalid] = useState<
+    "brief" | "temperature" | "max_tokens"
+  >();
+  const [unchangedSaved, setUnchangedSaved] = useState(false);
+  const [refused, setRefused] = useState(false);
   const tooLong = Array.from(brief).length > MAX_BRIEF;
   const modelChanged = JSON.stringify(draft) !== JSON.stringify(initial);
   const changed = brief !== definition.brief || modelChanged;
-  const frozen = disabled || busy;
+  const retrying =
+    actions.receipt?.purpose === "brief" &&
+    actions.receipt.phase === "unconfirmed";
+  const namedRefusal =
+    refused &&
+    actions.failure instanceof InstanceApiError &&
+    !!actions.failure.reason;
+  const canSave =
+    !disabled &&
+    !busy &&
+    actions.canApply("adopt") &&
+    (!actions.pending || retrying);
+  const frozen = disabled || busy || actions.pending;
+  useLifecycleModal(visible && (retrying || refused));
   const selected = resolveEffectiveModel(models, draft.model);
   const thinks = selected?.supports_thinking ?? false;
   const reasons = selected?.supports_reasoning_effort ?? false;
 
   async function apply() {
-    if (
-      frozen ||
-      busyRef.current ||
-      !changed ||
-      tooLong ||
-      !actions.canApply("adopt")
-    )
+    if (!canSave || busyRef.current) return;
+    if (retrying) {
+      setRefused((await actions.retry()) === "refused");
       return;
+    }
+    setRefused(false);
+    setError(undefined);
+    if (tooLong) {
+      setInvalid("brief");
+      setError(copy.create.briefTooLong);
+      briefField.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (!changed) {
+      setUnchangedSaved(true);
+      return;
+    }
     const numbers = parseAgentModelSettingsDraft({
       temperature: draft.temperature,
       maxTokens: draft.maxTokens,
     });
     if (!numbers.ok) {
+      setInvalid(
+        numbers.error === "temperature" ? "temperature" : "max_tokens",
+      );
       setError(
         numbers.error === "temperature"
           ? t.agents.settingsInvalidTemperature
           : t.agents.settingsInvalidMaxTokens,
       );
+      if (advanced.current) advanced.current.open = true;
+      const field =
+        numbers.error === "temperature" ? temperatureField : tokensField;
+      field.current?.focus({ preventScroll: true });
       return;
     }
     const owner = captureSignal();
@@ -162,7 +213,7 @@ function BriefEditor({
     setError(undefined);
     try {
       // A setting that is not sent keeps its value.
-      await awaitAbortable(
+      const outcome = await awaitAbortable(
         actions.change(
           {
             action: "adopt",
@@ -187,8 +238,9 @@ function BriefEditor({
         ),
         owner,
       );
+      setRefused(outcome === "refused");
     } catch {
-      if (!owner.aborted) setError(copy.create.briefFailed);
+      if (!owner.aborted) setRefused(true);
     } finally {
       if (!owner.aborted) {
         busyRef.current = false;
@@ -198,138 +250,194 @@ function BriefEditor({
     }
   }
 
+  const saved =
+    unchangedSaved ||
+    (actions.lastApplied?.body.action === "adopt" &&
+      actions.lastApplied.purpose === "brief");
+  function edit() {
+    setError(undefined);
+    setInvalid(undefined);
+    setRefused(false);
+    setUnchangedSaved(false);
+  }
   return (
     <section className="space-y-3">
-      <label htmlFor={`${id}-brief`} className="font-medium">
+      <label htmlFor={`${id}-brief`} className="sr-only">
         {t.synths.create.brief}
       </label>
-      {error && <p role="alert">{error}</p>}
       <Textarea
         id={`${id}-brief`}
-        className="min-h-36"
+        ref={briefField}
+        className="field-sizing-fixed min-h-[230px] text-base"
         disabled={frozen}
         value={brief}
-        aria-describedby={`${id}-help`}
-        onChange={(event) => setBrief(event.target.value)}
+        aria-invalid={invalid === "brief" || undefined}
+        aria-describedby={`${id}-help${invalid === "brief" ? ` ${id}-invalid` : ""}`}
+        onChange={(event) => {
+          edit();
+          setBrief(event.target.value);
+        }}
       />
+      {invalid === "brief" && (
+        <p id={`${id}-invalid`} role="alert">
+          {error}
+        </p>
+      )}
       <div
         id={`${id}-help`}
-        className="text-muted-foreground space-y-2 text-sm"
+        className="text-muted-foreground space-y-2 text-sm leading-snug"
       >
-        <p>{settings.briefMemoryHelp(instance.name)}</p>
+        <p>{words.briefMemory(instance.name)}</p>
         {instance.sharing === "shared" && (
           <p>{settings.briefKeepHelp(instance.name)}</p>
         )}
       </div>
-      {tooLong && <p role="alert">{copy.create.briefTooLong}</p>}
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="space-y-1 text-sm">
-          <span className="block">{t.agents.settingsModel}</span>
-          <select
-            className="border-input bg-background w-full rounded-md border p-2"
-            value={draft.model}
-            disabled={frozen}
-            onChange={(event) =>
-              setDraft({ ...draft, model: event.target.value })
-            }
-          >
-            <option value={DEFAULT_MODEL_VALUE}>
-              {t.agents.settingsModelDefault}
-            </option>
-            {draft.model !== DEFAULT_MODEL_VALUE &&
-              !models.some((model) => model.name === draft.model) && (
-                <option value={draft.model}>{draft.model}</option>
-              )}
-            {models.map((model) => (
-              <option key={model.name} value={model.name}>
-                {model.display_name || model.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="space-y-1 text-sm">
-          <span className="block">{t.agents.settingsTemperature}</span>
-          <Input
-            type="number"
-            min={0}
-            max={2}
-            step={0.1}
-            disabled={frozen}
-            value={draft.temperature}
-            placeholder={t.agents.settingsInherit}
-            onChange={(event) =>
-              setDraft({ ...draft, temperature: event.target.value })
-            }
-          />
-        </label>
-        <label className="space-y-1 text-sm">
-          <span className="block">{t.agents.settingsMaxTokens}</span>
-          <Input
-            type="number"
-            min={1}
-            max={MAX_AGENT_OUTPUT_TOKENS}
-            step={1}
-            disabled={frozen}
-            value={draft.maxTokens}
-            placeholder={t.agents.settingsMaxTokensPlaceholder}
-            onChange={(event) =>
-              setDraft({ ...draft, maxTokens: event.target.value })
-            }
-          />
-        </label>
-        {thinks && (
+      <details ref={advanced} className="group space-y-3">
+        <summary className="control-target flex cursor-pointer list-none items-center gap-2 rounded-sm text-sm font-semibold [&::-webkit-details-marker]:hidden">
+          <ChevronRight aria-hidden className="size-4 group-open:rotate-90" />
+          {words.advanced}
+        </summary>
+        <p className="text-muted-foreground text-sm">{words.advancedHelp}</p>
+        <div className="grid gap-3">
           <label className="space-y-1 text-sm">
-            <span className="block">{t.agents.settingsThinking}</span>
+            <span className="block">{words.model}</span>
             <select
-              className="border-input bg-background w-full rounded-md border p-2"
-              value={draft.thinking}
+              className="control-target border-input bg-background w-full rounded-md border p-2"
+              value={draft.model}
               disabled={frozen}
-              onChange={(event) =>
-                setDraft({
-                  ...draft,
-                  thinking: event.target.value as ThinkingSelection,
-                })
-              }
+              onChange={(event) => {
+                edit();
+                setDraft({ ...draft, model: event.target.value });
+              }}
             >
-              <option value={INHERIT_VALUE}>{t.agents.settingsInherit}</option>
-              <option value="on">{t.agents.settingsThinkingOn}</option>
-              <option value="off">{t.agents.settingsThinkingOff}</option>
-            </select>
-          </label>
-        )}
-        {reasons && (
-          <label className="space-y-1 text-sm">
-            <span className="block">{t.agents.settingsReasoningEffort}</span>
-            <select
-              className="border-input bg-background w-full rounded-md border p-2"
-              value={draft.effort}
-              disabled={frozen}
-              onChange={(event) =>
-                setDraft({ ...draft, effort: event.target.value })
-              }
-            >
-              <option value={INHERIT_VALUE}>{t.agents.settingsInherit}</option>
-              {EFFORTS.map((effort) => (
-                <option key={effort} value={effort}>
-                  {effort}
+              <option value={DEFAULT_MODEL_VALUE}>{words.defaultModel}</option>
+              {draft.model !== DEFAULT_MODEL_VALUE &&
+                !models.some((model) => model.name === draft.model) && (
+                  <option value={draft.model}>{draft.model}</option>
+                )}
+              {models.map((model) => (
+                <option key={model.name} value={model.name}>
+                  {model.display_name || model.name}
                 </option>
               ))}
             </select>
           </label>
-        )}
-      </div>
+          <label className="space-y-1 text-sm">
+            <span className="block">{words.variation}</span>
+            <Input
+              ref={temperatureField}
+              type="number"
+              min={0}
+              max={2}
+              step={0.1}
+              disabled={frozen}
+              value={draft.temperature}
+              placeholder={words.defaultNumber}
+              aria-invalid={invalid === "temperature" || undefined}
+              aria-describedby={`${id}-variation${invalid === "temperature" ? ` ${id}-invalid` : ""}`}
+              onChange={(event) => {
+                edit();
+                setDraft({ ...draft, temperature: event.target.value });
+              }}
+            />
+          </label>
+          <p id={`${id}-variation`} className="text-muted-foreground text-sm">
+            {words.variationHelp}
+          </p>
+          {invalid === "temperature" && (
+            <p id={`${id}-invalid`} role="alert">
+              {error}
+            </p>
+          )}
+          <label className="space-y-1 text-sm">
+            <span className="block">{words.longest}</span>
+            <Input
+              ref={tokensField}
+              type="number"
+              min={1}
+              max={MAX_AGENT_OUTPUT_TOKENS}
+              step={1}
+              disabled={frozen}
+              value={draft.maxTokens}
+              placeholder={words.defaultNumber}
+              aria-invalid={invalid === "max_tokens" || undefined}
+              aria-describedby={`${id}-tokens${invalid === "max_tokens" ? ` ${id}-invalid` : ""}`}
+              onChange={(event) => {
+                edit();
+                setDraft({ ...draft, maxTokens: event.target.value });
+              }}
+            />
+          </label>
+          <p id={`${id}-tokens`} className="text-muted-foreground text-sm">
+            {words.longestHelp}
+          </p>
+          {invalid === "max_tokens" && (
+            <p id={`${id}-invalid`} role="alert">
+              {error}
+            </p>
+          )}
+          {thinks && (
+            <label className="space-y-1 text-sm">
+              <span className="block">{t.agents.settingsThinking}</span>
+              <select
+                className="control-target border-input bg-background w-full rounded-md border p-2"
+                value={draft.thinking}
+                disabled={frozen}
+                onChange={(event) =>
+                  setDraft({
+                    ...draft,
+                    thinking: event.target.value as ThinkingSelection,
+                  })
+                }
+              >
+                <option value={INHERIT_VALUE}>
+                  {t.agents.settingsInherit}
+                </option>
+                <option value="on">{t.agents.settingsThinkingOn}</option>
+                <option value="off">{t.agents.settingsThinkingOff}</option>
+              </select>
+            </label>
+          )}
+          {reasons && (
+            <label className="space-y-1 text-sm">
+              <span className="block">{t.agents.settingsReasoningEffort}</span>
+              <select
+                className="control-target border-input bg-background w-full rounded-md border p-2"
+                value={draft.effort}
+                disabled={frozen}
+                onChange={(event) =>
+                  setDraft({ ...draft, effort: event.target.value })
+                }
+              >
+                <option value={INHERIT_VALUE}>
+                  {t.agents.settingsInherit}
+                </option>
+                {EFFORTS.map((effort) => (
+                  <option key={effort} value={effort}>
+                    {effort}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+      </details>
       <p>{copy.settings.briefNote(instance.name)}</p>
-      <Button
-        type="button"
-        disabled={frozen || !changed || tooLong}
-        onClick={() => void apply()}
-      >
-        {settings.saveBrief}
+      {retrying ? (
+        <p role="alert">{copy.unconfirmed}</p>
+      ) : namedRefusal ? (
+        <LifecycleFailure error={actions.failure} />
+      ) : refused ? (
+        <p role="alert">{copy.create.briefFailed}</p>
+      ) : error && !invalid ? (
+        <p role="alert">{error}</p>
+      ) : null}
+      <Button type="button" disabled={!canSave} onClick={() => void apply()}>
+        {retrying || (refused && !namedRefusal)
+          ? copy.retry
+          : settings.saveBrief}
       </Button>
-      {actions.lastApplied?.body.action === "adopt" &&
-        actions.lastApplied.purpose !== "memory" && (
-          <p role="status">{copy.settings.briefApplied}</p>
-        )}
+      {saved && <p role="status">{copy.settings.briefApplied}</p>}
     </section>
   );
 }

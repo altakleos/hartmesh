@@ -1,4 +1,4 @@
-import { expect, type Locator } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 /** Test the center and four corner pixels of a square in the browser's hit map. */
 export async function expectPressableTarget(control: Locator, size: number) {
@@ -39,4 +39,33 @@ export async function expectPressableTarget(control: Locator, size: number) {
       }, size),
     )
     .toBeNull();
+}
+
+export async function pressControl(page: Page, control: Locator) {
+  await expect(control).toBeVisible();
+  const point = await control.evaluate(async (element) => {
+    let previous = "";
+    let unchanged = 0;
+    let x = 0;
+    let y = 0;
+    const deadline = performance.now() + 3000;
+    while (unchanged < 15 && performance.now() < deadline) {
+      await new Promise(requestAnimationFrame);
+      const { left, top, width, height } = element.getBoundingClientRect();
+      x = left + width / 2;
+      y = top + height / 2;
+      const current = `${x}:${y}:${width}:${height}`;
+      unchanged = current === previous ? unchanged + 1 : 0;
+      previous = current;
+    }
+    return {
+      x,
+      y,
+      hit: unchanged >= 15 && element.contains(document.elementFromPoint(x, y)),
+      touch: matchMedia("(pointer: coarse)").matches,
+    };
+  });
+  expect(point.hit).toBe(true);
+  if (point.touch) await page.touchscreen.tap(point.x, point.y);
+  else await page.mouse.click(point.x, point.y);
 }

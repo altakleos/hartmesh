@@ -657,18 +657,20 @@ input:is([type="checkbox"], [type="radio"]):not([aria-hidden="true"]):disabled {
   padding-inline-end: calc(var(--control-target-size) + 0.5rem);
 }
 
-/* Use keyboard input for native selections and the task heading focused
+/* Use keyboard input for native selections and headings focused
  * after navigation, where browser focus heuristics differ. */
 :focus-visible,
 html[data-keyboard-focus] input:is([type="checkbox"], [type="radio"]):focus,
-html[data-keyboard-focus] [data-scheduled-tasks-heading]:focus {
+html[data-keyboard-focus]
+  :is([data-scheduled-tasks-heading], [data-synth-settings-heading]):focus {
   outline: 2px solid var(--action);
   outline-offset: 2px;
 }
 
 html:not([data-keyboard-focus])
   input:is([type="checkbox"], [type="radio"]):focus,
-html:not([data-keyboard-focus]) [data-scheduled-tasks-heading]:focus {
+html:not([data-keyboard-focus])
+  :is([data-scheduled-tasks-heading], [data-synth-settings-heading]):focus {
   outline: none;
 }
 
