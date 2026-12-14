@@ -433,9 +433,9 @@ tokens. Stop captures its attempt and blocks new sends. A failed cancellation
 remains uncertain. Propagate text/file admission errors to PromptInput. Clear
 drafts/references and release captured browser Files only on confirmed admission.
 
-Browser-mocked Playwright suites use `tests/fixtures/product-gateway.mjs` for
-identity and legacy selection (other routes 503). Retain real outage checks per
-the [runtime contract](../docs/RUNTIME_PRODUCT_IDENTITY.md).
+Browser mocks use `tests/fixtures/product-gateway.mjs` for identity and legacy
+selection (other routes 503). [Keep real outage tests](../docs/RUNTIME_PRODUCT_IDENTITY.md).
+PR hydration smoke uses different server and browser zones.
 
 An admitted composer send anchors its visible human row until reader input.
 Keyboard Stop returns focus when the same composer is ready and focus has not moved elsewhere.
