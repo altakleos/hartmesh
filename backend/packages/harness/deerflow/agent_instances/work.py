@@ -266,13 +266,16 @@ class AgentWork:
                 raise AgentDenied("Work requires current instance visibility")
             return int(count)
 
-    async def get(self, *, actor, instance_id, work_id):
+    async def get(self, *, actor, instance_id, work_id, include_started_at=False):
         async with self._sf() as session:
             parent, _ = await self._parent(session, actor, instance_id)
             found = (await session.execute(self._with_attempt(select(AgentWorkRow).where(AgentWorkRow.id == work_id, AgentWorkRow.instance_id == instance_id)))).one_or_none()
             if found is None:
                 raise AgentDenied("Work is unavailable")
-            record = await self._project(session, actor, parent, self._snapshot(found[0]), attempt=found[1])
+            row, attempt = found
+            record = await self._project(session, actor, parent, self._snapshot(row), attempt=attempt)
+            if include_started_at and attempt is not None and attempt.status in {"starting", "running"}:
+                record["attempt"]["started_at"] = _date(attempt.created_at)
         state = await self.agents.execution_probe(parent.id) if self.agents.execution_probe is not None else None
         return self._execution_projection(record, state)
 

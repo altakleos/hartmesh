@@ -330,7 +330,7 @@ function InstanceContent({
             assignmentView && assignmentView !== "new"
               ? assignmentPages.assignment
               : t.agentInstances.tabs.work,
-          mobileOnly: !assignmentForm,
+          mobileOnly: !assignmentView,
         }
       : undefined;
   const assignmentScreen = assignmentForm || (!!assignmentBack && narrow);

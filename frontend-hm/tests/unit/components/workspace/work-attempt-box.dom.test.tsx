@@ -97,11 +97,12 @@ afterEach(() => {
 test("Stop asks explicitly, preserves the captured revision and uses the shared Work command", async () => {
   const props = options();
   const view = show(props);
-  expect(screen.getByText("Researcher's work: Working")).toBeTruthy();
+  expect(screen.getByText("Researcher is working on this.")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Stop" }));
   expect(screen.getByRole("dialog").textContent).toContain(
     "Stop Researcher working on this?",
   );
+  expect(screen.getByRole("dialog", { name: "Stop this work?" })).toBeTruthy();
   view.rerender(
     view.ui({ ...props, record: { ...props.record, revision: 99 } }),
   );
@@ -115,9 +116,10 @@ test("Stop asks explicitly, preserves the captured revision and uses the shared 
   });
   await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(
-    screen.getByRole("button", { name: "Stop" }).hasAttribute("disabled"),
-  ).toBe(true);
+  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe(
+    "Stopping Researcher. This can take up to a minute.",
+  );
   view.rerender(
     view.ui({
       ...props,
@@ -148,9 +150,7 @@ test("a failed start reads the exact run and offers a named fixed refusal withou
   const props = options();
   props.record.attempt!.status = "failed";
   show(props);
-  expect(
-    await screen.findByText("Researcher's work: Did not start"),
-  ).toBeTruthy();
+  expect(await screen.findByText(/Too much is running at once/)).toBeTruthy();
   expect(readWorkRun).toHaveBeenCalledWith(
     "work-chat",
     "run",
@@ -173,7 +173,9 @@ test("a contained completion report is labelled interrupted and keeps its candid
     sources: [],
   };
   show(props);
-  expect(screen.getByText("Researcher's work: Interrupted")).toBeTruthy();
+  expect(
+    screen.getByText(/its workspace was closed to keep the files safe/i),
+  ).toBeTruthy();
   expect(screen.getByText("Draft complete")).toBeTruthy();
   expect(screen.getByRole("link", { name: "Open files" })).toBeTruthy();
   expect(screen.queryByText("outcome-uncertain")).toBeNull();
@@ -183,9 +185,6 @@ test("work ending without a result explains where to answer only on an open assi
   const props = options();
   props.record.attempt!.status = "succeeded";
   const view = show(props);
-  expect(
-    screen.getByText("Researcher's work: Ended without a result"),
-  ).toBeTruthy();
   expect(
     screen.getByText(/Researcher stopped without reporting a result/),
   ).toBeTruthy();
@@ -242,33 +241,28 @@ test("the conversation of an attempt is a link only for who may read it", () => 
   expect(link()).toBeNull();
   expect(screen.getByText(enUS.synths.work.privateAttempt)).toBeTruthy();
 });
-test("the startup delay comes from the assignment update and retires when work begins", () => {
-  rs.useFakeTimers();
-  rs.setSystemTime(new Date("2026-10-16T08:00:00Z"));
+test("the start line stays on the admitted time as the assignment updates", () => {
   const props = options();
   props.record.updated_at = "2026-10-16T08:00:00Z";
   props.record.attempt!.workspace = "starting";
+  props.record.attempt!.started_at = "2026-10-16T07:12:00Z";
   const view = show(props);
-  expect(screen.getByText("Starting Researcher's workspace…")).toBeTruthy();
-  act(() => {
-    rs.advanceTimersByTime(30_000);
-  });
-  expect(
-    screen.getByText(
-      "Still starting Researcher's workspace. After a quiet period this can take up to two minutes.",
-    ),
-  ).toBeTruthy();
+  const at = new Intl.DateTimeFormat("en-US", { timeStyle: "short" }).format(
+    new Date(props.record.attempt!.started_at),
+  );
+  const starting = `Researcher is working on this. Started at ${at} by Jordan.`;
+  expect(screen.getByText(starting)).toBeTruthy();
   view.rerender(
     view.ui({
       ...props,
       record: {
         ...props.record,
+        updated_at: "2026-10-16T09:30:00Z",
         attempt: { ...props.record.attempt!, workspace: "ready" },
       },
     }),
   );
-  expect(screen.queryByText(/Still starting/)).toBeNull();
-  expect(screen.getByText("Researcher's work: Working")).toBeTruthy();
+  expect(screen.getByText(starting)).toBeTruthy();
 });
 test("a cancelled assignment names the earliest stop in the current history bracket", async () => {
   const props = options();

@@ -246,8 +246,8 @@ export interface Translations {
       operator: (name: string, provider: string | null) => string;
       hostReplaced: (name: string) => string;
       unknown: (name: string) => string;
-      kept: (name: string) => string;
-      candidate: (name: string) => string;
+      kept: string;
+      candidate: string;
     };
   } & Record<
     | "accept"

@@ -88,7 +88,15 @@ async def delegate_work(instance_id: str, body: DelegateWork, request: Request):
 @require_permission("agents", "read")
 @with_sources
 async def get_work(instance_id: str, work_id: str, request: Request):
-    return await AgentWork(await _service(request)).get(actor=await _actor(request), instance_id=instance_id, work_id=work_id)
+    agents = await _service(request)
+    record = await AgentWork(agents).get(actor=await _actor(request), instance_id=instance_id, work_id=work_id, include_started_at=True)
+    attempt = record.get("attempt")
+    if attempt and "started_at" in attempt and attempt["run_id"] and agents.residents is not None:
+        for item in agents.residents.attempts_in_flight():
+            if item["attempt_id"] == attempt["id"] and item["instance_id"] == instance_id and item["run_id"] == attempt["run_id"] and item["started_at"]:
+                attempt["started_at"] = item["started_at"]
+                break
+    return record
 
 
 @router.get("/{instance_id}/work/{work_id}/history")

@@ -187,6 +187,45 @@ async def test_host_work_history_projects_its_containment_evidence(execution):
 
 
 @pytest.mark.asyncio
+async def test_work_detail_uses_the_current_run_start_and_keeps_the_list_shape(execution):
+    service, admitted, row, sf = execution
+    scope = await service.reserve(execution=admitted, work_id=row["id"], request=activation(admitted, row))
+    started = "2026-10-16T18:00:00+00:00"
+    async with sf() as session, session.begin():
+        attempt = await session.get(AgentWorkAttemptRow, scope.attempt_id)
+        reserved = attempt.created_at.replace(tzinfo=UTC).isoformat()
+
+    url = f"/api/agent-instances/{admitted.instance.id}/work"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=activation_app(service, admitted)), base_url="http://test") as client:
+        response = await client.get(f"{url}/{row['id']}")
+        assert response.status_code == 200, response.text
+        assert response.json()["attempt"]["started_at"] == reserved
+        assert response.json()["attempt"]["requester_id"] == admitted.requester.subject_id
+
+        async with sf() as session, session.begin():
+            attempt = await session.get(AgentWorkAttemptRow, scope.attempt_id)
+            attempt.status = "running"
+            attempt.thread_id = admitted.thread_id
+            attempt.run_id = "work-run"
+        service.agents.residents = SimpleNamespace(
+            work_max=lambda: 3,
+            attempts_in_flight=lambda: [
+                {"attempt_id": "outdated", "run_id": "previous", "instance_id": admitted.instance.id, "work_id": row["id"], "started_at": "2026-10-15T18:00:00+00:00"},
+                {"attempt_id": scope.attempt_id, "run_id": "work-run", "instance_id": admitted.instance.id, "work_id": row["id"], "started_at": started},
+            ],
+        )
+
+        response = await client.get(f"{url}/{row['id']}")
+        assert response.status_code == 200, response.text
+        assert response.json()["attempt"]["started_at"] == started
+        assert response.json()["attempt"]["requester_id"] == admitted.requester.subject_id
+
+        listing = await client.get(url)
+        assert listing.status_code == 200, listing.text
+        assert "started_at" not in listing.json()["work"][0]["attempt"]
+
+
+@pytest.mark.asyncio
 async def test_work_capacity_counts_hidden_attempts_but_projects_only_inspectable_ones(execution):
     service, admitted, row, _sf = execution
     service.agents.residents = SimpleNamespace(

@@ -30,9 +30,9 @@ import { readWorkRun } from "@/core/agent-instances/work-run";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useBranding } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
+import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 import { pathOfThread } from "@/core/threads/utils";
-import { useWorkspaceStartingLong } from "@/core/turn-progress/starting-long";
 
 import { ProviderSupportLink } from "./execution-notice";
 import { WorkSources } from "./work-sources";
@@ -130,7 +130,7 @@ export function WorkContainedNotice({
         "idle",
         "lifecycle",
         "operator",
-      ].includes(reason) && <p>{copy.kept(name)}</p>}
+      ].includes(reason) && <p>{copy.kept}</p>}
       {reason === "start-failed" && user?.system_role === "admin" && (
         <ProviderSupportLink
           provider={branding.providerName}
@@ -155,8 +155,9 @@ function AttemptBox({
   activation,
 }: WorkAttemptBoxProps) {
   const { user } = useAuth();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const copy = t.agentWork;
+  const pages = assignmentPagesTranslations(locale);
   const branding = useBranding();
   const support =
     branding.providerLabel ?? t.agentInstances.administratorSupport;
@@ -170,7 +171,10 @@ function AttemptBox({
   } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [accepted, setAccepted] = useState(false);
+  const keepWorking = useRef<HTMLButtonElement>(null);
+  const status = useRef<HTMLElement>(null);
   const attempt = record.attempt;
+  const starter = usePersonName(attempt?.requester_id ?? "", true);
   const ended = useQuery({
     queryKey: [
       ...queryKey,
@@ -208,18 +212,6 @@ function AttemptBox({
     record,
     ended.isError ? null : ended.data?.stop_reason,
   );
-  const long = useWorkspaceStartingLong(
-    label === "starting" && attempt
-      ? {
-          runId: attempt.id,
-          stage: "workspace_starting",
-          atMs: Date.parse(record.updated_at),
-          receivedAt: Number.isFinite(Date.parse(record.updated_at))
-            ? Date.parse(record.updated_at)
-            : undefined,
-        }
-      : null,
-  );
   async function stop(value: WorkRecord, command?: WorkStopCommand) {
     if (busyRef.current || disabled || accepted) return;
     busyRef.current = true;
@@ -241,7 +233,7 @@ function AttemptBox({
           ? copy.stopNothing(instance.name)
           : result.kind === "failed"
             ? copy.stopFailed
-            : copy.stopPending(instance.name),
+            : null,
       );
       setConfirmation(null);
       changed();
@@ -254,6 +246,14 @@ function AttemptBox({
   }
   if (!attempt || !label) return activation ?? null;
   const name = instance.name;
+  const startingOrRunning =
+    attempt.status === "starting" || attempt.status === "running";
+  const stopping = label === "stopping" || (accepted && startingOrRunning);
+  const started = attempt.started_at ? new Date(attempt.started_at) : null;
+  const startedTime =
+    started && Number.isFinite(started.getTime())
+      ? new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(started)
+      : null;
   const stopAllowed =
     canStop &&
     hasCeiling(user?.permissions, "runs:cancel") &&
@@ -334,32 +334,24 @@ function AttemptBox({
   return (
     <section
       aria-label={copy.execution(name)}
-      className="space-y-2 rounded border p-3"
+      className="border-border bg-card space-y-2 rounded-lg border p-4 wrap-anywhere"
+      ref={status}
+      tabIndex={-1}
     >
-      <h5>
-        {copy.execution(name)}: {copy.attemptStatus[label]}
-      </h5>
       {attempt.contained && (
         <WorkContainedNotice
           reason={attempt.contained.reason}
           instance={instance}
         />
       )}
-      {label === "starting" && (
+      {startingOrRunning && !stopping && (
         <p>
-          {long
-            ? t.runProgress.residentStartingLong(name)
-            : t.runProgress.residentStarting(name)}
+          {pages.working(name)}
+          {startedTime && ` ${pages.startedAt(startedTime, starter ?? "…")}`}
         </p>
       )}
-      {label === "stopping" && <p>{copy.stopPending(name)}</p>}
-      {label === "uncertain" && (
-        <p>
-          {instance.working
-            ? copy.uncertainWaiting(name)
-            : copy.uncertain(name)}
-        </p>
-      )}
+      {stopping && <p role="status">{copy.stopPending(name)}</p>}
+      {label === "uncertain" && <p>{pages.uncertain(name)}</p>}
       {ending && <div>{ending}</div>}
       {label === "noResult" &&
         record.status === "open" &&
@@ -378,11 +370,7 @@ function AttemptBox({
       ) : null}
       {attempt.candidate && !record.outcome && (
         <div>
-          <p>
-            {attempt.contained
-              ? copy.contained.candidate(name)
-              : copy.candidate}
-          </p>
+          <p>{attempt.contained ? copy.contained.candidate : copy.candidate}</p>
           <p>{attempt.candidate.statement}</p>
           <WorkSources
             sources={attempt.candidate.sources}
@@ -391,7 +379,7 @@ function AttemptBox({
           />
         </div>
       )}
-      {stopAllowed && ["starting", "running"].includes(attempt.status) && (
+      {stopAllowed && startingOrRunning && !stopping && (
         <Button
           disabled={disabled || busy || !!retry || accepted}
           onClick={() => setConfirmation(record)}
@@ -417,14 +405,30 @@ function AttemptBox({
           if (!open && !busy) setConfirmation(null);
         }}
       >
-        <DialogContent>
-          <DialogTitle>{copy.stop}</DialogTitle>
-          <DialogDescription>{copy.stopConfirm(name)}</DialogDescription>
-          <Button disabled={busy} onClick={() => setConfirmation(null)}>
+        <DialogContent
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            keepWorking.current?.focus({ preventScroll: true });
+          }}
+          onCloseAutoFocus={(event) => {
+            if (accepted) {
+              event.preventDefault();
+              status.current?.focus({ preventScroll: true });
+            }
+          }}
+        >
+          <DialogTitle>{pages.stopTitle}</DialogTitle>
+          <DialogDescription>{pages.stopDescription(name)}</DialogDescription>
+          <Button
+            ref={keepWorking}
+            disabled={busy}
+            onClick={() => setConfirmation(null)}
+          >
             {copy.keepWorking}
           </Button>
           <Button
             disabled={disabled || busy}
+            aria-busy={busy}
             onClick={() => {
               if (confirmation) void stop(confirmation);
             }}

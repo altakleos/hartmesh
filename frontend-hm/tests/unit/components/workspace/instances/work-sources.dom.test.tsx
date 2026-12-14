@@ -63,9 +63,10 @@ test("only the mark of a source, never its path, says that it is from before the
 test("the owner opens a source from before the upgrade, and an unavailable one is shown as such", () => {
   show();
   expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual([
-    "library/guide.md",
-    "outputs/old.md",
+    "guide.md",
+    "old.md",
   ]);
+  expect(screen.queryByText(/library\/|outputs\//)).toBeNull();
   expect(screen.getByText(enUS.agentWork.unavailableSource)).toBeDefined();
 });
 test("everyone else sees its name and who has to save it to the library", () => {
@@ -75,9 +76,10 @@ test("everyone else sees its name and who has to save it to the library", () => 
   ] as const) {
     const view = show({ name: "Nova", isOwner: false, owner: name });
     expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual(
-      ["library/guide.md"],
+      ["guide.md"],
     );
-    expect(screen.getByText(/outputs\/old\.md/)).toBeDefined();
+    expect(screen.getByText("old.md", { exact: true })).toBeDefined();
+    expect(screen.queryByText(/library\/|outputs\//)).toBeNull();
     expect(screen.getByText(text)).toBeDefined();
     view.unmount();
   }

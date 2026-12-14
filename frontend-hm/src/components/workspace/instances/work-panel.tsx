@@ -10,13 +10,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ActorName } from "@/components/workspace/actor-name";
-import { usePersonName } from "@/components/workspace/person-name";
+import { usePersonName, usePersonNames } from "@/components/workspace/person-name";
 import {
   synthURL,
   type AssignmentView,
 } from "@/core/agent-instances/addresses";
 import * as api from "@/core/agent-instances/api";
+import { dateTimeText } from "@/core/agent-instances/dates";
 import { readRefusal, type Refusal } from "@/core/agent-instances/errors";
 import type { AgentBlock } from "@/core/agent-instances/presentation";
 import {
@@ -36,12 +36,18 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 
 import { AreaFiles } from "./area-files";
+import { AssignmentHistory } from "./assignment-history";
 import { AssignmentList } from "./assignment-list";
 import { AssignmentPageForm } from "./assignment-page-form";
+import {
+  AssignmentQuestion,
+  AssignmentQuestionsHistory,
+  useAssignmentQuestion,
+} from "./assignment-questions";
 import { useRefusalReader } from "./refusal-reader";
 import { SourceField } from "./source-field";
 import { WorkActivation, WorkActivationRefusal } from "./work-activation";
-import { WorkAttemptBox, WorkContainedNotice } from "./work-attempt-box";
+import { WorkAttemptBox } from "./work-attempt-box";
 import { WorkSources as Sources } from "./work-sources";
 
 interface Props {
@@ -214,15 +220,18 @@ function WorkControls({
     refetchInterval: 3000,
   });
   const editingRecord = editing ? detail.data : undefined;
+  const showingHistory = view === "history" && selected !== null;
   const form = creating || !!editingRecord;
   const detailHref = selected
     ? synthURL(instance.id, { tab: "work", work: selected })
     : listHref;
   const pageKey = creating
     ? "new"
-    : editingRecord
-      ? `edit:${selected}`
-      : (selected ?? (initialWork ? "missing" : null));
+    : showingHistory
+      ? `history:${selected}`
+      : editingRecord
+        ? `edit:${selected}`
+        : (selected ?? (initialWork ? "missing" : null));
   const detailUnavailable =
     pageKey === "missing" ||
     (detail.error instanceof api.InstanceApiError &&
@@ -232,9 +241,11 @@ function WorkControls({
     ? pages.missing
     : detail.error
       ? pages.detailLoadFailed
-      : detail.data
-        ? assignmentTitle(detail.data.objective)
-        : pages.assignment;
+      : showingHistory
+        ? copy.history
+        : detail.data
+          ? assignmentTitle(detail.data.objective)
+          : pages.assignment;
   useLayoutEffect(() => {
     const scroll = container.current?.closest<HTMLElement>(
       "[data-synth-detail-scroll]",
@@ -261,7 +272,7 @@ function WorkControls({
       "[data-assignment-heading]",
     );
     if (!heading) return;
-    if (scroll && (narrow || form)) scroll.scrollTop = 0;
+    if (scroll && (narrow || form || showingHistory)) scroll.scrollTop = 0;
     heading.focus({ preventScroll: true });
     focusedView.current = pageKey;
   }, [
@@ -271,6 +282,7 @@ function WorkControls({
     narrow,
     pageKey,
     records.isPending,
+    showingHistory,
   ]);
   useEffect(() => {
     if (
@@ -542,7 +554,15 @@ function WorkControls({
                 {pages.retry}
               </Button>
             ) : (
-              detail.data && (
+              detail.data &&
+              (showingHistory ? (
+                <AssignmentHistory
+                  instance={instance}
+                  work={selected}
+                  reader={reader}
+                  queryKey={key}
+                />
+              ) : (
                 <div>
                   <WorkDetail
                     key={`${selected}:${formVersion}`}
@@ -562,6 +582,17 @@ function WorkControls({
                           tab: "work",
                           work: selected,
                           assignment: "edit",
+                        }),
+                      );
+                    }}
+                    history={() => {
+                      window.history.pushState(
+                        { assignmentParent: detailHref },
+                        "",
+                        synthURL(instance.id, {
+                          tab: "work",
+                          work: selected,
+                          assignment: "history",
                         }),
                       );
                     }}
@@ -626,7 +657,7 @@ function WorkControls({
                       />
                     )}
                 </div>
-              )
+              ))
             ))
           )}
           {!pageKey && (
@@ -1024,6 +1055,7 @@ function WorkDetail({
   capacity,
   changed,
   edit,
+  history,
   reader,
   manager,
   collaborate,
@@ -1042,6 +1074,7 @@ function WorkDetail({
   capacity?: api.WorkCapacity;
   changed: () => void;
   edit: () => void;
+  history: () => void;
   reader: RefusalReader;
   manager: boolean;
   collaborate: boolean;
@@ -1054,23 +1087,40 @@ function WorkDetail({
   suggest: (statement: string) => void;
 }) {
   const { user } = useAuth();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const copy = t.agentWork;
+  const pages = assignmentPagesTranslations(locale);
   const [note, setNote] = useState("");
   const [acceptanceBasis, setAcceptanceBasis] = useState<api.WorkRecord | null>(
     null,
   );
   const [noteBasis, setNoteBasis] = useState<api.WorkRecord | null>(null);
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const [offset, setOffset] = useState(0);
-  const history = useQuery({
-    queryKey: [...queryKey, "history", record.id, offset],
-    queryFn: ({ signal }) =>
-      api.workHistory(record.instance_id, record.id, offset, signal),
-    enabled: historyOpen,
+  const withdrawal = useQuery({
+    queryKey: [...queryKey, "stop-cause", record.id, record.attempt?.id],
+    queryFn: ({ signal }) => api.workHistory(instance.id, record.id, 0, signal),
+    enabled: record.status === "cancelled",
     retry: false,
-    staleTime: 0,
-    gcTime: 0,
+  });
+  const cancelled = withdrawal.data?.events.find(
+    (event) => event.action === "cancel",
+  );
+  const collaborators = usePersonNames(
+    [
+      record.creator_id,
+      record.review?.actor_id ?? "",
+      cancelled?.actor_id ?? "",
+    ],
+    true,
+  );
+  const question = useAssignmentQuestion(
+    queryKey,
+    record.human_input_request_id,
+  );
+  const reports =
+    record.review_state === "pending" || record.review_state === "accepted";
+  const day = new Intl.DateTimeFormat(locale, {
+    month: "short",
+    day: "numeric",
   });
   function command(
     action: api.WorkCommand["action"],
@@ -1089,33 +1139,42 @@ function WorkDetail({
   const editable = record.status === "open" || record.status === "blocked";
   const active = unresolved(record);
   return (
-    <article className="flex flex-col gap-3 rounded border p-4">
-      <p>
-        {copy[record.status]} · {copy[record.priority ?? "normal"]}
+    <article className="flex min-w-0 flex-col gap-5 wrap-anywhere">
+      <p className="text-muted-foreground">
+        {instance.name} ·{" "}
+        {pages.given(
+          collaborators.get(record.creator_id) ?? "…",
+          day.format(new Date(record.created_at)),
+        )}
+        {record.due_at &&
+          ` · ${pages.dueBy(day.format(new Date(record.due_at)))}`}
       </p>
-      <p className="whitespace-pre-wrap">{record.success_criteria}</p>
-      <p>
-        {copy.creator}: <ActorName id={record.creator_id} instance={instance} />
-      </p>
-      <p>
-        {copy.lastActivity}: {new Date(record.updated_at).toLocaleString()}
-      </p>
-      {record.due_at && (
-        <p>
-          {copy.due}: {new Date(record.due_at).toLocaleString()}
+      {record.status === "cancelled" && (
+        <p className="border-border bg-card rounded-lg border p-4">
+          {pages.withdrawn(
+            collaborators.get(cancelled?.actor_id ?? "") ?? "…",
+            day.format(new Date(cancelled?.created_at ?? record.updated_at)),
+          )}
         </p>
       )}
-      {record.progress && (
-        <p>
-          {copy.progress}: {record.progress}
+      {record.review && (
+        <p className="border-border bg-card rounded-lg border p-4">
+          {pages.accepted(
+            collaborators.get(record.review.actor_id) ?? "…",
+            day.format(new Date(record.review.accepted_at)),
+          )}
         </p>
       )}
-      {record.next_action && (
-        <p>
-          {copy.nextAction}: {record.next_action}
+      {record.review_state === "reported" && (
+        <p className="border-border bg-card rounded-lg border p-4">
+          {pages.reported(
+            instance.name,
+            day.format(
+              new Date(record.attempt?.settled_at ?? record.updated_at),
+            ),
+          )}
         </p>
       )}
-      <Sources sources={record.sources} instance={instance} reader={reader} />
       <WorkAttemptBox
         instance={instance}
         reader={reader}
@@ -1131,7 +1190,13 @@ function WorkDetail({
           <WorkActivation
             instance={instance}
             record={record}
-            allowed={canActivate}
+            allowed={
+              canActivate &&
+              !(
+                record.human_input_request_id &&
+                question.data?.state !== "answered"
+              )
+            }
             reader={reader}
             pending={lifecyclePending}
             unavailable={unavailable}
@@ -1141,6 +1206,100 @@ function WorkDetail({
           />
         }
       />
+      {!!record.human_input_request_id &&
+        question.data?.purpose !== "review" && (
+          <AssignmentQuestion
+            instance={instance}
+            reader={reader}
+            query={question}
+          />
+        )}
+      {reports && record.outcome && (
+        <section className="border-border bg-card space-y-2 rounded-lg border p-4">
+          <h2 className="font-semibold">{pages.reports(instance.name)}</h2>
+          <p className="whitespace-pre-wrap">{record.outcome.statement}</p>
+          <Sources
+            sources={record.outcome.sources}
+            instance={instance}
+            reader={reader}
+          />
+          {record.review_state === "pending" && !reader.isOwner && (
+            <p className="text-muted-foreground">
+              {reader.owner === null
+                ? pages.ownerless(instance.name)
+                : pages.waitsReview(reader.owner)}
+            </p>
+          )}
+          {record.review_state === "pending" &&
+            reader.isOwner &&
+            record.human_input_request_id && (
+              <a
+                className="control-target text-primary inline-flex items-center underline"
+                href={`/workspace/attention?request=${encodeURIComponent(record.human_input_request_id)}`}
+              >
+                {pages.attention}
+              </a>
+            )}
+        </section>
+      )}
+      <section className="border-border bg-card space-y-3 rounded-lg border p-4">
+        <h2 className="font-semibold">{pages.brief}</h2>
+        {assignmentTitle(record.objective) !== record.objective.trim() && (
+          <div>
+            <h3 className="font-medium">{pages.whatToDo}</h3>
+            <p className="whitespace-pre-wrap">{record.objective}</p>
+          </div>
+        )}
+        <div>
+          <h3 className="font-medium">{pages.doneWhen}</h3>
+          <p className="whitespace-pre-wrap">{record.success_criteria}</p>
+        </div>
+        {record.sources.length > 0 && (
+          <div className="space-y-2">
+            <h3 className="font-medium">{pages.filesToUse}</h3>
+            <Sources
+              sources={record.sources}
+              instance={instance}
+              reader={reader}
+            />
+          </div>
+        )}
+        {!!record.responsibility && (
+          <div>
+            <h3 className="font-medium">{copy.responsibility}</h3>
+            <p>{record.responsibility}</p>
+          </div>
+        )}
+        <div>
+          <h3 className="font-medium">{copy.priority}</h3>
+          <p>{copy[record.priority ?? "normal"]}</p>
+        </div>
+        {record.review_required &&
+          (reader.isOwner || reader.owner !== null) && (
+            <div>
+              <h3 className="font-medium">{pages.reviewLabel}</h3>
+              <p>
+                {reader.isOwner
+                  ? pages.review
+                  : pages.ownerReviews(reader.owner!)}
+              </p>
+            </div>
+          )}
+      </section>
+      {record.progress && record.status !== "completed" && (
+        <section className="space-y-1">
+          <h2 className="font-semibold">{copy.progress}</h2>
+          <p className="whitespace-pre-wrap">{record.progress}</p>
+          <time className="text-muted-foreground" dateTime={record.updated_at}>
+            {dateTimeText(record.updated_at, locale)}
+          </time>
+          {record.next_action && (
+            <p className="whitespace-pre-wrap">
+              {copy.nextAction}: {record.next_action}
+            </p>
+          )}
+        </section>
+      )}
       {canActivate &&
         active &&
         record.attempt?.requester_id === user?.id &&
@@ -1160,20 +1319,20 @@ function WorkDetail({
         )}
       {record.suggestion && (
         <section>
-          <h5>{copy.suggestion}</h5>
-          <p>{record.suggestion.statement}</p>
+          <h2 className="font-semibold">{pages.suggests(instance.name)}</h2>
+          <p className="whitespace-pre-wrap">{record.suggestion.statement}</p>
           {collaborate && (
             <Button
               variant="outline"
               disabled={disabled}
               onClick={() => suggest(record.suggestion!.statement)}
             >
-              {copy.delegateSuggestion}
+              {pages.fromSuggestion}
             </Button>
           )}
         </section>
       )}
-      {record.outcome && (
+      {record.outcome && !reports && (
         <>
           <p className="whitespace-pre-wrap">{record.outcome.statement}</p>
           <Sources
@@ -1183,6 +1342,12 @@ function WorkDetail({
           />
         </>
       )}
+      <AssignmentQuestionsHistory
+        instance={instance}
+        reader={reader}
+        work={record.id}
+        queryKey={queryKey}
+      />
       <section aria-label={t.agentInstances.tabs.files} className="space-y-2">
         <h5 className="font-medium">{t.agentInstances.tabs.files}</h5>
         <AreaFiles
@@ -1194,15 +1359,6 @@ function WorkDetail({
         />
       </section>
       <p className="text-muted-foreground text-sm">{copy.unchecked}</p>
-      {record.review && (
-        <p>
-          {copy.acceptedBy}:{" "}
-          <ActorName id={record.review.actor_id} instance={instance} />
-        </p>
-      )}
-      {record.review_state === "reported" && (
-        <p>{copy.reportedComplete(instance.name)}</p>
-      )}
       {record.blocker && (
         <p className="whitespace-pre-wrap">{record.blocker.question}</p>
       )}
@@ -1352,87 +1508,9 @@ function WorkDetail({
             )}
           </>
         )}
-      <details onToggle={(event) => setHistoryOpen(event.currentTarget.open)}>
-        <summary>{copy.history}</summary>
-        {history.isFetching && <p>{t.common.loading}</p>}
-        {history.error ? (
-          <p role="alert">{t.agentInstances.operationError}</p>
-        ) : (
-          history.data?.events.map((event) => (
-            <div className="my-2 rounded border p-2" key={event.id}>
-              <p>
-                <ActorName
-                  id={event.actor_id}
-                  kind={event.actor_kind}
-                  instance={instance}
-                />{" "}
-                · {new Date(event.created_at).toLocaleString()} ·{" "}
-                {Object.hasOwn(copy.event, event.action)
-                  ? copy.event[event.action as keyof typeof copy.event]
-                  : copy.event.other}
-              </p>
-              <p>
-                {event.record.objective} · {copy[event.record.status]}
-              </p>
-              <p>{event.record.success_criteria}</p>
-              {event.note && (
-                <p className="whitespace-pre-wrap">{event.note}</p>
-              )}
-              {event.record.outcome && <p>{event.record.outcome.statement}</p>}
-              {event.report?.statement && <p>{event.report.statement}</p>}
-              {event.action === "attempt_contained" && (
-                <WorkContainedNotice
-                  reason={event.report?.reason ?? ""}
-                  instance={instance}
-                />
-              )}
-              {event.report?.sources && (
-                <Sources
-                  sources={event.report.sources}
-                  instance={instance}
-                  reader={reader}
-                />
-              )}
-              {event.report?.status && (
-                <p>
-                  {copy.execution(instance.name)}:{" "}
-                  {copy.attemptStatus[
-                    event.report.status as keyof typeof copy.attemptStatus
-                  ] ?? copy.event.other}
-                </p>
-              )}
-              {event.record.review && (
-                <p>
-                  {copy.acceptedBy}:{" "}
-                  <ActorName
-                    id={event.record.review.actor_id}
-                    instance={instance}
-                  />
-                </p>
-              )}
-              <Sources
-                sources={event.record.sources}
-                instance={instance}
-                reader={reader}
-              />
-            </div>
-          ))
-        )}
-        <Button
-          variant="outline"
-          disabled={offset === 0}
-          onClick={() => setOffset((value) => Math.max(0, value - 50))}
-        >
-          {copy.previous}
-        </Button>
-        <Button
-          variant="outline"
-          disabled={history.data?.events.length !== 50}
-          onClick={() => setOffset((value) => value + 50)}
-        >
-          {copy.next}
-        </Button>
-      </details>
+      <Button variant="ghost" onClick={history} className="justify-start">
+        {copy.history}
+      </Button>
     </article>
   );
 }
