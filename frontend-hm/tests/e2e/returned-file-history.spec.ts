@@ -140,6 +140,34 @@ for (const kind of ["ordinary", "office"]) {
   );
 }
 
+test("opening a file from the conversation menu leaves one Back step @phone", async ({
+  page,
+}) => {
+  const card = await fileConversation(page);
+  const before = await stableScroll(card);
+  const opener = page.getByRole("button", {
+    name: "More for this conversation",
+    exact: true,
+  });
+  await pressEnter(page, opener);
+  await pressEnter(
+    page,
+    page.getByRole("button", { name: /^Files in this conversation/ }),
+  );
+  const list = page.getByRole("dialog", { name: "Files in this conversation" });
+  await pressEnter(page, list.getByRole("button", { name: /^notes\.md/ }));
+  await expect(list).toBeHidden();
+  await expect(reportPane(page)).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(conversationAddress(fileThread));
+  await expect(reportPane(page)).toBeHidden();
+  await expect(list).toBeHidden();
+  await expect(opener).toBeFocused();
+  expect(await stableScroll(card)).toBe(before);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/workspace\/chats$/);
+});
+
 for (const method of ["the back control", "Escape"]) {
   test(
     "closing with " + method + " removes the open history step @phone",

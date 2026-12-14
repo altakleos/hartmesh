@@ -31,6 +31,7 @@ import {
   ArtifactHeader,
 } from "@/components/ai-elements/artifact";
 import { Button } from "@/components/ui/button";
+import { closeWorkspaceDialogThen } from "@/components/ui/dialog-history";
 import { Select, SelectItem } from "@/components/ui/select";
 import {
   SelectContent,
@@ -1050,8 +1051,9 @@ function OrdinaryFileDetail({
                   onValueChange={(nextFilepath) => {
                     if (!confirmDiscard()) return;
                     if (isDirty) discardDraft();
-                    closeMenu();
-                    select(nextFilepath);
+                    closeWorkspaceDialogThen(closeMenu, () =>
+                      select(nextFilepath),
+                    );
                   }}
                 >
                   <SelectTrigger
