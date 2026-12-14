@@ -10,13 +10,15 @@ import { synthURL } from "@/core/agent-instances/addresses";
 import { useI18n } from "@/core/i18n/hooks";
 import { workspaceFilesTranslations } from "@/core/i18n/locales/workspace-files";
 
-import { useLocationSynths } from "./locations";
+import { hasSynthFiles, useLocationSynths } from "./locations";
 
 export function WorkspaceSynthFiles() {
   const { t, locale } = useI18n();
   const copy = workspaceFilesTranslations(locale);
   const { allowed, list } = useLocationSynths();
-  const synths = list.data?.pages.flatMap((page) => page.instances) ?? [];
+  const synths =
+    list.data?.pages.flatMap((page) => page.instances).filter(hasSynthFiles) ??
+    [];
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 sm:px-6">

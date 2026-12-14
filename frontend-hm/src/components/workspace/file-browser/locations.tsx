@@ -13,7 +13,11 @@ import {
 import { Input } from "@/components/ui/input";
 import { synthURL } from "@/core/agent-instances/addresses";
 import { hasCeiling } from "@/core/agent-instances/presentation";
-import { listSynths, SYNTH_PAGE } from "@/core/agent-instances/synths";
+import {
+  listSynths,
+  SYNTH_PAGE,
+  type SynthView,
+} from "@/core/agent-instances/synths";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useAgentInstances } from "@/core/features";
 import { browserHref, type BrowserArea } from "@/core/file-areas/browser";
@@ -48,6 +52,13 @@ export function useLocationSynths() {
   return { allowed, list };
 }
 
+export function hasSynthFiles(synth: SynthView) {
+  return (
+    !!synth.home_id &&
+    (synth.status === "active" || synth.status === "suspended")
+  );
+}
+
 /** Every synth the person has access to, each with its two places. */
 function SynthLocations({
   filter,
@@ -63,12 +74,8 @@ function SynthLocations({
   const group = t.synths.list.title;
   const entries = list.isError
     ? []
-    : (list.data?.pages
-        .flatMap((p) => p.instances)
-        .filter(
-          (a) =>
-            !!a.home_id && (a.status === "active" || a.status === "suspended"),
-        ) ?? []);
+    : (list.data?.pages.flatMap((p) => p.instances).filter(hasSynthFiles) ??
+      []);
   const counts = new Map<string, number>();
   for (const entry of entries)
     counts.set(entry.name, (counts.get(entry.name) ?? 0) + 1);

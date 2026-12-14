@@ -11,6 +11,7 @@ import {
   XIcon,
 } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   useCallback,
   useEffect,
@@ -28,6 +29,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { takeWorkspaceDialogDepth } from "@/components/ui/dialog-history";
 import { useThread } from "@/components/workspace/messages/context";
 import {
   isArtifactViewPath,
@@ -220,6 +222,7 @@ function ReportPane({
   draftGroup?: ReportDraftPosition<ReturnedReport>;
   select: (path: string) => void;
 }) {
+  const router = useRouter();
   const { t, locale } = useI18n();
   const { user } = useAuth();
   const { thread, isMock } = useThread();
@@ -465,7 +468,16 @@ function ReportPane({
                   )}
                   {saved.saved.length > 0 && (
                     <Button variant="outline" asChild>
-                      <Link href="/workspace/files" onClick={close}>
+                      <Link
+                        href="/workspace/files"
+                        onNavigate={(event) => {
+                          if (takeWorkspaceDialogDepth()) {
+                            event.preventDefault();
+                            router.replace("/workspace/files");
+                          }
+                          close();
+                        }}
+                      >
                         {t.files.openMyFiles}
                       </Link>
                     </Button>
