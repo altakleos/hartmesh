@@ -27,6 +27,7 @@ async function prepareAssignments(page: Page) {
     attempt: null,
   }));
   const opened: string[] = [];
+  const saved: Record<string, unknown>[] = [];
   await page.route("**/api/features", (route) =>
     route.fulfill({
       json: {
@@ -43,8 +44,21 @@ async function prepareAssignments(page: Page) {
   );
   await page.route("**/api/agent-instances**", async (route) => {
     const path = new URL(route.request().url()).pathname;
-    if (path.endsWith("/work"))
+    if (path.endsWith("/work")) {
+      if (route.request().method() === "POST") {
+        const draft = route.request().postDataJSON() as Record<string, unknown>;
+        saved.push(draft);
+        const record = {
+          ...records[0]!,
+          id: "c".repeat(32),
+          objective: String(draft.objective),
+          success_criteria: String(draft.success_criteria),
+        };
+        records.push(record);
+        return route.fulfill({ status: 201, json: record });
+      }
       return route.fulfill({ json: { work: records } });
+    }
     const work = records.find((record) => path.endsWith(`/work/${record.id}`));
     if (work) {
       opened.push(work.id);
@@ -67,7 +81,7 @@ async function prepareAssignments(page: Page) {
     if (path.endsWith("/" + instanceId)) return route.fulfill({ json: synth });
     return route.fulfill({ json: { instances: [synth] } });
   });
-  return { records, opened };
+  return { records, opened, saved };
 }
 
 async function touch(page: Page, control: Locator) {
@@ -174,4 +188,95 @@ test("the desktop assignment list stays visible and marks the selected row", asy
       "It may belong to a synth that is no longer shared with you, or the address may be wrong.",
     ),
   ).toBeVisible();
+});
+
+test("saving validates both required fields and opens the saved assignment @phone", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  const { saved } = await prepareAssignments(page);
+  await page.goto(assignmentList);
+  await page
+    .getByRole("button", { name: "New assignment", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "New assignment", exact: true }),
+  ).toBeFocused();
+  const objective = page.getByRole("textbox", {
+    name: "What should be done?",
+    exact: true,
+  });
+  const criteria = page.getByRole("textbox", {
+    name: "How will you know it is done?",
+    exact: true,
+  });
+  const submit = page.getByRole("button", {
+    name: "Save assignment",
+    exact: true,
+  });
+  await submit.click();
+  await expect(page.getByText("Say what should be done.")).toBeVisible();
+  await expect(
+    page.getByText("Say how you will know it is done."),
+  ).toBeVisible();
+  await expect(objective).toBeFocused();
+  await objective.fill("Compare the parcel totals");
+  await submit.click();
+  await expect(page.getByText("Say what should be done.")).toBeHidden();
+  await expect(criteria).toBeFocused();
+  await criteria.fill("List all rows with different totals");
+  await submit.click();
+  await expect(
+    page.getByRole("heading", {
+      name: "Compare the parcel totals",
+      exact: true,
+    }),
+  ).toBeFocused();
+  await expect(
+    page.getByText("Assignment saved.", { exact: true }),
+  ).toBeVisible();
+  await expect(page).toHaveURL(`${assignmentList}&work=${"c".repeat(32)}`);
+  expect(saved).toHaveLength(1);
+  expect(saved[0]).toMatchObject({
+    objective: "Compare the parcel totals",
+    success_criteria: "List all rows with different totals",
+  });
+});
+
+test("cancel asks before leaving a draft and keeps it on request @phone", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  const { saved } = await prepareAssignments(page);
+  await page.goto(assignmentList);
+  const create = page.getByRole("button", {
+    name: "New assignment",
+    exact: true,
+  });
+  await create.click();
+  const cancel = page.getByRole("button", { name: "Cancel", exact: true });
+  await cancel.click();
+  await expect(page).toHaveURL(assignmentList);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await create.click();
+  const objective = page.getByRole("textbox", {
+    name: "What should be done?",
+    exact: true,
+  });
+  await objective.fill("Check the damaged parcels");
+  await cancel.click();
+  const dialog = page.getByRole("dialog", {
+    name: "Leave without saving the assignment?",
+  });
+  await expect(
+    dialog.getByRole("button", { name: "Keep editing" }),
+  ).toBeFocused();
+  await dialog.getByRole("button", { name: "Keep editing" }).click();
+  await expect(objective).toHaveValue("Check the damaged parcels");
+  await expect(cancel).toBeFocused();
+  await cancel.click();
+  await dialog.getByRole("button", { name: "Leave", exact: true }).click();
+  await expect(page).toHaveURL(assignmentList);
+  await expect(create).toBeVisible();
+  expect(saved).toHaveLength(0);
 });

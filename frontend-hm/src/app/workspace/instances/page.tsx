@@ -32,6 +32,7 @@ import {
   WorkspaceContainer,
   WorkspaceHeader,
 } from "@/components/workspace/workspace-container";
+import { useWorkspaceNavigationGuard } from "@/components/workspace/workspace-navigation";
 import {
   readAssignmentView,
   readSynthAddress,
@@ -110,6 +111,7 @@ function SynthPageFrame({
   assignmentBack?: { href: string; label: string; mobileOnly: boolean };
 }) {
   const { t } = useI18n();
+  const navigationGuard = useWorkspaceNavigationGuard();
   return (
     <WorkspaceContainer className="h-auto min-h-0 flex-1">
       <WorkspaceHeader
@@ -119,7 +121,8 @@ function SynthPageFrame({
               asChild
               variant="ghost"
               className={cn(
-                (settingsHref || assignmentBack?.mobileOnly) && "max-lg:hidden",
+                (!!settingsHref || assignmentBack?.mobileOnly) &&
+                  "max-lg:hidden",
                 assignmentBack && !assignmentBack.mobileOnly && "hidden",
               )}
             >
@@ -160,6 +163,16 @@ function SynthPageFrame({
                   replace
                   scroll={false}
                   onClick={(event) => {
+                    if (
+                      isSettingsNavigationClick(event) &&
+                      navigationGuard?.current?.(
+                        assignmentBack.href,
+                        event.currentTarget,
+                      )
+                    ) {
+                      event.preventDefault();
+                      return;
+                    }
                     if (
                       isSettingsNavigationClick(event) &&
                       window.history.state?.assignmentParent ===

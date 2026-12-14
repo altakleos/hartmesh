@@ -1,0 +1,437 @@
+"use client";
+
+import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { closeWorkspaceDialogThen } from "@/components/ui/dialog-history";
+import { Input } from "@/components/ui/input";
+import { useWorkspaceNavigationGuard } from "@/components/workspace/workspace-navigation";
+import type {
+  VisibleWorkSource,
+  WorkAssignment,
+  WorkPriority,
+  WorkRecord,
+} from "@/core/agent-instances/api";
+import type { SynthDetail } from "@/core/agent-instances/synths";
+import type { WorkPolicy } from "@/core/agents/types";
+import { useI18n } from "@/core/i18n/hooks";
+import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
+
+import { AssignmentFilePicker } from "./assignment-file-picker";
+
+function localDate(value?: string | null) {
+  if (!value) return "";
+  const date = new Date(value);
+  return Number.isFinite(date.valueOf())
+    ? new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
+        .toISOString()
+        .slice(0, 16)
+    : "";
+}
+
+export function AssignmentPageForm({
+  instance,
+  policy,
+  manager,
+  record,
+  suggested = "",
+  saving,
+  retry,
+  error,
+  submit,
+  cancelHref,
+  leave,
+}: {
+  instance: SynthDetail;
+  policy?: WorkPolicy | null;
+  manager: boolean;
+  record?: WorkRecord;
+  suggested?: string;
+  saving: boolean;
+  retry?: () => void;
+  error?: string | null;
+  submit: (assignment: WorkAssignment, basis?: WorkRecord) => void;
+  cancelHref: string;
+  leave: (href: string) => void;
+}) {
+  const { t, locale } = useI18n();
+  const copy = assignmentPagesTranslations(locale);
+  const work = t.agentWork;
+  const id = useId();
+  const [basis] = useState(record);
+  const [initial] = useState(() => ({
+    objective: basis?.objective ?? suggested,
+    criteria: basis?.success_criteria ?? "",
+    responsibility: basis?.responsibility ?? "",
+    priority: basis?.priority ?? policy?.default_priority ?? "normal",
+    review: basis?.review_required ?? policy?.review_required ?? true,
+    due: localDate(basis?.due_at),
+  }));
+  const [draft, setDraft] = useState(initial);
+  const [sources, setSources] = useState<VisibleWorkSource[]>(
+    basis?.sources ?? [],
+  );
+  const [submitted, setSubmitted] = useState(false);
+  const [leaving, setLeaving] = useState<string | null>(null);
+  const objective = useRef<HTMLTextAreaElement>(null);
+  const criteria = useRef<HTMLTextAreaElement>(null);
+  const refusal = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLElement>(null);
+  const keepEditing = useRef<HTMLButtonElement>(null);
+  const sourcesChanged = sources !== (basis?.sources ?? sources);
+  const invalidObjective = submitted && !draft.objective.trim();
+  const invalidCriteria = submitted && !draft.criteria.trim();
+  const unavailable =
+    sourcesChanged && sources.some((source) => source.kind === "unavailable");
+  const dirty =
+    retry !== undefined ||
+    (basis ? sourcesChanged : sources.length > 0) ||
+    (Object.keys(initial) as Array<keyof typeof initial>).some(
+      (field) => draft[field] !== initial[field],
+    );
+  const guard = useWorkspaceNavigationGuard();
+  const interceptLeave = useCallback(
+    (href: string, trigger: HTMLElement) => {
+      if (saving) return true;
+      if (!dirty) return false;
+      opener.current = trigger;
+      setLeaving(href);
+      return true;
+    },
+    [dirty, saving],
+  );
+
+  useLayoutEffect(() => {
+    if (!guard) return;
+    guard.current = interceptLeave;
+    return () => {
+      if (guard.current === interceptLeave) guard.current = null;
+    };
+  }, [guard, interceptLeave]);
+
+  useLayoutEffect(() => {
+    if (error || retry) refusal.current?.focus({ preventScroll: true });
+  }, [error, retry]);
+
+  function edit<K extends keyof typeof initial>(
+    field: K,
+    value: (typeof initial)[K],
+  ) {
+    setDraft((current) => ({ ...current, [field]: value }));
+  }
+
+  function save() {
+    if (saving || retry) return;
+    setSubmitted(true);
+    if (!draft.objective.trim() || !draft.criteria.trim()) {
+      const firstInvalid = draft.objective.trim() ? criteria : objective;
+      firstInvalid.current?.focus();
+      return;
+    }
+    if (unavailable) return;
+    const editableSources = sources.flatMap((source) =>
+      source.kind === "space_file"
+        ? [{ kind: source.kind, space_id: source.space_id, path: source.path }]
+        : [],
+    );
+    submit(
+      {
+        objective: draft.objective.trim(),
+        success_criteria: draft.criteria.trim(),
+        responsibility: draft.responsibility || null,
+        ...(manager
+          ? {
+              priority: draft.priority,
+              due_at: draft.due ? new Date(draft.due).toISOString() : null,
+              review_required: draft.review,
+            }
+          : {}),
+        ...(!basis || sourcesChanged ? { sources: editableSources } : {}),
+      },
+      basis,
+    );
+  }
+
+  return (
+    <>
+      <form
+        noValidate
+        className="space-y-5"
+        onSubmit={(event) => {
+          event.preventDefault();
+          save();
+        }}
+      >
+        {record?.attempt &&
+          ["starting", "running"].includes(record.attempt.status) && (
+            <p className="text-muted-foreground wrap-anywhere">
+              {copy.editWorking(instance.name)}
+            </p>
+          )}
+        {record?.human_input_request_id && (
+          <p className="text-muted-foreground wrap-anywhere">
+            {copy.editQuestion}
+          </p>
+        )}
+        <fieldset disabled={saving || !!retry} className="min-w-0 space-y-4">
+          <label className="block space-y-1 font-medium">
+            <span id={`${id}-objective-label`}>{copy.objective}</span>
+            <textarea
+              ref={objective}
+              maxLength={4096}
+              value={draft.objective}
+              onChange={(event) => edit("objective", event.target.value)}
+              placeholder={copy.objectiveExample}
+              aria-labelledby={`${id}-objective-label`}
+              aria-required="true"
+              aria-invalid={invalidObjective}
+              aria-describedby={
+                invalidObjective ? `${id}-objective` : undefined
+              }
+              className="border-input bg-card focus-visible:outline-ring min-h-24 w-full rounded-lg border px-3 py-2 font-normal focus-visible:outline-2"
+            />
+            {invalidObjective && (
+              <span
+                id={`${id}-objective`}
+                className="text-destructive block text-sm"
+              >
+                {copy.objectiveRequired}
+              </span>
+            )}
+          </label>
+          <label className="block space-y-1 font-medium">
+            <span id={`${id}-criteria-label`}>{copy.criteria}</span>
+            <textarea
+              ref={criteria}
+              maxLength={4096}
+              value={draft.criteria}
+              onChange={(event) => edit("criteria", event.target.value)}
+              aria-labelledby={`${id}-criteria-label`}
+              aria-required="true"
+              aria-invalid={invalidCriteria}
+              aria-describedby={`${id}-criteria`}
+              className="border-input bg-card focus-visible:outline-ring min-h-20 w-full rounded-lg border px-3 py-2 font-normal focus-visible:outline-2"
+            />
+            <span
+              id={`${id}-criteria`}
+              className={
+                invalidCriteria
+                  ? "text-destructive block text-sm"
+                  : "text-muted-foreground block text-sm"
+              }
+            >
+              {invalidCriteria ? copy.criteriaRequired : copy.criteriaHelp}
+            </span>
+          </label>
+          {!!policy?.responsibilities?.length && (
+            <label className="block space-y-1">
+              {work.responsibility}
+              <select
+                className="control-target border-input bg-card block w-full rounded-lg border px-3"
+                value={draft.responsibility}
+                onChange={(event) => edit("responsibility", event.target.value)}
+              >
+                <option value="">—</option>
+                {policy.responsibilities.map((item) => (
+                  <option key={item.key} value={item.key}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <section className="space-y-2">
+            <h2 className="font-medium">{copy.files}</h2>
+            {sources.length > 0 && (
+              <ul className="space-y-2">
+                {sources.map((source, index) => {
+                  const name =
+                    source.kind === "space_file"
+                      ? (source.path.split("/").at(-1) ?? "")
+                      : work.unavailableSource;
+                  return (
+                    <li
+                      key={
+                        source.kind === "space_file"
+                          ? `${source.space_id}:${source.path}`
+                          : `unavailable-${index}`
+                      }
+                      className="border-border bg-card flex items-center justify-between gap-2 rounded-lg border p-2"
+                    >
+                      <span className="min-w-0 wrap-anywhere">{name}</span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        aria-label={copy.removeFile(name)}
+                        onClick={() =>
+                          setSources((current) =>
+                            current.filter((_, item) => item !== index),
+                          )
+                        }
+                      >
+                        {work.removeSource}
+                      </Button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {unavailable && (
+              <p role="alert" className="text-destructive text-sm">
+                {work.replaceUnavailable}
+              </p>
+            )}
+            <AssignmentFilePicker
+              instance={instance}
+              selected={sources.filter(
+                (source) => source.kind === "space_file",
+              )}
+              add={(source) => setSources((current) => [...current, source])}
+            />
+            <p className="text-muted-foreground text-sm">{copy.filesHelp}</p>
+          </section>
+          {manager && (
+            <>
+              <label className="block space-y-1 font-medium">
+                {copy.dueField}
+                <Input
+                  type="datetime-local"
+                  value={draft.due}
+                  onChange={(event) => edit("due", event.target.value)}
+                  aria-describedby={`${id}-due`}
+                />
+                <span
+                  id={`${id}-due`}
+                  className="text-muted-foreground block text-sm font-normal"
+                >
+                  {copy.dueHelp}
+                </span>
+              </label>
+              <label className="block space-y-1 font-medium">
+                {work.priority}
+                <select
+                  className="control-target border-input bg-card block w-full rounded-lg border px-3"
+                  value={draft.priority}
+                  onChange={(event) =>
+                    edit("priority", event.target.value as WorkPriority)
+                  }
+                >
+                  {(["low", "normal", "high", "urgent"] as const).map(
+                    (priority) => (
+                      <option key={priority} value={priority}>
+                        {work[priority]}
+                      </option>
+                    ),
+                  )}
+                </select>
+              </label>
+              {policy?.review_required === false ? (
+                <label className="control-target flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={draft.review}
+                    onChange={(event) => edit("review", event.target.checked)}
+                  />
+                  {work.reviewRequired}
+                </label>
+              ) : (
+                <p>{copy.review}</p>
+              )}
+            </>
+          )}
+        </fieldset>
+        {instance.sharing === "shared" && (
+          <p className="text-muted-foreground text-sm wrap-anywhere">
+            {work.sharedNotice(instance.name)}
+          </p>
+        )}
+        {!basis && (
+          <p className="text-muted-foreground text-sm">{copy.saveHelp}</p>
+        )}
+        {(!!error || retry !== undefined) && (
+          <div
+            ref={refusal}
+            tabIndex={-1}
+            role="alert"
+            className="text-destructive wrap-anywhere"
+          >
+            {retry ? copy.unconfirmed : error}
+          </div>
+        )}
+        <div className="flex flex-wrap gap-2">
+          {retry ? (
+            <Button
+              type="button"
+              disabled={saving}
+              aria-busy={saving}
+              onClick={retry}
+            >
+              {saving ? t.common.loading : copy.retry}
+            </Button>
+          ) : (
+            <Button type="submit" disabled={saving} aria-busy={saving}>
+              {saving ? t.common.loading : basis ? copy.saveChanges : copy.save}
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            onClick={(event) => {
+              if (!interceptLeave(cancelHref, event.currentTarget))
+                leave(cancelHref);
+            }}
+          >
+            {t.common.cancel}
+          </Button>
+        </div>
+      </form>
+      <Dialog
+        open={leaving !== null}
+        onOpenChange={(open) => {
+          if (!open) setLeaving(null);
+        }}
+      >
+        <DialogContent
+          returnFocus={opener}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            keepEditing.current?.focus({ preventScroll: true });
+          }}
+        >
+          <DialogTitle>{copy.leaveTitle}</DialogTitle>
+          <DialogDescription>{copy.leaveHelp}</DialogDescription>
+          <DialogFooter>
+            <Button
+              ref={keepEditing}
+              type="button"
+              variant="outline"
+              onClick={() => setLeaving(null)}
+            >
+              {copy.keepEditing}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => {
+                if (leaving)
+                  closeWorkspaceDialogThen(
+                    () => setLeaving(null),
+                    () => leave(leaving),
+                  );
+              }}
+            >
+              {copy.leave}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

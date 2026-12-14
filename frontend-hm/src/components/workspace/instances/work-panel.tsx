@@ -5,6 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -24,11 +25,10 @@ import {
 } from "@/core/agent-instances/refusals";
 import { isOwner, type SynthDetail } from "@/core/agent-instances/synths";
 import { assignmentTitle } from "@/core/agent-instances/work-presentation";
-
 import type { WorkPolicy } from "@/core/agents/types";
 import { useAuth } from "@/core/auth/AuthProvider";
-import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useBranding } from "@/core/features";
+import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
 import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
@@ -37,6 +37,7 @@ import { cn } from "@/lib/utils";
 
 import { AreaFiles } from "./area-files";
 import { AssignmentList } from "./assignment-list";
+import { AssignmentPageForm } from "./assignment-page-form";
 import { useRefusalReader } from "./refusal-reader";
 import { SourceField } from "./source-field";
 import { WorkActivation, WorkActivationRefusal } from "./work-activation";
@@ -103,6 +104,7 @@ function WorkControls({
   const reader = { ...baseReader, ownerSubject: ownerSubject ?? undefined };
   const branding = useBranding();
   const client = useQueryClient();
+  const router = useRouter();
   const account = useFileActionLifetime();
   const captureSignal = useSpaceActionSignal();
   const inspect = canRead;
@@ -115,12 +117,11 @@ function WorkControls({
   const detailPane = useRef<HTMLDivElement>(null);
   const listPosition = useRef<{ id?: string; top: number } | null>(null);
   const focusedView = useRef<string | null>(null);
-  const [creating, setCreating] = useState(view === "new");
-  useEffect(() => setCreating(view === "new"), [view]);
-  const addressedWork =
+  const creating = view === "new";
+  const [newFormParent, setNewFormParent] = useState<string | null>(null);
+  const editing = view === "edit" && manage;
+  const selected =
     initialWork && /^[0-9a-f]{32}$/.test(initialWork) ? initialWork : null;
-  const [selected, setSelected] = useState(addressedWork);
-  useEffect(() => setSelected(addressedWork), [addressedWork]);
 
   function scrollContainer() {
     return container.current?.closest<HTMLElement>(
@@ -130,18 +131,21 @@ function WorkControls({
 
   const listHref = synthURL(instance.id, { tab: "work" });
   function select(work: string, replace = false) {
-    if (work === selected) return;
+    if (work === selected && !replace) return;
     const href = synthURL(instance.id, { tab: "work", work });
-    if (replace)
-      window.history.replaceState({ assignmentParent: listHref }, "", href);
-    else {
+    if (replace) {
+      window.history.replaceState(
+        { assignmentParent: window.history.state?.assignmentParent },
+        "",
+        href,
+      );
+    } else {
       listPosition.current = {
         id: work,
         top: scrollContainer()?.scrollTop ?? 0,
       };
       window.history.pushState({ assignmentParent: listHref }, "", href);
     }
-    setSelected(work);
   }
 
   function create() {
@@ -150,19 +154,20 @@ function WorkControls({
     const parent = selected
       ? synthURL(instance.id, { tab: "work", work: selected })
       : listHref;
+    setNewFormParent(parent);
     window.history.pushState(
       { assignmentParent: parent },
       "",
       synthURL(instance.id, { tab: "work", assignment: "new" }),
     );
-    setSelected(null);
-    setCreating(true);
   }
 
-  function closeNewForm() {
-    if (window.history.state?.assignmentParent) window.history.back();
-    else window.history.replaceState(null, "", listHref);
-    setCreating(false);
+  function leaveForm(href: string) {
+    if (href === window.history.state?.assignmentParent) window.history.back();
+    else router.replace(href, { scroll: false });
+    setPending(null);
+    setError(null);
+    setSuggested("");
   }
   const [suggested, setSuggested] = useState("");
   const [pending, setPending] = useState<Pending | null>(null);
@@ -175,6 +180,9 @@ function WorkControls({
     action: string;
   } | null>(null);
   const [formVersion, setFormVersion] = useState(0);
+  const [saved, setSaved] = useState<{ id: string; message: string } | null>(
+    null,
+  );
   const key = [
     "agent-work",
     user?.id,
@@ -205,9 +213,16 @@ function WorkControls({
     gcTime: 0,
     refetchInterval: 3000,
   });
+  const editingRecord = editing ? detail.data : undefined;
+  const form = creating || !!editingRecord;
+  const detailHref = selected
+    ? synthURL(instance.id, { tab: "work", work: selected })
+    : listHref;
   const pageKey = creating
     ? "new"
-    : (selected ?? (initialWork ? "missing" : null));
+    : editingRecord
+      ? `edit:${selected}`
+      : (selected ?? (initialWork ? "missing" : null));
   const detailUnavailable =
     pageKey === "missing" ||
     (detail.error instanceof api.InstanceApiError &&
@@ -246,11 +261,11 @@ function WorkControls({
       "[data-assignment-heading]",
     );
     if (!heading) return;
-    if (scroll && (narrow || creating)) scroll.scrollTop = 0;
+    if (scroll && (narrow || form)) scroll.scrollTop = 0;
     heading.focus({ preventScroll: true });
     focusedView.current = pageKey;
   }, [
-    creating,
+    form,
     detail.data?.id,
     detail.isError,
     narrow,
@@ -292,8 +307,21 @@ function WorkControls({
               );
       if (signal.aborted || !account.active) return;
       setPending(null);
-      select(result.id, intent.kind === "delegate");
-      setCreating(false);
+      const edited = intent.kind === "command" && intent.body.action === "edit";
+      if (intent.kind === "delegate" || edited) {
+        setSaved({
+          id: result.id,
+          message: edited ? pages.changesSaved : pages.saved,
+        });
+        client.setQueryData([...key, "record", result.id], result);
+        if (edited && window.history.state?.assignmentParent === detailHref) {
+          window.history.back();
+        } else {
+          select(result.id, true);
+        }
+      } else {
+        select(result.id);
+      }
       setSuggested("");
       setFormVersion((value) => value + 1);
       await client.invalidateQueries({ queryKey: key });
@@ -392,7 +420,7 @@ function WorkControls({
       className="flex flex-col gap-3"
       aria-label={copy.title}
     >
-      {error && <p role="alert">{error}</p>}
+      {error && !form && <p role="alert">{error}</p>}
       {selected === activationFailure?.work &&
         !detail.isError &&
         detail.data &&
@@ -405,7 +433,7 @@ function WorkControls({
             capacity={capacity}
           />
         )}
-      {pending && (
+      {pending && !form && (
         <Button disabled={busy} onClick={() => void execute(pending)}>
           {copy.retry}
         </Button>
@@ -413,10 +441,10 @@ function WorkControls({
       <div
         className={cn(
           "grid min-w-0 gap-6",
-          !creating && "lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)]",
+          !form && "lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)]",
         )}
       >
-        <div className={cn(creating && "hidden", pageKey && "max-lg:hidden")}>
+        <div className={cn(form && "hidden", pageKey && "max-lg:hidden")}>
           <AssignmentList
             reader={reader}
             records={records.data?.pages.flatMap((page) => page.work) ?? []}
@@ -435,7 +463,10 @@ function WorkControls({
           />
         </div>
         <div ref={detailPane} className="min-w-0 space-y-3">
-          {!!pageKey && !creating && (
+          {!form && saved?.id === selected && (
+            <p role="status">{saved.message}</p>
+          )}
+          {!!pageKey && !form && (
             <DetailHeading
               data-assignment-heading
               tabIndex={-1}
@@ -444,37 +475,53 @@ function WorkControls({
               {detailTitle}
             </DetailHeading>
           )}
-          {creating ? (
+          {form ? (
             <div className="space-y-4">
               <h1
                 data-assignment-heading
                 tabIndex={-1}
                 className="text-xl font-semibold"
               >
-                {pages.newAssignment}
+                {editingRecord ? pages.editAssignment : pages.newAssignment}
               </h1>
-              {instance.sharing === "shared" && (
-                <p className="text-muted-foreground text-sm">
-                  {copy.sharedNotice(instance.name)}
-                </p>
-              )}
-              <AssignmentForm
-                key={formVersion}
-                homeId={instance.home_id}
+              <p className="text-muted-foreground wrap-anywhere">
+                {pages.forSynth(instance.name)}
+              </p>
+              <AssignmentPageForm
+                key={editingRecord?.id ?? formVersion}
+                instance={instance}
                 policy={policy}
                 manager={manage}
-                disabled={disabled}
-                suggested={suggested}
-                submit={(assignment) =>
-                  void execute({
-                    kind: "delegate",
-                    body: { ...assignment, operation_id: api.operationID() },
-                  })
+                record={editingRecord}
+                suggested={editingRecord ? undefined : suggested}
+                saving={busy}
+                retry={pending ? () => void execute(pending) : undefined}
+                error={error}
+                cancelHref={
+                  editingRecord ? detailHref : (newFormParent ?? listHref)
                 }
+                leave={leaveForm}
+                submit={(assignment, basis) => {
+                  if (basis) {
+                    void execute({
+                      kind: "command",
+                      work: basis.id,
+                      body: {
+                        ...assignment,
+                        action: "edit",
+                        operation_id: api.operationID(),
+                        expected_revision: basis.revision,
+                        expected_assignment_revision: basis.assignment_revision,
+                      },
+                    });
+                  } else {
+                    void execute({
+                      kind: "delegate",
+                      body: { ...assignment, operation_id: api.operationID() },
+                    });
+                  }
+                }}
               />
-              <Button variant="outline" onClick={closeNewForm}>
-                {t.common.cancel}
-              </Button>
             </div>
           ) : detailUnavailable ? (
             <>
@@ -507,7 +554,17 @@ function WorkControls({
                     changed={() =>
                       void client.invalidateQueries({ queryKey: key })
                     }
-                    policy={policy}
+                    edit={() => {
+                      window.history.pushState(
+                        { assignmentParent: detailHref },
+                        "",
+                        synthURL(instance.id, {
+                          tab: "work",
+                          work: selected,
+                          assignment: "edit",
+                        }),
+                      );
+                    }}
                     reader={reader}
                     manager={manage}
                     collaborate={collaborate}
@@ -966,7 +1023,7 @@ function WorkDetail({
   unavailable,
   capacity,
   changed,
-  policy,
+  edit,
   reader,
   manager,
   collaborate,
@@ -984,7 +1041,7 @@ function WorkDetail({
   unavailable?: AgentBlock | null;
   capacity?: api.WorkCapacity;
   changed: () => void;
-  policy?: WorkPolicy | null;
+  edit: () => void;
   reader: RefusalReader;
   manager: boolean;
   collaborate: boolean;
@@ -999,7 +1056,6 @@ function WorkDetail({
   const { user } = useAuth();
   const { t } = useI18n();
   const copy = t.agentWork;
-  const [editing, setEditing] = useState<api.WorkRecord | null>(null);
   const [note, setNote] = useState("");
   const [acceptanceBasis, setAcceptanceBasis] = useState<api.WorkRecord | null>(
     null,
@@ -1179,70 +1235,53 @@ function WorkDetail({
           {copy.resetResponse}
         </Button>
       )}
-      {editing ? (
-        <AssignmentForm
-          record={editing}
-          homeId={instance.home_id}
-          policy={policy}
-          manager={manager}
-          disabled={disabled}
-          submit={(assignment) => command("edit", assignment, editing)}
-          cancel={() => setEditing(null)}
-        />
-      ) : (
-        <div className="flex flex-wrap gap-2">
-          {manager && editable && (!active || canStop) && (
+      <div className="flex flex-wrap gap-2">
+        {manager && editable && (!active || canStop) && (
+          <Button variant="outline" disabled={disabled} onClick={edit}>
+            {copy.edit}
+          </Button>
+        )}
+        {manager &&
+          editable &&
+          !active &&
+          record.needs_mandate_reconciliation && (
+            <Button
+              disabled={disabled || !note.trim()}
+              onClick={() => command("reconcile_mandate")}
+            >
+              {copy.reconcile_mandate}
+            </Button>
+          )}
+        {manager &&
+          (!active || canStop) &&
+          (editable || record.status === "submitted") && (
             <Button
               variant="outline"
               disabled={disabled}
-              onClick={() => setEditing(record)}
+              onClick={() => command("cancel")}
             >
-              {copy.edit}
+              {copy.cancel}
             </Button>
           )}
-          {manager &&
-            editable &&
-            !active &&
-            record.needs_mandate_reconciliation && (
-              <Button
-                disabled={disabled || !note.trim()}
-                onClick={() => command("reconcile_mandate")}
-              >
-                {copy.reconcile_mandate}
-              </Button>
-            )}
-          {manager &&
-            (!active || canStop) &&
-            (editable || record.status === "submitted") && (
-              <Button
-                variant="outline"
-                disabled={disabled}
-                onClick={() => command("cancel")}
-              >
-                {copy.cancel}
-              </Button>
-            )}
-          {manager &&
-            !active &&
-            (record.status === "completed" ||
-              record.status === "cancelled") && (
-              <Button
-                disabled={disabled || !note.trim()}
-                onClick={() => command("reopen")}
-              >
-                {copy.reopen}
-              </Button>
-            )}
-          {manager && record.status === "submitted" && (
+        {manager &&
+          !active &&
+          (record.status === "completed" || record.status === "cancelled") && (
             <Button
               disabled={disabled || !note.trim()}
-              onClick={() => command("changes_requested")}
+              onClick={() => command("reopen")}
             >
-              {copy.changes_requested}
+              {copy.reopen}
             </Button>
           )}
-        </div>
-      )}
+        {manager && record.status === "submitted" && (
+          <Button
+            disabled={disabled || !note.trim()}
+            onClick={() => command("changes_requested")}
+          >
+            {copy.changes_requested}
+          </Button>
+        )}
+      </div>
       {manager &&
         !record.human_input_request_id &&
         record.status === "submitted" &&
