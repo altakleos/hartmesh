@@ -2755,13 +2755,27 @@ export function createEnUS(product: string): Translations {
 
     // Chats
     chats: {
+      searchChats: "Search chats",
+      clearSearch: "Clear the search",
+      emptyTitle: "No chats yet.",
+      emptyHint: (product) => "Ask " + product + " something to start one.",
+      loadFailed: "Chats could not be loaded.",
+      today: "Today",
+      yesterday: "Yesterday",
+      moreForChat: (title) => "More for " + title,
+      renameChatTitle: "Rename this chat",
+      chatName: "Name",
+      missingChatName: "Give the chat a name.",
+      deleteChatAction: "Delete…",
+      deleteChatTitle: "Delete this chat?",
+      deleteChatHint:
+        "The chat and its files are deleted and cannot be brought back. Files you saved to My files stay.",
+      deletedChat: (title) => "Deleted “" + title + "”.",
       deleteChat: "Delete conversation?",
       deleteConfirm: (title) =>
         `Delete “${title}” and its side chats? This cannot be undone.`,
       deleteFailed: "Couldn't delete the conversation. Try again.",
       deleting: "Deleting…",
-      searchTitles: "Search conversation titles",
-      searchConversations: "Search conversations",
       conversations: "Conversations",
       messages: "Messages",
       userRole: "User",
@@ -2781,7 +2795,7 @@ export function createEnUS(product: string): Translations {
       searchFailed: "Conversation search is unavailable.",
       retrySearch: "Try again",
       searching: "Searching…",
-      noMatchingTitle: (query) => `No conversation title contains “${query}”.`,
+      noMatchingTitle: (query) => "No chat matches “" + query + "”.",
       loadingMore: "Loading more...",
       loadOlderChats: "Load older chats",
       pinChat: "Pin chat",

@@ -247,7 +247,8 @@ export function ConversationMessageResults({
   else if (!hits.size && !search.hasNextPage)
     status = t.chats.noMatchingMessages;
   return (
-    <>
+    <section aria-label={t.chats.messages}>
+      <h2 className="px-4 pt-4 font-medium">{t.chats.messages}</h2>
       {search.isError ? (
         <div role="status" className="space-y-2 p-4">
           <p>{t.chats.messagesUnavailable}</p>
@@ -290,6 +291,6 @@ export function ConversationMessageResults({
           )}
         </>
       )}
-    </>
+    </section>
   );
 }

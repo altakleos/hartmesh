@@ -4,7 +4,12 @@ import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 
 import { Button } from "@/components/ui/button";
-import { ConversationLink } from "@/components/workspace/conversation-link";
+import {
+  ChatListLoading,
+  ChatListNoMatch,
+  ConversationLink,
+  type OpenChatOptions,
+} from "@/components/workspace/conversation-link";
 import { VirtualThreadList } from "@/components/workspace/thread-list-virtualizer";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
@@ -34,12 +39,18 @@ const titlePage = z.object({
   cursor: z.string().nullable(),
 });
 
+export type TitlePage = z.infer<typeof titlePage>;
+
 export function ConversationTitleResults({
   query,
   knownThreads,
+  clearSearch,
+  onOptions,
 }: {
   query: string;
   knownThreads: ReadonlyMap<string, AgentThread>;
+  clearSearch: () => void;
+  onOptions: OpenChatOptions;
 }) {
   const { t } = useI18n();
   const { user } = useAuth();
@@ -84,12 +95,7 @@ export function ConversationTitleResults({
       </div>
     );
   }
-  if (!ready || search.isPending)
-    return (
-      <p role="status" className="text-muted-foreground p-4">
-        {t.chats.searching}
-      </p>
-    );
+  if (!ready || search.isPending) return <ChatListLoading />;
   const hits = [
     ...new Map(
       (search.data?.pages ?? []).flatMap((page) =>
@@ -100,10 +106,11 @@ export function ConversationTitleResults({
   return (
     <>
       <VirtualThreadList
-        estimateSize={76}
+        estimateSize={62}
+        listLabel={t.pages.chats}
         items={hits}
         scrollParentSelector='[data-slot="scroll-area-viewport"]'
-        renderItem={(hit) => {
+        renderItem={(hit, _, layout) => {
           // Older Gateways omit the badge field. Only their hits may use the
           // chat list as a fallback; an explicit null clears a previous badge.
           const known =
@@ -113,24 +120,25 @@ export function ConversationTitleResults({
           return (
             <ConversationLink
               key={hit.thread_id}
-              href={pathOfThread(hit.thread_id, {
-                agent_name: hit.agent_name ?? undefined,
-              })}
-              title={hit.title}
-              updatedAt={hit.updated_at}
-              source={
-                known
+              layout={layout}
+              onOptions={onOptions}
+              entry={{
+                id: hit.thread_id,
+                href: pathOfThread(hit.thread_id, {
+                  agent_name: hit.agent_name ?? undefined,
+                }),
+                title: hit.title,
+                updatedAt: hit.updated_at,
+                source: known
                   ? channelSourceOfThread(known)
-                  : channelSourceForProvider(hit.channel_provider)
-              }
+                  : channelSourceForProvider(hit.channel_provider),
+              }}
             />
           );
         }}
       />
       {!hits.length && !search.hasNextPage && (
-        <p role="status" className="text-muted-foreground p-4">
-          {t.chats.noMatchingTitle(query)}
-        </p>
+        <ChatListNoMatch query={query} clear={clearSearch} />
       )}
       {pageUnavailable && (
         <p role="status" className="text-muted-foreground px-4">

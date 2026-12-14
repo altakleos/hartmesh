@@ -120,7 +120,14 @@ test("workspace titles and long synth cards fit the frame @phone @workspace-smok
     await page.goto(path!);
     const header = bar(page);
     await expect(header.getByText(title!, { exact: true })).toBeVisible();
-    await expect(header.getByRole("link")).toHaveCount(0);
+    if (path === "/workspace/chats") {
+      await expect(header.getByRole("link")).toHaveCount(1);
+      await expect(
+        header.getByRole("link", { name: "New chat", exact: true }),
+      ).toHaveAttribute("href", "/workspace/chats/new");
+    } else {
+      await expect(header.getByRole("link")).toHaveCount(0);
+    }
     await expect
       .poll(async () => (await header.boundingBox())?.height)
       .toBe(56);
