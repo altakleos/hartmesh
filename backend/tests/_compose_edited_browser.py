@@ -78,7 +78,7 @@ def edit_and_answer(page, session, origin, thread_id, decision, read_policy, evi
             time.sleep(0.2)
 
     def send(text):
-        composer = page.get_by_placeholder("How can I assist you today?", exact=True)
+        composer = page.get_by_role("textbox", name="Message", exact=True)
         composer.fill(text, timeout=30_000)
         with post_response(stream) as submitted:
             page.get_by_role("button", name="Send", exact=True).click(timeout=30_000)
@@ -97,8 +97,9 @@ def edit_and_answer(page, session, origin, thread_id, decision, read_policy, evi
     expect(transcript.get_by_text(ORIGINAL_REPLY, exact=True)).to_be_visible(timeout=60_000)
     wait_success(source_run)
     transcript.get_by_text(ORIGINAL, exact=True).hover()
-    transcript.get_by_role("button", name="Edit and rerun", exact=True).click()
-    editor = transcript.locator("textarea")
+    edit_label = "Edit my message and ask again"
+    transcript.get_by_role("button", name=edit_label, exact=True).click()
+    editor = transcript.get_by_role("textbox", name=edit_label, exact=True)
     expect(editor).to_have_value(ORIGINAL)
     editor.fill(EDITED)
     with post_response(stream) as rerun, post_response(endpoint + "/runs/edit-regenerate/prepare") as prepared_edit:
