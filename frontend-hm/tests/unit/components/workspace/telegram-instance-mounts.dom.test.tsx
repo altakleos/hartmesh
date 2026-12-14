@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 
@@ -124,7 +125,7 @@ it("offers Connect in Settings independently of paused work and busy files", asy
   show(
     <>
       <AgentHeader instance={paused} />
-      <SettingsTab />
+      <SettingsTab section="telegram" />
     </>,
     paused,
   );
@@ -153,7 +154,7 @@ it("keeps the bot link and state in Settings", async () => {
   const view = show(<AgentHeader instance={instance} />);
   expect(screen.queryByRole("link", { name: "Open in Telegram" })).toBeNull();
   view.unmount();
-  show(<SettingsTab />);
+  show(<SettingsTab section="telegram" />);
   await screen.findByRole("link", { name: "Open in Telegram" });
   await screen.findByText("Connected as Rosa");
 });
@@ -163,7 +164,11 @@ it("a colleague reads the brief in Settings", () => {
     synthDetail({ access: "shared" }),
   );
   expect(screen.getByRole("heading", { name: "Brief" })).toBeDefined();
-  expect(screen.getByText("Read the reports.")).toBeDefined();
+  expect(
+    within(screen.getByRole("region", { name: "Brief" })).getByText(
+      "Read the reports.",
+    ),
+  ).toBeDefined();
   expect(screen.queryByRole("link", { name: /change the brief/i })).toBeNull();
 });
 it.each([
@@ -180,7 +185,7 @@ it.each([
     show(
       <>
         <AgentHeader instance={instance} />
-        <SettingsTab />
+        <SettingsTab section="telegram" />
       </>,
     );
     await screen.findByRole("radio", { name: "Yes" });
@@ -196,7 +201,10 @@ it.each([
 it("keeps the owner's Telegram setting on every synth, editable during an execution hold", async () => {
   state.held = true;
   for (const sharing of ["shared", "private"] as const) {
-    const view = show(<SettingsTab />, synthDetail({ sharing }));
+    const view = show(
+      <SettingsTab section="telegram" />,
+      synthDetail({ sharing }),
+    );
     const allowed = await screen.findByRole<HTMLInputElement>("radio", {
       name: "Yes",
     });
@@ -205,14 +213,16 @@ it("keeps the owner's Telegram setting on every synth, editable during an execut
   }
 });
 it("shows nobody but the owner the Telegram setting", async () => {
-  show(<SettingsTab />, synthDetail({ access: "shared" }));
-  await screen.findByRole("region", { name: "people" });
+  show(<SettingsTab section="telegram" />, synthDetail({ access: "shared" }));
+  await screen.findByRole("region", { name: "Telegram" });
   expect(screen.queryByRole("radio", { name: "Yes" })).toBeNull();
   expect(telegram.getTelegramPolicy).not.toHaveBeenCalled();
 });
 it("mounts rename and delete notes at their actual decisions", async () => {
   show(<SettingsTab />);
+  fireEvent.click(screen.getByRole("button", { name: /^Name / }));
   await screen.findByText(/Renaming Mira also renames Mira's Telegram bots/);
-  fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Delete… / }));
   await screen.findByText(/Telegram bot connected to Mira stops answering/);
 });

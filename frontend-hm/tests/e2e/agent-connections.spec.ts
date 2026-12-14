@@ -143,6 +143,7 @@ test("the owner reviews who can use a company connection, switches it on and off
     .getByRole("link", { name: "Researcher", exact: true })
     .click();
   await page.getByRole("tab", { name: "Settings", exact: true }).click();
+  await page.getByRole("link", { name: /^Company connections/ }).click();
   const control = page.getByRole("switch", { name: "Notes", exact: true });
   await expect(control).toBeVisible();
   await control.click();
@@ -193,7 +194,9 @@ test("a person it is shared with sees the connections in use, also when the owne
     },
   );
   await page.goto(
-    "/workspace/instances?instance=" + state.instance.id + "&tab=settings",
+    "/workspace/instances?instance=" +
+      state.instance.id +
+      "&tab=settings&section=connections",
   );
   await expect(
     page.getByText(

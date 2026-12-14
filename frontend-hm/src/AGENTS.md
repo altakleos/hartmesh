@@ -227,6 +227,7 @@ shared form of a text, never `shared_count`; `owner_id === null` is a synth with
 server prose is never shown. A code the table does not hold reads as the general error.
 Mark notices as seen with the `loaded_at` of the list the page first showed, once per visit.
 Only Settings' Memory section reads memory, and only for the owner.
+Synth Settings addresses restore the opening row and scroll on Back.
 
 The conversation routes answer who may read: a 404 from `GET …/participants` withdraws the
 conversation. Senders come from the Gateway's stamp (`senderOf`), so nobody edits or repeats

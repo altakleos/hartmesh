@@ -1,361 +1,601 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
-import { useEffect, useId, useRef, useState } from "react";
+import { ChevronRight } from "lucide-react";
+import Link from "next/link";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
+import { usePersonName } from "@/components/workspace/person-name";
 import {
   TelegramInstanceConnect,
-  TelegramInstanceNote,
   TelegramInstanceState,
   useInstanceTelegram,
 } from "@/components/workspace/telegram/instance-controls";
 import { TelegramPolicySection } from "@/components/workspace/telegram/policy-section";
-import { readSynthAddress } from "@/core/agent-instances/addresses";
-import * as api from "@/core/agent-instances/api";
+import {
+  readSynthAddress,
+  synthURL,
+  type SettingsSection,
+} from "@/core/agent-instances/addresses";
+import {
+  isManaged,
+  useInstanceConnections,
+  usePersonalGrants,
+} from "@/core/agent-instances/connections";
 import { agentBlock } from "@/core/agent-instances/presentation";
 import { isOwner } from "@/core/agent-instances/synths";
-import { awaitAbortable } from "@/core/api/abort";
-import { useAgentInstances, useTelegram } from "@/core/features";
+import { useAgentInstances } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
-import { useSpaceActionSignal } from "@/core/spaces/lifetime";
+import { synthSettingsTranslations } from "@/core/i18n/locales/synth-settings";
 import { telegramNeedsCompanySetup } from "@/core/telegram-bots/rows";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { cn } from "@/lib/utils";
 
 import { AgentAvailabilityNotice } from "./agent-header";
 import { BriefSettings } from "./brief-settings";
 import { DeleteAgentDialog } from "./delete-agent-dialog";
+import { HandOverDialog } from "./hand-over-dialog";
 import {
   ConnectionDisclosure,
   ConnectionsReadOnly,
   OwnerConnections,
 } from "./instance-connections";
-import {
-  LifecycleFailure,
-  useLifecycleActions,
-  useLifecycleModal,
-} from "./lifecycle-actions";
+import { useLifecycleActions } from "./lifecycle-actions";
 import { MemorySection } from "./memory-tab";
 import { PeopleSection } from "./people-section";
 import { PersonalConnections } from "./personal-connections";
+import { PauseConfirmation, RenameQuestion } from "./settings-questions";
 
-/** An address may name the section to show. */
+const rowClass =
+  "control-target hover:bg-muted focus-visible:outline-ring aria-disabled:text-muted-foreground aria-disabled:hover:bg-transparent flex w-full min-w-0 items-center justify-between gap-3 border-b px-2 py-2 text-left text-sm focus-visible:outline-2 focus-visible:-outline-offset-2";
+
+function RowWords({ label, value }: { label: string; value?: string }) {
+  return (
+    <>
+      <span className="grid min-w-0 flex-1 gap-0.5">
+        <span className="break-words">{label}</span>
+        {value !== undefined && (
+          <span className="text-muted-foreground truncate text-xs">
+            {value}
+          </span>
+        )}
+      </span>
+      <ChevronRight aria-hidden className="size-4 shrink-0" />
+    </>
+  );
+}
+
+type SectionLinkProps = {
+  id: SettingsSection;
+  label: string;
+  value?: string;
+  instanceId: string;
+  selected: boolean;
+  beforeOpen: (section: SettingsSection) => void;
+};
+
+function SectionLink({
+  id,
+  label,
+  value,
+  instanceId,
+  selected,
+  beforeOpen,
+}: SectionLinkProps) {
+  const link = synthURL(instanceId, { tab: "settings", section: id });
+  function open(event: MouseEvent<HTMLAnchorElement>) {
+    if (!isSettingsNavigationClick(event)) return;
+    event.preventDefault();
+    beforeOpen(id);
+    if (window.location.pathname + window.location.search === link) {
+      document.getElementById(`synth-settings-heading-${id}`)?.focus();
+      return;
+    }
+    const previous = readSynthAddress(
+      new URLSearchParams(window.location.search),
+    );
+    if (previous.section) {
+      window.history.replaceState(
+        { synthSettingsList: window.history.state?.synthSettingsList },
+        "",
+        link,
+      );
+    } else {
+      window.history.pushState(
+        { synthSettingsList: synthURL(instanceId, { tab: "settings" }) },
+        "",
+        link,
+      );
+    }
+  }
+  return (
+    <Link
+      data-synth-settings-row={id}
+      href={link}
+      prefetch={false}
+      aria-current={selected ? "page" : undefined}
+      className={cn(
+        rowClass,
+        "border-s-2 border-s-transparent",
+        selected && "border-s-primary bg-background",
+      )}
+      onClick={open}
+      onKeyDown={(event) => {
+        if (event.key === " ") {
+          event.preventDefault();
+          event.currentTarget.click();
+        }
+      }}
+    >
+      <RowWords label={label} value={value} />
+    </Link>
+  );
+}
+
+export function isSettingsNavigationClick(
+  event: MouseEvent<HTMLAnchorElement>,
+) {
+  return (
+    !event.defaultPrevented &&
+    event.button === 0 &&
+    !event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey
+  );
+}
+
+function CompanyConnectionsLink(props: Omit<SectionLinkProps, "id" | "value">) {
+  const { instance } = useLifecycleActions();
+  const { locale } = useI18n();
+  const copy = synthSettingsTranslations(locale);
+  const { data } = useInstanceConnections(instance);
+  const count = data?.connections.filter(
+    (connection) => !isManaged(connection) || connection.given,
+  ).length;
+  return (
+    <SectionLink
+      {...props}
+      id="connections"
+      value={count === undefined ? undefined : copy.switchedOn(count)}
+    />
+  );
+}
+
+function PersonalConnectionsLink(
+  props: Omit<SectionLinkProps, "id" | "value">,
+) {
+  const { instance } = useLifecycleActions();
+  const { locale } = useI18n();
+  const copy = synthSettingsTranslations(locale);
+  const { query, rows } = usePersonalGrants(instance);
+  return (
+    <SectionLink
+      {...props}
+      id="my-connections"
+      value={
+        query.isSuccess
+          ? copy.switchedOn(
+              rows.filter((connection) => connection.granted).length,
+            )
+          : undefined
+      }
+    />
+  );
+}
+
 function Section({
   id,
-  heading,
+  title,
+  current,
   children,
 }: {
-  id: "people" | "connections" | "my-connections" | "memory" | "telegram";
-  heading?: string;
-  children: React.ReactNode;
+  id: SettingsSection;
+  title: string;
+  current: SettingsSection | null;
+  children: ReactNode;
 }) {
-  const search = useSearchParams();
-  const wanted = readSynthAddress(search).section === id;
-  const element = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (wanted) element.current?.scrollIntoView?.({ block: "start" });
-  }, [wanted]);
+  const { instance } = useLifecycleActions();
+  const headingId = `synth-settings-heading-${id}`;
   return (
     <section
-      ref={element}
-      id={`synth-${id}`}
-      aria-label={heading}
-      className="space-y-3"
+      hidden={id !== current}
+      className="min-w-0 space-y-3 break-words"
+      aria-labelledby={headingId}
     >
-      {heading && <h3 className="text-lg font-medium">{heading}</h3>}
+      <p className="text-muted-foreground text-sm lg:hidden">{instance.name}</p>
+      <h2
+        id={headingId}
+        tabIndex={-1}
+        data-synth-settings-heading=""
+        className="text-lg font-semibold"
+      >
+        {title}
+      </h2>
       {children}
     </section>
   );
 }
 
-export function SettingsTab({ brief }: { brief?: string }) {
+function BriefReadOnly({
+  brief,
+  failed,
+  refresh,
+}: {
+  brief?: string;
+  failed: boolean;
+  refresh?: () => void;
+}) {
   const { instance } = useLifecycleActions();
-  return isOwner(instance) ? (
-    <OwnerSettings />
-  ) : (
-    <SharedSettings brief={brief} />
-  );
-}
-
-/** People with shared access manage their own service grants here. */
-function SharedSettings({ brief }: { brief?: string }) {
-  const { instance, refresh } = useLifecycleActions();
-  const { t } = useI18n();
-  const copy = t.agentInstances;
+  const { t, locale } = useI18n();
+  const copy = synthSettingsTranslations(locale);
+  const ownerName = usePersonName(instance.owner_id ?? "", true);
+  if (failed)
+    return (
+      <div role="alert">
+        <p>{t.agentInstances.create.briefFailed}</p>
+        <Button type="button" onClick={refresh}>
+          {t.agentInstances.refresh}
+        </Button>
+      </div>
+    );
+  if (brief === undefined)
+    return <p role="status">{t.agentInstances.loading}</p>;
   return (
-    <section className="space-y-5">
-      <h2 className="text-lg font-medium">{copy.tabs.settings}</h2>
-      {brief !== undefined && (
-        <section className="space-y-2">
-          <h3 className="text-lg font-medium">{t.synths.create.brief}</h3>
-          <p className="wrap-anywhere whitespace-pre-wrap">{brief}</p>
-        </section>
+    <>
+      {!isOwner(instance) && (
+        <p>
+          {instance.owner_id
+            ? copy.briefReader(ownerName ?? "…", instance.name)
+            : copy.briefOwnerless(instance.name)}
+        </p>
       )}
-      <Section id="people">
-        <PeopleSection instance={instance} changed={() => void refresh()} />
-      </Section>
-      <Section id="connections" heading={copy.connections.heading}>
-        <ConnectionsReadOnly instance={instance} />
-        <SettingsConnectionDisclosure />
-      </Section>
-      <Section id="my-connections" heading={t.connections.synth.heading}>
-        <PersonalConnections instance={instance} />
-      </Section>
-      <p>{copy.settings.automatic(instance.name)}</p>
-      <SettingsTelegram />
-    </section>
+      <p className="bg-surface min-h-12 rounded-lg border p-3 wrap-anywhere whitespace-pre-wrap">
+        {brief}
+      </p>
+    </>
   );
 }
 
-function OwnerSettings() {
+type Question = "name" | "pause" | "hand-over" | "delete";
+
+export function SettingsTab({
+  brief,
+  briefFailed = false,
+  refreshBrief,
+  section = null,
+  onHandedOver,
+}: {
+  brief?: string;
+  briefFailed?: boolean;
+  refreshBrief?: () => void;
+  section?: SettingsSection | null;
+  onHandedOver?: () => void;
+}) {
   const actions = useLifecycleActions();
   const { instance } = actions;
+  const { t, locale } = useI18n();
+  const copy = synthSettingsTranslations(locale);
   const feature = useAgentInstances();
-  const { t } = useI18n();
-  const copy = t.agentInstances;
-  const id = useId();
-  const captureSignal = useSpaceActionSignal();
-  const [name, setName] = useState(instance.name);
-  const [busy, setBusy] = useState(false);
-  const busyRef = useRef(false);
-  const [error, setError] = useState<string>();
-  const [renamed, setRenamed] = useState(false);
-  const capturedRename = useRef<{ generation: number; name: string } | null>(
+  const { telegram, bot } = useInstanceTelegram(instance);
+  const narrow = useIsMobile(1024);
+  const owner = isOwner(instance);
+  const shared = instance.sharing === "shared";
+  const company = !owner || feature.connections;
+  const telegramConnect = !!bot || !telegramNeedsCompanySetup(telegram);
+  const hasTelegram = telegram.known && (owner || telegramConnect);
+  const selected = section === "people" && !shared ? null : section;
+  const current = selected ?? (narrow ? null : "brief");
+  const root = useRef<HTMLDivElement>(null);
+  const lastSection = useRef<SettingsSection | null>(null);
+  const restoreList = useRef<{ section: SettingsSection; top: number } | null>(
     null,
   );
-  const [unconfirmed, setUnconfirmed] = useState(false);
-  const [pausing, setPausing] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const block = agentBlock(instance, feature);
+  const actionRow = useRef<HTMLButtonElement>(null);
+  const [question, setQuestion] = useState<Question | null>(null);
+  const [status, setStatus] = useState<string>();
   const [briefBusy, setBriefBusy] = useState(false);
-  const disabled =
-    !actions.canManage || actions.pending || actions.busy || busy || briefBusy;
-  const unavailable = disabled || !!block;
-  useEffect(() => {
-    if (!busyRef.current && !capturedRename.current) setName(instance.name);
-  }, [instance.name]);
-  async function rename() {
-    if (disabled || busyRef.current) return;
-    const value = name.trim();
-    if (!capturedRename.current && (!value || Array.from(value).length > 128)) {
-      setError(copy.create.nameInvalid);
-      return;
-    }
-    capturedRename.current ??= { generation: instance.generation, name: value };
-    const body = capturedRename.current;
-    const owner = captureSignal();
-    busyRef.current = true;
-    setBusy(true);
-    setError(undefined);
-    setRenamed(false);
-    try {
-      await awaitAbortable(
-        api.renameInstance(instance.id, body.generation, body.name, owner),
-        owner,
+  const block = agentBlock(instance, feature);
+  const busy = actions.pending || actions.busy || briefBusy;
+  const disabled = !actions.canManage || busy;
+  const blockId = useId();
+  const paused = instance.status === "suspended";
+  const pauseAction = paused ? "restore" : "suspend";
+
+  useLayoutEffect(() => {
+    if (lastSection.current === selected) return;
+    const previous = lastSection.current;
+    lastSection.current = selected;
+    const container = root.current?.closest<HTMLElement>(
+      "[data-synth-detail-scroll]",
+    );
+    if (selected) {
+      const heading = document.getElementById(
+        `synth-settings-heading-${selected}`,
       );
-      owner.throwIfAborted();
-      capturedRename.current = null;
-      setUnconfirmed(false);
-      setRenamed(true);
-      void actions.refresh();
-    } catch (failure) {
-      if (owner.aborted) return;
-      if (failure instanceof api.InstanceApiError) {
-        capturedRename.current = null;
-        setUnconfirmed(false);
-        setError(copy.operationError);
-      } else setUnconfirmed(true);
-    } finally {
-      if (!owner.aborted) {
-        busyRef.current = false;
-        setBusy(false);
+      if (heading && !heading.closest("[hidden]")) {
+        heading.focus({ preventScroll: true });
+        if (narrow && container) container.scrollTop = 0;
       }
+    } else if (previous && narrow) {
+      const remembered = restoreList.current;
+      if (container) container.scrollTop = remembered?.top ?? 0;
+      root.current
+        ?.querySelector<HTMLElement>(
+          `[data-synth-settings-row="${remembered?.section ?? previous}"]`,
+        )
+        ?.focus({ preventScroll: true });
+      restoreList.current = null;
     }
+  }, [narrow, selected]);
+
+  function beforeOpen(id: SettingsSection) {
+    if (!narrow) return;
+    restoreList.current = {
+      section: id,
+      top: root.current?.closest("[data-synth-detail-scroll]")?.scrollTop ?? 0,
+    };
   }
+
+  function action(
+    label: string,
+    value: string,
+    unavailable: boolean,
+    activate: () => void,
+    danger = false,
+  ) {
+    return (
+      <button
+        type="button"
+        aria-disabled={unavailable || undefined}
+        aria-describedby={
+          unavailable
+            ? block
+              ? blockId
+              : busy
+                ? "synth-lifecycle-state"
+                : undefined
+            : undefined
+        }
+        className={cn(rowClass, danger && "text-destructive")}
+        onClick={(event) => {
+          if (unavailable) return;
+          actionRow.current = event.currentTarget;
+          activate();
+        }}
+      >
+        <RowWords label={label} value={value} />
+      </button>
+    );
+  }
+
+  const sectionProps = (id: SettingsSection) => ({
+    instanceId: instance.id,
+    selected: current === id,
+    beforeOpen,
+  });
+  const briefName = t.synths.create.brief;
+  const memoryName = t.agentInstances.memory(instance.name);
+  const peopleName = t.synths.people.heading;
+  const companyName = t.agentInstances.connections.heading;
+  const personalName = t.connections.synth.heading;
+  const telegramName = t.telegramBots.page.label;
+
   return (
-    <section className="space-y-8">
-      <h2 className="text-lg font-medium">{copy.tabs.settings}</h2>
-      {block && <AgentAvailabilityNotice instance={instance} block={block} />}
-      <div className="space-y-2">
-        <label htmlFor={`${id}-name`}>{copy.name}</label>
-        <Input
-          id={`${id}-name`}
-          value={name}
-          disabled={disabled || unconfirmed}
-          onChange={(event) => {
-            setName(event.target.value);
-            setError(undefined);
-            setRenamed(false);
+    <div ref={root} className="mx-auto w-full max-w-[720px] lg:px-6">
+      <div className="grid min-w-0 items-start gap-7 lg:grid-cols-[260px_minmax(0,1fr)]">
+        <div className={cn("min-w-0 space-y-4", selected && "max-lg:hidden")}>
+          {owner && block && (
+            <div id={blockId}>
+              <AgentAvailabilityNotice instance={instance} block={block} />
+            </div>
+          )}
+          <div className="border-t">
+            {owner &&
+              action(t.agentInstances.name, instance.name, disabled, () =>
+                setQuestion("name"),
+              )}
+            <SectionLink
+              {...sectionProps("brief")}
+              id="brief"
+              label={briefName}
+              value={
+                brief === undefined ? undefined : brief.trim() || copy.empty
+              }
+            />
+            {shared && (
+              <SectionLink
+                {...sectionProps("people")}
+                id="people"
+                label={peopleName}
+                value={copy.people(instance.shared_count)}
+              />
+            )}
+            {company && (
+              <CompanyConnectionsLink
+                {...sectionProps("connections")}
+                label={companyName}
+              />
+            )}
+            <PersonalConnectionsLink
+              {...sectionProps("my-connections")}
+              label={personalName}
+            />
+            {owner && (
+              <SectionLink
+                {...sectionProps("memory")}
+                id="memory"
+                label={copy.memory}
+                value={instance.memory_enabled ? copy.on : copy.off}
+              />
+            )}
+            {hasTelegram && (
+              <SectionLink
+                {...sectionProps("telegram")}
+                id="telegram"
+                label={telegramName}
+              />
+            )}
+          </div>
+          {owner && !shared && (
+            <p className="text-muted-foreground text-sm">
+              {t.synths.private.note}
+            </p>
+          )}
+          {status && <p role="status">{status}</p>}
+          {owner && (
+            <div className="mt-5 border-t">
+              {(instance.status === "active" || paused) &&
+                action(
+                  paused ? t.synths.pause.resume : copy.pauseRow,
+                  paused ? copy.resumeHint : copy.pauseHint,
+                  disabled || !actions.canApply(pauseAction),
+                  () => {
+                    if (paused)
+                      void actions
+                        .change({ action: "restore" })
+                        .then(() =>
+                          actionRow.current?.focus({ preventScroll: true }),
+                        );
+                    else setQuestion("pause");
+                  },
+                )}
+              {shared &&
+                action(copy.handOverRow, copy.handOverHint, disabled, () =>
+                  setQuestion("hand-over"),
+                )}
+              {action(
+                copy.deleteRow,
+                copy.deleteHint,
+                disabled || !actions.canApply("delete"),
+                () => setQuestion("delete"),
+                true,
+              )}
+            </div>
+          )}
+          <p className="text-muted-foreground text-sm">
+            {copy.automatic(instance.name)}
+          </p>
+        </div>
+        <div className={cn("min-w-0", !selected && "max-lg:hidden")}>
+          <Section id="brief" title={briefName} current={current}>
+            {owner && instance.status === "active" ? (
+              <BriefSettings
+                disabled={!actions.canManage || actions.busy || !!block}
+                onBusy={setBriefBusy}
+                visible={current === "brief"}
+              />
+            ) : (
+              <BriefReadOnly
+                brief={brief}
+                failed={briefFailed}
+                refresh={refreshBrief}
+              />
+            )}
+          </Section>
+          {shared && (
+            <Section id="people" title={peopleName} current={current}>
+              <PeopleSection
+                instance={instance}
+                changed={() => void actions.refresh()}
+                withinSettings
+              />
+            </Section>
+          )}
+          {company && (
+            <Section id="connections" title={companyName} current={current}>
+              {owner ? (
+                <>
+                  <SettingsConnectionDisclosure />
+                  <OwnerConnections
+                    instance={instance}
+                    disabled={actions.busy}
+                  />
+                </>
+              ) : (
+                <>
+                  <ConnectionsReadOnly instance={instance} />
+                  <SettingsConnectionDisclosure />
+                </>
+              )}
+            </Section>
+          )}
+          <Section id="my-connections" title={personalName} current={current}>
+            <PersonalConnections instance={instance} />
+          </Section>
+          {owner && (
+            <Section id="memory" title={memoryName} current={current}>
+              <MemorySection
+                instance={instance}
+                lifecyclePending={actions.pending}
+                switchDisabled={disabled || !!block}
+              />
+            </Section>
+          )}
+          {hasTelegram && (
+            <Section id="telegram" title={telegramName} current={current}>
+              {telegramConnect && (
+                <>
+                  <TelegramInstanceState instance={instance} />
+                  <TelegramInstanceConnect instance={instance} />
+                </>
+              )}
+              {owner && <TelegramPolicySection instance={instance} />}
+            </Section>
+          )}
+        </div>
+      </div>
+      {owner && question === "name" && (
+        <RenameQuestion
+          returnFocus={actionRow}
+          onClose={() => setQuestion(null)}
+          onRenamed={() => {
+            setStatus(t.agentInstances.settings.renamed);
+            setQuestion(null);
           }}
         />
-        {error && <p role="alert">{error}</p>}
-        {unconfirmed && <p role="status">{copy.unconfirmed}</p>}
-        <TelegramInstanceNote instance={instance} kind="rename" />
-        <Button type="button" disabled={disabled} onClick={() => void rename()}>
-          {unconfirmed ? copy.retry : copy.rename}
-        </Button>
-        {renamed && <p role="status">{copy.settings.renamed}</p>}
-      </div>
-      {instance.status === "active" && (
-        <BriefSettings
-          disabled={unavailable || unconfirmed}
-          onBusy={setBriefBusy}
+      )}
+      {owner && question === "pause" && (
+        <PauseConfirmation
+          open
+          close={() => setQuestion(null)}
+          onPaused={() => setStatus(copy.paused(instance.name))}
+          returnFocus={actionRow}
         />
       )}
-      <Section id="people">
-        <PeopleSection
-          instance={instance}
-          changed={() => void actions.refresh()}
+      {owner && question === "delete" && (
+        <DeleteAgentDialog
+          open
+          onOpenChange={(open) => setQuestion(open ? "delete" : null)}
+          returnFocus={actionRow}
         />
-      </Section>
-      {feature.connections && (
-        <Section id="connections" heading={copy.connections.heading}>
-          <SettingsConnectionDisclosure />
-          <OwnerConnections instance={instance} disabled={actions.busy} />
-        </Section>
       )}
-      <Section id="my-connections" heading={t.connections.synth.heading}>
-        <PersonalConnections instance={instance} />
-      </Section>
-      <Section id="memory" heading={copy.memory(instance.name)}>
-        <MemorySection
-          instance={instance}
-          lifecyclePending={actions.pending}
-          switchDisabled={unavailable || unconfirmed}
+      {owner && question === "hand-over" && (
+        <HandOverDialog
+          synth={instance}
+          returnFocus={actionRow}
+          onClose={() => setQuestion(null)}
+          changed={() => {
+            void actions.refresh();
+            onHandedOver?.();
+          }}
         />
-      </Section>
-      <SettingsTelegram owner />
-      <div className="flex flex-wrap gap-2">
-        {instance.status === "active" && (
-          <Button
-            type="button"
-            variant="outline"
-            disabled={disabled || unconfirmed || !actions.canApply("suspend")}
-            onClick={() => setPausing(true)}
-          >
-            {t.synths.pause.button}
-          </Button>
-        )}
-        {instance.status === "suspended" && (
-          <Button
-            type="button"
-            disabled={disabled || unconfirmed || !actions.canApply("restore")}
-            onClick={() => void actions.change({ action: "restore" })}
-          >
-            {t.synths.pause.resume}
-          </Button>
-        )}
-        <Button
-          type="button"
-          variant="destructive"
-          disabled={disabled || unconfirmed || !actions.canApply("delete")}
-          onClick={() => setDeleting(true)}
-        >
-          {copy.delete}
-        </Button>
-      </div>
-      <p>{copy.settings.automatic(instance.name)}</p>
-      <PauseConfirmation open={pausing} close={() => setPausing(false)} />
-      <DeleteAgentDialog open={deleting} onOpenChange={setDeleting} />
-    </section>
+      )}
+    </div>
   );
 }
+
 function SettingsConnectionDisclosure() {
   const { instance } = useLifecycleActions();
   const feature = useAgentInstances();
   return feature.connections && instance.status === "active" ? (
     <ConnectionDisclosure instance={instance} />
   ) : null;
-}
-
-function SettingsTelegram({ owner = false }: { owner?: boolean }) {
-  const feature = useTelegram();
-  return feature.known ? <KnownSettingsTelegram owner={owner} /> : null;
-}
-
-function KnownSettingsTelegram({ owner }: { owner: boolean }) {
-  const { instance } = useLifecycleActions();
-  const { t } = useI18n();
-  const { telegram, bot } = useInstanceTelegram(instance);
-  if (!bot && telegramNeedsCompanySetup(telegram)) {
-    return owner ? <TelegramPolicySection instance={instance} /> : null;
-  }
-  return (
-    <Section id="telegram" heading={t.telegramBots.page.label}>
-      <TelegramInstanceState instance={instance} />
-      <TelegramInstanceConnect instance={instance} />
-      {owner && <TelegramPolicySection instance={instance} />}
-    </Section>
-  );
-}
-
-function PauseConfirmation({
-  open,
-  close,
-}: {
-  open: boolean;
-  close: () => void;
-}) {
-  const actions = useLifecycleActions();
-  const { instance } = actions;
-  const { t } = useI18n();
-  const copy = t.agentInstances;
-  useLifecycleModal(open);
-  const unknown =
-    actions.receipt?.phase === "unconfirmed" &&
-    actions.receipt.body.action === "suspend";
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(value) => {
-        if (!value && !actions.busy) close();
-      }}
-    >
-      <DialogContent showCloseButton={!actions.busy}>
-        <DialogTitle>{t.synths.pause.title(instance.name)}</DialogTitle>
-        <DialogDescription>
-          {t.synths.pause.body(instance.name)}
-        </DialogDescription>
-        {instance.working && <p>{copy.settings.runningNow(instance.name)}</p>}
-        {unknown && <p role="status">{copy.unconfirmed}</p>}
-        {!!actions.failure && <LifecycleFailure error={actions.failure} />}
-        <DialogFooter>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={actions.busy}
-            onClick={close}
-          >
-            {t.common.cancel}
-          </Button>
-          <Button
-            type="button"
-            disabled={
-              actions.busy ||
-              !actions.canApply("suspend") ||
-              (actions.pending && !unknown)
-            }
-            onClick={() => {
-              void (
-                unknown
-                  ? actions.retry()
-                  : actions.change({ action: "suspend" })
-              ).then((outcome) => {
-                if (outcome === "complete" || outcome === "pending") close();
-              });
-            }}
-          >
-            {unknown ? copy.retry : t.synths.pause.button}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
 }

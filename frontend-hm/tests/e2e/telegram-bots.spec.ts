@@ -1547,14 +1547,24 @@ test.describe("Telegram synth bots", () => {
     state.bots = [
       bot({ agent_kind: "instance", agent_ref: OWN_ID, agent_name: "Mira" }),
     ];
-    await page.goto(`/workspace/instances?instance=${OWN_ID}&tab=settings`);
+    await page.goto(
+      `/workspace/instances?instance=${OWN_ID}&tab=settings&section=telegram`,
+    );
     await expect(
       page.getByRole("link", { name: strings.action.open, exact: true }),
     ).toBeVisible();
+    await page.goto(`/workspace/instances?instance=${OWN_ID}&tab=settings`);
+    await page.getByRole("button", { name: /^Name / }).click();
     await expect(
-      page.getByText(strings.page.renameNote({ name: "Mira" })),
+      page
+        .getByRole("dialog")
+        .getByText(strings.page.renameNote({ name: "Mira" })),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Cancel", exact: true })
+      .click();
+    await page.getByRole("button", { name: /^Delete… / }).click();
     await expect(
       page
         .getByRole("dialog")
@@ -1578,7 +1588,9 @@ test.describe("Telegram synth bots", () => {
     state.bots = [
       bot({ agent_kind: "instance", agent_ref: OWN_ID, agent_name: "Mira" }),
     ];
-    await page.goto(`/workspace/instances?instance=${OWN_ID}&tab=settings`);
+    await page.goto(
+      `/workspace/instances?instance=${OWN_ID}&tab=settings&section=telegram`,
+    );
     await expect(
       page.getByRole("radio", { name: "Yes", exact: true }),
     ).toBeChecked();

@@ -17,7 +17,7 @@ test("pending containment keeps its exact retry and blocks new conversations", a
   const state = await setupAgents(page);
   state.pending = true;
   await detail(page, "settings");
-  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  await page.getByRole("button", { name: /^Pause… / }).click();
   await page
     .getByRole("dialog")
     .getByRole("button", { name: "Pause", exact: true })

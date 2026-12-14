@@ -1,6 +1,7 @@
 import { DEFAULT_PRODUCT_NAME } from "@/core/product";
 
 import { connectionsZh } from "./connections-zh";
+import type { synthSettingsEnUS } from "./en-US";
 import type { Translations } from "./types";
 
 export function createZhCN(product: string): Translations {
@@ -823,8 +824,6 @@ export function createZhCN(product: string): Translations {
         memorySwitchHelp: (name) =>
           `关闭后，${name} 既不会学习新内容，也不会使用已记住的内容。已记住的内容会一直保留，直到你清除。更改此设置会停止 ${name} 当前的工作，下一条消息会让它重新开始。`,
         saveBrief: "保存职责说明",
-        briefMemoryHelp: (name) =>
-          `此职责说明也会指导 ${name} 记住哪些内容。只要求不要转告某件事，并不会让 ${name} 不记住它。如果希望某些内容不被记住，请在职责说明中写明。`,
         briefKeepHelp: (name) =>
           `${name} 会遵循此职责说明中关于哪些内容不外传的要求。这是一条指令，并不能强制做到。`,
       },
@@ -3922,3 +3921,70 @@ export function createZhCN(product: string): Translations {
 
 /** The dictionary for a deployment that names no product. */
 export const zhCN = createZhCN(DEFAULT_PRODUCT_NAME);
+
+// Vocabulary used only by the sections of a synth's Settings.
+export const synthSettingsZhCN: typeof synthSettingsEnUS = {
+  empty: "空",
+  people: (count) => (count === 0 ? "尚未与任何人共享" : `${count} 人`),
+  switchedOn: (count) => (count ? `已开启 ${count} 个` : "无"),
+  memory: "记忆",
+  on: "开启",
+  off: "关闭",
+  pauseRow: "暂停…",
+  pauseHint: "恢复前，任何人都无法与它对话",
+  resumeHint: "已暂停。任何人都无法与它对话。",
+  handOverRow: "移交…",
+  handOverHint: "让一位同事成为它的所有者",
+  deleteRow: "删除…",
+  deleteHint: "删除它、它的记忆和所有文件",
+  automatic: (name) =>
+    `${name} 不会按计划自动启动。有人发送消息或启动任务时，它才会工作。`,
+  renameTitle: "重命名此 Synth",
+  renameHelp: "其他人会在显示此 Synth 的各处看到这个名称。",
+  nameMissing: "请输入此 Synth 的名称。",
+  pauseImpact: (name) =>
+    `暂停期间，任何人都无法与 ${name} 对话或启动它的任务。目前有权查看其对话、资料库和记忆的人仍可查看。`,
+  pauseHelp: "你可以随时恢复它。",
+  paused: (name) => `${name} 已暂停。`,
+  briefMemory: (name) =>
+    `这份说明也会指导 ${name} 记住什么。仅写明不得转述，并不能阻止它记住内容。如果不想让它记住某些内容，请在说明中写明。`,
+  advanced: "高级设置",
+  advancedHelp: "大多数 Synth 不需要这些设置。留空即可使用公司的常规设置。",
+  model: "AI 模型",
+  defaultModel: "公司的常规模型",
+  variation: "措辞变化",
+  defaultNumber: "模型的常规设置",
+  variationHelp: "回答措辞的变化程度，从 0（最小）到 2。工程上称为温度。",
+  longest: "最长回答",
+  longestHelp: "以词元计。一个词元约为四个字符。",
+  briefReader: (owner, name) =>
+    `${owner} 为 ${name} 设定的长期说明。只有所有者可以更改。`,
+  briefOwnerless: (name) => `${name} 的长期说明。只有所有者可以更改。`,
+  addPeople: "添加同事",
+  unshared: (name) => `${name} 尚未与任何人共享。只有你可以使用它。`,
+  providerActor: "你的服务提供方",
+  handOverWithoutActor: (date) => `已于 ${date} 移交给你`,
+  removeUnnamed: (name) => `要将这位同事从 ${name} 中移除吗？`,
+  removeImpact: (name) =>
+    `对方将无法打开 ${name}、与它的对话或这些对话中的文件。正在为对方生成的回复会停止。`,
+  removeCanShareAgain: (name) =>
+    `如果以后再次与对方共享 ${name}，对方的对话会恢复。`,
+  removed: (person, name) => `已将 ${person} 从 ${name} 中移除。`,
+  peopleItIsSharedWith: "已共享的同事",
+  someoneElse: "其他同事",
+  chooseOwner: "请先选择新的所有者。",
+  handOverGets: (person, name) =>
+    `${person} 将接管 ${name}，包括它的说明、记忆、资料库、任务、设置和共享对象。对方无权查看自己未参与的对话。`,
+  handOverImmediate: "移交立即生效，无需对方确认。",
+  handOverBack: "只有对方能将它移交给你。",
+  handOverStays:
+    "你会留在共享列表中，因此仍可查看自己的对话，直到对方将你移除。",
+  chooseSomeoneElse: "选择其他同事",
+  deleteTitle: (name) => `要删除 ${name} 吗？`,
+  deleteImpact: (name) =>
+    `这会删除 ${name}、它的记忆、资料库和所有文件。之后任何人都无法打开与它的对话。清理文件需要几分钟，完成后可以创建新的 Synth。`,
+  cannotUndo: "此操作无法撤销。",
+  deleteConfirm: "输入 Synth 的名称以确认",
+  itsName: (name) => `它的名称是：${name}`,
+  wrongName: (name) => `名称不匹配。请输入：${name}`,
+};

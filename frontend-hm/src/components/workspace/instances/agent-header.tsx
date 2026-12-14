@@ -219,7 +219,11 @@ function HeaderContent({
       <div className="flex items-start gap-3">
         <AgentAvatar instance={instance} className="size-11" />
         <div className="min-w-0 space-y-1.5">
-          <h1 className="text-[22px] leading-7 font-semibold wrap-anywhere">
+          <h1
+            id="synth-page-name"
+            tabIndex={-1}
+            className="text-[22px] leading-7 font-semibold wrap-anywhere outline-none"
+          >
             {instance.name}
           </h1>
           <div className="flex flex-wrap gap-1.5">

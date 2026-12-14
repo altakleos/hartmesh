@@ -729,7 +729,6 @@ export interface Translations {
       memorySwitch: (name: string) => string;
       memorySwitchHelp: (name: string) => string;
       saveBrief: string;
-      briefMemoryHelp: (name: string) => string;
       briefKeepHelp: (name: string) => string;
     };
     private: { note: string };

@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { ChevronRight } from "lucide-react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -18,8 +19,12 @@ import { handOver, type SynthView } from "@/core/agent-instances/synths";
 import { awaitAbortable } from "@/core/api/abort";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
+import { synthSettingsTranslations } from "@/core/i18n/locales/synth-settings";
 import type { Person } from "@/core/people/api";
+import { usePeople } from "@/core/people/hooks";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
+
+import { useSynthSharing } from "./people-section";
 
 function shown(person: Person) {
   const name = person.name?.trim();
@@ -30,26 +35,63 @@ export function HandOverDialog({
   synth,
   onClose,
   changed,
+  returnFocus,
 }: {
-  synth: Pick<SynthView, "id" | "name" | "before_upgrade">;
+  synth: SynthView;
   onClose: () => void;
   changed: () => void;
+  returnFocus?: React.RefObject<HTMLElement | null>;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const copy = t.synths.handOver;
+  const words = synthSettingsTranslations(locale);
   const captureSignal = useSpaceActionSignal(synth.id);
   const [person, setPerson] = useState<Person | null>(null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [message, setMessage] = useState<string>();
+  const [missing, setMissing] = useState(false);
+  const first = useRef<HTMLButtonElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const confirmed = useRef(false);
+  const choosingAgain = useRef(false);
   const lifetime = useFileActionLifetime();
+  const { query } = useSynthSharing(synth, false);
+  const ids = query.data?.people.map(({ user_id }) => user_id) ?? [];
+  const directory = usePeople(ids);
+  const colleagues = ids.flatMap((id) => {
+    const entry = directory.get(id)?.person;
+    return entry?.active ? [entry] : [];
+  });
   const operation = useRef<{ operation_id: string; owner_id: string } | null>(
     null,
   );
   const [unconfirmed, setUnconfirmed] = useState(false);
+  const [retry, setRetry] = useState(false);
+
+  useLayoutEffect(() => {
+    if (person) cancel.current?.focus({ preventScroll: true });
+    else if (choosingAgain.current) {
+      (first.current ?? search.current)?.focus({ preventScroll: true });
+      choosingAgain.current = false;
+    }
+  }, [person]);
+
+  function select(next: Person | null) {
+    setMissing(false);
+    setMessage(undefined);
+    setRetry(false);
+    setPerson(next);
+  }
 
   async function submit() {
-    if (busyRef.current || !person) return;
+    if (busyRef.current) return;
+    if (!person) {
+      setMissing(true);
+      (first.current ?? search.current)?.focus({ preventScroll: true });
+      return;
+    }
     busyRef.current = true;
     setBusy(true);
     setMessage(undefined);
@@ -65,11 +107,12 @@ export function HandOverDialog({
       operation.current = null;
       // The page shows the synth as someone else's from here on.
       lifetime.toasts.add(toast.success(copy.done(synth.name, shown(person))));
+      confirmed.current = true;
       onClose();
-      changed();
     } catch (error) {
       if (signal.aborted) return;
       setUnconfirmed(!(error instanceof InstanceApiError));
+      setRetry(!(error instanceof InstanceApiError) || !error.reason);
       if (error instanceof InstanceApiError) {
         operation.current = null;
         setMessage(
@@ -97,30 +140,91 @@ export function HandOverDialog({
       }}
     >
       <DialogContent
-        className="max-h-[90dvh] overflow-y-auto"
         aria-describedby={undefined}
         showCloseButton={!busy}
+        returnFocus={returnFocus}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          cancel.current?.focus({ preventScroll: true });
+        }}
+        onCloseAutoFocus={(event) => {
+          if (!confirmed.current) return;
+          event.preventDefault();
+          changed();
+        }}
       >
         <DialogTitle>{copy.title(synth.name)}</DialogTitle>
-        <PeoplePicker
-          label={copy.choose(synth.name)}
-          value={person}
-          disabled={busy || unconfirmed}
-          onChange={setPerson}
-        />
-        {person && (
-          <div className="space-y-2 text-sm [overflow-wrap:anywhere]">
-            <PersonIdentity person={person} />
-            <p>{copy.gets(shown(person), synth.name)}</p>
-            {synth.before_upgrade && (
-              <p>{copy.getsBeforeUpgrade(shown(person))}</p>
-            )}
-            <p>{copy.youStay(synth.name, shown(person))}</p>
-          </div>
-        )}
-        {message && <p role="alert">{message}</p>}
-        <DialogFooter>
+        <div className="min-h-0 space-y-3 overflow-y-auto wrap-anywhere">
+          {!person && colleagues.length > 0 && <p>{copy.choose(synth.name)}</p>}
+          {missing && <p role="alert">{words.chooseOwner}</p>}
+          {person ? (
+            <div className="space-y-3 text-sm wrap-anywhere">
+              <div className="bg-muted rounded-lg p-3">
+                <PersonIdentity person={person} withInitials />
+              </div>
+              <p>{words.handOverGets(shown(person), synth.name)}</p>
+              <p>
+                <strong>{words.handOverImmediate}</strong> {words.handOverBack}
+              </p>
+              <p>{words.handOverStays}</p>
+              {synth.before_upgrade && (
+                <p>{copy.getsBeforeUpgrade(shown(person))}</p>
+              )}
+              <button
+                type="button"
+                className="control-target text-primary underline"
+                disabled={busy || unconfirmed}
+                onClick={() => {
+                  choosingAgain.current = true;
+                  select(null);
+                }}
+              >
+                {words.chooseSomeoneElse}
+              </button>
+            </div>
+          ) : (
+            <>
+              {colleagues.length > 0 && (
+                <div className="space-y-2">
+                  <h3 className="font-medium">{words.peopleItIsSharedWith}</h3>
+                  <ul className="space-y-2">
+                    {colleagues.map((colleague, index) => (
+                      <li key={colleague.id}>
+                        <button
+                          ref={index === 0 ? first : undefined}
+                          type="button"
+                          className="control-target hover:bg-muted flex w-full min-w-0 items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left"
+                          onClick={() => select(colleague)}
+                        >
+                          <PersonIdentity person={colleague} withInitials />
+                          <ChevronRight
+                            aria-hidden
+                            className="size-4 shrink-0"
+                          />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <PeoplePicker
+                label={
+                  colleagues.length > 0
+                    ? words.someoneElse
+                    : copy.choose(synth.name)
+                }
+                value={null}
+                existingIds={ids}
+                inputRef={search}
+                onChange={select}
+              />
+            </>
+          )}
+          {message && <p role="alert">{message}</p>}
+        </div>
+        <DialogFooter className="max-md:grid max-md:grid-cols-2">
           <Button
+            ref={cancel}
             type="button"
             variant="outline"
             disabled={busy}
@@ -128,12 +232,8 @@ export function HandOverDialog({
           >
             {t.common.cancel}
           </Button>
-          <Button
-            type="button"
-            disabled={busy || !person}
-            onClick={() => void submit()}
-          >
-            {unconfirmed ? t.agentInstances.retry : copy.button}
+          <Button type="button" disabled={busy} onClick={() => void submit()}>
+            {retry ? t.agentInstances.retry : copy.button}
           </Button>
         </DialogFooter>
       </DialogContent>
