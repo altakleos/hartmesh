@@ -31,30 +31,27 @@ def queued_file_composer(compose, session, thread, instance_id_or_none):
 
         page.on("request", observe_upload)
         page.goto(f"{origin}/workspace/chats/{thread_path}", wait_until="domcontentloaded", timeout=30_000)
-        send_update = page.get_by_role("button", name="Send update", exact=True)
-        expect(send_update).to_be_visible(timeout=30_000)
-        composer = page.locator("form").filter(has=send_update)
-        textarea = composer.get_by_placeholder("How can I assist you today?", exact=True)
-        mode = composer.get_by_role("button", name="Send while working", exact=True)
-        if instance:
-            address = "/workspace/instances?" + urlencode({"instance": instance})
-            expect(page.locator(f'header a[href="{address}"]')).to_be_visible()
-            expect(mode).to_have_count(0)
-            expect(composer.get_by_text("Queue", exact=True)).to_be_visible()
-        else:
-            expect(mode).to_have_text("Queue")
+        send_button = page.get_by_role("button", name="Send", exact=True)
+        expect(send_button).to_be_visible(timeout=30_000)
+        composer = page.locator("form").filter(has=send_button)
+        textarea = composer.get_by_role("textbox", name="Message", exact=True)
+        timing = page.get_by_role("group", name="When to send your next message", exact=True)
 
         def send(text, filename, content):
             textarea.fill(text)
-            attach = composer.get_by_test_id("add-attachments-button")
+            expect(timing.get_by_role("radio", name=re.compile(r"^Send after this reply\b"))).to_be_checked()
+            if instance:
+                expect(timing.get_by_role("radio", name=re.compile(r"^Use it in this reply\b"))).to_have_count(0)
+            attach = composer.get_by_role("button", name="Attach", exact=True)
             expect(attach).to_be_enabled()
+            attach.click()
             with page.expect_file_chooser() as chooser:
-                attach.click()
+                page.get_by_role("dialog").get_by_role("button", name=re.compile(r"^Choose a file or take a photo\b")).click()
             chooser.value.set_files({"name": filename, "mimeType": "text/plain", "buffer": content})
             chip = composer.get_by_text(filename, exact=True)
             expect(chip).to_be_visible()
             with page.expect_response(lambda response: response.request.method == "POST" and bool(submit_url.fullmatch(response.url)), timeout=25_000) as received:
-                send_update.click()
+                send_button.click()
 
             response = received.value
             assert response.ok, f"Queue POST returned HTTP {response.status}"
@@ -75,3 +72,7 @@ def queued_file_composer(compose, session, thread, instance_id_or_none):
 
         yield send, page
         assert not uploads, uploads
+        if instance:
+            page.get_by_role("button", name="More for this conversation", exact=True).click()
+            page.get_by_role("dialog").get_by_role("button", name=re.compile(r"^Open .+'s page\b")).click()
+            expect(page).to_have_url(origin + "/workspace/instances?" + urlencode({"instance": instance}))
