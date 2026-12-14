@@ -2,8 +2,6 @@ import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { cleanup, render, renderHook, screen } from "@testing-library/react";
 import type { PropsWithChildren, ReactNode } from "react";
 
-import type { FeaturesResponse } from "@/core/features/api";
-
 const viewer = rs.hoisted(() => ({ role: "admin", personalRemove: false }));
 const errorToast = rs.hoisted(() => rs.fn(() => 1));
 rs.mock("sonner", () => ({ toast: { error: errorToast } }));
@@ -33,6 +31,7 @@ rs.mock("@/core/features", () => ({
 }));
 
 import { FilesStateNotice } from "@/components/workspace/chats/files-state-notice";
+import type { FeaturesResponse } from "@/core/features/api";
 import { useStorageCopy } from "@/core/file-areas/storage-copy";
 import { readStorageRefusal } from "@/core/file-areas/storage-state";
 import { I18nContext } from "@/core/i18n/context";

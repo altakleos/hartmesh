@@ -567,7 +567,7 @@ export function WorkspacePersonalFileDetail({
           <>
             <div className="space-y-3 text-[15px] leading-6 wrap-anywhere">
               <p>{t.files.deleteConfirm}</p>
-              {(recordedShare ||
+              {(!!recordedShare ||
                 receipt?.kind === "published" ||
                 receipt?.kind === "replaced" ||
                 receipt?.kind === "already") && (
