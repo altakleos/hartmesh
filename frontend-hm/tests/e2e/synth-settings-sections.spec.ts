@@ -138,7 +138,7 @@ for (const [width, height] of [
   [640, 400],
   [768, 800],
   [1280, 800],
-]) {
+] as const) {
   for (const theme of ["light", "dark"] as const) {
     test(
       `long Settings titles and controls fit at ${width} in ${theme}`,

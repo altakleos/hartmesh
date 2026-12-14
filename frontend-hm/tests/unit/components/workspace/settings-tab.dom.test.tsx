@@ -438,9 +438,7 @@ test.each(["shared", "owner"] as const)(
           ]
         : ["Brief", "Shared with", "Company connections", "Your connections"],
     );
-    expect(
-      screen.queryByRole("heading", { name: "Settings", exact: true }),
-    ).toBeNull();
+    expect(screen.queryByRole("heading", { name: /^Settings$/ })).toBeNull();
   },
 );
 test.each([
