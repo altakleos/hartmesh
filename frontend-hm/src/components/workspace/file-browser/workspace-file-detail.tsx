@@ -38,6 +38,7 @@ import { urlOfMyFile } from "@/core/files";
 import { useI18n } from "@/core/i18n/hooks";
 import { workspaceFilesTranslations } from "@/core/i18n/locales/workspace-files";
 import { urlOfSharedFile } from "@/core/shared";
+import { cn } from "@/lib/utils";
 
 import {
   displayFileDay,
@@ -332,7 +333,12 @@ export function WorkspaceFileDetail({
               </Button>
             </DialogTrigger>
             <DialogContent
-              className="max-h-[calc(100dvh-1.5rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto max-md:[--control-target-size:44px]"
+              className={cn(
+                "max-h-[calc(100dvh-1.5rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto max-md:[--control-target-size:44px]",
+                place === "shared" &&
+                  confirmation?.emphasizedDescription &&
+                  "md:max-w-[32.5rem]",
+              )}
               onCloseAutoFocus={(event) => {
                 onActionsCloseAutoFocus?.(event);
                 if (

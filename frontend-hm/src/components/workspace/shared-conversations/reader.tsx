@@ -1,5 +1,6 @@
 "use client";
 import { useQueryClient } from "@tanstack/react-query";
+import { ChevronLeftIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useRef } from "react";
@@ -23,11 +24,13 @@ import {
   continueSnapshot,
   SnapshotError,
   removeSnapshot,
+  sharedConversationsHref,
   snapshotMemberHref,
   snapshotRecoveryFolder,
 } from "@/core/shared-conversations/api";
 import { saveContinuedDraft } from "@/core/shared-conversations/handoff";
 import {
+  retainedSharedFilesKey,
   useSharing,
   useSnapshotDetail,
   useRefreshShared,
@@ -46,7 +49,6 @@ import { getSessionComposerDraftStorage } from "@/core/threads/composer-draft";
 
 import { useSnapshotCopy } from "./copy";
 
-const listHref = "/workspace/files?tab=shared";
 function Member({
   snapshotId,
   item,
@@ -99,7 +101,11 @@ export function SnapshotReader({ id }: { id: string }) {
       : null;
   return (
     <main className="mx-auto w-full max-w-3xl overflow-auto p-4 sm:p-8">
-      <Link href={listHref} className="underline">
+      <Link
+        href={sharedConversationsHref}
+        className="control-target inline-flex items-center gap-1 px-2 font-medium"
+      >
+        <ChevronLeftIcon aria-hidden className="size-4 shrink-0" />
         {w.group}
       </Link>
       {row && "removed" in row ? (
@@ -114,6 +120,7 @@ export function SnapshotReader({ id }: { id: string }) {
           key={JSON.stringify([access.scope, id])}
           row={row}
           account={access.account}
+          scope={access.scope}
           canContinue={access.can("continue")}
           refresh={() => void detail.refetch()}
         />
@@ -153,11 +160,13 @@ export function SnapshotReader({ id }: { id: string }) {
 function ActiveSnapshot({
   row,
   account,
+  scope,
   canContinue,
   refresh,
 }: {
   row: Snapshot;
   account: string;
+  scope: string;
   canContinue: boolean;
   refresh: () => void;
 }) {
@@ -293,18 +302,10 @@ function ActiveSnapshot({
     try {
       const result = await removeSnapshot(row.publication_id, signal);
       if (signal.aborted) return;
-      const retained = result.retained
-        .map((f) => f.path + (f.publisher ? " (" + f.publisher + ")" : ""))
-        .join(", ");
-      lifetime.toasts.add(
-        toast.success(
-          [w.removed, keepCopies, retained ? w.retained + ": " + retained : ""]
-            .filter(Boolean)
-            .join(" "),
-        ),
-      );
-      if (takeWorkspaceDialogDepth()) router.replace(listHref);
-      else router.push(listHref);
+      client.setQueryData(retainedSharedFilesKey(scope), result.retained);
+      lifetime.toasts.add(toast.success([w.removed, keepCopies].join(" ")));
+      if (takeWorkspaceDialogDepth()) router.replace(sharedConversationsHref);
+      else router.push(sharedConversationsHref);
     } catch (e) {
       if (!signal.aborted) setFailure(w.error(e));
     } finally {

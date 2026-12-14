@@ -1,4 +1,5 @@
 import { useI18n } from "@/core/i18n/hooks";
+import { workspaceFilesTranslations } from "@/core/i18n/locales/workspace-files";
 import { SnapshotError } from "@/core/shared-conversations/api";
 
 export function useSnapshotCopy() {
@@ -18,7 +19,7 @@ export function useSnapshotCopy() {
     outside: zh
       ? "如需发送给公司外部的人员，请使用对话标题栏中的“导出”下载对话记录。"
       : "For someone outside the company, use Export in the conversation header to download the transcript.",
-    group: zh ? "对话" : "Conversations",
+    group: workspaceFilesTranslations(locale).sharedConversations,
     shareConversation: zh
       ? "与所有人分享此对话"
       : "Share conversation with everyone",
@@ -50,9 +51,6 @@ export function useSnapshotCopy() {
     partial: zh
       ? "仅显示部分已分享对话。"
       : "Only part of the shared conversation list is shown.",
-    readError: zh
-      ? "无法读取已分享的对话。"
-      : "Shared conversations could not be read.",
     unavailable: zh
       ? "此对话不可用或未分享。"
       : "This conversation is unavailable or is no longer shared.",

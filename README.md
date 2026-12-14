@@ -485,6 +485,9 @@ instead, or stop sharing. Stopping leaves your own file in My files.
 Open **More** and choose **Delete…** to delete the version you opened. If
 the file changed, open it again before deciding. A copy in Company shared
 stays available until it is removed there.
+Company shared shows who shared each file. Open **Shared conversations** at
+the top to see full titles and who shared each copy. Searches in Company shared
+also match the conversation titles already loaded.
 Shared files and conversations keep the publisher's identity after an account
 is released, while the replacement address stays hidden.
 Older Gateways supply their existing file lists to the browser. Eligible new

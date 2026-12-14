@@ -10,6 +10,7 @@ export type BrowserRow = {
   modified: number;
   size: number;
   published_at?: string | null;
+  published_by_id?: string | null;
   accessible?: boolean;
   shared?: PersonalFileShare;
 };

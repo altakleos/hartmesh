@@ -7,6 +7,7 @@ import type {
   ContinueTarget,
   PublishResult,
   RetiredSnapshot,
+  RetainedSharedFile,
   SharedHistory,
   Snapshot,
   SnapshotDraft,
@@ -14,8 +15,9 @@ import type {
 } from "./protocol";
 
 const root = "/api/shared-conversations";
+export const sharedConversationsHref = "/workspace/files/conversations";
 export const snapshotHref = (id: string) =>
-  "/workspace/files/conversations/" + encodeURIComponent(id);
+  sharedConversationsHref + "/" + encodeURIComponent(id);
 function entry(id: string) {
   return root + "/" + encodeURIComponent(id);
 }
@@ -133,11 +135,7 @@ export const undoSnapshot = (
 ) =>
   json(entry(id) + "/undo", signal, "POST", { publication_ids, undo_receipt });
 export const removeSnapshot = (id: string, signal: AbortSignal) =>
-  json<{ retained: { path: string; publisher: string | null }[] }>(
-    entry(id),
-    signal,
-    "DELETE",
-  );
+  json<{ retained: RetainedSharedFile[] }>(entry(id), signal, "DELETE");
 export const continueSnapshot = (
   id: string,
   request_id: string,
