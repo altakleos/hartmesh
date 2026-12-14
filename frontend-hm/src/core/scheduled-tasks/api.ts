@@ -81,9 +81,13 @@ export async function fetchThreadScheduledTasks(
 
 export async function fetchScheduledTaskRuns(
   taskId: string,
+  limit: number,
+  offset: number,
 ): Promise<ScheduledTaskRun[]> {
   const response = await fetch(
-    scheduledTasksUrl(`/${encodeURIComponent(taskId)}/runs`),
+    scheduledTasksUrl(
+      `/${encodeURIComponent(taskId)}/runs?limit=${limit}&offset=${offset}`,
+    ),
   );
   if (!response.ok) {
     await throwGatewayApiError(
@@ -178,9 +182,12 @@ export async function resumeScheduledTask(
   return response.json();
 }
 
-export async function triggerScheduledTask(
-  taskId: string,
-): Promise<{ id: string; triggered: boolean }> {
+export async function triggerScheduledTask(taskId: string): Promise<{
+  id: string;
+  triggered: boolean;
+  outcome?: string;
+  thread_id?: string | null;
+}> {
   const response = await fetch(
     scheduledTasksUrl(`/${encodeURIComponent(taskId)}/trigger`),
     { method: "POST" },

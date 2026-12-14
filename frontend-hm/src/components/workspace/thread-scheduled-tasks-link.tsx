@@ -10,7 +10,7 @@ export function ThreadScheduledTasksLink({ threadId }: { threadId: string }) {
     <Button variant="outline" size="sm" asChild>
       <Link
         aria-label={t.sidebar.scheduledTasks}
-        href={`/workspace/scheduled-tasks?thread_id=${encodeURIComponent(threadId)}`}
+        href={`/workspace/scheduled-tasks?conversation=${encodeURIComponent(threadId)}`}
       >
         <CalendarClock />
         <span className="hidden sm:inline">{t.sidebar.scheduledTasks}</span>

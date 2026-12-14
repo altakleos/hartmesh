@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { useAuth } from "@/core/auth/AuthProvider";
@@ -104,9 +109,15 @@ export function useThreadScheduledTasks(threadId: string | null | undefined) {
 }
 
 export function useScheduledTaskRuns(taskId: string | null | undefined) {
-  return useQuery({
+  const pageSize = 20;
+  return useInfiniteQuery({
     queryKey: ["scheduled-tasks", "runs", taskId],
-    queryFn: () => fetchScheduledTaskRuns(taskId ?? ""),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) =>
+      fetchScheduledTaskRuns(taskId ?? "", pageSize + 1, pageParam),
+    getNextPageParam: (page, _, offset) =>
+      page.length > pageSize ? offset + pageSize : undefined,
+    select: (data) => data.pages.flatMap((page) => page.slice(0, pageSize)),
     enabled: Boolean(taskId),
     refetchInterval: 15000,
     refetchIntervalInBackground: false,
@@ -158,7 +169,7 @@ export function useUpdateScheduledTask(taskId: string) {
   });
 }
 
-export function usePauseScheduledTask() {
+export function usePauseScheduledTask({ showErrorToast = true } = {}) {
   const queryClient = useQueryClient();
   const { t, locale } = useI18n();
   return useMutation({
@@ -170,6 +181,7 @@ export function usePauseScheduledTask() {
       });
     },
     onError: (error: Error) => {
+      if (!showErrorToast) return;
       showScheduledTaskError(
         error,
         t.scheduledTasks.errors.pause,
@@ -180,7 +192,7 @@ export function usePauseScheduledTask() {
   });
 }
 
-export function useResumeScheduledTask() {
+export function useResumeScheduledTask({ showErrorToast = true } = {}) {
   const queryClient = useQueryClient();
   const { t, locale } = useI18n();
   return useMutation({
@@ -192,6 +204,7 @@ export function useResumeScheduledTask() {
       });
     },
     onError: (error: Error) => {
+      if (!showErrorToast) return;
       showScheduledTaskError(
         error,
         t.scheduledTasks.errors.resume,
@@ -202,7 +215,7 @@ export function useResumeScheduledTask() {
   });
 }
 
-export function useTriggerScheduledTask() {
+export function useTriggerScheduledTask({ showErrorToast = true } = {}) {
   const queryClient = useQueryClient();
   const { t, locale } = useI18n();
   return useMutation({
@@ -217,6 +230,7 @@ export function useTriggerScheduledTask() {
       });
     },
     onError: (error: Error) => {
+      if (!showErrorToast) return;
       showScheduledTaskError(
         error,
         t.scheduledTasks.errors.trigger,
@@ -227,7 +241,7 @@ export function useTriggerScheduledTask() {
   });
 }
 
-export function useDeleteScheduledTask() {
+export function useDeleteScheduledTask({ showErrorToast = true } = {}) {
   const queryClient = useQueryClient();
   const { t, locale } = useI18n();
   return useMutation({
@@ -239,6 +253,7 @@ export function useDeleteScheduledTask() {
       });
     },
     onError: (error: Error) => {
+      if (!showErrorToast) return;
       showScheduledTaskError(
         error,
         t.scheduledTasks.errors.delete,

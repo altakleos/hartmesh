@@ -4,7 +4,7 @@ export type ScheduledTask = {
   context_mode: "fresh_thread_per_run" | "reuse_thread";
   title: string;
   prompt: string;
-  schedule_type: "once" | "cron";
+  schedule_type: "once" | "cron" | "interval";
   schedule_spec: Record<string, unknown>;
   timezone: string;
   status:
@@ -19,6 +19,13 @@ export type ScheduledTask = {
   last_run_id: string | null;
   last_thread_id: string | null;
   last_error: string | null;
+  active_run_status?: "queued" | "launching" | "running" | null;
+  automatic_runs_used?: number;
+  max_runs?: number | null;
+  end_at?: string | null;
+  stop_condition?: string | null;
+  goal_objective?: string | null;
+  assistant_id?: string | null;
   latest_scheduled_run?: {
     status: "success" | "failed" | "interrupted";
     error: string | null;
@@ -32,7 +39,8 @@ export type ScheduledTask = {
 export type ScheduledTaskRun = {
   id: string;
   task_id: string;
-  thread_id: string;
+  thread_id: string | null;
+  summary?: string | null;
   run_id: string | null;
   scheduled_for: string;
   trigger: "scheduled" | "manual";

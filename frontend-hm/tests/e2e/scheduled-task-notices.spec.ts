@@ -78,7 +78,7 @@ async function installRoutes(
       acknowledge?.(route.request().postDataJSON().notice_id) ?? 204;
     return route.fulfill({ status });
   });
-  await page.route("**/api/scheduled-tasks/task-daily/runs", (route) =>
+  await page.route("**/api/scheduled-tasks/task-daily/runs?*", (route) =>
     route.fulfill({
       json: [
         {
@@ -599,7 +599,7 @@ for (const action of ["Dismiss", "Open Scheduled tasks"]) {
         for (const task of [dailyTask, otherTask]) {
           await expect(
             page.getByTestId(`scheduled-task-item-${task.id}`),
-          ).toContainText("Failing");
+          ).toContainText("Did not finish last time");
         }
       }
       await page.reload();
@@ -706,7 +706,7 @@ test(
     await page.goto("/workspace/scheduled-tasks?task_id=task-daily");
     const link = page
       .getByTestId("scheduled-task-run-list")
-      .getByRole("link", { name: "Open conversation" });
+      .getByRole("link", { name: /Open the conversation$/ });
     await expect(link).toBeVisible();
     expect((await link.boundingBox())?.height).toBeGreaterThanOrEqual(
       hasTouch ? 44 : 36,
@@ -769,7 +769,7 @@ test(
     await expect(dismiss).toBeFocused();
     await viewTask.press("Enter");
 
-    await expect(page).toHaveURL(/task_id=task-daily/);
+    await expect(page).toHaveURL(/task=task-daily/);
     const detail = page.getByTestId("scheduled-task-detail");
     await expect(
       detail.getByText("Daily summary", { exact: true }),
@@ -790,22 +790,25 @@ test(
     }
     await expect(
       page.getByTestId("scheduled-task-item-task-daily"),
-    ).toContainText("Failing");
+    ).toContainText("Did not finish last time");
     await expect(
-      detail
-        .getByText("The task exceeded its time limit. Try a shorter task.")
-        .first(),
+      detail.getByText(/It was still working after/).first(),
     ).toBeVisible();
     const runs = page.getByTestId("scheduled-task-run-list");
     await expect(
-      runs.getByRole("link", { name: "Open conversation" }),
+      runs.getByRole("link", { name: /Open the conversation$/ }),
     ).toHaveAttribute("href", `/workspace/chats/${MOCK_THREAD_ID}`);
     await expect(
-      runs.getByText("The task waited too long to start. Try again later."),
+      runs.getByText("It waited too long behind other tasks and was given up."),
     ).toBeVisible();
     await expect(
-      runs.getByText("No conversation was started for this run."),
-    ).toBeVisible();
+      runs
+        .getByRole("listitem")
+        .filter({
+          hasText: "It waited too long behind other tasks and was given up.",
+        })
+        .getByRole("link"),
+    ).toHaveCount(0);
   },
 );
 
@@ -854,7 +857,7 @@ test(
     expect(acknowledged).toEqual([failureNotice.id]);
     await expect(
       page.getByTestId("scheduled-task-item-task-daily"),
-    ).toContainText("Failing");
+    ).toContainText("Did not finish last time");
 
     const pauseNotice: ScheduledTaskNotice = {
       ...failureNotice,
@@ -882,10 +885,15 @@ test(
     );
     const task = page.getByTestId("scheduled-task-item-task-daily");
     await expect(task).toContainText("Paused");
-    await expect(task).toContainText(
-      "The next run time could not be calculated. Fix the schedule before resuming.",
-    );
+    await expect(task).toContainText("Paused by HartMesh");
+    const back = page
+      .getByRole("main")
+      .getByRole("button", { name: "Scheduled tasks", exact: true });
+    if (await back.isVisible()) await back.click();
     await task.click();
+    await expect(
+      detail.getByText(/it can no longer work out when to run it/),
+    ).toBeVisible();
     await expect(
       detail.getByText("Daily summary", { exact: true }),
     ).toBeVisible();
@@ -922,7 +930,15 @@ for (const { width, height, touch } of [
       test.setTimeout(60_000);
       await page.setViewportSize({ width, height });
       let notices = [longNotice];
-      await installRoutes(page, () => notices);
+      // Keep the notice for a different task so the reviewed one stays open
+      // underneath it. The server clears a notice for the task being read.
+      await installRoutes(page, () =>
+        notices.map((item) =>
+          item.task_id === dailyTask.id
+            ? { ...item, task_id: "task-inventory" }
+            : item,
+        ),
+      );
       const notice = page.getByTestId("scheduled-task-notices");
       const geometry = expect.configure({ soft: true });
       for (const fixture of [[longNotice], threeNotices]) {
@@ -1061,11 +1077,21 @@ for (const { width, height } of [
   }) => {
     test.skip(hasTouch, "Exercises a mouse wheel next to the docked menu");
     await page.setViewportSize({ width, height });
-    await installRoutes(page, () => []);
+    await installRoutes(page, () => [], undefined, [
+      otherTask,
+      {
+        ...dailyTask,
+        prompt:
+          "Check the delivery, update the register, and prepare the next day's dispatch note. ".repeat(
+            40,
+          ),
+      },
+    ]);
     await page.goto(taskDetails);
     await expect(
       page.getByRole("heading", { name: dailyTask.title, exact: true }),
     ).toBeVisible();
+    await page.getByRole("button", { name: "Show all of it" }).click();
     const menu = page.locator('[data-slot="sidebar-container"]');
     // Start at the top even when opening the addressed task has focused it.
     await page.evaluate(() => {

@@ -36,7 +36,10 @@ test("scheduled tasks page is reachable from sidebar", async ({ page }) => {
   await expect(
     page.getByRole("button", { name: /Daily summary/i }),
   ).toBeVisible();
-  await expect(page.getByTestId("scheduled-task-runs")).toContainText("0 runs");
+  await page.getByRole("button", { name: /Daily summary/i }).click();
+  await expect(page.getByTestId("scheduled-task-runs")).toContainText(
+    "It has not run yet.",
+  );
 });
 
 test("thread page links to filtered scheduled tasks", async ({ page }) => {
@@ -74,7 +77,7 @@ test("thread page links to filtered scheduled tasks", async ({ page }) => {
   await page
     .getByRole("button", { name: "Scheduled tasks from this conversation" })
     .click();
-  await page.waitForURL(new RegExp(`thread_id=${MOCK_THREAD_ID}`));
+  await expect(page).toHaveURL(new RegExp(`conversation=${MOCK_THREAD_ID}`));
   await page.goBack();
   await expect(page).toHaveURL(
     new RegExp(`/workspace/chats/${MOCK_THREAD_ID}$`),
@@ -86,6 +89,10 @@ test("user can create a scheduled task from the page", async ({ page }) => {
   mockLangGraphAPI(page, { threads: [], scheduledTasks: [] });
 
   await page.goto("/workspace/scheduled-tasks");
+  await page
+    .getByRole("button", { name: "New task", exact: true })
+    .first()
+    .click();
   const createForm = page.getByTestId("scheduled-task-create-form");
   await createForm.getByRole("button", { name: "One-time" }).click();
   await createForm.getByLabel("Run at").fill("2026-07-02T09:00");
@@ -93,7 +100,7 @@ test("user can create a scheduled task from the page", async ({ page }) => {
   await createForm.getByPlaceholder("Prompt").fill("Summarize thread");
   await createForm.getByRole("button", { name: "Create" }).click();
   await expect(
-    page.getByRole("button", { name: /Created from UI/i }),
+    page.getByRole("heading", { name: /Created from UI/i }),
   ).toBeVisible();
   await expect(
     page.getByTestId("scheduled-task-detail").getByText("Summarize thread"),
@@ -138,14 +145,16 @@ test("duplicate fills the create form without creating a task", async ({
   });
 
   await page.goto("/workspace/scheduled-tasks");
+  await page.getByTestId("scheduled-task-item-task-copy-source").click();
+  await page.getByRole("button", { name: "More", exact: true }).click();
   await page
-    .getByTestId("scheduled-task-detail")
-    .getByRole("button", { name: "Duplicate" })
+    .getByRole("dialog")
+    .getByRole("button", { name: /^Make a copy/ })
     .click();
 
   const createForm = page.getByTestId("scheduled-task-create-form");
   await expect(createForm.getByPlaceholder("Task title")).toHaveValue(
-    "Daily summary (Copy)",
+    "Daily summary (copy)",
   );
   await expect(createForm.getByPlaceholder("Prompt")).toHaveValue(
     "Summarize this conversation",
@@ -156,7 +165,9 @@ test("duplicate fills the create form without creating a task", async ({
   await expect(createForm.getByTestId("schedule-preview")).toHaveText(
     "Every day at 18:00 (UTC)",
   );
-  await expect(createForm.getByPlaceholder("Task title")).toBeFocused();
+  await expect(
+    createForm.getByRole("heading", { name: "Create scheduled task" }),
+  ).toBeFocused();
   expect(createRequests).toBe(0);
 });
 
@@ -164,7 +175,7 @@ test("reuse-thread tasks explain their context and busy-thread queue behavior", 
   page,
 }) => {
   mockLangGraphAPI(page, {
-    threads: [],
+    threads: [{ thread_id: "thread-1", title: "Delivery notes", messages: [] }],
     scheduledTasks: [
       {
         id: "task-reuse",
@@ -189,15 +200,13 @@ test("reuse-thread tasks explain their context and busy-thread queue behavior", 
 
   await page.goto("/workspace/scheduled-tasks");
 
-  const detailNotice = page
-    .getByTestId("scheduled-task-detail")
-    .getByRole("alert");
-  await expect(detailNotice).toContainText(
-    "Uses this thread's conversation history",
-  );
-  await expect(detailNotice).toContainText(
-    "queues this occurrence and starts it when the thread is available",
-  );
+  await page.getByTestId("scheduled-task-item-task-reuse").click();
+  const detail = page.getByTestId("scheduled-task-detail");
+  await expect(
+    detail.getByRole("link", { name: "Delivery notes" }),
+  ).toHaveAttribute("href", "/workspace/chats/thread-1");
+  await expect(detail).toContainText("It can read what it answered before.");
+  await page.goto("/workspace/scheduled-tasks?new=1");
 
   const createForm = page.getByTestId("scheduled-task-create-form");
   await expect(createForm.getByRole("alert")).toHaveCount(0);
@@ -243,7 +252,15 @@ test("user can pause a scheduled task from the detail pane", async ({
 
   await page.goto("/workspace/scheduled-tasks");
   const detail = page.getByTestId("scheduled-task-detail");
-  await detail.getByRole("button", { name: "Pause" }).click();
+  await page.getByTestId("scheduled-task-item-task-1").click();
+  await detail.getByRole("button", { name: "More", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /^Pause/ })
+    .click();
+  await expect(
+    detail.getByRole("button", { name: "Resume", exact: true }),
+  ).toBeFocused();
   await expect(page.getByTestId("scheduled-task-item-task-1")).toBeVisible();
   await expect(
     page.getByTestId("scheduled-task-item-task-1").getByText(/paused/i),
@@ -275,14 +292,18 @@ test("trigger shows a run entry in the detail pane", async ({ page }) => {
   });
 
   await page.goto("/workspace/scheduled-tasks");
-  await page.getByRole("button", { name: "Trigger now" }).click();
-  await expect(page.getByTestId("scheduled-task-runs")).toContainText("1 run");
-  await expect(
-    page.getByTestId("scheduled-task-run-list").getByText(/Manual · Success/i),
-  ).toBeVisible();
+  await page.getByTestId("scheduled-task-item-task-1").click();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /^Run now/ })
+    .click();
+  const history = page.getByTestId("scheduled-task-runs");
+  await expect(history.getByRole("listitem")).toHaveCount(1);
+  await expect(history).toContainText("Done · started by you");
 });
 
-test("detail pane falls back to a visible task after filters hide the selected task", async ({
+test("active and paused tasks keep their own groups and selection follows the address", async ({
   page,
 }) => {
   mockLangGraphAPI(page, {
@@ -331,7 +352,11 @@ test("detail pane falls back to a visible task after filters hide the selected t
     page.getByTestId("scheduled-task-detail").getByText("Paused task"),
   ).toBeVisible();
 
-  await page.getByRole("button", { name: "Enabled", exact: true }).click();
+  await page.goBack();
+  await expect(
+    page.getByTestId("scheduled-task-item-task-paused"),
+  ).toBeFocused();
+  await page.getByTestId("scheduled-task-item-task-enabled").click();
 
   await expect(
     page.getByTestId("scheduled-task-detail").getByText("Enabled task"),
@@ -339,7 +364,9 @@ test("detail pane falls back to a visible task after filters hide the selected t
   await expect(
     page.getByTestId("scheduled-task-item-task-enabled"),
   ).toBeVisible();
-  await expect(page.getByTestId("scheduled-task-item-task-paused")).toHaveCount(
-    0,
-  );
+  await expect(
+    page
+      .getByRole("region", { name: "Paused", exact: true })
+      .getByTestId("scheduled-task-item-task-paused"),
+  ).toBeVisible();
 });

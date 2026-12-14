@@ -9,6 +9,7 @@ const serverZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const browserZone =
   serverZone === "America/Chicago" ? "UTC" : "America/Chicago";
 const scheduledTasks = "/workspace/scheduled-tasks";
+const newSchedule = `${scheduledTasks}?new=1`;
 const destinations = [
   { name: "New chat", path: "/workspace/chats/new" },
   { name: "Chats", path: "/workspace/chats" },
@@ -44,6 +45,7 @@ test(
       { name: "Spaces", path: "/workspace/spaces" },
       { name: "New synth", path: "/workspace/synths/new" },
       { name: "Scheduled tasks", path: scheduledTasks },
+      { name: "Scheduled tasks", path: newSchedule },
     ];
     for (const { name, path } of pages) {
       await test.step(path, async () => {
@@ -72,7 +74,7 @@ test.describe("before browser scripts run", () => {
     "the new schedule leaves its device zone blank",
     { tag: "@workspace-smoke" },
     async ({ page }) => {
-      const response = await page.goto(scheduledTasks);
+      const response = await page.goto(newSchedule);
       expect(response?.ok()).toBe(true);
       await expect(page.getByTestId("schedule-timezone")).toBeVisible();
       await expect(page.getByTestId("schedule-timezone")).toHaveText("");
@@ -95,7 +97,7 @@ for (const { name, path } of destinations) {
       );
       const errors = pageErrors(page);
       await setupAgents(page);
-      await page.goto(scheduledTasks);
+      await page.goto(newSchedule);
       await checkBrowserZone(page);
       await expect(page.getByTestId("schedule-preview")).toHaveText(
         `Every day at 09:00 (${browserZone})`,
