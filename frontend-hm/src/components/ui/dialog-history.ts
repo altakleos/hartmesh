@@ -59,6 +59,21 @@ export function takeWorkspaceDialogDepth() {
   return depth;
 }
 
+/** Finish returning to the underlying history entry before continuing. */
+export function closeWorkspaceDialogThen(
+  close: () => void,
+  action: () => void,
+) {
+  const hasEntry = takeWorkspaceDialogDepth() > 0;
+  close();
+  if (!hasEntry) {
+    action();
+    return;
+  }
+  window.addEventListener("popstate", action, { once: true });
+  window.history.back();
+}
+
 const STANDALONE_LAYER = "workspaceDialogLayer";
 const standaloneHistory = {
   open(layer: string) {

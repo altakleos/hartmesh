@@ -25,6 +25,11 @@ import {
   captureFileCardPosition,
   type FileCardPosition,
 } from "./file-card-position";
+import {
+  currentFilePreview,
+  forgetFilePreview,
+  recordFilePreview,
+} from "./file-preview-history";
 
 type ArtifactDrafts = Record<string, ArtifactDraftState>;
 
@@ -40,6 +45,8 @@ export interface ArtifactsContextType {
   open: boolean;
   autoOpen: boolean;
   setOpen: (open: boolean) => void;
+  /** Retire the preview and report whether navigation can replace its step. */
+  closeForNavigation: () => boolean;
   openPreviewFrom: (
     artifact: string,
     trigger: HTMLElement,
@@ -147,9 +154,11 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
   const pathname = usePathname();
   const key = user && pathname ? storageKey(user.id, pathname) : null;
   const hydratedKeyRef = useRef<string | null>(null);
+  const fileHistoryActive = useRef(false);
   const previewTrigger = useRef<{
     artifact: string;
-    element: HTMLElement;
+    element: HTMLElement | null;
+    preserveScroll?: boolean;
   } | null>(null);
   const [dockedFocusRequest, setDockedFocusRequest] = useState<{
     artifact: string;
@@ -159,11 +168,25 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
     previewTrigger.current = null;
     setDockedFocusRequest(null);
     const persisted = key ? readPersistedState(key) : null;
+    const entry = currentFilePreview(key);
+    fileHistoryActive.current = !!entry;
+    const selected = entry?.artifact ?? persisted?.selectedArtifact ?? null;
+    if (entry) {
+      previewTrigger.current = {
+        artifact: entry.opener,
+        element: null,
+        preserveScroll: true,
+      };
+    }
     setArtifacts(persisted?.artifacts ?? []);
-    setSelectedArtifact(persisted?.selectedArtifact ?? null);
-    setOpen(persisted?.open ?? env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true");
-    setAutoOpen(true);
-    setAutoSelect(!persisted?.selectedArtifact);
+    setSelectedArtifact(selected);
+    setOpen(
+      entry
+        ? true
+        : (persisted?.open ?? env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true"),
+    );
+    setAutoOpen(!entry);
+    setAutoSelect(!selected);
     setDrafts({});
     setEditingPath(null);
     hydratedKeyRef.current = key;
@@ -197,13 +220,56 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
     }
   }, [artifacts, open, key, selectedArtifact]);
 
+  useEffect(() => {
+    const onPopState = () => {
+      if (window.location.pathname !== pathname) return;
+      const entry = currentFilePreview(key);
+      if (entry) {
+        if (previewTrigger.current?.artifact !== entry.opener) {
+          previewTrigger.current = {
+            artifact: entry.opener,
+            element: null,
+            preserveScroll: true,
+          };
+        }
+        setSelectedArtifact(entry.artifact);
+        setAutoOpen(false);
+        setAutoSelect(false);
+        setOpen(true);
+      } else if (fileHistoryActive.current) {
+        setDockedFocusRequest(null);
+        setAutoOpen(false);
+        setAutoSelect(false);
+        setOpen(false);
+      }
+      fileHistoryActive.current = !!entry;
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [key, pathname]);
+
+  const closeFileHistory = useCallback(
+    (options?: { goBack?: boolean }) => {
+      fileHistoryActive.current = false;
+      return forgetFilePreview(key, options);
+    },
+    [key],
+  );
+
   const select = useCallback(
     (artifact: string, autoSelect = false) => {
       setSelectedArtifact(artifact);
+      const narrow = window.matchMedia("(width < 1280px)").matches;
+      const returnedFile = !artifact.startsWith("write-file:");
+      const entry = currentFilePreview(key);
+      if (!autoSelect && entry && key) {
+        if (narrow && returnedFile)
+          recordFilePreview(key, artifact, entry.opener);
+        else closeFileHistory();
+      }
       if (
         env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
-        (artifact.startsWith("write-file:") ||
-          window.matchMedia("(width < 1280px)").matches)
+        (!returnedFile || narrow)
       ) {
         setSidebarOpen(false);
       }
@@ -211,7 +277,7 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
         setAutoSelect(false);
       }
     },
-    [setSidebarOpen, setSelectedArtifact, setAutoSelect],
+    [closeFileHistory, key, setSidebarOpen],
   );
 
   const fileCardPosition = useRef<FileCardPosition | null>(null);
@@ -228,7 +294,17 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
       activation?: "keyboard" | "pointer",
       scroll?: StickToBottomContext,
     ) => {
-      previewTrigger.current = { artifact, element: trigger };
+      const track =
+        !!key &&
+        !artifact.startsWith("write-file:") &&
+        window.matchMedia("(width < 1280px)").matches;
+      if (!track || !currentFilePreview(key)) {
+        previewTrigger.current = {
+          artifact,
+          element: trigger,
+          preserveScroll: track,
+        };
+      }
       const docked =
         activation !== undefined &&
         !artifact.startsWith("write-file:") &&
@@ -243,10 +319,14 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
       setDockedFocusRequest(
         docked && activation === "keyboard" ? { artifact } : null,
       );
+      if (track && !currentFilePreview(key)) {
+        recordFilePreview(key, artifact, artifact);
+        fileHistoryActive.current = true;
+      }
       select(artifact);
       setOpen(true);
     },
-    [open, select, selectedArtifact],
+    [key, open, select, selectedArtifact],
   );
 
   const focusDockedPreview = useCallback((button: HTMLButtonElement) => {
@@ -258,7 +338,7 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
     const opener = previewTrigger.current;
     if (!opener) return;
     // A responsive layout can replace the opener while the file is open.
-    const trigger = opener.element.isConnected
+    const trigger = opener.element?.isConnected
       ? opener.element
       : Array.from(
           document.querySelectorAll<HTMLButtonElement>(
@@ -266,7 +346,7 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
           ),
         ).find((button) => button.dataset.artifactPath === opener.artifact);
     if (!trigger || trigger.closest('[aria-hidden="true"], [inert]')) return;
-    trigger.focus();
+    trigger.focus({ preventScroll: opener.preserveScroll });
     if (document.activeElement === trigger) previewTrigger.current = null;
   }, []);
   useEffect(() => {
@@ -274,11 +354,21 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
   }, [open, restorePreviewFocus]);
 
   const deselect = useCallback(() => {
+    closeFileHistory();
     setDockedFocusRequest(null);
     setSelectedArtifact(null);
     setAutoSelect(true);
     setOpen(false);
-  }, []);
+  }, [closeFileHistory]);
+
+  const closePreview = () => {
+    setDockedFocusRequest(null);
+    if (autoOpen) {
+      setAutoOpen(false);
+      setAutoSelect(false);
+    }
+    setOpen(false);
+  };
 
   const value: ArtifactsContextType = {
     artifacts,
@@ -293,12 +383,17 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
     focusDockedPreview,
     restorePreviewFocus,
     setOpen: (isOpen: boolean) => {
-      if (!isOpen) setDockedFocusRequest(null);
-      if (!isOpen && autoOpen) {
-        setAutoOpen(false);
-        setAutoSelect(false);
+      if (isOpen) {
+        setOpen(true);
+        return;
       }
-      setOpen(isOpen);
+      closeFileHistory();
+      closePreview();
+    },
+    closeForNavigation: () => {
+      const replaceEntry = closeFileHistory({ goBack: false });
+      closePreview();
+      return replaceEntry;
     },
 
     selectedArtifact,

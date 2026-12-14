@@ -31,7 +31,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { takeWorkspaceDialogDepth } from "@/components/ui/dialog-history";
+import {
+  closeWorkspaceDialogThen,
+  takeWorkspaceDialogDepth,
+} from "@/components/ui/dialog-history";
 import { useSidebar } from "@/components/ui/sidebar";
 import { useArtifacts } from "@/components/workspace/artifacts/context";
 import { useMaybeBrowserView } from "@/components/workspace/browser-view/context";
@@ -597,10 +600,12 @@ export function ConversationHeader({
               files={artifacts}
               threadId={threadId}
               preview={(file) => {
-                sidecar?.close();
-                browser?.close();
-                if (opener.current) openPreviewFrom(file, opener.current);
-                close();
+                const trigger = opener.current;
+                closeWorkspaceDialogThen(close, () => {
+                  sidecar?.close();
+                  browser?.close();
+                  if (trigger) openPreviewFrom(file, trigger);
+                });
               }}
             />
           )}

@@ -406,6 +406,9 @@ test(
     await expect(
       panel.getByRole("heading", { name: REPORT_NAME, exact: true }),
     ).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`/workspace/chats/${THREAD_ID}$`));
+    await expect(panel).toBeHidden();
   },
 );
 

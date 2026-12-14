@@ -274,8 +274,16 @@ Agent defaults can replace mode presets. A thread effort selection is explicit. 
 - `src/app/workspace/chats/[thread_id]/page.tsx` and `src/app/workspace/agents/[agent_name]/chats/[thread_id]/page.tsx` own edit-and-rerun submission wiring because the page must preserve normal/custom-agent run context; `MessageList` only detects the latest editable user turn and renders the inline editor.
 - `src/app/workspace/chats/[thread_id]/page.tsx` gates the Workspace Browser trigger and browser right panel on `/api/features -> browser_control.enabled`; `src/app/workspace/agents/[agent_name]/chats/[thread_id]/page.tsx` applies the same capability gate and additionally requires the Custom Agent's tool groups to be unrestricted or include `browser`. Default/failed feature discovery hides the browser control so optional backend installs do not show a dead Live socket.
 - `src/app/workspace/chats/[thread_id]/page.tsx` and `src/app/workspace/agents/[agent_name]/chats/[thread_id]/page.tsx` own active-goal display state for their composer overlays.
-- Chats searches titles independently. A ready `message_search` capability enables paged snippets and a separate, cancellable read-only context request for the selected message ID and sequence. Both are scoped to the current caller.
-- `src/app/workspace/files/page.tsx` hosts Files and its guarded publication actions. Personal and Shared browsing requests the advertised direct folder. An active location search requests the bounded flat listing. Keep both reads scoped to the current account and grant, and distinguish a missing folder from a missing protocol route. Report cards and artifact panels share `core/files/hooks.ts::useSaveToMyFiles`. Cards supply their rendered paths; panels check whether the open file is keepable.
+- Chats title search is independent. Ready `message_search` enables paged
+  snippets and cancellable read-only context by message ID and sequence.
+  Scope both reads to the caller.
+- The artifact provider keeps one same-URL entry for explicitly opened full-window
+  files. Selection and outgoing links replace it. Back refocuses without scrolling.
+  Close clears it before Back. Docking and session restore add no entry.
+- Files guards publication. Personal and Shared use advertised folder reads and
+  bounded flat search. Scope reads by account and grant. Distinguish missing
+  folders from missing routes. Cards and panels share `useSaveToMyFiles`:
+  cards use rendered paths; panels check whether the open file can be saved.
 - `src/components/workspace/messages/message-list.tsx` owns human-input card answered/latest/pending gating; entry pages only translate a submitted card response into `sendMessage` calls.
 - `src/components/workspace/browser-view/browser-view-panel.tsx` forwards each physical pointer click as one `click` input; do not also emit `down`/`up` for the same gesture because the remote Playwright click would run twice.
 - `src/components/workspace/browser-view/use-browser-stream.ts` requests binary JPEG

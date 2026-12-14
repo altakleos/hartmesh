@@ -325,6 +325,28 @@ for (const width of [360, 1280]) {
           await expect(action).toHaveCSS("pointer-events", "auto", {
             timeout: 1200,
           });
+          // Closing the confirmation can leave a forward entry. Count how
+          // the navigation changes entries instead of counting that stale entry.
+          const historyChanges = save
+            ? await page.evaluateHandle(() => {
+                const changes: string[] = [];
+                for (const method of ["pushState", "replaceState"] as const) {
+                  const original = history[method].bind(history);
+                  history[method] = (state, title, url) => {
+                    if (
+                      url &&
+                      location.pathname !== "/workspace/files" &&
+                      new URL(url, location.href).pathname ===
+                        "/workspace/files"
+                    ) {
+                      changes.push(method);
+                    }
+                    original(state, title, url);
+                  };
+                }
+                return changes;
+              })
+            : null;
           if (width === 360) await action.tap();
           else await action.click();
           if (save) {
@@ -334,6 +356,14 @@ for (const width of [360, 1280]) {
             await expect(
               page.getByRole("heading", { name: "My files", exact: true }),
             ).toBeVisible();
+            expect(await historyChanges?.jsonValue()).toEqual([
+              width === 360 ? "replaceState" : "pushState",
+            ]);
+            await page.goBack();
+            await expect(page).toHaveURL(
+              new RegExp(`/workspace/chats/${THREAD}$`),
+            );
+            await expect(page.getByTestId("returned-file-view")).toBeHidden();
           } else {
             await expect(
               page.getByText(

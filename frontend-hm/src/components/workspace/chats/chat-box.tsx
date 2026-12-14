@@ -447,7 +447,11 @@ const ChatBox: React.FC<{
   ]);
 
   const fileSheet = (
-    <Sheet open={modalFileOpen} onOpenChange={setArtifactsOpen}>
+    <Sheet
+      open={modalFileOpen}
+      onOpenChange={setArtifactsOpen}
+      historyEntry={false}
+    >
       <SheetContent
         className="w-full max-w-none gap-0 border-l-0 p-0 sm:max-w-none [&>button]:hidden"
         aria-describedby={undefined}
