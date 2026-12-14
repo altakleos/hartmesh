@@ -117,7 +117,14 @@ test.describe("Thread list infinite scroll (issue #3482)", () => {
         page.locator("main").getByText(/message search/i),
       ).toHaveCount(0);
       await page.route("**/api/search", (route) =>
-        route.fulfill({ json: { cursor: null, items: [], indexing: false } }),
+        route.fulfill({
+          json: {
+            cursor: null,
+            items: [],
+            indexing: false,
+            messages_available: availability === true,
+          },
+        }),
       );
       await searchChats(page, "example");
       await expect(

@@ -2,7 +2,15 @@
 
 import { PencilIcon, SearchIcon } from "lucide-react";
 import Link from "next/link";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -225,21 +233,21 @@ function ChatList({ messageSearch }: { messageSearch: boolean }) {
                 )}
                 <Suspense fallback={<ChatListLoading />}>
                   <ConversationTitleResults
-                  key={query}
-                  query={query}
-                  knownThreads={threadListModel.byId}
-                  clearSearch={clearSearch}
-                  onOptions={openOptions}
+                    key={query}
+                    query={query}
+                    knownThreads={threadListModel.byId}
+                    clearSearch={clearSearch}
+                    onOptions={openOptions}
                   />
                 </Suspense>
               </section>
               {showMessages && (
                 <Suspense fallback={<ChatListLoading />}>
                   <ConversationMessageResults
-                  key={query}
-                  query={query}
-                  onUnavailable={retireMessageResults}
-                  precedingSection={titleSection}
+                    key={query}
+                    query={query}
+                    onUnavailable={retireMessageResults}
+                    precedingSection={titleSection}
                   />
                 </Suspense>
               )}
