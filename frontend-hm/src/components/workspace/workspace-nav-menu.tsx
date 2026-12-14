@@ -9,6 +9,8 @@ import {
 } from "lucide-react";
 import {
   createContext,
+  lazy,
+  Suspense,
   useContext,
   useRef,
   useState,
@@ -23,6 +25,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { takeWorkspaceDialogDepth } from "@/components/ui/dialog-history";
 import {
   SidebarMenu,
   SidebarMenuButton,
@@ -33,10 +36,15 @@ import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
 import { isStaticWebsiteOnly } from "@/core/static-mode";
 
-import { AccountExportDialog } from "./account-export-dialog";
 import { ConnectionAttention } from "./connections/attention";
 import { personInitials } from "./person-identity";
 import { useSettingsDialog } from "./settings";
+
+const AccountExportDialog = lazy(() =>
+  import("./account-export-dialog").then(({ AccountExportDialog }) => ({
+    default: AccountExportDialog,
+  })),
+);
 
 const AccountMenuContext = createContext<
   ((trigger: HTMLButtonElement) => void) | null
@@ -52,6 +60,12 @@ export function WorkspaceAccountMenu({ children }: { children: ReactNode }) {
   const triggerRef = useRef<HTMLElement | null>(null);
   const exportTrigger = useRef<HTMLButtonElement>(null);
   const row = "min-h-12 w-full justify-start px-3";
+  const showSettings = (section?: "about") => {
+    const replaceHistoryEntry = takeWorkspaceDialogDepth() > 0;
+    setExportOpen(false);
+    setOpen(false);
+    openSettings(section, triggerRef.current, { replaceHistoryEntry });
+  };
 
   return (
     <AccountMenuContext.Provider
@@ -62,7 +76,13 @@ export function WorkspaceAccountMenu({ children }: { children: ReactNode }) {
       }}
     >
       {children}
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          setOpen(next);
+          if (!next) setExportOpen(false);
+        }}
+      >
         <DialogContent returnFocus={triggerRef} className="md:max-w-[520px]">
           <DialogHeader className="border-b pb-3">
             <DialogTitle>
@@ -79,10 +99,7 @@ export function WorkspaceAccountMenu({ children }: { children: ReactNode }) {
               type="button"
               variant="ghost"
               className={row}
-              onClick={() => {
-                setOpen(false);
-                openSettings(undefined, triggerRef.current);
-              }}
+              onClick={() => showSettings()}
             >
               <Settings2Icon />
               {t.common.settings}
@@ -104,10 +121,7 @@ export function WorkspaceAccountMenu({ children }: { children: ReactNode }) {
               type="button"
               variant="ghost"
               className={row}
-              onClick={() => {
-                setOpen(false);
-                openSettings("about", triggerRef.current);
-              }}
+              onClick={() => showSettings("about")}
             >
               <InfoIcon />
               {t.workspace.about}
@@ -128,13 +142,21 @@ export function WorkspaceAccountMenu({ children }: { children: ReactNode }) {
           </div>
         </DialogContent>
       </Dialog>
-      {exportOpen && (
-        <AccountExportDialog
-          open
-          onOpenChange={setExportOpen}
-          returnFocus={exportTrigger}
-          standaloneHistory
-        />
+      {open && exportOpen && (
+        <Suspense
+          fallback={
+            <p role="status" className="sr-only">
+              {t.common.loading}
+            </p>
+          }
+        >
+          <AccountExportDialog
+            open
+            onOpenChange={setExportOpen}
+            returnFocus={exportTrigger}
+            standaloneHistory
+          />
+        </Suspense>
       )}
     </AccountMenuContext.Provider>
   );

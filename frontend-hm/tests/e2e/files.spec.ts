@@ -32,17 +32,17 @@ test.describe("My files", () => {
     await expect(bar.getByText("Files", { exact: true })).toBeVisible();
     await expect(bar.getByRole("link")).toHaveCount(0);
     await expect(
-      page.getByRole("heading", { name: "My files", exact: true }),
+      page.getByRole("tab", { name: "My files", exact: true, selected: true }),
     ).toBeVisible();
 
-    await page.getByRole("button", { name: "Reports", exact: true }).click();
     await page
-      .getByRole("button", { name: "More actions for " + AUGUST.name })
+      .getByRole("link", { name: "Reports Folder", exact: true })
       .click();
-    const row = page.getByRole("dialog");
+    await page.getByRole("link", { name: new RegExp(AUGUST.name) }).click();
+    const row = page.getByRole("region", { name: AUGUST.name, exact: true });
     await expect(row).toBeVisible({ timeout: 15_000 });
-    await expect(row).toContainText("Reports");
-    await expect(row).toContainText("47.1 KiB");
+    await expect(page).toHaveURL(/folder=Reports&file=Reports%2F/);
+    await expect(row).toContainText("48 KB");
     await expect(row.getByRole("link", { name: "Download" })).toHaveAttribute(
       "href",
       /\/api\/files\/Reports\/.*\?download=true$/,
@@ -55,14 +55,15 @@ test.describe("My files", () => {
     mockLangGraphAPI(page, { threads: [], files: [AUGUST] });
     await installLegacyReportPlugin(page);
     await page.goto("/workspace/files");
-    await page.getByRole("button", { name: "Reports", exact: true }).click();
     await page
-      .getByRole("button", { name: "More actions for " + AUGUST.name })
+      .getByRole("link", { name: "Reports Folder", exact: true })
       .click();
-    const row = page.getByRole("dialog");
+    await page.getByRole("link", { name: new RegExp(AUGUST.name) }).click();
+    const row = page.getByRole("region", { name: AUGUST.name, exact: true });
     await expect(row).toBeVisible();
+    await row.getByRole("button", { name: "More", exact: true }).click();
     await expect(
-      row.getByRole("button", { name: /Delete|Remove/ }),
+      page.getByRole("dialog").getByRole("button", { name: /Delete|Remove/ }),
     ).toHaveCount(0);
   });
 });
@@ -80,13 +81,11 @@ test("same-page Shared navigation and browser history follow the URL", async ({
     }),
   );
   await page.goto("/workspace/files");
-  await page.getByRole("button", { name: "Reports", exact: true }).click();
-  await page
-    .getByRole("button", { name: "More actions for " + AUGUST.name })
-    .click();
+  await page.getByRole("link", { name: "Reports Folder", exact: true }).click();
+  await page.getByRole("link", { name: new RegExp(AUGUST.name) }).click();
   await page.route("**/api/shared/publish", (route) =>
     route.fulfill({
-      status: 200,
+      status: 201,
       contentType: "application/json",
       body: JSON.stringify({
         ...AUGUST,
@@ -96,38 +95,49 @@ test("same-page Shared navigation and browser history follow the URL", async ({
       }),
     }),
   );
-  await page
-    .getByRole("button", { name: "Share with everyone", exact: true })
-    .click();
-  await page.keyboard.press("Escape");
-  await page
-    .getByRole("button", { name: "Open Company shared", exact: true })
-    .click();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: /^Share with everyone/ }).click();
   await expect(
-    page.getByRole("region", { name: "Company shared", exact: true }),
+    page.getByText("Shared with everyone at the company."),
+  ).toBeVisible();
+  await page.getByRole("tab", { name: "Company shared", exact: true }).click();
+  await expect(
+    page.getByRole("tab", {
+      name: "Company shared",
+      exact: true,
+      selected: true,
+    }),
   ).toBeVisible();
   await expect(page).toHaveTitle("Files - HartMesh");
   await page.goBack();
   await expect(
-    page.getByRole("region", { name: "My files", exact: true }),
+    page.getByRole("tab", { name: "My files", exact: true, selected: true }),
   ).toBeVisible();
   await page.goForward();
   await expect(
-    page.getByRole("region", { name: "Company shared", exact: true }),
+    page.getByRole("tab", {
+      name: "Company shared",
+      exact: true,
+      selected: true,
+    }),
   ).toBeVisible();
-  await page.getByRole("link", { name: "My files", exact: true }).click();
+  await page.getByRole("tab", { name: "My files", exact: true }).click();
   await expect(page).toHaveURL(/\/workspace\/files$/);
   await expect(
-    page.getByRole("region", { name: "My files", exact: true }),
+    page.getByRole("tab", { name: "My files", exact: true, selected: true }),
   ).toBeVisible();
-  await page.getByRole("link", { name: "Company shared", exact: true }).click();
+  await page.getByRole("tab", { name: "Company shared", exact: true }).click();
   await expect(page).toHaveURL(/\?tab=shared$/);
   await page.reload();
   await expect(
-    page.getByRole("region", { name: "Company shared", exact: true }),
+    page.getByRole("tab", {
+      name: "Company shared",
+      exact: true,
+      selected: true,
+    }),
   ).toBeVisible();
   await page.evaluate(() => window.history.pushState(null, "", "?tab=unknown"));
   await expect(
-    page.getByRole("region", { name: "My files", exact: true }),
+    page.getByRole("tab", { name: "My files", exact: true, selected: true }),
   ).toBeVisible();
 });

@@ -21,18 +21,10 @@ import { useI18n } from "@/core/i18n/hooks";
 
 import { useBrowserCopy } from "./copy";
 
-/** Every synth the person has access to, each with its two places. */
-function SynthLocations({
-  filter,
-  current,
-}: {
-  filter: string;
-  current?: string;
-}) {
-  const { user } = useAuth(),
-    feature = useAgentInstances(),
-    { t, locale } = useI18n(),
-    copy = useBrowserCopy();
+/** Use the same admitted synth list in the Files tab and location picker. */
+export function useLocationSynths() {
+  const { user } = useAuth();
+  const feature = useAgentInstances();
   const allowed =
     !!user &&
     hasCeiling(user.permissions, "agents:read") &&
@@ -53,6 +45,20 @@ function SynthLocations({
       page.instances.length === SYNTH_PAGE ? offset + SYNTH_PAGE : undefined,
     retry: false,
   });
+  return { allowed, list };
+}
+
+/** Every synth the person has access to, each with its two places. */
+function SynthLocations({
+  filter,
+  current,
+}: {
+  filter: string;
+  current?: string;
+}) {
+  const { t, locale } = useI18n();
+  const copy = useBrowserCopy();
+  const { allowed, list } = useLocationSynths();
   if (!allowed) return null;
   const group = t.synths.list.title;
   const entries = list.isError

@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -11,6 +11,7 @@ import {
   DialogFooter,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { takeWorkspaceDialogDepth } from "@/components/ui/dialog-history";
 import { Input } from "@/components/ui/input";
 import { TelegramInstanceNote } from "@/components/workspace/telegram/instance-controls";
 import { InstanceApiError } from "@/core/agent-instances/api";
@@ -155,7 +156,7 @@ export function DeletedAgentNavigation() {
   const router = useRouter();
   const navigated = useRef<string | undefined>(undefined);
   const applied = actions.lastApplied;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (
       applied?.body.action !== "delete" ||
       typeof applied.result.space_released !== "boolean" ||
@@ -167,7 +168,9 @@ export function DeletedAgentNavigation() {
     const query = new URLSearchParams({ deleted: agent.name });
     if (!applied.result.space_released && !applied.unverified)
       query.set("clearing", "1");
-    router.push(`/workspace/synths?${query}`);
+    const destination = `/workspace/synths?${query}`;
+    if (takeWorkspaceDialogDepth()) router.replace(destination);
+    else router.push(destination);
   }, [applied, router]);
   return null;
 }

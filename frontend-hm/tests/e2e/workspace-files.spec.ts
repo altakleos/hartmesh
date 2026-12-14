@@ -1,0 +1,549 @@
+import { expect, test, type Page } from "@playwright/test";
+
+import { installLegacyReportPlugin } from "./utils/legacy-report-plugin";
+import { mockLangGraphAPI } from "./utils/mock-api";
+import { pressControl } from "./utils/pressable-target";
+
+const testFile = "Budget notes.txt";
+
+function file(path: string, fileNumber = 0) {
+  return {
+    path,
+    name: path.split("/").at(-1)!,
+    size: 4000 + fileNumber,
+    modified: 1730000000 + fileNumber,
+    virtual_path: "/mnt/user-data/files/" + path,
+    url: "/api/files/" + path,
+  };
+}
+
+async function listFiles(page: Page, paths: string[]) {
+  const files = paths.map(file);
+  mockLangGraphAPI(page, { threads: [], files });
+  await installLegacyReportPlugin(page);
+  await page.route("**/api/features", (route) =>
+    route.fulfill({
+      json: {
+        agents_api: { enabled: false },
+        storage_spaces: { enabled: false, state: "off", own: "ready" },
+        file_browser: {
+          versions: [1],
+          storage_mode: "ordinary",
+          operations: { personal: ["select"], shared: ["select"], agent: [] },
+        },
+      },
+    }),
+  );
+  await page.route("**/api/files", (route) =>
+    route.fulfill({ json: { files, count: files.length, truncated: false } }),
+  );
+  await page.route("**/api/files/**", (route) =>
+    route.fulfill({
+      contentType: "text/plain",
+      body: "The example budget is ready.",
+    }),
+  );
+}
+
+test(
+  "moves between places with arrows and browser Back",
+  { tag: ["@phone", "@workspace-smoke"] },
+  async ({ page }) => {
+    await listFiles(page, [testFile]);
+    await page.route("**/api/shared", (route) =>
+      route.fulfill({ json: { files: [], count: 0, truncated: false } }),
+    );
+    await page.goto("/workspace/files?tab=unknown");
+    const personal = page.getByRole("tab", { name: "My files" });
+    const shared = page.getByRole("tab", { name: "Company shared" });
+    const synths = page.getByRole("tab", { name: "Synths" });
+    await expect(personal).toHaveAttribute("aria-selected", "true");
+    await expect(synths).toBeVisible();
+    await expect(page.getByText("Locations", { exact: true })).toHaveCount(0);
+    await expect(
+      page.getByRole("link", { name: new RegExp(testFile) }),
+    ).toBeVisible();
+    await personal.evaluate((element) =>
+      element.focus({ preventScroll: true }),
+    );
+    await page.keyboard.press("ArrowRight");
+    await expect(shared).toBeFocused();
+    await expect(shared).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByText("Nothing is shared yet.")).toBeVisible();
+    await page.goBack();
+    await expect(personal).toHaveAttribute("aria-selected", "true");
+    await pressControl(page, synths);
+    await expect(synths).toHaveAttribute("aria-selected", "true");
+    await expect(
+      page.getByText("Each synth keeps its own files.", { exact: false }),
+    ).toBeVisible();
+  },
+);
+
+test(
+  "restores each folder row when navigating back and lists the location of a search result",
+  { tag: ["@phone", "@workspace-smoke"] },
+  async ({ page }) => {
+    await listFiles(page, [`Projects/North/${testFile}`, "Projects/Other.txt"]);
+    await page.goto("/workspace/files");
+    const first = page.getByRole("link", { name: "Projects Folder" });
+    const second = page.getByRole("link", { name: "North Folder" });
+    await pressControl(page, first);
+    await pressControl(page, second);
+    await expect(
+      page.getByRole("heading", { name: "North", exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("navigation", { name: "Where this folder is" }),
+    ).toBeVisible();
+    await page.goBack();
+    await expect(second).toBeFocused();
+    await page.goBack();
+    await expect(first).toBeFocused();
+    const search = page.getByRole("searchbox", { name: "Search My files" });
+    await search.fill("Budget");
+    const match = page.getByRole("link", { name: /Budget notes/ });
+    await expect(match).toContainText("In Projects › North");
+    await pressControl(page, match);
+    await expect(
+      page.getByRole("region", { name: "Contents of the file" }),
+    ).toContainText("The example budget is ready.");
+    if (page.viewportSize()!.width < 1024) {
+      await expect(
+        page.getByRole("link", { name: "Back to North" }),
+      ).toBeVisible();
+    } else {
+      await expect(
+        page.getByRole("link", { name: "Back to Projects" }),
+      ).toBeVisible();
+      await expect(
+        page
+          .getByRole("navigation", { name: "Where this folder is" })
+          .getByRole("link", { name: "North" }),
+      ).toBeVisible();
+    }
+    await page.goBack();
+    await expect(search).toHaveValue("Budget");
+    await expect(match).toBeFocused();
+    await search.fill("does not exist");
+    await expect(page.getByText(/No file here matches/)).toBeVisible();
+    await page.getByRole("button", { name: "Clear the search" }).click();
+    await expect(search).toHaveValue("");
+    if (page.viewportSize()!.width < 1024) {
+      await search.fill("Budget");
+      await pressControl(page, match);
+      await pressControl(
+        page,
+        page.getByRole("link", { name: "Back to North" }),
+      );
+      await expect(page).toHaveURL(/folder=Projects%2FNorth$/);
+      await expect(
+        page.getByRole("heading", { name: "North", exact: true }),
+      ).toBeVisible();
+    }
+  },
+);
+
+test(
+  "shows the next hundred files and focuses the first newly shown row",
+  { tag: ["@phone", "@workspace-smoke"] },
+  async ({ page }) => {
+    await listFiles(
+      page,
+      Array.from(
+        { length: 250 },
+        (_, index) => `Record ${index.toString().padStart(3, "0")}.txt`,
+      ),
+    );
+    await page.goto("/workspace/files");
+    const rows = page.getByRole("tabpanel").locator("[data-file-control]");
+    await expect(rows).toHaveCount(100);
+    await page.getByRole("button", { name: "Show 100 more" }).click();
+    await expect(rows).toHaveCount(200);
+    await expect(rows.nth(100)).toBeFocused();
+  },
+);
+
+for (const width of [360, 1024, 1280]) {
+  test(
+    `keeps the file inside the product and restores its row at ${width}px`,
+    { tag: "@workspace-smoke" },
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: width === 360 ? 640 : 800 });
+      await listFiles(page, [
+        testFile,
+        ...Array.from({ length: 30 }, (_, i) => `Example ${i}.txt`),
+      ]);
+      await page.goto("/workspace/files");
+      const row = page.getByRole("link", { name: new RegExp(testFile) });
+      await row.evaluate((element) =>
+        element.scrollIntoView({ block: "center" }),
+      );
+      const before = await row.evaluate(
+        (element) => element.closest("[data-file-list-scroll]")?.scrollTop,
+      );
+      await expect(row).toHaveAttribute("href", /\/workspace\/files\?file=/);
+      await pressControl(page, row);
+      const heading = page.getByRole("heading", {
+        name: testFile,
+        exact: true,
+      });
+      await expect(heading).toBeFocused();
+      if (width === 360) {
+        await expect(row).toBeHidden();
+      } else {
+        await expect(row).toHaveAttribute("aria-current", "true");
+        expect(
+          (await page.getByRole("tablist").locator("..").boundingBox())?.width,
+        ).toBe(400);
+      }
+      await page.reload();
+      await expect(heading).toBeVisible();
+      await page.goBack();
+      await expect(row).toBeFocused();
+      await expect
+        .poll(() =>
+          row.evaluate(
+            (element) => element.closest("[data-file-list-scroll]")?.scrollTop,
+          ),
+        )
+        .toBe(before);
+    },
+  );
+}
+
+async function managedWorkspace(page: Page) {
+  await listFiles(page, [testFile]);
+  await page.route("**/api/features", (route) =>
+    route.fulfill({
+      json: {
+        agents_api: { enabled: false },
+        file_browser: {
+          versions: [1],
+          storage_mode: "spaces",
+          operations: {
+            personal: ["select"],
+            shared: ["select", "remove"],
+            agent: [],
+          },
+        },
+        storage_spaces: {
+          enabled: true,
+          state: "ready",
+          own: "ready",
+          user_spaces: true,
+        },
+      },
+    }),
+  );
+  return {
+    ...file(testFile),
+    path: `Filed/${testFile}`,
+    published_by: "Synthetic member",
+    published_by_id: "default",
+    published_at: "2026-10-02T12:00:00Z",
+    from_thread_id: null,
+    can_remove: true,
+    publication_id: "c".repeat(32),
+    revision: "d".repeat(64),
+  };
+}
+
+test(
+  "shares with one press and takes back the exact published copy",
+  { tag: ["@phone", "@workspace-smoke"] },
+  async ({ page }) => {
+    const entry = await managedWorkspace(page);
+    const publications: unknown[] = [],
+      removals: unknown[] = [];
+    await page.route("**/api/shared/publish", (route) => {
+      publications.push(route.request().postDataJSON());
+      return route.fulfill({ status: 201, json: entry });
+    });
+    await page.route("**/api/file-browser/v1/shared/remove", (route) => {
+      removals.push(route.request().postDataJSON());
+      return route.fulfill({ status: 204 });
+    });
+    await page.goto("/workspace/files");
+    await pressControl(
+      page,
+      page.getByRole("link", { name: new RegExp(testFile) }),
+    );
+    const more = page.getByRole("button", { name: "More", exact: true });
+    await pressControl(page, more);
+    const share = page
+      .getByRole("dialog", { name: testFile, exact: true })
+      .getByRole("button", { name: /^Share with everyone/ });
+    await expect(share).toBeVisible();
+    await page.goBack();
+    await expect(share).toHaveCount(0);
+    await expect(more).toBeFocused();
+    await expect(page).toHaveURL(/file=/);
+    await pressControl(page, more);
+    await pressControl(page, share);
+    await expect(
+      page.getByText("Shared with everyone at the company.", { exact: true }),
+    ).toBeVisible();
+    const undo = page.getByRole("button", { name: "Undo", exact: true });
+    await expect(undo).toBeFocused();
+    expect(publications).toHaveLength(1);
+    await pressControl(page, undo);
+    await expect(
+      page.getByText("No longer shared with everyone.", { exact: true }),
+    ).toBeVisible();
+    expect(removals).toEqual([
+      {
+        path: entry.path,
+        expected_revision: entry.revision,
+        expected_publication_id: entry.publication_id,
+        operation_id: expect.stringMatching(/^[0-9a-f]{32}$/),
+      },
+    ]);
+  },
+);
+
+test(
+  "keeps the sharing receipt without Undo when it lacks a revision",
+  { tag: ["@phone", "@workspace-smoke"] },
+  async ({ page }) => {
+    const entry = await managedWorkspace(page);
+    let attempts = 0;
+    await page.route("**/api/shared/publish", (route) => {
+      attempts += 1;
+      return route.fulfill({ status: 201, json: { ...entry, revision: null } });
+    });
+    await page.goto("/workspace/files");
+    await pressControl(
+      page,
+      page.getByRole("link", { name: new RegExp(testFile) }),
+    );
+    const more = page.getByRole("button", { name: "More", exact: true });
+    await pressControl(page, more);
+    const dialog = page.getByRole("dialog", { name: testFile, exact: true });
+    await pressControl(
+      page,
+      dialog.getByRole("button", { name: /^Share with everyone/ }),
+    );
+    await expect(dialog).toBeHidden();
+    const receipt = page
+      .getByRole("status")
+      .filter({ hasText: "Shared with everyone at the company." });
+    await expect(receipt).toBeVisible();
+    await expect(
+      receipt.getByRole("button", { name: "Undo", exact: true }),
+    ).toHaveCount(0);
+    await expect(more).toBeFocused();
+    expect(attempts).toBe(1);
+  },
+);
+
+test(
+  "shows a refused share inside the open sheet",
+  { tag: ["@phone", "@workspace-smoke"] },
+  async ({ page }) => {
+    await managedWorkspace(page);
+    let attempts = 0;
+    await page.route("**/api/shared/publish", (route) => {
+      attempts += 1;
+      return route.fulfill({
+        status: attempts === 1 ? 503 : 507,
+        json: {
+          detail: {
+            code: attempts === 1 ? "unavailable" : "files-full",
+            message: "Private server diagnostic",
+          },
+        },
+      });
+    });
+    await page.goto("/workspace/files");
+    await pressControl(
+      page,
+      page.getByRole("link", { name: new RegExp(testFile) }),
+    );
+    await pressControl(
+      page,
+      page.getByRole("button", { name: "More", exact: true }),
+    );
+    const menu = page.getByRole("dialog", { name: testFile, exact: true });
+    await pressControl(
+      page,
+      menu.getByRole("button", { name: /^Share with everyone/ }),
+    );
+    const retry = menu.getByRole("button", { name: "Try again" });
+    await expect(
+      menu
+        .getByRole("alert")
+        .getByText("The file could not be shared, and nothing was changed.", {
+          exact: true,
+        }),
+    ).toBeVisible();
+    await pressControl(page, retry);
+    await expect(menu.getByRole("alert")).toContainText(/full/i);
+    await expect(retry).toHaveCount(0);
+    await expect(menu).not.toContainText("Private server diagnostic");
+    expect(attempts).toBe(2);
+  },
+);
+
+test(
+  "Back closes a removal question and confirming returns to the next row",
+  { tag: ["@phone", "@workspace-smoke"] },
+  async ({ page }) => {
+    const published = await managedWorkspace(page);
+    const first = { ...published, path: testFile };
+    const second = {
+      ...first,
+      ...file("Next file.txt"),
+      modified: first.modified - 1,
+      can_remove: false,
+      publication_id: "a".repeat(32),
+    };
+    let files = [first, second];
+    let removals = 0;
+    await page.route("**/api/shared", (route) =>
+      route.fulfill({ json: { files, count: files.length, truncated: false } }),
+    );
+    await page.route("**/api/shared/**", (route) =>
+      route.fulfill({ contentType: "text/plain", body: "Shared budget." }),
+    );
+    await page.route("**/api/file-browser/v1/shared/selection?**", (route) =>
+      route.fulfill({ json: first }),
+    );
+    await page.route("**/api/file-browser/v1/shared/remove", (route) => {
+      removals += 1;
+      files = [second];
+      return route.fulfill({ status: 204 });
+    });
+    await page.goto("/workspace/files?tab=shared");
+    const firstRow = page.getByRole("link", { name: new RegExp(testFile) });
+    await pressControl(page, firstRow);
+    const more = page.getByRole("button", { name: "More", exact: true });
+    const confirmation = page.getByRole("dialog", {
+      name: "Remove this file from Company shared?",
+    });
+    async function ask() {
+      await pressControl(page, more);
+      await pressControl(
+        page,
+        page.getByRole("button", { name: /^Remove from Company shared/ }),
+      );
+      await expect(
+        confirmation.getByRole("button", { name: "Cancel", exact: true }),
+      ).toBeFocused();
+    }
+    await ask();
+    await page.keyboard.press("Escape");
+    await expect(confirmation).toHaveCount(0);
+    await expect(more).toBeFocused();
+    await ask();
+    await page.goBack();
+    await expect(confirmation).toHaveCount(0);
+    await expect(more).toBeFocused();
+    expect(removals).toBe(0);
+    await ask();
+    await pressControl(
+      page,
+      confirmation.getByRole("button", { name: "Remove", exact: true }),
+    );
+    await expect(firstRow).toHaveCount(0);
+    await expect(
+      page.getByRole("link", { name: /Next file.txt/ }),
+    ).toBeFocused();
+    expect(removals).toBe(1);
+  },
+);
+
+for (const status of [409, 503]) {
+  test(
+    `a refused removal closes the question and returns focus (${status})`,
+    { tag: ["@phone", "@workspace-smoke"] },
+    async ({ page }) => {
+      const entry = { ...(await managedWorkspace(page)), path: testFile };
+      let attempts = 0;
+      await page.route("**/api/shared", (route) =>
+        route.fulfill({ json: { files: [entry], count: 1, truncated: false } }),
+      );
+      await page.route("**/api/file-browser/v1/shared/selection?**", (route) =>
+        route.fulfill({ json: entry }),
+      );
+      await page.route("**/api/file-browser/v1/shared/remove", (route) => {
+        attempts += 1;
+        return route.fulfill({
+          status,
+          json: { detail: "Private server diagnostic" },
+        });
+      });
+      await page.goto("/workspace/files?tab=shared");
+      await pressControl(
+        page,
+        page.getByRole("link", { name: new RegExp(testFile) }),
+      );
+      const more = page.getByRole("button", { name: "More", exact: true });
+      await pressControl(page, more);
+      await pressControl(
+        page,
+        page.getByRole("button", { name: /^Remove from Company shared/ }),
+      );
+      const dialog = page.getByRole("dialog", {
+        name: "Remove this file from Company shared?",
+      });
+      await pressControl(
+        page,
+        dialog.getByRole("button", { name: "Remove", exact: true }),
+      );
+      await expect(dialog).toBeHidden();
+      await expect(
+        page.getByText(
+          `“${testFile}” could not be removed from Company shared. Try again.`,
+          { exact: true },
+        ),
+      ).toBeVisible();
+      await expect(page.getByText("Private server diagnostic")).toHaveCount(0);
+      await expect(more).toBeFocused();
+      expect(attempts).toBe(1);
+      await page.goBack();
+      await expect(
+        page.getByRole("link", { name: new RegExp(testFile) }),
+      ).toBeVisible();
+    },
+  );
+}
+
+test(
+  "draws a stored PDF and reads both pages inside the workspace",
+  { tag: ["@phone", "@workspace-smoke"] },
+  async ({ page }) => {
+    const name = "January plan.pdf";
+    await listFiles(page, [name]);
+    await page.route("**/api/files/January%20plan.pdf", (route) =>
+      route.fulfill({
+        contentType: "application/pdf",
+        path: "tests/fixtures/workspace-preview.pdf",
+      }),
+    );
+    await page.goto("/workspace/files");
+    await pressControl(page, page.getByRole("link", { name: /^January plan/ }));
+    const preview = page.getByRole("region", { name: "Contents of the file" });
+    const canvas = preview.locator("canvas");
+    await expect(canvas).toBeVisible();
+    await expect(
+      preview.getByText("Budget overview", { exact: true }),
+    ).toBeVisible();
+    await expect(preview.getByText("Page 1 of 2")).toBeVisible();
+    const next = preview.getByRole("button", {
+      name: "Next page",
+      exact: true,
+    });
+    await next.evaluate((button) => button.focus({ preventScroll: true }));
+    await page.keyboard.press("Enter");
+    await expect(
+      preview.getByText("Review schedule", { exact: true }),
+    ).toBeVisible();
+    await expect(preview.getByText("Page 2 of 2")).toBeVisible();
+    expect(
+      await canvas.evaluate((element: HTMLCanvasElement) => element.width),
+    ).toBeGreaterThan(0);
+    await expect(page.getByRole("link", { name: "Download" })).toBeVisible();
+    expect(page.context().pages()).toHaveLength(1);
+  },
+);

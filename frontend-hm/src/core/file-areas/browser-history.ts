@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useFileActionLifetime } from "./file-action-lifetime";
 import type { FileListOrder } from "./selection";
@@ -37,14 +37,19 @@ export function useBrowserHistory(
   folder: string,
   ready = true,
   searchMode?: boolean,
+  defaultOrder: FileListOrder = "name",
 ) {
   const { signal } = useFileActionLifetime();
+  const defaultView = useMemo(
+    () => ({ ...initial, order: defaultOrder }),
+    [defaultOrder],
+  );
   const scope = JSON.stringify([source, grant, folder]);
   const entry = useRef<string>("");
   const container = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const [view, setView] = useState<ViewState>(initial);
-  const value = useRef<ViewState>(initial);
+  const [view, setView] = useState<ViewState>(defaultView);
+  const value = useRef<ViewState>(defaultView);
   const restore = useRef(false);
   const restoreFocus = useRef(false);
   const readEntry = useCallback(() => {
@@ -64,7 +69,7 @@ export function useBrowserHistory(
       typeof key === "string" && previous?.scope === scope
         ? key
         : crypto.randomUUID();
-    const next = previous?.scope === scope ? previous.value : initial;
+    const next = previous?.scope === scope ? previous.value : defaultView;
     map.set(entry.current, { source, grant, scope, value: next });
     if (map.size > 200) map.delete(map.keys().next().value!);
     history.replaceState(
@@ -74,7 +79,7 @@ export function useBrowserHistory(
     value.current = next;
     setView(next);
     restore.current = true;
-  }, [source, grant, scope, signal]);
+  }, [source, grant, scope, signal, defaultView]);
   useLayoutEffect(() => {
     const href = window.location.href;
     readEntry();
@@ -125,7 +130,10 @@ export function useBrowserHistory(
           ),
         ).find((el) => el.dataset.fileControl === active)
       : undefined;
-    if (restoreFocus.current) {
+    if (
+      restoreFocus.current &&
+      document.activeElement?.getAttribute("role") !== "tab"
+    ) {
       (target ?? heading.current)?.focus({ preventScroll: true });
     }
     container.current.scrollTop = value.current.scroll;

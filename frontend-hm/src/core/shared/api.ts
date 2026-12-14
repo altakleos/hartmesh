@@ -32,6 +32,7 @@ export interface SharedFileInfo {
   url: string;
   /** Who published it; a file an operator placed by hand has nobody. */
   published_by: string | null;
+  published_by_id?: string | null;
   /** ISO-8601, when there is a record. */
   published_at: string | null;
   from_thread_id: string | null;

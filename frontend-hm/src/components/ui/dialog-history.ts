@@ -2,10 +2,13 @@
 
 import {
   createContext,
+  createElement,
   useContext,
   useId,
   useLayoutEffect,
   useRef,
+  useState,
+  type ReactNode,
 } from "react";
 
 export const DialogHistory = createContext<{
@@ -13,6 +16,48 @@ export const DialogHistory = createContext<{
   top: () => string | undefined;
   contains: (layer: string) => boolean;
 } | null>(null);
+
+const WORKSPACE_LAYERS = "workspaceDialogLayers";
+
+function workspaceLayers(): string[] {
+  const stored: unknown = window.history.state?.[WORKSPACE_LAYERS];
+  return Array.isArray(stored)
+    ? stored.filter((id): id is string => typeof id === "string")
+    : [];
+}
+
+const workspaceHistory = {
+  open(layer: string) {
+    window.history.pushState(
+      {
+        ...window.history.state,
+        [WORKSPACE_LAYERS]: [...workspaceLayers(), layer],
+      },
+      "",
+    );
+  },
+  top: () => workspaceLayers().at(-1),
+  contains: (layer: string) => workspaceLayers().includes(layer),
+};
+
+export function WorkspaceDialogHistory({ children }: { children: ReactNode }) {
+  return createElement(
+    DialogHistory.Provider,
+    { value: workspaceHistory },
+    children,
+  );
+}
+
+/** Let a route action consume the active dialog entries without a second Back. */
+export function takeWorkspaceDialogDepth() {
+  const depth = workspaceLayers().length;
+  if (depth) {
+    const state = { ...window.history.state };
+    delete state[WORKSPACE_LAYERS];
+    window.history.replaceState(state, "");
+  }
+  return depth;
+}
 
 const STANDALONE_LAYER = "workspaceDialogLayer";
 const standaloneHistory = {
@@ -30,13 +75,16 @@ const standaloneHistory = {
   },
 };
 
-export function useDialogHistory(
+function useDialogHistory(
   open: boolean | undefined,
   onClose: ((open: boolean) => void) | undefined,
   standalone = false,
+  enabled = true,
 ) {
   const provided = useContext(DialogHistory);
-  const context = provided ?? (standalone ? standaloneHistory : null);
+  const context = enabled
+    ? (provided ?? (standalone ? standaloneHistory : null))
+    : null;
   const layer = useId();
   const activation = useRef(0);
   const close = useRef(onClose);
@@ -46,6 +94,7 @@ export function useDialogHistory(
   useLayoutEffect(() => {
     if (!context || !open) return;
     const sequence = ++activation.current;
+    const address = window.location.href;
     if (!context.contains(layer)) context.open(layer);
     let popped = false;
     const onPop = () => {
@@ -62,6 +111,7 @@ export function useDialogHistory(
         if (
           activation.current === sequence &&
           !popped &&
+          window.location.href === address &&
           context.top() === layer
         ) {
           window.history.back();
@@ -69,4 +119,28 @@ export function useDialogHistory(
       });
     };
   }, [context, layer, open]);
+}
+
+/** Keep the Radix open state and its history entry in agreement. */
+export function useDialogOpen({
+  open,
+  defaultOpen,
+  onOpenChange,
+  standaloneHistory,
+  historyEntry,
+}: {
+  open?: boolean;
+  defaultOpen?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  standaloneHistory?: boolean;
+  historyEntry?: boolean;
+}) {
+  const [localOpen, setLocalOpen] = useState(defaultOpen ?? false);
+  const visible = open ?? localOpen;
+  const change = (next: boolean) => {
+    if (open === undefined) setLocalOpen(next);
+    onOpenChange?.(next);
+  };
+  useDialogHistory(visible, change, standaloneHistory, historyEntry);
+  return { open: visible, onOpenChange: change };
 }
