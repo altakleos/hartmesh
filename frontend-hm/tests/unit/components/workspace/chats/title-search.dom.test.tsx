@@ -282,7 +282,7 @@ it("shows both groups and safely marks snippets, including separate hits in the 
   expect(
     await within(titles).findByRole("link", { name: /Older title/ }),
   ).toBeTruthy();
-  const section = screen.getByRole("region", { name: "Messages" });
+  const section = await screen.findByRole("region", { name: "Messages" });
   const row = await within(section).findByRole("button", {
     name: /We discussed <April>/,
   });
