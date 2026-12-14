@@ -149,3 +149,68 @@ async def test_native_import_captures_the_assigned_source_and_rechecks_in_the_ho
         assert (await client.get("/test-bound-files")).json() is None
         assert (await client.post("/test-bound-copy")).json() is None
         assert not charged.exists()
+
+
+@pytest.mark.asyncio
+async def test_personal_file_copy_uses_the_callers_managed_space_and_existing_limits(feature_app):
+    from test_storage_feature_routes import THREAD
+
+    from app.gateway.deps import get_config
+
+    client, app, files, catalog, base, alice, bob, _ = feature_app
+    native_request(app)
+    app.include_router(conversation_files.router)
+    owner = str(alice.id)
+    personal = next(space for space in await files.registry.list(actor=PrincipalRef("human", owner)) if space.custody.kind == "personal")
+    async with files.registry._sf() as session:
+        backing = await session.get(SpaceBackingRow, personal.backing_handle)
+    root = catalog.verified[backing.slot_id].data_path / "files"
+    root.mkdir(exist_ok=True)
+    folder = root / "Notes"
+    folder.mkdir()
+    source = folder / "example.txt"
+    source.write_bytes(b"synthetic notes")
+    elsewhere = base.ensure_user_files_dir(str(bob.id)) / "private.txt"
+    elsewhere.write_bytes(b"another person's file")
+    (root / "file-link").symlink_to(elsewhere)
+    (root / "dir-link").symlink_to(elsewhere.parent, target_is_directory=True)
+    app.state.thread_store.get = AsyncMock(return_value={"thread_id": THREAD, "user_id": owner, "incarnation": "existing"})
+    app.dependency_overrides[get_config] = lambda: SimpleNamespace(uploads={})
+
+    url = f"/api/threads/{THREAD}/uploads/from-conversation"
+
+    async def attach(path):
+        return await client.post(url, json={"source": {"kind": "my_file", "path": path}})
+
+    response = await attach("Notes/example.txt")
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["filename"] == "example.txt"
+    assert data["source"] == {"kind": "my_file", "path": "Notes/example.txt"}
+    assert data["size"] == len(b"synthetic notes")
+    assert data["sha256"] == hashlib.sha256(b"synthetic notes").hexdigest()
+    assert data["virtual_path"] == "/mnt/user-data/uploads/example.txt"
+    assert "path" not in data
+    destination = root.parent / "conversations" / THREAD / "user-data" / "uploads" / "example.txt"
+    assert source.read_bytes() == destination.read_bytes() == b"synthetic notes"
+    source.write_bytes(b"new text")
+    assert destination.read_bytes() == b"synthetic notes"
+    source.unlink()
+    assert destination.read_bytes() == b"synthetic notes"
+
+    for path in ("private.txt", "Notes/example.txt", "Notes", "file-link", "dir-link/private.txt", "../private.txt", str(elsewhere)):
+        response = await attach(path)
+        assert response.status_code == 404, response.text
+        assert response.json() == {"detail": "Conversation or file is unavailable"}
+
+    source.write_bytes(b"exceeds four bytes")
+    app.dependency_overrides[get_config] = lambda: SimpleNamespace(uploads=SimpleNamespace(max_file_size=4))
+    response = await attach("Notes/example.txt")
+    assert response.status_code == 413, response.text
+    assert response.json() == {"detail": "File exceeds the attachment limit"}
+    assert destination.read_bytes() == b"synthetic notes"
+
+    app.state.storage_spaces = None
+    response = await attach("Notes/example.txt")
+    assert response.status_code == 503, response.text
+    assert response.json()["detail"]["code"] == "storage-unavailable"

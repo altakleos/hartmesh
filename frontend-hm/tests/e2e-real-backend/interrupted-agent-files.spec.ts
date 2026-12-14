@@ -335,6 +335,10 @@ test("a check can see no record while the first upload is committing, then recov
     }
   });
   await files(page);
+  // Keep the automatic follow-up from racing the manual retry under load.
+  const now = Date.now();
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(now + 1_000);
   await page
     .locator('input[type="file"]')
     .first()
@@ -343,11 +347,26 @@ test("a check can see no record while the first upload is committing, then recov
       mimeType: "text/plain",
       buffer: Buffer.from("committed once"),
     });
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(50);
+      return checks.at(-1);
+    })
+    .toBe("unknown");
   await expect(page.getByText("No result is recorded yet.")).toBeVisible();
   expect(checks).toEqual(["unknown"]);
   await request.post(gateway.origin + "/test/commit", { headers: cookie });
   expect((await mutation!)?.ok()).toBeTruthy();
-  await page.getByRole("button", { name: "Check again" }).click();
+  const checkAgain = page.getByRole("button", { name: "Check again" });
+  await checkAgain.focus();
+  await expect(checkAgain).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(50);
+      return checks.at(-1);
+    })
+    .toBe("complete");
   await expect(page.getByText("Saved in Researcher's files")).toBeVisible();
   expect(writes).toBe(1);
   expect(checks.at(-1)).toBe("complete");

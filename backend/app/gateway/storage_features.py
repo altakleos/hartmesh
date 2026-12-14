@@ -50,7 +50,7 @@ def current_feature_service(request, namespace):
     return _installed(request, namespace)[0]
 
 
-def storage_feature(namespace, *, write=False, selected_remove=False, workflow_name=None, export=False):
+def storage_feature(namespace, *, write=False, selected_remove=False, workflow_name=None, export=False, personal_publications=False):
     """HTTP parsing/legacy permission guards run before this feature boundary."""
 
     def decorate(function):
@@ -93,6 +93,17 @@ def storage_feature(namespace, *, write=False, selected_remove=False, workflow_n
                         permission = Permission.READ | Permission.EXPORT if export or (write and service.host_written) else Permission.WRITE if write else Permission.READ
                         requests = {space.id: (permission, space.generation)}
                         associations = {namespace: space.id}
+                        if personal_publications:
+                            # A personal file list still works when Company shared is not admitted.
+                            try:
+                                shared_service, shared_entry = _installed(request, "hm.shared")
+                                if (await asyncio.to_thread(plugin_settings, *shared_entry))["enabled"]:
+                                    shared_space = await shared_service.resource()
+                                    if shared_space.status == "active" and shared_space.permissions & Permission.READ:
+                                        requests[shared_space.id] = (Permission.READ, shared_space.generation)
+                                        associations["hm.shared"] = shared_space.id
+                            except (HTTPException, SpaceDenied, MissingFeatureResource, BackingUnavailable):
+                                pass
                         body = bound.arguments.get("body")
                         operation_id = body.operation_id if selected_remove else uuid.uuid4().hex
                         if native is not None:

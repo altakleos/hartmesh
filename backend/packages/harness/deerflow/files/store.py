@@ -74,6 +74,10 @@ def supports_descriptor_reads() -> bool:
     return bool(_DIR_FD and _O_NOFOLLOW)
 
 
+class FileRevisionMismatch(Exception):
+    """The observed file is no longer the one selected for removal."""
+
+
 class SafeFileAccessUnavailable(StoreError):
     """The host cannot provide the descriptor semantics required for safe reads."""
 
@@ -271,17 +275,22 @@ class _DirWalk:
         os.close(self.fd)
 
 
-def delete_under(root: Path, path: str) -> None:
+def delete_under(root: Path, path: str, *, expected_revision: str | None = None) -> None:
     """Remove one regular file. Folders stay; a missing file raises ``FileNotFoundError``."""
+    from deerflow.spaces.workflows import mark_effect
+
     relative = normalize_relative_path(path)
     *folders, name = relative.split("/")
-    if not _DIR_FD:
-        actual = _refuse_links_along(root, relative)
-        metadata = os.lstat(actual)
+
+    def check(metadata):
         if not stat.S_ISREG(metadata.st_mode):
             raise StoreError(f"Not a file: {path}")
-        from deerflow.spaces.workflows import mark_effect
+        if expected_revision is not None and selected_revision(relative, metadata) != expected_revision:
+            raise FileRevisionMismatch("The selected file changed before removal")
 
+    if not _DIR_FD:
+        actual = _refuse_links_along(root, relative)
+        check(os.lstat(actual))
         mark_effect()
         os.unlink(actual)
         return
@@ -289,11 +298,7 @@ def delete_under(root: Path, path: str) -> None:
     try:
         for folder in folders:
             walk.descend(folder, create=False, mode=0o777)
-        metadata = os.stat(name, dir_fd=walk.fd, follow_symlinks=False)
-        if not stat.S_ISREG(metadata.st_mode):
-            raise StoreError(f"Not a file: {path}")
-        from deerflow.spaces.workflows import mark_effect
-
+        check(os.stat(name, dir_fd=walk.fd, follow_symlinks=False))
         mark_effect()
         os.unlink(name, dir_fd=walk.fd)
     finally:
@@ -442,13 +447,15 @@ def _staged_copy(parent_fd: int) -> Iterator[tuple[int, int]]:
             logger.warning("Could not remove staging directory %s", staging, exc_info=True)
 
 
-def _publish_exclusive(stage_fd: int, parent_fd: int, safe_name: str) -> str:
+def _publish_exclusive(stage_fd: int, parent_fd: int, safe_name: str, before_name=None) -> str:
     """Atomically give a finished copy its next free name, without overwriting."""
     from deerflow.uploads.manager import claim_unique_filename
 
     seen = set(os.listdir(parent_fd))
     while True:
         candidate = claim_unique_filename(safe_name, seen)
+        if before_name is not None:
+            before_name(candidate)
         try:
             os.link("data", candidate, src_dir_fd=stage_fd, dst_dir_fd=parent_fd, follow_symlinks=False)
             return candidate
@@ -479,7 +486,7 @@ def _private_control(root: Path, control_root: Path, root_fd: int) -> int:
         raise
 
 
-def copy_into(root: Path, source: Path, *, name: str, folder: str | None, folder_mode: int, file_mode: int, control_root: Path | None = None) -> StoredFile:
+def copy_into(root: Path, source: Path, *, name: str, folder: str | None, folder_mode: int, file_mode: int, control_root: Path | None = None, before_name=None) -> StoredFile:
     """Copy *source*'s exact bytes under *root* as *name* in *folder*.
 
     A name that already exists is kept: the copy takes the next free
@@ -523,7 +530,8 @@ def copy_into(root: Path, source: Path, *, name: str, folder: str | None, folder
                 sha256 = _copy_bytes(source_fd, target_fd)
                 os.fchmod(target_fd, file_mode)
                 metadata = os.fstat(target_fd)
-                candidate = _publish_exclusive(stage_fd, walk.fd, safe_name)
+                remember = None if before_name is None else lambda leaf: before_name(relative_dir + leaf, metadata, sha256)
+                candidate = _publish_exclusive(stage_fd, walk.fd, safe_name, remember)
         finally:
             if control_fd is not None:
                 os.close(control_fd)

@@ -233,7 +233,7 @@ async def test_the_same_bytes_in_another_folder_are_a_new_publication(paths: Pat
 
 
 @pytest.mark.anyio
-async def test_a_file_shared_then_changed_is_shared_again_beside_the_old_one(paths: Paths, repo) -> None:
+async def test_a_file_shared_then_changed_replaces_the_old_copy(paths: Paths, repo) -> None:
     client, user = _client(repo)
     source = _own_file(paths, user, "august.pdf", b"%PDF august v1")
 
@@ -244,9 +244,12 @@ async def test_a_file_shared_then_changed_is_shared_again_beside_the_old_one(pat
         assert two.status_code == 201, two.text
 
     assert one["path"] == "august.pdf"
-    assert two.json()["path"] == "august_1.pdf"
-    assert (paths.shared_dir() / "august.pdf").read_bytes() == b"%PDF august v1"
-    assert (paths.shared_dir() / "august_1.pdf").read_bytes() == b"%PDF august v2"
+    assert two.json()["path"] == "august.pdf"
+    assert two.json()["replaced_publication_id"] == one["publication_id"]
+    assert [entry.name for entry in _shared_disk_entries(paths.shared_dir())] == ["august.pdf"]
+    assert (paths.shared_dir() / "august.pdf").read_bytes() == b"%PDF august v2"
+    old = await repo.publication(one["publication_id"])
+    assert old["removed_by"] == str(user.id) and old["removed_at"] is not None
 
 
 @pytest.mark.anyio
@@ -965,3 +968,44 @@ async def test_conversation_sharing_follows_presented_bytes_and_keeps_the_public
         result = owner_client.delete(f"/api/shared/{target['path']}", params={"expected_publication_id": target["publication_id"]})
         assert result.status_code == 200, result.text
         assert owner_client.get(url).json() == {"files": []}
+
+
+@pytest.mark.anyio
+async def test_shared_file_attribution_keeps_the_id_but_hides_a_released_address(paths, repo, monkeypatch):
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.gateway.routers import file_browser
+
+    publisher_client, publisher = _client(repo)
+    observer, colleague = _client(repo, _user("observer"))
+    observer.app.include_router(file_browser.router)
+    monkeypatch.setattr("deerflow.config.paths._paths", paths)
+    repo_lookup = AsyncMock(return_value=publisher)
+    monkeypatch.setattr(shared_router, "get_user_repo", lambda: SimpleNamespace(get_user_by_id=repo_lookup))
+    source = _own_file(paths, publisher, "notes.txt", b"note")
+    made = publisher_client.post("/api/shared/publish", json={"path": source})
+    assert made.status_code == 201, made.text
+    assert made.json()["published_by"] == publisher.email
+
+    repo_lookup.return_value = publisher.model_copy(update={"email": "archived-fake@released.example", "released_at": datetime.now(UTC)})
+    other = _own_file(paths, colleague, "notes.txt", b"note")
+    repeated = observer.post("/api/shared/publish", json={"path": other})
+    assert repeated.status_code == 200 and "@released." not in repeated.text
+    date = made.json()["published_at"]
+    prefix = "/api/file-browser/v1/shared"
+    (paths.shared_dir() / "manual.txt").write_bytes(b"operator file")
+    for response, key in [(observer.get("/api/shared"), "files"), (observer.get(prefix + "/folder"), "files")]:
+        assert response.status_code == 200 and "@released." not in response.text
+        rows = {row["path"]: row for row in response.json()[key]}
+        assert rows["manual.txt"]["published_by_id"] is None
+        assert rows["notes.txt"]["published_by"] is None
+        assert rows["notes.txt"]["published_by_id"] == str(publisher.id)
+        assert datetime.fromisoformat(rows["notes.txt"]["published_at"]) == datetime.fromisoformat(date)
+    assert repeated.json()["published_by"] is None
+    assert repeated.json()["published_by_id"] == made.json()["published_by_id"] == str(publisher.id)
+    selection = observer.get(prefix + "/selection", params={"path": "notes.txt"})
+    assert selection.status_code == 200 and "@released." not in selection.text
+    assert selection.json()["published_by_id"] == str(publisher.id)
+    assert selection.json()["published_at"] == date

@@ -51,6 +51,8 @@ async def test_managed_remove_and_replay_leave_later_publication_alone(feature_a
     assert duplicate.status_code == 200 and not duplicate.json().get("revision")
     selected = (await client.get(ROUTE + "/selection", params={"path": path.name})).json()
     assert selected["can_remove"] and selected["publication_id"] == receipt["publication_id"]
+    assert selected["published_by_id"] == str(alice.id)
+    assert selected["published_at"] == receipt["published_at"]
     assert selected["revision"] == receipt["revision"]
     body = remove_body(selected)
     missing = dict(body)
@@ -152,7 +154,7 @@ async def test_ordinary_worker_withholds_selected_writes(paths, repo):
     published = client.post("/api/shared/publish", json={"path": source})
     assert published.status_code == 201 and not published.json().get("revision")
     selected = client.get(ROUTE + "/selection", params={"path": "paper.txt"})
-    assert selected.status_code == 200 and not selected.json()["can_remove"] and "publication_id" not in selected.json()
+    assert selected.status_code == 200 and selected.json()["can_remove"] and selected.json()["publication_id"] == published.json()["publication_id"]
     operation = remove_body({**selected.json(), "publication_id": published.json()["publication_id"]})
     assert client.post(ROUTE + "/remove", json=operation).status_code == 501
     assert (paths.shared_dir() / "paper.txt").read_bytes() == b"ordinary copy"

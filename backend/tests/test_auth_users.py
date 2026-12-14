@@ -131,7 +131,11 @@ def test_provider_name_follows_sign_in_and_is_removed_when_the_seat_is_released(
     account_command("release-seat", person)
     released = asyncio.run(get_user_repo().get_user_by_id(str(person.id)))
     assert released.released_at is not None and released.display_name is None and released.display_name_search is None
-    assert directory_entry(person)["name"] is None
+    client.cookies.clear()
+    client.cookies.update(directory_session)
+    lookup = client.get("/api/v1/auth/users", params={"ids": str(person.id)})
+    assert lookup.status_code == 200 and lookup.json() == {"users": []}
+    assert "@released." not in lookup.text
 
 
 def test_query_returns_active_accounts_by_prefix_when_registration_is_closed(directory_client, monkeypatch):
@@ -177,7 +181,7 @@ def test_prefix_wildcards_and_escape_are_literal(directory_client, literal):
     assert [u["id"] for u in response.json()["users"]] == expected
 
 
-def test_ids_also_return_deactivated_accounts_marked_inactive_and_omit_unknown_ids(directory_client):
+def test_ids_keep_disabled_accounts_but_omit_released_and_unknown_ids(directory_client):
     client, _config = directory_client
     disabled, released, active = people("disabled@example.com", "released@example.com", "active@example.com")
     account_command("disable", disabled)
@@ -187,9 +191,10 @@ def test_ids_also_return_deactivated_accounts_marked_inactive_and_omit_unknown_i
     response = client.get("/api/v1/auth/users", params=params)
     assert response.status_code == 200, response.text
     users = {user["id"]: user for user in response.json()["users"]}
-    assert set(users) == {str(p.id) for p in (disabled, released, active)}
+    assert set(users) == {str(p.id) for p in (disabled, active)}
     assert users[str(active.id)]["active"] is True
-    assert users[str(disabled.id)]["active"] is users[str(released.id)]["active"] is False
+    assert users[str(disabled.id)]["active"] is False
+    assert "@released." not in response.text
     assert all(set(user) == {"id", "email", "name", "active"} for user in users.values())
     response = client.get("/api/v1/auth/users", params={"query": "disabled@"})
     assert response.status_code == 200 and response.json() == {"users": []}

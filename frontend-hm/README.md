@@ -155,6 +155,32 @@ src/
 | `pnpm typecheck`    | Run TypeScript type checking          |
 | `pnpm check`        | Run both lint and typecheck           |
 
+## Full storage browser test
+
+The test sends Save to My files, Share with everyone and attachment upload
+requests to the real Gateway handlers over HTTP. Its disposable managed volume
+is backed by a 32 MiB tmpfs. The fixture needs a Linux mount and the installed
+backend test dependencies. From the repository root, start it in a container.
+
+```bash
+docker run --rm --network host --tmpfs /storage-proof:size=32m,mode=1777 \
+  -v "$PWD:/component:ro" -w /component/backend \
+  -e PYTHONPATH=/component/backend:/component/backend/tests:/component/backend/packages/harness:/component/backend/packages/extension-api \
+  -e UV_PROJECT_ENVIRONMENT=/tmp/storage-test-env \
+  ghcr.io/astral-sh/uv:python3.12-bookworm-slim \
+  uv run --locked --group dev pytest -q -s -p no:cacheprovider \
+    tests/fixtures/storage_refusal_server.py -k sqlite --basetemp /storage-proof/pytest
+```
+
+Once `http://127.0.0.1:3420/health` responds, run from `frontend-hm` with
+the Playwright browser dependencies installed:
+
+```bash
+pnpm exec playwright test -c playwright.storage-refusal.config.ts
+```
+
+Stop the fixture container when finished.
+
 ## Development Notes
 
 - Uses pnpm workspaces (see `packageManager` in package.json)

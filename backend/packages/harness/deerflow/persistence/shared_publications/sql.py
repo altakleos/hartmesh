@@ -66,6 +66,7 @@ class SharedPublicationRepository:
         from_thread_id: str | None,
         from_path: str | None,
         publication_id: str | None = None,
+        replaces: tuple[str, ...] = (),
     ) -> dict:
         """Record that *published_by* put these bytes at *path*."""
         row = SharedPublicationRow(
@@ -79,6 +80,27 @@ class SharedPublicationRepository:
             from_path=from_path,
         )
         async with self._session() as session:
+            if replaces:
+                if from_thread_id is not None or from_path is None:
+                    raise ValueError("Only a personal source can replace its published copies")
+                query = (
+                    select(SharedPublicationRow)
+                    .where(
+                        SharedPublicationRow.publication_id.in_(replaces),
+                        SharedPublicationRow.published_by == published_by,
+                        SharedPublicationRow.from_path == from_path,
+                        SharedPublicationRow.from_thread_id.is_(None),
+                        SharedPublicationRow.removed_at.is_(None),
+                    )
+                    .order_by(SharedPublicationRow.publication_id)
+                    .with_for_update()
+                )
+                originals = list((await session.scalars(query)).all())
+                if len(originals) != len(replaces):
+                    raise ValueError("One of the previous publications changed")
+                for original in originals:
+                    original.removed_by = published_by
+                    original.removed_at = row.published_at
             session.add(row)
             from deerflow.spaces.workflows import mark_effect
 
@@ -113,6 +135,23 @@ class SharedPublicationRepository:
             rows = (await session.execute(stmt)).scalars().all()
         return [self._row_to_dict(row) for row in rows if _folder_of(row.path) == folder]
 
+    async def live_personal_sources(self, publisher_id: str, sources: list[str]) -> list[dict]:
+        """Newest first, for this person's personal paths only."""
+        if not sources:
+            return []
+        async with self._session() as session:
+            statement = (
+                select(SharedPublicationRow)
+                .where(
+                    SharedPublicationRow.published_by == publisher_id,
+                    SharedPublicationRow.from_path.in_(sources),
+                    SharedPublicationRow.from_thread_id.is_(None),
+                    SharedPublicationRow.removed_at.is_(None),
+                )
+                .order_by(SharedPublicationRow.published_at.desc(), SharedPublicationRow.publication_id.desc())
+            )
+            return [self._row_to_dict(row) for row in (await session.scalars(statement)).all()]
+
     async def live_by_source(self, source: str, *, limit: int, before: dict | None = None) -> list[dict]:
         async with self._session() as session:
             stmt = (
@@ -124,6 +163,20 @@ class SharedPublicationRepository:
             if before:
                 stamp = datetime.fromisoformat(before["published_at"])
                 stmt = stmt.where(tuple_(SharedPublicationRow.published_at, SharedPublicationRow.publication_id) < (stamp, before["publication_id"]))
+            return [self._row_to_dict(row) for row in (await session.scalars(stmt)).all()]
+
+    async def live_by_publisher(self, publisher: str, *, source: str, thread_id: str | None = None) -> list[dict]:
+        """The publisher's live conversation records, newest first."""
+        stmt = select(SharedPublicationRow).where(
+            SharedPublicationRow.removed_at.is_(None),
+            SharedPublicationRow.published_by == publisher,
+            SharedPublicationRow.from_path == source,
+            SharedPublicationRow.from_thread_id.is_not(None),
+        )
+        if thread_id is not None:
+            stmt = stmt.where(SharedPublicationRow.from_thread_id == thread_id)
+        stmt = stmt.order_by(SharedPublicationRow.published_at.desc(), SharedPublicationRow.publication_id.desc())
+        async with self._session() as session:
             return [self._row_to_dict(row) for row in (await session.scalars(stmt)).all()]
 
     async def live_publications(self, *, paths: list[str] | None = None, from_thread_id: str | None = None) -> dict[str, dict]:

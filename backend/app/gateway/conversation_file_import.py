@@ -86,14 +86,24 @@ class SynthWorkingFileSource(SynthSource):
 SynthFileSource = Annotated[SynthLibrarySource | SynthAssignmentSource | SynthWorkingFileSource, Field(discriminator="kind")]
 
 
+class MyFileSource(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    kind: Literal["my_file"] = "my_file"
+    path: str = Field(min_length=1, max_length=4096)
+
+
+AttachmentSelectionSource = Annotated[MyFileSource | SynthLibrarySource | SynthAssignmentSource | SynthWorkingFileSource, Field(discriminator="kind")]
+
+
 class PresentedFileSelection(BaseModel):
-    """A file a finished answer presented, or a file of a synth named by its place."""
+    """A presented file, or an attachment selected from personal or synth files."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
     source_thread_id: ThreadId | None = None
     source_run_id: str | None = Field(default=None, min_length=1, max_length=256)
     path: str | None = Field(default=None, min_length=1, max_length=4096)
-    source: SynthFileSource | None = None
+    source: AttachmentSelectionSource | None = None
 
     @model_validator(mode="after")
     def one_source(self):
@@ -114,7 +124,7 @@ class SharedPublicationSource(BaseModel):
     sha256: str = Field(pattern="^[a-f0-9]{64}$")
 
 
-FileSource = Annotated[ConversationSource | SharedPublicationSource | SynthLibrarySource | SynthAssignmentSource | SynthWorkingFileSource, Field(discriminator="kind")]
+FileSource = Annotated[ConversationSource | SharedPublicationSource | MyFileSource | SynthLibrarySource | SynthAssignmentSource | SynthWorkingFileSource, Field(discriminator="kind")]
 
 
 @dataclass(frozen=True)
@@ -374,6 +384,10 @@ async def _shared_capture(request: Request, source: SharedPublicationSource, max
 
 async def capture_source(request, source, *, maximum_bytes: int, home_destination=None, acknowledge_disclosure=False):
     """Read one source as the caller. ``home_destination`` is the synth whose conversation receives it, if one does."""
+    if isinstance(source, MyFileSource):
+        if home_destination is not None and not acknowledge_disclosure:
+            raise HTTPException(409, {"code": "disclosure-needs-confirmation"})
+        return await _personal_capture(request=request, source=source, maximum_bytes=maximum_bytes)
     if isinstance(source, SharedPublicationSource):
         return await _shared_capture(request=request, source=source, maximum_bytes=maximum_bytes)
     if isinstance(source, SynthSource):
@@ -381,6 +395,50 @@ async def capture_source(request, source, *, maximum_bytes: int, home_destinatio
     if not isinstance(source, ConversationSource):
         raise HTTPException(422, "Unknown file source")
     return await _conversation_capture(request=request, source=source, maximum_bytes=maximum_bytes, home_destination=home_destination, acknowledge_disclosure=acknowledge_disclosure)
+
+
+@require_permission("threads", "read")
+async def _personal_capture(request: Request, source: MyFileSource, maximum_bytes: int):
+    relative = source.path
+    try:
+        if normalize_relative_path(relative) != relative:
+            raise _missing()
+    except StoreError:
+        raise _missing() from None
+
+    def read(open_file):
+        with os.fdopen(open_file(), "rb") as file:
+            return _read_opened(file, maximum_bytes)[0]
+
+    role = None
+    try:
+        if getattr(request.app.state, "storage_spaces_enabled", False):
+            actor = await _actor(request)
+            with storage_actor_scope(actor):
+                sources = await NativeFileSources.prepare(request, actor)
+                async with sources.open_file("files/" + relative) as descriptor:
+                    payload = await await_drained(run_file_io(read, descriptor.open))
+                await sources.refresh()
+                role = _SourceRole(sources.files, sources.actor, "hm.user-space", "human:" + actor.subject_id, sources.snapshot)
+        else:
+            path = get_paths().user_files_dir(acting_user_id(request)) / relative
+            payload = await await_drained(run_file_io(read, lambda: open_regular_source(path)))
+    except SafeFileAccessUnavailable:
+        raise HTTPException(501, "Safe file reads are unavailable") from None
+    except (FileNotFoundError, NotADirectoryError, PermissionError, StoreError, UnsafeSpacePath):
+        raise _missing() from None
+    except _ERRORS as exc:
+        raise _http_error(exc) from None
+
+    async def recheck():
+        if role is not None:
+            await role.recheck()
+
+    async def admit(session):
+        if role is not None:
+            await role.recheck(session)
+
+    return CapturedFile(PurePosixPath(relative).name, payload, await run_file_io(lambda: hashlib.sha256(payload).hexdigest()), recheck, admit)
 
 
 @require_permission("agents", "read")

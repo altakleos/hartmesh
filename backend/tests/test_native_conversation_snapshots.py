@@ -224,3 +224,50 @@ async def test_shared_writer_at_admission_yields_to_snapshot_publish_and_removal
         assert len(conflicts) == 2
     finally:
         workflows.close(held)
+
+
+@pytest.mark.asyncio
+async def test_managed_conversation_replacement_and_caller_projection(feature_app, monkeypatch):
+    client, app, _, _, _, alice, _, current = feature_app
+    native_request(app)
+    app.include_router(shared_conversations.router)
+    owner = str(alice.id)
+    app.state.thread_store.get = AsyncMock(side_effect=lambda thread_id, **opts: {"thread_id": THREAD, "user_id": owner, "incarnation": "original"} if thread_id == THREAD and opts.get("user_id") in (None, owner) else None)
+    app.state.run_store = SimpleNamespace(list_active_by_user=AsyncMock(return_value=[]))
+    messages = [{"type": "human", "content": "Please prepare notes."}, {"type": "ai", "content": "The notes are ready."}]
+    monkeypatch.setattr(snapshot_publication, "read_conversation", AsyncMock(return_value=SimpleNamespace(title="Meeting", messages=messages)))
+
+    @asynccontextmanager
+    async def reserve(*_, **__):
+        yield
+
+    monkeypatch.setattr(
+        snapshot_publication,
+        "get_run_manager",
+        lambda req: SimpleNamespace(reserve_thread_operation=reserve, has_inflight=AsyncMock(return_value=False)),
+    )
+    prefix = "/api/shared-conversations"
+    query = {"thread_id": THREAD}
+    draft = await client.get(prefix + "/draft", params=query)
+    assert draft.status_code == 200, draft.text
+    first = await client.post(prefix, json={**query, "snapshot": draft.json()["snapshot"]})
+    assert first.status_code == 201, first.text
+    first_id = first.json()["publication_id"]
+
+    messages.append({"type": "ai", "content": "I added the proposed meeting date."})
+    own = await client.get(prefix + "/mine", params=query)
+    assert own.status_code == 200, own.text
+    assert own.json()["conversations"][0]["current"] is False
+    draft = await client.get(prefix + "/draft", params=query)
+    assert draft.status_code == 200, draft.text
+    assert draft.json()["replaces"]["publication_id"] == first_id
+    second = await client.post(prefix, json={**query, "snapshot": draft.json()["snapshot"]})
+    assert second.status_code == 201, second.text
+    assert second.json()["replaced_publication_id"] == first_id
+    assert second.json()["undo_receipt"] is None
+    assert (await client.get(prefix + "/" + first_id)).status_code == 410
+    mine = await client.get(prefix + "/mine", params=query)
+    assert mine.status_code == 200, mine.text
+    (entry,) = mine.json()["conversations"]
+    assert entry["publication_id"] == second.json()["publication_id"]
+    assert entry["can_remove"] and entry["current"]

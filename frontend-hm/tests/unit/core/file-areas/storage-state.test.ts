@@ -37,6 +37,27 @@ describe("storage refusal presentation", () => {
     );
   });
 
+  it.each([
+    [507, "files-full"],
+    [409, "storage-busy"],
+    [503, "storage-unavailable"],
+  ] as const)("reads code or reason for HTTP %i %s", (status, code) => {
+    expect(readStorageRefusal({ status, code })?.code).toBe(code);
+    const reason = { detail: "server explanation", reason: code };
+    expect(readStorageRefusal({ status, ...reason })?.code).toBe(code);
+    expect(readStorageRefusal({ status, detail: { reason: code } })?.code).toBe(
+      code,
+    );
+    expect(
+      readStorageRefusal(new Error(`HTTP ${status}: ${JSON.stringify(reason)}`))
+        ?.code,
+    ).toBe(code);
+    expect(
+      readStorageRefusal({ status, code: "unknown", reason: code }),
+    ).toBeNull();
+    expect(readStorageRefusal({ status: 500, reason: code })).toBeNull();
+  });
+
   it("rejects mismatched status/code and unrelated messages", () => {
     for (const error of [
       null,

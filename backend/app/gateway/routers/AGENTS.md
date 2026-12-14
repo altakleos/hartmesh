@@ -1,19 +1,20 @@
 # Gateway routers
 
-Scan direct children of admitted personal/Shared directories. Virtual groups need a
-visible regular descendant. Report truncation at work/row limits. Shared checks
-returned files under its read lock and loads their attribution.
+Scan admitted directories. Virtual groups need a visible file. Report truncation.
+Shared loads proof and attribution under its read lock. A selected personal
+delete compares the revision at unlink.
 
 PATCH reserves the checkpoint for rename. Commit the list title with metadata.
 
-The `file_browser` field in `GET /api/features` lists versioned operations by source.
-`/api/file-browser/v1` selects fresh file metadata under the collection’s current
-admission. Agent folder, text and content reads also require current instance inspection,
-a matching Home and descriptor-relative opens without links. Entry revisions are
-observations. Managed Shared removes require a selected revision, an explicit
-publication ID (null for an unrecorded operator file) and a fresh operation ID.
-Exact confirmed replays recheck access. Only a new managed publish can return the
-original descriptor’s revision for Undo. Unknown operations stay unavailable on older workers.
+`GET /api/features` lists versioned `file_browser` operations by source.
+`/api/file-browser/v1` checks admission and reads fresh metadata.
+Agent reads require current instance inspection, matching Home and descriptor-
+relative opens without links. Revisions are observations. Managed Shared removes
+need a selected revision, explicit publication ID (null for unrecorded operator
+files), and fresh operation ID. Replays recheck access. Only new managed publishes
+return their descriptor's original revision for Undo. Older workers cannot offer
+unknown operations. Bind share marks to verified copies and their source owners.
+Hide released addresses.
 
 Bootstrap counts are global except `mine`. Own-file status closes SQL before
 kernel proof, uses assignable slots rather than seat vacancy, and projects failures
@@ -115,10 +116,13 @@ Drain Shared copy, DB record and rollback under the dedup lock before cancellati
 Ordinary mutations use `_shared_mutation`’s process and filesystem locks through
 settlement. Delete checks the current publication under lock. Optional
 `expected_publication_id` fences stale selections (empty means no record).
-Reserve the thread and copy only delivered files from finished visible runs.
-Bound shares recheck session, owner in the conversation, and digest consent
-on reads/writes. Keep names in drafts and bound thread IDs out of public rows/receipts.
-Publish each member separately, manifest last. Match live ID, path, hash and time.
+Reserve threads. Copy delivered files from visible finished runs or use the
+caller's no-follow personal root with role rechecks. Bound shares recheck
+session, owner in the conversation, and digest consent on reads/writes.
+Keep names in drafts and bound thread IDs out of public rows and receipts.
+Publish each member separately, manifest last. Match live ID, path, hash and
+time. After the manifest, retire only the caller's copies. Own-copy reads are
+uncached and owner-scoped.
 Snapshot links bind both publication IDs. Serve ranges from the bounded SHA-256 capture under
 Shared read admission. Managed downloads require export.
 Lists/publications return nullable `publication_id` for Files/Undo.

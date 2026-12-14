@@ -453,3 +453,38 @@ async def test_a_participant_can_list_and_copy_another_requesters_presented_home
         assert response.status_code == 200, response.text
         assert response.json()["sha256"] == hashlib.sha256(b"field notes").hexdigest()
     assert (uploads_dir / "example.txt").read_bytes() == b"field notes"
+
+
+@pytest.mark.asyncio
+async def test_personal_file_import_to_synth_requires_acknowledgement_and_keeps_only_the_copy(instances, monkeypatch, tmp_path):
+    import httpx
+    from test_agent_file_http import file_app
+
+    from app.gateway import conversation_file_import as imports
+    from deerflow.config.paths import Paths
+
+    app, _, agent, authority, _ = await file_app(instances, monkeypatch)
+    chat = await authority.create(actor=ALICE, instance_id=agent.id, creation_id=operation())
+    paths = Paths(base_dir=tmp_path)
+    monkeypatch.setattr(imports, "get_paths", lambda: paths)
+    root = paths.ensure_user_files_dir(ALICE.subject_id)
+    sample = root / "notes.txt"
+    sample.write_bytes(b"private meeting notes")
+    url = f"/api/agent-instances/{agent.id}/conversations/{chat['thread_id']}/files/from-conversation"
+    body = {"source": {"kind": "my_file", "path": "notes.txt"}}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
+        denied = await client.post(url, params={"operation_id": operation()}, json=body)
+        assert denied.status_code == 409 and denied.json()["detail"] == {"code": "disclosure-needs-confirmation"}
+        added = await client.post(url, params={"operation_id": operation()}, json={**body, "acknowledge_disclosure": True})
+        assert added.status_code == 201, added.text
+        assert added.json() == {
+            "filename": "notes.txt",
+            "size": 21,
+            "sha256": hashlib.sha256(b"private meeting notes").hexdigest(),
+            "virtual_path": f"/mnt/spaces/home/conversations/{chat['thread_id']}/uploads/notes.txt",
+        }
+        dest = await backing_root(instances, agent)
+        contents = dest / "conversations" / chat["thread_id"] / "uploads" / "notes.txt"
+        assert sample.read_bytes() == contents.read_bytes() == b"private meeting notes"
+        sample.unlink()
+        assert contents.read_bytes() == b"private meeting notes"

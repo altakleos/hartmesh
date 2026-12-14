@@ -398,3 +398,48 @@ def test_run_store_outage_does_not_return_an_empty_page_or_cursor(site, missing)
     assert response.status_code == 503, response.text
     assert set(response.json()) == {"detail"}
     site.app.state.run_event_store.list_events.assert_not_awaited()
+
+
+def test_copy_from_my_files_preserves_the_source_and_uses_the_existing_attachment_shape(site):
+    root = site.paths.ensure_user_files_dir(site.owner)
+    source = root / "Notes" / "summary.txt"
+    source.parent.mkdir()
+    source.write_bytes(b"project notes")
+    (site.destination / source.name).write_bytes(b"old attachment")
+    body = {"source": {"kind": "my_file", "path": "Notes/summary.txt"}}
+    response = site.client.post(URL, json=body)
+    assert response.status_code == 200, response.text
+    info = response.json()
+    assert info["source"] == body["source"]
+    assert info["filename"] == "summary_1.txt"
+    assert info["size"] == 13
+    assert info["sha256"] == hashlib.sha256(b"project notes").hexdigest()
+    assert info["virtual_path"] == "/mnt/user-data/uploads/summary_1.txt"
+    assert "path" not in info
+    copied = site.destination / info["filename"]
+    assert copied.read_bytes() == b"project notes"
+    assert source.read_bytes() == b"project notes"
+    source.write_bytes(b"next version")
+    assert copied.read_bytes() == b"project notes"
+    source.unlink()
+    assert copied.read_bytes() == b"project notes"
+
+
+def test_copy_from_my_files_refuses_unavailable_paths_and_over_limit_bytes(site):
+    root = site.paths.ensure_user_files_dir(site.owner)
+    other = site.paths.ensure_user_files_dir("another-reader") / "private.txt"
+    other.write_bytes(b"another reader's notes")
+    (root / "Folder").mkdir()
+    (root / "file-link").symlink_to(other)
+    (root / "folder-link").symlink_to(other.parent, target_is_directory=True)
+    for path in ("private.txt", "missing.txt", "Folder", "file-link", "folder-link/private.txt", "../../another-reader/files/private.txt", str(other)):
+        response = site.client.post(URL, json={"source": {"kind": "my_file", "path": path}})
+        assert response.status_code == 404, response.text
+        assert response.json() == {"detail": "Conversation or file is unavailable"}
+    src = root / "large.txt"
+    src.write_bytes(b"large file")
+    site.app.dependency_overrides[get_config] = lambda: SimpleNamespace(uploads=SimpleNamespace(max_file_size=4))
+    response = site.client.post(URL, json={"source": {"kind": "my_file", "path": src.name}})
+    assert response.status_code == 413, response.text
+    assert response.json() == {"detail": "File exceeds the attachment limit"}
+    assert list(site.destination.iterdir()) == []

@@ -15,8 +15,8 @@ sentence, and a bot token is never kept in state after its request.
 Map scheduled-task refusals through the tested locale table. Show server detail
 for designated cases or fallback.
 
-File refusals map a nested 503 `reason` before its `message`; HTTP 507 uses the
-root refusal envelope. Keep localized readiness/support and account retirement;
+File refusals prefer `code`, then `reason`. A nested 503 keeps its readiness
+reason. Keep localized readiness/support and account retirement;
 no customer-facing storage notice exposes byte capacities or pool terminology.
 
 1. Optional composer helpers such as `core/input-polish` can rewrite the local draft before submission, and `core/voice-input` can transcribe browser microphone input into that same local draft; confirmed user input then flows to thread hooks (`core/threads/hooks.ts`) → LangGraph SDK streaming

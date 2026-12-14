@@ -9,7 +9,7 @@ from app.gateway.authz import require_permission
 from app.gateway.conversation_snapshots import SharedSnapshot, SnapshotFolder, read_collection, read_snapshot
 from app.gateway.snapshot_file_response import SnapshotMemberResponse
 from app.gateway.snapshot_manifest import Digest, SnapshotModel
-from app.gateway.snapshot_publication import ShareRequest, draft, publish_snapshot, remove_snapshot
+from app.gateway.snapshot_publication import ShareRequest, draft, own_snapshots, publish_snapshot, remove_snapshot
 from deerflow.utils.thread_id import ThreadId
 
 router = APIRouter(prefix="/api/shared-conversations", tags=["shared"])
@@ -43,6 +43,12 @@ async def share(body: ShareRequest, request: Request, response: Response):
 async def snapshots(request: Request, response: Response, limit: int = Query(100, ge=1, le=200), before: str | None = Query(None, min_length=1, max_length=128)):
     response.headers["Cache-Control"] = "private, no-store"
     return await read_collection(request=request, limit=limit, before=before)
+
+
+@router.get("/mine")
+async def mine(request: Request, response: Response, thread_id: ThreadId | None = None):
+    response.headers["Cache-Control"] = "private, no-store"
+    return await own_snapshots(request, thread_id)
 
 
 @router.get("/{publication_id}", response_model=SharedSnapshot)

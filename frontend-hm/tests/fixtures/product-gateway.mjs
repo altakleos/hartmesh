@@ -1,11 +1,12 @@
 /** Gateway responses needed outside browser request interception. */
 import { readFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, request as upstreamRequest } from "node:http";
 
 const port = Number(process.env.E2E_PRODUCT_GATEWAY_PORT ?? "3019");
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   throw new Error("E2E_PRODUCT_GATEWAY_PORT must be a TCP port");
 }
+const storageRefusalPort = process.env.E2E_STORAGE_REFUSAL_GATEWAY_PORT;
 const configured = process.env.E2E_CONFIGURED_PRODUCT_IDENTITY === "1";
 const authFixture = configured || process.env.E2E_AUTH_GATEWAY_FIXTURE === "1";
 const logo =
@@ -38,6 +39,29 @@ const server = createServer((request, response) => {
   response.setHeader("Content-Type", "application/json");
   response.setHeader("Cache-Control", "no-store");
   const url = new URL(request.url, "http://localhost");
+  if (
+    storageRefusalPort &&
+    request.method === "POST" &&
+    (url.pathname === "/api/shared/publish" ||
+      /^\/api\/threads\/[^/]+\/(files|uploads)$/.test(url.pathname))
+  ) {
+    const upstream = upstreamRequest(
+      {
+        hostname: "127.0.0.1",
+        port: storageRefusalPort,
+        path: request.url,
+        method: request.method,
+        headers: request.headers,
+      },
+      (reply) => {
+        response.writeHead(reply.statusCode ?? 502, reply.headers);
+        reply.pipe(response);
+      },
+    );
+    upstream.on("error", () => response.writeHead(502).end());
+    request.pipe(upstream);
+    return;
+  }
   if (
     signInOutageFixture &&
     request.method === "POST" &&

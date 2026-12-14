@@ -457,18 +457,31 @@ its siblings. Back restores the search and focuses the result's folder button.
 You can use **Undo** from a sharing notice while those details are still open.
 The address preserves your folder. Agent searches filter the current folder.
 The browser tab and breadcrumb say **Files** in both My files and Company shared.
+The file browser API accepts the observed revision when deleting a personal
+file. A stale revision leaves the file available. Any Company shared copy also
+stays available after a successful deletion.
 On supported Gateways, opening either location loads the current
 folder, including groups that contain a visible file. Entering a search loads the available files across that location. Folder
 listings and search results each indicate when they reach their own limit.
+
+When storage is full, saving, sharing or uploading a file explains how to
+make room or get help. The attachment API can copy a file from your own files
+into a chat. Later edits to the original leave the attachment intact.
 
 To add a chat file to My files, choose **Save to My files**. In the developer workspace with
 managed Storage Spaces, choose **Spaces → your personal Space → files**, then
 **Upload file** or **New folder**. The Files
 browser shows the folder once it contains a visible file. In an agent’s Files
 tab, **Upload** and **New folder** use the current writable Home folder.
-Use **Share with everyone** to publish a company-visible copy. Older Gateways
-supply their existing file lists to the browser. Eligible new publications offer **Undo** when the
-Gateway can verify that exact copy. If report download availability cannot be
+Use **Share with everyone** to publish a company-visible copy. Sharing a
+changed file from the same path in My files replaces the copies you previously
+published from there. If publishing fails, the earlier copies stay available.
+Shared files and conversations keep the publisher's identity after an account
+is released, while the replacement address stays hidden.
+Older Gateways supply their existing file lists to the browser. Eligible new
+publications offer **Undo** when the Gateway can verify that exact copy.
+Sharing an updated conversation replaces your earlier copy once the new one
+is ready. If report download availability cannot be
 checked, the card offers **Retry check**; it checks the files again without
 regenerating them.
 Operators can add a **Contact support** link to the workspace's **Settings and

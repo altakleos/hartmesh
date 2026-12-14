@@ -99,12 +99,14 @@ class FileBrowserFeature(BaseModel):
 
     @classmethod
     def for_storage(cls, storage: StorageSpacesFeature, instances: AgentInstancesFeature):
+        supports_selection = supports_descriptor_reads()
+        personal = ["select", "folder", "remove"] if supports_selection else ["select", "folder"]
         if storage.state == "off":
-            operations = FileBrowserOperations(personal=["select", "folder"], shared=["select", "folder"]) if supports_descriptor_reads() else FileBrowserOperations()
+            operations = FileBrowserOperations(personal=personal, shared=["select", "folder", "remove"]) if supports_selection else FileBrowserOperations()
             return cls(storage_mode="ordinary", operations=operations)
         if storage.state == "unavailable":
             return cls(storage_mode="unavailable")
-        return cls(storage_mode="spaces", operations=FileBrowserOperations(personal=["select", "folder"], shared=["select", "folder", "remove"], agent=["select", "folder", "content", "text"] if instances.enabled else []))
+        return cls(storage_mode="spaces", operations=FileBrowserOperations(personal=personal, shared=["select", "folder", "remove"], agent=["select", "folder", "content", "text"] if instances.enabled else []))
 
 
 class SharedConversationsFeature(BaseModel):

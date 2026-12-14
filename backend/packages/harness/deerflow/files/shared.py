@@ -112,13 +112,13 @@ def shared_file_holding(path: str, sha256: str) -> SharedFile | None:
     return SharedFile(path=path, name=path.rsplit("/", 1)[-1], size=metadata.st_size, modified=metadata.st_mtime, sha256=sha256)
 
 
-def publish_file(source: Path, *, name: str, folder: str | None = None) -> SharedFile:
+def publish_file(source: Path, *, name: str, folder: str | None = None, before_name=None) -> SharedFile:
     """Copy *source*'s exact bytes into Shared as *name* under *folder*; never overwrite.
 
     Returns the file with the digest of what was written, for the record.
     """
     root = get_paths().ensure_shared_dir()
-    return SharedFile.of(copy_into(root, source, name=name, folder=folder, folder_mode=_FOLDER_MODE, file_mode=_FILE_MODE, control_root=get_paths().shared_control_dir()))
+    return SharedFile.of(copy_into(root, source, name=name, folder=folder, folder_mode=_FOLDER_MODE, file_mode=_FILE_MODE, control_root=get_paths().shared_control_dir(), before_name=before_name))
 
 
 def remove_shared_file(path: str) -> None:

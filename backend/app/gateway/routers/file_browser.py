@@ -2,7 +2,7 @@
 
 import os
 import stat
-from datetime import UTC
+from datetime import UTC, datetime
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from app.gateway.authz import get_auth_context, require_permission
 from app.gateway.deps import get_shared_publications_repo, is_admin_user
+from app.gateway.personal_shares import PersonalShare, personal_shares
 from app.gateway.routers._file_http import acting_user_id
 from app.gateway.routers.files import UserFileInfo
 from app.gateway.routers.shared import SharedFileInfo, _may_remove, _publisher_names, _shared_mutation, private_snapshot_origins
@@ -93,10 +94,17 @@ def _folder_result(response, page, file_rows):
 
 @router.get("/personal/folder")
 @require_permission("threads", "read")
-@storage_feature("hm.my-files")
+@storage_feature("hm.my-files", personal_publications=True)
 async def personal_folder(request: Request, response: Response, path: str = Query("", max_length=4096), limit: int = Query(500, ge=1, le=500)):
-    page = await _read_collection_folder(acting_user_id(request), path, limit)
-    files = [{"kind": "file", **UserFileInfo.of(UserFile.of(entry)).model_dump()} for entry in page.files]
+    owner = acting_user_id(request)
+    page = await _read_collection_folder(owner, path, limit)
+    shares = await personal_shares(request, owner, page.files)
+    files = []
+    for entry in page.files:
+        row = {"kind": "file", **UserFileInfo.of(UserFile.of(entry)).model_dump()}
+        if share := shares.get(entry.path):
+            row["shared"] = share.model_dump(mode="json", exclude_none=True)
+        files.append(row)
     return _folder_result(response, page, files)
 
 
@@ -114,8 +122,8 @@ async def shared_folder(request: Request, response: Response, path: str = Query(
     auth = get_auth_context(request)
     owner = acting_user_id(request)
     admin = await is_admin_user(request)
-    may_remove = False
-    if service and auth and auth.has_permission("threads", "delete"):
+    may_remove = auth is not None and auth.has_permission("threads", "delete")
+    if service and may_remove:
         space = await service.resource()
         may_remove = space.status == "active" and bool(space.permissions & Permission.EXPORT)
     files = []
@@ -124,7 +132,7 @@ async def shared_folder(request: Request, response: Response, path: str = Query(
         observed = entry.path not in raw or record is not None
         allowed = may_remove and observed and _may_remove(record, user_id=owner, admin=admin)
         row = SharedFileInfo.of(SharedFile.of(entry), record, can_remove=allowed, publisher=names.get(record["published_by"]) if record else None).model_dump()
-        if not observed or not service:
+        if not observed:
             row.pop("publication_id")
         files.append({"kind": "file", **row})
     from app.gateway.conversation_snapshots import snapshot_memberships
@@ -140,17 +148,40 @@ async def shared_folder(request: Request, response: Response, path: str = Query(
     return {**_folder_result(response, page, files), "space_id": (await service.resource()).id if service else None}
 
 
-@router.get("/personal/selection", response_model=SelectedEntry)
+class PersonalSelection(SelectedEntry):
+    shared: PersonalShare | None = None
+
+
+@router.get("/personal/selection", response_model=PersonalSelection, response_model_exclude_none=True)
 @require_permission("threads", "read")
-@storage_feature("hm.my-files")
+@storage_feature("hm.my-files", personal_publications=True)
 async def select_personal(request: Request, response: Response, path: str = Query(min_length=1, max_length=4096)):
     response.headers["cache-control"] = "private, no-store"
-    return await run_file_io(_collection_entry, path, personal=True, owner=acting_user_id(request))
+    owner = acting_user_id(request)
+    selected = await run_file_io(_collection_entry, path, personal=True, owner=owner)
+    shares = await personal_shares(request, owner, [selected])
+    return PersonalSelection(**selected.model_dump(), shared=shares.get(selected.path))
 
 
 class SharedSelection(SelectedEntry):
     publication_id: str | None = None
     can_remove: bool = False
+    published_by_id: str | None
+    published_at: datetime | None
+
+    @classmethod
+    def of(cls, selected, record, *, can_remove, publication_known):
+        result = cls(
+            **selected.model_dump(),
+            can_remove=can_remove,
+            published_by_id=record["published_by"] if record else None,
+            published_at=record["published_at"] if record else None,
+        )
+        # An unattributed file has no publication. A mismatched record gives
+        # no identity that can be used to remove the file.
+        if publication_known:
+            result.publication_id = record["publication_id"] if record else None
+        return result
 
 
 @router.get("/shared/selection", response_model=SharedSelection, response_model_exclude_unset=True)
@@ -160,8 +191,31 @@ async def select_shared(request: Request, response: Response, path: str = Query(
     response.headers["cache-control"] = "private, no-store"
     service = current_feature_service(request, "hm.shared")
     if not service:
-        selected = await run_file_io(_collection_entry, path, personal=False, owner=None)
-        return SharedSelection(**selected.model_dump(), can_remove=False)
+        repo = getattr(request.app.state, "shared_publications_repo", None)
+        if repo is None:
+            selected = await run_file_io(_collection_entry, path, personal=False, owner=None)
+            return SharedSelection.of(selected, None, can_remove=False, publication_known=False)
+
+        def observe_ordinary():
+            source = resolve_shared_file(path)
+            fd = open_regular_source(source)
+            try:
+                metadata = os.fstat(fd)
+                if raw is not None and raw["size"] == metadata.st_size:
+                    proof = observed_descriptor(fd, use_cache=True)
+                    return _selection(path, proof.metadata), raw if proof.matches(raw) else None
+                return _selection(path, metadata), None
+            finally:
+                os.close(fd)
+
+        async with _shared_mutation(repo):
+            if normalize_relative_path(path) != path:
+                raise HTTPException(400, "Use a relative file path")
+            raw = await repo.live_publication(path)
+            selected, record = await run_file_io(observe_ordinary)
+        auth = get_auth_context(request)
+        allowed = bool((raw is None or record is not None) and auth and auth.has_permission("threads", "delete") and _may_remove(record, user_id=acting_user_id(request), admin=await is_admin_user(request)))
+        return SharedSelection.of(selected, record, can_remove=allowed, publication_known=raw is None or record is not None)
     if normalize_relative_path(path) != path:
         raise HTTPException(400, "Use a relative file path")
 
@@ -191,11 +245,7 @@ async def select_shared(request: Request, response: Response, path: str = Query(
         and auth.has_permission("threads", "delete")
         and _may_remove(record, user_id=acting_user_id(request), admin=await is_admin_user(request))
     )
-    result = SharedSelection(**selected.model_dump(), can_remove=can_remove)
-    # Only an actual absence is encoded as null. A mismatched record provides no identity.
-    if raw is None or record is not None:
-        result.publication_id = record["publication_id"] if record else None
-    return result
+    return SharedSelection.of(selected, record, can_remove=can_remove, publication_known=raw is None or record is not None)
 
 
 class RemoveSelectedShared(StrictRequest):

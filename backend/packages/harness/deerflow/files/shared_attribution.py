@@ -87,7 +87,7 @@ class SharedPublicationChanged(SpaceConflict):
     """The selected entry changed and its staged replacement was restored."""
 
 
-def stage_observed(state, path, publication_id, observed):
+def stage_observed(state, path, publication_id, observed, *, for_publication=False):
     from deerflow.spaces.workflows import _effect
 
     # A successful restore cancels only this stage's effect. Preserve earlier
@@ -96,7 +96,7 @@ def stage_observed(state, path, publication_id, observed):
     staging = [False]
     token = _effect.set(staging)
     try:
-        pending = state.stage(path, publication_id)
+        pending = state.stage(path, publication_id, for_publication=True) if for_publication else state.stage(path, publication_id)
         try:
             if _stage_matches(pending, observed):
                 return pending

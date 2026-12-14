@@ -1479,7 +1479,34 @@ process will rescan the latest skills.` External MinIO/NFS/CSI writes bypass
 the validation, SkillScan, and history used by the install/edit APIs, so the
 mounted directory must be writable only by trusted operators.
 
+### Shared conversations
+
+`GET /api/shared-conversations/mine` returns the caller's conversations with a
+live copy they shared. Each entry gives `thread_id`, `publication_id`,
+`published_at`, and `can_remove`. The newest live copy is used if an earlier
+one is still present. With `thread_id`, the one matching entry also gives
+`current`. It is `true` for the same snapshot, `false` after a change, and
+`null` when the comparison is unavailable, including during a reply. This
+route uses the shared collection's read permission and `private, no-store`.
+
+For a changed conversation, `GET /api/shared-conversations/draft` gives the
+earlier copy's `publication_id` and `published_at` in `replaces`. The share
+write retires the earlier copy after the new one is ready, returns
+`replaced_publication_id` when it does, and leaves `undo_receipt` null.
+If it cannot retire an earlier copy, it returns `earlier_copy_kept: true`.
+A refusal to create the new copy leaves the earlier one available.
+
 ### File Uploads
+
+#### Attach a file from My files
+
+`POST /api/threads/{thread_id}/uploads/from-conversation` and
+`POST /api/agent-instances/{instance_id}/conversations/{thread_id}/files/from-conversation`
+accept `{"source":{"kind":"my_file","path":"Notes/summary.txt"}}`. The path is
+relative to the authenticated caller's My files folder. A synth conversation
+also requires `"acknowledge_disclosure":true` and its usual `operation_id`.
+Existing attachment limits, collision handling and response fields apply.
+The copied attachment is independent of its source.
 
 #### Upload Files
 
@@ -2590,3 +2617,48 @@ The publication supplies its Shared path and name, publication ID, publication
 time, removal capability and, where managed storage supplies it, the revision
 for an exact removal. Removed or changed publications are omitted. The global
 Shared listing is unchanged.
+
+
+### Sharing status for personal files
+
+The file rows from `GET /api/files` and
+`GET /api/file-browser/v1/personal/folder`, and the entry from
+`GET /api/file-browser/v1/personal/selection`, can carry a `shared` object.
+It contains `publication_id`, the Company's `path` for the copy,
+`published_at`, `current` and `can_remove`. Managed storage also includes
+the copy's removal `revision`. The object is omitted unless a live copy
+from that personal path still exists under the caller's publication. When
+several copies qualify, the newest is shown. `current` compares the personal
+file's bytes with the published bytes.
+
+A successful `POST /api/shared/publish` of changed bytes from that personal
+path replaces the earlier copies and includes `replaced_publication_id`
+for the most recent one. A refused copy leaves the earlier copies available.
+Unchanged bytes already present in the chosen folder return the existing
+publication with status 200. Conversation-file sharing uses its existing
+publication behavior.
+
+With ordinary storage, the shared folder and selection reads supply
+`publication_id` and `can_remove` on the same authority as
+`DELETE /api/shared/{path}?expected_publication_id=...`. Their advertised
+`remove` uses that route. Managed storage keeps its selected-removal
+protocol.
+
+
+Shared file listings and publish results include `published_by_id`. The
+selected Shared file also includes `published_at`. Both are null for an
+unrecorded file. Shared conversation summaries, details, retired responses and
+retained files include `publisher_id`. These are directory user IDs. The
+existing address fields are null for a released account, and the directory
+omits those accounts from ID lookups.
+
+
+### Deleting a selected personal file
+
+Send the revision from `GET /api/file-browser/v1/personal/selection` with
+`DELETE /api/files/{path}?expected_revision=...`. If the current revision
+differs, the server returns HTTP 409 with `{"code":"file-changed"}` and keeps
+the file. A missing file returns 404. Omitting the revision uses the existing
+delete behavior. The file browser's personal `remove` capability identifies
+workers that support selecting and deleting this way. Directories and shared
+copies remain available after deletion.

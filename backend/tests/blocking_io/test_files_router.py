@@ -15,6 +15,7 @@ import asyncio
 import inspect
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from starlette.responses import FileResponse
@@ -55,8 +56,8 @@ def owner():
         reset_current_user(token)
 
 
-def _request() -> SimpleNamespace:
-    return SimpleNamespace(headers={}, state=SimpleNamespace())
+def _request(**app_state: object) -> SimpleNamespace:
+    return SimpleNamespace(headers={}, state=SimpleNamespace(), app=SimpleNamespace(state=SimpleNamespace(**app_state)))
 
 
 async def _seed_file(paths: Paths, relative: str, content: bytes) -> Path:
@@ -70,9 +71,12 @@ async def _seed_file(paths: Paths, relative: str, content: bytes) -> Path:
 async def test_list_files_does_not_block_event_loop(paths: Paths, owner: str) -> None:
     await _seed_file(paths, "Reports/august.pdf", b"pdf")
 
-    listed = await _list_files(request=_request())
+    live_personal_sources = AsyncMock(return_value=[])
+    repo = SimpleNamespace(live_personal_sources=live_personal_sources)
+    listed = await _list_files(request=_request(shared_publications_repo=repo))
 
     assert [entry.path for entry in listed.files] == ["Reports/august.pdf"]
+    live_personal_sources.assert_awaited_once_with(owner, ["/mnt/user-data/files/Reports/august.pdf"])
 
 
 async def test_get_file_does_not_block_event_loop(paths: Paths, owner: str) -> None:
