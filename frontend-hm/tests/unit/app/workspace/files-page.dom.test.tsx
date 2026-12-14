@@ -1000,9 +1000,7 @@ describe("FilesPage", () => {
     openFile("notes.txt");
     fireEvent.click(screen.getByRole("button", { name: "More" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete…" }));
-    fireEvent.click(
-      screen.getByRole("button", { name: "Delete", exact: true }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: /^Delete$/ }));
     expect(
       await screen.findByText("The file could not be deleted. Try again."),
     ).toBeTruthy();

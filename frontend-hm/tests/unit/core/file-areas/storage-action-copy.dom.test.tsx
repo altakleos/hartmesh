@@ -11,6 +11,7 @@ rs.mock("@/core/auth/AuthProvider", () => ({
 rs.mock("@/core/features", () => ({
   useFeatures: (select: (features: FeaturesResponse) => unknown) => ({
     data: select({
+      agents_api: { enabled: false },
       file_browser: {
         versions: [1],
         storage_mode: "ordinary",
