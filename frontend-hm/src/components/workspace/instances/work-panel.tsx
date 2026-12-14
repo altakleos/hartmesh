@@ -1,13 +1,20 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import {
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ActorName } from "@/components/workspace/actor-name";
-import { RequestInput } from "@/components/workspace/attention/create";
 import { usePersonName } from "@/components/workspace/person-name";
+import {
+  synthURL,
+  type AssignmentView,
+} from "@/core/agent-instances/addresses";
 import * as api from "@/core/agent-instances/api";
 import { readRefusal, type Refusal } from "@/core/agent-instances/errors";
 import type { AgentBlock } from "@/core/agent-instances/presentation";
@@ -16,14 +23,20 @@ import {
   type RefusalReader,
 } from "@/core/agent-instances/refusals";
 import { isOwner, type SynthDetail } from "@/core/agent-instances/synths";
-import { workAttemptLabel } from "@/core/agent-instances/work-presentation";
+import { assignmentTitle } from "@/core/agent-instances/work-presentation";
+
 import type { WorkPolicy } from "@/core/agents/types";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
+import { useBranding } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
+import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { cn } from "@/lib/utils";
 
 import { AreaFiles } from "./area-files";
+import { AssignmentList } from "./assignment-list";
 import { useRefusalReader } from "./refusal-reader";
 import { SourceField } from "./source-field";
 import { WorkActivation, WorkActivationRefusal } from "./work-activation";
@@ -40,6 +53,7 @@ interface Props {
   canActivate?: boolean;
   canStop?: boolean;
   initialWork?: string | null;
+  view?: AssignmentView | null;
   lifecycleOperations?: api.LifecycleOperation[];
 }
 type Pending =
@@ -76,25 +90,80 @@ function WorkControls({
   canActivate = false,
   canStop = false,
   initialWork,
+  view,
   lifecycleOperations = [],
   unavailable,
 }: Props) {
   const { user } = useAuth();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const copy = t.agentWork;
+  const pages = assignmentPagesTranslations(locale);
   const baseReader = useRefusalReader(instance);
   const ownerSubject = usePersonName(instance.owner_id ?? "", "sentence");
   const reader = { ...baseReader, ownerSubject: ownerSubject ?? undefined };
+  const branding = useBranding();
   const client = useQueryClient();
   const account = useFileActionLifetime();
   const captureSignal = useSpaceActionSignal();
   const inspect = canRead;
   const manage = inspect && canWrite && isOwner(instance);
   const collaborate = inspect && canWrite;
-  const [offset, setOffset] = useState(0);
-  const [selected, setSelected] = useState<string | null>(
-    initialWork && /^[0-9a-f]{32}$/.test(initialWork) ? initialWork : null,
-  );
+  const [finishedCount, setFinishedCount] = useState(5);
+  const loadingOlder = useRef(false);
+  const narrow = useIsMobile(1024);
+  const container = useRef<HTMLElement>(null);
+  const detailPane = useRef<HTMLDivElement>(null);
+  const listPosition = useRef<{ id?: string; top: number } | null>(null);
+  const focusedView = useRef<string | null>(null);
+  const [creating, setCreating] = useState(view === "new");
+  useEffect(() => setCreating(view === "new"), [view]);
+  const addressedWork =
+    initialWork && /^[0-9a-f]{32}$/.test(initialWork) ? initialWork : null;
+  const [selected, setSelected] = useState(addressedWork);
+  useEffect(() => setSelected(addressedWork), [addressedWork]);
+
+  function scrollContainer() {
+    return container.current?.closest<HTMLElement>(
+      "[data-synth-detail-scroll]",
+    );
+  }
+
+  const listHref = synthURL(instance.id, { tab: "work" });
+  function select(work: string, replace = false) {
+    if (work === selected) return;
+    const href = synthURL(instance.id, { tab: "work", work });
+    if (replace)
+      window.history.replaceState({ assignmentParent: listHref }, "", href);
+    else {
+      listPosition.current = {
+        id: work,
+        top: scrollContainer()?.scrollTop ?? 0,
+      };
+      window.history.pushState({ assignmentParent: listHref }, "", href);
+    }
+    setSelected(work);
+  }
+
+  function create() {
+    if (!selected)
+      listPosition.current = { top: scrollContainer()?.scrollTop ?? 0 };
+    const parent = selected
+      ? synthURL(instance.id, { tab: "work", work: selected })
+      : listHref;
+    window.history.pushState(
+      { assignmentParent: parent },
+      "",
+      synthURL(instance.id, { tab: "work", assignment: "new" }),
+    );
+    setSelected(null);
+    setCreating(true);
+  }
+
+  function closeNewForm() {
+    if (window.history.state?.assignmentParent) window.history.back();
+    else window.history.replaceState(null, "", listHref);
+    setCreating(false);
+  }
   const [suggested, setSuggested] = useState("");
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
@@ -114,9 +183,13 @@ function WorkControls({
     instance.id,
     instance.access,
   ];
-  const records = useQuery({
-    queryKey: [...key, "list", offset],
-    queryFn: ({ signal }) => api.listWork(instance.id, offset, signal),
+  const records = useInfiniteQuery({
+    queryKey: [...key, "list"],
+    initialPageParam: 0,
+    queryFn: ({ pageParam, signal }) =>
+      api.listWork(instance.id, pageParam, signal),
+    getNextPageParam: (page, _pages, offset) =>
+      page.work.length === 50 ? offset + 50 : undefined,
     enabled: inspect,
     retry: false,
     staleTime: 0,
@@ -132,6 +205,58 @@ function WorkControls({
     gcTime: 0,
     refetchInterval: 3000,
   });
+  const pageKey = creating
+    ? "new"
+    : (selected ?? (initialWork ? "missing" : null));
+  const detailUnavailable =
+    pageKey === "missing" ||
+    (detail.error instanceof api.InstanceApiError &&
+      [403, 404].includes(detail.error.status));
+  const DetailHeading = narrow ? "h1" : "h2";
+  const detailTitle = detailUnavailable
+    ? pages.missing
+    : detail.error
+      ? pages.detailLoadFailed
+      : detail.data
+        ? assignmentTitle(detail.data.objective)
+        : pages.assignment;
+  useLayoutEffect(() => {
+    const scroll = container.current?.closest<HTMLElement>(
+      "[data-synth-detail-scroll]",
+    );
+    if (!pageKey) {
+      focusedView.current = null;
+      if (!listPosition.current || records.isPending) return;
+      const { top, id } = listPosition.current;
+      if (scroll) scroll.scrollTop = top;
+      const row = id
+        ? container.current?.querySelector<HTMLElement>(
+            `[data-assignment-row="${id}"]`,
+          )
+        : null;
+      (
+        row ??
+        container.current?.querySelector<HTMLElement>("[data-assignment-list]")
+      )?.focus({ preventScroll: true });
+      listPosition.current = null;
+      return;
+    }
+    if (focusedView.current === pageKey) return;
+    const heading = detailPane.current?.querySelector<HTMLElement>(
+      "[data-assignment-heading]",
+    );
+    if (!heading) return;
+    if (scroll && (narrow || creating)) scroll.scrollTop = 0;
+    heading.focus({ preventScroll: true });
+    focusedView.current = pageKey;
+  }, [
+    creating,
+    detail.data?.id,
+    detail.isError,
+    narrow,
+    pageKey,
+    records.isPending,
+  ]);
   useEffect(() => {
     if (
       activationFailure &&
@@ -167,7 +292,8 @@ function WorkControls({
               );
       if (signal.aborted || !account.active) return;
       setPending(null);
-      setSelected(result.id);
+      select(result.id, intent.kind === "delegate");
+      setCreating(false);
       setSuggested("");
       setFormVersion((value) => value + 1);
       await client.invalidateQueries({ queryKey: key });
@@ -228,29 +354,44 @@ function WorkControls({
     }
   }
   const disabled = busy || pending !== null;
+  const capacity = records.isError
+    ? undefined
+    : records.data?.pages[0]?.work_capacity;
+  let creationRefusal: string | null = null;
+  if (
+    unavailable?.reason === "operator-hold" ||
+    instance.execution?.reason === "operator-hold"
+  ) {
+    creationRefusal = `${branding.providerLabel ? pages.heldBy(branding.providerLabel) : pages.held} ${pages.heldAnswers(instance.name)}`;
+  } else if (instance.status !== "active") {
+    creationRefusal = reader.isOwner
+      ? pages.pausedOwner(instance.name)
+      : pages.pausedReader(instance.name, reader.owner ?? t.people.unknown);
+  } else if (lifecyclePending) {
+    creationRefusal = t.agentInstances.pending(instance.name);
+  }
+  async function showOlder(hidden: number) {
+    if (loadingOlder.current) return;
+    const increment = finishedCount < 25 ? 5 : 20;
+    if (hidden) {
+      setFinishedCount((count) => count + Math.min(hidden, increment));
+      return;
+    }
+    loadingOlder.current = true;
+    try {
+      const result = await records.fetchNextPage();
+      if (!result.isError) setFinishedCount((count) => count + increment);
+    } finally {
+      loadingOlder.current = false;
+    }
+  }
   if (!inspect) return null;
   return (
     <section
-      className="flex flex-col gap-3 border-t pt-4"
+      ref={container}
+      className="flex flex-col gap-3"
       aria-label={copy.title}
     >
-      <h3 className="font-semibold">{copy.title}</h3>
-      <p role="status">{copy.recordsOnly(instance.name)}</p>
-      {instance.sharing === "shared" && (
-        <p className="text-muted-foreground text-sm">
-          {copy.sharedNotice(instance.name)}
-        </p>
-      )}
-      {policy?.responsibilities?.length ? (
-        <div>
-          <h4>{copy.responsibilities}</h4>
-          <ul>
-            {policy.responsibilities.map((item) => (
-              <li key={item.key}>{item.label}</li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
       {error && <p role="alert">{error}</p>}
       {selected === activationFailure?.work &&
         !detail.isError &&
@@ -261,7 +402,7 @@ function WorkControls({
             reader={reader}
             refusal={activationFailure.refusal}
             action={activationFailure.action}
-            capacity={records.isError ? undefined : records.data?.work_capacity}
+            capacity={capacity}
           />
         )}
       {pending && (
@@ -269,182 +410,175 @@ function WorkControls({
           {copy.retry}
         </Button>
       )}
-      <Button
-        variant="outline"
-        disabled={busy}
-        onClick={() => void client.invalidateQueries({ queryKey: key })}
+      <div
+        className={cn(
+          "grid min-w-0 gap-6",
+          !creating && "lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)]",
+        )}
       >
-        {copy.refresh}
-      </Button>
-      {collaborate && instance.status === "active" && !lifecyclePending && (
-        <AssignmentForm
-          key={formVersion}
-          homeId={instance.home_id}
-          policy={policy}
-          manager={manage}
-          disabled={disabled}
-          suggested={suggested}
-          submit={(assignment) =>
-            void execute({
-              kind: "delegate",
-              body: { ...assignment, operation_id: api.operationID() },
-            })
-          }
-        />
-      )}
-      {records.isPending ? (
-        <p>{t.common.loading}</p>
-      ) : records.error ? (
-        <p role="alert">{t.agentInstances.operationError}</p>
-      ) : (
-        <>
-          {!records.data?.work.length && <p>{copy.empty}</p>}
-          {(
-            [
-              ["currentWork", ["open"]],
-              ["needsInput", ["blocked", "submitted"]],
-              ["recentOutcomes", ["completed", "cancelled"]],
-            ] as const
-          ).map(([label, statuses]) => (
-            <section key={label} aria-label={copy[label]}>
-              <h4>{copy[label]}</h4>
-              <ul className="space-y-2">
-                {records.data?.work
-                  .filter((record) =>
-                    unresolved(record) && record.status === "cancelled"
-                      ? label === "needsInput"
-                      : (statuses as readonly string[]).includes(record.status),
-                  )
-                  .map((record) => (
-                    <li key={record.id}>
-                      <Button
-                        variant="outline"
-                        className="h-auto w-full justify-start text-left whitespace-normal"
-                        onClick={() => setSelected(record.id)}
-                      >
-                        {record.objective} · {copy[record.status]} ·{" "}
-                        {copy[record.priority ?? "normal"]}
-                      </Button>
-                      {record.attempt && (
-                        <p className="text-sm">
-                          {copy.execution(instance.name)}:{" "}
-                          {copy.attemptStatus[workAttemptLabel(record)!]}
-                        </p>
-                      )}
-                      <p className="text-sm">{record.next_action}</p>
-                      <p className="text-muted-foreground text-xs">
-                        {copy.lastActivity}:{" "}
-                        {new Date(record.updated_at).toLocaleString()}
-                      </p>
-                    </li>
-                  ))}
-              </ul>
-            </section>
-          ))}
-          <div className="flex gap-2">
-            <Button
-              variant="outline"
-              disabled={offset === 0}
-              onClick={() => setOffset((value) => Math.max(0, value - 50))}
+        <div className={cn(creating && "hidden", pageKey && "max-lg:hidden")}>
+          <AssignmentList
+            reader={reader}
+            records={records.data?.pages.flatMap((page) => page.work) ?? []}
+            loading={records.isPending}
+            failed={records.isError && !records.data}
+            retry={() => void records.refetch()}
+            canCreate={collaborate}
+            creationRefusal={creationRefusal}
+            create={create}
+            selected={selected}
+            select={select}
+            finishedCount={finishedCount}
+            hasNextPage={records.hasNextPage}
+            loadingOlder={records.isFetchingNextPage}
+            showOlder={(hidden) => void showOlder(hidden)}
+          />
+        </div>
+        <div ref={detailPane} className="min-w-0 space-y-3">
+          {!!pageKey && !creating && (
+            <DetailHeading
+              data-assignment-heading
+              tabIndex={-1}
+              className="text-xl font-semibold wrap-anywhere"
             >
-              {copy.previous}
-            </Button>
-            <Button
-              variant="outline"
-              disabled={records.data?.work.length !== 50}
-              onClick={() => setOffset((value) => value + 50)}
-            >
-              {copy.next}
-            </Button>
-          </div>
-        </>
-      )}
-      {selected &&
-        (detail.isPending ? (
-          <p>{t.common.loading}</p>
-        ) : detail.error ? (
-          <p role="alert">{t.agentInstances.operationError}</p>
-        ) : (
-          detail.data && (
-            <div>
-              <RequestInput
-                instance={instance}
-                key={`request:${selected}:${formVersion}`}
-                record={detail.data}
-                manager={manage}
-                disabled={
-                  disabled || lifecyclePending || unresolved(detail.data)
-                }
-              />
-              <WorkDetail
-                key={`${selected}:${formVersion}`}
-                record={detail.data}
-                instance={instance}
-                lifecyclePending={lifecyclePending}
-                unavailable={unavailable}
-                capacity={
-                  records.isError ? undefined : records.data?.work_capacity
-                }
-                changed={() => void client.invalidateQueries({ queryKey: key })}
+              {detailTitle}
+            </DetailHeading>
+          )}
+          {creating ? (
+            <div className="space-y-4">
+              <h1
+                data-assignment-heading
+                tabIndex={-1}
+                className="text-xl font-semibold"
+              >
+                {pages.newAssignment}
+              </h1>
+              {instance.sharing === "shared" && (
+                <p className="text-muted-foreground text-sm">
+                  {copy.sharedNotice(instance.name)}
+                </p>
+              )}
+              <AssignmentForm
+                key={formVersion}
+                homeId={instance.home_id}
                 policy={policy}
-                reader={reader}
                 manager={manage}
-                collaborate={collaborate}
-                disabled={disabled || records.isError || records.isPending}
-                canStop={canStop}
-                canActivate={collaborate && canActivate}
-                activate={(record, recover = false) =>
+                disabled={disabled}
+                suggested={suggested}
+                submit={(assignment) =>
                   void execute({
-                    kind: "activate",
-                    work: record.id,
-                    body:
-                      recover && record.attempt?.activation_request
-                        ? record.attempt.activation_request
-                        : {
-                            operation_id: api.operationID(),
-                            expected_revision: record.revision,
-                            expected_assignment_revision:
-                              record.assignment_revision,
-                          },
+                    kind: "delegate",
+                    body: { ...assignment, operation_id: api.operationID() },
                   })
                 }
-                suggest={(statement) => {
-                  setSuggested(statement);
-                  setFormVersion((value) => value + 1);
-                }}
-                queryKey={key}
-                submit={(body) =>
-                  void execute({ kind: "command", work: selected, body })
-                }
               />
-              {detail.data.attempt &&
-                ["stopping", "uncertain"].includes(
-                  detail.data.attempt.status,
-                ) && (
-                  <AttemptRecovery
-                    key={`${detail.data.id}:${detail.data.attempt.id}`}
+              <Button variant="outline" onClick={closeNewForm}>
+                {t.common.cancel}
+              </Button>
+            </div>
+          ) : detailUnavailable ? (
+            <>
+              <p>{pages.missingHelp}</p>
+              <Button
+                variant="outline"
+                onClick={() => window.history.replaceState(null, "", listHref)}
+              >
+                {pages.openAssignments}
+              </Button>
+            </>
+          ) : (
+            selected &&
+            (detail.isPending ? (
+              <p role="status">{t.common.loading}</p>
+            ) : detail.error ? (
+              <Button variant="outline" onClick={() => void detail.refetch()}>
+                {pages.retry}
+              </Button>
+            ) : (
+              detail.data && (
+                <div>
+                  <WorkDetail
+                    key={`${selected}:${formVersion}`}
                     record={detail.data}
-                    name={instance.name}
-                    manager={manage}
-                    owner={reader.owner}
-                    operations={lifecycleOperations}
-                    disabled={
-                      busy ||
-                      lifecyclePending ||
-                      (pending !== null &&
-                        (pending.kind !== "activate" ||
-                          pending.work !== selected ||
-                          pending.body.operation_id !==
-                            detail.data.attempt?.activation_id))
+                    instance={instance}
+                    lifecyclePending={lifecyclePending}
+                    unavailable={unavailable}
+                    capacity={capacity}
+                    changed={() =>
+                      void client.invalidateQueries({ queryKey: key })
                     }
+                    policy={policy}
+                    reader={reader}
+                    manager={manage}
+                    collaborate={collaborate}
+                    disabled={disabled || records.isError || records.isPending}
+                    canStop={canStop}
+                    canActivate={collaborate && canActivate}
+                    activate={(record, recover = false) =>
+                      void execute({
+                        kind: "activate",
+                        work: record.id,
+                        body:
+                          recover && record.attempt?.activation_request
+                            ? record.attempt.activation_request
+                            : {
+                                operation_id: api.operationID(),
+                                expected_revision: record.revision,
+                                expected_assignment_revision:
+                                  record.assignment_revision,
+                              },
+                      })
+                    }
+                    suggest={(statement) => {
+                      setSuggested(statement);
+                      setFormVersion((value) => value + 1);
+                      create();
+                    }}
+                    queryKey={key}
                     submit={(body) =>
                       void execute({ kind: "command", work: selected, body })
                     }
                   />
-                )}
-            </div>
-          )
-        ))}
+                  {detail.data.attempt &&
+                    ["stopping", "uncertain"].includes(
+                      detail.data.attempt.status,
+                    ) && (
+                      <AttemptRecovery
+                        key={`${detail.data.id}:${detail.data.attempt.id}`}
+                        record={detail.data}
+                        name={instance.name}
+                        manager={manage}
+                        owner={reader.owner}
+                        operations={lifecycleOperations}
+                        disabled={
+                          busy ||
+                          lifecyclePending ||
+                          (pending !== null &&
+                            (pending.kind !== "activate" ||
+                              pending.work !== selected ||
+                              pending.body.operation_id !==
+                                detail.data.attempt?.activation_id))
+                        }
+                        submit={(body) =>
+                          void execute({
+                            kind: "command",
+                            work: selected,
+                            body,
+                          })
+                        }
+                      />
+                    )}
+                </div>
+              )
+            ))
+          )}
+          {!pageKey && (
+            <p className="text-muted-foreground max-lg:hidden">
+              {pages.choose}
+            </p>
+          )}
+        </div>
+      </div>
     </section>
   );
 }
@@ -900,7 +1034,6 @@ function WorkDetail({
   const active = unresolved(record);
   return (
     <article className="flex flex-col gap-3 rounded border p-4">
-      <h4 className="font-semibold">{record.objective}</h4>
       <p>
         {copy[record.status]} · {copy[record.priority ?? "normal"]}
       </p>

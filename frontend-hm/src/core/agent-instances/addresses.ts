@@ -38,6 +38,18 @@ const SECTIONS: readonly string[] = [
   "telegram",
 ];
 export type FilePlace = "library" | "conversations" | "before-upgrade";
+export type AssignmentView = "new" | "edit" | "history" | "close";
+
+export function readAssignmentView(search: {
+  get(name: string): string | null;
+}): AssignmentView | null {
+  const view = search.get("assignment");
+  if (view === "new") return view;
+  return search.get("work") &&
+    (view === "edit" || view === "history" || view === "close")
+    ? view
+    : null;
+}
 
 export interface SynthAddress {
   tab: SynthTab;
@@ -86,6 +98,7 @@ export function synthURL(
     place?: FilePlace;
     folder?: string;
     work?: string;
+    assignment?: AssignmentView;
   } = {},
 ): string {
   const query = new URLSearchParams({ instance: id });

@@ -1,0 +1,111 @@
+import type { Locale } from "../locale";
+
+const assignmentPagesEnglish = {
+  assignment: "Assignment",
+  newAssignment: "New assignment",
+  waitingForYou: "Waiting for you",
+  waitingFor: (owner: string) => `Waiting for ${owner}`,
+  waitingForOwner: "Waiting for an owner",
+  open: "Open",
+  done: "Done",
+  empty: "No assignments yet.",
+  emptyHelp: (name: string) =>
+    `An assignment is a piece of work ${name} does on its own and reports on.`,
+  questionsForYou: "Its questions come to you.",
+  questionsForOwner: (owner: string) => `Its questions come to ${owner}.`,
+  ownerless: (name: string) =>
+    `${name} has no owner. Its questions wait for the next owner.`,
+  loading: "Loading the assignments",
+  loadFailed: "The assignments could not be loaded.",
+  detailLoadFailed: "This assignment could not be loaded.",
+  missing: "This assignment is not available to you.",
+  missingHelp:
+    "It may belong to a synth that is no longer shared with you, or the address may be wrong.",
+  openAssignments: "Open its assignments",
+  retry: "Try again",
+  showOlder: "Show older",
+  showOlderCount: (count: number) => `Show older (${count} more)`,
+  choose: "Choose an assignment to read it.",
+  pausedOwner: (name: string) =>
+    `${name} is paused. Its assignments cannot start or change until you resume it.`,
+  pausedReader: (name: string, owner: string) =>
+    `${name} is paused, so its assignments cannot start or change until ${owner} resumes it.`,
+  held: "Synths are paused.",
+  heldBy: (provider: string) => `Synths are paused by ${provider}.`,
+  heldAnswers: (name: string) =>
+    `You can still read questions and answer them. Answers are kept until ${name} can work again.`,
+  row: {
+    question: "Asks a question",
+    decision: "Needs a decision",
+    review: "Ready for review",
+    working: "Working now",
+    stopping: "Stopping",
+    checking: "Checking what happened",
+    briefChanged: "Waits for the brief to be confirmed",
+    notStarted: "Not started",
+    stopped: "Stopped",
+    failed: "Failed",
+    noResult: "Ended without a result",
+    interrupted: "Interrupted",
+    notRunning: "Not running",
+    done: "Done",
+    withdrawn: "Withdrawn",
+    withdrawnClosing: "Withdrawn · still closing",
+  },
+  due: (date: string) => `Not started · due ${date}`,
+};
+
+const assignmentPagesChinese: typeof assignmentPagesEnglish = {
+  assignment: "任务",
+  newAssignment: "新建任务",
+  waitingForYou: "等待你处理",
+  waitingFor: (owner) => `等待 ${owner} 处理`,
+  waitingForOwner: "等待负责人",
+  open: "未完成",
+  done: "已结束",
+  empty: "还没有任务。",
+  emptyHelp: (name) => `任务是 ${name} 独立完成并汇报的工作。`,
+  questionsForYou: "它会向你提问。",
+  questionsForOwner: (owner) => `它会向 ${owner} 提问。`,
+  ownerless: (name) => `${name} 没有负责人。它的问题会等到下一位负责人处理。`,
+  loading: "正在加载任务",
+  loadFailed: "无法加载任务。",
+  detailLoadFailed: "无法加载此任务。",
+  missing: "你无法查看此任务。",
+  missingHelp: "它可能属于不再与你共享的 Synth，也可能是地址有误。",
+  openAssignments: "打开它的任务列表",
+  retry: "重试",
+  showOlder: "显示更早的任务",
+  showOlderCount: (count) => `显示更早的任务（还有 ${count} 项）`,
+  choose: "选择一项任务查看。",
+  pausedOwner: (name) => `${name} 已暂停。恢复后才能启动或更改它的任务。`,
+  pausedReader: (name, owner) =>
+    `${name} 已暂停。${owner} 恢复它后才能启动或更改任务。`,
+  held: "Synth 已暂停。",
+  heldBy: (provider) => `${provider} 已暂停 Synth。`,
+  heldAnswers: (name) =>
+    `你仍可阅读和回答问题。答案会保留到 ${name} 恢复工作。`,
+  row: {
+    question: "有问题待回答",
+    decision: "需要决定",
+    review: "待审核",
+    working: "正在工作",
+    stopping: "正在停止",
+    checking: "正在查明情况",
+    briefChanged: "等待确认工作说明",
+    notStarted: "尚未开始",
+    stopped: "已停止",
+    failed: "失败",
+    noResult: "已结束，未给出结果",
+    interrupted: "已中断",
+    notRunning: "未运行",
+    done: "已完成",
+    withdrawn: "已撤回",
+    withdrawnClosing: "已撤回 · 仍在结束工作",
+  },
+  due: (date) => `尚未开始 · ${date} 到期`,
+};
+
+export function assignmentPagesTranslations(locale: Locale) {
+  return locale === "zh-CN" ? assignmentPagesChinese : assignmentPagesEnglish;
+}

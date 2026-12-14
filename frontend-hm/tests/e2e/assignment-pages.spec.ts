@@ -1,0 +1,177 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+
+import { workRecord } from "../fixtures/agent-work";
+import { synthDetail } from "../fixtures/synth";
+
+import { mockLangGraphAPI } from "./utils/mock-api";
+
+const instanceId = "a".repeat(32);
+const assignmentList = `/workspace/instances?instance=${instanceId}&tab=work`;
+
+async function prepareAssignments(page: Page) {
+  mockLangGraphAPI(page);
+  const synth = synthDetail({
+    id: instanceId,
+    name: "Inventory clerk",
+    owner_id: "default",
+    creator_id: "default",
+    access: "owner",
+    home_id: "b".repeat(32),
+  });
+  const records = Array.from({ length: 8 }, (_, index) => ({
+    ...workRecord(),
+    id: String(index + 1).repeat(32),
+    instance_id: instanceId,
+    creator_id: "default",
+    objective: `Review parcel ${index + 1}`,
+    attempt: null,
+  }));
+  const opened: string[] = [];
+  await page.route("**/api/features", (route) =>
+    route.fulfill({
+      json: {
+        agents_api: { enabled: true },
+        agent_instances: {
+          enabled: true,
+          execution: "ready",
+          reason: null,
+          synths: { allowed: 8, in_use: 1, per_user: 3, mine: 1 },
+        },
+        storage_spaces: { enabled: true },
+      },
+    }),
+  );
+  await page.route("**/api/agent-instances**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/work"))
+      return route.fulfill({ json: { work: records } });
+    const work = records.find((record) => path.endsWith(`/work/${record.id}`));
+    if (work) {
+      opened.push(work.id);
+      return route.fulfill({ json: work });
+    }
+    if (path.includes("/work/"))
+      return route.fulfill({ status: 404, json: {} });
+    if (path.endsWith("/definition"))
+      return route.fulfill({
+        json: {
+          revision: synth.definition_revision,
+          brief: "Track sample parcels.",
+          settings: { work_policy: { review_required: true } },
+        },
+      });
+    if (path.endsWith("/lifecycle"))
+      return route.fulfill({ json: { operations: [] } });
+    if (path.endsWith("/files"))
+      return route.fulfill({ json: { files: [], truncated: false } });
+    if (path.endsWith("/" + instanceId)) return route.fulfill({ json: synth });
+    return route.fulfill({ json: { instances: [synth] } });
+  });
+  return { records, opened };
+}
+
+async function touch(page: Page, control: Locator) {
+  const point = await control.evaluate((element) => {
+    const bounds = element.getBoundingClientRect();
+    const x = bounds.left + bounds.width / 2;
+    const y = bounds.top + bounds.height / 2;
+    if (!element.contains(document.elementFromPoint(x, y))) {
+      throw new Error("The assignment control is outside its pressable area.");
+    }
+    return { x, y };
+  });
+  if (await page.evaluate(() => navigator.maxTouchPoints > 0)) {
+    await page.touchscreen.tap(point.x, point.y);
+  } else {
+    await page.mouse.click(point.x, point.y);
+  }
+}
+
+test("a narrow assignment returns to its row with either back control @phone", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  const { records, opened } = await prepareAssignments(page);
+  await page.goto(assignmentList);
+  const first = page.getByRole("button", { name: /Review parcel 1/ });
+  await expect(first).toBeVisible();
+  expect(
+    await first.evaluate((row) => row.getBoundingClientRect().top),
+  ).toBeLessThan(640);
+  expect(opened).toEqual([]);
+  const listScroll = page.locator("[data-synth-detail-scroll]");
+  await listScroll.evaluate((element) => {
+    element.scrollTop = 80;
+  });
+  const saved = await listScroll.evaluate((element) => element.scrollTop);
+
+  await touch(page, first);
+  await expect(page).toHaveURL(`${assignmentList}&work=${records[0]!.id}`);
+  await expect(
+    page.getByRole("heading", {
+      name: "Review parcel 1",
+      exact: true,
+      level: 1,
+    }),
+  ).toBeFocused();
+  await expect(first).toBeHidden();
+  await touch(
+    page,
+    page.getByRole("link", { name: "Assignments", exact: true }),
+  );
+  await expect(page).toHaveURL(assignmentList);
+  await expect(first).toBeFocused();
+  await expect
+    .poll(() => listScroll.evaluate((element) => element.scrollTop))
+    .toBe(saved);
+
+  await first.evaluate((row) => row.focus({ preventScroll: true }));
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(`${assignmentList}&work=${records[0]!.id}`);
+  await page.goBack();
+  await expect(first).toBeFocused();
+  await expect
+    .poll(() => listScroll.evaluate((element) => element.scrollTop))
+    .toBe(saved);
+});
+
+test("the desktop assignment list stays visible and marks the selected row", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 800 });
+  const { records, opened } = await prepareAssignments(page);
+  await page.goto(assignmentList);
+  await expect(
+    page.getByText("Choose an assignment to read it."),
+  ).toBeVisible();
+  expect(opened).toEqual([]);
+
+  const first = page.getByRole("button", { name: /Review parcel 1/ });
+  await touch(page, first);
+  await expect(
+    page.getByRole("heading", { name: "Review parcel 1", exact: true }),
+  ).toBeFocused();
+  await expect(first).toBeVisible();
+  await expect(first).toHaveAttribute("aria-current", "true");
+
+  await page.goto(
+    `/workspace/instances?instance=${instanceId}&work=${records[1]!.id}`,
+  );
+  await expect(
+    page.getByRole("heading", { name: "Review parcel 2", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Review parcel 2/ }),
+  ).toHaveAttribute("aria-current", "true");
+  await page.goto(`${assignmentList}&work=${"e".repeat(32)}`);
+  await expect(
+    page.getByRole("heading", {
+      name: "This assignment is not available to you.",
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      "It may belong to a synth that is no longer shared with you, or the address may be wrong.",
+    ),
+  ).toBeVisible();
+});

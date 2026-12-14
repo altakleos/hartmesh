@@ -2,10 +2,104 @@ import { expect, test } from "@rstest/core";
 
 import type { WorkRecord } from "@/core/agent-instances/api";
 import {
+  assignmentTitle,
+  groupAssignments,
   workActivationBlock,
   workAttemptLabel,
   workStopCause,
 } from "@/core/agent-instances/work-presentation";
+
+import { workRecord } from "../../../fixtures/agent-work";
+
+test("uses the first line of the assignment and caps it at 120 characters", () => {
+  expect(assignmentTitle("Check the catalogue\nList the missing entries")).toBe(
+    "Check the catalogue",
+  );
+  expect(assignmentTitle("文".repeat(121))).toBe(`${"文".repeat(120)}…`);
+  expect(assignmentTitle("a".repeat(120))).toBe("a".repeat(120));
+});
+
+test("groups assignments using the available row facts and keeps the required ordering", () => {
+  const record = workRecord();
+  const attempt = record.attempt!;
+  const asked = {
+    ...record,
+    id: "asked",
+    status: "blocked",
+    blocker: {
+      id: "request",
+      revision: 1,
+      kind: "information",
+      question: "Which order?",
+    },
+  } as const;
+  const cancellation = {
+    ...record,
+    id: "closing",
+    status: "cancelled",
+    attempt: { ...attempt, status: "stopping" },
+  } as const;
+  const groups = groupAssignments([
+    { ...record, id: "new", attempt: null, due_at: "2026-10-22T09:00:00Z" },
+    {
+      ...record,
+      id: "done-old",
+      status: "completed",
+      attempt: null,
+      updated_at: "2026-10-16T09:00:00Z",
+    },
+    {
+      ...record,
+      id: "failed",
+      attempt: {
+        ...attempt,
+        status: "failed",
+        settled_at: "2026-10-16T10:00:00Z",
+      },
+    },
+    asked,
+    { ...record, id: "working" },
+    {
+      ...asked,
+      id: "decision",
+      blocker: { ...asked.blocker, kind: "decision" },
+    },
+    { ...record, id: "review", status: "submitted" },
+    cancellation,
+    {
+      ...record,
+      id: "brief",
+      attempt: null,
+      needs_mandate_reconciliation: true,
+    },
+    {
+      ...record,
+      id: "withdrawn",
+      status: "cancelled",
+      attempt: null,
+      updated_at: "2026-10-17T09:00:00Z",
+    },
+  ]);
+
+  const statuses = (rows: typeof groups.open) =>
+    rows.map((row) => [row.id, row.state, row.date]);
+  expect(statuses(groups.waiting)).toEqual([
+    ["asked", "question", null],
+    ["decision", "decision", null],
+    ["review", "review", null],
+  ]);
+  expect(statuses(groups.open)).toEqual([
+    ["working", "working", null],
+    ["closing", "withdrawnClosing", null],
+    ["failed", "failed", "2026-10-16T10:00:00Z"],
+    ["brief", "briefChanged", null],
+    ["new", "due", "2026-10-22T09:00:00Z"],
+  ]);
+  expect(statuses(groups.done)).toEqual([
+    ["withdrawn", "withdrawn", null],
+    ["done-old", "done", null],
+  ]);
+});
 
 function view(
   status: NonNullable<WorkRecord["attempt"]>["status"],

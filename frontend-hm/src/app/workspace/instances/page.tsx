@@ -33,6 +33,7 @@ import {
   WorkspaceHeader,
 } from "@/components/workspace/workspace-container";
 import {
+  readAssignmentView,
   readSynthAddress,
   SYNTH_TABS,
   synthURL,
@@ -49,6 +50,7 @@ import type { WorkPolicy } from "@/core/agents/types";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useAgentInstances, useDocumentTitle } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
+import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 
@@ -101,9 +103,11 @@ export default function InstancesPage() {
 function SynthPageFrame({
   children,
   settingsHref,
+  assignmentBack,
 }: {
   children: React.ReactNode;
   settingsHref?: string;
+  assignmentBack?: { href: string; label: string; mobileOnly: boolean };
 }) {
   const { t } = useI18n();
   return (
@@ -114,7 +118,10 @@ function SynthPageFrame({
             <Button
               asChild
               variant="ghost"
-              className={settingsHref ? "max-lg:hidden" : undefined}
+              className={cn(
+                (settingsHref || assignmentBack?.mobileOnly) && "max-lg:hidden",
+                assignmentBack && !assignmentBack.mobileOnly && "hidden",
+              )}
             >
               <Link href="/workspace/synths">
                 <ChevronLeft aria-hidden />
@@ -139,6 +146,32 @@ function SynthPageFrame({
                 >
                   <ChevronLeft aria-hidden />
                   {t.agentInstances.tabs.settings}
+                </Link>
+              </Button>
+            )}
+            {assignmentBack && (
+              <Button
+                asChild
+                variant="ghost"
+                className={cn(assignmentBack.mobileOnly && "lg:hidden")}
+              >
+                <Link
+                  href={assignmentBack.href}
+                  replace
+                  scroll={false}
+                  onClick={(event) => {
+                    if (
+                      isSettingsNavigationClick(event) &&
+                      window.history.state?.assignmentParent ===
+                        assignmentBack.href
+                    ) {
+                      event.preventDefault();
+                      window.history.back();
+                    }
+                  }}
+                >
+                  <ChevronLeft aria-hidden />
+                  {assignmentBack.label}
                 </Link>
               </Button>
             )}
@@ -258,6 +291,7 @@ function InstanceContent({
   focusAfterHandOver: React.RefObject<boolean>;
 }) {
   const { user } = useAuth();
+  const { t, locale } = useI18n();
   const search = useSearchParams();
   const feature = useAgentInstances();
   const narrow = useIsMobile(1024);
@@ -265,6 +299,28 @@ function InstanceContent({
   const changing = actions.pending;
   const address = readSynthAddress(search);
   const { tab } = address;
+  const work = tab === "work" ? search.get("work") : null;
+  const assignmentView = tab === "work" ? readAssignmentView(search) : null;
+  const assignmentForm = assignmentView === "new" || assignmentView === "edit";
+  const assignmentPages = assignmentPagesTranslations(locale);
+  const assignmentBack =
+    work || assignmentView
+      ? {
+          href: synthURL(current.id, {
+            tab: "work",
+            work:
+              assignmentView && assignmentView !== "new"
+                ? (work ?? undefined)
+                : undefined,
+          }),
+          label:
+            assignmentView && assignmentView !== "new"
+              ? assignmentPages.assignment
+              : t.agentInstances.tabs.work,
+          mobileOnly: !assignmentForm,
+        }
+      : undefined;
+  const assignmentScreen = assignmentForm || (!!assignmentBack && narrow);
   useLayoutEffect(() => {
     if (
       !focusAfterHandOver.current ||
@@ -318,6 +374,7 @@ function InstanceContent({
   const block = agentBlock(current, feature);
   return (
     <SynthPageFrame
+      assignmentBack={assignmentBack}
       settingsHref={
         settingsSection ? synthURL(current.id, { tab: "settings" }) : undefined
       }
@@ -327,6 +384,8 @@ function InstanceContent({
         className={cn(
           "mx-auto w-full max-w-[672px]",
           settingsSection && "max-lg:hidden",
+          assignmentForm && "hidden",
+          assignmentBack?.mobileOnly && "max-lg:hidden",
         )}
       >
         <AgentHeader
@@ -362,8 +421,10 @@ function InstanceContent({
       {readable && (
         <div
           id={`${tabId}-panel`}
-          role={settingsScreen ? undefined : "tabpanel"}
-          aria-labelledby={settingsScreen ? undefined : `${tabId}-${tab}`}
+          role={settingsScreen || assignmentScreen ? undefined : "tabpanel"}
+          aria-labelledby={
+            settingsScreen || assignmentScreen ? undefined : `${tabId}-${tab}`
+          }
           className={cn(
             "mx-auto w-full",
             settingsSection ? "lg:pt-4" : "pt-4",
@@ -388,7 +449,8 @@ function InstanceContent({
               canWrite={hasCeiling(user?.permissions, "agents:write")}
               canActivate={hasCeiling(user?.permissions, "runs:create")}
               canStop={hasCeiling(user?.permissions, "runs:cancel")}
-              initialWork={search.get("work")}
+              initialWork={work}
+              view={assignmentView}
               lifecyclePending={changing}
               lifecycleOperations={operations}
             />
