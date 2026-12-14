@@ -450,6 +450,7 @@ before still opens and continues. Undo sends the exact receipt and created IDs. 
 turns by verified thread seed IDs. Bind continued upload paths to account, thread and confirmed
 answerer. Retry the same transport request. A new answerer needs a new click.
 
+Consume workspace dialog history when a successful action navigates away.
 Settings scopes section and dialog history to its URL. The data export sheet can
 stand alone in history. Connections reads the catalogue and uses the shared
 service tile with plain text. Action dialogs scroll only the form between title

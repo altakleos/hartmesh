@@ -8,6 +8,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { Fragment } from "react";
 
 const api = rs.hoisted(() => ({
   threads: { search: rs.fn(), delete: rs.fn() },
@@ -32,6 +33,7 @@ rs.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
+import { WorkspaceDialogHistory } from "@/components/ui/dialog-history";
 import {
   THREAD_CHAT_RESET_EVENT,
   useThreadChat,
@@ -61,7 +63,8 @@ function Target({ selected = thread }: { selected?: AgentThread }) {
     </button>
   );
 }
-function mount() {
+function mount(withHistory = false) {
+  const History = withHistory ? WorkspaceDialogHistory : Fragment;
   const client = new QueryClient({
     defaultOptions: { mutations: { retry: false } },
   });
@@ -83,10 +86,12 @@ function mount() {
           <I18nContext.Provider
             value={{ locale: "en-US", setLocale: () => undefined, t: enUS }}
           >
-            <ThreadDeleteDialogProvider>
-              {show && <Target />}
-              {draft && <Draft />}
-            </ThreadDeleteDialogProvider>
+            <History>
+              <ThreadDeleteDialogProvider>
+                {show && <Target />}
+                {draft && <Draft />}
+              </ThreadDeleteDialogProvider>
+            </History>
           </I18nContext.Provider>
         </FileActionLifetimeProvider>
       </QueryClientProvider>
@@ -135,6 +140,22 @@ afterEach(() => {
 });
 
 describe("conversation deletion confirmation", () => {
+  it("preserves New chat navigation after deletion closes its dialog", async () => {
+    const back = rs
+      .spyOn(window.history, "back")
+      .mockImplementation(() => undefined);
+    try {
+      mount(true);
+      await open();
+      confirm();
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      expect(navigation.replace).toHaveBeenCalledWith("/workspace/chats/new");
+      expect(back).not.toHaveBeenCalled();
+    } finally {
+      back.mockRestore();
+    }
+  });
+
   it("preserves a newer logical draft on the same new-chat route", async () => {
     route("/workspace/chats/new", "new");
     const pending = gate();
