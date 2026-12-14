@@ -254,36 +254,28 @@ throwing or conflicting decisions use no collection. No callback grants file
 eligibility or expands directories. Filing mutations wait while plugin discovery
 is pending or failed, so uncertainty cannot silently change a destination.
 
-_My files_ (`/workspace/files`, `core/files/`) is what the person kept, from
-every conversation: the Gateway keeps it per user and every sandbox of theirs
-mounts it at `/mnt/user-data/files`, so a report kept in one chat is on the
-next one's disk. Keeping copies exact bytes and never overwrites (a taken name
-gets the next `_N`). Shared host card controls keep explicit, eligible, currently available exports;
-the artifact panel keeps the open file under uploads or outputs
-(`canKeepInMyFiles`). Neither mutates storage in static/mock mode. Both use
-`useSaveToMyFiles`, which keeps each path, names its destination once and reports
-partial failures without undoing earlier copies. Installed filing contributions
-provide collection hints for ordinary file actions; Files/Shared API clients know
-only the explicit folder supplied by their caller. Presentation
-stays an outputs contract: a file from _My files_ is handed over by copying it
-into outputs.
+_My files_ (`/workspace/files`, `core/files/`) is per user and mounted in all
+their sandboxes at `/mnt/user-data/files`. Keep copies exact bytes and avoids
+overwriting with the next `_N`. Shared host cards keep eligible available exports;
+the panel keeps open uploads or outputs (`canKeepInMyFiles`). Both use
+`useSaveToMyFiles` outside static/mock mode. It keeps each path, names the
+destination once and reports partial failures without undoing earlier copies.
+Installed filing contributions supply collection hints; Files/Shared clients
+receive explicit folders. To present a personal file, copy it into outputs.
 
-_Company shared_ (`?tab=shared`, `core/shared/`) lists company-visible copies.
-Sandboxes mount it read-only at `/mnt/user-data/shared`. Shared cards publish
-selected exports and the artifact panel publishes its open file. My files
-shares from the file's More sheet and shows its receipt on the same page.
-Collection policy belongs to installed contributions. Only the compatibility
-package recognizes its historical flat personal folder. Nested and arbitrary
-personal folders are private. Collection names are data, never translated.
-Card and artifact export actions use `useShareWithEveryone`.
-A new copy returns `201`. Undo is available only when the Gateway advertises
-Shared removal and every new copy's receipt supplies `can_remove`, its
-publication ID and original revision. The client reuses the same operation ID
-for a retry. Ordinary storage shows the successful share without Undo.
-My files uses the server's `shared` field for each row and reads the selected
-file again for its detail. Stop sharing uses the publication identity from
-that selection. Managed storage also requires the selected shared revision.
-An ordinary-storage stop sends DELETE with the publication ID precondition.
+_Company shared_ (`?tab=shared`, `core/shared/`) lists company-visible copies and
+mounts read-only at `/mnt/user-data/shared`. Card and panel actions publish
+selected exports or the open file via `useShareWithEveryone`. My files shares
+from More and shows its receipt on the same page. Installed contributions own
+collection policy; only the compatibility package recognizes its historical
+flat personal folder. Nested and arbitrary personal folders are private.
+Collection names are untranslated data.
+A new copy returns `201`. Undo requires advertised Shared removal, `can_remove`,
+publication ID and original revision for every new copy. Reuse operation IDs
+on retry. Ordinary storage shows success without Undo. My files rows use
+`shared`; detail reads the selection again. Stop sharing uses its publication
+ID and, in managed storage, shared revision. Ordinary DELETE checks the
+publication ID precondition.
 A `200` identifies an existing copy with the same bytes. Show the already-shared
 notice with a link to Shared, and exclude that copy from Undo. Repeat clicks
 always consult the Gateway. Shared rows show the publication time and publisher
