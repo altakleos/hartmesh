@@ -104,7 +104,17 @@ for (const [selection, scope] of journeys) {
     await expect(
       actions.getByRole("button", { name: "Check", exact: true }),
     ).toBeVisible();
-    await actions.getByRole("button", { name: "Check", exact: true }).click();
+    const checkURL = new URL(`/api/connections/${profile.id}/check`, baseURL);
+    checkURL.searchParams.set("scope", scope);
+    const [checkResponse] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          response.request().method() === "POST" &&
+          response.url() === checkURL.href,
+      ),
+      actions.getByRole("button", { name: "Check", exact: true }).click(),
+    ]);
+    expect(checkResponse.status()).toBe(200);
     await expect(actions.getByText("It works.", { exact: true })).toBeVisible();
     let operation: { service: string; scope: string; tool: string } | undefined;
     if (evidence) {
