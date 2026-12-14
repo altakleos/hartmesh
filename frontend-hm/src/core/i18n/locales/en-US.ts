@@ -131,6 +131,29 @@ export const workspaceFilesEnUS = {
     "Everyone at the company can open a copy, including through synths. You can undo it.",
   shareFailed: "The file could not be shared, and nothing was changed.",
   undone: "No longer shared with everyone.",
+  sharedRow: "Shared with everyone",
+  earlierSharedRow: "An earlier version is shared with everyone",
+  sharedSince: (day: string) =>
+    `Shared with everyone at the company since ${day}.`,
+  sharedSinceToday: "Shared with everyone at the company since today.",
+  shareDay: (day: string) => `Shared since ${day}`,
+  openCompanyCopy: "Open it in Company shared",
+  earlierShare: "An earlier version of this file is shared with everyone,",
+  changedAfterShare: (day: string) =>
+    `as it was on ${day}. This file has changed since.`,
+  reshare: "Share this version instead",
+  reshareDetail: (day: string) => `The version shared on ${day} is replaced.`,
+  stopSharing: "Stop sharing",
+  stopShareUnavailable: "Sharing cannot be stopped right now.",
+  stopShareFailed: "Sharing could not be stopped. Try again.",
+  stoppedSharing:
+    "No longer shared with everyone. Your own copy is still here.",
+  alreadySharedHere:
+    "You already share this same file with everyone. Nothing was added.",
+  alreadySharedBy: (person: string) =>
+    `${person} already shares this same file with everyone. Nothing was added.`,
+  alreadySharedUnknown:
+    "This same file is already shared with everyone. Nothing was added.",
   remove: "Remove from Company shared…",
   removeTitle: "Remove this file from Company shared?",
   removeFailed: (name: string) =>

@@ -589,6 +589,19 @@ export function WorkspaceFilesList({
                           <span className="text-muted-foreground block text-sm wrap-anywhere">
                             {facts}
                           </span>
+                          {personal && !folderRow && row.shared && (
+                            <span className="text-foreground flex min-w-0 items-start gap-1.5 text-sm wrap-anywhere">
+                              <UsersIcon
+                                aria-hidden
+                                className="mt-0.5 size-4 shrink-0"
+                              />
+                              <span>
+                                {row.shared.current
+                                  ? copy.sharedRow
+                                  : copy.earlierSharedRow}
+                              </span>
+                            </span>
+                          )}
                         </span>
                         {folderRow && (
                           <ChevronRightIcon

@@ -43,6 +43,7 @@ const files = rs.hoisted(() => ({
           modified: number;
           virtual_path: string;
           url: string;
+          shared?: PersonalFileShare;
         }>;
         count: number;
         truncated: boolean;
@@ -118,13 +119,23 @@ const viewer = rs.hoisted(() => ({
 rs.mock("@/core/auth/AuthProvider", () => ({ useAuth: () => viewer }));
 const discovery = rs.hoisted(() => ({ folders: true, legacy: false }));
 rs.mock("@/core/features", () => ({
-  useFeatures: () => ({
+  useFeatures: (select: (response: FeaturesResponse) => unknown) => ({
     data: discovery.legacy
       ? undefined
-      : {
-          personal: discovery.folders ? ["select", "folder"] : ["select"],
-          shared: discovery.folders ? ["select", "folder"] : ["select"],
-        },
+      : select({
+          agents_api: { enabled: false },
+          file_browser: {
+            versions: [1],
+            storage_mode: "ordinary",
+            operations: {
+              personal: discovery.folders ? ["select", "folder"] : ["select"],
+              shared: discovery.folders
+                ? ["select", "folder", "remove"]
+                : ["select", "remove"],
+              agent: [],
+            },
+          },
+        }),
     isPending: false,
     isError: false,
   }),
@@ -181,7 +192,33 @@ const shared = rs.hoisted(() => ({
 
 const publishToShared = rs.hoisted(() => rs.fn());
 const personalRead = rs.hoisted(() => rs.fn());
+const selection = rs.hoisted(() => ({
+  success: true,
+  shared: undefined as PersonalFileShare | undefined,
+}));
 const sharedRead = rs.hoisted(() => rs.fn());
+const stopSharing = rs.hoisted(() => rs.fn());
+rs.mock("@/core/shared/api", () => ({
+  ...rs.requireActual<typeof SharedFileAPI>("@/core/shared/api"),
+  removeSharedFile: stopSharing,
+}));
+rs.mock("@/core/people/hooks", () => ({
+  usePeople: (ids: readonly string[]) =>
+    new Map(
+      ids.map((id) => [
+        id,
+        {
+          status: "ready",
+          person: {
+            id,
+            name: "Casey Turner",
+            email: "casey@example.test",
+            active: true,
+          },
+        },
+      ]),
+    ),
+}));
 // Only the hooks are stood in for. Where a file is addressed and which
 // folder it belongs in are the module's own rules and stay real, so this
 // page's tests read the folder the product would share into. (The backend
@@ -216,6 +253,11 @@ rs.mock("@/core/files/hooks", () => ({
       refetch: files.refetch,
     };
   },
+  usePersonalFileSelection: () => ({
+    isSuccess: selection.success,
+    data: selection.success ? { shared: selection.shared } : undefined,
+  }),
+  MY_FILES_QUERY_KEY: ["files", "mine"],
   useDeleteMyFile: () => ({
     mutate: files.deleteMutate,
     isPending: files.deletePending,
@@ -224,11 +266,14 @@ rs.mock("@/core/files/hooks", () => ({
 
 import FilesPage from "@/app/workspace/files/page";
 import type { LoadedContribution } from "@/core/extensions/registry";
+import type { FeaturesResponse } from "@/core/features/api";
 import { readStorageRefusal } from "@/core/file-areas/storage-state";
 import { MyFilesRequestError } from "@/core/files/api";
+import type { PersonalFileShare } from "@/core/files/api";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
 import { workspaceFilesEnUS } from "@/core/i18n/locales/workspace-files";
+import type * as SharedFileAPI from "@/core/shared/api";
 import { SharedRequestError } from "@/core/shared/api";
 
 import { legacyReportContribution } from "../../../helpers/legacy-report";
@@ -345,7 +390,12 @@ describe("FilesPage", () => {
     personalRead.mockClear();
     sharedRead.mockClear();
     publishToShared.mockReset();
-    publishToShared.mockResolvedValue({ file: null, alreadyShared: false });
+    publishToShared.mockResolvedValue({
+      file: PUBLISHED,
+      alreadyShared: false,
+    });
+    stopSharing.mockReset();
+    Object.assign(selection, { success: true, shared: undefined });
     viewer.user.permissions = ["threads:read", "threads:write"];
     viewer.user.id = "default";
     viewer.user.system_role = "user";
@@ -373,6 +423,114 @@ describe("FilesPage", () => {
     cleanup();
     clients.splice(0).forEach((client) => client.clear());
     rs.restoreAllMocks();
+  });
+
+  function reportedShare(current = true): PersonalFileShare {
+    return {
+      path: PUBLISHED.path,
+      publication_id: PUBLISHED.publication_id,
+      published_at: PUBLISHED.published_at,
+      current,
+      can_remove: true,
+    };
+  }
+
+  it("shows no sharing label for an unshared file or after the server removes its copy", () => {
+    files.data = {
+      files: [{ ...NOTES, shared: reportedShare() }, AUGUST],
+      count: 2,
+      truncated: false,
+    };
+    const rendered = renderPage();
+    expect(fileRow("notes.txt").textContent).toContain("Shared with everyone");
+    expect(
+      screen.queryByRole("link", { name: /Reports.*Shared with everyone/ }),
+    ).toBeNull();
+    files.data = { files: [NOTES, AUGUST], count: 2, truncated: false };
+    rendered.rerender(<FilesPage />);
+    expect(
+      screen.queryByText("Shared with everyone", { exact: true }),
+    ).toBeNull();
+  });
+
+  it("does not show a retained sharing label while the file list is pending or after it fails", () => {
+    files.data = {
+      files: [{ ...NOTES, shared: reportedShare() }],
+      count: 1,
+      truncated: false,
+    };
+    files.isPending = true;
+    const rendered = renderPage();
+    expect(screen.getByRole("status", { name: /Loading/ })).toBeTruthy();
+    expect(
+      screen.queryByText("Shared with everyone", { exact: true }),
+    ).toBeNull();
+    files.isPending = false;
+    files.error = new MyFilesRequestError(500, "fixture failure");
+    rendered.rerender(<FilesPage />);
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Your files could not be loaded.",
+    );
+    expect(
+      screen.queryByText("Shared with everyone", { exact: true }),
+    ).toBeNull();
+  });
+
+  it("names the colleague who already shares the same bytes and offers no stop action", async () => {
+    publishToShared.mockResolvedValueOnce({
+      file: { ...PUBLISHED, published_by_id: "colleague-1" },
+      alreadyShared: true,
+    });
+    renderPage();
+    const menu = details("notes.txt");
+    fireEvent.click(menu.getByRole("button", { name: /^Share with everyone/ }));
+    const notice = await screen.findByText(
+      "Casey Turner already shares this same file with everyone. Nothing was added.",
+    );
+    expect(notice.closest('[role="status"]')).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: "Open it in Company shared" }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^More$/ }));
+    expect(screen.queryByRole("button", { name: /Stop sharing/ })).toBeNull();
+  });
+
+  it("keeps the earlier-version block and announces fixed text after a failed stop", async () => {
+    viewer.user.permissions = [
+      "threads:read",
+      "threads:write",
+      "threads:delete",
+    ];
+    const fixture = reportedShare(false);
+    selection.shared = fixture;
+    files.data = {
+      files: [{ ...NOTES, shared: fixture }],
+      count: 1,
+      truncated: false,
+    };
+    stopSharing.mockRejectedValueOnce(new Error("fixture diagnostic"));
+    renderPage();
+    const rowMark = screen.getByText(
+      "An earlier version is shared with everyone",
+      { exact: true },
+    );
+    expect(
+      rowMark.parentElement?.querySelector('svg[aria-hidden="true"]'),
+    ).toBeTruthy();
+    const item = openFile("notes.txt");
+    const status = () =>
+      item
+        .getByText(/This file has changed since\./)
+        .closest('[role="status"]');
+    const notice = status()?.textContent;
+    expect(notice).toContain("This file has changed since.");
+    fireEvent.click(item.getByRole("button", { name: /^Stop sharing$/ }));
+    expect(await item.findByRole("alert")).toHaveProperty(
+      "textContent",
+      "Sharing could not be stopped. Try again.",
+    );
+    expect(status()?.textContent).toBe(notice);
+    expect(item.queryByText("fixture diagnostic")).toBeNull();
   });
 
   it.each(["not-assigned", "no-seat", "unverified", "fault"])(

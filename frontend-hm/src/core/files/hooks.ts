@@ -22,6 +22,7 @@ import {
   deleteMyFile,
   keepInMyFiles,
   listMyFiles,
+  selectPersonalFile,
   type KeepInMyFilesRequest,
   type MyFileInfo,
 } from "./api";
@@ -43,6 +44,26 @@ export function useMyFiles(folder?: string) {
         ? listMyFiles(signal)
         : readWorkspaceFolder<MyFileInfo>("personal", folder, signal),
     ...(folder !== undefined && { retry: retryWorkspaceFolder }),
+    gcTime: 0,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+  });
+}
+
+export function usePersonalFileSelection(path: string | undefined) {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: [
+      ...MY_FILES_QUERY_KEY,
+      user?.id,
+      user?.system_role,
+      user?.permissions,
+      "selection",
+      path,
+    ],
+    queryFn: ({ signal }) => selectPersonalFile(path!, signal),
+    enabled: !!user && path !== undefined,
+    retry: false,
     gcTime: 0,
     staleTime: 0,
     refetchOnWindowFocus: true,

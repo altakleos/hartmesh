@@ -479,6 +479,9 @@ tab, **Upload** and **New folder** use the current writable Home folder.
 Use **Share with everyone** to publish a company-visible copy. Sharing a
 changed file from the same path in My files replaces the copies you previously
 published from there. If publishing fails, the earlier copies stay available.
+My files shows which files are shared and whether the shared copy is an earlier
+version. Open the file to visit its copy in Company shared, share this version
+instead, or stop sharing. Stopping leaves your own file in My files.
 Shared files and conversations keep the publisher's identity after an account
 is released, while the replacement address stays hidden.
 Older Gateways supply their existing file lists to the browser. Eligible new

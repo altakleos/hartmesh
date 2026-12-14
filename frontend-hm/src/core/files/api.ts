@@ -18,6 +18,15 @@ import type { StorageRefusal } from "../file-areas/storage-state";
 /** Where the sandbox sees the person's files. */
 export const MY_FILES_VIRTUAL_PREFIX = "/mnt/user-data/files";
 
+export interface PersonalFileShare {
+  publication_id: string;
+  path: string;
+  published_at: string;
+  current: boolean;
+  can_remove: boolean;
+  revision?: string;
+}
+
 export interface MyFileInfo {
   /** Relative to the person's files root, e.g. `Documents/summary.pdf`. */
   path: string;
@@ -27,6 +36,17 @@ export interface MyFileInfo {
   modified: number;
   virtual_path: string;
   url: string;
+  shared?: PersonalFileShare;
+}
+
+export interface PersonalFileSelection {
+  path: string;
+  name: string;
+  kind: "file";
+  size: number;
+  modified: number;
+  revision: string;
+  shared?: PersonalFileShare;
 }
 
 export interface MyFilesListResponse {
@@ -74,6 +94,33 @@ export async function listMyFiles(
     );
   }
   return response.json() as Promise<MyFilesListResponse>;
+}
+
+export async function selectPersonalFile(path: string, signal: AbortSignal) {
+  const query = new URLSearchParams({ path });
+  const response = await fetch(
+    `${getBackendBaseURL()}/api/file-browser/v1/personal/selection?${query.toString()}`,
+    {
+      signal,
+      cache: "no-store",
+    },
+  );
+  if (!response.ok) {
+    const failure = await readFileAreaFailure(
+      response,
+      "Could not select the file",
+    );
+    throw new MyFilesRequestError(
+      response.status,
+      failure.message,
+      failure.refusal,
+    );
+  }
+  const selection = (await response.json()) as PersonalFileSelection;
+  if (selection.path !== path || selection.kind !== "file") {
+    throw new MyFilesRequestError(409, "The selected file changed");
+  }
+  return selection;
 }
 
 export async function deleteMyFile(path: string): Promise<void> {

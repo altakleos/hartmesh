@@ -1,3 +1,5 @@
+import type { PersonalFileShare } from "@/core/files/api";
+
 import { selectLoadedFiles, type FileListOrder } from "./selection";
 
 export type BrowserArea = "personal" | "shared" | "agent";
@@ -9,6 +11,7 @@ export type BrowserRow = {
   size: number;
   published_at?: string | null;
   accessible?: boolean;
+  shared?: PersonalFileShare;
 };
 
 export function browserFolder(raw: string | null): string | null {

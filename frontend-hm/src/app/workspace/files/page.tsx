@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeftIcon, TriangleAlertIcon, UsersIcon } from "lucide-react";
+import { ChevronLeftIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -16,7 +16,6 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { takeWorkspaceDialogDepth } from "@/components/ui/dialog-history";
-import { StatusBlock } from "@/components/ui/status-block";
 import { FilesStateNotice } from "@/components/workspace/chats/files-state-notice";
 import { useBrowserCopy } from "@/components/workspace/file-browser/copy";
 import { WorkspaceFileDetail } from "@/components/workspace/file-browser/workspace-file-detail";
@@ -27,6 +26,7 @@ import {
   workspaceFileHref,
   type FilesPlace,
 } from "@/components/workspace/file-browser/workspace-files-list";
+import { WorkspacePersonalFileDetail } from "@/components/workspace/file-browser/workspace-personal-file-detail";
 import { WorkspaceSynthFiles } from "@/components/workspace/file-browser/workspace-synth-files";
 import { ConversationGroup } from "@/components/workspace/shared-conversations/group";
 import {
@@ -36,10 +36,6 @@ import {
 } from "@/components/workspace/workspace-container";
 import { hasCeiling } from "@/core/agent-instances/presentation";
 import { useAuth } from "@/core/auth/AuthProvider";
-import {
-  installedFileCollection,
-  isFileFilingReady,
-} from "@/core/extensions/filing";
 import { useFrontendExtensions } from "@/core/extensions/hooks";
 import { useDocumentTitle, useStorage } from "@/core/features";
 import { STORAGE_REASONS, type StorageReason } from "@/core/features/api";
@@ -51,19 +47,17 @@ import {
 } from "@/core/file-areas/browser";
 import { useRetireBrowserHistory } from "@/core/file-areas/browser-history";
 import { useBrowserProtocol } from "@/core/file-areas/browser-protocol";
-import { useStorageCopy } from "@/core/file-areas/storage-copy";
 import {
   fileAreaNotice,
   readStorageRefusal,
   type StorageRefusal,
 } from "@/core/file-areas/storage-state";
 import { FolderRouteMissing } from "@/core/file-areas/workspace-folder";
-import { MY_FILES_VIRTUAL_PREFIX, useMyFiles } from "@/core/files";
+import { useMyFiles } from "@/core/files";
 import { useI18n } from "@/core/i18n/hooks";
 import { workspaceFilesTranslations } from "@/core/i18n/locales/workspace-files";
 import {
   useRemoveSharedFile,
-  usePublishToShared,
   useSharedFiles,
   type SharedFileInfo,
   selectSharedFile,
@@ -473,7 +467,7 @@ function MyFiles({
 }: FileAreaProps) {
   const { folder, filePath, hasFile, openFile, closeFile } = location;
   const pluginQuery = useFrontendExtensions();
-  const { t, locale } = useI18n();
+  const { locale } = useI18n();
   const copy = workspaceFilesTranslations(locale);
   const { user } = useAuth();
   const [searching, setSearching] = useState(false);
@@ -485,26 +479,6 @@ function MyFiles({
   useRetireBrowserHistory("personal", readDenied(error));
   useBusyRetry(error, refetch);
   useStorageRecovery(error, storage, "files", refetch);
-  const publish = usePublishToShared();
-  const remove = useRemoveSharedFile();
-  const storageCopy = useStorageCopy("shared");
-  const selection = useSpaceActionSignal(filePath ?? "");
-  const sharing = useRef(false);
-  const [shareFailure, setShareFailure] = useState<{
-    path: string;
-    text: string;
-    retry: boolean;
-  } | null>(null);
-  const [receipt, setReceipt] = useState<{
-    path: string;
-    copy: SharedFileInfo | null;
-    operationId: string;
-    state: "shared" | "undone" | "already";
-  } | null>(null);
-  const undoButton = useRef<HTMLButtonElement>(null);
-  const focusUndoAfterShare = useRef(false);
-  const currentReceipt = receipt?.path === filePath ? receipt : null;
-
   const loadedFiles = data?.files ?? EMPTY_FILES;
   const rows = useMemo<BrowserRow[]>(
     () => [
@@ -532,154 +506,6 @@ function MyFiles({
         )
       : undefined;
   const loading = isPending || (!data && directFolder && admitted);
-  const activeFailure = shareFailure?.path === filePath ? shareFailure : null;
-  const canShare =
-    !!user &&
-    hasCeiling(user.permissions, "threads:write") &&
-    isFileFilingReady(pluginQuery);
-
-  async function shareFile(path: string, close: () => void) {
-    if (sharing.current || !canShare) return;
-    const signal = selection();
-    sharing.current = true;
-    setShareFailure(null);
-    const virtual = MY_FILES_VIRTUAL_PREFIX + "/" + path;
-    try {
-      const result = await publish.mutateAsync({
-        path: virtual,
-        folder: installedFileCollection(pluginQuery.data ?? [], {
-          filepath: virtual,
-          destination: "shared",
-          presented: [],
-        }),
-      });
-      if (signal.aborted) return;
-      setReceipt({
-        path,
-        copy: result.file,
-        operationId: crypto.randomUUID().replaceAll("-", ""),
-        state: result.alreadyShared ? "already" : "shared",
-      });
-      focusUndoAfterShare.current = !result.alreadyShared;
-      close();
-    } catch (failure) {
-      if (signal.aborted) return;
-      const full = readStorageRefusal(failure)?.code === "files-full";
-      setShareFailure({
-        path,
-        text: full
-          ? storageCopy.message(failure, copy.shareFailed)
-          : copy.shareFailed,
-        retry: !full,
-      });
-    } finally {
-      sharing.current = false;
-    }
-  }
-
-  async function undoShare() {
-    const published = currentReceipt?.copy;
-    if (
-      !currentReceipt ||
-      !remove.enabled ||
-      !published?.can_remove ||
-      !published.revision ||
-      !published.publication_id ||
-      remove.isPending
-    )
-      return;
-    const signal = selection();
-    try {
-      await remove.mutateAsync({
-        selection: {
-          path: published.path,
-          name: published.name,
-          can_remove: true,
-          revision: published.revision,
-          publication_id: published.publication_id,
-        },
-        operationId: currentReceipt.operationId,
-      });
-      if (!signal.aborted) setReceipt({ ...currentReceipt, state: "undone" });
-    } catch (failure) {
-      if (!signal.aborted)
-        toast.error(storageCopy.message(failure, t.shared.removeFailed));
-    }
-  }
-
-  function shareActions(close: () => void) {
-    if (!file) return null;
-    return (
-      <div className="space-y-2">
-        <Button
-          variant="outline"
-          className="h-auto w-full justify-start py-2 text-left whitespace-normal"
-          disabled={publish.isPending || !!activeFailure}
-          onClick={() => void shareFile(file.path, close)}
-        >
-          <UsersIcon aria-hidden />
-          <span className="min-w-0 wrap-anywhere">
-            {t.shared.shareWithEveryone}
-            <span className="text-muted-foreground mt-1 block text-sm font-normal">
-              {copy.shareDetail}
-            </span>
-          </span>
-        </Button>
-        {activeFailure && (
-          <div
-            className="bg-bad-bg text-bad flex min-w-0 items-start gap-2 rounded-lg p-3 text-sm"
-            role="alert"
-          >
-            <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
-            <p className="min-w-0 wrap-anywhere">{activeFailure.text}</p>
-            {activeFailure.retry && (
-              <Button
-                variant="outline"
-                disabled={publish.isPending}
-                onClick={() => void shareFile(file.path, close)}
-              >
-                {copy.tryAgain}
-              </Button>
-            )}
-          </div>
-        )}
-      </div>
-    );
-  }
-  const canUndo =
-    remove.enabled &&
-    currentReceipt?.copy?.can_remove &&
-    currentReceipt.copy.publication_id &&
-    currentReceipt.copy.revision;
-  const inlineNotice =
-    currentReceipt &&
-    (currentReceipt.state === "shared" ? (
-      <StatusBlock
-        kind="kept"
-        role="status"
-        title={t.returnedFile.shared}
-        action={
-          canUndo ? (
-            <Button
-              ref={undoButton}
-              variant="outline"
-              disabled={remove.isPending}
-              onClick={() => void undoShare()}
-            >
-              {t.shared.undo}
-            </Button>
-          ) : undefined
-        }
-      >
-        <p>{t.returnedFile.sharedDetail}</p>
-      </StatusBlock>
-    ) : (
-      <p role="status" className="bg-ok-bg text-ok rounded-xl p-3 text-sm">
-        {currentReceipt.state === "undone"
-          ? copy.undone
-          : t.shared.alreadyShared(file?.name ?? "")}
-      </p>
-    ));
   const scope = JSON.stringify([
     user?.id,
     user?.system_role,
@@ -718,24 +544,13 @@ function MyFiles({
       }
       file={
         file ? (
-          <WorkspaceFileDetail
+          <WorkspacePersonalFileDetail
             key={file.path}
             file={file}
-            place="personal"
-            onClose={closeFile}
-            previewHref={workspaceFileHref("personal", folder, file.path)}
+            folder={folder}
+            close={closeFile}
             onGlobalFailure={onGlobalFailure}
-            notice={inlineNotice}
-            onActionsCloseAutoFocus={(event) => {
-              if (!focusUndoAfterShare.current) return;
-              focusUndoAfterShare.current = false;
-              if (undoButton.current) {
-                event.preventDefault();
-                undoButton.current.focus({ preventScroll: true });
-              }
-            }}
-            actions={canShare ? shareActions : undefined}
-            working={publish.isPending}
+            pluginQuery={pluginQuery}
           />
         ) : loading ? (
           <FileLoading />

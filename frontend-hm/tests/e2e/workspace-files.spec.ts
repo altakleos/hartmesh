@@ -263,6 +263,269 @@ async function managedWorkspace(page: Page) {
   };
 }
 
+async function sharedPersonalFile(
+  page: Page,
+  current: boolean,
+  managed = false,
+) {
+  if (managed) await managedWorkspace(page);
+  else {
+    await listFiles(page, [testFile]);
+    await page.route("**/api/features", (route) =>
+      route.fulfill({
+        json: {
+          agents_api: { enabled: false },
+          storage_spaces: { enabled: false, state: "off", own: "ready" },
+          file_browser: {
+            versions: [1],
+            storage_mode: "ordinary",
+            operations: {
+              personal: ["select"],
+              shared: ["select", "remove"],
+              agent: [],
+            },
+          },
+        },
+      }),
+    );
+  }
+  const item = file(testFile);
+  const shared = {
+    path: `Filed/${testFile}`,
+    publication_id: "b".repeat(32),
+    published_at: "2026-10-02T12:00:00Z",
+    current,
+    can_remove: true,
+    ...(managed && { revision: "d".repeat(64) }),
+  };
+  const state = { publication: shared as typeof shared | undefined };
+  await page.route("**/api/files", (route) =>
+    route.fulfill({
+      json: {
+        files: [{ ...item, shared: state.publication }],
+        count: 1,
+        truncated: false,
+      },
+    }),
+  );
+  await page.route("**/api/file-browser/v1/personal/selection?**", (route) =>
+    route.fulfill({
+      json: {
+        ...item,
+        kind: "file",
+        revision: "c".repeat(64),
+        shared: state.publication,
+      },
+    }),
+  );
+  return { state, shared };
+}
+
+for (const current of [true, false]) {
+  test(
+    `reads ${current ? "the current shared copy after reload and in a second session" : "the earlier shared copy from the server"}`,
+    { tag: ["@phone", "@workspace-smoke"] },
+    async ({ page, browser }) => {
+      const read = async (view: Page) => {
+        await view.goto("/workspace/files");
+        const row = view.getByRole("link", { name: new RegExp(testFile) });
+        await expect(row).toContainText(
+          current
+            ? "Shared with everyone"
+            : "An earlier version is shared with everyone",
+        );
+        await pressControl(view, row);
+        await expect(
+          view.getByRole("status").filter({
+            hasText: current
+              ? /Shared with everyone at the company since Oct 2/
+              : /as it was on Oct 2.*This file has changed since/,
+          }),
+        ).toBeVisible();
+      };
+      await sharedPersonalFile(page, current);
+      await read(page);
+      if (current) {
+        await page.reload();
+        await expect(
+          page.getByRole("status").filter({
+            hasText: /Shared with everyone at the company since Oct 2/,
+          }),
+        ).toBeVisible();
+        const another = await browser.newContext({
+          viewport: page.viewportSize() ?? undefined,
+        });
+        try {
+          const secondTab = await another.newPage();
+          await sharedPersonalFile(secondTab, true);
+          await read(secondTab);
+        } finally {
+          await another.close();
+        }
+      }
+    },
+  );
+}
+
+for (const managed of [false, true]) {
+  test(
+    `stops sharing with one press in ${managed ? "managed" : "ordinary"} storage`,
+    { tag: ["@phone", "@workspace-smoke"] },
+    async ({ page }) => {
+      const { state, shared } = await sharedPersonalFile(page, true, managed);
+      const removals: unknown[] = [];
+      const endpoint = managed
+        ? "**/api/file-browser/v1/shared/remove"
+        : "**/api/shared/Filed/*?expected_publication_id=*";
+      await page.route(endpoint, (route) => {
+        const request = route.request();
+        removals.push({
+          method: request.method(),
+          value: managed
+            ? request.postDataJSON()
+            : new URL(request.url()).searchParams.get(
+                "expected_publication_id",
+              ),
+        });
+        state.publication = undefined;
+        return route.fulfill({ status: 204 });
+      });
+      await page.route("**/api/shared", (route) =>
+        route.fulfill({
+          json: {
+            files: state.publication ? [shared] : [],
+            count: state.publication ? 1 : 0,
+            truncated: false,
+          },
+        }),
+      );
+      await page.goto("/workspace/files");
+      await pressControl(
+        page,
+        page.getByRole("link", { name: new RegExp(testFile) }),
+      );
+      await expect(
+        page.getByRole("link", { name: "Open it in Company shared" }),
+      ).toBeVisible();
+      const more = page.getByRole("button", { name: "More", exact: true });
+      await pressControl(page, more);
+      const menu = page.getByRole("dialog", { name: testFile, exact: true });
+      await pressControl(
+        page,
+        menu.getByRole("button", { name: /^Stop sharing with everyone/ }),
+      );
+      await expect(
+        page.getByText(
+          "No longer shared with everyone. Your own copy is still here.",
+          { exact: true },
+        ),
+      ).toBeVisible();
+      await expect(
+        page.getByText("Only you can open this file.", { exact: true }),
+      ).toBeVisible();
+      await expect(more).toBeFocused();
+      await expect(menu).toHaveCount(0);
+      expect(removals).toEqual(
+        managed
+          ? [
+              {
+                method: "POST",
+                value: {
+                  path: shared.path,
+                  expected_publication_id: shared.publication_id,
+                  expected_revision: shared.revision,
+                  operation_id: expect.stringMatching(/^[a-f0-9]{32}$/),
+                },
+              },
+            ]
+          : [{ method: "DELETE", value: shared.publication_id }],
+      );
+      await page.goto("/workspace/files?tab=shared");
+      await expect(page.getByText("Nothing is shared yet.")).toBeVisible();
+    },
+  );
+}
+
+test(
+  "replacing an earlier copy opens the single new publication without Undo",
+  { tag: ["@phone", "@workspace-smoke"] },
+  async ({ page }) => {
+    const { state, shared } = await sharedPersonalFile(page, false, true);
+    const requests: unknown[] = [];
+    await page.route("**/api/shared/publish", (route) => {
+      requests.push(route.request().postDataJSON());
+      state.publication = {
+        ...shared,
+        current: true,
+        publication_id: "e".repeat(32),
+        published_at: new Date().toISOString(),
+      };
+      return route.fulfill({
+        status: 201,
+        json: {
+          ...state.publication,
+          name: testFile,
+          replaced_publication_id: shared.publication_id,
+        },
+      });
+    });
+    await page.route("**/api/shared", (route) =>
+      route.fulfill({
+        json: {
+          files: [
+            {
+              ...file(shared.path),
+              ...state.publication,
+              published_by_id: "default",
+            },
+          ],
+          count: 1,
+          truncated: false,
+        },
+      }),
+    );
+    await page.route("**/api/shared/Filed/**", (route) =>
+      route.fulfill({
+        contentType: "text/plain",
+        body: "The totals were checked again.",
+      }),
+    );
+    await page.goto("/workspace/files");
+    await pressControl(
+      page,
+      page.getByRole("link", { name: new RegExp(testFile) }),
+    );
+    await pressControl(
+      page,
+      page.getByRole("button", {
+        name: "Share this version instead",
+        exact: true,
+      }),
+    );
+    await expect(
+      page.getByText("Shared with everyone at the company since today.", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Undo", exact: true }),
+    ).toHaveCount(0);
+    const companyCopy = page.getByRole("link", {
+      name: "Open it in Company shared",
+    });
+    await expect(companyCopy).toBeFocused();
+    expect(requests).toEqual([{ path: `/mnt/user-data/files/${testFile}` }]);
+    await pressControl(page, companyCopy);
+    await expect(
+      page.getByRole("region", { name: "Contents of the file" }),
+    ).toContainText("The totals were checked again.");
+    await page.goBack();
+    await expect(
+      page.getByRole("link", { name: "Open it in Company shared" }),
+    ).toBeVisible();
+  },
+);
+
 test(
   "shares with one press and takes back the exact published copy",
   { tag: ["@phone", "@workspace-smoke"] },

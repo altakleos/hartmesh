@@ -280,6 +280,10 @@ A new copy returns `201`. Undo is available only when the Gateway advertises
 Shared removal and every new copy's receipt supplies `can_remove`, its
 publication ID and original revision. The client reuses the same operation ID
 for a retry. Ordinary storage shows the successful share without Undo.
+My files uses the server's `shared` field for each row and reads the selected
+file again for its detail. Stop sharing uses the publication identity from
+that selection. Managed storage also requires the selected shared revision.
+An ordinary-storage stop sends DELETE with the publication ID precondition.
 A `200` identifies an existing copy with the same bytes. Show the already-shared
 notice with a link to Shared, and exclude that copy from Undo. Repeat clicks
 always consult the Gateway. Shared rows show the publication time and publisher

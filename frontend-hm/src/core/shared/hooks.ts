@@ -78,6 +78,7 @@ export function useRemoveSharedFile() {
     !refusal.data &&
     !!user &&
     hasCeiling(user.permissions, "threads:delete") &&
+    !protocol.ordinary &&
     protocol.supports("shared", "remove");
   const live = useRef(enabled);
   live.current = enabled;
