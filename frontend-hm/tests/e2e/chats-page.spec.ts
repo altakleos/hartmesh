@@ -52,6 +52,7 @@ test("Chats opens a separate actions sheet and keeps focus through rename @works
   const main = page.getByRole("main");
   await expect(main).toHaveCount(1);
   await expect(main.getByRole("heading", { name: "Chats" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(["Chats"]);
   const search = main.getByRole("searchbox", { name: "Search chats" });
   await expect(search).toBeVisible();
   await expect(search).not.toBeFocused();
