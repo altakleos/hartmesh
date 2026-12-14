@@ -11,6 +11,7 @@ import {
   DialogFooter,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { takeWorkspaceDialogDepth } from "@/components/ui/dialog-history";
 import { PeoplePicker } from "@/components/workspace/people-picker";
 import { PersonIdentity } from "@/components/workspace/person-identity";
 import { InstanceApiError, operationID } from "@/core/agent-instances/api";
@@ -108,6 +109,7 @@ export function HandOverDialog({
       // The page shows the synth as someone else's from here on.
       lifetime.toasts.add(toast.success(copy.done(synth.name, shown(person))));
       confirmed.current = true;
+      takeWorkspaceDialogDepth();
       onClose();
     } catch (error) {
       if (signal.aborted) return;

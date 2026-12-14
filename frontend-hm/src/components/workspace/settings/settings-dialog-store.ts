@@ -90,6 +90,7 @@ export function syncSettingsLocation() {
 export function openSettingsDialog(
   section: SettingsSectionId | undefined = undefined,
   trigger?: HTMLElement | null,
+  options?: { replaceHistoryEntry?: boolean },
 ) {
   const phone = window.matchMedia(PHONE).matches;
   const initial = phone ? "list" : (section ?? "account");
@@ -102,7 +103,14 @@ export function openSettingsDialog(
           ? document.activeElement
           : null),
     };
-    write("pushState", initial, { depth: 1, fromLink: false });
+    write(
+      options?.replaceHistoryEntry ? "replaceState" : "pushState",
+      initial,
+      {
+        depth: 1,
+        fromLink: false,
+      },
+    );
     if (phone && section) selectSettingsSection(section);
     return;
   }

@@ -383,6 +383,19 @@ for (const hasUndo of [true, false]) {
     await expect(dialog).toContainText(/outside.*Download this conversation/);
     await expect(dialog).toContainText("17 byte");
     await expect(dialog).toContainText("Also named other/report.pdf");
+    await page.goBack();
+    await expect(dialog).toBeHidden();
+    await expect(page).toHaveURL(`/workspace/chats/${MOCK_THREAD_ID}`);
+    await expect(page.getByTestId("conversation-more")).toBeFocused();
+    expect(writes).toEqual([]);
+    await openConversationMenu(page);
+    const openShare = page.getByRole("button", {
+      name: /Share conversation with everyone…/,
+    });
+    await openShare.evaluate((element) =>
+      element.focus({ preventScroll: true }),
+    );
+    await page.keyboard.press("Enter");
     await dialog.getByRole("button", { name: "Share", exact: true }).click();
     await expect(
       page.getByText("Shared with everyone at the company, in Conversations."),

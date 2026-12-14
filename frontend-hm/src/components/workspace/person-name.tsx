@@ -32,14 +32,16 @@ export function usePersonName(id: string, inline = false): string | null {
 export function PersonName({
   id,
   inline = false,
+  format,
 }: {
   id: string;
   inline?: boolean;
+  format?: (name: string) => string;
 }) {
   const name = usePersonName(id, inline);
   return (
     <span aria-busy={name === null} className="[overflow-wrap:anywhere]">
-      {name ?? "…"}
+      {format ? format(name ?? "…") : (name ?? "…")}
     </span>
   );
 }

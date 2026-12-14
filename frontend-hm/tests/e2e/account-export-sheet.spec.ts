@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import type { AccountExportStatus } from "../../src/core/account-export/api";
 
 import { mockLangGraphAPI } from "./utils/mock-api";
+import { pressControl } from "./utils/pressable-target";
 
 const title = "Download all my data";
 const now = new Date();
@@ -64,15 +65,21 @@ async function mockExport(page: Page, status: AccountExportStatus | null) {
 async function openAccountMenu(page: Page) {
   await page.goto("/workspace/chats/new");
   if ((page.viewportSize()?.width ?? 1280) < 1024) {
-    await page.locator("[data-sidebar='trigger']:visible").first().click();
+    await pressControl(
+      page,
+      page.locator("[data-sidebar='trigger']:visible").first(),
+    );
   }
-  await page.getByRole("button", { name: /Settings and more/ }).click();
+  await pressControl(
+    page,
+    page.getByRole("button", { name: /Settings and more/ }),
+  );
 }
 
 async function openFromMenu(page: Page) {
   await openAccountMenu(page);
   const entry = page.getByRole("button", { name: title, exact: true });
-  await entry.click();
+  await pressControl(page, entry);
   await expect(
     page.getByRole("dialog", { name: title, exact: true }),
   ).toBeVisible();
@@ -83,6 +90,7 @@ test(
   "lists decimal sizes and reoffers files after downloading",
   { tag: "@phone" },
   async ({ page }) => {
+    await page.clock.install();
     const exportJob = await mockExport(page, baseStatus);
     await openFromMenu(page);
     const sheet = page.getByRole("dialog", { name: title, exact: true });
@@ -106,6 +114,7 @@ test(
 
     const extra = { number: 2, size: 2_000_000_000, downloaded: false };
     exportJob.current!.parts.push(extra);
+    await page.clock.fastForward(5_001);
     await expect(sheet.getByText("2 GB", { exact: true })).toBeVisible({
       timeout: 7000,
     });
@@ -123,6 +132,7 @@ test(
       // The browser owns attachment transfers. Model the server's acknowledgement
       // in the next status poll after the expected download has started.
       exportJob.current!.parts[index - 1]!.downloaded = true;
+      await page.clock.fastForward(5_001);
       await expect(part).toHaveText("Downloaded", { timeout: 7000 });
     }
     exportJob.current!.parts.push({
@@ -130,6 +140,7 @@ test(
       size: 400_000,
       downloaded: false,
     });
+    await page.clock.fastForward(5_001);
     await expect(sheet.getByText("less than 1 MB")).toBeVisible({
       timeout: 7000,
     });
@@ -264,37 +275,37 @@ test(
   },
 );
 
-test(
-  "keeps download foot controls in view on short and narrow displays",
-  { tag: "@phone" },
-  async ({ page }) => {
-    test.setTimeout(90_000);
-    const state = await mockExport(page, baseStatus);
-    await page.addInitScript(() => localStorage.setItem("theme", "system"));
-    const cases: [AccountExportStatus | null, string][] = [
-      [null, "Prepare my download"],
-      [{ ...baseStatus, state: "building", parts: [] }, "Stop preparing"],
-      [
-        {
-          ...baseStatus,
-          parts: Array.from({ length: 10 }, (_, n) => ({
-            number: n + 1,
-            size: 304_000_000,
-            downloaded: false,
-          })),
-        },
-        "Delete this download",
-      ],
-      [{ ...baseStatus, state: "failed", parts: [] }, "Try again"],
-    ];
-    for (const [width, height] of [
-      [320, 640],
-      [360, 480],
-      [360, 640],
-      [375, 640],
-      [768, 800],
-      [1280, 800],
-    ] as const) {
+for (const [width, height] of [
+  [320, 640],
+  [360, 480],
+  [360, 640],
+  [375, 640],
+  [768, 800],
+  [1280, 800],
+] as const) {
+  test(
+    `keeps each download foot control in view at ${width} by ${height}`,
+    { tag: "@phone" },
+    async ({ page }) => {
+      test.setTimeout(90_000);
+      const state = await mockExport(page, baseStatus);
+      await page.addInitScript(() => localStorage.setItem("theme", "system"));
+      const cases: [AccountExportStatus | null, string][] = [
+        [null, "Prepare my download"],
+        [{ ...baseStatus, state: "building", parts: [] }, "Stop preparing"],
+        [
+          {
+            ...baseStatus,
+            parts: Array.from({ length: 10 }, (_, n) => ({
+              number: n + 1,
+              size: 304_000_000,
+              downloaded: false,
+            })),
+          },
+          "Delete this download",
+        ],
+        [{ ...baseStatus, state: "failed", parts: [] }, "Try again"],
+      ];
       await page.setViewportSize({ width, height });
       for (const theme of ["light", "dark"] as const) {
         await page.emulateMedia({ colorScheme: theme });
@@ -329,6 +340,6 @@ test(
           ).toBe(true);
         }
       }
-    }
-  },
-);
+    },
+  );
+}

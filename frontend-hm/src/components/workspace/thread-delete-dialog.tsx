@@ -21,6 +21,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { takeWorkspaceDialogDepth } from "@/components/ui/dialog-history";
 import { resetThreadChatAfterDelete } from "@/components/workspace/chats/use-thread-chat";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
@@ -177,7 +178,10 @@ export function ThreadDeleteDialogProvider({
           void router.replace(nextPath);
         },
       });
-      if (mounted.current && lifetime.active) setTarget(null);
+      if (mounted.current && lifetime.active) {
+        if (deletedChatDestination.current) takeWorkspaceDialogDepth();
+        setTarget(null);
+      }
     } catch (failure) {
       if (mounted.current && lifetime.active) {
         setError(

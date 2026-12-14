@@ -1,7 +1,7 @@
 import { DEFAULT_PRODUCT_NAME } from "@/core/product";
 
 import { connectionsZh } from "./connections-zh";
-import type { synthSettingsEnUS } from "./en-US";
+import type { synthSettingsEnUS, workspaceFilesEnUS } from "./en-US";
 import type { Translations } from "./types";
 
 export function createZhCN(product: string): Translations {
@@ -3981,4 +3981,85 @@ export const synthSettingsZhCN: typeof synthSettingsEnUS = {
   deleteConfirm: "输入 Synth 的名称以确认",
   itsName: (name) => `它的名称是：${name}`,
   wrongName: (name) => `名称不匹配。请输入：${name}`,
+};
+
+// Loaded only by the workspace Files views.
+export const workspaceFilesZhCN: typeof workspaceFilesEnUS = {
+  personal: "我的文件",
+  company: "公司共享",
+  synths: "Synth",
+  personalAudience: "只有你可以打开这些文件。",
+  sharedAudience: "公司中的所有人都可以打开这些文件，也可以通过 Synth 打开。",
+  synthAudience: "每个 Synth 保管自己的文件。选择一行可在其页面打开文件。",
+  ownSynth: "你的 Synth",
+  backTo: (name: string) => `返回${name}`,
+  ownedBy: (name: string) => `由 ${name} 拥有`,
+  folderPath: "此文件夹的位置",
+  search: "搜索",
+  searchPlace: (name: string) => `搜索${name}`,
+  order: "排序",
+  newest: "最新",
+  name: "名称",
+  largest: "最大",
+  inFolder: (name: string) => `位于 ${name}`,
+  showMore: "再显示 100 个",
+  countShown: (shown: number, total: number) =>
+    `已显示 ${shown} 个文件，共 ${total} 个`,
+  limit: (count: string) => `这里只列出前 ${count} 个文件。`,
+  matches: (count: number) => `找到 ${count} 个文件`,
+  personalEmpty: "这里还没有保存的文件。",
+  personalEmptyHint: "聊天返回文件后，打开它并选择“保存到我的文件”。",
+  sharedEmpty: "还没有共享的文件。",
+  sharedEmptyHint:
+    "要与公司中的所有人共享文件，请打开文件并选择“与所有人共享”。",
+  noMatch: (query: string) => `这里没有与“${query}”匹配的文件。`,
+  clearSearch: "清除搜索",
+  personalFailed: "无法加载你的文件。",
+  sharedFailed: "无法加载公司共享文件。",
+  tryAgain: "重试",
+  folderGone: "此文件夹已不在这里。",
+  folderGoneHint: "它可能已被清空。只有包含文件的文件夹才会显示。",
+  fileGone: "此文件已不在这里。",
+  closeFile: "关闭此文件",
+  personalFileAudience: "只有你可以打开此文件。",
+  sharedFileAudience: "公司中的所有人都可以打开此文件，也可以通过 Synth 打开。",
+  sharedBy: (person: string) => `由 ${person} 共享`,
+  sharedByYou: "由你共享",
+  sharedByNobody: "没有此文件的共享者记录。",
+  sharedByWhen: (person: string, day: string) =>
+    `${person} 于 ${day} 共享了此文件。`,
+  today: "今天",
+  yesterday: "昨天",
+  changed: (day: string, time: string) => `更改于 ${day}，${time}`,
+  smallSize: "小于 1 KB",
+  shareDetail:
+    "公司中的所有人都可以打开副本，也可以通过 Synth 打开。你可以撤销共享。",
+  shareFailed: "无法共享此文件，未进行任何更改。",
+  undone: "已停止与所有人共享。",
+  remove: "从公司共享中移除…",
+  removeTitle: "要从公司共享中移除此文件吗？",
+  removeFailed: (name: string) => `无法从公司共享移除“${name}”。请重试。`,
+  removeImpact:
+    "公司中的所有人都无法再从公司共享打开此文件，Synth 也无法再找到它。",
+  ownCopyStays: "你自己的副本仍保留在我的文件中。",
+  noOwnCopiesChange: "所有人的个人文件都不会更改。",
+  youSharedOn: (day: string) => `你于 ${day} 共享了此文件。`,
+  downloading: (name: string) => `正在下载 ${name}…`,
+  libraryCount: (count: number) => `资料库中有 ${count} 个文件`,
+  pdfPage: (page: number, total: number) => `第 ${page} 页，共 ${total} 页`,
+  previousPdfPage: "上一页",
+  nextPdfPage: "下一页",
+  kinds: {
+    folder: "文件夹",
+    text: "文本文档",
+    pdf: "PDF",
+    picture: "图片",
+    audio: "音频",
+    video: "视频",
+    word: "Word 文档",
+    excel: "Excel 电子表格",
+    slides: "PowerPoint 演示文稿",
+    csv: "CSV 文件",
+    other: "文件",
+  },
 };

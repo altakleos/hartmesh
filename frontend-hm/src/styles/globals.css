@@ -662,7 +662,11 @@ input:is([type="checkbox"], [type="radio"]):not([aria-hidden="true"]):disabled {
 :focus-visible,
 html[data-keyboard-focus] input:is([type="checkbox"], [type="radio"]):focus,
 html[data-keyboard-focus]
-  :is([data-scheduled-tasks-heading], [data-synth-settings-heading]):focus {
+  :is(
+    [data-scheduled-tasks-heading],
+    [data-synth-settings-heading],
+    [data-workspace-file-heading]
+  ):focus {
   outline: 2px solid var(--action);
   outline-offset: 2px;
 }
@@ -670,7 +674,11 @@ html[data-keyboard-focus]
 html:not([data-keyboard-focus])
   input:is([type="checkbox"], [type="radio"]):focus,
 html:not([data-keyboard-focus])
-  :is([data-scheduled-tasks-heading], [data-synth-settings-heading]):focus {
+  :is(
+    [data-scheduled-tasks-heading],
+    [data-synth-settings-heading],
+    [data-workspace-file-heading]
+  ):focus {
   outline: none;
 }
 

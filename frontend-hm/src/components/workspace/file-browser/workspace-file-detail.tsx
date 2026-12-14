@@ -1,0 +1,384 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import {
+  DownloadIcon,
+  EllipsisIcon,
+  LockKeyholeIcon,
+  UsersIcon,
+  XIcon,
+} from "lucide-react";
+import Link from "next/link";
+import {
+  lazy,
+  Suspense,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { ArtifactFilePreview } from "@/components/workspace/artifacts/artifact-file-preview";
+import { NativeDownloadLink } from "@/components/workspace/artifacts/native-download-link";
+import { fetch } from "@/core/api/fetcher";
+import { useAuth } from "@/core/auth/AuthProvider";
+import { writeTextToClipboard } from "@/core/clipboard";
+import { type BrowserRow } from "@/core/file-areas/browser";
+import type { StorageRefusal } from "@/core/file-areas/storage-state";
+import { urlOfMyFile } from "@/core/files";
+import { useI18n } from "@/core/i18n/hooks";
+import { workspaceFilesTranslations } from "@/core/i18n/locales/workspace-files";
+import { urlOfSharedFile } from "@/core/shared";
+
+import {
+  displayFileDay,
+  displayFileSize,
+  fileKind,
+  type FilesPlace,
+} from "./workspace-files-list";
+
+const MAX_SOURCE_BYTES = 1024 * 1024;
+const PdfPreview = lazy(() => import("./workspace-pdf-preview"));
+
+async function readSource(url: string, signal: AbortSignal): Promise<string> {
+  const response = await fetch(url, { signal });
+  if (!response.ok) throw new Error("File preview unavailable");
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+  const decoder = new TextDecoder();
+  let result = "";
+  let remaining = MAX_SOURCE_BYTES;
+  try {
+    while (remaining > 0) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      result += decoder.decode(value.subarray(0, remaining), { stream: true });
+      remaining -= value.byteLength;
+    }
+    return result + decoder.decode();
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+}
+
+export function WorkspaceFileDetail({
+  file,
+  place,
+  previewHref,
+  audience,
+  onClose,
+  onGlobalFailure,
+  actions,
+  confirmation,
+  onActionsDismiss,
+  onActionsCloseAutoFocus,
+  notice,
+  working,
+  allowKindActions = true,
+}: {
+  file: BrowserRow;
+  place: Exclude<FilesPlace, "synths">;
+  previewHref: string;
+  audience?: string;
+  onClose: () => void;
+  onGlobalFailure: (refusal: StorageRefusal) => void;
+  actions?: (close: () => void) => ReactNode;
+  confirmation?: {
+    title: string;
+    description: string;
+    body: (close: () => void) => ReactNode;
+  };
+  onActionsDismiss?: () => void;
+  onActionsCloseAutoFocus?: (event: Event) => void;
+  notice?: ReactNode;
+  working?: boolean;
+  allowKindActions?: boolean;
+}) {
+  const { t, locale } = useI18n();
+  const copy = workspaceFilesTranslations(locale);
+  const words = t.returnedFile;
+  const { user } = useAuth();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const actionsTrigger = useRef<HTMLButtonElement>(null);
+  const [menu, setMenu] = useState(false);
+  const [source, setSource] = useState(false);
+  const personal = place === "personal";
+  const kind = fileKind(file.name);
+  const activeSource = /\.(?:html?|xhtml|shtml|svgz?|xml)$/i.test(file.name);
+  const markdown = /\.(?:md|markdown)$/i.test(file.name);
+  const canReadSource = activeSource || kind === "text" || kind === "csv";
+  const canShowMedia =
+    !activeSource &&
+    (kind === "picture" ||
+      kind === "pdf" ||
+      kind === "audio" ||
+      kind === "video");
+  const fileURL = personal ? urlOfMyFile : urlOfSharedFile;
+  const url = fileURL(file.path);
+  const text = useQuery({
+    queryKey: [
+      "workspace-file-preview",
+      user?.id,
+      user?.system_role,
+      place,
+      file.path,
+      file.modified,
+      file.size,
+    ],
+    queryFn: ({ signal }) => readSource(url, signal),
+    enabled: canReadSource && !!user,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const changed = new Date(file.modified * 1000);
+  const day = Number.isFinite(changed.getTime())
+    ? displayFileDay(changed, locale, copy)
+    : null;
+  const facts = [
+    copy.kinds[kind],
+    displayFileSize(file.size, locale, copy.smallSize),
+    personal && day
+      ? copy.changed(
+          day,
+          new Intl.DateTimeFormat(locale, {
+            hour: "numeric",
+            minute: "2-digit",
+          }).format(changed),
+        )
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const Audience = personal ? LockKeyholeIcon : UsersIcon;
+  const hasKindActions = allowKindActions && (canReadSource || canShowMedia);
+  const hasMore = hasKindActions || !!actions;
+
+  useLayoutEffect(() => {
+    heading.current?.focus({ preventScroll: true });
+  }, [file.path]);
+
+  function closeMenu() {
+    setMenu(false);
+    onActionsDismiss?.();
+  }
+
+  const [unavailable, instruction] =
+    kind === "word"
+      ? [words.unshowableDocument, words.downloadDocument]
+      : kind === "excel"
+        ? [words.unshowableSpreadsheet, words.downloadSpreadsheet]
+        : kind === "slides"
+          ? [words.unshowableSlides, words.downloadSlides]
+          : [words.unshowableFile, words.downloadFile];
+
+  return (
+    <section
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+      aria-labelledby="workspace-file-name"
+    >
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
+        <div className="flex min-w-0 justify-between gap-3">
+          <h1
+            id="workspace-file-name"
+            data-workspace-file-heading
+            ref={heading}
+            tabIndex={-1}
+            className="min-w-0 text-lg font-semibold wrap-anywhere lg:text-xl"
+          >
+            {file.name}
+          </h1>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={copy.closeFile}
+            onClick={onClose}
+            className="hidden shrink-0 lg:inline-flex"
+          >
+            <XIcon aria-hidden />
+          </Button>
+        </div>
+        <p className="text-muted-foreground text-sm wrap-anywhere">{facts}</p>
+        <p className="text-muted-foreground flex items-start gap-2 text-sm">
+          <Audience className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span className="min-w-0 wrap-anywhere">
+            {audience ??
+              (personal ? copy.personalFileAudience : copy.sharedFileAudience)}
+          </span>
+        </p>
+        {notice}
+        <div aria-label={words.contents} role="region" className="min-w-0">
+          {canReadSource ? (
+            text.isPending ? (
+              <p role="status">{t.common.loading}</p>
+            ) : text.isError ? (
+              <div role="alert" className="bg-bad-bg space-y-2 rounded-lg p-4">
+                <p>{t.artifactPreview.previewFailed}</p>
+                <Button variant="outline" onClick={() => void text.refetch()}>
+                  {copy.tryAgain}
+                </Button>
+              </div>
+            ) : markdown && !source ? (
+              <ArtifactFilePreview
+                content={text.data}
+                language="markdown"
+                scrollKey={file.path}
+                inPanel
+              />
+            ) : (
+              <pre className="bg-surface min-w-0 rounded-xl border p-4 font-mono text-sm break-words whitespace-pre-wrap">
+                {text.data}
+              </pre>
+            )
+          ) : kind === "picture" ? (
+            <img
+              src={url}
+              alt={file.name}
+              className="block max-w-full rounded-xl border"
+            />
+          ) : kind === "pdf" ? (
+            <Suspense fallback={<p role="status">{t.common.loading}</p>}>
+              <PdfPreview key={url} url={url} />
+            </Suspense>
+          ) : kind === "audio" ? (
+            <audio
+              src={url}
+              controls
+              preload="metadata"
+              className="w-full"
+              aria-label={file.name}
+            />
+          ) : kind === "video" ? (
+            <video
+              src={url}
+              controls
+              preload="metadata"
+              className="max-w-full rounded-xl"
+              aria-label={file.name}
+            />
+          ) : (
+            <div className="border-control space-y-2 rounded-xl border border-dashed p-4">
+              <p className="font-semibold">{unavailable}</p>
+              <p>{instruction}</p>
+            </div>
+          )}
+        </div>
+      </div>
+      <div className="bg-background flex shrink-0 justify-end gap-2 border-t px-4 py-2 max-md:*:flex-1 sm:px-6">
+        <Button asChild>
+          <NativeDownloadLink
+            area={personal ? "files" : "shared"}
+            onGlobalFailure={onGlobalFailure}
+            href={fileURL(file.path, { download: true })}
+            download={file.name}
+          >
+            <DownloadIcon aria-hidden />
+            {t.files.download}
+          </NativeDownloadLink>
+        </Button>
+        {hasMore && (
+          <Dialog
+            open={menu}
+            onOpenChange={(open) => {
+              if (working) return;
+              if (open) setMenu(true);
+              else closeMenu();
+            }}
+            standaloneHistory
+          >
+            <DialogTrigger asChild>
+              <Button ref={actionsTrigger} variant="outline" type="button">
+                <EllipsisIcon aria-hidden />
+                {t.common.more}
+              </Button>
+            </DialogTrigger>
+            <DialogContent
+              className="max-h-[calc(100dvh-1.5rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto max-md:[--control-target-size:44px]"
+              onCloseAutoFocus={(event) => {
+                onActionsCloseAutoFocus?.(event);
+                if (
+                  !event.defaultPrevented &&
+                  !actionsTrigger.current?.isConnected &&
+                  heading.current?.isConnected
+                ) {
+                  event.preventDefault();
+                  heading.current.focus({ preventScroll: true });
+                }
+              }}
+            >
+              <DialogHeader>
+                <DialogTitle className="wrap-anywhere">
+                  {confirmation?.title ?? file.name}
+                </DialogTitle>
+                <DialogDescription
+                  className={confirmation ? "wrap-anywhere" : "sr-only"}
+                >
+                  {confirmation?.description ?? t.common.more}
+                </DialogDescription>
+              </DialogHeader>
+              {confirmation ? (
+                confirmation.body(closeMenu)
+              ) : (
+                <div className="space-y-2">
+                  {hasKindActions && canReadSource && (
+                    <Button
+                      variant="outline"
+                      className="w-full justify-start"
+                      disabled={text.data === undefined || working}
+                      onClick={() => {
+                        if (text.data !== undefined)
+                          void writeTextToClipboard(text.data);
+                        closeMenu();
+                      }}
+                    >
+                      {words.copyText}
+                    </Button>
+                  )}
+                  {hasKindActions && markdown && (
+                    <Button
+                      variant="outline"
+                      className="w-full justify-start"
+                      disabled={working}
+                      onClick={() => {
+                        setSource(!source);
+                        closeMenu();
+                      }}
+                    >
+                      {source ? words.preview : t.artifactPreview.viewSource}
+                    </Button>
+                  )}
+                  {hasKindActions && !activeSource && (
+                    <Button
+                      variant="outline"
+                      className="w-full justify-start"
+                      asChild
+                    >
+                      <Link
+                        href={previewHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {t.common.openInNewWindow}
+                      </Link>
+                    </Button>
+                  )}
+                  {actions?.(closeMenu)}
+                </div>
+              )}
+            </DialogContent>
+          </Dialog>
+        )}
+      </div>
+    </section>
+  );
+}

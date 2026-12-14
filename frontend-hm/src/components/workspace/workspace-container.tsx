@@ -32,10 +32,12 @@ export function WorkspaceHeader({
   children,
   breadcrumbSection,
   backLink,
+  titleAsHeading,
   ...props
 }: React.ComponentProps<"header"> & {
   breadcrumbSection?: { label: string; href: string };
   backLink?: React.ReactNode;
+  titleAsHeading?: boolean;
 }) {
   const { t } = useI18n();
   const pathname = usePathname();
@@ -59,7 +61,7 @@ export function WorkspaceHeader({
     ].includes(section)
       ? nameOfSegment(section, t)
       : null;
-  const Title = section === "synths" ? "h1" : "span";
+  const Title = (titleAsHeading ?? section === "synths") ? "h1" : "span";
   return (
     <header
       className={cn(

@@ -17,23 +17,10 @@ async function openSharedFiles(page: Page) {
       response.request().method() === "GET"
     );
   });
-  const personal = page.getByRole("region", { name: "My files", exact: true });
-  await expect(personal).toBeVisible();
-  const rail = personal.getByRole("link", {
-    name: "Company shared",
-    exact: true,
-  });
-  if (await rail.isVisible()) {
-    await rail.click();
-  } else {
-    await personal
-      .getByRole("button", { name: "Locations", exact: true })
-      .click();
-    await page
-      .getByRole("dialog")
-      .getByRole("link", { name: "Company shared", exact: true })
-      .click();
-  }
+  await expect(
+    page.getByRole("tab", { name: "My files", selected: true }),
+  ).toBeVisible();
+  await page.getByRole("tab", { name: "Company shared" }).click();
   const response = await listing;
   expect(response.status()).toBe(200);
   await expect(page).toHaveURL(/\/workspace\/files\?tab=shared$/);
@@ -52,23 +39,26 @@ async function openSharedFiles(page: Page) {
     ]),
     truncated: false,
   });
-  const shared = page.getByRole("region", {
-    name: "Company shared",
-    exact: true,
-  });
-  const file = shared.getByRole("link", {
+  const shared = page.getByRole("tabpanel", { name: "Company shared" });
+  const file = shared.getByRole("link", { name: /^acceptance\.txt/ });
+  await expect(file).toBeVisible();
+  await expect(file).toHaveAttribute(
+    "href",
+    "/workspace/files?tab=shared&file=acceptance.txt",
+  );
+  await file.click();
+  const details = page.getByRole("region", {
     name: "acceptance.txt",
     exact: true,
   });
-  await expect(file).toBeVisible();
-  await expect(file).toHaveAttribute("href", "/api/shared/acceptance.txt");
-  await shared
-    .getByRole("button", { name: "More actions for acceptance.txt" })
-    .click();
-  const details = page.getByRole("dialog", { name: "acceptance.txt" });
   await expect(details).toBeVisible();
-  await page.keyboard.press("Escape");
+  await expect(details.getByRole("link", { name: "Download" })).toHaveAttribute(
+    "href",
+    "/api/shared/acceptance.txt?download=true",
+  );
+  await page.goBack();
   await expect(details).toBeHidden();
+  await expect(file).toBeFocused();
 }
 
 async function importFromLinkedConversation(page: Page, sourceUrl: string) {
@@ -322,9 +312,14 @@ test("production Docker login, upload, streamed tools, files, history and confir
   });
   expect(shared.status(), await shared.text()).toBe(201);
   await page.goto("/workspace/files");
-  await expect(
-    page.getByRole("link", { name: "acceptance.txt", exact: true }),
-  ).toBeVisible();
+  const keptFile = page
+    .getByRole("tabpanel", { name: "My files" })
+    .getByRole("link", { name: /^acceptance\.txt Text document\b/ });
+  await expect(keptFile).toBeVisible();
+  await expect(keptFile).toHaveAttribute(
+    "href",
+    "/workspace/files?file=acceptance.txt",
+  );
   await openSharedFiles(page);
   await page.screenshot({
     path: `${test.info().outputDir}/files.png`,
@@ -488,9 +483,7 @@ print("export verified")`,
 
   // Kept and published copies survive removal of their source conversation.
   await page.goto("/workspace/files");
-  await expect(
-    page.getByRole("link", { name: "acceptance.txt", exact: true }),
-  ).toBeVisible();
+  await expect(keptFile).toBeVisible();
   await openSharedFiles(page);
   const logout = await context.request.post("/api/v1/auth/logout", { headers });
   expect(logout.ok()).toBe(true);

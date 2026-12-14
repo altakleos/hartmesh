@@ -448,15 +448,18 @@ than one is available.
 When the workspace cannot check your session, **Log out** in the outage notice
 clears this browser's session and opens sign-in.
 
-Workspace Files and an agent’s Files tab use the same file browser on phones, tablets and
-desktops. **Locations** opens My files, Company shared, and the agent homes
-you can inspect. If the current Home listing is busy or unavailable, use Locations
-to leave it. In search results, **Open containing folder** shows the file alongside
-its siblings. Back restores the search and focuses the result's folder button.
-**More actions** shows the full path, current audience, and available actions.
-You can use **Undo** from a sharing notice while those details are still open.
-The address preserves your folder. Agent searches filter the current folder.
-The browser tab and breadcrumb say **Files** in both My files and Company shared.
+In **Files**, open **My files**, **Company shared**, or **Synths** from the
+tabs. A file row opens its preview in the workspace. The preview appears beside
+the list on wider screens. Use **Download** at the foot to save the file or
+**More** for the actions you can take. Browser Back returns to the selected row
+and folder. The current folder and file are part of the address. Text, Markdown,
+PDFs, pictures, sound and video can be previewed from the file's page.
+Screen readers can jump to **Files**, the current folder, or the open file
+using the page's main heading.
+
+In a synth's Files tab, use **Locations** to reach the other places you can
+open. Searches in that tab filter the current folder.
+
 The file browser API accepts the observed revision when deleting a personal
 file. A stale revision leaves the file available. Any Company shared copy also
 stays available after a successful deletion.

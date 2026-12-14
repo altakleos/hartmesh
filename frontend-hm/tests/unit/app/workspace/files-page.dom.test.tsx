@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { type ComponentProps, useSyncExternalStore } from "react";
@@ -56,14 +57,23 @@ const files = rs.hoisted(() => ({
 
 const routerReplace = rs.hoisted(() => rs.fn());
 rs.mock("next/link", () => ({
-  default: ({ href, onClick, ...props }: ComponentProps<"a">) => (
+  default: ({
+    href,
+    onClick,
+    scroll: _scroll,
+    ...props
+  }: ComponentProps<"a"> & { scroll?: boolean }) => (
     <a
       {...props}
       href={href}
       onClick={(event) => {
-        event.preventDefault();
         onClick?.(event);
-        routerReplace(href);
+        if (event.defaultPrevented) {
+          window.dispatchEvent(new PopStateEvent("popstate"));
+        } else {
+          event.preventDefault();
+          routerReplace(href);
+        }
       }}
     />
   ),
@@ -138,7 +148,9 @@ rs.mock("@/components/workspace/workspace-container", () => ({
   WorkspaceBody: ({ children }: { children: React.ReactNode }) => (
     <div>{children}</div>
   ),
-  WorkspaceHeader: () => null,
+  WorkspaceHeader: ({ backLink }: { backLink?: React.ReactNode }) => (
+    <header>{backLink}</header>
+  ),
 }));
 const shared = rs.hoisted(() => ({
   data: undefined as
@@ -167,7 +179,7 @@ const shared = rs.hoisted(() => ({
   removePending: false,
 }));
 
-const shareWithEveryone = rs.hoisted(() => rs.fn());
+const publishToShared = rs.hoisted(() => rs.fn());
 const personalRead = rs.hoisted(() => rs.fn());
 const sharedRead = rs.hoisted(() => rs.fn());
 // Only the hooks are stood in for. Where a file is addressed and which
@@ -185,14 +197,13 @@ rs.mock("@/core/shared/hooks", () => ({
     };
   },
   useRemoveSharedFile: () => ({
-    mutate: shared.removeMutate,
+    mutateAsync: shared.removeMutate,
     isPending: shared.removePending,
+    enabled: false,
   }),
-  useShareWithEveryone: () => ({
-    share: shareWithEveryone,
-    available: true,
+  usePublishToShared: () => ({
+    mutateAsync: publishToShared,
     isPending: false,
-    openShared: rs.fn(),
   }),
 }));
 rs.mock("@/core/files/hooks", () => ({
@@ -217,6 +228,7 @@ import { readStorageRefusal } from "@/core/file-areas/storage-state";
 import { MyFilesRequestError } from "@/core/files/api";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
+import { workspaceFilesEnUS } from "@/core/i18n/locales/workspace-files";
 import { SharedRequestError } from "@/core/shared/api";
 
 import { legacyReportContribution } from "../../../helpers/legacy-report";
@@ -284,17 +296,7 @@ const PLACED = {
 };
 
 function openLocation(name: string) {
-  const link = screen.queryByRole("link", { name });
-  if (link) fireEvent.click(link);
-  else {
-    fireEvent.click(screen.getByRole("button", { name: "Locations" }));
-    fireEvent.click(
-      within(screen.getByRole("dialog", { name: "Locations" })).getByRole(
-        "link",
-        { name },
-      ),
-    );
-  }
+  fireEvent.click(screen.getByRole("tab", { name }));
 }
 
 function openSharedTab() {
@@ -302,15 +304,23 @@ function openSharedTab() {
 }
 
 function enterFolder(name: string) {
-  fireEvent.click(
-    within(screen.getByRole("list")).getByRole("button", { name }),
-  );
+  fireEvent.click(screen.getByRole("link", { name: `${name} Folder` }));
+}
+
+function fileRow(name: string) {
+  return screen.getByText(name, { exact: true }).closest("a")!;
+}
+
+function openFile(name: string) {
+  fireEvent.click(fileRow(name));
+  return within(screen.getByRole("region", { name }));
 }
 
 function details(name: string) {
-  fireEvent.click(
-    screen.getByRole("button", { name: `More actions for ${name}` }),
-  );
+  const file = openFile(name);
+  const more = file.queryByRole("button", { name: "More" });
+  if (!more) return file;
+  fireEvent.click(more);
   return within(screen.getByRole("dialog", { name }));
 }
 
@@ -334,7 +344,8 @@ describe("FilesPage", () => {
     discovery.folders = false;
     personalRead.mockClear();
     sharedRead.mockClear();
-    shareWithEveryone.mockClear();
+    publishToShared.mockReset();
+    publishToShared.mockResolvedValue({ file: null, alreadyShared: false });
     viewer.user.permissions = ["threads:read", "threads:write"];
     viewer.user.id = "default";
     viewer.user.system_role = "user";
@@ -400,7 +411,9 @@ describe("FilesPage", () => {
       screen.getByText(enUS.agentInstances.unavailable.storageMissing(null)),
     ).toBeTruthy();
     expect(screen.queryByRole("list", { name: "Company shared" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Locations" })).toBeTruthy();
+    expect(
+      within(screen.getByRole("tablist")).getAllByRole("tab"),
+    ).toHaveLength(3);
     expect(screen.queryByRole("link", { name: /support/ })).toBeNull();
   });
 
@@ -480,7 +493,7 @@ describe("FilesPage", () => {
     viewer.user.id = "another-account";
     shared.data = { files: [], count: 0, truncated: false };
     view.rerender(<FilesPage />);
-    expect(screen.getByText(enUS.shared.emptyHint)).toBeTruthy();
+    expect(screen.getByText(workspaceFilesEnUS.sharedEmptyHint)).toBeTruthy();
     expect(screen.queryByText(enUS.chat.filesUnavailable)).toBeNull();
   });
 
@@ -518,7 +531,9 @@ describe("FilesPage", () => {
       view.rerender(<FilesPage />);
     }
     expect(files.refetch).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: enUS.files.retry }));
+    fireEvent.click(
+      screen.getByRole("button", { name: workspaceFilesEnUS.tryAgain }),
+    );
     expect(files.refetch).toHaveBeenCalledTimes(2);
     files.error = null;
     storage.dataUpdatedAt = 8;
@@ -566,7 +581,9 @@ describe("FilesPage", () => {
     );
     renderPage();
     expect(screen.getByText(enUS.files.busy)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: enUS.files.retry }));
+    fireEvent.click(
+      screen.getByRole("button", { name: workspaceFilesEnUS.tryAgain }),
+    );
     expect(files.refetch).toHaveBeenCalledTimes(1);
     openSharedTab();
     expect(screen.getByRole("list", { name: "Company shared" })).toBeTruthy();
@@ -579,7 +596,9 @@ describe("FilesPage", () => {
       window.history.replaceState(null, "", "/workspace/files" + query);
       renderPage();
       expect(screen.getByRole("list", { name: "My files" })).toBeTruthy();
-      expect(screen.queryByRole("tab")).toBeNull();
+      expect(
+        within(screen.getByRole("tablist")).getAllByRole("tab"),
+      ).toHaveLength(3);
       expect(
         screen.queryByRole("link", {
           name: /Use classic file view|Use file browser/i,
@@ -587,9 +606,9 @@ describe("FilesPage", () => {
       ).toBeNull();
       expect(personalRead).toHaveBeenCalledWith(undefined);
       enterFolder("Reports");
-      expect(
-        screen.getByRole("link", { name: "august.pdf" }).getAttribute("href"),
-      ).toBe("/api/files/Reports/august.pdf");
+      expect(fileRow("august.pdf").getAttribute("href")).toBe(
+        "/workspace/files?folder=Reports&file=Reports%2Faugust.pdf",
+      );
     },
   );
 
@@ -614,7 +633,7 @@ describe("FilesPage", () => {
     expect(personalRead).not.toHaveBeenCalledWith(undefined);
     search("notes");
     expect(personalRead).toHaveBeenCalledWith(undefined);
-    expect(screen.getByRole("link", { name: "notes.txt" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /^notes\.txt/ })).toBeTruthy();
     openSharedTab();
     expect(sharedRead).toHaveBeenCalledWith("");
   });
@@ -648,11 +667,11 @@ describe("FilesPage", () => {
       "/workspace/files?tab=shared&folder=Reports",
     );
     renderPage();
-    expect(
-      screen.getByRole("link", { name: "august.pdf" }).getAttribute("href"),
-    ).toBe("/api/shared/Reports/august.pdf");
-    const item = details("august.pdf");
-    expect(item.getByText("Reports/august.pdf")).toBeTruthy();
+    expect(fileRow("august.pdf").getAttribute("href")).toBe(
+      "/workspace/files?tab=shared&folder=Reports&file=Reports%2Faugust.pdf",
+    );
+    const item = openFile("august.pdf");
+    expect(item.getByRole("heading", { name: "august.pdf" })).toBeTruthy();
     expect(item.getByText(/owner-1/)).toBeTruthy();
     expect(
       item.getByRole("link", { name: "Download" }).getAttribute("href"),
@@ -670,8 +689,10 @@ describe("FilesPage", () => {
     );
     discovery.legacy = true;
     renderPage();
-    const item = details("jobs.xlsx");
-    expect(item.getByText(/No record of who shared this/)).toBeTruthy();
+    const item = openFile("jobs.xlsx");
+    expect(
+      item.getByText(/Nobody is recorded as having shared this file/),
+    ).toBeTruthy();
     expect(item.queryByRole("button", { name: /Remove/ })).toBeNull();
   });
 
@@ -692,9 +713,9 @@ describe("FilesPage", () => {
       enterFolder("Reports");
       const item = details("august.pdf");
       expect(
-        item.queryByRole("button", { name: "Share with everyone" }),
+        item.queryByRole("button", { name: /^Share with everyone/ }),
       ).toBeNull();
-      expect(shareWithEveryone).not.toHaveBeenCalled();
+      expect(publishToShared).not.toHaveBeenCalled();
     },
   );
 
@@ -706,15 +727,15 @@ describe("FilesPage", () => {
       enterFolder("Reports");
       const item = details("august.pdf");
       expect(
-        item.getByText(/Everyone at the company can open it/),
+        item.getByText(/Everyone at the company can open a copy/),
       ).toBeTruthy();
       fireEvent.click(
-        item.getByRole("button", { name: "Share with everyone" }),
+        item.getByRole("button", { name: /^Share with everyone/ }),
       );
-      expect(shareWithEveryone).toHaveBeenCalledWith(
-        [AUGUST.virtual_path],
-        installed ? "Reports" : undefined,
-      );
+      expect(publishToShared).toHaveBeenCalledWith({
+        path: AUGUST.virtual_path,
+        folder: installed ? "Reports" : undefined,
+      });
     },
   );
 
@@ -736,44 +757,48 @@ describe("FilesPage", () => {
     renderPage();
     enterFolder("Acme-acquisition");
     fireEvent.click(
-      details("terms.pdf").getByRole("button", { name: "Share with everyone" }),
+      details("terms.pdf").getByRole("button", {
+        name: /^Share with everyone/,
+      }),
     );
-    expect(shareWithEveryone).toHaveBeenCalledWith(
-      ["/mnt/user-data/files/" + path],
-      undefined,
-    );
+    expect(publishToShared).toHaveBeenCalledWith({
+      path: "/mnt/user-data/files/" + path,
+      folder: undefined,
+    });
   });
 
-  it("keeps sharing live across a round trip to Shared", () => {
+  it("keeps sharing live across a round trip to Shared", async () => {
     renderPage();
     for (let attempt = 0; attempt < 2; attempt++) {
       enterFolder("Reports");
       const item = details("august.pdf");
       fireEvent.click(
-        item.getByRole("button", { name: "Share with everyone" }),
+        item.getByRole("button", { name: /^Share with everyone/ }),
       );
-      fireEvent.click(item.getByRole("button", { name: "Close" }));
+      await waitFor(() =>
+        expect(publishToShared).toHaveBeenCalledTimes(attempt + 1),
+      );
+      await screen.findByText("Shared with everyone at the company.");
       openSharedTab();
       openLocation("My files");
     }
-    expect(shareWithEveryone).toHaveBeenCalledTimes(2);
-    expect(shareWithEveryone).toHaveBeenNthCalledWith(
-      2,
-      [AUGUST.virtual_path],
-      "Reports",
-    );
+    expect(publishToShared).toHaveBeenCalledTimes(2);
+    expect(publishToShared).toHaveBeenNthCalledWith(2, {
+      path: AUGUST.virtual_path,
+      folder: "Reports",
+    });
   });
 
   it("allows readers to download and withholds file mutations", () => {
     viewer.user.permissions = ["threads:read"];
     renderPage();
     enterFolder("Reports");
-    expect(
-      screen.getByRole("link", { name: "august.pdf" }).getAttribute("href"),
-    ).toBe("/api/files/Reports/august.pdf");
-    const item = details("august.pdf");
-    expect(item.getByText("Reports/august.pdf")).toBeTruthy();
-    expect(item.getByText("47.1 KiB")).toBeTruthy();
+    expect(fileRow("august.pdf").getAttribute("href")).toBe(
+      "/workspace/files?folder=Reports&file=Reports%2Faugust.pdf",
+    );
+    const item = openFile("august.pdf");
+    expect(item.getByRole("heading", { name: "august.pdf" })).toBeTruthy();
+    expect(item.getByText(/PDF · 48 KB/)).toBeTruthy();
     expect(
       item.getByRole("link", { name: "Download" }).getAttribute("href"),
     ).toBe("/api/files/Reports/august.pdf?download=true");
@@ -781,7 +806,7 @@ describe("FilesPage", () => {
       item.queryByRole("button", { name: /Share with everyone|Delete/ }),
     ).toBeNull();
     expect(files.deleteMutate).not.toHaveBeenCalled();
-    expect(shareWithEveryone).not.toHaveBeenCalled();
+    expect(publishToShared).not.toHaveBeenCalled();
   });
 
   it.each(["personal", "shared"] as const)(
@@ -792,14 +817,22 @@ describe("FilesPage", () => {
       if (area === "shared")
         window.history.replaceState(null, "", "/workspace/files?tab=shared");
       const view = renderPage();
-      const words = area === "shared" ? enUS.shared : enUS.files;
-      expect(screen.getByText(words.emptyHint)).toBeTruthy();
+      const words = workspaceFilesEnUS;
+      expect(
+        screen.getByText(
+          area === "shared" ? words.sharedEmptyHint : words.personalEmptyHint,
+        ),
+      ).toBeTruthy();
       location.data = undefined;
       location.error = new Error("private diagnostic");
       view.rerender(<FilesPage />);
-      expect(screen.getByRole("alert").textContent).toContain(words.loadFailed);
+      expect(screen.getByRole("alert").textContent).toContain(
+        area === "shared" ? words.sharedFailed : words.personalFailed,
+      );
       expect(screen.queryByText("private diagnostic")).toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: enUS.files.retry }));
+      fireEvent.click(
+        screen.getByRole("button", { name: workspaceFilesEnUS.tryAgain }),
+      );
       expect(location.refetch).toHaveBeenCalled();
     },
   );
@@ -808,26 +841,26 @@ describe("FilesPage", () => {
     files.data = { files: [AUGUST, NOTES], count: 2, truncated: true };
     renderPage();
     expect(
-      screen.getByText("Only the first 2 entries are available here."),
+      screen.getByText("Only the first 2 files are listed here."),
     ).toBeTruthy();
     search("REPORTS/");
-    expect(screen.getByRole("link", { name: "august.pdf" })).toBeTruthy();
-    expect(screen.queryByRole("link", { name: "notes.txt" })).toBeNull();
+    expect(screen.getByRole("link", { name: /^august\.pdf/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /^notes\.txt/ })).toBeNull();
     search("absent");
-    expect(screen.getByText(/No matches among the loaded files/)).toBeTruthy();
-    expect(screen.queryByText(enUS.files.emptyHint)).toBeNull();
+    expect(screen.getByText(/No file here matches/)).toBeTruthy();
+    expect(screen.queryByText(workspaceFilesEnUS.personalEmptyHint)).toBeNull();
     expect(
-      screen.getByText("Only the first 2 entries are available here."),
+      screen.getByText("Only the first 2 files are listed here."),
     ).toBeTruthy();
     fireEvent.click(
-      screen.getByRole("button", { name: enUS.files.clearFilter }),
+      screen.getByRole("button", { name: workspaceFilesEnUS.clearSearch }),
     );
-    expect(screen.getByRole("button", { name: "Reports" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "notes.txt" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Reports Folder" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /^notes\.txt/ })).toBeTruthy();
   });
 
   it.each(["personal", "shared"])(
-    "shows siblings when opening a search result's current folder in %s",
+    "links results to their containing folder and restores siblings on clearing in %s",
     (area) => {
       const params = new URLSearchParams({ folder: "Reports" });
       if (area === "shared") params.set("tab", area);
@@ -850,9 +883,10 @@ describe("FilesPage", () => {
       renderPage();
       search("august");
       expect(screen.queryByText("sibling.txt")).toBeNull();
-      fireEvent.click(
-        screen.getByRole("button", { name: "Open containing folder: Reports" }),
+      expect(fileRow("august.pdf").getAttribute("href")).toContain(
+        "folder=Reports",
       );
+      search("");
       expect(screen.getByRole<HTMLInputElement>("searchbox").value).toBe("");
       expect(screen.getByText("sibling.txt")).toBeTruthy();
     },
@@ -871,19 +905,19 @@ describe("FilesPage", () => {
     search("report.pdf");
     const links = () =>
       screen
-        .getAllByRole("link", { name: "report.pdf" })
+        .getAllByRole("link", { name: /^report\.pdf/ })
         .map((el) => el.getAttribute("href"));
     expect(links()).toEqual([
-      "/api/files/A/report.pdf",
-      "/api/files/B/report.pdf",
+      "/workspace/files?folder=B&file=B%2Freport.pdf",
+      "/workspace/files?folder=A&file=A%2Freport.pdf",
     ]);
     fireEvent.change(
-      screen.getByRole("combobox", { name: enUS.files.sortLabel }),
-      { target: { value: "newest" } },
+      screen.getByRole("combobox", { name: workspaceFilesEnUS.order }),
+      { target: { value: "name" } },
     );
     expect(links()).toEqual([
-      "/api/files/B/report.pdf",
-      "/api/files/A/report.pdf",
+      "/workspace/files?folder=A&file=A%2Freport.pdf",
+      "/workspace/files?folder=B&file=B%2Freport.pdf",
     ]);
   });
 
@@ -895,11 +929,11 @@ describe("FilesPage", () => {
     };
     renderPage();
     search("RE\u0301SUME\u0301");
-    expect(screen.getByRole("link", { name: "Résumé.txt" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /^Résumé\.txt/ })).toBeTruthy();
     openSharedTab();
     expect(screen.getByRole<HTMLInputElement>("searchbox").value).toBe("");
     search("Exports");
-    expect(screen.getByRole("link", { name: "jobs.xlsx" })).toBeTruthy();
-    expect(screen.queryByRole("link", { name: "august.pdf" })).toBeNull();
+    expect(screen.getByRole("link", { name: /^jobs\.xlsx/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /^august\.pdf/ })).toBeNull();
   });
 });

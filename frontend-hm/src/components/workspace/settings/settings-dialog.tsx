@@ -344,7 +344,7 @@ export function SettingsDialog({
   }
 
   return (
-    <Dialog {...dialogProps}>
+    <Dialog {...dialogProps} historyEntry={false}>
       <DialogContent
         showCloseButton={false}
         aria-describedby={undefined}

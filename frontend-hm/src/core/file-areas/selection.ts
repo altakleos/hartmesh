@@ -1,9 +1,10 @@
-export type FileListOrder = "name" | "newest";
+export type FileListOrder = "name" | "newest" | "largest";
 
 type ListedFile = {
   name: string;
   path: string;
   modified: number;
+  size?: number;
   published_at?: string | null;
 };
 
@@ -36,15 +37,19 @@ export function selectLoadedFiles<T extends ListedFile>(
         ? modified
         : 0;
   };
+  const compare = {
+    name: byName,
+    newest: (left: T, right: T) =>
+      when(right) - when(left) || byName(left, right),
+    largest: (left: T, right: T) =>
+      (right.size ?? 0) - (left.size ?? 0) || byName(left, right),
+  }[order];
+
   return files
     .filter(
       (file) =>
         normalize(file.name).includes(needle) ||
         normalize(file.path).includes(needle),
     )
-    .sort((left, right) =>
-      order === "newest"
-        ? when(right) - when(left) || byName(left, right)
-        : byName(left, right),
-    );
+    .sort(compare);
 }

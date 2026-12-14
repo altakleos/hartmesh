@@ -49,52 +49,68 @@ async function setup(
     route.fulfill({ json: { files, count: files.length, truncated: partial } }),
   );
 }
+function fileRow(page: Page, name: string) {
+  return page
+    .getByRole("link")
+    .filter({ has: page.getByText(name, { exact: true }) });
+}
+
+function filePreview(page: Page, name: string) {
+  return page.getByRole("region", { name, exact: true });
+}
+
+async function openActions(page: Page, name: string) {
+  await fileRow(page, name).click();
+  const detail = filePreview(page, name);
+  await expect(detail).toBeVisible();
+  await detail.getByRole("button", { name: "More", exact: true }).click();
+  return page.getByRole("dialog", { name, exact: true });
+}
+
 for (const width of [320, 360, 390, 430, 768, 1024, 1280, 1440]) {
   test(
-    `visible menu, deep path and nested navigation at ${width}px`,
+    `visible file row, wrapping path and nested navigation at ${width}px`,
     { tag: width < 768 ? "@phone" : [] },
     async ({ page }) => {
       await page.setViewportSize({
         width,
         height: width === 320 ? 568 : width === 768 ? 1024 : 800,
       });
-      await setup(page, [long + "/" + long + "/" + title]);
+      const folder = long + "/" + long;
+      await setup(page, [folder + "/" + title]);
       await page.goto(
-        "/workspace/files?view=browser&folder=" +
-          encodeURIComponent(long + "/" + long),
+        "/workspace/files?view=browser&folder=" + encodeURIComponent(folder),
       );
       if (width === 320)
         await page.addStyleTag({ content: "html{font-size:200%}" });
-      const menu = page.getByRole("button", {
-        name: "More actions for " + title,
+      const row = fileRow(page, title);
+      await expect(row).toBeVisible({ timeout: 90_000 });
+      const rowBox = await row.boundingBox();
+      expect(rowBox!.width).toBeGreaterThanOrEqual(44);
+      expect(rowBox!.height).toBeGreaterThanOrEqual(width < 768 ? 44 : 36);
+      const path = page.getByRole("navigation", {
+        name: "Where this folder is",
       });
-      await expect(menu).toBeVisible({ timeout: 90_000 });
-      const box = await menu.boundingBox();
-      expect(box!.width).toBeGreaterThanOrEqual(44);
-      expect(box!.height).toBeGreaterThanOrEqual(44);
-      const fullPath = page.getByRole("button", {
-        name: "Full path",
-        exact: true,
-      });
-      if (width === 320) {
-        const box = await fullPath.boundingBox();
-        expect(box!.width).toBeGreaterThanOrEqual(44);
-        expect(box!.height).toBeGreaterThanOrEqual(44);
+      const crumbs = path.getByRole("link", { name: long, exact: true });
+      await expect(crumbs).toHaveCount(2);
+      for (const crumb of await crumbs.all()) {
+        await expect(crumb).toHaveText(long);
+        expect((await crumb.boundingBox())!.height).toBeGreaterThanOrEqual(
+          width < 768 ? 44 : 36,
+        );
       }
-      await fullPath.click();
-      const pathDialog = page.getByRole("dialog", { name: "Full path" });
-      await expect(pathDialog).toContainText(long);
-      await page.keyboard.press("Escape");
-      await expect(pathDialog).toBeHidden();
-      await expect(fullPath).toBeFocused();
-      await menu.focus();
+      await expect(page.getByRole("button", { name: "Full path" })).toHaveCount(
+        0,
+      );
+      await expect(row).toHaveAttribute(
+        "href",
+        /\/workspace\/files\?folder=.*&file=/,
+      );
+      await row.evaluate((element) => element.focus({ preventScroll: true }));
       await page.keyboard.press("Enter");
-      await expect(page.getByRole("dialog")).toContainText(title);
-      await page.keyboard.press("Escape");
-      await expect(menu).toBeFocused();
-      await expect(
-        page.getByRole("link", { name: title, exact: true }),
-      ).toHaveAttribute("href", /api\/files\//);
+      await expect(filePreview(page, title)).toBeVisible();
+      await page.goBack();
+      await expect(row).toBeFocused();
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= window.innerWidth + 1,
@@ -112,16 +128,19 @@ test("bounded search and Back preserve a later result's row control", async ({
   );
   await setup(page, paths, true);
   await page.goto("/workspace/files");
+  await expect(
+    page.getByRole("link", { name: "reports Folder" }),
+  ).toBeVisible();
   await page
-    .getByRole("searchbox", { name: "Search loaded files" })
+    .getByRole("searchbox", { name: "Search My files" })
     .fill("report-");
-  await page.getByRole("button", { name: "Load more", exact: true }).click();
-  const parent = page
-    .getByRole("listitem")
-    .filter({ hasText: "report-103.txt" })
-    .getByRole("button", { name: "Open containing folder: reports" });
+  await page
+    .getByRole("button", { name: "Show 100 more", exact: true })
+    .click();
+  const parent = fileRow(page, "report-103.txt");
+  await expect(parent).toContainText("In reports");
   await parent.click();
-  await expect(page).toHaveURL(/folder=reports/);
+  await expect(page).toHaveURL(/folder=reports&file=reports%2Freport-103/);
   await page.goBack();
   await expect(page.getByRole("searchbox")).toHaveValue("report-");
   await expect(parent).toBeFocused();
@@ -170,35 +189,25 @@ for (const [area, directFolders] of [
     const href = "/workspace/files?" + params.toString();
     await page.goto(href);
     const query = page.getByRole("searchbox");
-    const sibling = page.getByRole("link", {
-      name: "sibling.txt",
-      exact: true,
-    });
-    const parent = page.getByRole("button", {
-      name: "Open containing folder: reports",
-    });
+    const sibling = fileRow(page, "sibling.txt");
+    const match = fileRow(page, "match.txt");
     await expect(sibling).toBeVisible();
     await query.fill("match");
     await expect(sibling).toHaveCount(0);
-    if (directFolders) {
-      // Some browsers activate a button without moving focus to it.
-      await expect(query).toBeFocused();
-      await parent.evaluate((button) => (button as HTMLButtonElement).click());
-    } else {
-      await parent.click();
-    }
-    await expect(query).toHaveValue("");
-    await expect(sibling).toBeVisible();
-    const heading = page.getByRole("heading", { name: "reports" });
-    await expect(page).toHaveURL(href);
-    await expect(heading).toBeFocused();
+    await expect(match).toContainText("In reports");
+    await match.click();
+    await expect(filePreview(page, "match.txt")).toBeVisible();
+    await expect(page).toHaveURL(new RegExp("[?&]file=reports%2Fmatch\\.txt$"));
     await page.goBack();
     await expect(query).toHaveValue("match");
-    await expect(parent).toBeFocused();
+    await expect(match).toBeFocused();
+    await expect(sibling).toHaveCount(0);
     await page.goForward();
-    await expect(query).toHaveValue("");
+    await expect(filePreview(page, "match.txt")).toBeVisible();
+    await page.goBack();
+    await expect(query).toHaveValue("match");
+    await query.fill("");
     await expect(sibling).toBeVisible();
-    await expect(heading).toBeFocused();
   });
 }
 test("saved classic URLs use the browser and unavailable destructive actions send no request", async ({
@@ -210,15 +219,11 @@ test("saved classic URLs use the browser and unavailable destructive actions sen
     if (r.method() === "DELETE") writes.push(r.url());
   });
   await page.goto("/workspace/files?view=classic");
-  await page
-    .getByRole("button", { name: "More actions for report.pdf" })
-    .click();
-  await expect(page.getByRole("button", { name: /Delete|Remove/ })).toHaveCount(
-    0,
-  );
-  await expect(page.getByRole("dialog")).toContainText(
-    "Everyone at the company",
-  );
+  const actions = await openActions(page, "report.pdf");
+  await expect(
+    actions.getByRole("button", { name: /Delete|Remove/ }),
+  ).toHaveCount(0);
+  await expect(actions).toContainText("Everyone at the company");
   await page.keyboard.press("Escape");
   await expect(
     page.getByRole("link", { name: "Use classic file view" }),
@@ -242,12 +247,12 @@ test.describe("touch file browser", () => {
       await expect(
         page.getByRole("link", { name: "Use file browser" }),
       ).toHaveCount(0);
-      await page.getByRole("button", { name: "papers", exact: true }).click();
+      await page
+        .getByRole("link", { name: "papers Folder", exact: true })
+        .click();
       await expect(page).toHaveURL(/folder=papers/);
       await page.goto("/workspace/files?view=classic&folder=papers");
-      await expect(
-        page.getByRole("button", { name: "More actions for note.txt" }),
-      ).toBeVisible();
+      await expect(fileRow(page, "note.txt")).toBeVisible();
     },
   );
 });
@@ -308,16 +313,14 @@ test("Shared confirmation sends the observed revision and disables removal after
     if (r.method() === "DELETE") deletes.push(r.url());
   });
   await page.goto("/workspace/files?tab=shared&view=browser");
+  await openActions(page, "report.txt");
   await page
-    .getByRole("button", { name: "More actions for report.txt" })
+    .getByRole("button", { name: /^Remove from Company shared/ })
     .click();
-  await page.getByRole("button", { name: "Remove", exact: true }).click();
   const confirmation = page.getByRole("dialog", {
-    name: "Remove from Company shared?",
+    name: "Remove this file from Company shared?",
   });
-  await expect(confirmation).toContainText(
-    "Remove report.txt from Company shared?",
-  );
+  await expect(confirmation).toContainText("report.txt");
   await confirmation
     .getByRole("button", { name: "Remove", exact: true })
     .click();
@@ -353,14 +356,11 @@ test("Undo uses the original confirmed created copy and its actual destination",
     return route.fulfill({ status: 204 });
   });
   await page.goto("/workspace/files?view=browser");
-  await page
-    .getByRole("button", { name: "More actions for report.txt" })
-    .click();
+  await openActions(page, "report.txt");
   await page.getByRole("button", { name: "Share with everyone" }).click();
   await expect(
-    page.getByText("Shared report.txt with everyone at the company, in Filed"),
+    page.getByText("Shared with everyone at the company."),
   ).toBeVisible();
-  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect.poll(() => posts.length).toBe(1);
   expect(posts[0]).toEqual({
@@ -394,17 +394,13 @@ for (const width of [360, 1280]) {
           return route.fulfill({ status: 204 });
         });
         await page.goto("/workspace/files?view=browser");
-        await page
-          .getByRole("button", { name: "More actions for report.txt" })
-          .click();
-        const details = page.getByRole("dialog", { name: "report.txt" });
-        const share = details.getByRole("button", {
+        const actions = await openActions(page, "report.txt");
+        const details = filePreview(page, "report.txt");
+        const share = actions.getByRole("button", {
           name: "Share with everyone",
         });
         await share.click();
-        const undo = page
-          .locator("[data-sonner-toast] button")
-          .filter({ hasText: /^Undo$/ });
+        const undo = details.getByRole("button", { name: "Undo", exact: true });
         await expect(undo).toBeVisible();
         await expect(undo).toHaveCSS("pointer-events", "auto", {
           timeout: 1200,
@@ -417,8 +413,12 @@ for (const width of [360, 1280]) {
               const rect = button.getBoundingClientRect();
               const misses: Array<{ x: number; y: number; target?: string }> =
                 [];
-              for (const x of [rect.left + 1, rect.right - 1]) {
-                for (const y of [rect.top + 1, rect.bottom - 1]) {
+              const xMid = (rect.left + rect.right) / 2;
+              const yMid = (rect.top + rect.bottom) / 2;
+              for (const x of [rect.left + 1, xMid, rect.right - 1]) {
+                for (const y of [rect.top + 1, yMid, rect.bottom - 1]) {
+                  // The button is rounded. Probe its edges and center inside the shape.
+                  if (x !== xMid && y !== yMid) continue;
                   const target = document.elementFromPoint(x, y);
                   if (!button.contains(target))
                     misses.push({
@@ -432,16 +432,15 @@ for (const width of [360, 1280]) {
             }),
           )
           .toEqual([]);
-        if (width === 360) await undo.tap();
-        else await undo.click();
-        const confirmation = page.getByText(
-          "Took report.txt back out of Company shared",
-        );
+        const center = await undo.boundingBox();
+        expect(center).not.toBeNull();
+        const { x, y, width: w, height: h } = center!;
+        if (width === 360) await page.touchscreen.tap(x + w / 2, y + h / 2);
+        else await page.mouse.click(x + w / 2, y + h / 2);
+        const confirmation = page.getByText("No longer shared with everyone.");
         await expect(confirmation).toBeVisible();
-        await expect(confirmation).toHaveCSS("pointer-events", "none");
-        await page.mouse.move(0, 0);
         await page.clock.fastForward(6500);
-        await expect(confirmation).toBeHidden();
+        await expect(confirmation).toBeVisible();
         await expect(details).toBeVisible();
         expect(removals).toEqual([
           {
@@ -451,9 +450,7 @@ for (const width of [360, 1280]) {
             operation_id: expect.stringMatching(/^[0-9a-f]{32}$/),
           },
         ]);
-        await details
-          .getByRole("button", { name: "Close", exact: true })
-          .click();
+        await page.goBack();
         await expect(details).toBeHidden();
       },
     );
@@ -479,13 +476,14 @@ test("Chinese details preserve keyboard focus and full names in forced colors", 
   });
   await expect(bar.getByText("文件", { exact: true })).toBeVisible();
   await expect(bar.getByRole("link")).toHaveCount(0);
-  const more = page.getByRole("button", { name: "报告.txt 的更多操作" });
-  await more.focus();
+  const more = fileRow(page, "报告.txt");
+  await expect(more).toBeVisible();
+  await more.evaluate((element) => element.focus({ preventScroll: true }));
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("dialog", { name: "报告.txt" })).toContainText(
-    "仅你可见",
+  await expect(filePreview(page, "报告.txt")).toContainText(
+    "只有你可以打开此文件。",
   );
-  await page.keyboard.press("Escape");
+  await page.goBack();
   await expect(more).toBeFocused();
 });
 
@@ -535,18 +533,21 @@ for (const access of [
       return route.fulfill({ status: 204 });
     });
     await page.goto("/workspace/files?tab=shared&view=browser");
-    await expect(
-      page.getByRole("button", { name: "More actions for report.txt" }),
-    ).toBeVisible();
+    await expect(fileRow(page, "report.txt")).toBeVisible();
     await refreshAccount(page);
-    await page
-      .getByRole("button", { name: "More actions for report.txt" })
-      .click();
-    const remove = page.getByRole("button", { name: "Remove", exact: true });
+    await fileRow(page, "report.txt").click();
+    const more = filePreview(page, "report.txt").getByRole("button", {
+      name: "More",
+      exact: true,
+    });
+    const remove = page.getByRole("button", {
+      name: /^Remove from Company shared/,
+    });
     if (operator) {
+      await more.click();
       await remove.click();
       await page
-        .getByRole("dialog", { name: "Remove from Company shared?" })
+        .getByRole("dialog", { name: "Remove this file from Company shared?" })
         .getByRole("button", { name: "Remove", exact: true })
         .click();
       await expect.poll(() => posts.length).toBe(1);
@@ -561,6 +562,7 @@ for (const access of [
         path: "report.txt",
       });
     } else {
+      await expect(more).toHaveCount(0);
       await expect(remove).toHaveCount(0);
       expect(posts).toEqual([]);
     }
@@ -591,24 +593,23 @@ test("missing a Shared row keeps other eligible publications removable", async (
       : route.fulfill({ json: { ...other, revision: "a".repeat(64) } }),
   );
   await page.goto("/workspace/files?tab=shared&view=browser");
-  await page
-    .getByRole("button", { name: "More actions for report.txt" })
-    .click();
+  await openActions(page, "report.txt");
   const refused = page.waitForResponse(
     (r) => r.status() === 404 && r.url().includes("/shared/selection"),
   );
   await page
     .getByRole("dialog")
-    .getByRole("button", { name: "Remove", exact: true })
+    .getByRole("button", { name: /^Remove from Company shared/ })
     .click();
   await refused;
   await page.keyboard.press("Escape");
+  await page.goBack();
+  await openActions(page, "other.txt");
   await page
-    .getByRole("button", { name: "More actions for other.txt" })
+    .getByRole("button", { name: /^Remove from Company shared/ })
     .click();
-  await page.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(
-    page.getByRole("dialog", { name: "Remove from Company shared?" }),
+    page.getByRole("dialog", { name: "Remove this file from Company shared?" }),
   ).toContainText("other.txt");
 });
 
@@ -630,11 +631,13 @@ test("keyboard navigation works without a pointer or a versioned Gateway", async
     }),
   );
   await page.goto("/workspace/files?view=classic&folder=folder");
-  const menu = page.getByRole("button", { name: "More actions for note.txt" });
-  await menu.focus();
+  const menu = fileRow(page, "note.txt");
+  await expect(menu).toBeVisible();
+  await menu.evaluate((element) => element.focus({ preventScroll: true }));
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("dialog")).toContainText("folder/note.txt");
-  await page.keyboard.press("Escape");
+  await expect(filePreview(page, "note.txt")).toBeVisible();
+  await expect(page).toHaveURL(/folder=folder&file=folder%2Fnote/);
+  await page.goBack();
   await expect(menu).toBeFocused();
 });
 
@@ -650,7 +653,7 @@ for (const area of ["personal", "shared"] as const) {
       flat.push(route.request().url());
       return route.fulfill({
         json: {
-          files: [makeFile("elsewhere/search-result.txt")],
+          files: [makeFile("docs/another/search-result.txt")],
           count: 1,
           truncated: true,
         },
@@ -688,26 +691,20 @@ for (const area of ["personal", "shared"] as const) {
     await page.goto(
       "/workspace/files" + (area === "shared" ? "?tab=shared" : ""),
     );
-    await page.getByRole("button", { name: "docs", exact: true }).click();
-    await expect(
-      page.getByRole("link", { name: "inside.txt", exact: true }),
-    ).toBeVisible();
+    await page.getByRole("link", { name: "docs Folder", exact: true }).click();
+    await expect(fileRow(page, "inside.txt")).toBeVisible();
     expect(flat).toHaveLength(0);
     expect(folders).toContain("");
     expect(folders).toContain("docs");
     const search = page.getByRole("searchbox");
     await search.fill("search-result");
+    await expect(fileRow(page, "search-result.txt")).toBeVisible();
     await expect(
-      page.getByRole("link", { name: "search-result.txt", exact: true }),
-    ).toBeVisible();
-    await expect(
-      page.getByText("Only the first 1 entries are available here."),
+      page.getByText("Only the first 1 files are listed here."),
     ).toBeVisible();
     expect(flat).toHaveLength(1);
     await search.fill("");
-    await expect(
-      page.getByRole("link", { name: "inside.txt", exact: true }),
-    ).toBeVisible();
+    await expect(fileRow(page, "inside.txt")).toBeVisible();
     deny = true;
     await page.reload();
     await expect(
@@ -716,9 +713,7 @@ for (const area of ["personal", "shared"] as const) {
     await expect(
       page.getByRole("button", { name: "Try again", exact: true }),
     ).toBeVisible();
-    await expect(
-      page.getByRole("link", { name: "inside.txt", exact: true }),
-    ).toHaveCount(0);
+    await expect(fileRow(page, "inside.txt")).toHaveCount(0);
     expect(flat).toHaveLength(1);
   });
 }
@@ -752,12 +747,12 @@ test("distinguishes unverified, missing and unsupported folders without a flat p
   await expect(page.getByText("This folder is empty.")).toHaveCount(0);
   await page.goto("/workspace/files?folder=gone");
   await expect(
-    page.getByText("This folder is no longer available.", { exact: false }),
+    page.getByText("This folder is no longer here.", { exact: false }),
   ).toBeVisible();
   await page.goto("/workspace/files?folder=absent");
   await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
   await expect(
-    page.getByText("This folder is no longer available.", { exact: false }),
+    page.getByText("This folder is no longer here.", { exact: false }),
   ).toHaveCount(0);
   expect(flat).toBe(0);
 });

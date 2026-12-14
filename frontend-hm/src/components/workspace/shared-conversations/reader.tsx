@@ -15,6 +15,7 @@ import {
   DialogFooter,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { takeWorkspaceDialogDepth } from "@/components/ui/dialog-history";
 import { MarkdownContent } from "@/components/workspace/messages/markdown-content";
 import { browserHref } from "@/core/file-areas/browser";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
@@ -302,7 +303,8 @@ function ActiveSnapshot({
             .join(" "),
         ),
       );
-      router.push(listHref);
+      if (takeWorkspaceDialogDepth()) router.replace(listHref);
+      else router.push(listHref);
     } catch (e) {
       if (!signal.aborted) setFailure(w.error(e));
     } finally {

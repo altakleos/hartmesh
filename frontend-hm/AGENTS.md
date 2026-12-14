@@ -268,17 +268,14 @@ only the explicit folder supplied by their caller. Presentation
 stays an outputs contract: a file from _My files_ is handed over by copying it
 into outputs.
 
-_Shared_ is the second tab of the same page (`?tab=shared` opens it;
-`core/shared/`): what anyone at the company published, readable by everyone.
-The Gateway keeps one directory for the tenant and every sandbox mounts it
-read-only at `/mnt/user-data/shared`, so only publishing puts anything there.
-Shared card controls publish their selected exports, the artifact panel publishes
-the open file, and a My Files row publishes that file directly
-(`canPublishToShared`). Collection policy belongs to installed contributions;
-the compatibility package alone recognizes its historical flat personal folder.
-Arbitrary personal folders and nested legacy folders do not become company
-folders. Collection names are data and never translated. Save and Share toasts
-name the chosen folder. All three Share controls use `useShareWithEveryone`.
+_Company shared_ (`?tab=shared`, `core/shared/`) lists company-visible copies.
+Sandboxes mount it read-only at `/mnt/user-data/shared`. Shared cards publish
+selected exports and the artifact panel publishes its open file. My files
+shares from the file's More sheet and shows its receipt on the same page.
+Collection policy belongs to installed contributions. Only the compatibility
+package recognizes its historical flat personal folder. Nested and arbitrary
+personal folders are private. Collection names are data, never translated.
+Card and artifact export actions use `useShareWithEveryone`.
 A new copy returns `201`. Undo is available only when the Gateway advertises
 Shared removal and every new copy's receipt supplies `can_remove`, its
 publication ID and original revision. The client reuses the same operation ID
@@ -288,8 +285,9 @@ notice with a link to Shared, and exclude that copy from Undo. Repeat clicks
 always consult the Gateway. Shared rows show the publication time and publisher
 resolved to a display name. The native browser offers Remove only after the
 Gateway advertises it and a fresh selection confirms the caller's authority
-and supplies the required identity. Both tabs sit under the sidebar's _Files_
-heading.
+and supplies the required identity. Files has My files, Company shared and Synths
+tabs. The selected file's URL keeps its folder and row. PDF previews render
+passively in a lazy browser worker, with the original download always available.
 
 Files filters inspect only loaded name/path metadata, with Unicode-normalized
 case matching and deterministic Name/Newest ordering (`core/file-areas/selection`).
@@ -345,7 +343,7 @@ branding uses product identity. Titles append the product name after discovery.
 Keep session recovery and the index's pure route control outside private admission.
 Uncertain SSR auth keeps the provider path; new SSR scope conflicts retire it
 until a full reload, including when later SSR responses become uncertain again.
-Files tabs derive from `useSearchParams`, including same-page/history navigation.
+Files URLs carry the tab and preview. Workspace dialogs share a history stack.
 Keep the original handle for interrupted Home writes and check by GET. A clean
 retry keeps the chip and takes a new handle.
 
@@ -452,6 +450,7 @@ before still opens and continues. Undo sends the exact receipt and created IDs. 
 turns by verified thread seed IDs. Bind continued upload paths to account, thread and confirmed
 answerer. Retry the same transport request. A new answerer needs a new click.
 
+Consume workspace dialog history when a successful action navigates away.
 Settings scopes section and dialog history to its URL. The data export sheet can
 stand alone in history. Connections reads the catalogue and uses the shared
 service tile with plain text. Action dialogs scroll only the form between title

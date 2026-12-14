@@ -49,6 +49,21 @@ describe("loaded file selection", () => {
     ).toEqual(["unmanaged", "invalid", "older", "unknown"]);
   });
 
+  it("orders largest files first and uses the natural name order for ties", () => {
+    const entries = [
+      { name: "part10", path: "part10", modified: 1, size: 3000 },
+      { name: "part2", path: "part2", modified: 2, size: 3000 },
+      { name: "later", path: "later", modified: 3, size: 999 },
+    ];
+    expect(
+      selectLoadedFiles(entries, {
+        query: "",
+        order: "largest",
+        locale: "en-US",
+      }).map((entry) => entry.path),
+    ).toEqual(["part2", "part10", "later"]);
+  });
+
   it("matches Unicode forms in loaded names and folders while retaining literal action paths", () => {
     const entry = {
       name: "Résumé.txt",

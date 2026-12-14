@@ -7,17 +7,28 @@ import { XIcon } from "lucide-react";
 import { I18nContext } from "@/core/i18n/context";
 import { cn } from "@/lib/utils";
 
-import { useDialogHistory } from "./dialog-history";
+import { useDialogOpen } from "./dialog-history";
 import { isNoticeButton } from "./notice-button";
 
 function Dialog({
+  historyEntry,
   standaloneHistory,
+  open,
+  defaultOpen,
+  onOpenChange,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Root> & {
+  historyEntry?: boolean;
   standaloneHistory?: boolean;
 }) {
-  useDialogHistory(props.open, props.onOpenChange, standaloneHistory);
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />;
+  const visibility = useDialogOpen({
+    open,
+    defaultOpen,
+    onOpenChange,
+    historyEntry,
+    standaloneHistory,
+  });
+  return <DialogPrimitive.Root data-slot="dialog" {...props} {...visibility} />;
 }
 
 function DialogTrigger({

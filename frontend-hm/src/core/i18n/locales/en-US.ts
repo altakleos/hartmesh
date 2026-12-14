@@ -71,3 +71,93 @@ export const synthSettingsEnUS = {
   itsName: (name: string) => `Its name is: ${name}`,
   wrongName: (name: string) => `That is not its name. Type: ${name}`,
 };
+
+// Loaded only by the workspace Files views.
+export const workspaceFilesEnUS = {
+  personal: "My files",
+  company: "Company shared",
+  synths: "Synths",
+  personalAudience: "Only you can open these files.",
+  sharedAudience:
+    "Everyone at the company can open these, including through synths.",
+  synthAudience:
+    "Each synth keeps its own files. A row opens them on the synth’s page.",
+  ownSynth: "Your synth",
+  backTo: (name: string) => `Back to ${name}`,
+  ownedBy: (name: string) => `Owned by ${name}`,
+  folderPath: "Where this folder is",
+  search: "Search",
+  searchPlace: (name: string) => `Search ${name}`,
+  order: "Order",
+  newest: "Newest",
+  name: "Name",
+  largest: "Largest",
+  inFolder: (name: string) => `In ${name}`,
+  showMore: "Show 100 more",
+  countShown: (shown: number, total: number) =>
+    `${shown} of ${total} files shown`,
+  limit: (count: string) => `Only the first ${count} files are listed here.`,
+  matches: (count: number) =>
+    `${count} ${count === 1 ? "file" : "files"} found`,
+  personalEmpty: "Nothing is kept here yet.",
+  personalEmptyHint:
+    "When a chat returns a file, open it and press “Save to My files”.",
+  sharedEmpty: "Nothing is shared yet.",
+  sharedEmptyHint:
+    "To share a file with everyone at the company, open it and choose “Share with everyone”.",
+  noMatch: (query: string) => `No file here matches “${query}”.`,
+  clearSearch: "Clear the search",
+  personalFailed: "Your files could not be loaded.",
+  sharedFailed: "Company shared could not be loaded.",
+  tryAgain: "Try again",
+  folderGone: "This folder is no longer here.",
+  folderGoneHint:
+    "It may have been emptied: a folder is shown only while it holds a file.",
+  fileGone: "This file is no longer here.",
+  closeFile: "Close this file",
+  personalFileAudience: "Only you can open this file.",
+  sharedFileAudience:
+    "Everyone at the company can open this file, including through synths.",
+  sharedBy: (person: string) => `Shared by ${person}`,
+  sharedByYou: "Shared by you",
+  sharedByNobody: "Nobody is recorded as having shared this file.",
+  sharedByWhen: (person: string, day: string) =>
+    `Shared by ${person} ${day === "Today" || day === "Yesterday" ? day.toLowerCase() : `on ${day}`}.`,
+  today: "Today",
+  yesterday: "Yesterday",
+  changed: (day: string, time: string) => `Changed ${day}, ${time}`,
+  smallSize: "less than 1 KB",
+  shareDetail:
+    "Everyone at the company can open a copy, including through synths. You can undo it.",
+  shareFailed: "The file could not be shared, and nothing was changed.",
+  undone: "No longer shared with everyone.",
+  remove: "Remove from Company shared…",
+  removeTitle: "Remove this file from Company shared?",
+  removeFailed: (name: string) =>
+    `“${name}” could not be removed from Company shared. Try again.`,
+  removeImpact:
+    "Nobody at the company will be able to open it in Company shared, and synths will no longer find it.",
+  ownCopyStays: "Your own copy stays in My files.",
+  noOwnCopiesChange: "Nobody's own files change.",
+  youSharedOn: (day: string) =>
+    `You shared it ${day === "Today" || day === "Yesterday" ? day.toLowerCase() : `on ${day}`}.`,
+  downloading: (name: string) => `Downloading ${name}…`,
+  libraryCount: (count: number) =>
+    `${count} ${count === 1 ? "file" : "files"} in its library`,
+  pdfPage: (page: number, total: number) => `Page ${page} of ${total}`,
+  previousPdfPage: "Previous page",
+  nextPdfPage: "Next page",
+  kinds: {
+    folder: "Folder",
+    text: "Text document",
+    pdf: "PDF",
+    picture: "Picture",
+    audio: "Audio",
+    video: "Video",
+    word: "Word document",
+    excel: "Excel spreadsheet",
+    slides: "PowerPoint presentation",
+    csv: "CSV file",
+    other: "File",
+  },
+};

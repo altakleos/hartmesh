@@ -1,7 +1,11 @@
 /** Real product UI with deterministic HTTP refusals; native backing is a separate CI gate. */
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+
 import { expect, test, type Page } from "@playwright/test";
 
 import { enUS } from "../../src/core/i18n/locales/en-US";
+import { workspaceFilesEnUS } from "../../src/core/i18n/locales/workspace-files";
 import { handleRunStream, mockLangGraphAPI } from "../e2e/utils/mock-api";
 
 const threadId = "00000000-0000-0000-0000-000000003900";
@@ -202,12 +206,12 @@ test("files that are being prepared, an account without a seat and files that di
     await expect(page.getByPlaceholder("Type your message")).toBeEnabled();
     await page.goto("/workspace/files");
     await expect(page.getByText(sentence)).toBeVisible();
-    await page.getByRole("button", { name: "Locations", exact: true }).click();
     await page
-      .getByRole("dialog")
-      .getByRole("link", { name: "Company shared" })
+      .getByRole("tab", { name: "Company shared", exact: true })
       .click();
-    await expect(page.getByText(enUS.shared.emptyHint)).toBeVisible();
+    await expect(
+      page.getByText(workspaceFilesEnUS.sharedEmptyHint),
+    ).toBeVisible();
     noGeometry(await page.locator("main").last().innerText());
   }
 });
@@ -246,11 +250,7 @@ test("a deployment whose storage is too small reads differently for a user and a
     page.getByText(enUS.agentInstances.unavailable.askAdmin),
   ).toBeVisible();
   await expect(page.getByText(/Acme|Reference for support:/)).toHaveCount(0);
-  await page.getByRole("button", { name: "Locations", exact: true }).click();
-  await page
-    .getByRole("dialog")
-    .getByRole("link", { name: "Company shared" })
-    .click();
+  await page.getByRole("tab", { name: "Company shared", exact: true }).click();
   await expect(
     page.getByText(enUS.agentInstances.unavailable.diskTooSmall(null)),
   ).toBeVisible();
@@ -294,13 +294,17 @@ test("an actual preparing list refusal recovers after newer storage discovery", 
         });
   });
   await page.goto("/workspace/files");
-  await expect(page.getByTestId("my-files-storage-notice")).toBeVisible();
+  await expect(
+    page.getByRole("tabpanel", { name: "My files" }).getByRole("alert"),
+  ).toContainText(enUS.chat.filesPreparing("your service provider"));
   await expect.poll(() => reads, { timeout: 15_000 }).toBeGreaterThanOrEqual(4);
   prepared = true;
   await page.evaluate(() =>
     document.dispatchEvent(new Event("visibilitychange")),
   );
-  await expect(page.getByText(enUS.files.emptyHint)).toBeVisible({
+  await expect(
+    page.getByText(workspaceFilesEnUS.personalEmptyHint),
+  ).toBeVisible({
     timeout: 20_000,
   });
   expect(reads).toBeGreaterThan(1);
@@ -308,16 +312,29 @@ test("an actual preparing list refusal recovers after newer storage discovery", 
 
 test("a delayed native download survives switching Files tabs", async ({
   page,
+  request,
 }) => {
-  const file = {
-    path: "statement.txt",
-    name: "statement.txt",
-    size: 7,
-    modified: 1,
-    virtual_path: "/mnt/user-data/files/statement.txt",
-    url: "/api/files/statement.txt",
-  };
-  mockLangGraphAPI(page, { files: [file] });
+  const sourceThread = randomUUID();
+  const filename = `statement-${sourceThread}.txt`;
+  const thread = await request.post("/api/langgraph/threads", {
+    data: { thread_id: sourceThread },
+  });
+  expect(thread.ok(), await thread.text()).toBeTruthy();
+  const upload = await request.post(`/api/threads/${sourceThread}/uploads`, {
+    multipart: {
+      files: {
+        name: filename,
+        mimeType: "text/plain",
+        buffer: Buffer.from("fixture"),
+      },
+    },
+  });
+  expect(upload.ok(), await upload.text()).toBeTruthy();
+  const kept = await request.post(`/api/threads/${sourceThread}/files`, {
+    data: { path: `/mnt/user-data/uploads/${filename}` },
+  });
+  expect(kept.ok(), await kept.text()).toBeTruthy();
+  mockLangGraphAPI(page, { files: [await kept.json()] });
   await discovery(page, ready);
   let release!: () => void;
   let admitted!: () => void;
@@ -327,41 +344,31 @@ test("a delayed native download survives switching Files tabs", async ({
   const headers = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await page.route(
-    "**/api/files/statement.txt?download=true",
-    async (route) => {
-      admitted();
-      await headers;
-      await route.fulfill({
-        contentType: "application/octet-stream",
-        headers: {
-          "Content-Disposition": 'attachment; filename="statement.txt"',
-        },
-        body: "fixture",
-      });
-    },
-  );
+  // Pause the request until after navigation, then let the gateway serve the
+  // attachment. An intercepted response does not produce a WebKit download.
+  await page.route(`**/api/files/${filename}?download=true`, async (route) => {
+    admitted();
+    await headers;
+    await route.continue();
+  });
   await page.goto("/workspace/files");
+  await page.getByRole("link", { name: new RegExp(`^${filename}`) }).click();
   const pending = page.waitForEvent("download");
   await page
-    .getByRole("button", { name: "More actions for statement.txt" })
-    .click();
-  await page
-    .getByRole("dialog")
+    .getByRole("region", { name: filename, exact: true })
     .getByRole("link", { name: "Download" })
     .click();
   await started;
-  await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Locations", exact: true }).click();
-  await page
-    .getByRole("dialog")
-    .getByRole("link", { name: "Company shared" })
-    .click();
-  await expect(page.getByText(enUS.shared.emptyHint)).toBeVisible();
+  await page.goBack();
+  await page.getByRole("tab", { name: "Company shared", exact: true }).click();
+  await expect(
+    page.getByText(workspaceFilesEnUS.sharedEmptyHint),
+  ).toBeVisible();
   release();
   const download = await pending;
   expect(await download.failure()).toBeNull();
-  expect(download.suggestedFilename()).toBe("statement.txt");
+  expect(download.suggestedFilename()).toBe(filename);
+  expect(await readFile(await download.path(), "utf8")).toBe("fixture");
 });
 
 test("a preparing send refusal retires when the personal files become ready", async ({

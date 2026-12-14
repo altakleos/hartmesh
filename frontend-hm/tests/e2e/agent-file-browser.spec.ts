@@ -107,15 +107,20 @@ test("discovery pages past synths whose files do not open and the selected one u
       return route.fulfill({ contentType: "text/plain", body: "reader-safe" });
     return route.fulfill({ status: 404 });
   });
-  await page.goto("/workspace/files?view=browser");
-  await page.getByRole("button", { name: "Locations" }).click();
-  await expect(page.getByRole("link", { name: "Inventory 0" })).toHaveCount(0);
-  await page.getByRole("button", { name: /Load more/ }).click();
-  const locations = page.getByRole("dialog", { name: "Locations" });
-  await locations.getByText("Researcher", { exact: true }).click();
-  await locations
-    .getByRole("link", { name: "Researcher · Library", exact: true })
-    .click();
+  await page.goto("/workspace/files");
+  const synths = page.getByRole("tab", { name: "Synths", exact: true });
+  await synths.click();
+  await expect(synths).toHaveAttribute("aria-selected", "true");
+  const nextPage = page.getByRole("button", { name: "Show 100 more" });
+  await expect(nextPage).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Inventory / })).toHaveCount(0);
+  await nextPage.click();
+  const researcher = page.getByRole("link", { name: /^Researcher\b/ });
+  await expect(researcher).toHaveAttribute(
+    "href",
+    "/workspace/instances?instance=" + AGENT_ID + "&tab=files&place=library",
+  );
+  await researcher.click();
   await expect(page).toHaveURL(new RegExp("instance=" + AGENT_ID));
   await page.getByRole("button", { name: "outputs", exact: true }).click();
   await page.getByRole("button", { name: "nested", exact: true }).click();

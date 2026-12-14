@@ -75,6 +75,11 @@ test("thread page links to filtered scheduled tasks", async ({ page }) => {
     .getByRole("button", { name: "Scheduled tasks from this conversation" })
     .click();
   await page.waitForURL(new RegExp(`thread_id=${MOCK_THREAD_ID}`));
+  await page.goBack();
+  await expect(page).toHaveURL(
+    new RegExp(`/workspace/chats/${MOCK_THREAD_ID}$`),
+  );
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
 test("user can create a scheduled task from the page", async ({ page }) => {

@@ -66,6 +66,8 @@ export async function pressControl(page: Page, control: Locator) {
     };
   });
   expect(point.hit).toBe(true);
+  const pressedAt = performance.now();
   if (point.touch) await page.touchscreen.tap(point.x, point.y);
   else await page.mouse.click(point.x, point.y);
+  return pressedAt;
 }

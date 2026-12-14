@@ -66,6 +66,40 @@ def region(page, name):
     return page.get_by_role("region", name=re.compile("^" + re.escape(name) + "$", re.I))
 
 
+def files_place(page, title):
+    return page.get_by_role("tabpanel", name=title, exact=True)
+
+
+def first_folder(page, title, name):
+    if title == TITLE:
+        return region(page, title).get_by_role("button", name=name, exact=True)
+    return files_place(page, title).get_by_role("link", name=f"{name} Folder", exact=True)
+
+
+def press_point(target):
+    point = target.evaluate("""async (element) => {
+        let previous;
+        let stable = 0;
+        for (let frame = 0; frame < 120; frame++) {
+            await new Promise(requestAnimationFrame);
+            const { x, y, width, height } = element.getBoundingClientRect();
+            const center = [x + width / 2, y + height / 2];
+            const hit = document.elementFromPoint(...center);
+            if (!hit || !element.contains(hit)) {
+                previous = undefined;
+                stable = 0;
+                continue;
+            }
+            stable = previous?.every((value, index) => value === center[index]) ? stable + 1 : 1;
+            if (stable >= 15) return center;
+            previous = center;
+        }
+        return null;
+    }""")
+    assert point is not None, "the center of the destination control did not settle on screen"
+    return point
+
+
 def location(agent, *, folder="uploads"):
     return "/workspace/instances?" + urlencode({"instance": agent["id"], "tab": "files", "folder": folder})
 
@@ -92,8 +126,7 @@ def browse(page, base, path, name):
     started = time.monotonic()
     response = page.goto(base + path, wait_until="domcontentloaded")
     assert response.ok
-    content = region(page, name)
-    action = content.get_by_role("button", name=LIBRARY, exact=True)
+    action = first_folder(page, name, LIBRARY)
     expect(action).to_be_visible(timeout=30000)
     assert action.is_enabled()
     return round(time.monotonic() - started, 5)
@@ -118,48 +151,42 @@ def measure(bundle, user, page, agent, evidence, record):
                 direct = f"/api/file-browser/v1/{key}/folder"
                 flat = "/api/files" if key == "personal" else "/api/shared"
                 assert direct in traversed and flat not in traversed
-                scope = region(cold_page, title)
+                scope = files_place(cold_page, title)
                 with cold_page.expect_response(lambda response: response.url.split("?", 1)[0] == bundle.url + flat) as pending:
                     scope.get_by_role("searchbox").fill("entry-")
                 assert pending.value.status == 200
-                expect(scope.get_by_role("link", name=re.compile(r"^entry-\d+\.txt$")).first).to_be_visible(timeout=30000)
-                expect(scope.get_by_text(re.compile(r"only the first 10,?000 entries", re.I))).to_be_visible()
+                expect(scope.get_by_role("link", name=re.compile(r"^entry-\d+\.txt(?:\s|$)")).first).to_be_visible(timeout=30000)
+                expect(scope.get_by_text(re.compile(r"^only the first 10,?000 files are listed here\.$", re.I))).to_be_visible()
                 assert traversed.count(flat) == 1
                 record["ui"][key]["search_flat_requests"] = traversed.count(flat)
         finally:
             fresh.close()
 
-    # Start in an authenticated workspace. Time each actual location link from
-    # activation until the first actionable folder of its destination is usable.
+    # Time each destination's control from activation until its first folder is usable.
     browse(page, bundle.url, "/workspace/files", "My files")
     start = time.monotonic()
     window = record["measurement_window"] = {"budget_seconds": 300}
-    previous = "My files"
-    # A synth is listed under its name with its two places; its library opens on
-    # the folder the seed made there.
     locations = (("shared", "Company shared", LIBRARY), ("agent", TITLE, "uploads"), ("personal", "My files", LIBRARY))
     try:
         for _ in range(20):
-            for key, title, first_folder in locations:
-                source = region(page, previous)
-                if key == "agent" or not source.get_by_role("link", name=title, exact=True).is_visible():
-                    source.get_by_role("button", name="Locations", exact=True).click(timeout=10000)
-                    source = page.get_by_role("dialog", name="Locations")
+            for key, title, folder_name in locations:
                 if key == "agent":
-                    source.locator("summary").filter(has_text=TITLE).click(timeout=10000)
-                    link = source.get_by_role("link", name=TITLE + " · Library", exact=True)
+                    page.get_by_role("tab", name="Synths", exact=True).click(timeout=10000)
+                    target = files_place(page, "Synths").get_by_role("link", name=re.compile(r"^" + re.escape(TITLE) + r"(?:\s|$)"))
+                elif key == "personal":
+                    target = region(page, TITLE).get_by_role("link", name=title, exact=True)
                 else:
-                    link = source.get_by_role("link", name=title, exact=True)
-                expect(link).to_be_visible(timeout=10000)
+                    target = page.get_by_role("tab", name=title, exact=True)
+                expect(target).to_be_visible(timeout=10000)
+                point = press_point(target)
 
                 def visit():
-                    link.click(timeout=10000)
-                    folder = region(page, title).get_by_role("button", name=first_folder, exact=True)
+                    page.mouse.click(*point)
+                    folder = first_folder(page, title, folder_name)
                     expect(folder).to_be_visible(timeout=10000)
                     assert folder.is_enabled()
 
                 observe(record["ui"], key, visit)
-                previous = title
                 assert time.monotonic() - start < window["budget_seconds"]
         window["observations_per_surface"] = 20
     finally:
@@ -215,18 +242,18 @@ def phone_geometry(page, base, evidence):
         mobile = context.new_page()
         reply = mobile.goto(base + "/workspace/files?" + urlencode({"tab": "shared", "folder": LIBRARY}), wait_until="domcontentloaded")
         assert reply.ok
-        source = region(mobile, "公司共享")
-        control = source.get_by_role("button", name=re.compile(r"entry-.* 的更多操作")).first
+        source = files_place(mobile, "公司共享")
+        control = source.get_by_role("link", name=re.compile(r"^entry-\d+\.txt(?:\s|$)")).first
         expect(control).to_be_visible(timeout=30000)
         expect(mobile.locator("html")).to_have_attribute("lang", "zh-CN")
         expect(mobile.locator("html")).to_have_class(re.compile(r"\bdark\b"))
-        control.focus()
+        control.evaluate("row => row.focus({ preventScroll: true })")
         expect(control).to_be_focused()
         rect = control.bounding_box()
         widths = mobile.evaluate("() => [innerWidth, document.documentElement.scrollWidth]")
         assert rect["width"] >= 44 and rect["height"] >= 44 and widths[1] <= widths[0]
         mobile.screenshot(path=evidence / "workspace-file-phone-zh-dark.png")
-        return {"locale": "zh-CN", "theme": "dark", "viewport": widths[0], "document": widths[1], "menu_width": rect["width"], "menu_height": rect["height"], "keyboard_focus": True}
+        return {"locale": "zh-CN", "theme": "dark", "viewport": widths[0], "document": widths[1], "row_width": rect["width"], "row_height": rect["height"], "keyboard_focus": True}
     finally:
         context.close()
 
@@ -353,7 +380,7 @@ def check_upload(bundle, user, page, agent, evidence, result):
         expect(page.get_by_text("The result is currently unavailable.", exact=True)).to_be_visible(timeout=30000)
         assert actual and len(writes) == 1
         region(page, TITLE).get_by_role("link", name="My files", exact=True).click()
-        expect(region(page, "My files").get_by_role("button", name=LIBRARY, exact=True)).to_be_visible(timeout=20000)
+        expect(first_folder(page, "My files", LIBRARY)).to_be_visible(timeout=20000)
         page.go_back()
         expect(region(page, TITLE)).to_be_visible(timeout=20000)
         expect(page.get_by_text("The result is currently unavailable.", exact=True)).to_be_visible()
@@ -422,7 +449,7 @@ def test_installed_workspace_files(compose, session, member, tmp_path):
         record["images_after"] = image_pair(compose)
         assert record["images_after"] == record["images_before"]
         record["performance_scope"] = (
-            "Fresh Chromium context per first document. Twenty signed-in workspace link activations per area and twenty public HTTP samples per route. OS caches are shared. Four bounded GETs also overlap a live ordinary chat."
+            "Fresh Chromium context per first document. Twenty signed-in workspace tab or link activations per area and twenty public HTTP samples per route. OS caches are shared. Four bounded GETs also overlap a live ordinary chat."
         )
         record["ui_target_met"] = {key: value["p95_seconds"] <= 1 for key, value in record["ui"].items()}
         record["http_target_seconds"] = 1

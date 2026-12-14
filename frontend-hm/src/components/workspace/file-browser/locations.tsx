@@ -13,7 +13,11 @@ import {
 import { Input } from "@/components/ui/input";
 import { synthURL } from "@/core/agent-instances/addresses";
 import { hasCeiling } from "@/core/agent-instances/presentation";
-import { listSynths, SYNTH_PAGE } from "@/core/agent-instances/synths";
+import {
+  listSynths,
+  SYNTH_PAGE,
+  type SynthView,
+} from "@/core/agent-instances/synths";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useAgentInstances } from "@/core/features";
 import { browserHref, type BrowserArea } from "@/core/file-areas/browser";
@@ -21,18 +25,10 @@ import { useI18n } from "@/core/i18n/hooks";
 
 import { useBrowserCopy } from "./copy";
 
-/** Every synth the person has access to, each with its two places. */
-function SynthLocations({
-  filter,
-  current,
-}: {
-  filter: string;
-  current?: string;
-}) {
-  const { user } = useAuth(),
-    feature = useAgentInstances(),
-    { t, locale } = useI18n(),
-    copy = useBrowserCopy();
+/** Use the same admitted synth list in the Files tab and location picker. */
+export function useLocationSynths() {
+  const { user } = useAuth();
+  const feature = useAgentInstances();
   const allowed =
     !!user &&
     hasCeiling(user.permissions, "agents:read") &&
@@ -53,16 +49,33 @@ function SynthLocations({
       page.instances.length === SYNTH_PAGE ? offset + SYNTH_PAGE : undefined,
     retry: false,
   });
+  return { allowed, list };
+}
+
+export function hasSynthFiles(synth: SynthView) {
+  return (
+    !!synth.home_id &&
+    (synth.status === "active" || synth.status === "suspended")
+  );
+}
+
+/** Every synth the person has access to, each with its two places. */
+function SynthLocations({
+  filter,
+  current,
+}: {
+  filter: string;
+  current?: string;
+}) {
+  const { t, locale } = useI18n();
+  const copy = useBrowserCopy();
+  const { allowed, list } = useLocationSynths();
   if (!allowed) return null;
   const group = t.synths.list.title;
   const entries = list.isError
     ? []
-    : (list.data?.pages
-        .flatMap((p) => p.instances)
-        .filter(
-          (a) =>
-            !!a.home_id && (a.status === "active" || a.status === "suspended"),
-        ) ?? []);
+    : (list.data?.pages.flatMap((p) => p.instances).filter(hasSynthFiles) ??
+      []);
   const counts = new Map<string, number>();
   for (const entry of entries)
     counts.set(entry.name, (counts.get(entry.name) ?? 0) + 1);

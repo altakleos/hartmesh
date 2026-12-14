@@ -22,6 +22,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { takeWorkspaceDialogDepth } from "@/components/ui/dialog-history";
 import {
   WorkspaceBody,
   WorkspaceContainer,
@@ -403,9 +404,10 @@ function CreateSynthForm() {
               variant="destructive"
               onClick={() => {
                 if (!leaving) return;
-                const destination = leaving;
+                const replace = takeWorkspaceDialogDepth() > 0;
                 setLeaving(null);
-                router.push(destination);
+                if (replace) router.replace(leaving);
+                else router.push(leaving);
               }}
             >
               {copy.leave}

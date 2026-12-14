@@ -197,7 +197,12 @@ function Sidebar({
 
   if (isMobile) {
     return (
-      <Sheet open={openMobile} onOpenChange={setOpenMobile} {...props}>
+      <Sheet
+        open={openMobile}
+        onOpenChange={setOpenMobile}
+        {...props}
+        historyEntry={false}
+      >
         <SheetContent
           data-sidebar="sidebar"
           id="workspace-menu"

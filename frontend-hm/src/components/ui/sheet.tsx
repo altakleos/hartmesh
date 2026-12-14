@@ -8,12 +8,25 @@ import { I18nContext } from "@/core/i18n/context";
 import { cn } from "@/lib/utils";
 
 import { DialogOverlay } from "./dialog";
-import { useDialogHistory } from "./dialog-history";
+import { useDialogOpen } from "./dialog-history";
 import { isNoticeButton } from "./notice-button";
 
-function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
-  useDialogHistory(props.open, props.onOpenChange);
-  return <SheetPrimitive.Root data-slot="sheet" {...props} />;
+function Sheet({
+  historyEntry,
+  open,
+  defaultOpen,
+  onOpenChange,
+  ...props
+}: React.ComponentProps<typeof SheetPrimitive.Root> & {
+  historyEntry?: boolean;
+}) {
+  const visibility = useDialogOpen({
+    open,
+    defaultOpen,
+    onOpenChange,
+    historyEntry,
+  });
+  return <SheetPrimitive.Root data-slot="sheet" {...props} {...visibility} />;
 }
 
 function SheetTrigger({

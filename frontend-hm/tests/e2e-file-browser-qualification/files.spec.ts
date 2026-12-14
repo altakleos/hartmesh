@@ -11,6 +11,8 @@ import {
   type Response,
 } from "@playwright/test";
 
+import { pressControl } from "../e2e/utils/pressable-target";
+
 import { observeFolderReads, takeFolderRead } from "./folder-response";
 
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -66,7 +68,7 @@ const timings = (): Timings => ({
 });
 
 function browserRegion(page: Page, area: Area) {
-  return page.getByRole("region", { name: title[area], exact: true });
+  return page.getByRole("tabpanel", { name: title[area], exact: true });
 }
 
 function waitForFolder(page: Page, area: Area, path: string) {
@@ -105,16 +107,13 @@ async function checkFolder(page: Page, response: Response, path: string) {
 }
 
 async function navigateFromWorkspace(page: Page, area: Area) {
-  const previous = area === "personal" ? "shared" : "personal";
-  const origin = browserRegion(page, previous);
-  const location = origin.getByRole("link", { name: title[area], exact: true });
+  const location = page.getByRole("tab", { name: title[area], exact: true });
   await location.waitFor();
-  const start = time();
   const folder = waitForFolder(page, area, "");
-  await location.click();
+  const start = await pressControl(page, location);
   const region = browserRegion(page, area);
-  const group = region.getByRole("button", {
-    name: "Collection 00",
+  const group = region.getByRole("link", {
+    name: "Collection 00 Folder",
     exact: true,
   });
   await group.waitFor();
@@ -314,19 +313,36 @@ test("bounded files stay scoped and usable across supported image pairings", asy
         await page.goto(nested.pathname + nested.search);
         const scope = currentUI ? browserRegion(page, area) : page;
         const row = scope.getByRole("link", {
-          name: "Report 0000.txt",
-          exact: true,
+          name: currentUI ? /^Report 0000\.txt\b/ : "Report 0000.txt",
+          exact: !currentUI,
         });
         await expect(row).toBeVisible();
         if (currentUI) {
           await expect(
-            scope.getByRole("link", { name: "visible.txt", exact: true }),
+            scope.getByRole("link", { name: /^visible\.txt\b/ }),
           ).toHaveCount(0);
           await expect(
             page.getByRole("link", { name: "Use classic file view" }),
           ).toHaveCount(0);
         }
-        const href = await row.getAttribute("href");
+        let download = row;
+        if (currentUI) {
+          const preview = new URL(
+            (await row.getAttribute("href"))!,
+            page.url(),
+          );
+          expect(preview.origin).toBe(new URL(page.url()).origin);
+          expect(preview.pathname).toBe("/workspace/files");
+          expect(preview.searchParams.get("file")).toBe(
+            "Collection 00/Report 0000.txt",
+          );
+          await pressControl(page, row);
+          await expect(
+            page.getByRole("region", { name: "Contents of the file" }),
+          ).toContainText(`${area} sample`);
+          download = page.getByRole("link", { name: "Download", exact: true });
+        }
+        const href = await download.getAttribute("href");
         expect(href).toBeTruthy();
         const link = new URL(href!, page.url());
         expect(link.origin).toBe(new URL(page.url()).origin);
@@ -353,7 +369,7 @@ test("bounded files stay scoped and usable across supported image pairings", asy
       const start = time();
       await page.goto(urls[area], { waitUntil: "commit" });
       await browserRegion(page, area)
-        .getByRole("button", { name: "Collection 00", exact: true })
+        .getByRole("link", { name: "Collection 00 Folder", exact: true })
         .waitFor();
       samples[area].documentMs.push(time() - start);
       await checkFolder(page, await root, "");
@@ -370,10 +386,9 @@ test("bounded files stay scoped and usable across supported image pairings", asy
         );
         samples[area].firstFolderPageMs.push(elapsed);
         const child = waitForFolder(page, area, "Collection 00");
-        const start = time();
-        await group.click();
+        const start = await pressControl(page, group);
         await region
-          .getByRole("link", { name: /^Report [0-9]+\.txt$/ })
+          .getByRole("link", { name: /^Report [0-9]+\.txt\b/ })
           .first()
           .waitFor();
         samples[area].childFolderMs.push(time() - start);
@@ -387,11 +402,11 @@ test("bounded files stay scoped and usable across supported image pairings", asy
           await search.fill("Report");
           expect((await flat).status()).toBe(200);
           await expect(
-            region.getByText(/only the first 10[,]?000 entries/i),
+            region.getByText(/^Only the first 10,000 files are listed here\.$/),
           ).toBeVisible();
           await search.fill("");
           await region
-            .getByRole("link", { name: /^Report [0-9]+\.txt$/ })
+            .getByRole("link", { name: /^Report [0-9]+\.txt\b/ })
             .first()
             .waitFor();
         }
