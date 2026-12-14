@@ -312,9 +312,14 @@ test("production Docker login, upload, streamed tools, files, history and confir
   });
   expect(shared.status(), await shared.text()).toBe(201);
   await page.goto("/workspace/files");
-  await expect(
-    page.getByRole("link", { name: "acceptance.txt", exact: true }),
-  ).toBeVisible();
+  const keptFile = page
+    .getByRole("tabpanel", { name: "My files" })
+    .getByRole("link", { name: /^acceptance\.txt Text document\b/ });
+  await expect(keptFile).toBeVisible();
+  await expect(keptFile).toHaveAttribute(
+    "href",
+    "/workspace/files?file=acceptance.txt",
+  );
   await openSharedFiles(page);
   await page.screenshot({
     path: `${test.info().outputDir}/files.png`,
@@ -478,9 +483,7 @@ print("export verified")`,
 
   // Kept and published copies survive removal of their source conversation.
   await page.goto("/workspace/files");
-  await expect(
-    page.getByRole("link", { name: "acceptance.txt", exact: true }),
-  ).toBeVisible();
+  await expect(keptFile).toBeVisible();
   await openSharedFiles(page);
   const logout = await context.request.post("/api/v1/auth/logout", { headers });
   expect(logout.ok()).toBe(true);
