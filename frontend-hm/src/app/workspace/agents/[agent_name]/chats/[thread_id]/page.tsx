@@ -277,7 +277,7 @@ export default function AgentChatPage() {
               customAgent={agent?.name ?? agent_name}
               newHref={pathOfThread("new", { agent_name })}
             />
-            <main className="flex min-h-0 max-w-full grow flex-col">
+            <div className="flex min-h-0 max-w-full grow flex-col">
               {conversationLoad === "failed" ? (
                 <ConversationLoadNotice />
               ) : (
@@ -431,7 +431,7 @@ export default function AgentChatPage() {
                   </div>
                 </>
               )}
-            </main>
+            </div>
           </div>
         </ChatBox>
       </SidecarProvider>

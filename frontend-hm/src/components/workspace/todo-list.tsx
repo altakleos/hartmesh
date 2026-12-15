@@ -65,7 +65,7 @@ export function TodoList({
           />
         </div>
       </header>
-      <main
+      <div
         className={cn(
           "bg-accent flex grow px-2 transition-all duration-300 ease-out",
           collapsed ? "h-0 pb-3" : "h-28 pb-4",
@@ -93,7 +93,7 @@ export function TodoList({
             </QueueItem>
           ))}
         </QueueList>
-      </main>
+      </div>
     </div>
   );
 }

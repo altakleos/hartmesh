@@ -32,7 +32,8 @@ export function WorkspaceSidebar({
   return (
     <WorkspaceAccountMenu>
       <Sidebar variant="sidebar" collapsible="offcanvas" {...props}>
-        <div
+        <nav
+          aria-label="Workspace"
           className="flex min-h-0 flex-1 flex-col p-2"
           onClickCapture={(event) => {
             if (
@@ -72,18 +73,18 @@ export function WorkspaceSidebar({
           <SidebarHeader className="px-1 py-0">
             <WorkspaceHeader />
           </SidebarHeader>
-          <nav aria-label="Workspace">
+          <div>
             <WorkspaceNavChatList />
             <WorkspaceChannelsList />
             <PluginNavigation />
-          </nav>
+          </div>
           <SidebarContent className="-mx-2 border-t">
             <RecentChatList />
           </SidebarContent>
           <SidebarFooter className="-mx-2 border-t p-1">
             <WorkspaceNavMenu />
           </SidebarFooter>
-        </div>
+        </nav>
       </Sidebar>
     </WorkspaceAccountMenu>
   );

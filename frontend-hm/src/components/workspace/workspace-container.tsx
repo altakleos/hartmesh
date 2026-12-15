@@ -151,9 +151,9 @@ export function WorkspaceBody({
   className,
   children,
   ...props
-}: React.ComponentProps<"main">) {
+}: React.ComponentProps<"div">) {
   return (
-    <main
+    <div
       className={cn(
         "relative flex min-h-0 w-full flex-1 flex-col items-center",
         className,
@@ -161,7 +161,7 @@ export function WorkspaceBody({
       {...props}
     >
       <div className="flex h-full w-full flex-col items-center">{children}</div>
-    </main>
+    </div>
   );
 }
 

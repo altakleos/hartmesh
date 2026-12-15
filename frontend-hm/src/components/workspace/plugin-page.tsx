@@ -36,7 +36,7 @@ export function PluginPage({
         <span>/</span>
         <span>{title}</span>
       </div>
-      <main className="flex-1 overflow-y-auto">
+      <div className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-6xl space-y-6 px-5 py-8 md:px-10">
           {query.isPending ? (
             <p role="status">{t.extensions.pageLoading}</p>
@@ -67,7 +67,7 @@ export function PluginPage({
             </>
           )}
         </div>
-      </main>
+      </div>
     </div>
   );
 }
