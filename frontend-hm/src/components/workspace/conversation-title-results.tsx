@@ -44,11 +44,13 @@ export type TitlePage = z.infer<typeof titlePage>;
 export function ConversationTitleResults({
   query,
   knownThreads,
+  sharedChatIds,
   clearSearch,
   onOptions,
 }: {
   query: string;
   knownThreads: ReadonlyMap<string, AgentThread>;
+  sharedChatIds?: ReadonlySet<string>;
   clearSearch: () => void;
   onOptions: OpenChatOptions;
 }) {
@@ -129,6 +131,7 @@ export function ConversationTitleResults({
                 }),
                 title: hit.title,
                 updatedAt: hit.updated_at,
+                hasSharedCopy: sharedChatIds?.has(hit.thread_id),
                 source: known
                   ? channelSourceOfThread(known)
                   : channelSourceForProvider(hit.channel_provider),

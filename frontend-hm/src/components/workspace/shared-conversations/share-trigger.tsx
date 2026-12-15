@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -14,31 +14,50 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
+import { displayFileSize, sharedCopyDate } from "@/core/file-areas/display";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
+import { workspaceFilesTranslations } from "@/core/i18n/locales/workspace-files";
 import {
   publishSnapshot,
   removeSnapshot,
+  sharedConversationsHref,
   snapshotDraft,
   snapshotHref,
   undoSnapshot,
 } from "@/core/shared-conversations/api";
 import {
+  useOwnSnapshots,
   useSharing,
   useRefreshShared,
 } from "@/core/shared-conversations/hooks";
+import type { OwnSnapshots } from "@/core/shared-conversations/protocol";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 
 import { useSnapshotCopy } from "./copy";
 
-/** The published copy and the draft use the same thread- and account-scoped query. */
 export function useConversationSharing(
   thread: string,
   enabled: boolean,
   inspect: boolean,
+  writing: boolean,
 ) {
   const access = useSharing();
+  const client = useQueryClient();
   const allowed = enabled && access.can("publish");
+  const canRead = enabled && access.can("read");
+  const mine = useOwnSnapshots(canRead, access.scope, thread);
+  const { refetch } = mine.query;
+  const key = JSON.stringify(mine.queryKey);
+  const previous = useRef<{ key: string; writing: boolean } | null>(null);
+  useEffect(() => {
+    const prior = previous.current;
+    previous.current = { key, writing };
+    if (canRead && prior?.key === key && prior.writing && !writing) {
+      void refetch();
+    }
+  }, [canRead, key, refetch, writing]);
+
   const queryKey = [
     "shared-conversations",
     access.scope,
@@ -52,7 +71,51 @@ export function useConversationSharing(
     retry: false,
     gcTime: 0,
   });
-  return { allowed, canUndo: access.canUndo, draft, queryKey };
+  const [action, setAction] = useState<{
+    scope: string;
+    publication: string | null;
+  } | null>(null);
+  const entry = canRead ? mine.query.data?.conversations[0] : undefined;
+  const recentAction = canRead && action?.scope === key ? action : null;
+
+  function recordPublication(publication: string | null) {
+    setAction({ scope: key, publication });
+    client.setQueryData<OwnSnapshots>(mine.queryKey, (prior) => ({
+      conversations: publication
+        ? [
+            {
+              thread_id: thread,
+              publication_id: publication,
+              published_at:
+                prior?.conversations[0]?.publication_id === publication
+                  ? prior.conversations[0].published_at
+                  : "",
+              current: true,
+              can_remove: access.canUndo,
+            },
+          ]
+        : [],
+    }));
+    client.setQueryData(
+      queryKey,
+      (current: typeof draft.data) =>
+        current && {
+          ...current,
+          already_shared: publication !== null,
+          publication_id: publication,
+        },
+    );
+  }
+
+  return {
+    allowed,
+    canUndo: access.canUndo,
+    draft,
+    entry,
+    recentAction,
+    recordPublication,
+    queryKey,
+  };
 }
 
 export function ConversationShareDialog({
@@ -78,34 +141,24 @@ export function ConversationShareDialog({
     capture = useSpaceActionSignal(thread),
     refresh = useRefreshShared();
   const { t } = useI18n();
-  const client = useQueryClient();
+  const fileCopy = workspaceFilesTranslations(w.locale);
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const inFlight = useRef(false);
-  const { canUndo, draft, queryKey } = sharing;
-  function recordPublication(publication: string | null) {
-    client.setQueryData(
-      queryKey,
-      (current: typeof draft.data) =>
-        current && {
-          ...current,
-          already_shared: publication !== null,
-          publication_id: publication,
-        },
-    );
-  }
+  const { canUndo, draft, entry, recordPublication } = sharing;
+  const publication = entry?.publication_id ?? draft.data?.publication_id;
   async function stopSharing() {
-    if (!data?.publication_id || inFlight.current) return;
+    if (!publication || inFlight.current) return;
     const signal = capture();
     inFlight.current = true;
     setPending(true);
     try {
-      await removeSnapshot(data.publication_id, signal);
+      await removeSnapshot(publication, signal);
       if (signal.aborted) return;
       recordPublication(null);
-      lifetime.toasts.add(toast.success(t.chatHeader.unshared));
+      close();
     } catch (error) {
-      if (!signal.aborted) lifetime.toasts.add(toast.error(w.error(error)));
+      if (!signal.aborted) setFailure(w.shareError(error));
     } finally {
       inFlight.current = false;
       if (!signal.aborted) {
@@ -115,6 +168,7 @@ export function ConversationShareDialog({
     }
   }
   const data = draft.data;
+  const replaces = data?.replaces;
   async function publish() {
     if (!data || inFlight.current || draft.isFetching || draft.isError) return;
     const signal = capture();
@@ -137,34 +191,52 @@ export function ConversationShareDialog({
             receipt,
             lifetime.signal,
           );
-          if (lifetime.active) {
-            recordPublication(null);
-            lifetime.toasts.add(toast.success(t.chatHeader.unshared));
-          }
+          if (lifetime.active) recordPublication(null);
         } catch (e) {
-          if (lifetime.active) lifetime.toasts.add(toast.error(w.error(e)));
+          if (lifetime.active)
+            lifetime.toasts.add(toast.error(w.shareError(e)));
         } finally {
           if (lifetime.active) void refresh();
         }
       };
-      lifetime.toasts.add(
-        toast.success(result.already_shared ? w.already : t.chatHeader.shared, {
-          duration: Infinity,
-          action:
-            canUndo && !!receipt && result.created_publication_ids.length
-              ? { label: w.undo, onClick: () => void undo() }
-              : {
-                  label: w.open,
-                  onClick: () => {
-                    if (lifetime.active)
-                      router.push(snapshotHref(result.publication_id));
-                  },
-                },
-        }),
-      );
+      if (result.earlier_copy_kept) {
+        lifetime.toasts.add(
+          toast.success(w.earlierCopyKept, {
+            duration: Infinity,
+            action: {
+              label: w.openSharedConversations,
+              onClick: () => {
+                if (lifetime.active) router.push(sharedConversationsHref);
+              },
+            },
+          }),
+        );
+      } else {
+        lifetime.toasts.add(
+          toast.success(
+            result.already_shared ? w.already : t.chatHeader.shared,
+            {
+              duration: Infinity,
+              action:
+                !replaces &&
+                canUndo &&
+                !!receipt &&
+                result.created_publication_ids.length
+                  ? { label: w.undo, onClick: () => void undo() }
+                  : {
+                      label: w.open,
+                      onClick: () => {
+                        if (lifetime.active)
+                          router.push(snapshotHref(result.publication_id));
+                      },
+                    },
+            },
+          ),
+        );
+      }
     } catch (e) {
       if (!signal.aborted) {
-        setFailure(w.error(e));
+        setFailure(w.shareError(e));
         void draft.refetch();
         void refresh();
       }
@@ -192,15 +264,17 @@ export function ConversationShareDialog({
             </DialogTitle>
             <DialogDescription>{data?.title ?? w.untitled}</DialogDescription>
           </DialogHeader>
+          {failure && <p role="alert">{failure}</p>}
           <DialogFooter className="grid grid-cols-2 md:flex">
             <Button variant="outline" disabled={pending} onClick={close}>
               {w.cancel}
             </Button>
             <Button
               variant="destructive"
-              disabled={pending || !data?.publication_id}
+              disabled={pending || !publication}
               onClick={() => {
-                void stopSharing().then(close);
+                setFailure(null);
+                void stopSharing();
               }}
             >
               {t.chatHeader.stopShare}
@@ -230,14 +304,19 @@ export function ConversationShareDialog({
             {data.title || w.untitled}
           </p>
         )}
-        <p>{w.after}</p>
         <p>{w.freeze}</p>
-        {canExport && <p>{t.chatHeader.outside}</p>}
+        {replaces && (
+          <p>
+            {w.replaces(
+              sharedCopyDate(replaces.published_at, w.locale, t.chats).asOf,
+            )}
+          </p>
+        )}
         {draft.isFetching ? (
           <p role="status">{w.loading}</p>
         ) : draft.isError ? (
           <p role="alert">
-            {w.error(draft.error)}{" "}
+            {w.shareError(draft.error)}{" "}
             <Button variant="outline" onClick={() => void draft.refetch()}>
               {w.retry}
             </Button>
@@ -250,15 +329,13 @@ export function ConversationShareDialog({
               aria-label={t.common.dialogContents}
               className="max-h-60 overflow-auto [overflow-wrap:anywhere]"
             >
+              <p className="font-semibold">{w.whatIsShared}</p>
               <p>{w.count(data.message_count)}</p>
               <ul>
                 {data.files.map((f) => (
                   <li key={f.path}>
                     {f.path} ·{" "}
-                    {new Intl.NumberFormat(w.locale, {
-                      style: "unit",
-                      unit: "byte",
-                    }).format(f.size)}
+                    {displayFileSize(f.size, w.locale, fileCopy.smallSize)}
                     {f.also_named?.length ? (
                       <span className="block text-sm">
                         {w.alias(f.also_named)}
@@ -269,6 +346,9 @@ export function ConversationShareDialog({
               </ul>
             </div>
           )
+        )}
+        {canExport && (
+          <p className="text-muted-foreground">{t.chatHeader.outside}</p>
         )}
         {failure && <p role="alert">{failure}</p>}
         <DialogFooter className="grid grid-cols-2 md:flex">

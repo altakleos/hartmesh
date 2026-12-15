@@ -203,6 +203,7 @@ export function ChatListOptions({
                   {entry.title}
                 </p>
                 <p>{t.chats.deleteChatHint}</p>
+                {entry.hasSharedCopy && <p>{t.chats.sharedCopyStays}</p>}
               </div>
             </DialogDescription>
             {error && (

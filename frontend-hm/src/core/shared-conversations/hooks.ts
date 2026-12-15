@@ -8,9 +8,10 @@ import { hasCeiling } from "@/core/agent-instances/presentation";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useFeatures } from "@/core/features";
 
-import { snapshotDetail, snapshotList } from "./api";
+import { ownSnapshots, snapshotDetail, snapshotList } from "./api";
 import {
   sharedConversationOperations,
+  type OwnSnapshots,
   type RetainedSharedFile,
   type SharingOperation,
 } from "./protocol";
@@ -50,6 +51,34 @@ export function useSnapshotList(enabled: boolean, scope: string) {
     gcTime: 0,
   });
 }
+export function useOwnSnapshots(
+  enabled: boolean,
+  scope: string,
+  threadId?: string,
+) {
+  const client = useQueryClient();
+  const queryKey = ["shared-conversations", scope, "mine", threadId] as const;
+  const query = useQuery({
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const response = await ownSnapshots(signal, threadId);
+      const next = response.conversations[0];
+      if (!threadId || next?.current !== null) return response;
+
+      const previous =
+        client.getQueryData<OwnSnapshots>(queryKey)?.conversations[0];
+      // A running reply can make comparison unavailable for the same copy.
+      return previous?.publication_id === next.publication_id
+        ? { conversations: [{ ...next, current: previous.current }] }
+        : response;
+    },
+    enabled,
+    retry: false,
+    gcTime: 0,
+  });
+  return { query, queryKey };
+}
+
 export function useSnapshotDetail(
   id: string | undefined,
   enabled: boolean,

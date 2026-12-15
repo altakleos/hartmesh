@@ -2667,11 +2667,18 @@ export function createEnUS(product: string): Translations {
       share: "Share conversation with everyone…",
       shareHint: "Everyone at the company can read a copy",
       stopShare: "Stop sharing this conversation",
-      sharedHint: "Shared with everyone at the company",
-      shared: "Shared with everyone at the company, in Conversations.",
-      unshared: "No longer shared.",
+      sharedHint: (day) => `Shared with everyone at the company since ${day}`,
+      sharedCopy: "A copy is shared with everyone at the company.",
+      sharedEarlierCopy: (asOf) =>
+        `A copy is shared with everyone at the company, as this conversation was ${asOf}. Later messages are not in it.`,
+      openSharedCopy: "Open the copy",
+      shareAgain: "Share the conversation as it is now…",
+      replacesSharedCopy: (asOf) => `Replaces the copy shared ${asOf}`,
+      shared:
+        "Shared with everyone at the company, in Company shared, under Shared conversations.",
+      unshared: "No longer shared. Nobody else can open the copy now.",
       outside:
-        "For someone outside the company, use “Download this conversation” in this conversation's menu to download the transcript.",
+        "For someone outside the company, use “Download this conversation” in this conversation's menu.",
       peopleControl: (n) => `People in this conversation: ${n}`,
       peopleCount: (n) => (n === 1 ? "1 person" : `${n} people`),
       openSynth: (name) => `Open ${name}'s page`,
@@ -2712,6 +2719,9 @@ export function createEnUS(product: string): Translations {
       deleteChatTitle: "Delete this chat?",
       deleteChatHint:
         "The chat and its files are deleted and cannot be brought back. Files you saved to My files stay.",
+      sharedWithEveryone: "Shared with everyone",
+      sharedCopyStays:
+        "The copy shared with everyone stays in Company shared until you remove it there.",
       deletedChat: (title) => "Deleted “" + title + "”.",
       deleteChat: "Delete conversation?",
       deleteConfirm: (title) =>

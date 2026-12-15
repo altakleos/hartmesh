@@ -88,6 +88,17 @@ export interface RetiredSnapshot {
 }
 export type SnapshotOrigin = NonNullable<Snapshot["with"]>;
 
+export interface OwnSnapshot {
+  thread_id: string;
+  publication_id: string;
+  published_at: string;
+  can_remove: boolean;
+  current?: boolean | null;
+}
+export interface OwnSnapshots {
+  conversations: OwnSnapshot[];
+}
+
 export interface SnapshotDraft {
   title: string;
   snapshot: string;
@@ -95,12 +106,14 @@ export interface SnapshotDraft {
   files: SnapshotFile[];
   already_shared: boolean;
   publication_id: string | null;
+  replaces?: Pick<OwnSnapshot, "publication_id" | "published_at">;
 }
 export interface PublishResult {
   publication_id: string;
   created_publication_ids: string[];
   undo_receipt: string | null;
   already_shared: boolean;
+  earlier_copy_kept?: boolean;
 }
 export interface ContinuedReceipt extends ImportReceipt {
   source?: {

@@ -5076,7 +5076,7 @@ and the [request contract](backend/docs/API.md#referencing-a-previous-conversati
 
 ### Share a conversation with your company
 
-Open the conversation and select **Share with everyone**. The confirmation lists which files the assistant handed back in that conversation. Review their current names and sizes before confirming. A conversation with a synth is not shared this way: add a colleague to it instead. One that was published before stays, and is removed as before.
+Open the conversation's menu and select **Share conversation with everyone…**. Review the messages and returned files before sharing. The conversation and its row in Chats show when a copy is shared. **Open the copy** opens the published version. If the conversation has changed, its header shows the day of the copy. **Share the conversation as it is now…** replaces the earlier copy, and **Stop sharing this conversation** removes it. Deleting the chat leaves its published copy in Company shared. To share access to a conversation with a synth, add a colleague to it instead.
 
 Anyone with access to Company shared can read the published messages and download those files. Open and Download use the exact publication shown in the shared conversation. If someone removes or replaces the transcript or a file, its link reports that it is no longer available. Later messages and edits stay in the original conversation. You can remove the published copy from Company shared. If another operation is changing Shared, publishing and removal retry from the first storage check and share one wait budget of up to a minute.
 

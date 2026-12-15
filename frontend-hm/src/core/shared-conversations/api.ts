@@ -5,6 +5,7 @@ import { browserFolder } from "@/core/file-areas/browser";
 import type {
   ContinueResult,
   ContinueTarget,
+  OwnSnapshots,
   PublishResult,
   RetiredSnapshot,
   RetainedSharedFile,
@@ -109,6 +110,15 @@ export const snapshotList = (signal: AbortSignal, before: string | null) =>
     next_before: string | null;
   }>(
     before ? root + "?" + new URLSearchParams({ before }).toString() : root,
+    signal,
+  );
+export const ownSnapshots = (signal: AbortSignal, threadId?: string) =>
+  json<OwnSnapshots>(
+    threadId
+      ? root +
+          "/mine?" +
+          new URLSearchParams({ thread_id: threadId }).toString()
+      : root + "/mine",
     signal,
   );
 export const snapshotDraft = (thread: string, signal: AbortSignal) =>

@@ -22,11 +22,14 @@ import {
   type BrowserRow,
 } from "@/core/file-areas/browser";
 import { useBrowserHistory } from "@/core/file-areas/browser-history";
+import { displayFileDay, displayFileSize } from "@/core/file-areas/display";
 import type { FileListOrder } from "@/core/file-areas/selection";
 import { useI18n } from "@/core/i18n/hooks";
 import { workspaceFilesTranslations } from "@/core/i18n/locales/workspace-files";
 import { getFileExtension, getFileIcon } from "@/core/utils/files";
 import { cn } from "@/lib/utils";
+
+export { displayFileDay, displayFileSize } from "@/core/file-areas/display";
 
 export type FilesPlace = "personal" | "shared" | "synths";
 export type WorkspaceFileRow = BrowserRow & { published_by?: string | null };
@@ -78,33 +81,6 @@ export function workspaceFileHref(
     (url.includes("?") ? "&" : "?") +
     new URLSearchParams({ file }).toString()
   );
-}
-
-export function displayFileDay(
-  at: Date,
-  locale: string,
-  relative: { today: string; yesterday: string },
-) {
-  const today = new Date();
-  if (at.toDateString() === today.toDateString()) return relative.today;
-  const yesterday = new Date(today);
-  yesterday.setDate(today.getDate() - 1);
-  if (at.toDateString() === yesterday.toDateString()) return relative.yesterday;
-  return new Intl.DateTimeFormat(locale, {
-    month: "short",
-    day: "numeric",
-    ...(at.getFullYear() !== today.getFullYear() ? { year: "numeric" } : {}),
-  }).format(at);
-}
-
-export function displayFileSize(size: number, locale: string, small: string) {
-  if (!Number.isFinite(size) || size < 1000) return small;
-  const power = Math.min(3, Math.floor(Math.log10(size) / 3));
-  const amount = size / 1000 ** power;
-  const text = new Intl.NumberFormat(locale, {
-    maximumFractionDigits: power > 1 && amount < 10 ? 1 : 0,
-  }).format(amount);
-  return `${text} ${["B", "KB", "MB", "GB"][power]}`;
 }
 
 export function FilesTabs({

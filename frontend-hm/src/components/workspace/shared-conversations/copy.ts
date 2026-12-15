@@ -16,9 +16,6 @@ export function useSnapshotCopy() {
       ? "此处仅显示部分文件夹内容。"
       : "Only part of the folder is shown here.",
     folderFiles: zh ? "查看文件夹中的当前文件" : "View current folder files",
-    outside: zh
-      ? "如需发送给公司外部的人员，请使用对话标题栏中的“导出”下载对话记录。"
-      : "For someone outside the company, use Export in the conversation header to download the transcript.",
     group: workspaceFilesTranslations(locale).sharedConversations,
     shareConversation: zh
       ? "与所有人分享此对话"
@@ -30,19 +27,24 @@ export function useSnapshotCopy() {
     loading: t.common.loading,
     download: t.files.download,
     audience: zh
-      ? "公司的所有人都可以阅读此副本及其文件。"
-      : "Everyone at the company can read this copy and its files.",
-    after: zh
-      ? "分享后，公司中可读取公司共享的所有人都能阅读这些消息并打开文件。"
-      : "After sharing, everyone with access to Company shared at the company can read these messages and open these files.",
+      ? "公司全体人员都可以阅读此副本及其文件。副本会放入“公司共享”的“已分享的对话”中。"
+      : "Everyone at the company can read this copy and its files. It goes to Company shared, under Shared conversations.",
     freeze: zh
-      ? "仅分享当前可见的消息和对话中提供的文件。后续消息、工具步骤以及未作为结果提供的附件不会被包含。"
-      : "This copy includes the visible messages and the files presented in the conversation. Later messages, tool steps and attachments that were never presented stay out.",
+      ? `副本包含当前可见的消息和${product}返回的文件，不包含后续消息、${product}执行的步骤及未返回的附件。`
+      : `The copy holds the messages you can see now and the files ${product} returned. Later messages, the steps ${product} took and attachments that were never returned stay out.`,
+    whatIsShared: zh ? "分享的内容" : "What is shared",
+    replaces: (asOf: string) =>
+      zh
+        ? `${asOf}分享的副本将被移除，其地址将无法打开。`
+        : `The copy shared ${asOf} is removed, so its address stops working.`,
+    earlierCopyKept: zh
+      ? "已再次分享。无法移除先前的副本，它仍在公司共享中。"
+      : "Shared again. The earlier copy could not be removed and is still in Company shared.",
+    openSharedConversations: zh
+      ? "打开已分享的对话"
+      : "Open Shared conversations",
     count: (n: number) =>
       zh ? `${n} 条消息` : `${n} ${n === 1 ? "message" : "messages"}`,
-    shared: zh
-      ? "已与公司的所有人分享至「对话」。"
-      : "Shared with everyone at the company, in Conversations.",
     already: zh ? "此版本已分享。" : "This version is already shared.",
     open: zh ? "打开" : "Open",
     undo: t.shared.undo,
@@ -131,6 +133,102 @@ export function useSnapshotCopy() {
       zh
         ? `接下来由${name}${other ? "而非" + other : ""}回答。`
         : `${name} answers from here${other ? ", not " + other : ""}.`,
+    shareError: (error: unknown) => {
+      const detail = error instanceof SnapshotError ? error.detail : null;
+      const code =
+        detail && typeof detail === "object" && "code" in detail
+          ? detail.code
+          : undefined;
+      switch (code) {
+        case "finish-current-turn":
+          return zh
+            ? "请等待回复结束后再分享。"
+            : "Wait for the reply to finish, then share.";
+        case "snapshot-changed":
+          return zh
+            ? "此对话在窗口打开期间发生了变化。请重新查看分享内容。"
+            : "The conversation changed while this was open. Read what is shared again.";
+        case "conversation-empty":
+          return zh
+            ? "此对话尚无可分享的消息。"
+            : "This conversation has no messages to share.";
+        case "snapshot-file-count":
+          return zh
+            ? "每份共享副本最多可包含 64 个文件。此对话返回的文件过多。"
+            : "A shared copy can hold up to 64 files. This conversation returned more.";
+        case "snapshot-message-count":
+          return zh
+            ? "每份共享副本最多可包含 10,000 条消息。"
+            : "A shared copy can hold up to 10,000 messages.";
+        case "snapshot-file-limit":
+          return zh
+            ? "有一个文件大于 20 MB，这是共享副本中单个文件的大小上限。"
+            : "One of the files is larger than 20 MB, the most a shared copy can hold for one file.";
+        case "snapshot-total-limit":
+          return zh
+            ? "文件总大小超过了共享副本的 100 MB 上限。"
+            : "The files are larger than 100 MB together, the most a shared copy can hold.";
+        case "snapshot-manifest-limit":
+        case "snapshot-transcript-limit":
+        case "snapshot-limit":
+          return zh
+            ? "此对话过长，无法作为一份副本分享。"
+            : "This conversation is too long to share as one copy.";
+        case "snapshot-path-limit":
+        case "snapshot-path-depth":
+        case "snapshot-source-path-limit":
+          return zh
+            ? "有一个文件的名称或文件夹过长，无法分享。请在对话中重命名后再次分享。"
+            : "A file's name or folder is too long to share. Rename it in the conversation, then share again.";
+        case "snapshot-file-changed":
+          return zh
+            ? "分享期间文件发生了变化。请重试。"
+            : "A file changed while it was being shared. Try again.";
+        case "shared-busy":
+          return zh
+            ? "公司共享正忙。请稍后重试。"
+            : "Company shared is busy. Try again in a moment.";
+        case "snapshot-file-conflict":
+          if (
+            detail &&
+            typeof detail === "object" &&
+            "publisher" in detail &&
+            typeof detail.publisher === "string" &&
+            detail.publisher.trim()
+          ) {
+            return zh
+              ? `${detail.publisher}已用此名称分享了另一个文件。请联系对方或管理员移除它。`
+              : `${detail.publisher} already shared a different file under that name. Ask them or an administrator to remove it.`;
+          }
+          // Without an identified person, only an administrator can resolve it.
+          break;
+        case "conversation-unavailable":
+          return zh
+            ? "找不到此对话，可能已被删除。"
+            : "This conversation cannot be found. It may have been deleted.";
+      }
+      if (code === "snapshot-file-conflict" || code === "unrecorded-file") {
+        return zh
+          ? "公司共享中已有同名文件。请联系管理员移除它。"
+          : "Another file is already in Company shared under that name. Ask an administrator to remove it.";
+      }
+      if (
+        error instanceof SnapshotError &&
+        (error.status === 404 || error.status === 410)
+      ) {
+        return zh
+          ? "找不到此对话，可能已被删除。"
+          : "This conversation cannot be found. It may have been deleted.";
+      }
+      if (error instanceof SnapshotError && error.status === 409) {
+        return zh
+          ? "分享期间对话发生了变化。请关闭窗口后重试。"
+          : "The conversation changed while it was being shared. Close this and try again.";
+      }
+      return zh
+        ? "无法分享对话，未进行任何更改。请重试。"
+        : "The conversation could not be shared, and nothing was changed. Try again.";
+    },
     error: (error: unknown) => {
       if (error instanceof SnapshotError) {
         if (typeof error.detail === "string" && error.detail !== "Not Found")
@@ -145,10 +243,6 @@ export function useSnapshotCopy() {
         const detail = error.detail;
         if (detail && typeof detail === "object" && "code" in detail) {
           switch (detail.code) {
-            case "finish-current-turn":
-              return zh
-                ? "请等待当前轮次结束后再分享。"
-                : "Finish the current turn before sharing.";
             case "continuation_interrupted":
               return zh
                 ? "之前的尝试可能已创建对话或复制了文件。当原先的选择可用时，请使用同一选项重试。"
@@ -157,10 +251,7 @@ export function useSnapshotCopy() {
               return zh
                 ? "可回答此对话的对象已更改。请重新确认。"
                 : "Who can answer has changed. Review the choice again.";
-            case "snapshot-acknowledgement-required":
-              return zh
-                ? "请确认谁将能够阅读这些消息和文件。"
-                : "Confirm who will be able to read these messages and files.";
+
             case "snapshot-changed":
               return zh
                 ? "对话已更改，请重新确认。"

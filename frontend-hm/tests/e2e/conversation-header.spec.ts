@@ -304,6 +304,23 @@ test("@phone sharing keeps its Undo action available with the conversation menu 
       },
     }),
   );
+  await page.route("**/api/shared-conversations/mine?thread_id=*", (route) =>
+    route.fulfill({
+      json: {
+        conversations: published
+          ? [
+              {
+                thread_id: MOCK_THREAD_ID,
+                publication_id: id,
+                published_at: "2026-10-01T16:00:00Z",
+                can_remove: true,
+                current: true,
+              },
+            ]
+          : [],
+      },
+    }),
+  );
   await page.route("**/api/shared-conversations/draft?**", (route) =>
     route.fulfill({
       json: {
@@ -350,7 +367,8 @@ test("@phone sharing keeps its Undo action available with the conversation menu 
     .getByRole("button", { name: "Share", exact: true })
     .click();
   const notice = page.locator("[data-sonner-toast]").filter({
-    hasText: "Shared with everyone at the company, in Conversations.",
+    hasText:
+      "Shared with everyone at the company, in Company shared, under Shared conversations.",
   });
   await expect(notice).toBeVisible();
   await page.waitForTimeout(10_000);
@@ -368,7 +386,11 @@ test("@phone sharing keeps its Undo action available with the conversation menu 
   await expect(
     menu.getByRole("button", { name: /Share conversation with everyone…/ }),
   ).toBeVisible();
+  const stopped = "No longer shared. Nobody else can open the copy now.";
   await expect(
-    page.getByText("No longer shared.", { exact: true }),
+    page.locator("p").getByText(stopped, { exact: true }),
   ).toBeVisible();
+  await expect(
+    page.locator('[role="status"]').filter({ hasText: stopped }),
+  ).toHaveText(stopped);
 });

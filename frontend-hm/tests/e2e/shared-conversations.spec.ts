@@ -327,6 +327,352 @@ test("retired manifest discloses only its byline", async ({ page }) => {
   );
 });
 
+test("a current or older shared copy is visible when a chat reloads @phone @workspace-smoke", async ({
+  page,
+}) => {
+  await setup(page);
+  let current = true;
+  let hasCopy = true;
+  let releaseRead!: () => void;
+  const firstRead = new Promise<void>((resolve) => {
+    releaseRead = resolve;
+  });
+  await page.route(
+    "**/api/shared-conversations/mine?thread_id=*",
+    async (route) => {
+      await firstRead;
+      await route.fulfill({
+        json: {
+          conversations: hasCopy
+            ? [
+                {
+                  thread_id: MOCK_THREAD_ID,
+                  publication_id: publication,
+                  published_at: "2026-10-01T16:00:00Z",
+                  can_remove: true,
+                  current,
+                },
+              ]
+            : [],
+        },
+      });
+    },
+  );
+  await page.goto("/workspace/chats/" + MOCK_THREAD_ID);
+  const open = page.getByRole("link", { name: "Open the copy" });
+  await expect(page.getByTestId("conversation-more")).toBeVisible();
+  await expect(open).toHaveCount(0);
+  releaseRead();
+  await expect(open).toHaveAttribute(
+    "href",
+    "/workspace/files/conversations/" + publication,
+  );
+  await expect(
+    page.getByText("A copy is shared with everyone at the company.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  current = false;
+  await page.reload();
+  await expect(open).toBeVisible();
+  await expect(
+    page.getByText(
+      /A copy is shared with everyone at the company, as this conversation was on Oct 1\. Later messages are not in it\./,
+    ),
+  ).toBeVisible();
+  hasCopy = false;
+  await page.reload();
+  await expect(page.getByTestId("conversation-more")).toBeVisible();
+  await expect(open).toHaveCount(0);
+});
+
+test("stopping a shared conversation keeps the confirmation on the open chat @phone @workspace-smoke", async ({
+  page,
+}) => {
+  await setup(page);
+  let removed = false;
+  let deletes = 0;
+  await page.route("**/api/shared-conversations/mine?thread_id=*", (route) =>
+    route.fulfill({
+      json: {
+        conversations: removed
+          ? []
+          : [
+              {
+                thread_id: MOCK_THREAD_ID,
+                publication_id: publication,
+                published_at: "2026-10-01T16:00:00Z",
+                can_remove: true,
+                current: false,
+              },
+            ],
+      },
+    }),
+  );
+  await page.route("**/api/shared-conversations/" + publication, (route) => {
+    if (route.request().method() === "DELETE") {
+      deletes++;
+      removed = true;
+      return route.fulfill({ json: { retained: [] } });
+    }
+    return route.fulfill({
+      status: 410,
+      json: {
+        detail: {
+          code: "snapshot_removed",
+          publisher: "Sam",
+          published_at: summary.published_at,
+        },
+      },
+    });
+  });
+  await page.goto("/workspace/chats/" + MOCK_THREAD_ID);
+  const open = page.getByRole("link", { name: "Open the copy" });
+  await expect(open).toBeVisible();
+  const copyAddress = await open.getAttribute("href");
+  await openConversationMenu(page);
+  const stop = page.getByRole("button", {
+    name: /Stop sharing this conversation.*since Oct 1/,
+  });
+  await expect(stop).toBeVisible();
+  await stop.evaluate((element) => element.focus({ preventScroll: true }));
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("alertdialog", {
+    name: "Stop sharing this conversation",
+  });
+  const confirm = dialog.getByRole("button", {
+    name: "Stop sharing this conversation",
+    exact: true,
+  });
+  await expect(confirm).toBeVisible();
+  await confirm.evaluate((element) => element.focus({ preventScroll: true }));
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeHidden();
+  await expect(page.getByTestId("conversation-more")).toBeFocused();
+  await expect(
+    page
+      .getByText("No longer shared. Nobody else can open the copy now.")
+      .filter({ visible: true })
+      .last(),
+  ).toBeVisible();
+  await expect(open).toHaveCount(0);
+  expect(deletes).toBe(1);
+  expect(copyAddress).toBeTruthy();
+  await page.goto(copyAddress!);
+  await expect(
+    page.getByText(/since removed from Company shared\./),
+  ).toBeVisible();
+});
+
+test("sharing the conversation again replaces the earlier copy without Undo @phone @workspace-smoke", async ({
+  page,
+}) => {
+  await setup(page);
+  let published = false;
+  const date = "2026-10-01T16:00:00Z";
+  const next = "8".repeat(32);
+  const writes: unknown[] = [];
+  await page.route("**/api/shared-conversations/mine?thread_id=*", (route) =>
+    route.fulfill({
+      json: {
+        conversations: [
+          {
+            thread_id: MOCK_THREAD_ID,
+            publication_id: published ? next : publication,
+            published_at: date,
+            can_remove: true,
+            current: published,
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/api/shared-conversations/draft?**", (route) =>
+    route.fulfill({
+      json: {
+        title: summary.title,
+        snapshot: "a".repeat(64),
+        message_count: 3,
+        files: [member],
+        already_shared: false,
+        publication_id: null,
+        replaces: { publication_id: publication, published_at: date },
+      },
+    }),
+  );
+  await page.route("**/api/shared-conversations", (route) => {
+    if (route.request().method() === "POST") {
+      writes.push(route.request().postDataJSON());
+      published = true;
+      return route.fulfill({
+        status: 201,
+        json: {
+          publication_id: next,
+          already_shared: false,
+          created_publication_ids: [next],
+          undo_receipt: "b".repeat(64),
+        },
+      });
+    }
+    return route.fulfill({
+      json: {
+        conversations: [
+          { ...summary, publication_id: published ? next : publication },
+        ],
+        truncated: false,
+        next_before: null,
+      },
+    });
+  });
+  await page.goto("/workspace/chats/" + MOCK_THREAD_ID);
+  await expect(page.getByRole("link", { name: "Open the copy" })).toBeVisible();
+  await openConversationMenu(page);
+  const replace = page.getByRole("button", {
+    name: /Share the conversation as it is now.*Replaces the copy shared on Oct 1/,
+  });
+  await expect(replace).toBeVisible();
+  await replace.evaluate((element) => element.focus({ preventScroll: true }));
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", {
+    name: "Share conversation with everyone",
+  });
+  await expect(
+    dialog.getByText(
+      "The copy shared on Oct 1 is removed, so its address stops working.",
+    ),
+  ).toBeVisible();
+  await expect(dialog.getByText("What is shared")).toBeVisible();
+  const share = dialog.getByRole("button", { name: "Share", exact: true });
+  await expect(share).toBeEnabled();
+  await share.evaluate((element) => element.focus({ preventScroll: true }));
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeHidden();
+  await expect(
+    page.getByRole("link", { name: "Open the copy" }),
+  ).toHaveAttribute("href", "/workspace/files/conversations/" + next);
+  await expect(
+    page.getByRole("button", { name: "Undo", exact: true }),
+  ).toHaveCount(0);
+  await openConversationMenu(page);
+  await expect(replace).toHaveCount(0);
+  expect(writes).toEqual([
+    { thread_id: MOCK_THREAD_ID, snapshot: "a".repeat(64) },
+  ]);
+  const collection = await page.evaluate(async () =>
+    (await fetch("/api/shared-conversations")).json(),
+  );
+  expect(collection.conversations).toEqual([
+    { ...summary, publication_id: next },
+  ]);
+});
+
+test("the Chats list marks copies and explains that deleting a chat keeps the copy @phone @workspace-smoke", async ({
+  page,
+}) => {
+  await setup(page);
+  let refused = false;
+  await page.route("**/api/shared-conversations/mine", (route) =>
+    refused
+      ? route.fulfill({ status: 503, json: { detail: "Internal read error" } })
+      : route.fulfill({
+          json: {
+            conversations: [
+              {
+                thread_id: MOCK_THREAD_ID,
+                publication_id: publication,
+                published_at: summary.published_at,
+                can_remove: true,
+              },
+            ],
+          },
+        }),
+  );
+  const row = (id: string) =>
+    page.locator("[data-chat-list-row]").filter({
+      has: page.locator(`a[href="/workspace/chats/${id}"]`),
+    });
+  await page.goto("/workspace/chats");
+  const marked = row(MOCK_THREAD_ID);
+  const unmarked = row(MOCK_THREAD_ID_2);
+  await expect(marked).toContainText("Shared with everyone");
+  await expect(unmarked).not.toContainText("Shared with everyone");
+  const retained =
+    "The copy shared with everyone stays in Company shared until you remove it there.";
+  for (const [entry, isShared] of [
+    [marked, true],
+    [unmarked, false],
+  ] as const) {
+    const more = entry.getByRole("button", { name: /More for/ });
+    await expect(more).toBeVisible();
+    await more.evaluate((element) => element.focus({ preventScroll: true }));
+    await page.keyboard.press("Enter");
+    const remove = page.getByRole("button", { name: "Delete…" });
+    await expect(remove).toBeVisible();
+    await remove.evaluate((element) => element.focus({ preventScroll: true }));
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Delete this chat?" });
+    await expect(dialog).toBeVisible();
+    if (isShared) await expect(dialog).toContainText(retained);
+    else await expect(dialog).not.toContainText(retained);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+  }
+  refused = true;
+  await page.reload();
+  await expect(marked).toBeVisible();
+  await expect(unmarked).toBeVisible();
+  await expect(
+    page.getByText("Shared with everyone", { exact: true }),
+  ).toHaveCount(0);
+  await expect(page.getByText("Internal read error")).toHaveCount(0);
+});
+
+test("a refused conversation share keeps the dialog open with the product message @phone @workspace-smoke", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.route("**/api/shared-conversations/mine?thread_id=*", (route) =>
+    route.fulfill({ json: { conversations: [] } }),
+  );
+  await page.route("**/api/shared-conversations/draft?**", (route) =>
+    route.fulfill({
+      json: {
+        title: summary.title,
+        snapshot: "a".repeat(64),
+        message_count: 2,
+        files: [member],
+        already_shared: false,
+        publication_id: null,
+      },
+    }),
+  );
+  await page.route("**/api/shared-conversations", (route) =>
+    route.fulfill({
+      status: 409,
+      json: {
+        detail: {
+          code: "finish-current-turn",
+          message: "Internal conversation lease has an active run",
+        },
+      },
+    }),
+  );
+  await page.goto("/workspace/chats/" + MOCK_THREAD_ID);
+  await openConversationMenu(page);
+  await page
+    .getByRole("button", { name: "Share conversation with everyone…" })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Share conversation with everyone",
+  });
+  await dialog.getByRole("button", { name: "Share", exact: true }).click();
+  await expect(dialog).toBeVisible();
+  await expect(
+    dialog.getByText("Wait for the reply to finish, then share."),
+  ).toBeVisible();
+  await expect(dialog).not.toContainText("Internal conversation lease");
+});
+
 for (const hasUndo of [true, false]) {
   test(`owner reviews frozen copy and respects Undo receipt ${hasUndo} @phone`, async ({
     page,
@@ -379,18 +725,13 @@ for (const hasUndo of [true, false]) {
     });
     await expect(
       dialog.getByText(
-        "Everyone at the company can read this copy and its files.",
-      ),
-    ).toBeVisible();
-    await expect(
-      dialog.getByText(
-        "After sharing, everyone with access to Company shared at the company can read these messages and open these files.",
+        "Everyone at the company can read this copy and its files. It goes to Company shared, under Shared conversations.",
       ),
     ).toBeVisible();
     await expect(dialog).not.toContainText("Example Services Co.");
     await expect(dialog).toContainText("2 messages");
     await expect(dialog).toContainText(/outside.*Download this conversation/);
-    await expect(dialog).toContainText("17 byte");
+    await expect(dialog).toContainText("less than 1 KB");
     await expect(dialog).toContainText("Also named other/report.pdf");
     await page.goBack();
     await expect(dialog).toBeHidden();
@@ -407,7 +748,9 @@ for (const hasUndo of [true, false]) {
     await page.keyboard.press("Enter");
     await dialog.getByRole("button", { name: "Share", exact: true }).click();
     await expect(
-      page.getByText("Shared with everyone at the company, in Conversations."),
+      page.getByText(
+        "Shared with everyone at the company, in Company shared, under Shared conversations.",
+      ),
     ).toBeVisible();
     expect(writes).toEqual([
       { thread_id: MOCK_THREAD_ID, snapshot: "a".repeat(64) },
@@ -1029,16 +1372,29 @@ test("a damaged snapshot opens current Shared folder files through the file brow
 
 test("share dialog names the limit blocking the draft", async ({ page }) => {
   await setup(page);
+  const pathLimit =
+    "A file's name or folder is too long to share. Rename it in the conversation, then share again.";
+  const conversationLimit =
+    "This conversation is too long to share as one copy.";
   const cases = [
-    ["snapshot-file-count", "64 files"],
-    ["snapshot-path-limit", "1,024 characters"],
-    ["snapshot-path-depth", "16 parts"],
-    ["snapshot-source-path-limit", "4,096 characters"],
-    ["snapshot-manifest-limit", "file details, exceeds 10 MiB"],
-    ["snapshot-transcript-limit", "transcript exceeds 10 MiB"],
-    ["snapshot-message-count", "10,000 messages"],
-    ["snapshot-file-limit", "individual shared file exceeds 20 MiB"],
-    ["snapshot-total-limit", "exceed 100 MiB in total"],
+    [
+      "snapshot-file-count",
+      "A shared copy can hold up to 64 files. This conversation returned more.",
+    ],
+    ["snapshot-path-limit", pathLimit],
+    ["snapshot-path-depth", pathLimit],
+    ["snapshot-source-path-limit", pathLimit],
+    ["snapshot-manifest-limit", conversationLimit],
+    ["snapshot-transcript-limit", conversationLimit],
+    ["snapshot-message-count", "A shared copy can hold up to 10,000 messages."],
+    [
+      "snapshot-file-limit",
+      "One of the files is larger than 20 MB, the most a shared copy can hold for one file.",
+    ],
+    [
+      "snapshot-total-limit",
+      "The files are larger than 100 MB together, the most a shared copy can hold.",
+    ],
   ] as const;
   let code: string = cases[0][0];
   await page.route("**/api/shared-conversations/draft?**", (route) =>
@@ -1053,7 +1409,11 @@ test("share dialog names the limit blocking the draft", async ({ page }) => {
   for (const [next, message] of cases) {
     if (code !== next) {
       code = next;
+      const response = page.waitForResponse((reply) =>
+        reply.url().includes("/api/shared-conversations/draft?"),
+      );
       await alert.getByRole("button").click();
+      expect(await (await response).json()).toEqual({ detail: { code } });
     }
     await expect(alert).toContainText(message);
   }
