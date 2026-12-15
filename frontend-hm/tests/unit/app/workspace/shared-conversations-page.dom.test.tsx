@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ComponentProps } from "react";
 
@@ -83,9 +84,11 @@ function show() {
     <I18nContext.Provider
       value={{ t: enUS, locale: "en-US", setLocale: () => undefined }}
     >
-      <SidebarProvider>
-        <SharedConversationsPage />
-      </SidebarProvider>
+      <QueryClientProvider client={new QueryClient()}>
+        <SidebarProvider>
+          <SharedConversationsPage />
+        </SidebarProvider>
+      </QueryClientProvider>
     </I18nContext.Provider>,
   );
 }

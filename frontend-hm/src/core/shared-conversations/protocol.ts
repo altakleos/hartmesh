@@ -82,6 +82,7 @@ export interface Snapshot extends SnapshotSummary {
   answerer: Answerer;
 }
 export interface RetiredSnapshot {
+  publisher_id?: string;
   removed: true;
   publisher: string | null;
   published_at: string;

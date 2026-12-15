@@ -32,3 +32,22 @@ test("admission clears only its own capture, and switching account or destinatio
   act(() => first.add(note, "Retired account incarnation"));
   expect(view.result.current.chips).toEqual([]);
 });
+
+test("a personal copy can be removed before sending without losing other attachments", () => {
+  const view = renderHook(() => useComposerImports("reader/chat"));
+  act(() => view.result.current.add(note, "My files"));
+  act(() =>
+    view.result.current.add(
+      {
+        ...note,
+        path: "/mnt/user-data/uploads/other.txt",
+        filename: "other.txt",
+      },
+      "Planning",
+    ),
+  );
+  const [mine, other] = view.result.current.chips;
+  expect(mine?.file).toEqual(note);
+  act(() => view.result.current.remove([mine!]));
+  expect(view.result.current.chips).toEqual([other]);
+});

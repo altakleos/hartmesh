@@ -1001,6 +1001,11 @@ export default function ChatPage() {
                                         instance?.access,
                                       ]),
                                       uploading: attachedFiles.uploading,
+                                      restoredBytes:
+                                        attachedFiles.restored.reduce(
+                                          (sum, file) => sum + (file.size ?? 0),
+                                          0,
+                                        ),
                                       restoredCount:
                                         attachedFiles.restored.length,
                                       pendingPartIds:

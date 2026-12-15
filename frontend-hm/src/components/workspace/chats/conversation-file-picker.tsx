@@ -1,6 +1,14 @@
 "use client";
 
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { ChevronLeftIcon } from "lucide-react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -10,6 +18,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  useDialogOpen,
+  takeWorkspaceDialogDepth,
+} from "@/components/ui/dialog-history";
 import { FileOperationNotice } from "@/components/workspace/instances/file-operation-notice";
 import { usePersonNames } from "@/components/workspace/person-name";
 import { InstanceApiError, operationID } from "@/core/agent-instances/api";
@@ -25,6 +37,7 @@ import {
   type StorageRefusal,
 } from "@/core/file-areas/storage-state";
 import { useI18n } from "@/core/i18n/hooks";
+import { workspaceFilesTranslations } from "@/core/i18n/locales/workspace-files";
 import {
   importedAttachment,
   importConversationFile,
@@ -44,6 +57,12 @@ import {
   type SourceBrowser,
 } from "./conversation-file-sources";
 import { FilesStateNotice } from "./files-state-notice";
+
+const PersonalAttachmentList = lazy(() =>
+  import("./personal-attachment-list").then((module) => ({
+    default: module.PersonalAttachmentList,
+  })),
+);
 
 function Files({
   source,
@@ -117,7 +136,18 @@ type Outcome =
   | "refused"
   | "large"
   | "busy";
+function FolderStep({ back }: { back: () => void }) {
+  useDialogOpen({
+    open: true,
+    onOpenChange: (open) => {
+      if (!open) back();
+    },
+  });
+  return null;
+}
 interface PickerProps {
+  personal?: boolean;
+  focusAfterClose?: (saved: boolean) => void;
   account: string;
   agentReadAllowed: boolean;
   destination: ImportDestination;
@@ -127,7 +157,9 @@ interface PickerProps {
   openRequest?: number;
 }
 export function ConversationFilePicker(props: PickerProps) {
-  return !props.destination.instance && props.agentReadAllowed ? (
+  return !props.personal &&
+    !props.destination.instance &&
+    props.agentReadAllowed ? (
     <PersonalFilePicker {...props} />
   ) : (
     <FilePicker {...props} agentSources={false} />
@@ -141,14 +173,33 @@ function PersonalFilePicker(props: PickerProps) {
 function FilePicker({
   account,
   destination,
-  close,
+  close: dismiss,
+  personal = false,
+  focusAfterClose,
   onSaved,
   maxBytes,
   openRequest = 0,
   agentSources,
 }: PickerProps & { agentSources: boolean }) {
+  const [folder, setFolder] = useState("");
+  const parts = folder ? folder.split("/") : [];
+  const didSave = useRef(false);
+  const { locale, t } = useI18n();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const previousFolder = useRef(folder);
+  useLayoutEffect(() => {
+    if (previousFolder.current !== folder) heading.current?.focus();
+    previousFolder.current = folder;
+  }, [folder]);
+  const place = workspaceFilesTranslations(locale).personal;
+  function close() {
+    if (personal) {
+      const depth = takeWorkspaceDialogDepth();
+      if (depth) window.history.go(-depth);
+    }
+    dismiss();
+  }
   const [browse, setBrowse] = useState<SourceBrowser>("recent");
-  const { t } = useI18n();
   const copy = t.inputBox.conversationFile;
   const [source, setSource] = useState<ImportSource | null>(null);
   const [choice, setChoice] = useState<{
@@ -180,12 +231,15 @@ function FilePicker({
   }, [lostAgentSource]);
 
   const saved = (file: SavedAttachment) => {
-    if (owner.current?.signal.aborted || !source) return;
+    if (owner.current?.signal.aborted || (!source && !personal)) return;
+    didSave.current = true;
     onSaved(
       file,
       destination.instance
         ? undefined
-        : (source.title ?? t.agentInstances.conversations.untitled),
+        : personal
+          ? place
+          : (source?.title ?? t.agentInstances.conversations.untitled),
     );
     close();
   };
@@ -214,7 +268,8 @@ function FilePicker({
     );
   }
   async function copyChoice(file: PresentedFile, id: string) {
-    if (!source || owner.current) return;
+    const origin = personal ? "personal" : source;
+    if (!origin || owner.current) return;
     const controller = new AbortController();
     owner.current = controller;
     setLookup(null);
@@ -222,7 +277,7 @@ function FilePicker({
     try {
       const receipt = await importConversationFile(
         destination,
-        source,
+        origin,
         file,
         id,
         controller.signal,
@@ -335,112 +390,173 @@ function FilePicker({
     busy: agent ? t.agentInstances.filesBusy(agent.name) : copy.failed,
     failed: copy.failed,
   };
+  const description = (
+    <DialogDescription className="wrap-anywhere">
+      {choice && agent
+        ? others.length
+          ? copy.disclosure(
+              choice.file.filename,
+              others.map((id) => names.get(id) ?? "…").join(", "),
+            )
+          : copy.disclosureAlone(choice.file.filename)
+        : personal
+          ? folder
+            ? [place, ...parts].join(" › ")
+            : copy.mineHint
+          : source
+            ? (source.title ?? t.agentInstances.conversations.untitled)
+            : copy.sources}
+    </DialogDescription>
+  );
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) cancel();
-      }}
-    >
-      <DialogContent className="max-h-[85dvh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>
-            {choice && agent ? copy.giveTitle(agent.name) : copy.menu}
-          </DialogTitle>
-          <DialogDescription>
-            {choice && agent
-              ? others.length
-                ? copy.disclosure(
-                    choice.file.filename,
-                    others.map((id) => names.get(id) ?? "…").join(", "),
-                  )
-                : copy.disclosureAlone(choice.file.filename)
-              : source
-                ? (source.title ?? t.agentInstances.conversations.untitled)
-                : copy.sources}
-          </DialogDescription>
-        </DialogHeader>
-        {choice ? (
-          <div className="space-y-3">
-            {lookup && agent ? (
-              <FileOperationNotice
-                state={lookup}
-                file={choice.file.filename}
-                conversation={agent.name}
-                check={checkAgain}
-              />
-            ) : refusal ? (
-              <FilesStateNotice
-                area="upload"
-                refusal={refusal}
-                filename={choice.file.filename}
-              />
-            ) : (
-              outcome !== "confirm" && (
-                <p role="status">{outcomeText[outcome]}</p>
-              )
-            )}
-            <div className="flex flex-wrap gap-2">
-              {outcome === "confirm" && agent && (
-                <Button
-                  type="button"
-                  onClick={() => void copyChoice(choice.file, choice.id)}
-                >
-                  {copy.give}
-                </Button>
-              )}
-              {lookup === "nothing-changed" && (
-                <Button
-                  type="button"
-                  onClick={() => {
-                    const id = operationID();
-                    setChoice({ ...choice, id });
-                    void copyChoice(choice.file, id);
-                  }}
-                >
-                  {copy.retry}
-                </Button>
-              )}
-              <Button type="button" variant="outline" onClick={cancel}>
-                {outcome === "confirm" ? t.common.cancel : t.common.close}
-              </Button>
-            </div>
-          </div>
-        ) : source ? (
-          <>
-            <Files
-              key={`${source.thread_id}:${source.library}`}
-              source={source}
-              select={(file) =>
-                file.folder
-                  ? setSource({ ...source, library: file.path })
-                  : select(file)
-              }
-            />
-            <Button
-              variant="outline"
-              type="button"
-              onClick={() => setSource(null)}
-            >
-              {copy.previous}
-            </Button>
-          </>
-        ) : (
-          <ConversationFileSources
-            key={
-              typeof browse === "string"
-                ? browse + String(agentSources)
-                : browse.id
+    <>
+      <Dialog
+        open
+        onOpenChange={(open) => {
+          if (!open) cancel();
+        }}
+      >
+        <DialogContent
+          className={
+            personal ? "gap-2 overflow-y-auto" : "max-h-[85dvh] overflow-y-auto"
+          }
+          onCloseAutoFocus={(event) => {
+            if (!personal || !focusAfterClose) return;
+            event.preventDefault();
+            focusAfterClose(didSave.current);
+          }}
+        >
+          <DialogHeader
+            className={
+              personal && !choice ? "min-h-9 justify-center" : undefined
             }
-            browse={browse}
-            setBrowse={setBrowse}
-            agentSources={agentSources}
-            account={account}
-            destination={destination}
-            select={setSource}
+          >
+            <DialogTitle
+              ref={heading}
+              tabIndex={personal ? -1 : undefined}
+              className={
+                personal
+                  ? "flex min-w-0 items-center gap-2 wrap-anywhere"
+                  : undefined
+              }
+            >
+              {personal && folder && !choice && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={copy.mineBack(parts.at(-2) ?? place)}
+                  onClick={() => history.back()}
+                >
+                  <ChevronLeftIcon />
+                </Button>
+              )}
+              {choice && agent
+                ? copy.giveTitle(agent.name)
+                : personal
+                  ? (parts.at(-1) ?? copy.mine)
+                  : copy.menu}
+            </DialogTitle>
+            {!personal && description}
+          </DialogHeader>
+          {personal && description}
+          {choice ? (
+            <div className="space-y-3">
+              {lookup && agent ? (
+                <FileOperationNotice
+                  state={lookup}
+                  file={choice.file.filename}
+                  conversation={agent.name}
+                  check={checkAgain}
+                />
+              ) : refusal ? (
+                <FilesStateNotice
+                  area="upload"
+                  refusal={refusal}
+                  filename={choice.file.filename}
+                />
+              ) : (
+                outcome !== "confirm" && (
+                  <p role="status">{outcomeText[outcome]}</p>
+                )
+              )}
+              <div className="flex flex-wrap gap-2">
+                {outcome === "confirm" && agent && (
+                  <Button
+                    type="button"
+                    onClick={() => void copyChoice(choice.file, choice.id)}
+                  >
+                    {copy.give}
+                  </Button>
+                )}
+                {lookup === "nothing-changed" && (
+                  <Button
+                    type="button"
+                    onClick={() => {
+                      const id = operationID();
+                      setChoice({ ...choice, id });
+                      void copyChoice(choice.file, id);
+                    }}
+                  >
+                    {copy.retry}
+                  </Button>
+                )}
+                <Button type="button" variant="outline" onClick={cancel}>
+                  {outcome === "confirm" ? t.common.cancel : t.common.close}
+                </Button>
+              </div>
+            </div>
+          ) : personal ? (
+            <Suspense fallback={<p role="status">{t.common.loading}</p>}>
+              <PersonalAttachmentList
+                folder={folder}
+                enter={setFolder}
+                select={select}
+              />
+            </Suspense>
+          ) : source ? (
+            <>
+              <Files
+                key={`${source.thread_id}:${source.library}`}
+                source={source}
+                select={(file) =>
+                  file.folder
+                    ? setSource({ ...source, library: file.path })
+                    : select(file)
+                }
+              />
+              <Button
+                variant="outline"
+                type="button"
+                onClick={() => setSource(null)}
+              >
+                {copy.previous}
+              </Button>
+            </>
+          ) : (
+            <ConversationFileSources
+              key={
+                typeof browse === "string"
+                  ? browse + String(agentSources)
+                  : browse.id
+              }
+              browse={browse}
+              setBrowse={setBrowse}
+              agentSources={agentSources}
+              account={account}
+              destination={destination}
+              select={setSource}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+      {personal &&
+        parts.map((_, index) => (
+          <FolderStep
+            key={parts.slice(0, index + 1).join("/")}
+            back={() => setFolder(parts.slice(0, index).join("/"))}
           />
-        )}
-      </DialogContent>
-    </Dialog>
+        ))}
+    </>
   );
 }

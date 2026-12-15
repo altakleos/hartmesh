@@ -53,7 +53,9 @@ function ConversationMark() {
 export function SharedConversationRows({
   rows,
   publisherNames,
+  onVisit,
 }: {
+  onVisit?: (id: string, index: number) => void;
   rows: readonly SnapshotSummary[];
   publisherNames: ReadonlyMap<string, string | null>;
 }) {
@@ -61,7 +63,7 @@ export function SharedConversationRows({
   const words = workspaceFilesTranslations(locale);
   return (
     <ul className="divide-y border-y">
-      {rows.map((row) => {
+      {rows.map((row, index) => {
         const publisher = row.publisher_id
           ? (publisherNames.get(row.publisher_id) ?? "…")
           : t.people.unknown;
@@ -69,6 +71,8 @@ export function SharedConversationRows({
         return (
           <li key={row.publication_id}>
             <Link
+              data-snapshot={row.publication_id}
+              onNavigate={() => onVisit?.(row.publication_id, index)}
               href={snapshotHref(row.publication_id)}
               className="control-target hover:bg-accent flex min-h-15 min-w-0 items-center gap-3 px-1 py-2 text-start"
             >

@@ -941,24 +941,59 @@ export function createZhCN(product: string): Translations {
           "这会永久删除它；如果是文件夹，其中的所有内容也会一并删除。曾显示过它的旧对话将无法再打开它。已保存到资料库的副本会保留。",
       },
       library: {
+        device: "下载后即可在此设备上打开。",
         switch: "资料库",
         myConversations: "我的对话",
         note: (name) =>
-          `${name} 的资料库。共享给 ${name} 的每个人都可以打开这些文件。`,
-        ownerNote:
-          "只有你可以在这里添加、重命名、移动或删除文件。对话中的任何人都可以把文件保存到资料库，也可以删除自己保存的文件。",
-        savedFromConversation: (person, date) =>
-          `${person} 于 ${date} 从对话中保存`,
-        savedFromAssignment: (person, date) =>
-          `${person} 于 ${date} 从任务中保存`,
-        addedBy: (person, date) => `${person} 于 ${date} 添加`,
-        madeBy: (name, date) => `${name} 于 ${date} 生成`,
-        savedFromBeforeUpgrade: (person, date) =>
-          `${person} 于 ${date} 从升级前的文件中保存`,
-        empty: "资料库是空的。从对话和任务中保存的文件会显示在这里。",
-        copyToConversation: "复制到对话",
+          `所有获分享 ${name} 的人都能打开这些文件。只有你可以修改。`,
+        readerNote: (name, person) =>
+          `所有获分享 ${name} 的人都能打开这些文件。只有${person}可以修改。`,
+        privateNote: "只有你可以打开这些文件。",
+        add: "添加",
+        addTitle: "添加到资料库",
+        upload: "上传文件",
+        uploadHint: "从此设备上传，每个文件最大 64 MB",
+        folderHint: (name) =>
+          `所有获分享 ${name} 的人都能打开资料库中的内容。只有你可以修改。`,
+        empty: "资料库为空。",
+        addHint: (name) =>
+          `添加 ${name} 工作时需要参考的文件，例如价目表、条款或常见问题的答复方式。`,
+        readerEmpty: (person) => `${person} 还没有添加文件。`,
+        by: (person) => `由${person}保存`,
+        made: (name) => `由 ${name} 制作`,
+        audience: (name, person, day) =>
+          `所有获分享 ${name} 的人都能打开此文件。${person}于${day}保存。`,
+        copyToConversation: "复制到对话…",
+        rename: "重命名…",
+        move: "移动…",
+        remove: "删除…",
+        edit: "编辑",
+        editing: "正在编辑。按“保存”后才会保存内容。",
+        text: (name) => `${name} 的文本`,
+        conflict: "你编辑时文件已更改。你的文本仍在这里。",
+        saveCopy: "将你的文本另存为副本",
+        discard: "放弃你的文本",
+        saved: (name) => `已保存 ${name}。`,
+        savedCopy: (copy, name) =>
+          `你的文本已保存为“${copy}”，与“${name}”在同一文件夹中。`,
+        leave: "不保存就离开？",
+        unsaved: "你的文本未保存。",
+        keep: "继续编辑",
+        deleteTitle: "删除此文件？",
+        deleteLibrary: (name) =>
+          `所有获分享 ${name} 的人目前都能打开此文件。从资料库删除后将无法恢复。`,
+        deletePrivate: "从资料库删除后将无法恢复。",
         conversationsNote: (name) =>
-          `你参与的对话中的文件。每个对话的文件只有该对话中的人可以打开。${name} 本身可以读取它的所有文件，如果有人要求，它可能会透露其中的内容。`,
+          `你与 ${name} 的对话中的文件。只有参与对话的人才能打开其中的文件。`,
+        conversationNote: "只有参与此对话的人才能打开这些文件。",
+        conversationFile: "只有参与此对话的人才能打开此文件。",
+        people: "由参与者添加",
+        nothing: "暂无内容。",
+        saveLibrary: "保存到资料库…",
+        deleteConversation:
+          "所有参与者在此对话中的该文件都会被删除，且无法恢复。",
+        copied: (name) => `已将 ${name} 复制到我的文件。`,
+        failed: (name) => `无法加载 ${name} 的文件。`,
       },
       work: {
         privateAttempt:
@@ -1535,6 +1570,10 @@ export function createZhCN(product: string): Translations {
         untitled: "未命名对话",
       },
       conversationFile: {
+        mine: "从我的文件中选择",
+        mineHint: "副本将附加到你的消息中。我的文件中的原文件保持不变。",
+        mineBack: (name) => `返回${name}`,
+        mineEmpty: "我的文件中还没有文件。",
         menu: "从对话中选择",
         device: "从设备上传",
         sources: "选择对话",
@@ -3986,6 +4025,30 @@ export const workspaceFilesZhCN: typeof workspaceFilesEnUS = {
   closeFile: "关闭此文件",
   personalFileAudience: "只有你可以打开此文件。",
   sharedFileAudience: "公司中的所有人都可以打开此文件，也可以通过 Synth 打开。",
+
+  readerTable: "横向滑动表格以查看所有列。",
+  readerIntro: "这是供公司所有人查看的副本，显示分享时的对话内容。",
+  readerBy: (person: string, date: string) => `${person}于${date}分享`,
+  readerMessages: (n: number) => `${n} 条消息`,
+  readerFiles: (n: number) => `${n} 个文件`,
+  readerContinue: "使用这些消息的副本开始你自己的对话。共享副本不会改变。",
+  readerFileHeading: "此对话中的文件",
+  readerAudience: (title: string) =>
+    `来自共享对话“${title}”。公司所有人都可以打开此文件。`,
+  readerMore: "此共享对话的更多选项",
+  readerOriginal: "打开你的对话",
+  readerOriginalHint: "生成此副本的原始对话",
+  readerRemove: (person: string, date: string) =>
+    `${person}于${date}分享。公司将不再有人能在“公司共享”中打开此对话或其中的文件。`,
+  readerRemoved: (title: string) => `已从“公司共享”中移除“${title}”。`,
+  readerGone: "此对话已停止共享。",
+  readerGoneDetail: (person: string, date: string) =>
+    `${person}于${date}分享。此对话现已从“公司共享”中移除。`,
+  readerMissing: "找不到此共享对话。",
+  readerWrongLink: "链接可能有误。",
+  readerFailed: "无法加载此对话。",
+  readerDamaged: "无法显示此共享对话。仍可打开其中的文件。",
+  readerRetry: "重试",
   sharedConversations: "共享对话",
   sharedConversationCount: (count: number) => `${count} 个对话`,
   sharedConversationDescription: "同事与公司所有人共享的对话副本。",

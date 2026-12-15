@@ -168,16 +168,19 @@ export function FilesTabs({
 }
 
 function FolderPath({
+  library,
   place,
   folder,
 }: {
   place: Exclude<FilesPlace, "synths">;
   folder: string;
+  library?: LibraryList;
 }) {
   const { locale } = useI18n();
   const copy = workspaceFilesTranslations(locale);
   const parts = folder.split("/");
-  const root = place === "personal" ? copy.personal : copy.company;
+  const root =
+    library?.title ?? (place === "personal" ? copy.personal : copy.company);
   return (
     <nav aria-label={copy.folderPath}>
       <ol className="flex flex-wrap items-center gap-x-2 text-sm">
@@ -190,7 +193,11 @@ function FolderPath({
               />
             )}
             <Link
-              href={browserHref(place, parts.slice(0, index).join("/"))}
+              href={browserHref(
+                library ? "agent" : place,
+                parts.slice(0, index).join("/"),
+                { instance: library?.id },
+              )}
               aria-current={index === parts.length ? "location" : undefined}
               scroll={false}
               className="control-target flex items-center px-0.5 wrap-anywhere underline aria-[current=location]:font-semibold aria-[current=location]:no-underline"
@@ -204,7 +211,16 @@ function FolderPath({
   );
 }
 
+type LibraryList = {
+  add: ReactNode;
+  id: string;
+  title: string;
+  empty: ReactNode;
+  describe: (row: BrowserRow, day?: string) => ReactNode;
+  folderActions: (row: BrowserRow) => ReactNode;
+};
 type FileListProps = {
+  library?: LibraryList;
   place: Exclude<FilesPlace, "synths">;
   folder: string;
   folderIsPageHeading?: boolean;
@@ -235,6 +251,7 @@ type FileListProps = {
 };
 
 export function WorkspaceFilesList({
+  library,
   place,
   folder,
   folderIsPageHeading,
@@ -259,12 +276,12 @@ export function WorkspaceFilesList({
   const { t, locale } = useI18n();
   const copy = workspaceFilesTranslations(locale);
   const personal = place === "personal";
-  const root = personal ? copy.personal : copy.company;
+  const root = library?.title ?? (personal ? copy.personal : copy.company);
   const title = folder ? (folder.split("/").at(-1) ?? root) : root;
   const Heading = folderIsPageHeading ? "h1" : "h2";
   const ready = !loading && !failure && !notice && !missing;
   const { container, heading, view, save } = useBrowserHistory(
-    place,
+    library ? "agent:" + library.id : place,
     scope,
     folder,
     ready && !relatedPending,
@@ -387,7 +404,10 @@ export function WorkspaceFilesList({
       onScroll={(event) =>
         save({ scroll: event.currentTarget.scrollTop }, false)
       }
-      className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 sm:px-6"
+      className={cn(
+        "min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4",
+        !library && "px-4 sm:px-6",
+      )}
     >
       <Heading
         ref={heading}
@@ -399,11 +419,13 @@ export function WorkspaceFilesList({
       >
         {title}
       </Heading>
-      {folder && <FolderPath folder={folder} place={place} />}
-      <p className="text-muted-foreground flex items-center gap-2 pt-3 pb-2 text-sm">
-        <Audience aria-hidden className="size-4 shrink-0" />
-        {personal ? copy.personalAudience : copy.sharedAudience}
-      </p>
+      {folder && <FolderPath folder={folder} place={place} library={library} />}
+      {!library && (
+        <p className="text-muted-foreground flex items-center gap-2 pt-3 pb-2 text-sm">
+          <Audience aria-hidden className="size-4 shrink-0" />
+          {personal ? copy.personalAudience : copy.sharedAudience}
+        </p>
+      )}
 
       {notice ? (
         <div
@@ -442,7 +464,13 @@ export function WorkspaceFilesList({
       ) : (
         <>
           {!companion?.hideTools && (
-            <div className="flex min-w-0 items-center gap-2 pb-2">
+            <div
+              className={cn(
+                "flex min-w-0 items-center gap-2 pb-2",
+                library && "pt-2",
+              )}
+            >
+              {library?.add}
               <div className="relative min-w-0 flex-1">
                 <SearchIcon
                   className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 z-10 size-4 -translate-y-1/2"
@@ -520,6 +548,8 @@ export function WorkspaceFilesList({
                             {copy.clearSearch}
                           </Button>
                         </>
+                      ) : library && !folder ? (
+                        library.empty
                       ) : (
                         <>
                           <p className="font-semibold">
@@ -547,9 +577,16 @@ export function WorkspaceFilesList({
                   {visibleRows.map((row) => {
                     const folderRow = row.kind === "directory";
                     const rowFolder = parentFolder(row.path);
-                    const href = folderRow
-                      ? browserHref(place, row.path)
-                      : workspaceFileHref(place, rowFolder, row.path);
+                    const href = library
+                      ? browserHref("agent", folderRow ? row.path : folder, {
+                          instance: library.id,
+                        }) +
+                        (folderRow
+                          ? ""
+                          : "&file=" + encodeURIComponent(row.path))
+                      : folderRow
+                        ? browserHref(place, row.path)
+                        : workspaceFileHref(place, rowFolder, row.path);
                     const selected = !folderRow && filePath === row.path;
                     const kind =
                       copy.kinds[folderRow ? "folder" : fileKind(row.name)];
@@ -599,7 +636,13 @@ export function WorkspaceFilesList({
                             </span>
                           )}
                           <span className="text-muted-foreground block text-sm wrap-anywhere">
-                            {facts}
+                            {library && !folderRow ? (
+                              <>
+                                {kind} · {library.describe(row, day)}
+                              </>
+                            ) : (
+                              facts
+                            )}
                           </span>
                           {personal && !folderRow && row.shared && (
                             <span className="text-foreground flex min-w-0 items-start gap-1.5 text-sm wrap-anywhere">
@@ -625,10 +668,16 @@ export function WorkspaceFilesList({
                     );
                     const style = cn(
                       "control-target flex min-w-0 items-center gap-3 px-2 py-2.5",
+                      library && "py-2",
                       selected && "bg-accent border-primary border-l-2",
                     );
                     return (
-                      <li key={row.path}>
+                      <li
+                        key={row.path}
+                        className={
+                          library ? "flex items-center [&>a]:grow" : undefined
+                        }
+                      >
                         {row.accessible === false ||
                         (!folderRow && row.kind !== "file") ? (
                           <div className={style} aria-disabled>
@@ -637,8 +686,10 @@ export function WorkspaceFilesList({
                         ) : (
                           <Link
                             href={href}
+                            aria-label={library ? row.name : undefined}
                             scroll={false}
                             data-file-control={row.path}
+                            data-folder={folderRow || undefined}
                             className={cn(
                               style,
                               "hover:bg-muted focus-visible:outline-2",
@@ -665,6 +716,9 @@ export function WorkspaceFilesList({
                             {content}
                           </Link>
                         )}
+                        {folderRow &&
+                          row.accessible !== false &&
+                          library?.folderActions(row)}
                       </li>
                     );
                   })}

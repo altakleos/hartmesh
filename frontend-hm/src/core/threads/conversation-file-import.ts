@@ -164,7 +164,7 @@ export async function presentedImportFiles(
 }
 export async function importConversationFile(
   destination: ImportDestination,
-  source: ImportSource,
+  source: ImportSource | "personal",
   file: PresentedFile,
   operation: string,
   signal: AbortSignal,
@@ -172,9 +172,14 @@ export async function importConversationFile(
   const thread = encodeURIComponent(destination.threadId);
   const home = destination.instance;
   // A file does not go straight from one synth's conversation to another's.
-  if (home && source.instanceName && source.instanceId !== home.id)
+  if (
+    source !== "personal" &&
+    home &&
+    source.instanceName &&
+    source.instanceId !== home.id
+  )
     throw new Error("Unsupported file destination");
-  if (home && source.library !== undefined)
+  if (source !== "personal" && home && source.library !== undefined)
     return importedAttachment(
       await copyFromLibrary(
         home.id,
@@ -192,9 +197,13 @@ export async function importConversationFile(
     url,
     "POST",
     {
-      source_thread_id: source.thread_id,
-      source_run_id: file.run_id,
-      path: file.path,
+      ...(source === "personal"
+        ? { source: { kind: "my_file", path: file.path } }
+        : {
+            source_thread_id: source.thread_id,
+            source_run_id: file.run_id,
+            path: file.path,
+          }),
       ...(home
         ? { acknowledge_disclosure: true }
         : destination.newThread

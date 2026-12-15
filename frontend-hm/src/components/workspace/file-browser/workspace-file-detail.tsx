@@ -75,6 +75,8 @@ export function WorkspaceFileDetail({
   file,
   place,
   previewHref,
+  contentURL,
+  downloadControl,
   audience,
   onClose,
   onGlobalFailure,
@@ -88,11 +90,14 @@ export function WorkspaceFileDetail({
   previewVersion,
   working,
   allowKindActions = true,
+  secondaryHeading = false,
 }: {
   file: BrowserRow;
   place: Exclude<FilesPlace, "synths">;
   previewHref: string;
-  audience?: string | null;
+  audience?: ReactNode;
+  contentURL?: string;
+  downloadControl?: ReactNode;
   onClose: () => void;
   onGlobalFailure: (refusal: StorageRefusal) => void;
   actions?: (close: () => void) => ReactNode;
@@ -110,12 +115,14 @@ export function WorkspaceFileDetail({
   previewVersion?: string;
   working?: boolean;
   allowKindActions?: boolean;
+  secondaryHeading?: boolean;
 }) {
   const { t, locale } = useI18n();
   const copy = workspaceFilesTranslations(locale);
   const words = t.returnedFile;
   const { user } = useAuth();
   const heading = useRef<HTMLHeadingElement>(null);
+  const Heading = secondaryHeading ? "h2" : "h1";
   const defaultActionsTrigger = useRef<HTMLButtonElement>(null);
   const actionsTrigger = moreButton ?? defaultActionsTrigger;
   const [menu, setMenu] = useState(false);
@@ -133,13 +140,14 @@ export function WorkspaceFileDetail({
       kind === "video");
   const fileURL = personal ? urlOfMyFile : urlOfSharedFile;
   const url =
+    contentURL ??
     fileURL(file.path) + (previewVersion ? `?preview=${previewVersion}` : "");
   const text = useQuery({
     queryKey: [
       "workspace-file-preview",
       user?.id,
       user?.system_role,
-      place,
+      contentURL ?? place,
       file.path,
       file.modified,
       file.size,
@@ -176,7 +184,11 @@ export function WorkspaceFileDetail({
 
   useLayoutEffect(() => {
     heading.current?.focus({ preventScroll: true });
-  }, [file.path, previewVersion]);
+    if (contentURL && window.innerWidth >= 1024)
+      heading.current
+        ?.closest("section")
+        ?.scrollIntoView?.({ block: "nearest" });
+  }, [file.path, contentURL, previewVersion]);
 
   function closeMenu() {
     setMenu(false);
@@ -190,7 +202,10 @@ export function WorkspaceFileDetail({
         ? [words.unshowableSpreadsheet, words.downloadSpreadsheet]
         : kind === "slides"
           ? [words.unshowableSlides, words.downloadSlides]
-          : [words.unshowableFile, words.downloadFile];
+          : [
+              words.unshowableFile,
+              contentURL ? t.synths.library.device : words.downloadFile,
+            ];
 
   const dialogDescription = (
     <DialogDescription
@@ -213,7 +228,7 @@ export function WorkspaceFileDetail({
     >
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
         <div className="flex min-w-0 justify-between gap-3">
-          <h1
+          <Heading
             id="workspace-file-name"
             data-workspace-file-heading
             ref={heading}
@@ -221,7 +236,7 @@ export function WorkspaceFileDetail({
             className="min-w-0 text-lg font-semibold wrap-anywhere lg:text-xl"
           >
             {file.name}
-          </h1>
+          </Heading>
           <Button
             type="button"
             variant="ghost"
@@ -305,17 +320,19 @@ export function WorkspaceFileDetail({
         </div>
       </div>
       <div className="bg-background flex shrink-0 justify-end gap-2 border-t px-4 py-2 max-md:*:flex-1 sm:px-6">
-        <Button asChild>
-          <NativeDownloadLink
-            area={personal ? "files" : "shared"}
-            onGlobalFailure={onGlobalFailure}
-            href={fileURL(file.path, { download: true })}
-            download={file.name}
-          >
-            <DownloadIcon aria-hidden />
-            {t.files.download}
-          </NativeDownloadLink>
-        </Button>
+        {downloadControl ?? (
+          <Button asChild>
+            <NativeDownloadLink
+              area={personal ? "files" : "shared"}
+              onGlobalFailure={onGlobalFailure}
+              href={fileURL(file.path, { download: true })}
+              download={file.name}
+            >
+              <DownloadIcon aria-hidden />
+              {t.files.download}
+            </NativeDownloadLink>
+          </Button>
+        )}
         {hasMore && (
           <Dialog
             open={menu}
@@ -327,7 +344,12 @@ export function WorkspaceFileDetail({
             standaloneHistory
           >
             <DialogTrigger asChild>
-              <Button ref={actionsTrigger} variant="outline" type="button">
+              <Button
+                data-file-more
+                ref={actionsTrigger}
+                variant="outline"
+                type="button"
+              >
                 <EllipsisIcon aria-hidden />
                 {t.common.more}
               </Button>
@@ -365,7 +387,13 @@ export function WorkspaceFileDetail({
               {confirmation ? (
                 confirmation.body(closeMenu)
               ) : (
-                <div className="space-y-2">
+                <div
+                  className={
+                    contentURL
+                      ? "grid min-w-0 gap-2 [&>button]:h-auto [&>button]:justify-start [&>button]:text-left [&>button]:whitespace-normal"
+                      : "space-y-2"
+                  }
+                >
                   {hasKindActions && canReadSource && (
                     <Button
                       variant="outline"

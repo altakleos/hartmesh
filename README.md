@@ -171,7 +171,11 @@ After an operator closes a workspace, the next message confirms its original
 containment before preparing a replacement; uncertain cleanup keeps it unavailable.
 See [the file API](docs/AGENT_EXECUTION.md#direct-agent-file-writes). Open **Synths**
 for Conversations, Files and Assignments. The owner also has Settings for its brief,
-people, connections, memory and Telegram. Attachments save to their conversation’s folder. **From a conversation** in
+people, connections, memory and Telegram. In a synth's **Files** tab, choose **Library** or **My conversations**.
+Open a file to read it, download it or choose **More** for copies and other actions.
+Owners can use **Add** to upload files or create a folder, and **More → Edit** to
+edit library text. If another change arrives first, save your draft as a separate
+copy or discard it. Attachments save to their conversation’s folder. **From a conversation** in
 the attach menu copies a file presented in another chat. In a personal chat,
 you can also browse the agent conversations you are in. The composer shows the source
 conversation beside the attachment. You can also paste a conversation link
@@ -468,8 +472,8 @@ folder, including groups that contain a visible file. Entering a search loads th
 listings and search results each indicate when they reach their own limit.
 
 When storage is full, saving, sharing or uploading a file explains how to
-make room or get help. The attachment API can copy a file from your own files
-into a chat. Later edits to the original leave the attachment intact.
+make room or get help. Choose **Attach → From My files** to copy a file into a chat.
+In a synth conversation, check who can open the copy before confirming. Later edits to the original leave the attachment intact.
 
 To add a chat file to My files, choose **Save to My files**. In the developer workspace with
 managed Storage Spaces, choose **Spaces → your personal Space → files**, then
@@ -5083,6 +5087,8 @@ Anyone with access to Company shared can read the published messages and downloa
 If the published conversation cannot be read, its page lists the current contents of its folder in Company shared. Open **View current folder files** to browse the folder. For a recipient outside the company, use **Export** in the conversation header to download the transcript.
 
 ### Continue a shared conversation
+
+Shared conversations shows who shared each copy and when. Select a file count to jump to the files, open a file to read or download it, and go Back to return to the same row. The person who shared the copy can open the original from **More**. Administrators and publishers with removal permission can remove the copy there.
 
 Open a published conversation in Company shared. **Continue** names who will answer. You can continue an earlier publication with its original synth when you still have access and it is available. Otherwise, your ordinary assistant can answer. The new conversation includes the published messages and copies of files that are still shared. In a synth conversation the copies go into its working folder, which only its participants can open. Removing the publication later leaves your chat and saved copies available.
 

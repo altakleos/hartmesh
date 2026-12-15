@@ -1,29 +1,43 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Plus,
+  Upload,
+  FolderPlus,
+  Pencil,
+  FolderInput,
+  Trash2,
+  MessageSquare,
+  FilePenLine,
+} from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogTrigger,
   DialogContent,
   DialogFooter,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { BrowserView } from "@/components/workspace/file-browser/browser-view";
 import { useBrowserCopy } from "@/components/workspace/file-browser/copy";
 import { BrowserLocations } from "@/components/workspace/file-browser/locations";
+import { WorkspaceFileDetail } from "@/components/workspace/file-browser/workspace-file-detail";
+import {
+  WorkspaceFilesList,
+  displayFileDay,
+  fileKind,
+} from "@/components/workspace/file-browser/workspace-files-list";
 import { usePersonName } from "@/components/workspace/person-name";
 import {
   changeAgentFile,
   type AgentFileAction,
 } from "@/core/agent-instances/agent-files";
 import * as api from "@/core/agent-instances/api";
-import { dateText } from "@/core/agent-instances/dates";
 import { downloadAgentURL } from "@/core/agent-instances/file-reads";
 import {
   fileOutcome,
@@ -55,6 +69,7 @@ import {
 } from "@/core/file-areas/browser-protocol";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
+import { workspaceFilesTranslations } from "@/core/i18n/locales/workspace-files";
 import { StorageRequestError } from "@/core/spaces/api";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 
@@ -97,7 +112,7 @@ export function LibraryFiles({
   changed?: () => void;
 }) {
   const { user } = useAuth();
-  const router = useRouter();
+
   const words = useBrowserCopy();
   const protocol = useBrowserProtocol();
   const { t } = useI18n();
@@ -157,7 +172,69 @@ export function LibraryFiles({
     folder: path ?? "",
     enabled: writable,
   });
+  const library = t.synths.library;
+  const { locale } = useI18n();
+  const ownerName = usePersonName(instance.owner_id ?? "") ?? "…";
+  const positioned = useRef(false);
+  useEffect(() => {
+    if (
+      positioned.current ||
+      !files.data ||
+      new URLSearchParams(location.search).has("file")
+    )
+      return;
+    positioned.current = true;
+    const list = document.querySelector("[data-file-list-scroll]");
+    const rows = list?.querySelectorAll(
+      "[data-file-control]:not([data-folder])",
+    );
+    const last = rows?.[Math.min(rows.length, 3) - 1];
+    if (
+      ((last ?? list)?.getBoundingClientRect().bottom ?? 0) > window.innerHeight
+    ) {
+      document
+        .querySelector<HTMLElement>('[role="tablist"]')
+        ?.scrollIntoView?.({ block: "start" });
+      last?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [files.data]);
+  const [adding, setAdding] = useState(false);
+  const [selected, select] = useState<string | null>(() =>
+    new URLSearchParams(location.search).get("file"),
+  );
+  const [afterRemoval, focusRow] = useState<string>();
+  const [folderMenu, showFolderMenu] = useState<LibraryFile>();
+  useEffect(() => {
+    function restore() {
+      select(new URLSearchParams(location.search).get("file"));
+    }
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, []);
+  function showFile(next: string | null, replace = false) {
+    const u = new URL(location.href);
+    if (next) u.searchParams.set("file", next);
+    else u.searchParams.delete("file");
+    if (replace || !next) history.replaceState({}, "", u);
+    else history.pushState({}, "", u);
+    select(next);
+  }
   const [editor, setEditor] = useState<LibraryFile>();
+  const detail = useRef<HTMLDivElement>(null);
+  const returnToMenu = useRef<string | null>(null);
+  // The newly saved copy appears only after the directory refresh completes.
+  useEffect(() => {
+    if (editor || !selected || returnToMenu.current !== selected) return;
+    const button =
+      detail.current?.querySelector<HTMLButtonElement>("[data-file-more]");
+    if (!button) return;
+    const frame = requestAnimationFrame(() => {
+      if (!button.isConnected) return;
+      button.focus({ preventScroll: true });
+      returnToMenu.current = null;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [editor, selected, files.data]);
   const [checks, setChecks] = useState<{ id: string; file: string }[]>([]);
   const [uncertain, setUncertain] = useState<string>();
   function observe(id: string, file: string) {
@@ -206,6 +283,15 @@ export function LibraryFiles({
       signal.throwIfAborted();
       request.current = undefined;
       mine.current.settle();
+      if (change) {
+        const paths = Array.from(
+          document.querySelectorAll<HTMLElement>("[data-file-control]"),
+          (el) => el.dataset.fileControl,
+        );
+        const index = paths.indexOf(change.file.path);
+        focusRow(paths[index + 1] ?? paths[index - 1] ?? "");
+        showFile(null, true);
+      }
       close();
       refresh();
     } catch (failure) {
@@ -351,7 +437,15 @@ export function LibraryFiles({
           reader={reader}
           file={editor}
           editable={writable}
-          close={() => setEditor(undefined)}
+          existing={files.data?.files.map((row) => row.path) ?? []}
+          showCopy={(path) => {
+            returnToMenu.current = path;
+            showFile(path, true);
+          }}
+          close={() => {
+            returnToMenu.current ??= editor.path;
+            setEditor(undefined);
+          }}
           changed={refresh}
           observe={observe}
         />
@@ -390,7 +484,7 @@ export function LibraryFiles({
   if (!qualified || protocol.failed)
     return (
       <>
-        <p role="alert">{copy.listFailed(instance.name)}</p>
+        <p role="alert">{library.failed(instance.name)}</p>
         {locations}
       </>
     );
@@ -413,9 +507,9 @@ export function LibraryFiles({
   if (files.isError)
     return preserved(
       <>
-        <p role="alert">{copy.listFailed(instance.name)}</p>
+        <p role="alert">{library.failed(instance.name)}</p>
         <Button type="button" variant="outline" onClick={refresh}>
-          {t.agentInstances.refresh}
+          {workspaceFilesTranslations(locale).tryAgain}
         </Button>
       </>,
     );
@@ -440,6 +534,102 @@ export function LibraryFiles({
       ? !block
       : file.kind === "file" && !!user && file.saved_by === user.id);
 
+  const opened = rows.find(
+    (row) => row.kind === "file" && row.accessible && row.path === selected,
+  );
+  function menu(file: LibraryFile, done: () => void) {
+    return (
+      <>
+        {file.kind === "file" && (
+          <>
+            <Button
+              variant="outline"
+              disabled={
+                paused ||
+                !ceiling ||
+                !hasCeiling(user?.permissions, "threads:write")
+              }
+              onClick={() => {
+                done();
+                setCopying(file);
+              }}
+            >
+              <MessageSquare aria-hidden />
+              {t.synths.library.copyToConversation}
+            </Button>
+            <CopyToMyFilesButton
+              onCopied={done}
+              source={{
+                kind: "synth_library",
+                instance_id: instance.id,
+                path: file.path,
+              }}
+            />
+          </>
+        )}
+        {writable &&
+          file.kind === "file" &&
+          protocol.supports("agent", "text") &&
+          ["text", "csv"].includes(fileKind(file.name)) && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                done();
+                returnToMenu.current = null;
+                setEditor(file);
+              }}
+            >
+              <Pencil aria-hidden />
+              {library.edit}
+            </Button>
+          )}
+        {writable && (
+          <>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setName(file.name);
+                done();
+                setError(undefined);
+                setChange({ file, action: "rename" });
+              }}
+            >
+              <FilePenLine aria-hidden />
+              {library.rename}
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setName("");
+                done();
+                setError(undefined);
+                setChange({ file, action: "move" });
+              }}
+            >
+              <FolderInput aria-hidden />
+              {library.move}
+            </Button>
+          </>
+        )}
+        {(owner ? ceiling : file.saved_by === user?.id && ceiling) &&
+          (owner || file.kind === "file") && (
+            <Button
+              variant="outline"
+              className="text-destructive mt-2 border-t"
+              disabled={!mayRemove(file)}
+              onClick={() => {
+                done();
+                setError(undefined);
+                setChange({ file, action: "remove" });
+              }}
+            >
+              <Trash2 aria-hidden />
+              {library.remove}
+            </Button>
+          )}
+      </>
+    );
+  }
   return (
     <section
       className="space-y-4"
@@ -462,64 +652,34 @@ export function LibraryFiles({
       }}
     >
       {notices}
-      <BrowserView
-        area="agent"
-        title={instance.name}
-        audience={
-          instance.sharing === "shared"
-            ? t.synths.library.note(instance.name)
-            : ""
+      <div
+        className={
+          opened ? "grid min-w-0 lg:grid-cols-[400px_minmax(0,1fr)]" : ""
         }
-        empty={t.synths.library.empty}
-        tools={
-          <>
-            {owner && instance.sharing === "shared" && (
-              <p className="text-muted-foreground text-sm">
-                {t.synths.library.ownerNote}
-              </p>
-            )}
-            <Button
-              type="button"
-              variant="outline"
-              disabled={files.isFetching}
-              onClick={refresh}
-            >
-              {t.agentInstances.refresh}
-            </Button>
-            {instance.working && <p>{copy.listLive(instance.name)}</p>}
-            {paused ? (
-              <p>{pausedRefusal(t, reader)}</p>
-            ) : block ? (
-              <AgentAvailabilityNotice instance={instance} block={block} />
-            ) : writable ? (
-              <div className="space-y-3">
-                <p className="text-sm [overflow-wrap:anywhere]">
-                  {words.drop([instance.name, path].filter(Boolean).join("/"))}
-                </p>
-                <div className="flex gap-2">
-                  <Button type="button" onClick={() => input.current?.click()}>
-                    {words.upload}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => {
-                      request.current = undefined;
-                      setName("");
-                      setError(undefined);
-                      setCreating(true);
-                    }}
-                  >
-                    {copy.newFolder}
-                  </Button>
-                </div>
+      >
+        <div className={opened ? "hidden min-w-0 lg:block" : "min-w-0"}>
+          <p className="text-muted-foreground text-sm wrap-anywhere">
+            {instance.sharing !== "shared"
+              ? library.privateNote
+              : owner
+                ? library.note(instance.name)
+                : library.readerNote(instance.name, ownerName)}
+          </p>
+          {instance.working && <p>{copy.listLive(instance.name)}</p>}
+          {paused ? (
+            <p>{pausedRefusal(t, reader)}</p>
+          ) : block ? (
+            <AgentAvailabilityNotice instance={instance} block={block} />
+          ) : (
+            writable && (
+              <>
                 {drag && (
                   <p role="status">{words.drop(instance.name + "/" + path)}</p>
                 )}
                 <input
                   ref={input}
                   id={inputId}
-                  className="sr-only"
+                  hidden
                   type="file"
                   multiple
                   aria-label={copy.choose}
@@ -528,135 +688,188 @@ export function LibraryFiles({
                     event.target.value = "";
                   }}
                 />
-              </div>
-            ) : null}
-            {transferRows(
-              rowTransfers.filter(
-                (row) =>
-                  row.status !== "saved" ||
-                  !rows.some((file) => file.path === row.result?.path),
-              ),
-              !writable,
-            )}
-          </>
-        }
-        folder={path}
-        instance={instance.id}
-        scope={JSON.stringify(key)}
-        rows={rows}
-        truncated={files.data.truncated}
-        navigate={(next) =>
-          router.push(browserHref("agent", next, { instance: instance.id }), {
-            scroll: false,
-          })
-        }
-        hrefFor={(row) =>
-          row.kind === "file" && !protocol.supports("agent", "text")
-            ? agentBrowserURL(instance.id, "content", row.path)
-            : ""
-        }
-        open={(row) => {
-          const file = fileOf(row);
-          if (file?.accessible) setEditor(file);
+              </>
+            )
+          )}
+          {transferRows(
+            rowTransfers.filter(
+              (row) =>
+                row.status !== "saved" ||
+                !rows.some((file) => file.path === row.result?.path),
+            ),
+            !writable,
+          )}
+
+          <div className="min-w-0">
+            <WorkspaceFilesList
+              place="personal"
+              folder={path}
+              scope={JSON.stringify(key)}
+              files={rows}
+              filePath={opened?.path ?? null}
+              limit={files.data.truncated ? files.data.files.length : null}
+              loading={false}
+              missing={false}
+              retry={refresh}
+              openFile={(next) => showFile(next)}
+              focusAfterRemove={afterRemoval}
+              onRemovalFocus={() => focusRow(undefined)}
+              library={{
+                id: instance.id,
+                title: library.switch,
+                add: writable && !paused && !block && (
+                  <Dialog open={adding} onOpenChange={setAdding}>
+                    <DialogTrigger asChild>
+                      <Button variant="outline" className="px-2">
+                        <Plus aria-hidden />
+                        {library.add}
+                      </Button>
+                    </DialogTrigger>
+                    <DialogContent aria-describedby={undefined}>
+                      <DialogTitle>{library.addTitle}</DialogTitle>
+                      <Button
+                        variant="ghost"
+                        className="h-auto justify-start text-left whitespace-normal"
+                        onClick={() => {
+                          input.current?.click();
+                          setAdding(false);
+                        }}
+                      >
+                        <Upload aria-hidden />
+                        <span>
+                          {library.upload}
+                          <span className="text-muted-foreground block text-sm">
+                            {library.uploadHint}
+                          </span>
+                        </span>
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        className="justify-start"
+                        onClick={() => {
+                          setAdding(false);
+                          request.current = undefined;
+                          setName("");
+                          setError(undefined);
+                          setCreating(true);
+                        }}
+                      >
+                        <FolderPlus aria-hidden />
+                        {copy.newFolder}
+                      </Button>
+                      {instance.sharing === "shared" && (
+                        <p className="text-muted-foreground text-sm wrap-anywhere">
+                          {library.folderHint(instance.name)}
+                        </p>
+                      )}
+                    </DialogContent>
+                  </Dialog>
+                ),
+                empty: (
+                  <>
+                    <p className="font-semibold">{library.empty}</p>
+                    <p>
+                      {owner
+                        ? library.addHint(instance.name)
+                        : library.readerEmpty(ownerName)}
+                    </p>
+                  </>
+                ),
+                describe: (row, day) => {
+                  const file = fileOf(row);
+                  const original = savedAt.get(row.path);
+                  return (
+                    file && (
+                      <>
+                        <LibraryOrigin
+                          file={file}
+                          name={instance.name}
+                          day={day}
+                        />
+                        {original && (
+                          <span role="status">
+                            {original === file.name
+                              ? copy.saved(instance.name)
+                              : copy.savedAs(file.name)}
+                          </span>
+                        )}
+                      </>
+                    )
+                  );
+                },
+                folderActions: (row) =>
+                  writable && (
+                    <Button
+                      variant="ghost"
+                      onClick={() => showFolderMenu(fileOf(row))}
+                    >
+                      {t.common.more}
+                    </Button>
+                  ),
+              }}
+            />
+          </div>
+        </div>
+        {opened && (
+          <div
+            ref={detail}
+            className="bg-background flex min-w-0 flex-col max-lg:fixed max-lg:inset-0 max-lg:z-40 lg:sticky lg:top-0 lg:h-[calc(100dvh-10rem)] lg:border-l"
+          >
+            <Button
+              variant="ghost"
+              className="justify-start lg:hidden"
+              onClick={() => showFile(null)}
+            >
+              ‹ {instance.name}
+            </Button>
+            <WorkspaceFileDetail
+              key={opened.path}
+              place="shared"
+              file={opened}
+              contentURL={agentBrowserURL(instance.id, "content", opened.path)}
+              previewHref={agentBrowserURL(instance.id, "content", opened.path)}
+              onClose={() => showFile(null)}
+              onGlobalFailure={refresh}
+              audience={
+                instance.sharing === "shared" ? (
+                  <LibraryOrigin name={instance.name} file={opened} detail />
+                ) : (
+                  library.privateNote
+                )
+              }
+              notice={
+                downloadError?.path === opened.path && (
+                  <p role="alert">
+                    {lostAccess(downloadError.error)
+                      ? words.downloadDenied(opened.name)
+                      : words.downloadFailed(opened.name)}
+                  </p>
+                )
+              }
+              downloadControl={
+                <Button
+                  disabled={!!downloading}
+                  onClick={() => void download(opened)}
+                >
+                  {t.common.download}
+                </Button>
+              }
+              actions={(done) => menu(opened, done)}
+            />
+          </div>
+        )}
+      </div>
+      <Dialog
+        open={!!folderMenu}
+        onOpenChange={(open) => {
+          if (!open) showFolderMenu(undefined);
         }}
-        rowStatus={(file) => {
-          const original = savedAt.get(file.path);
-          return original ? (
-            <p role="status">
-              {original === file.name
-                ? copy.saved(instance.name)
-                : copy.savedAs(file.name)}
-            </p>
-          ) : null;
-        }}
-        describe={(row) => {
-          const file = fileOf(row);
-          return file?.kind === "file" ? (
-            <LibraryOrigin file={file} name={instance.name} />
-          ) : null;
-        }}
-        actions={(row) => {
-          const file = fileOf(row);
-          if (!file) return null;
-          return (
-            <>
-              {file.kind === "file" && (
-                <>
-                  <Button
-                    variant="outline"
-                    disabled={!!downloading}
-                    onClick={() => void download(file)}
-                  >
-                    {t.common.download}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    disabled={
-                      paused ||
-                      !ceiling ||
-                      !hasCeiling(user?.permissions, "threads:write")
-                    }
-                    onClick={() => setCopying(file)}
-                  >
-                    {t.synths.library.copyToConversation}
-                  </Button>
-                  <CopyToMyFilesButton
-                    source={{
-                      kind: "synth_library",
-                      instance_id: instance.id,
-                      path: file.path,
-                    }}
-                  />
-                </>
-              )}
-              {writable && (
-                <>
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      setName(file.name);
-                      setError(undefined);
-                      setChange({ file, action: "rename" });
-                    }}
-                  >
-                    {t.common.rename}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      setName("");
-                      setError(undefined);
-                      setChange({ file, action: "move" });
-                    }}
-                  >
-                    {copy.move}
-                  </Button>
-                </>
-              )}
-              {(owner ? ceiling : file.saved_by === user?.id && ceiling) &&
-                (owner || file.kind === "file") && (
-                  <Button
-                    variant="outline"
-                    disabled={!mayRemove(file)}
-                    onClick={() => {
-                      setError(undefined);
-                      setChange({ file, action: "remove" });
-                    }}
-                  >
-                    {t.common.delete}
-                  </Button>
-                )}
-              {downloadError?.path === file.path && (
-                <p role="alert">
-                  {lostAccess(downloadError.error)
-                    ? words.downloadDenied(file.name)
-                    : words.downloadFailed(file.name)}
-                </p>
-              )}
-            </>
-          );
-        }}
-      />
+      >
+        <DialogContent aria-describedby={undefined}>
+          <DialogTitle>{folderMenu?.name}</DialogTitle>
+          {folderMenu && menu(folderMenu, () => showFolderMenu(undefined))}
+        </DialogContent>
+      </Dialog>
       {copying && (
         <CopyToConversation
           instance={instance}
@@ -679,10 +892,17 @@ export function LibraryFiles({
                 ? t.common.rename
                 : change?.action === "move"
                   ? copy.move
-                  : t.common.delete}
+                  : library.deleteTitle}
           </DialogTitle>
           {change?.action === "remove" ? (
-            <p>{copy.deleteConfirm(change.file.name)}</p>
+            <>
+              <p className="font-semibold wrap-anywhere">{change.file.name}</p>
+              <p>
+                {instance.sharing === "shared"
+                  ? library.deleteLibrary(instance.name)
+                  : library.deletePrivate}
+              </p>
+            </>
           ) : (
             <>
               <label htmlFor={`${inputId}-name`}>
@@ -739,34 +959,34 @@ export function LibraryFiles({
   );
 }
 
-/** Who put a file there, and when; the synth where nobody did. */
-function LibraryOrigin({ file, name }: { file: LibraryFile; name: string }) {
+function LibraryOrigin({
+  file,
+  name,
+  day,
+  detail,
+}: {
+  file: LibraryFile;
+  name: string;
+  day?: string;
+  detail?: boolean;
+}) {
   const { t, locale } = useI18n();
-  const copy = t.synths.library;
   const person = usePersonName(file.saved_by ?? "", true) ?? "…";
-  if (!file.saved_by)
-    return (
-      <span>
-        {copy.madeBy(
-          name,
-          dateText(new Date(file.modified * 1000).toISOString(), locale),
-        )}
-      </span>
+  const copy = t.synths.library;
+  const date =
+    day ??
+    displayFileDay(
+      new Date(file.modified * 1000),
+      locale,
+      workspaceFilesTranslations(locale),
     );
-  const date = dateText(file.saved_at ?? null, locale);
+  if (detail && file.saved_by) return <>{copy.audience(name, person, date)}</>;
   return (
-    <span>
-      {file.source_kind === "conversation"
-        ? copy.savedFromConversation(person, date)
-        : file.source_kind === "assignment"
-          ? copy.savedFromAssignment(person, date)
-          : file.source_kind === "before-upgrade"
-            ? copy.savedFromBeforeUpgrade(person, date)
-            : copy.addedBy(person, date)}
-    </span>
+    <>
+      {file.saved_by ? copy.by(person) : copy.made(name)} · {date}
+    </>
   );
 }
-
 function CopyToConversation({
   instance,
   reader,

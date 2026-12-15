@@ -15,6 +15,12 @@ import {
   type Route,
 } from "@playwright/test";
 
+import {
+  observeLibraryWrites,
+  libraryBody,
+  multipartWrite,
+} from "../e2e/utils/library-body";
+
 import { agent, MOCK_THREAD_ID, setupAgents } from "./utils/compose-agents";
 
 let child: ChildProcess;
@@ -135,6 +141,7 @@ async function wire(
   page: Page,
   intercept: (route: Route, url: string) => Promise<void>,
 ) {
+  await observeLibraryWrites(page);
   // Only page chrome and chat history use the shared fixture. Every tested
   // file read, write and status response uses the gateway's real SQL and Home.
   const state = await setupAgents(page, {
@@ -175,7 +182,9 @@ async function files(page: Page) {
     `/workspace/instances?instance=${gateway.instance}&tab=files`,
     { waitUntil: "domcontentloaded" },
   );
-  await expect(page.getByRole("button", { name: "New folder" })).toBeVisible({
+  await expect(
+    page.getByRole("button", { name: "Add", exact: true }),
+  ).toBeVisible({
     timeout: 30_000,
   });
 }
@@ -220,16 +229,17 @@ test("checking an unanswered folder creation leaves current files in place", asy
     }
   });
   await files(page);
-  await page
-    .getByRole("button", { name: "More actions for current.txt" })
-    .click();
+  await page.getByRole("link", { name: "current.txt" }).click();
+  await page.locator("[data-file-more]").click();
   const row = page.getByRole("dialog");
   await expect(row).toBeVisible();
   // The owner renames and deletes the files of the library.
   await expect(row.getByRole("button", { name: "Rename" })).toBeVisible();
   await expect(row.getByRole("button", { name: "Delete" })).toBeVisible();
   await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Close this file" }).click();
   for (const [index, folder] of ["first-folder", "second-folder"].entries()) {
+    await page.getByRole("button", { name: "Add", exact: true }).click();
     await page.getByRole("button", { name: "New folder", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("textbox").fill(folder);
@@ -260,6 +270,9 @@ test("checks completed chat and Files uploads, folder creation and edits through
     const sent = route.request();
     const response = await route.fetch({
       url,
+      ...(sent.method() === "PUT"
+        ? { postData: await libraryBody(page, sent) }
+        : {}),
       headers: { ...sent.headers(), ...cookie },
     });
     expect(response.ok(), await response.text()).toBeTruthy();
@@ -289,12 +302,15 @@ test("checks completed chat and Files uploads, folder creation and edits through
   await page.locator('input[type="file"]').first().setInputFiles(upload);
   await expect.poll(() => checks.length).toBe(2);
   expect((await stored(request, "browser.txt")).text).toBe("observed");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
   await page.getByRole("button", { name: "New folder" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("textbox").fill("browser-folder");
   await dialog.getByRole("button", { name: "Create" }).click();
   await expect(page.getByText("The change was completed.")).toBeVisible();
-  await page.getByRole("button", { name: "browser.txt", exact: true }).click();
+  await page.getByRole("link", { name: "browser.txt", exact: true }).click();
+  await page.locator("[data-file-more]").click();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
   await dialog.getByRole("textbox").fill("edited");
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(dialog).toBeHidden();
@@ -316,7 +332,7 @@ test("a check can see no record while the first upload is committing, then recov
       writes++;
       mutation = request.put(url, {
         headers: cookie,
-        data: sent.postDataBuffer()!,
+        data: await libraryBody(page, sent),
       });
       const waiting = await request.get(gateway.origin + "/test/intent", {
         headers: cookie,
@@ -436,6 +452,7 @@ test("a Home upload survives leaving Files and a Gateway process restart", async
     const sent = route.request();
     if (sent.method() === "PUT") {
       const committed = await route.fetch({
+        postData: await libraryBody(page, sent),
         url,
         headers: { ...sent.headers(), ...cookie },
       });
@@ -495,9 +512,11 @@ test("a clean chat refusal supports a deliberate fresh upload; an unconfirmed nu
   const reads: string[] = [];
   await wire(page, async (route, url) => {
     const sent = route.request();
+    const multipart = await multipartWrite(page, sent);
     const response = await route.fetch({
       url,
-      headers: { ...sent.headers(), ...cookie },
+      ...multipart,
+      headers: { ...sent.headers(), ...multipart.headers, ...cookie },
     });
     if (sent.method() === "POST") {
       writes.push(new URL(url).searchParams.get("operation_id")!);
