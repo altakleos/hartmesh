@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "@rstest/core";
 
 import { enUS, zhCN } from "@/core/i18n/locales";
+import { workspaceFilesTranslations } from "@/core/i18n/locales/workspace-files";
 import { loadTranslations } from "@/core/i18n/translations";
 
 describe("core copy loading", () => {
@@ -20,6 +21,17 @@ describe("core copy loading", () => {
     );
     expect(english.pages.appName).toBe("Acme Assist");
     expect(english.workspace.about).toBe("About Acme Assist");
+  });
+
+  it("keeps file names and sizes consistent across chat and the file browser", () => {
+    expect(enUS.files.title).toBe(workspaceFilesTranslations("en-US").personal);
+    expect(zhCN.files.title).toBe(workspaceFilesTranslations("zh-CN").personal);
+    expect(enUS.files.smallSize).toBe(
+      workspaceFilesTranslations("en-US").smallSize,
+    );
+    expect(zhCN.files.smallSize).toBe(
+      workspaceFilesTranslations("zh-CN").smallSize,
+    );
   });
 
   it("names the product HartMesh when the deployment names nothing", () => {
