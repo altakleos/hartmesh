@@ -430,7 +430,13 @@ function ScopedSynthList() {
         </div>
       ) : (
         <div className="flex min-h-(--control-target-size) items-center justify-between gap-2">
-          <h2 className="text-lg leading-6 font-semibold">{copy.mine}</h2>
+          <h2
+            ref={heading}
+            tabIndex={-1}
+            className="text-lg leading-6 font-semibold"
+          >
+            {copy.mine}
+          </h2>
           {canSelect && (
             <Button
               ref={startSelection}
@@ -651,6 +657,7 @@ function ScopedSynthList() {
           synths={sharing}
           onClose={() => setSharing(null)}
           returnFocus={shareSelection}
+          focusAfterChange={heading}
           changed={() => {
             leaveSelection(false);
             refresh();
