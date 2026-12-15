@@ -1,9 +1,12 @@
-import { expect, rs, test } from "@rstest/core";
-import { fireEvent, render } from "@testing-library/react";
+import { afterEach, expect, rs, test } from "@rstest/core";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 
 import { ScheduledTaskScheduleInput } from "@/components/workspace/scheduled-task-schedule-input";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
+import { zhCN } from "@/core/i18n/locales/zh-CN";
+
+afterEach(cleanup);
 
 test.each([
   [
@@ -95,3 +98,30 @@ test("a stored unsupported timezone keeps its one-time schedule visible for repa
     timezone: "Removed/Zone",
   });
 });
+
+for (const [locale, t, frequency, zone] of [
+  ["en-US", enUS, "Repeat", "Timezone"],
+  ["zh-CN", zhCN, "重复方式", "时区"],
+] as const) {
+  test(`frequency and time zone have accessible names in ${locale}`, () => {
+    const view = render(
+      <I18nContext.Provider value={{ locale, t, setLocale: () => undefined }}>
+        <ScheduledTaskScheduleInput
+          initial={{
+            schedule_type: "cron",
+            schedule_spec: { cron: "0 8 * * *" },
+            timezone: "UTC",
+          }}
+          onChange={rs.fn()}
+        />
+      </I18nContext.Provider>,
+    );
+    expect(view.getByRole("combobox", { name: frequency })).toBe(
+      view.getByTestId("schedule-preset"),
+    );
+    expect(view.getByRole("combobox", { name: zone })).toBe(
+      view.getByTestId("schedule-timezone"),
+    );
+    view.unmount();
+  });
+}

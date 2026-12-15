@@ -249,7 +249,11 @@ export function ScheduledTaskScheduleInput({
             value={preset}
             onValueChange={(v) => changePreset(v as CronPreset)}
           >
-            <SelectTrigger className="w-full" data-testid="schedule-preset">
+            <SelectTrigger
+              className="w-full"
+              aria-label={labels.preset.label}
+              data-testid="schedule-preset"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -362,7 +366,11 @@ export function ScheduledTaskScheduleInput({
           setTimezone(value);
         }}
       >
-        <SelectTrigger className="w-full" data-testid="schedule-timezone">
+        <SelectTrigger
+          className="w-full"
+          aria-label={labels.fields.timezone}
+          data-testid="schedule-timezone"
+        >
           <SelectValue>
             {hasDeviceDefault && validTimezone ? timezone : undefined}
           </SelectValue>
