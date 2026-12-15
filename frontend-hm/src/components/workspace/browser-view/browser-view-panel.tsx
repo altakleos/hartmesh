@@ -421,7 +421,7 @@ export function BrowserViewPanel({
           <XIcon />
         </Button>
       </header>
-      <main className="relative flex min-h-0 grow flex-col overflow-hidden bg-neutral-950">
+      <div className="relative flex min-h-0 grow flex-col overflow-hidden bg-neutral-950">
         <div
           ref={stageRef}
           className="relative min-h-0 grow bg-neutral-900"
@@ -458,7 +458,7 @@ export function BrowserViewPanel({
             </div>
           )}
         </div>
-      </main>
+      </div>
     </div>
   );
 }

@@ -56,6 +56,9 @@ Services use the pictures, setup instructions and help supplied by the installat
 
 Appearance keeps the light or dark choice and language in this browser. Named themes can follow an account across browsers when the catalogue offers more than one. The shipped palette is the current look.
 
+Each workspace page has one main landmark. The workspace navigation landmark
+includes New chat, recent chats and the account menu.
+
 The workspace starts in light mode. Settings → Appearance lets you choose light,
 dark, or the device setting, and set the browser language. The language and
 theme category use full-height native menus. Account shows how you sign in and

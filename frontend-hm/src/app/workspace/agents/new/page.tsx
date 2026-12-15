@@ -333,7 +333,7 @@ export default function NewAgentPage() {
     return (
       <div className="flex size-full flex-col">
         {header}
-        <main className="flex flex-1 flex-col items-center justify-center px-4">
+        <div className="flex flex-1 flex-col items-center justify-center px-4">
           <div className="w-full max-w-sm space-y-8">
             <div className="space-y-3 text-center">
               <div className="bg-primary/10 mx-auto flex h-14 w-14 items-center justify-center rounded-full">
@@ -372,7 +372,7 @@ export default function NewAgentPage() {
               </Button>
             </div>
           </div>
-        </main>
+        </div>
       </div>
     );
   }
@@ -383,7 +383,7 @@ export default function NewAgentPage() {
         <div className="flex size-full flex-col">
           {header}
 
-          <main className="flex min-h-0 flex-1 flex-col">
+          <div className="flex min-h-0 flex-1 flex-col">
             {showSaveHint ? (
               <div className="px-4 pt-4">
                 <div className="mx-auto w-full max-w-(--container-width-md)">
@@ -447,7 +447,7 @@ export default function NewAgentPage() {
                 )}
               </div>
             </div>
-          </main>
+          </div>
         </div>
       </ArtifactsProvider>
     </ThreadContext.Provider>
