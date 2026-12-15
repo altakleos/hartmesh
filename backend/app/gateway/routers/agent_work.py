@@ -6,7 +6,8 @@ from app.gateway.authz import require_permission
 from app.gateway.routers.agent_instances import InstanceRoute, _service
 from app.gateway.routers.spaces import _actor
 from app.gateway.stored_sources import with_sources
-from deerflow.agent_instances.work import AgentWork
+from deerflow.agent_instances.contract import AgentConflict
+from deerflow.agent_instances.work import AgentWork, WorkRevisionConflict
 from deerflow.agent_instances.work_contract import DelegateWork, WorkCommand
 from deerflow.agent_instances.work_execution_contract import ActivateWork
 from deerflow.utils.file_io import run_file_io
@@ -116,7 +117,11 @@ async def command_work(instance_id: str, work_id: str, body: WorkCommand, reques
 
     work, actor = AgentWork(await _service(request)), await _actor(request)
     can_stop = await run_cancel_allowed(request)
-    result = await work.command(actor=actor, instance_id=instance_id, work_id=work_id, request=body, can_stop=can_stop)
+    try:
+        result = await work.command(actor=actor, instance_id=instance_id, work_id=work_id, request=body, can_stop=can_stop)
+    except WorkRevisionConflict as exc:
+        # The web page needs a distinct reason. Other callers retain their conflict recovery semantics.
+        raise AgentConflict(str(exc), reason="work-changed") from exc
     if can_stop and body.action in {"stop", "edit", "cancel"}:
         await dispatch_work_stop(request, work, actor=actor, instance_id=instance_id, work_id=work_id, expected_attempt_id=body.attempt_id if body.action == "stop" else None)
     return result

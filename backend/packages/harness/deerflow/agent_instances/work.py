@@ -26,6 +26,10 @@ def _date(value):
     return value.replace(tzinfo=UTC).isoformat() if value.tzinfo is None else value.astimezone(UTC).isoformat()
 
 
+class WorkRevisionConflict(AgentConflict):
+    """The caller acted on an outdated work or assignment revision."""
+
+
 class AgentWork:
     def __init__(self, agents):
         self.agents = agents
@@ -555,7 +559,7 @@ class AgentWork:
                 if admission is not None:
                     await admission(session)
                 if row.revision != request.expected_revision or row.assignment_revision != request.expected_assignment_revision or row.revision >= 2147483647:
-                    raise AgentConflict("Work changed; reload before acting", reason="work-changed")
+                    raise WorkRevisionConflict("Work changed; reload before acting")
                 active_attempt = await session.scalar(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.work_id == row.id, AgentWorkAttemptRow.status.in_(UNRESOLVED)))
                 if request.action == "stop" and (active_attempt is None or active_attempt.id != request.attempt_id or active_attempt.status not in {"starting", "running"}):
                     raise Refusal("There is no running attempt to stop", reason="no-running-attempt", status=409)
