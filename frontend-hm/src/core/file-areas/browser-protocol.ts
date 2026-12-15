@@ -22,7 +22,10 @@ export function browserOperations(features: FeaturesResponse) {
       personal: protocol.operations?.personal,
       shared: Array.isArray(protocol.operations?.shared)
         ? protocol.operations.shared.filter(
-            (operation) => operation === "select" || operation === "folder",
+            (operation) =>
+              operation === "select" ||
+              operation === "folder" ||
+              operation === "remove",
           )
         : [],
       agent: [],
@@ -31,10 +34,14 @@ export function browserOperations(features: FeaturesResponse) {
   return protocol.operations;
 }
 export function useBrowserProtocol() {
-  const result = useFeatures(browserOperations);
+  const result = useFeatures((features) => ({
+    ...browserOperations(features),
+    ordinary: features.file_browser?.storage_mode === "ordinary",
+  }));
   return {
     settled: !result.isPending,
     failed: result.isError,
+    ordinary: result.data?.ordinary === true,
     supports: (source: BrowserArea, operation: string) =>
       !result.isError &&
       Array.isArray(result.data?.[source]) &&

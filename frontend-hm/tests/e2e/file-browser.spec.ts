@@ -469,6 +469,18 @@ test("Chinese details preserve keyboard focus and full names in forced colors", 
     reducedMotion: "reduce",
   });
   await setup(page, ["报告.txt"]);
+  await page.route("**/api/file-browser/v1/personal/selection?**", (route) => {
+    const path = new URL(route.request().url()).searchParams.get("path");
+    expect(path).toBe("报告.txt");
+    return route.fulfill({
+      json: {
+        ...makeFile("报告.txt"),
+        kind: "file",
+        revision: "a".repeat(64),
+        shared: null,
+      },
+    });
+  });
   await page.goto("/workspace/files?view=browser");
   await expect(page).toHaveTitle("文件 - HartMesh");
   const bar = page.locator("header").filter({

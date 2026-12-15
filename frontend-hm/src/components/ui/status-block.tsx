@@ -1,4 +1,9 @@
-import { CircleCheckIcon, OctagonXIcon, TriangleAlertIcon } from "lucide-react";
+import {
+  CircleCheckIcon,
+  OctagonXIcon,
+  TriangleAlertIcon,
+  UsersIcon,
+} from "lucide-react";
 import { type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
@@ -7,6 +12,7 @@ const states = {
   incomplete: { Icon: TriangleAlertIcon, color: "bg-warn-bg text-warn" },
   failed: { Icon: OctagonXIcon, color: "bg-bad-bg text-bad" },
   kept: { Icon: CircleCheckIcon, color: "bg-ok-bg text-ok" },
+  shared: { Icon: UsersIcon, color: "bg-accent text-foreground" },
 };
 
 export function StatusBlock({

@@ -40,6 +40,7 @@ export interface SharedFileInfo {
   can_remove: boolean;
   /** Omitted only by older Gateways; null denotes an operator-placed file. */
   publication_id?: string | null;
+  replaced_publication_id?: string;
   /** Revision returned for the physical copy created by this publish. */
   revision?: string;
 }
@@ -114,6 +115,7 @@ export async function listSharedFiles(
 export async function removeSharedFile(
   path: string,
   publicationId?: string | null,
+  signal?: AbortSignal,
 ): Promise<void> {
   const precondition =
     publicationId === undefined
@@ -121,6 +123,7 @@ export async function removeSharedFile(
       : `?expected_publication_id=${encodeURIComponent(publicationId ?? "")}`;
   const response = await fetch(`${urlOfSharedFile(path)}${precondition}`, {
     method: "DELETE",
+    signal,
   });
   if (!response.ok) {
     const failure = await readFileAreaFailure(

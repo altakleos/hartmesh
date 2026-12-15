@@ -81,6 +81,7 @@ export function WorkspaceFileDetail({
   confirmation,
   onActionsDismiss,
   onActionsCloseAutoFocus,
+  moreButton,
   notice,
   working,
   allowKindActions = true,
@@ -88,7 +89,7 @@ export function WorkspaceFileDetail({
   file: BrowserRow;
   place: Exclude<FilesPlace, "synths">;
   previewHref: string;
-  audience?: string;
+  audience?: string | null;
   onClose: () => void;
   onGlobalFailure: (refusal: StorageRefusal) => void;
   actions?: (close: () => void) => ReactNode;
@@ -99,6 +100,7 @@ export function WorkspaceFileDetail({
   };
   onActionsDismiss?: () => void;
   onActionsCloseAutoFocus?: (event: Event) => void;
+  moreButton?: React.RefObject<HTMLButtonElement | null>;
   notice?: ReactNode;
   working?: boolean;
   allowKindActions?: boolean;
@@ -108,7 +110,8 @@ export function WorkspaceFileDetail({
   const words = t.returnedFile;
   const { user } = useAuth();
   const heading = useRef<HTMLHeadingElement>(null);
-  const actionsTrigger = useRef<HTMLButtonElement>(null);
+  const defaultActionsTrigger = useRef<HTMLButtonElement>(null);
+  const actionsTrigger = moreButton ?? defaultActionsTrigger;
   const [menu, setMenu] = useState(false);
   const [source, setSource] = useState(false);
   const personal = place === "personal";
@@ -209,13 +212,17 @@ export function WorkspaceFileDetail({
           </Button>
         </div>
         <p className="text-muted-foreground text-sm wrap-anywhere">{facts}</p>
-        <p className="text-muted-foreground flex items-start gap-2 text-sm">
-          <Audience className="mt-0.5 size-4 shrink-0" aria-hidden />
-          <span className="min-w-0 wrap-anywhere">
-            {audience ??
-              (personal ? copy.personalFileAudience : copy.sharedFileAudience)}
-          </span>
-        </p>
+        {audience !== null && (
+          <p className="text-muted-foreground flex items-start gap-2 text-sm">
+            <Audience className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <span className="min-w-0 wrap-anywhere">
+              {audience ??
+                (personal
+                  ? copy.personalFileAudience
+                  : copy.sharedFileAudience)}
+            </span>
+          </p>
+        )}
         {notice}
         <div aria-label={words.contents} role="region" className="min-w-0">
           {canReadSource ? (
