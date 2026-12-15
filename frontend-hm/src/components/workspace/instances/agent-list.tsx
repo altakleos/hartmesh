@@ -44,6 +44,7 @@ import {
   useStorage,
 } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
+import { sentenceSubject } from "@/core/i18n/sentence-subject";
 import { cn } from "@/lib/utils";
 
 import { AgentAvatar } from "./agent-avatar";
@@ -239,6 +240,8 @@ function ScopedSynthList() {
   else state = "ready";
 
   const provider = branding.providerLabel;
+  const providerSubject =
+    provider && sentenceSubject(branding.providerName, provider);
   const sentences: string[] | null =
     state === "over-mine"
       ? [copy.overAllowance(owned, perUser)]
@@ -388,8 +391,8 @@ function ScopedSynthList() {
             {state === "off" ? (
               <>
                 {" "}
-                {provider
-                  ? copy.unavailableHelp(provider)
+                {providerSubject
+                  ? copy.unavailableHelp(providerSubject)
                   : copy.askAdministrator}
               </>
             ) : state === "held" ? (
@@ -455,7 +458,7 @@ function ScopedSynthList() {
           <div ref={mineCards} className="space-y-2">
             {mine.map((entry) => (
               <SynthCard
-                providerLabel={branding.providerLabel}
+                providerLabel={providerSubject}
                 key={entry.id}
                 entry={entry}
                 isNew={entry.is_new || shownAsNew.current.has(entry.id)}
@@ -590,7 +593,7 @@ function ScopedSynthList() {
                             )}
                             {shared.map((entry) => (
                               <SynthCard
-                                providerLabel={branding.providerLabel}
+                                providerLabel={providerSubject}
                                 key={entry.id}
                                 entry={entry}
                                 isNew={
@@ -723,7 +726,7 @@ function useOrigin(entry: SynthView, provider: string | null): string | null {
   const given =
     owner && (how === "hand-over" || how === "assigned" || how === "changed");
   const by = owner ? (given ? entry.owner_set_by : null) : entry.shared_by;
-  const person = usePersonName(by ?? "", true) ?? "…";
+  const person = usePersonName(by ?? "", "sentence") ?? "…";
   if (by === user?.id && by) return null;
   if (owner) {
     if (!given) return null;

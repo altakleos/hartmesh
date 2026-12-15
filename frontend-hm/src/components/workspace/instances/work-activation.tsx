@@ -199,7 +199,7 @@ export function WorkActivation({
       sentence =
         reader.owner === null
           ? copy.reconcileNeededOwnerless(name)
-          : copy.reconcileNeeded(name, reader.owner);
+          : copy.reconcileNeeded(name, reader.ownerSubject ?? reader.owner);
       break;
     case "capacity":
       sentence =

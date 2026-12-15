@@ -1,4 +1,5 @@
 import type { Translations } from "@/core/i18n/locales/types";
+import { sentenceSubject } from "@/core/i18n/sentence-subject";
 
 export interface RefusalReader {
   name: string;
@@ -6,6 +7,7 @@ export interface RefusalReader {
   isOwner: boolean;
   /** The owner's display name, or null while the synth has no owner. */
   owner: string | null;
+  ownerSubject?: string;
 }
 
 export interface RefusalDetails {
@@ -56,7 +58,11 @@ export function synthRefusal(
   t: Translations,
   reason: string | undefined,
   reader: RefusalReader,
-  { person = t.people.unknown, file = "", extra }: RefusalDetails = {},
+  {
+    person = sentenceSubject(null, t.people.unknown),
+    file = "",
+    extra,
+  }: RefusalDetails = {},
 ): string | null {
   const copy = t.synths.refusals;
   const { name, owner, isOwner } = reader;

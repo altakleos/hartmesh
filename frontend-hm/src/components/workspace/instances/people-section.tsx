@@ -240,7 +240,7 @@ function PeopleList({
                     setRetry(false);
                     setRemoving({
                       id: person,
-                      title: nameOf(person),
+                      title: names.get(person, "sentence") ?? "…",
                       identity: identityOf(person),
                     });
                   }}
@@ -364,8 +364,9 @@ function Attribution({ instance }: { instance: SynthView }) {
   );
   const admin = user?.system_role === "admin";
   const owner = names.get(ownerId ?? "") ?? "…";
+  const subject = names.get(ownerId ?? "", "sentence") ?? owner;
   const actor = actorId
-    ? (names.get(actorId) ?? "…")
+    ? (names.get(actorId, "sentence") ?? "…")
     : admin
       ? words.providerActor
       : null;
@@ -393,10 +394,10 @@ function Attribution({ instance }: { instance: SynthView }) {
           ? header.handedOver(actor, instance.name, owner, date)
           : header.handedOverWithoutActor(instance.name, owner, date)
         : actorId === ownerId
-          ? header.ownerSetSelf(owner, date)
+          ? header.ownerSetSelf(subject, date)
           : actor
             ? header.ownerSet(actor, owner, date)
-            : header.ownerSetWithoutActor(owner, date);
+            : header.ownerSetWithoutActor(subject, date);
   }
   const sharedBy =
     !isOwner(instance) && sharerId && sharerId !== user?.id

@@ -1,5 +1,5 @@
 import { afterEach, expect, test, rs } from "@rstest/core";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, renderHook, screen } from "@testing-library/react";
 
 const state = rs.hoisted(() => ({ people: new Map(), locale: "en" }));
 rs.mock("@/core/people/hooks", () => ({ usePeople: () => state.people }));
@@ -9,8 +9,12 @@ rs.mock("@/core/auth/AuthProvider", () => ({
 rs.mock("@/core/i18n/hooks", () => ({
   useI18n: () => ({ t: state.locale === "zh" ? zhCN : enUS }),
 }));
-import { PersonName } from "@/components/workspace/person-name";
-import { enUS } from "@/core/i18n/locales/en-US";
+import { PersonName, usePersonNames } from "@/components/workspace/person-name";
+import {
+  enUS,
+  synthSettingsEnUS,
+  workspaceFilesEnUS,
+} from "@/core/i18n/locales/en-US";
 import { zhCN } from "@/core/i18n/locales/zh-CN";
 
 afterEach(() => {
@@ -67,4 +71,63 @@ test("follows the active locale", () => {
   state.locale = "zh";
   render(<PersonName id="reader" />);
   expect(screen.getByText("你")).toBeDefined();
+});
+
+test("sentence subjects distinguish unavailable people from literal names", () => {
+  state.people.set("gone", { status: "ready", person: null });
+  state.people.set("missing", { status: "error" });
+  state.people.set("named", {
+    status: "ready",
+    person: { name: "a colleague", active: true },
+  });
+  const { result } = renderHook(() =>
+    usePersonNames(["reader", "gone", "missing", "named"], true),
+  );
+  const names = result.current;
+  expect(names.get("reader", "sentence")).toBe("You");
+  expect(names.get("gone", "sentence")).toBe("A former colleague");
+  expect(names.get("missing", "sentence")).toBe("A colleague");
+  expect(names.get("named", "sentence")).toBe("a colleague");
+  expect(names.get("missing")).toBe("a colleague");
+  expect(names.get("gone")).toBe("a former colleague");
+});
+
+test.each([
+  ["gone", "A former colleague"],
+  ["missing", "A colleague"],
+])("uses a subject for each sentence about %s", (id, subject) => {
+  state.people.set("gone", { status: "ready", person: null });
+  state.people.set("missing", { status: "error" });
+  const { result } = renderHook(() => usePersonNames([id], true));
+  const who = result.current.get(id, "sentence")!;
+  const { card, header, people, conversation, refusals, memoryNotice } =
+    enUS.synths;
+  expect(memoryNotice("Desk", who)).toContain(". " + subject + " can see");
+  expect(enUS.agentWork.reconcileNeeded("Desk", who)).toContain(
+    ". " + subject + " has to confirm",
+  );
+  for (const line of [
+    card.handedBy(who, "today"),
+    card.assignedBy(who, "today"),
+    header.handedOver(who, "Desk", "Lee", "today"),
+    header.ownerSet(who, "Lee", "today"),
+    header.ownerSetSelf(who, "today"),
+    header.ownerSetWithoutActor(who, "today"),
+    people.addWarning(who),
+    people.addFailed(who),
+    people.cannotAdd(who),
+    people.added(who),
+    conversation.added(who, "Lee"),
+    synthSettingsEnUS.removed(who, "Desk"),
+    workspaceFilesEnUS.alreadySharedBy(who),
+    refusals["person-unavailable"](who),
+    refusals["no-access"].owner(who, "Desk"),
+    refusals["no-access"].participant(who, "Desk", "Lee"),
+    refusals["no-access"].participantOwnerless(who, "Desk"),
+    refusals["is-owner"](who, "Desk"),
+    refusals["same-owner"](who, "Desk"),
+    refusals["already-participant"](who),
+    refusals["synth-owner-limit"].person(who, 2),
+  ])
+    expect(line.startsWith(subject + " ")).toBe(true);
 });

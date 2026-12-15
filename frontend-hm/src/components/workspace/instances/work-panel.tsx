@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ActorName } from "@/components/workspace/actor-name";
 import { RequestInput } from "@/components/workspace/attention/create";
+import { usePersonName } from "@/components/workspace/person-name";
 import * as api from "@/core/agent-instances/api";
 import { readRefusal, type Refusal } from "@/core/agent-instances/errors";
 import type { AgentBlock } from "@/core/agent-instances/presentation";
@@ -81,7 +82,9 @@ function WorkControls({
   const { user } = useAuth();
   const { t } = useI18n();
   const copy = t.agentWork;
-  const reader = useRefusalReader(instance);
+  const baseReader = useRefusalReader(instance);
+  const ownerSubject = usePersonName(instance.owner_id ?? "", "sentence");
+  const reader = { ...baseReader, ownerSubject: ownerSubject ?? undefined };
   const client = useQueryClient();
   const account = useFileActionLifetime();
   const captureSignal = useSpaceActionSignal();

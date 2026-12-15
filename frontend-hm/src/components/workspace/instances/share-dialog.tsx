@@ -124,7 +124,8 @@ export function ShareDialog({
       (result) => result.people?.map((person) => person.user_id) ?? [],
     ),
   ]);
-  const nameOf = (person: string) => names.get(person) ?? "…";
+  const nameOf = (person: string, position?: "sentence") =>
+    names.get(person, position) ?? "…";
   const addCount = countAddedPeople(results);
   const hasChange =
     addCount > 0 ||
@@ -511,7 +512,7 @@ function ResultBlock({
   result: ShareResult;
   name: string;
   showHeading: boolean;
-  nameOf: (person: string) => string;
+  nameOf: (person: string, position?: "sentence") => string;
 }) {
   const { t } = useI18n();
   const copy = t.synths.share.result;
@@ -534,8 +535,9 @@ function ResultBlock({
             const shown = nameOf(person.user_id);
             const text =
               person.outcome === "refused"
-                ? (synthRefusal(t, person.reason, reader, { person: shown }) ??
-                  t.agentInstances.operationError)
+                ? (synthRefusal(t, person.reason, reader, {
+                    person: nameOf(person.user_id, "sentence"),
+                  }) ?? t.agentInstances.operationError)
                 : person.change === "add"
                   ? person.outcome === "done"
                     ? copy.added
