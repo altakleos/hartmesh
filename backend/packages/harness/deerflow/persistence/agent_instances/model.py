@@ -43,6 +43,7 @@ class AgentInstanceRow(Base):
     owner_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     creator_id: Mapped[str] = mapped_column(String(128))
     definition_revision: Mapped[str] = mapped_column(String(64), ForeignKey("agent_definition_revisions.revision"))
+    brief_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     home_id: Mapped[str | None] = mapped_column(String(32), ForeignKey("storage_spaces.id"), nullable=True)
     status: Mapped[str] = mapped_column(String(16))
     generation: Mapped[int] = mapped_column(Integer)

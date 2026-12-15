@@ -290,7 +290,9 @@ class InstanceLifecycle:
                     if action == "adopt":
                         if await self.agents._stored_definition(session, definition.revision) != definition:
                             raise AgentConflict("Adopted definition revision changed")
-                        row.definition_revision = definition.revision
+                        if row.definition_revision != definition.revision:
+                            row.definition_revision = definition.revision
+                            row.brief_changed_at = datetime.now(UTC)
                     row.status = {"suspend": "suspended", "delete": "deleted", "restore": "active"}.get(action, intent.prior_status)
                     row.updated_at = datetime.now(UTC)
                     intent.phase = "complete"

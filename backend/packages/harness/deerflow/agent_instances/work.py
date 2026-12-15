@@ -266,15 +266,17 @@ class AgentWork:
                 raise AgentDenied("Work requires current instance visibility")
             return int(count)
 
-    async def get(self, *, actor, instance_id, work_id, include_started_at=False):
+    async def get(self, *, actor, instance_id, work_id, web_detail=False):
         async with self._sf() as session:
-            parent, _ = await self._parent(session, actor, instance_id)
+            parent, view = await self._parent(session, actor, instance_id)
             found = (await session.execute(self._with_attempt(select(AgentWorkRow).where(AgentWorkRow.id == work_id, AgentWorkRow.instance_id == instance_id)))).one_or_none()
             if found is None:
                 raise AgentDenied("Work is unavailable")
             row, attempt = found
             record = await self._project(session, actor, parent, self._snapshot(row), attempt=attempt)
-            if include_started_at and attempt is not None and attempt.status in {"starting", "running"}:
+            if web_detail and agent_access.manages(view.access):
+                record["brief_changed_at"] = _date(parent.brief_changed_at) if parent.brief_changed_at else None
+            if web_detail and attempt is not None and attempt.status in {"starting", "running"}:
                 record["attempt"]["started_at"] = _date(attempt.created_at)
         state = await self.agents.execution_probe(parent.id) if self.agents.execution_probe is not None else None
         return self._execution_projection(record, state)
@@ -553,7 +555,7 @@ class AgentWork:
                 if admission is not None:
                     await admission(session)
                 if row.revision != request.expected_revision or row.assignment_revision != request.expected_assignment_revision or row.revision >= 2147483647:
-                    raise AgentConflict("Work changed; reload before acting")
+                    raise AgentConflict("Work changed; reload before acting", reason="work-changed")
                 active_attempt = await session.scalar(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.work_id == row.id, AgentWorkAttemptRow.status.in_(UNRESOLVED)))
                 if request.action == "stop" and (active_attempt is None or active_attempt.id != request.attempt_id or active_attempt.status not in {"starting", "running"}):
                     raise Refusal("There is no running attempt to stop", reason="no-running-attempt", status=409)

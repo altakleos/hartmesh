@@ -327,6 +327,7 @@ export interface WorkRecord extends Omit<WorkAssignment, "sources"> {
   execution_reason?: ExecutionReason | null;
   availability: "explicit_activation" | "records_only" | "unavailable";
   needs_mandate_reconciliation: boolean;
+  brief_changed_at?: string | null;
   current_contents: "not_checked";
   created_at: string;
   updated_at: string;

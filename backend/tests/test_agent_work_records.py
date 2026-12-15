@@ -488,3 +488,21 @@ async def test_decision_locks_persisted_sources_before_instance_and_rechecks_rev
     finally:
         resume.set()
         await asyncio.gather(action, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_brief_change_date_is_only_in_owner_web_detail(work):
+    from datetime import UTC, datetime
+
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+
+    service, instance, sf = work
+    row = await delegate(service, instance)
+    target = dict(instance_id=instance.id, work_id=row["id"])
+    assert (await service.get(actor=ALICE, **target, web_detail=True))["brief_changed_at"] is None
+    when = datetime(2026, 2, 10, 3, 4, tzinfo=UTC)
+    async with sf() as session, session.begin():
+        (await session.get(AgentInstanceRow, instance.id)).brief_changed_at = when
+    assert (await service.get(actor=ALICE, **target, web_detail=True))["brief_changed_at"] == when.isoformat()
+    assert "brief_changed_at" not in await service.get(actor=BOB, **target, web_detail=True)
+    assert "brief_changed_at" not in await service.get(actor=ALICE, **target)

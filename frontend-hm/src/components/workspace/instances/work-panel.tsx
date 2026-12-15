@@ -10,7 +10,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { usePersonName, usePersonNames } from "@/components/workspace/person-name";
+import {
+  usePersonName,
+  usePersonNames,
+} from "@/components/workspace/person-name";
 import {
   synthURL,
   type AssignmentView,
@@ -36,6 +39,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 
 import { AreaFiles } from "./area-files";
+import { AssignmentAction } from "./assignment-action";
 import { AssignmentHistory } from "./assignment-history";
 import { AssignmentList } from "./assignment-list";
 import { AssignmentPageForm } from "./assignment-page-form";
@@ -297,6 +301,7 @@ function WorkControls({
     busyRef.current = true;
     const signal = captureSignal();
     setBusy(true);
+    setSaved(null);
     setPending(intent);
     setError(null);
     setActivationFailure(null);
@@ -332,11 +337,22 @@ function WorkControls({
           select(result.id, true);
         }
       } else {
+        if (
+          intent.kind === "command" &&
+          intent.body.action === "reconcile_mandate"
+        )
+          setSaved({ id: result.id, message: pages.confirmed });
         select(result.id);
       }
       setSuggested("");
       setFormVersion((value) => value + 1);
       await client.invalidateQueries({ queryKey: key });
+      if (!edited && intent.kind !== "delegate")
+        requestAnimationFrame(() =>
+          document
+            .querySelector<HTMLElement>("[data-assignment-status]")
+            ?.focus(),
+        );
     } catch (failure) {
       if (signal.aborted || !account.active) return;
       // A definite rejection permits correcting the draft. Unknown transport
@@ -346,6 +362,12 @@ function WorkControls({
         failure.status >= 400 &&
         failure.status < 500;
       let observed: api.WorkRecord | null = null;
+      if (definite && failure.reason === "work-changed") {
+        setPending(null);
+        setError(pages.stale);
+        await client.invalidateQueries({ queryKey: key });
+        return;
+      }
       if (definite) {
         let unreserved = intent.kind !== "activate";
         if (intent.kind === "activate") {
@@ -566,6 +588,7 @@ function WorkControls({
                 <div>
                   <WorkDetail
                     key={`${selected}:${formVersion}`}
+                    actionError={error}
                     record={detail.data}
                     instance={instance}
                     lifecyclePending={lifecyclePending}
@@ -1048,6 +1071,7 @@ export function AssignmentForm({
 }
 
 function WorkDetail({
+  actionError,
   record,
   instance,
   lifecyclePending,
@@ -1067,6 +1091,7 @@ function WorkDetail({
   activate,
   suggest,
 }: {
+  actionError: string | null;
   record: api.WorkRecord;
   instance: SynthDetail;
   lifecyclePending: boolean;
@@ -1138,6 +1163,23 @@ function WorkDetail({
   }
   const editable = record.status === "open" || record.status === "blocked";
   const active = unresolved(record);
+  function actionButton(action: "cancel" | "reopen" | "reconcile_mandate") {
+    return (
+      <AssignmentAction
+        name={instance.name}
+        action={action}
+        record={record}
+        disabled={disabled}
+        error={actionError}
+        submit={(basis, text) =>
+          command(action, { note: text || undefined }, basis)
+        }
+      />
+    );
+  }
+  const legacy =
+    !record.human_input_request_id &&
+    (record.status === "submitted" || !!record.blocker);
   return (
     <article className="flex min-w-0 flex-col gap-5 wrap-anywhere">
       <p className="text-muted-foreground">
@@ -1149,63 +1191,86 @@ function WorkDetail({
         {record.due_at &&
           ` · ${pages.dueBy(day.format(new Date(record.due_at)))}`}
       </p>
-      {record.status === "cancelled" && (
-        <p className="border-border bg-card rounded-lg border p-4">
-          {pages.withdrawn(
-            collaborators.get(cancelled?.actor_id ?? "") ?? "…",
-            day.format(new Date(cancelled?.created_at ?? record.updated_at)),
-          )}
-        </p>
-      )}
-      {record.review && (
-        <p className="border-border bg-card rounded-lg border p-4">
-          {pages.accepted(
-            collaborators.get(record.review.actor_id) ?? "…",
-            day.format(new Date(record.review.accepted_at)),
-          )}
-        </p>
-      )}
-      {record.review_state === "reported" && (
-        <p className="border-border bg-card rounded-lg border p-4">
-          {pages.reported(
-            instance.name,
-            day.format(
-              new Date(record.attempt?.settled_at ?? record.updated_at),
-            ),
-          )}
-        </p>
-      )}
-      <WorkAttemptBox
-        instance={instance}
-        reader={reader}
-        record={record}
-        manager={manager}
-        collaborate={collaborate}
-        canStop={canStop}
-        canResume={canActivate && editable && !active}
-        disabled={disabled}
-        queryKey={queryKey}
-        changed={changed}
-        activation={
-          <WorkActivation
-            instance={instance}
-            record={record}
-            allowed={
-              canActivate &&
-              !(
-                record.human_input_request_id &&
-                question.data?.state !== "answered"
-              )
-            }
-            reader={reader}
-            pending={lifecyclePending}
-            unavailable={unavailable}
-            capacity={capacity}
-            disabled={disabled}
-            activate={() => activate(record)}
-          />
-        }
-      />
+      <div tabIndex={-1} data-assignment-status aria-live="polite">
+        {record.status === "cancelled" && cancelled && (
+          <p className="border-border bg-card rounded-lg border p-4">
+            {pages.withdrawn(
+              collaborators.get(cancelled?.actor_id ?? "") ?? "…",
+              day.format(new Date(cancelled.created_at)),
+            )}
+          </p>
+        )}
+        {record.review && (
+          <p className="border-border bg-card rounded-lg border p-4">
+            {pages.accepted(
+              collaborators.get(record.review.actor_id) ?? "…",
+              day.format(new Date(record.review.accepted_at)),
+            )}
+          </p>
+        )}
+        {record.review_state === "reported" && (
+          <p className="border-border bg-card rounded-lg border p-4">
+            {pages.reported(
+              instance.name,
+              day.format(
+                new Date(record.attempt?.settled_at ?? record.updated_at),
+              ),
+            )}
+          </p>
+        )}
+        {editable &&
+        !active &&
+        record.needs_mandate_reconciliation &&
+        instance.status === "active" ? (
+          <section className="border-border bg-card space-y-2 rounded-lg border p-4">
+            <p>
+              {reader.isOwner
+                ? pages.confirmBlock(instance.name)
+                : reader.owner === null
+                  ? copy.reconcileNeededOwnerless(instance.name)
+                  : copy.reconcileNeeded(
+                      instance.name,
+                      reader.ownerSubject ?? reader.owner,
+                    )}
+            </p>
+            {manager && actionButton("reconcile_mandate")}
+          </section>
+        ) : (
+          (editable || active) && (
+            <WorkAttemptBox
+              instance={instance}
+              reader={reader}
+              record={record}
+              manager={manager}
+              collaborate={collaborate}
+              canStop={canStop}
+              canResume={canActivate && editable && !active}
+              disabled={disabled}
+              queryKey={queryKey}
+              changed={changed}
+              activation={
+                <WorkActivation
+                  instance={instance}
+                  record={record}
+                  allowed={
+                    canActivate &&
+                    !(
+                      record.human_input_request_id &&
+                      question.data?.state !== "answered"
+                    )
+                  }
+                  reader={reader}
+                  pending={lifecyclePending}
+                  unavailable={unavailable}
+                  capacity={capacity}
+                  disabled={disabled}
+                  activate={() => activate(record)}
+                />
+              }
+            />
+          )
+        )}
+      </div>
       {!!record.human_input_request_id &&
         question.data?.purpose !== "review" && (
           <AssignmentQuestion
@@ -1358,11 +1423,13 @@ function WorkDetail({
           empty={t.storageSpaces.empty}
         />
       </section>
-      <p className="text-muted-foreground text-sm">{copy.unchecked}</p>
+      {legacy && (
+        <p className="text-muted-foreground text-sm">{copy.unchecked}</p>
+      )}
       {record.blocker && (
         <p className="whitespace-pre-wrap">{record.blocker.question}</p>
       )}
-      {manager && (
+      {manager && legacy && (
         <label>
           {copy.note}
           <textarea
@@ -1392,44 +1459,7 @@ function WorkDetail({
         </Button>
       )}
       <div className="flex flex-wrap gap-2">
-        {manager && editable && (!active || canStop) && (
-          <Button variant="outline" disabled={disabled} onClick={edit}>
-            {copy.edit}
-          </Button>
-        )}
-        {manager &&
-          editable &&
-          !active &&
-          record.needs_mandate_reconciliation && (
-            <Button
-              disabled={disabled || !note.trim()}
-              onClick={() => command("reconcile_mandate")}
-            >
-              {copy.reconcile_mandate}
-            </Button>
-          )}
-        {manager &&
-          (!active || canStop) &&
-          (editable || record.status === "submitted") && (
-            <Button
-              variant="outline"
-              disabled={disabled}
-              onClick={() => command("cancel")}
-            >
-              {copy.cancel}
-            </Button>
-          )}
-        {manager &&
-          !active &&
-          (record.status === "completed" || record.status === "cancelled") && (
-            <Button
-              disabled={disabled || !note.trim()}
-              onClick={() => command("reopen")}
-            >
-              {copy.reopen}
-            </Button>
-          )}
-        {manager && record.status === "submitted" && (
+        {manager && legacy && record.status === "submitted" && (
           <Button
             disabled={disabled || !note.trim()}
             onClick={() => command("changes_requested")}
@@ -1511,6 +1541,24 @@ function WorkDetail({
       <Button variant="ghost" onClick={history} className="justify-start">
         {copy.history}
       </Button>
+      {manager && editable && (!active || canStop) && (
+        <Button
+          variant="ghost"
+          className="justify-start"
+          disabled={disabled}
+          onClick={edit}
+        >
+          {pages.actionEdit}
+        </Button>
+      )}
+      {manager &&
+        (!active || canStop) &&
+        (editable || record.status === "submitted") &&
+        actionButton("cancel")}
+      {manager &&
+        !active &&
+        (record.status === "completed" || record.status === "cancelled") &&
+        actionButton("reopen")}
     </article>
   );
 }

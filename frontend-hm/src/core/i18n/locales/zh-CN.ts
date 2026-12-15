@@ -186,9 +186,9 @@ export function createZhCN(product: string): Translations {
       reconcile_mandate: "按更新后的职责说明确认",
       accept: "接受结果陈述",
       reconcileNeeded: (name, owner) =>
-        `此任务保存后，${name} 的职责说明发生了变化。${owner} 需要确认任务仍然适用，${name} 才能继续。`,
+        `此任务保存后，${name} 的职责说明发生了变化。${owner} 需要确认任务仍然适用，才能继续。`,
       reconcileNeededOwnerless: (name) =>
-        `此任务保存后，${name} 的职责说明发生了变化。需要由它的下一位所有者确认任务仍然适用，${name} 才能继续。`,
+        `此任务保存后，${name} 的职责说明发生了变化。需要由它的下一位所有者确认任务仍然适用，才能继续。`,
       note: "备注或回复",
       input: "提供事实信息",
       decide: "记录所有者的决定",

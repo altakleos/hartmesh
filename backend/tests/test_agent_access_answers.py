@@ -175,7 +175,7 @@ ANSWERS = {
     "inactive": (409, {"detail": "Analyst is paused, so its assignments cannot start or change until bob resumes it.", "reason": "agent-not-active"}),
     "inactive-shared": (409, {"detail": "Analyst is paused, so its assignments cannot start or change until alice resumes it.", "reason": "agent-not-active"}),
     "work-start": (409, {"detail": "Work changed; reload before activation", "reason": "work-changed"}),
-    "work": (409, {"detail": "Work changed; reload before acting"}),
+    "work": (409, {"detail": "Work changed; reload before acting", "reason": "work-changed"}),
     "work-ask": (409, {"detail": "Work changed; reload before requesting input"}),
     "conflict": (409, {"detail": "This file request conflicts with the current state."}),
     "no-chat": (404, {"detail": "Agent conversation is unavailable"}),

@@ -196,9 +196,9 @@ export function createEnUS(product: string): Translations {
       reconcile_mandate: "Confirm for the updated brief",
       accept: "Accept outcome statement",
       reconcileNeeded: (name, owner) =>
-        `${name}'s brief changed after this assignment was saved. ${owner} has to confirm that the assignment still fits before ${name} can work on it.`,
+        `${name}'s brief changed after this assignment was saved. ${owner} has to confirm that the assignment still fits before it can be worked on.`,
       reconcileNeededOwnerless: (name) =>
-        `${name}'s brief changed after this assignment was saved. Its next owner has to confirm that the assignment still fits before ${name} can work on it.`,
+        `${name}'s brief changed after this assignment was saved. Its next owner has to confirm that the assignment still fits before it can be worked on.`,
       note: "Note or response",
       input: "Supply factual input",
       decide: "Record the owner's decision",

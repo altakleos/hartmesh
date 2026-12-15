@@ -280,3 +280,72 @@ test("cancel asks before leaving a draft and keeps it on request @phone", async 
   await expect(create).toBeVisible();
   expect(saved).toHaveLength(0);
 });
+
+test("an owner confirms the actual local day of the brief change, once @phone", async ({
+  page,
+}) => {
+  const { records } = await prepareAssignments(page);
+  const item = records[0]!;
+  const changed = "2026-03-03T00:15:00Z";
+  const date = await page.evaluate(
+    (value) =>
+      new Intl.DateTimeFormat("en-US", {
+        month: "short",
+        day: "numeric",
+      }).format(new Date(value)),
+    changed,
+  );
+  Object.assign(item, {
+    needs_mandate_reconciliation: true,
+    brief_changed_at: changed,
+  });
+  const commands: unknown[] = [];
+  await page.route("**/work/*/commands", async (route) => {
+    commands.push(route.request().postDataJSON());
+    item.needs_mandate_reconciliation = false;
+    await route.fulfill({ json: item });
+  });
+  await page.goto(assignmentList + "&work=" + item.id);
+  const open = page.getByRole("button", { name: "Confirm it still fits" });
+  await open.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText(
+    `Inventory clerk's brief changed on ${date}.`,
+  );
+  const confirm = dialog.getByRole("button", { name: "Confirm it still fits" });
+  await confirm.click();
+  await expect(dialog.getByRole("alert")).toHaveText("Write a few words.");
+  await dialog.getByRole("textbox").fill("The destination is the same");
+  await confirm.click();
+  await expect(
+    page.getByText("Confirmed. The assignment can be worked on again."),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Work on this" }),
+  ).toBeVisible();
+  expect(commands).toEqual([
+    expect.objectContaining({
+      action: "reconcile_mandate",
+      note: "The destination is the same",
+    }),
+  ]);
+});
+
+test("an unknown brief change day never uses the assignment date @phone", async ({
+  page,
+}) => {
+  const { records } = await prepareAssignments(page);
+  const item = records[0]!;
+  Object.assign(item, {
+    needs_mandate_reconciliation: true,
+    brief_changed_at: null,
+  });
+  await page.goto(assignmentList + "&work=" + item.id);
+  const open = page.getByRole("button", { name: "Confirm it still fits" });
+  await open.click();
+  await expect(page.getByRole("dialog")).toContainText(
+    "Inventory clerk's brief changed after this assignment was saved. Read the assignment again.",
+  );
+  await page.keyboard.press("Escape");
+  await expect(open).toBeFocused();
+});

@@ -2,6 +2,38 @@ import type { Locale } from "../locale";
 
 const assignmentPagesEnglish = {
   assignment: "Assignment",
+  confirm: "Confirm it still fits",
+  confirmTitle: "Does this assignment still fit?",
+  confirmDated: (name: string, date: string) =>
+    `${name}'s brief changed on ${date}. Read the assignment again. If it still fits the new brief, confirm it; if not, edit or withdraw it.`,
+  confirmUndated: (name: string) =>
+    `${name}'s brief changed after this assignment was saved. Read the assignment again. If it still fits the new brief, confirm it; if not, edit or withdraw it.`,
+  confirmBlock: (name: string) =>
+    `${name}'s brief changed after this assignment was saved. Confirm that the assignment still fits before it can be worked on.`,
+  confirmed: "Confirmed. The assignment can be worked on again.",
+  actionNote: "A note",
+  kept: "Kept in the history.",
+  noteRequired: "Write a few words.",
+  actionEdit: "Edit…",
+  actionWithdraw: "Withdraw…",
+  actionReopen: "Reopen…",
+  withdrawTitle: "Withdraw this assignment?",
+  withdrawButton: "Withdraw",
+  withdrawStop: (name: string) => `${name} stops working on it.`,
+  withdrawResult: "The result is removed from the assignment.",
+  withdrawQuestion: "The open question is closed.",
+  withdrawHistory:
+    "The history keeps what happened, and you can reopen the assignment later.",
+  reopenTitle: "Reopen this assignment?",
+  reopenButton: "Reopen",
+  reopenEmpty: "It becomes open again.",
+  reopenResult:
+    "It becomes open again, without its result. The result stays in the history.",
+  reopenStart: (action: string) =>
+    `Work starts when someone presses ${action}.`,
+  why: "Why",
+  whyRequired: "Say why in a few words.",
+  stale: "This assignment changed while you were reading it.",
   newAssignment: "New assignment",
   waitingForYou: "Waiting for you",
   waitingFor: (owner: string) => `Waiting for ${owner}`,
@@ -146,6 +178,35 @@ const assignmentPagesEnglish = {
 };
 
 const assignmentPagesChinese: typeof assignmentPagesEnglish = {
+  confirm: "确认仍然适用",
+  confirmTitle: "此任务仍然适用吗？",
+  confirmDated: (name, date) =>
+    `${name} 的职责说明于 ${date} 发生了变化。请重新阅读此任务。如果它仍然适用于新的职责说明，请确认；否则，请编辑或撤回此任务。`,
+  confirmUndated: (name) =>
+    `此任务保存后，${name} 的职责说明发生了变化。请重新阅读此任务。如果它仍然适用于新的职责说明，请确认；否则，请编辑或撤回此任务。`,
+  confirmBlock: (name) =>
+    `此任务保存后，${name} 的职责说明发生了变化。请先确认任务仍然适用，才能继续处理。`,
+  confirmed: "已确认。此任务可以继续处理。",
+  actionNote: "备注",
+  kept: "保留在历史记录中。",
+  noteRequired: "请写几句话。",
+  actionEdit: "编辑…",
+  actionWithdraw: "撤回…",
+  actionReopen: "重新打开…",
+  withdrawTitle: "撤回此任务？",
+  withdrawButton: "撤回",
+  withdrawStop: (name) => `${name} 将停止处理此任务。`,
+  withdrawResult: "结果将从任务中移除。",
+  withdrawQuestion: "待回答的问题将关闭。",
+  withdrawHistory: "历史记录中将保留所发生的事情，您以后可以重新打开任务。",
+  reopenTitle: "重新打开此任务？",
+  reopenButton: "重新打开",
+  reopenEmpty: "此任务将重新打开。",
+  reopenResult: "此任务将重新打开，不含结果。结果将保留在历史记录中。",
+  reopenStart: (action) => `有人按“${action}”后才开始处理。`,
+  why: "原因",
+  whyRequired: "请简要说明原因。",
+  stale: "您阅读此任务时，任务已发生变化。",
   assignment: "任务",
   newAssignment: "新建任务",
   waitingForYou: "等待你处理",
