@@ -8,6 +8,7 @@ import { useBranding } from "@/core/features";
 import { STORAGE_REASONS, type StorageReason } from "@/core/features/api";
 import { useI18n } from "@/core/i18n/hooks";
 
+import { usePersonalFileRemoval } from "./browser-protocol";
 import { messageForFileAreaError } from "./http";
 import {
   readStorageRefusal,
@@ -20,6 +21,7 @@ export function useStorageCopy(area: FileArea) {
   const { t } = useI18n();
   const { administrator, providerName, providerLabel, supportURL } =
     useBranding();
+  const canDeletePersonalFiles = usePersonalFileRemoval();
   const support = providerLabel ?? t.agentInstances.administratorSupport;
   const message = (error: unknown, fallback: string, filename?: string) =>
     storageRefusalSentence(readStorageRefusal(error), t, {
@@ -27,6 +29,7 @@ export function useStorageCopy(area: FileArea) {
       support,
       administrator,
       filename,
+      canDeletePersonalFiles,
     }) ??
     (area === "shared" ? messageForFileAreaError(error, fallback) : fallback);
   return {
@@ -36,6 +39,7 @@ export function useStorageCopy(area: FileArea) {
     providerName,
     supportURL,
     support,
+    canDeletePersonalFiles,
     message,
     error(error: unknown, fallback: string, summary?: string) {
       const refusal = readStorageRefusal(error);

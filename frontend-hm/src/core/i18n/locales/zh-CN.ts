@@ -1687,8 +1687,8 @@ export function createZhCN(product: string): Translations {
       earlierMessagesFailed: "无法加载更早的消息。",
       retryEarlierMessages: "重试",
       reloadConversation: "重新加载对话",
-      filesFull: (support) =>
-        `您的文件存储已满，无法开始新对话。请删除“我的文件”中的文件或旧对话，然后重新开始对话。如果仍然不够，请联系${support}增加存储。`,
+      filesFull: (support, canDelete) =>
+        `您的文件存储已满，无法开始新对话。请删除${canDelete ? "“我的文件”中的文件或" : ""}旧对话，然后重新开始对话。如果仍然不够，请联系${support}增加存储。`,
       filesPreparing: (support) =>
         `您的文件正在准备中。目前对话可以继续，但无法使用这些文件。如果超过一小时仍未完成，请联系${support}。`,
       filesNoSeat: (administrator, provider) =>
@@ -1733,8 +1733,8 @@ export function createZhCN(product: string): Translations {
     },
 
     files: {
-      saveFull: (support) =>
-        `您的文件存储已满，无法保存到“我的文件”。请删除“我的文件”中的文件或旧对话，然后重试。如果仍然不够，请联系${support}增加存储。`,
+      saveFull: (support, canDelete) =>
+        `您的文件存储已满，无法保存到“我的文件”。请删除${canDelete ? "“我的文件”中的文件或" : ""}旧对话，然后重试。如果仍然不够，请联系${support}增加存储。`,
       busy: "您的文件正在更改中。请稍后重试。",
       title: "我的文件",
       filterLabel: "查找已加载的文件",
@@ -1759,11 +1759,16 @@ export function createZhCN(product: string): Translations {
       actions: "操作",
       download: "下载",
       delete: "删除",
-      deleteTitle: "删除文件？",
-      deleteConfirm: (name) => `删除 ${name}？此操作无法撤销。`,
+      deleteTitle: "删除此文件？",
+      deleteAction: "删除…",
+      deleteConfirm: "此文件将从“我的文件”中删除，且无法恢复。",
+      deleteSharedCopyStays:
+        "已与所有人共享的副本会保留在“公司共享”中，直到您在那里移除它。",
+      deleteChanged: "此文件在打开后已更改，因此未删除。",
+      openAgain: "重新打开",
       deleting: "删除中…",
-      deleted: (name) => `已删除 ${name}`,
-      deleteFailed: "无法删除该文件，请重试。",
+      deleted: (name) => `已删除 ${name}。`,
+      deleteFailed: "无法删除该文件。请重试。",
       truncated: (count) => `仅显示前 ${count.toLocaleString()} 个文件。`,
       saveToMyFiles: "保存到我的文件",
       saving: "保存中…",
@@ -2635,8 +2640,8 @@ export function createZhCN(product: string): Translations {
     },
 
     uploads: {
-      filesFull: (file, support) =>
-        `您的文件存储已满，未添加 ${file}。请删除“我的文件”中的文件或旧对话，然后重试。如果仍然不够，请联系${support}增加存储。`,
+      filesFull: (file, support, canDelete) =>
+        `您的文件存储已满，未添加 ${file}。请删除${canDelete ? "“我的文件”中的文件或" : ""}旧对话，然后重试。如果仍然不够，请联系${support}增加存储。`,
       uploading: "上传中...",
       uploadingFiles: "文件上传中，请稍候...",
       limitsHint: (

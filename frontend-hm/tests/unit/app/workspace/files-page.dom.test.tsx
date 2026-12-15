@@ -117,7 +117,11 @@ const viewer = rs.hoisted(() => ({
   },
 }));
 rs.mock("@/core/auth/AuthProvider", () => ({ useAuth: () => viewer }));
-const discovery = rs.hoisted(() => ({ folders: true, legacy: false }));
+const discovery = rs.hoisted(() => ({
+  folders: true,
+  legacy: false,
+  personalRemove: false,
+}));
 rs.mock("@/core/features", () => ({
   useFeatures: (select: (response: FeaturesResponse) => unknown) => ({
     data: discovery.legacy
@@ -128,7 +132,11 @@ rs.mock("@/core/features", () => ({
             versions: [1],
             storage_mode: "ordinary",
             operations: {
-              personal: discovery.folders ? ["select", "folder"] : ["select"],
+              personal: [
+                "select",
+                ...(discovery.folders ? ["folder"] : []),
+                ...(discovery.personalRemove ? ["remove"] : []),
+              ],
               shared: discovery.folders
                 ? ["select", "folder", "remove"]
                 : ["select", "remove"],
@@ -255,11 +263,13 @@ rs.mock("@/core/files/hooks", () => ({
   },
   usePersonalFileSelection: () => ({
     isSuccess: selection.success,
-    data: selection.success ? { shared: selection.shared } : undefined,
+    data: selection.success
+      ? { shared: selection.shared, revision: "c".repeat(64) }
+      : undefined,
   }),
   MY_FILES_QUERY_KEY: ["files", "mine"],
   useDeleteMyFile: () => ({
-    mutate: files.deleteMutate,
+    mutateAsync: files.deleteMutate,
     isPending: files.deletePending,
   }),
 }));
@@ -409,6 +419,7 @@ describe("FilesPage", () => {
     files.data = { files: [AUGUST, NOTES], count: 2, truncated: false };
     files.error = null;
     files.isPending = false;
+    discovery.personalRemove = false;
     files.deleteMutate.mockReset();
     files.refetch.mockReset();
     shared.data = { files: [PUBLISHED, PLACED], count: 2, truncated: false };
@@ -945,6 +956,59 @@ describe("FilesPage", () => {
       path: AUGUST.virtual_path,
       folder: "Reports",
     });
+  });
+
+  it.each([true, false])(
+    "offers personal deletion only when the feature advertises it (%s)",
+    (offered) => {
+      discovery.personalRemove = offered;
+      viewer.user.permissions.push("threads:delete");
+      renderPage();
+      openFile("notes.txt");
+      fireEvent.click(screen.getByRole("button", { name: "More" }));
+      expect(!!screen.queryByRole("button", { name: "Delete…" })).toBe(offered);
+    },
+  );
+
+  it.each([true, false])(
+    "names the personal file and describes the shared copy only when present (%s)",
+    (isShared) => {
+      discovery.personalRemove = true;
+      viewer.user.permissions.push("threads:delete");
+      if (isShared) selection.shared = reportedShare();
+      renderPage();
+      openFile("notes.txt");
+      fireEvent.click(screen.getByRole("button", { name: "More" }));
+      fireEvent.click(screen.getByRole("button", { name: "Delete…" }));
+      const question = screen.getByRole("dialog", {
+        name: "Delete this file?",
+      });
+      expect(within(question).getByText("notes.txt")).toBeTruthy();
+      expect(
+        !!within(question).queryByText(
+          "The copy shared with everyone stays in Company shared until you remove it there.",
+        ),
+      ).toBe(isShared);
+    },
+  );
+
+  it("keeps the deletion question and shows fixed words when a delete fails", async () => {
+    discovery.personalRemove = true;
+    viewer.user.permissions.push("threads:delete");
+    files.deleteMutate.mockRejectedValue(new Error("private diagnostic"));
+    renderPage();
+    openFile("notes.txt");
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete…" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Delete$/ }));
+    expect(
+      await screen.findByText("The file could not be deleted. Try again."),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("dialog", { name: "Delete this file?" }),
+    ).toBeTruthy();
+    expect(screen.queryByText("private diagnostic")).toBeNull();
+    expect(files.deleteMutate).toHaveBeenCalledTimes(1);
   });
 
   it("allows readers to download and withholds file mutations", () => {

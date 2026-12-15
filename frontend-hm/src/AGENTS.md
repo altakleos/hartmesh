@@ -51,6 +51,9 @@ no customer-facing storage notice exposes byte capacities or pool terminology.
    Undo alive. Deletion and key mutations use its abort signal, including SDK
    retries. Retired actions cannot issue requests under another session;
    aborted responses cannot redirect to login.
+   Personal file deletion uses the revision from the opened selection.
+   A background refresh cannot replace it. A changed-file refusal requires
+   reopening and reading the selection again.
    Feature discovery uses one `["features"]` query per QueryClient. Branding,
    browser, MCP tasks, subagent batches, workspace presentation and Agents API
    hooks select from its raw response and share two retries; mount/focus still

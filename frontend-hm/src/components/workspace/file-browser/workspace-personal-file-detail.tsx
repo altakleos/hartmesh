@@ -1,11 +1,17 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { CircleCheckIcon, TriangleAlertIcon, UsersIcon } from "lucide-react";
+import {
+  CircleCheckIcon,
+  Trash2Icon,
+  TriangleAlertIcon,
+  UsersIcon,
+} from "lucide-react";
 import Link from "next/link";
 import { useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { DialogFooter } from "@/components/ui/dialog";
 import { StatusBlock } from "@/components/ui/status-block";
 import { usePersonName } from "@/components/workspace/person-name";
 import { hasCeiling } from "@/core/agent-instances/presentation";
@@ -16,7 +22,10 @@ import {
 } from "@/core/extensions/filing";
 import type { useFrontendExtensions } from "@/core/extensions/hooks";
 import { parentFolder, type BrowserRow } from "@/core/file-areas/browser";
-import { useBrowserProtocol } from "@/core/file-areas/browser-protocol";
+import {
+  useBrowserProtocol,
+  usePersonalFileRemoval,
+} from "@/core/file-areas/browser-protocol";
 import { useStorageCopy } from "@/core/file-areas/storage-copy";
 import {
   readStorageRefusal,
@@ -25,6 +34,8 @@ import {
 import {
   MY_FILES_QUERY_KEY,
   MY_FILES_VIRTUAL_PREFIX,
+  MyFilesRequestError,
+  useDeleteMyFile,
   usePersonalFileSelection,
   type PersonalFileShare,
 } from "@/core/files";
@@ -56,12 +67,14 @@ export function WorkspacePersonalFileDetail({
   file,
   folder,
   close,
+  onDeleted,
   onGlobalFailure,
   pluginQuery,
 }: {
   file: BrowserRow;
   folder: string;
   close: () => void;
+  onDeleted: (file: BrowserRow) => void;
   onGlobalFailure: (refusal: StorageRefusal) => void;
   pluginQuery: ReturnType<typeof useFrontendExtensions>;
 }) {
@@ -73,6 +86,17 @@ export function WorkspacePersonalFileDetail({
   const select = protocol.supports("personal", "select");
   const selection = usePersonalFileSelection(select ? file.path : undefined);
   const shared = selection.isSuccess ? selection.data.shared : undefined;
+  const canDelete = usePersonalFileRemoval();
+  const deletion = useDeleteMyFile();
+  const openedRevision = useRef<string | null>(null);
+  const [deleteQuestion, setDeleteQuestion] = useState<"ask" | "failed" | null>(
+    null,
+  );
+  const [fileChanged, setFileChanged] = useState(false);
+  const [reopening, setReopening] = useState(false);
+  const [previewVersion, setPreviewVersion] = useState<string>();
+  const cancelDelete = useRef<HTMLButtonElement>(null);
+  const reopenFile = useRef<HTMLButtonElement>(null);
   const publish = usePublishToShared();
   const remove = useRemoveSharedFile();
   const storageCopy = useStorageCopy("shared");
@@ -92,7 +116,7 @@ export function WorkspacePersonalFileDetail({
   const more = useRef<HTMLButtonElement>(null);
   const undo = useRef<HTMLButtonElement>(null);
   const sharedFileLink = useRef<HTMLAnchorElement>(null);
-  const focusOnClose = useRef<"undo" | "copy" | null>(null);
+  const focusOnClose = useRef<"undo" | "copy" | "reopen" | null>(null);
   const focusAfterInlineShare = useRef(false);
   const receipt =
     (lastReceipt?.kind === "published" || lastReceipt?.kind === "replaced") &&
@@ -122,7 +146,17 @@ export function WorkspacePersonalFileDetail({
     !!receipt.file.can_remove &&
     !!receipt.file.revision &&
     !!receipt.file.publication_id;
-  const working = publish.isPending || removing;
+  const working = publish.isPending || removing || deletion.isPending;
+
+  useLayoutEffect(() => {
+    if (!openedRevision.current && selection.isSuccess)
+      openedRevision.current = selection.data.revision;
+  }, [selection.data, selection.isSuccess]);
+
+  useLayoutEffect(() => {
+    if (deleteQuestion === "ask")
+      cancelDelete.current?.focus({ preventScroll: true });
+  }, [deleteQuestion]);
 
   useLayoutEffect(() => {
     if (!focusAfterInlineShare.current) return;
@@ -263,6 +297,46 @@ export function WorkspacePersonalFileDetail({
     } finally {
       busy.current = false;
       if (!signal.aborted) setRemoving(false);
+    }
+  }
+
+  async function confirmDelete(afterClose: () => void) {
+    const revision = openedRevision.current;
+    if (busy.current || !canDelete || !revision || fileChanged) return;
+    const signal = capture();
+    busy.current = true;
+    try {
+      await deletion.mutateAsync({ path: file.path, revision, signal });
+      if (!signal.aborted) onDeleted(file);
+    } catch (error) {
+      if (signal.aborted) return;
+      if (error instanceof MyFilesRequestError && error.fileChanged) {
+        setFileChanged(true);
+        focusOnClose.current = "reopen";
+        afterClose();
+      } else {
+        setDeleteQuestion("failed");
+      }
+    } finally {
+      busy.current = false;
+    }
+  }
+
+  async function reopen() {
+    if (busy.current) return;
+    const signal = capture();
+    busy.current = true;
+    setReopening(true);
+    try {
+      const result = await selection.refetch();
+      if (signal.aborted || !result.isSuccess || !result.data.revision) return;
+      openedRevision.current = result.data.revision;
+      setPreviewVersion(crypto.randomUUID());
+      setFileChanged(false);
+      refreshPersonal();
+    } finally {
+      busy.current = false;
+      if (!signal.aborted) setReopening(false);
     }
   }
 
@@ -466,9 +540,67 @@ export function WorkspacePersonalFileDetail({
           </Button>
         )}
         {shareProblem(() => void share(afterClose))}
+        {canDelete && !fileChanged && (
+          <div className="mt-3 border-t pt-3">
+            <Button
+              type="button"
+              variant="ghost"
+              className="text-bad w-full justify-start"
+              disabled={working || !selection.data?.revision}
+              onClick={() => setDeleteQuestion("ask")}
+            >
+              <Trash2Icon aria-hidden />
+              {t.files.deleteAction}
+            </Button>
+          </div>
+        )}
       </div>
     );
   }
+
+  const confirmation = deleteQuestion
+    ? {
+        title: t.files.deleteTitle,
+        description: file.name,
+        emphasizedDescription: true,
+        body: (closeQuestion: () => void) => (
+          <>
+            <div className="space-y-3 text-[15px] leading-6 wrap-anywhere">
+              <p>{t.files.deleteConfirm}</p>
+              {(!!recordedShare ||
+                receipt?.kind === "published" ||
+                receipt?.kind === "replaced" ||
+                receipt?.kind === "already") && (
+                <p>{t.files.deleteSharedCopyStays}</p>
+              )}
+              {deleteQuestion === "failed" && (
+                <p className="text-bad" role="alert">
+                  {t.files.deleteFailed}
+                </p>
+              )}
+            </div>
+            <DialogFooter className="-mx-[var(--dialog-padding)] border-t px-[var(--dialog-padding)] max-md:flex-nowrap max-md:*:flex-1">
+              <Button
+                ref={cancelDelete}
+                variant="outline"
+                disabled={working}
+                onClick={closeQuestion}
+              >
+                {t.common.cancel}
+              </Button>
+              <Button
+                variant="outline"
+                className="border-bad text-bad hover:text-bad"
+                aria-disabled={working || !canDelete}
+                onClick={() => void confirmDelete(closeQuestion)}
+              >
+                {deletion.isPending ? t.files.deleting : t.files.delete}
+              </Button>
+            </DialogFooter>
+          </>
+        ),
+      }
+    : undefined;
 
   return (
     <WorkspaceFileDetail
@@ -477,6 +609,27 @@ export function WorkspacePersonalFileDetail({
       onClose={close}
       previewHref={workspaceFileHref("personal", folder, file.path)}
       onGlobalFailure={onGlobalFailure}
+      previewVersion={previewVersion}
+      priorityNotice={
+        fileChanged && (
+          <StatusBlock
+            kind="incomplete"
+            className="text-foreground [&>div:first-child>svg]:text-warn"
+            role="alert"
+            title={<span className="font-normal">{t.files.deleteChanged}</span>}
+            action={
+              <Button
+                ref={reopenFile}
+                variant="outline"
+                aria-disabled={reopening}
+                onClick={() => void reopen()}
+              >
+                {t.files.openAgain}
+              </Button>
+            }
+          />
+        )
+      }
       audience={
         recordedShare ||
         receipt?.kind === "already" ||
@@ -502,20 +655,24 @@ export function WorkspacePersonalFileDetail({
         </>
       }
       moreButton={more}
+      confirmation={confirmation}
+      onActionsDismiss={() => setDeleteQuestion(null)}
       onActionsCloseAutoFocus={(event) => {
         const target =
           focusOnClose.current === "undo"
             ? undo.current
             : focusOnClose.current === "copy"
               ? sharedFileLink.current
-              : null;
+              : focusOnClose.current === "reopen"
+                ? reopenFile.current
+                : null;
         focusOnClose.current = null;
         if (target) {
           event.preventDefault();
           target.focus({ preventScroll: true });
         }
       }}
-      actions={canShare || recordedShare ? actions : undefined}
+      actions={canShare || recordedShare || canDelete ? actions : undefined}
       working={working}
     />
   );

@@ -109,10 +109,11 @@ describe("my files api", () => {
 
   it("deletes one file and surfaces the gateway's reason when it cannot", async () => {
     mockedFetch.mockResolvedValueOnce(new Response(null, { status: 200 }));
-    await deleteMyFile("Reports/august.pdf");
+    const signal = new AbortController().signal;
+    await deleteMyFile("Reports/august.pdf", "before#1", signal);
     expect(mockedFetch).toHaveBeenCalledWith(
-      "/backend/api/files/Reports/august.pdf",
-      { method: "DELETE" },
+      "/backend/api/files/Reports/august.pdf?expected_revision=before%231",
+      { method: "DELETE", signal },
     );
 
     mockedFetch.mockResolvedValueOnce(
@@ -120,7 +121,7 @@ describe("my files api", () => {
     );
     let thrown: unknown;
     try {
-      await deleteMyFile("Reports/august.pdf");
+      await deleteMyFile("Reports/august.pdf", "before#1", signal);
     } catch (error) {
       thrown = error;
     }
@@ -130,6 +131,23 @@ describe("my files api", () => {
       "File not found: Reports/august.pdf",
     );
   });
+
+  it.each(["file-changed", "storage-busy"])(
+    "recognizes only the file-changed conflict: %s",
+    async (code) => {
+      mockedFetch.mockResolvedValueOnce(jsonResponse(409, { code }));
+      await expect(
+        deleteMyFile(
+          "Reports/august.pdf",
+          "before#1",
+          new AbortController().signal,
+        ),
+      ).rejects.toMatchObject({
+        status: 409,
+        fileChanged: code === "file-changed",
+      });
+    },
+  );
 
   it("keeps what the conversation was given and what it made", () => {
     expect(canKeepInMyFiles("/mnt/user-data/outputs/report.pdf")).toBe(true);

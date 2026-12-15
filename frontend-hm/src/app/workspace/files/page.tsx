@@ -467,10 +467,13 @@ function MyFiles({
 }: FileAreaProps) {
   const { folder, filePath, hasFile, openFile, closeFile } = location;
   const pluginQuery = useFrontendExtensions();
-  const { locale } = useI18n();
+  const { t, locale } = useI18n();
   const copy = workspaceFilesTranslations(locale);
   const { user } = useAuth();
   const [searching, setSearching] = useState(false);
+  const list = useRef<HTMLDivElement>(null);
+  const [deleted, setDeleted] = useState<string | null>(null);
+  const [focusAfterDelete, setFocusAfterDelete] = useState<string>();
   const { data, error, isPending, refetch } = useMyFiles(
     directFolder && !searching ? folder : undefined,
   );
@@ -480,6 +483,27 @@ function MyFiles({
   useBusyRetry(error, refetch);
   useStorageRecovery(error, storage, "files", refetch);
   const loadedFiles = data?.files ?? EMPTY_FILES;
+  useEffect(() => {
+    if (deleted && data && !loadedFiles.some((file) => file.path === deleted))
+      setDeleted(null);
+  }, [data, deleted, loadedFiles]);
+
+  function onDeleted(file: BrowserRow) {
+    const controls = Array.from(
+      list.current?.querySelectorAll<HTMLAnchorElement>(
+        "[data-file-control]",
+      ) ?? [],
+    );
+    const index = controls.findIndex(
+      (control) => control.dataset.fileControl === file.path,
+    );
+    const next =
+      index >= 0 ? (controls[index + 1] ?? controls[index - 1]) : undefined;
+    setDeleted(file.path);
+    setFocusAfterDelete(next?.dataset.fileControl ?? "");
+    toast.success(t.files.deleted(file.name));
+    closeFile();
+  }
   const rows = useMemo<BrowserRow[]>(
     () => [
       ...(data?.directories ?? []),
@@ -517,30 +541,34 @@ function MyFiles({
       place="personal"
       hasFile={hasFile}
       list={
-        <WorkspaceFilesList
-          place="personal"
-          folder={folder}
-          folderIsPageHeading={!!folder && !hasFile}
-          scope={scope}
-          files={rows}
-          filePath={filePath}
-          limit={data?.truncated ? data.count : null}
-          loading={loading}
-          missing={
-            !!data &&
-            (directFolder
-              ? !!data.folderMissing
-              : !!folder &&
-                !data.truncated &&
-                !rows.some((row) => row.path.startsWith(folder + "/")))
-          }
-          failure={listFailure}
-          notice={notice && <FilesStateNotice refusal={notice} />}
-          searchMode={directFolder ? searching : undefined}
-          setSearchMode={directFolder ? setSearching : undefined}
-          retry={() => void refetch()}
-          openFile={openFile}
-        />
+        <div ref={list} className="flex min-h-0 flex-1 flex-col">
+          <WorkspaceFilesList
+            place="personal"
+            folder={folder}
+            folderIsPageHeading={!!folder && !hasFile}
+            scope={scope}
+            files={deleted ? rows.filter((row) => row.path !== deleted) : rows}
+            filePath={filePath}
+            limit={data?.truncated ? data.count : null}
+            loading={loading}
+            missing={
+              !!data &&
+              (directFolder
+                ? !!data.folderMissing
+                : !!folder &&
+                  !data.truncated &&
+                  !rows.some((row) => row.path.startsWith(folder + "/")))
+            }
+            failure={listFailure}
+            notice={notice && <FilesStateNotice refusal={notice} />}
+            searchMode={directFolder ? searching : undefined}
+            setSearchMode={directFolder ? setSearching : undefined}
+            retry={() => void refetch()}
+            openFile={openFile}
+            focusAfterRemove={focusAfterDelete}
+            onRemovalFocus={() => setFocusAfterDelete(undefined)}
+          />
+        </div>
       }
       file={
         file ? (
@@ -549,6 +577,7 @@ function MyFiles({
             file={file}
             folder={folder}
             close={closeFile}
+            onDeleted={onDeleted}
             onGlobalFailure={onGlobalFailure}
             pluginQuery={pluginQuery}
           />

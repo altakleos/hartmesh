@@ -22,6 +22,7 @@ import {
   deleteMyFile,
   keepInMyFiles,
   listMyFiles,
+  MyFilesRequestError,
   selectPersonalFile,
   type KeepInMyFilesRequest,
   type MyFileInfo,
@@ -74,8 +75,24 @@ export function useDeleteMyFile() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
   return useMutation({
-    mutationFn: (path: string) => deleteMyFile(path),
-    onSuccess: (_result, path) => {
+    mutationFn: async ({
+      path,
+      revision,
+      signal,
+    }: {
+      path: string;
+      revision: string;
+      signal: AbortSignal;
+    }) => {
+      try {
+        await deleteMyFile(path, revision, signal);
+      } catch (error) {
+        if (!(error instanceof MyFilesRequestError && error.status === 404))
+          throw error;
+      }
+    },
+    onSuccess: (_result, { path, signal }) => {
+      if (signal.aborted) return;
       clearArtifactFileReceipt(queryClient, user?.id, "kept", path);
       void queryClient.invalidateQueries({ queryKey: MY_FILES_QUERY_KEY });
       void queryClient.invalidateQueries({ queryKey: ["file-browser"] });
