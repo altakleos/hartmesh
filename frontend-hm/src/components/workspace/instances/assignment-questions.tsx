@@ -104,13 +104,11 @@ export function AssignmentQuestion({
             >
               {copy.attention}
             </Link>
-          ) : (
+          ) : reader.owner === null ? null : (
             <p className="text-muted-foreground">
-              {reader.owner === null
-                ? copy.ownerless(instance.name)
-                : decision
-                  ? copy.onlyDecide(reader.owner)
-                  : copy.onlyAnswer(reader.owner)}
+              {decision
+                ? copy.onlyDecide(reader.owner)
+                : copy.onlyAnswer(reader.owner)}
             </p>
           )}
         </>

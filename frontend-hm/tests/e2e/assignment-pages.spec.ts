@@ -64,6 +64,8 @@ async function prepareAssignments(page: Page) {
       opened.push(work.id);
       return route.fulfill({ json: work });
     }
+    if (path.endsWith("/files"))
+      return route.fulfill({ json: { files: [], truncated: false } });
     if (path.includes("/work/"))
       return route.fulfill({ status: 404, json: {} });
     if (path.endsWith("/definition"))
@@ -76,8 +78,6 @@ async function prepareAssignments(page: Page) {
       });
     if (path.endsWith("/lifecycle"))
       return route.fulfill({ json: { operations: [] } });
-    if (path.endsWith("/files"))
-      return route.fulfill({ json: { files: [], truncated: false } });
     if (path.endsWith("/" + instanceId)) return route.fulfill({ json: synth });
     return route.fulfill({ json: { instances: [synth] } });
   });
@@ -564,6 +564,16 @@ test("a long assignment and its report fit both themes @phone", async ({
 }) => {
   const { records, synth } = await prepareAssignments(page);
   synth.name = "Q".repeat(79);
+  const address = "a".repeat(59) + "@example.test";
+  records[0]!.creator_id = "person";
+  await page.route("**/api/v1/auth/users?**", (r) =>
+    r.fulfill({
+      json: {
+        users: [{ id: "person", name: null, email: address, active: true }],
+      },
+    }),
+  );
+
   const source = {
     kind: "space_file",
     space_id: synth.home_id,
@@ -589,6 +599,7 @@ test("a long assignment and its report fit both themes @phone", async ({
     page.getByText(source.path.split("/")[1]!, { exact: true }),
   ).toBeVisible();
   await expect(page.getByText(/library\//)).toHaveCount(0);
+  await expect(page.getByText(new RegExp(address)).first()).toBeVisible();
   for (const theme of ["light", "dark"]) {
     await page.evaluate((value) => {
       document.documentElement.classList.toggle("dark", value === "dark");
@@ -705,3 +716,75 @@ for (const [reason, description] of [
     expect(posts).toEqual([]);
   });
 }
+test("the keyboard starts work once and Escape returns to Stop @phone", async ({
+  page,
+}) => {
+  const { records } = await prepareAssignments(page);
+  let started = 0;
+  await page.route("**/work/*/activate", (route) => {
+    started++;
+    Object.assign(records[0]!, {
+      attempt: {
+        ...workRecord().attempt,
+        requester_id: "default",
+        started_at: "2026-10-02T00:15:00Z",
+      },
+    });
+    return route.fulfill({ json: records[0] });
+  });
+  await page.goto(assignmentList);
+  const control = (name: RegExp) => page.getByRole("button", { name }).first();
+  async function enterByTab(el: Locator) {
+    await el.waitFor({ state: "visible" });
+    for (let i = 0; i < 55; i++) {
+      if (await el.evaluate((e) => document.activeElement === e)) break;
+      await page.keyboard.press(
+        process.platform === "darwin" &&
+          page.context().browser()?.browserType().name() === "webkit"
+          ? "Alt+Tab"
+          : "Tab",
+      );
+    }
+    await expect(el).toBeFocused({ timeout: 1000 });
+    await page.keyboard.press("Enter");
+  }
+  await enterByTab(control(/Review parcel 1/));
+  await enterByTab(control(/^Work on this$/));
+  await expect(page.locator("[data-assignment-status]")).toBeFocused();
+  await enterByTab(control(/^Stop$/));
+  await page.getByRole("dialog").waitFor();
+  await page.keyboard.press("Escape");
+  await expect(control(/^Stop$/)).toBeFocused();
+  expect(started).toBe(1);
+  if (page.viewportSize()!.width < 1024) {
+    await enterByTab(
+      page.getByRole("link", { name: "Assignments", exact: true }),
+    );
+    await expect(control(/Review parcel 1/)).toBeFocused();
+  } else await enterByTab(control(/Review parcel 2/));
+});
+
+test("saving from the bottom of the desktop form reveals confirmation and start", async ({
+  page,
+}) => {
+  await prepareAssignments(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(assignmentList + "&assignment=new");
+  await page.getByLabel("What should be done?").fill("Count parcels");
+  await page
+    .getByLabel("How will you know it is done?")
+    .fill("One total per day");
+  await page.locator("[data-synth-detail-scroll]").evaluate((e) => {
+    e.scrollTop = e.scrollHeight;
+  });
+  await touch(
+    page,
+    page.getByRole("button", { name: "Save assignment", exact: true }),
+  );
+  await expect(
+    page.getByText("Assignment saved.", { exact: true }),
+  ).toBeInViewport({ ratio: 1 });
+  await expect(
+    page.getByRole("button", { name: "Work on this" }),
+  ).toBeInViewport({ ratio: 1 });
+});

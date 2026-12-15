@@ -174,6 +174,7 @@ function AttemptBox({
   } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [accepted, setAccepted] = useState(false);
+  const stopButton = useRef<HTMLButtonElement>(null);
   const keepWorking = useRef<HTMLButtonElement>(null);
   const status = useRef<HTMLElement>(null);
   const attempt = record.attempt;
@@ -420,6 +421,7 @@ function AttemptBox({
           className="w-full"
           variant="outline"
           disabled={disabled || busy || !!retry || accepted}
+          ref={stopButton}
           onClick={() => setConfirmation(record)}
         >
           <Square aria-hidden />
@@ -450,10 +452,12 @@ function AttemptBox({
             keepWorking.current?.focus({ preventScroll: true });
           }}
           onCloseAutoFocus={(event) => {
-            if (accepted) {
-              event.preventDefault();
-              status.current?.focus({ preventScroll: true });
-            }
+            event.preventDefault();
+            const target =
+              accepted || stopButton.current?.disabled
+                ? status.current
+                : stopButton.current;
+            target?.focus({ preventScroll: true });
           }}
         >
           <DialogTitle className="border-b pb-4">{pages.stopTitle}</DialogTitle>

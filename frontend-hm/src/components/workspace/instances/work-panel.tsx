@@ -291,6 +291,12 @@ function WorkControls({
     if (!heading) return;
     if (scroll && (narrow || form || showingHistory || closing))
       scroll.scrollTop = 0;
+    else if (scroll && detailPane.current) {
+      const offset =
+        detailPane.current.getBoundingClientRect().top -
+        scroll.getBoundingClientRect().top;
+      if (offset < 0) scroll.scrollTop += offset;
+    }
     heading.focus({ preventScroll: true });
     focusedView.current = pageKey;
   }, [
@@ -513,7 +519,16 @@ function WorkControls({
         </div>
         <div ref={detailPane} className="min-w-0 space-y-3">
           {!form && saved?.id === selected && (
-            <p role="status">{saved.message}</p>
+            <p
+              role="status"
+              className="flex items-center gap-2 rounded-xl bg-emerald-500/10 p-4"
+            >
+              <Check
+                aria-hidden
+                className="size-5 shrink-0 text-emerald-700 dark:text-emerald-300"
+              />
+              {saved.message}
+            </p>
           )}
           {!!pageKey && !form && (
             <DetailHeading
