@@ -55,7 +55,7 @@ export function AssignmentAction({
           ["running", "starting"].includes(target.attempt.status) &&
           pages.withdrawStop(name),
         target.outcome && pages.withdrawResult,
-        (target.human_input_request_id ||
+        (!!target.human_input_request_id ||
           (target.blocker && !target.blocker.resolution)) &&
           pages.withdrawQuestion,
         pages.withdrawHistory,
@@ -98,7 +98,7 @@ export function AssignmentAction({
               ? "text-destructive justify-start"
               : reopen
                 ? "justify-start"
-                : undefined
+                : "w-full"
           }
         >
           {withdraw
@@ -116,14 +116,14 @@ export function AssignmentAction({
           });
         }}
       >
-        <DialogTitle>
+        <DialogTitle className="border-b pb-4">
           {withdraw
             ? pages.withdrawTitle
             : reopen
               ? pages.reopenTitle
               : pages.confirmTitle}
         </DialogTitle>
-        <DialogDescription className="wrap-anywhere">
+        <DialogDescription className="text-foreground text-base wrap-anywhere">
           {description}
         </DialogDescription>
         <form
@@ -142,11 +142,11 @@ export function AssignmentAction({
         >
           {!withdraw && (
             <>
-              <label className="block">
+              <label className="block font-semibold">
                 {reopen ? pages.why : pages.actionNote}
                 <textarea
                   ref={field}
-                  className="block w-full rounded border p-2"
+                  className="mt-1 block min-h-24 w-full rounded-lg border p-2 font-normal"
                   maxLength={4096}
                   value={note}
                   aria-invalid={invalid}
@@ -162,11 +162,13 @@ export function AssignmentAction({
                   {reopen ? pages.whyRequired : pages.noteRequired}
                 </p>
               ) : (
-                <p className="text-muted-foreground">{pages.kept}</p>
+                <p className="text-muted-foreground -mt-4 text-sm">
+                  {pages.kept}
+                </p>
               )}
             </>
           )}
-          <div className="flex flex-wrap justify-end gap-2">
+          <div className="flex flex-wrap justify-end gap-2 border-t pt-4 max-md:[&>button]:flex-1">
             <Button
               type="button"
               variant="outline"

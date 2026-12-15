@@ -1,3 +1,4 @@
+import { Info } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 
@@ -29,6 +30,7 @@ export interface WorkActivationProps {
   reader: RefusalReader;
   record: WorkRecord;
   allowed: boolean;
+  hasStatus?: boolean;
   pending: boolean;
   unavailable?: AgentBlock | null;
   capacity?: WorkCapacity;
@@ -36,7 +38,7 @@ export interface WorkActivationProps {
   activate: () => void;
 }
 function CapacityLine({ entry }: { entry: WorkCapacity["running"][number] }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const person = usePersonName(entry.requester_id ?? "", true);
   const at = entry.started_at ? new Date(entry.started_at) : null;
   return (
@@ -45,7 +47,11 @@ function CapacityLine({ entry }: { entry: WorkCapacity["running"][number] }) {
         ? t.agentWork.workLimit.which(
             entry.instance_name,
             entry.objective,
-            at && Number.isFinite(at.getTime()) ? at.toLocaleString() : "…",
+            at && Number.isFinite(at.getTime())
+              ? new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(
+                  at,
+                )
+              : "…",
             person ?? "…",
           )
         : t.agentWork.workLimit.starting(entry.instance_name)}
@@ -133,6 +139,7 @@ export function WorkActivation({
   reader,
   record,
   allowed,
+  hasStatus,
   pending,
   unavailable,
   capacity,
@@ -171,7 +178,7 @@ export function WorkActivation({
   const name = instance.name;
   if (instance.status !== "active") {
     return (
-      <div>
+      <div className="bg-accent space-y-2 rounded-xl p-4">
         <p>
           {reader.isOwner
             ? pages.pausedOwner(name)
@@ -234,10 +241,24 @@ export function WorkActivation({
       break;
   }
   return (
-    <div className="space-y-2">
-      {!record.attempt && !blocked && <p>{pages.notStarted(name)}</p>}
+    <div
+      className={
+        record.attempt || hasStatus
+          ? "space-y-2"
+          : "bg-accent relative space-y-3 rounded-xl p-4 pl-11"
+      }
+    >
+      {!hasStatus && !record.attempt && (
+        <Info
+          aria-hidden
+          className="text-primary absolute top-4 left-4 size-5"
+        />
+      )}
+      {!hasStatus && !record.attempt && <p>{pages.notStarted(name)}</p>}
       <Button
+        className="w-full aria-disabled:opacity-50"
         disabled={disabled}
+        aria-busy={disabled}
         aria-disabled={blocked ? true : undefined}
         aria-describedby={sentence ? description : undefined}
         onClick={() => {

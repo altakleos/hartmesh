@@ -70,7 +70,7 @@ test("each reason disables the controls with its sentence and shows no server te
     state.feature.storage_spaces!.state = storage ? "unavailable" : "ready";
     state.instance.execution = { execution: "unavailable", reason };
     await detail(page, "work");
-    await page.getByRole("button", { name: /Review the guide ·/ }).click();
+    await page.getByRole("button", { name: /^Review the guide / }).click();
     await expect(
       page.getByRole("button", { name: "New conversation", exact: true }),
     ).toBeDisabled();
@@ -116,9 +116,7 @@ test("each reason disables the controls with its sentence and shows no server te
         page.getByText(/Reference for support:/).first(),
       ).toBeVisible();
     }
-    await page
-      .getByRole("button", { name: /Continue the checklist ·/ })
-      .click();
+    await page.getByRole("button", { name: /Continue the checklist / }).click();
     await expect(
       page.getByRole("button", { name: "Resume", exact: true }),
     ).toBeDisabled();
@@ -138,7 +136,7 @@ test("each reason disables the controls with its sentence and shows no server te
   };
   state.feature.agent_instances!.reason = "space-unverified";
   await detail(page, "work");
-  await page.getByRole("button", { name: /Review the guide ·/ }).click();
+  await page.getByRole("button", { name: /^Review the guide / }).click();
   await refreshAccount(page);
   await expect(
     page.getByText("Ask an administrator.", { exact: true }).first(),

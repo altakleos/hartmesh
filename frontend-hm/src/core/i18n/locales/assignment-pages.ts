@@ -2,6 +2,34 @@ import type { Locale } from "../locale";
 
 const assignmentPagesEnglish = {
   assignment: "Assignment",
+  openConversation: "Open the conversation",
+  closeManually: "Close this by hand",
+  recoveryHelp: (name: string) =>
+    `Use this only if the work stays unresolved. Closing the work records that ${name}'s workspace was closed. The work is not marked done, and nothing is started again.`,
+  recoveryStep: (name: string) => `Pause ${name}, then resume it.`,
+  recoveryPending: "Not done yet. Both are on its Settings tab.",
+  settings: "Open its settings",
+  describe: "Say what happened",
+  describeHelp: "Write a few words. They are kept in the history.",
+  closeWork: "Close the work",
+  conversation: "The assignment’s conversation",
+  readOnly: "Every step, read only",
+  readAnswer: "It will read your answer.",
+  cantAnswer: (name: string) =>
+    `Noted. The question stays open. To let ${name} go on without this, edit the assignment to say so, then press Resume.`,
+  answered: (name: string) =>
+    `Your answer is saved. ${name} has not picked this up yet.`,
+  answeredBy: (owner: string, name: string) =>
+    `${owner} answered. ${name} has not picked this up yet.`,
+  decided: (decision: string, name: string) =>
+    `You decided: “${decision}”. ${name} has not continued yet.`,
+  changes: (text: string, name: string) =>
+    `Changes requested: “${text}”. ${name} has not started on them.`,
+  edited: (person: string, date: string, name: string) =>
+    `Edited by ${person}, ${date}. The question is closed. ${name} continues with the new version when someone presses Resume.`,
+  reopened: (person: string, date: string, name: string, action: string) =>
+    `Reopened by ${person}, ${date}. ${name} starts when someone presses ${action}.`,
+  today: "today",
   confirm: "Confirm it still fits",
   confirmTitle: "Does this assignment still fit?",
   confirmDated: (name: string, date: string) =>
@@ -178,6 +206,30 @@ const assignmentPagesEnglish = {
 };
 
 const assignmentPagesChinese: typeof assignmentPagesEnglish = {
+  openConversation: "打开对话",
+  closeManually: "手动关闭",
+  recoveryHelp: (name) =>
+    `仅在工作仍未解决时使用。关闭工作会记录 ${name} 的工作区已关闭。工作不会标记为完成，也不会重新开始。`,
+  recoveryStep: (name) => `暂停 ${name}，然后恢复它。`,
+  recoveryPending: "尚未完成。两项操作都在其设置标签中。",
+  settings: "打开其设置",
+  describe: "说明发生了什么",
+  describeHelp: "请写几句话。这些内容将保留在历史记录中。",
+  closeWork: "关闭工作",
+  conversation: "任务对话",
+  readOnly: "每一步，只读",
+  readAnswer: "它会阅读您的回答。",
+  cantAnswer: (name) =>
+    `已记录。问题仍然开放。若要让 ${name} 在没有答案的情况下继续，请编辑任务，然后按“恢复”。`,
+  answered: (name) => `您的回答已保存。${name} 尚未读取。`,
+  answeredBy: (owner, name) => `${owner} 已回答。${name} 尚未读取。`,
+  decided: (decision, name) => `您已决定：“${decision}”。${name} 尚未继续。`,
+  changes: (text, name) => `要求修改：“${text}”。${name} 尚未开始修改。`,
+  edited: (person, date, name) =>
+    `${person} 于${date}编辑了任务。问题已关闭。按“恢复”后，${name} 将继续处理新版本。`,
+  reopened: (person, date, name, action) =>
+    `${person} 于${date}重新打开了任务。按“${action}”后，${name} 将开始处理。`,
+  today: "今天",
   confirm: "确认仍然适用",
   confirmTitle: "此任务仍然适用吗？",
   confirmDated: (name, date) =>

@@ -132,7 +132,7 @@ async function closedQuestions(work: string, signal: AbortSignal) {
   }
 }
 
-async function questionResponses(request: string, signal: AbortSignal) {
+export async function questionResponses(request: string, signal: AbortSignal) {
   const responses: InputResponse[] = [];
   for (let offset = 0; ; offset += 100) {
     const page = await getResponses(request, offset, signal);

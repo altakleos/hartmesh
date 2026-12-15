@@ -398,7 +398,7 @@ function InstanceContent({
           "mx-auto w-full max-w-[672px]",
           settingsSection && "max-lg:hidden",
           assignmentForm && "hidden",
-          assignmentBack?.mobileOnly && "max-lg:hidden",
+          assignmentBack && "max-lg:hidden",
         )}
       >
         <AgentHeader
@@ -440,7 +440,7 @@ function InstanceContent({
           }
           className={cn(
             "mx-auto w-full",
-            settingsSection ? "lg:pt-4" : "pt-4",
+            settingsSection || assignmentScreen ? "lg:pt-4" : "pt-4",
             tab === "conversations" ? "max-w-[672px]" : "max-w-5xl",
           )}
         >

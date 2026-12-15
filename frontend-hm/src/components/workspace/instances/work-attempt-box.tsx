@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { Info, TriangleAlert, Square } from "lucide-react";
 import Link from "next/link";
 import { useRef, useState } from "react";
 
@@ -49,6 +50,7 @@ export interface WorkAttemptBoxProps {
   queryKey: unknown[];
   changed: () => void;
   activation?: React.ReactNode;
+  readAnswer?: boolean;
 }
 export function WorkAttemptBox(props: WorkAttemptBoxProps) {
   const { user } = useAuth();
@@ -153,6 +155,7 @@ function AttemptBox({
   queryKey,
   changed,
   activation,
+  readAnswer,
 }: WorkAttemptBoxProps) {
   const { user } = useAuth();
   const { t, locale } = useI18n();
@@ -265,8 +268,11 @@ function AttemptBox({
       attempt.contained.reason,
     );
   const files =
-    label === "contained" ? (
-      <Link href={synthURL(instance.id, { tab: "files" })}>
+    label === "contained" && !attempt.candidate ? (
+      <Link
+        className="control-target bg-card flex w-full items-center justify-center rounded-lg border px-3"
+        href={synthURL(instance.id, { tab: "files" })}
+      >
         {t.agentInstances.home}
       </Link>
     ) : null;
@@ -276,7 +282,12 @@ function AttemptBox({
     else if (canResume)
       ending =
         cause.kind === "stop"
-          ? copy.stopped(actor ?? "…", new Date(cause.at).toLocaleString())
+          ? copy.stopped(
+              actor ?? "…",
+              new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(
+                new Date(cause.at),
+              ),
+            )
           : cause.kind === "edit"
             ? copy.stoppedByEdit(actor ?? "…")
             : cause.kind === "service"
@@ -334,20 +345,38 @@ function AttemptBox({
   return (
     <section
       aria-label={copy.execution(name)}
-      className="border-border bg-card space-y-2 rounded-lg border p-4 wrap-anywhere"
+      className={`relative space-y-3 rounded-xl p-4 pl-11 wrap-anywhere ${label === "failed" ? "bg-destructive/10" : attempt.contained || label === "noResult" || label === "uncertain" ? "bg-amber-500/10" : "bg-accent"}`}
       ref={status}
       tabIndex={-1}
     >
-      {attempt.contained && (
-        <WorkContainedNotice
-          reason={attempt.contained.reason}
-          instance={instance}
+      {attempt.contained ||
+      label === "failed" ||
+      label === "noResult" ||
+      label === "uncertain" ? (
+        <TriangleAlert aria-hidden className="absolute top-4 left-4 size-5" />
+      ) : (
+        <Info
+          aria-hidden
+          className="text-primary absolute top-4 left-4 size-5"
         />
+      )}
+      {attempt.contained && attempt.candidate && !record.outcome ? (
+        <p>
+          {copy.contained.containerAbsent(name)} {copy.contained.candidate}
+        </p>
+      ) : (
+        attempt.contained && (
+          <WorkContainedNotice
+            reason={attempt.contained.reason}
+            instance={instance}
+          />
+        )
       )}
       {startingOrRunning && !stopping && (
         <p>
           {pages.working(name)}
           {startedTime && ` ${pages.startedAt(startedTime, starter ?? "…")}`}
+          {readAnswer && " " + pages.readAnswer}
         </p>
       )}
       {stopping && <p role="status">{copy.stopPending(name)}</p>}
@@ -361,16 +390,22 @@ function AttemptBox({
       {filesFirst && files}
       {activation}
       {!filesFirst && files}
-      {attempt.conversation_readable && attempt.thread_id ? (
-        <Link href={pathOfThread({ thread_id: attempt.thread_id })}>
-          {copy.openConversation}
+      {label === "noResult" &&
+      !record.human_input_request_id &&
+      attempt.conversation_readable &&
+      attempt.thread_id ? (
+        <Link
+          className="control-target bg-card flex w-full items-center justify-center rounded-lg border px-3"
+          href={pathOfThread({ thread_id: attempt.thread_id })}
+        >
+          {pages.openConversation}
         </Link>
       ) : attempt.conversation_readable === false ? (
         <p>{t.synths.work.privateAttempt}</p>
       ) : null}
-      {attempt.candidate && !record.outcome && (
+      {attempt.candidate && !attempt.contained && !record.outcome && (
         <div>
-          <p>{attempt.contained ? copy.contained.candidate : copy.candidate}</p>
+          <p>{copy.candidate}</p>
           <p>{attempt.candidate.statement}</p>
           <WorkSources
             sources={attempt.candidate.sources}
@@ -381,9 +416,12 @@ function AttemptBox({
       )}
       {stopAllowed && startingOrRunning && !stopping && (
         <Button
+          className="w-full"
+          variant="outline"
           disabled={disabled || busy || !!retry || accepted}
           onClick={() => setConfirmation(record)}
         >
+          <Square aria-hidden />
           {copy.stop}
         </Button>
       )}
@@ -417,24 +455,31 @@ function AttemptBox({
             }
           }}
         >
-          <DialogTitle>{pages.stopTitle}</DialogTitle>
-          <DialogDescription>{pages.stopDescription(name)}</DialogDescription>
-          <Button
-            ref={keepWorking}
-            disabled={busy}
-            onClick={() => setConfirmation(null)}
-          >
-            {copy.keepWorking}
-          </Button>
-          <Button
-            disabled={disabled || busy}
-            aria-busy={busy}
-            onClick={() => {
-              if (confirmation) void stop(confirmation);
-            }}
-          >
-            {copy.stopNow}
-          </Button>
+          <DialogTitle className="border-b pb-4">{pages.stopTitle}</DialogTitle>
+          <DialogDescription className="text-foreground text-base">
+            {pages.stopDescription(name)}
+          </DialogDescription>
+          <div className="flex gap-2 border-t pt-4 [&>button]:flex-1">
+            <Button
+              variant="outline"
+              ref={keepWorking}
+              disabled={busy}
+              onClick={() => setConfirmation(null)}
+            >
+              {copy.keepWorking}
+            </Button>
+            <Button
+              disabled={disabled || busy}
+              variant="outline"
+              className="text-destructive"
+              aria-busy={busy}
+              onClick={() => {
+                if (confirmation) void stop(confirmation);
+              }}
+            >
+              {copy.stopNow}
+            </Button>
+          </div>
         </DialogContent>
       </Dialog>
     </section>

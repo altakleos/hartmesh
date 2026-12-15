@@ -188,7 +188,7 @@ test.describe("Workspace smoke", { tag: "@workspace-smoke" }, () => {
       }),
     ];
     await detail(page, "work");
-    await page.getByRole("button", { name: /Review the guide ·/ }).click();
+    await page.getByRole("button", { name: /^Review the guide / }).click();
     await expect(page.getByText(statement, { exact: true })).toBeVisible();
     await expectNoHorizontalOverflow(page);
   });

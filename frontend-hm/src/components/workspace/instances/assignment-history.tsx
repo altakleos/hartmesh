@@ -99,8 +99,10 @@ export function AssignmentHistory({
             const sources =
               event.record.outcome?.sources ?? event.report?.sources ?? [];
             const summary = (
-              <span className="flex flex-wrap items-center gap-x-2">
-                <strong className="font-medium">{eventTitle(event)}</strong>
+              <span className="flex flex-wrap items-center gap-x-2 text-sm">
+                <strong className="w-full text-base font-medium">
+                  {eventTitle(event)}
+                </strong>
                 <ActorName
                   id={event.actor_id}
                   kind={event.actor_kind}

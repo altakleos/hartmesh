@@ -81,7 +81,7 @@ async function prepareAssignments(page: Page) {
     if (path.endsWith("/" + instanceId)) return route.fulfill({ json: synth });
     return route.fulfill({ json: { instances: [synth] } });
   });
-  return { records, opened, saved };
+  return { records, opened, saved, synth };
 }
 
 async function touch(page: Page, control: Locator) {
@@ -348,4 +348,292 @@ test("an unknown brief change day never uses the assignment date @phone", async 
   );
   await page.keyboard.press("Escape");
   await expect(open).toBeFocused();
+});
+
+test("withdrawal asks first and reopening needs a reason @phone", async ({
+  page,
+}) => {
+  const { records } = await prepareAssignments(page);
+  const item = records[0]!;
+  const commands: string[] = [];
+  const events: unknown[] = [];
+  await page.route("**/work/*/history?**", (route) =>
+    route.fulfill({ json: { events } }),
+  );
+  await page.route("**/work/*/commands", (route) => {
+    const { action, note } = route.request().postDataJSON() as {
+      action: string;
+      note: string;
+    };
+    commands.push(action);
+    Object.assign(item, {
+      status: action === "cancel" ? "cancelled" : "open",
+      revision: item.revision + 1,
+    });
+    events.unshift({
+      id: action,
+      action,
+      actor_id: "default",
+      created_at: new Date().toISOString(),
+      note,
+      record: item,
+    });
+    return route.fulfill({ json: item });
+  });
+  await page.goto(assignmentList + "&work=" + item.id);
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "Withdraw…" }).click();
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  expect(commands).toEqual([]);
+  await dialog.getByRole("button", { name: "Withdraw", exact: true }).click();
+  await expect(page.getByText(/^Withdrawn by you,/)).toBeVisible();
+  await page.getByRole("button", { name: "Reopen…" }).click();
+  const reopen = dialog.getByRole("button", { name: "Reopen", exact: true });
+  await reopen.click();
+  await expect(dialog.getByRole("alert")).toHaveText("Say why in a few words.");
+  await dialog.getByRole("textbox").fill("More parcels arrived");
+  await reopen.click();
+  await expect(
+    page.getByText(
+      "Reopened by you, today. Inventory clerk starts when someone presses Work on this.",
+    ),
+  ).toBeVisible();
+  expect(commands).toEqual(["cancel", "reopen"]);
+});
+
+test("a lost acknowledgement retries one creation with its original operation @phone", async ({
+  page,
+}) => {
+  const { records } = await prepareAssignments(page);
+  const requests: unknown[] = [];
+  await page.route("**/work", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    requests.push(route.request().postDataJSON());
+    return requests.length === 1
+      ? route.abort("failed")
+      : route.fulfill({ json: records[0] });
+  });
+  await page.goto(assignmentList + "&assignment=new");
+  const objective = page.getByLabel("What should be done?");
+  await objective.fill("Check the delivery slips");
+  await page
+    .getByLabel("How will you know it is done?")
+    .fill("All vendors are listed");
+  await page.getByRole("button", { name: "Save assignment" }).click();
+  await expect(
+    page.getByText(/It is not confirmed that the assignment was saved/),
+  ).toBeVisible();
+  await expect(objective).toHaveValue("Check the delivery slips");
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect(page.getByText("Assignment saved.")).toBeVisible();
+  expect(requests).toHaveLength(2);
+  expect(requests[0]).toEqual(requests[1]);
+});
+
+test("paused work explains why and the file picker uses names @phone", async ({
+  page,
+}) => {
+  const { synth, records } = await prepareAssignments(page);
+  synth.status = "suspended";
+  await page.goto(assignmentList);
+  const create = page.getByRole("button", {
+    name: "New assignment",
+    exact: true,
+  });
+  await expect(create).toBeDisabled();
+  await expect(create).toHaveAccessibleDescription(/Inventory clerk is paused/);
+  await page.goto(assignmentList + "&work=" + records[0]!.id);
+  await expect(
+    page.getByText(/Inventory clerk is paused/).last(),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Work on this" })).toHaveCount(
+    0,
+  );
+  if (page.viewportSize()!.width < 1024)
+    await expect(
+      page.getByRole("link", { name: "Open its page" }),
+    ).toBeVisible();
+  synth.status = "active";
+  await page.route("**/api/file-browser/v1/agents/*/folder?**", (route) =>
+    route.fulfill({
+      json: {
+        files: [
+          {
+            kind: "file",
+            path: "incoming/manifest.csv",
+            name: "manifest.csv",
+            size: 12,
+          },
+        ],
+        truncated: false,
+      },
+    }),
+  );
+  await page.goto(assignmentList + "&assignment=new");
+  await page.getByRole("button", { name: "Add a file" }).click();
+  await page.getByRole("button", { name: "manifest.csv" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByText("manifest.csv", { exact: true })).toBeVisible();
+  await expect(page.getByText(/incoming\//)).toHaveCount(0);
+});
+
+test("editing during work explains the stop and keeps a draft across updates @phone", async ({
+  page,
+}) => {
+  const { records } = await prepareAssignments(page);
+  const item = records[0]!;
+  const attempt = {
+    ...workRecord().attempt!,
+    requester_id: "default",
+    started_at: "2026-11-04T15:13:00Z",
+  };
+  Object.assign(item, { attempt });
+  const events: unknown[] = [];
+  await page.route("**/work/*/history?**", (r) =>
+    r.fulfill({ json: { events } }),
+  );
+  await page.route("**/work/*/commands", (r) => {
+    const body = r.request().postDataJSON() as {
+      action: string;
+      objective: string;
+    };
+    expect(body.action).toBe("edit");
+    Object.assign(item, {
+      objective: body.objective,
+      attempt: { ...attempt, status: "cancelled" },
+      revision: item.revision + 1,
+    });
+    for (const action of ["activate", "edit", "attempt_settled"])
+      events.unshift({
+        id: action,
+        action,
+        actor_id: "default",
+        created_at: item.created_at,
+        report: { attempt_id: attempt.id },
+        record: item,
+      });
+    return r.fulfill({ json: item });
+  });
+  await page.goto(assignmentList + "&work=" + item.id);
+  await page.getByRole("button", { name: "Edit…", exact: true }).click();
+  await expect(page.getByText(/Saving stops that work/)).toBeVisible();
+  const field = page.getByLabel("What should be done?");
+  await field.fill("Inspect the late delivery");
+  const updated = page.waitForResponse((response) =>
+    response.url().endsWith("/work/" + item.id),
+  );
+  item.progress = "One parcel checked";
+  await updated;
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("Inspect the late delivery");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("Changes saved.")).toBeVisible();
+  await expect(
+    page.getByText(
+      "Stopped because you edited the assignment. Press Resume to continue with the new version.",
+    ),
+  ).toBeVisible();
+});
+
+test("a refused save keeps both fields and focuses the explanation @phone", async ({
+  page,
+}) => {
+  await prepareAssignments(page);
+  await page.route("**/work", (route) =>
+    route.fulfill({
+      status: 409,
+      json: { reason: "storage-busy", detail: "PRIVATE DIAGNOSTIC" },
+    }),
+  );
+  await page.goto(assignmentList + "&assignment=new");
+  const objective = page.getByLabel("What should be done?");
+  const criteria = page.getByLabel("How will you know it is done?");
+  await objective.fill("Check the parts");
+  await criteria.fill("Every part has a number");
+  await page.getByRole("button", { name: "Save assignment" }).click();
+  const alert = page.locator("form [role=alert]");
+  await expect(alert).toBeFocused();
+  await expect(alert).toBeInViewport({ ratio: 1 });
+  await expect(alert).not.toContainText("PRIVATE");
+  await expect(objective).toHaveValue("Check the parts");
+  await expect(criteria).toHaveValue("Every part has a number");
+});
+
+test("a long assignment and its report fit both themes @phone", async ({
+  page,
+}) => {
+  const { records, synth } = await prepareAssignments(page);
+  synth.name = "Q".repeat(79);
+  const source = {
+    kind: "space_file",
+    space_id: synth.home_id,
+    path: "library/" + "z".repeat(106) + ".csv",
+  };
+  const statement = "word ".repeat(384) + "w".repeat(80);
+  Object.assign(records[0]!, {
+    objective: "Q".repeat(420),
+    success_criteria: "V".repeat(420),
+    status: "completed",
+    review_state: "accepted",
+    review: { actor_id: "default", accepted_at: "2026-02-15T21:05:00Z" },
+    outcome: {
+      id: "answer",
+      statement,
+      sources: [source],
+      evidence_revision: 1,
+    },
+  });
+  await page.goto(assignmentList + "&work=" + records[0]!.id);
+  await expect(page.getByText(statement, { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(source.path.split("/")[1]!, { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText(/library\//)).toHaveCount(0);
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((value) => {
+      document.documentElement.classList.toggle("dark", value === "dark");
+      document.documentElement.dataset.theme = value;
+    }, theme);
+    for (const [width, height] of [
+      [320, 568],
+      [360, 640],
+      [375, 667],
+      [640, 400],
+      [768, 1024],
+      [1280, 800],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const scope = document
+              .querySelector("[data-assignment-list]")!
+              .closest("section[aria-label]")!.parentElement!.parentElement!;
+            const tooSmall = matchMedia("(pointer: coarse)").matches ? 44 : 36;
+            const failures: string[] = [];
+            for (const control of scope.querySelectorAll(
+              "button,a,input,textarea,select",
+            )) {
+              const box = control.getBoundingClientRect();
+              if (!box.width || !box.height) continue;
+              if (
+                box.width < tooSmall - 0.5 ||
+                box.height < tooSmall - 0.5 ||
+                box.right > innerWidth + 1
+              )
+                failures.push(
+                  control.textContent?.slice(0, 25) ?? control.tagName,
+                );
+            }
+            if (
+              document.documentElement.scrollWidth > innerWidth ||
+              scope.scrollWidth > scope.clientWidth + 1
+            )
+              failures.push("overflow");
+            return failures;
+          }),
+        )
+        .toEqual([]);
+    }
+  }
 });

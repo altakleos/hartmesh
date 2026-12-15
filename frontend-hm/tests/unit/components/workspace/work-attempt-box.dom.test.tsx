@@ -229,9 +229,10 @@ test("a person it is shared with has no Stop for another's attempt, whatever the
 });
 test("the conversation of an attempt is a link only for who may read it", () => {
   const props = options();
+  props.record.attempt!.status = "succeeded";
   const view = show(props);
   const link = () =>
-    screen.queryByRole("link", { name: "Open the assignment's conversation" });
+    screen.queryByRole("link", { name: "Open the conversation" });
   expect(link()?.getAttribute("href")).toBe("/workspace/chats/work-chat");
   props.record = {
     ...props.record,

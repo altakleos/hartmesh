@@ -23,6 +23,9 @@ after the owner check. They take `hold_people` (the PostgreSQL `agent-personal:`
 of each person who gains a synth, in id order; the giver's too) before any row, then
 re-read that the person's account is on. `brief.py` builds a revision from the
 brief and settings sent; a revision's `owner_id` is who wrote it and gives nothing.
+Keep `brief_changed_at` on the synth. A transaction changing its brief revision
+must set that time or clear it. Creation, retries and same-revision saves leave
+it alone. Only the owner's web assignment detail projects it.
 The Gateway's `agent_sharing.stop_work_of` cancels a removed person's work after the commit.
 
 Company grants and registry bindings share the locked extensions-config write.

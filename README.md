@@ -274,9 +274,14 @@ decides, accepts and answers the synth's questions. An assignment names files of
 synth's library, of its assignments or of the designated Company shared folder. Files of a conversation
 are copied to it when it is given from there.
 
-Use **Add assignment** to save a new assignment and **Save assignment** to
-apply changes to an existing one. The Assignments tab separates progress,
-blockers, execution history and human review.
+Open **Assignments** to see work waiting for a person, open assignments and
+finished ones. Choose **New assignment**, describe the work and how to check
+the result, then choose **Save assignment**. **Add a file** lets you pick a file
+from the synth's library. To change an assignment, open its page and choose
+**Edit…**, then **Save changes**. If the synth's brief has changed, the owner
+can check whether the assignment still fits. The confirmation shows the local
+date of the change when the service recorded it.
+
 A reviewer’s request-for-changes note stays in later attempts’ context until the
 result is accepted or the assignment is cancelled or reopened.
 In an agent bot, Start on an assignment awaiting review opens the current full

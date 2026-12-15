@@ -5,6 +5,21 @@ A person with access gives it an objective and assessable success criteria; the
 record and its history persist independently of people's conversations. Domain procedures belong in
 adopted instructions, skills and trusted extensions, not Work schemas.
 
+## Reading an assignment
+
+The web interface opens a single assignment alongside the list at widths of
+1024 pixels and above. On smaller screens use **Assignments** to return to
+the same row. The list uses the summaries from the list endpoint. Opening a
+row reads its current details, including questions, result files and actions.
+
+The single-assignment GET includes `brief_changed_at` for the owner only.
+This UTC timestamp is null until the synth adopts a different revision after
+the upgrade. Confirming the assignment does not change that time. An active
+attempt also carries `started_at`, initially the reservation time and then the
+current running attempt's admission time when available.
+
+## Starting work
+
 Saving an assignment, providing input, recording a decision or changing a due
 target does not execute the agent. **Work on this** and **Resume** explicitly
 start an attempt through the existing conversation runtime. The

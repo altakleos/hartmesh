@@ -75,7 +75,7 @@ for (const surface of ["Work", "Attention"] as const) {
     for (const [index, path] of [...paths, paths[0]!].entries()) {
       await page.goto(entry);
       const name = inHome
-        ? path
+        ? path.split("/").at(-1)!
         : `${path} · Current file contents are unchecked.`;
       const link = page.getByRole("link", { name, exact: true });
       await expect(link).toBeVisible();

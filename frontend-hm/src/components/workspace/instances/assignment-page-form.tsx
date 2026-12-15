@@ -1,5 +1,6 @@
 "use client";
 
+import { TriangleAlert } from "lucide-react";
 import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -78,6 +79,10 @@ export function AssignmentPageForm({
   const [sources, setSources] = useState<VisibleWorkSource[]>(
     basis?.sources ?? [],
   );
+  const [replaceMissing, setReplaceMissing] = useState(false);
+  const needsConsent =
+    basis?.sources.some((source) => source.kind === "unavailable") &&
+    !replaceMissing;
   const [submitted, setSubmitted] = useState(false);
   const [leaving, setLeaving] = useState<string | null>(null);
   const objective = useRef<HTMLTextAreaElement>(null);
@@ -171,12 +176,14 @@ export function AssignmentPageForm({
       >
         {record?.attempt &&
           ["starting", "running"].includes(record.attempt.status) && (
-            <p className="text-muted-foreground wrap-anywhere">
+            <p className="flex gap-2 rounded-xl bg-amber-500/10 p-4 wrap-anywhere">
+              <TriangleAlert className="size-5 shrink-0" aria-hidden />
               {copy.editWorking(instance.name)}
             </p>
           )}
         {record?.human_input_request_id && (
-          <p className="text-muted-foreground wrap-anywhere">
+          <p className="flex gap-2 rounded-xl bg-amber-500/10 p-4 wrap-anywhere">
+            <TriangleAlert className="size-5 shrink-0" aria-hidden />
             {copy.editQuestion}
           </p>
         )}
@@ -195,7 +202,7 @@ export function AssignmentPageForm({
               aria-describedby={
                 invalidObjective ? `${id}-objective` : undefined
               }
-              className="border-input bg-card focus-visible:outline-ring min-h-24 w-full rounded-lg border px-3 py-2 font-normal focus-visible:outline-2"
+              className="border-input bg-card focus-visible:outline-ring aria-invalid:border-destructive min-h-32 w-full rounded-lg border px-3 py-2 font-normal focus-visible:outline-2"
             />
             {invalidObjective && (
               <span
@@ -217,7 +224,7 @@ export function AssignmentPageForm({
               aria-required="true"
               aria-invalid={invalidCriteria}
               aria-describedby={`${id}-criteria`}
-              className="border-input bg-card focus-visible:outline-ring min-h-20 w-full rounded-lg border px-3 py-2 font-normal focus-visible:outline-2"
+              className="border-input bg-card focus-visible:outline-ring aria-invalid:border-destructive min-h-24 w-full rounded-lg border px-3 py-2 font-normal focus-visible:outline-2"
             />
             <span
               id={`${id}-criteria`}
@@ -249,6 +256,22 @@ export function AssignmentPageForm({
           )}
           <section className="space-y-2">
             <h2 className="font-medium">{copy.files}</h2>
+            {basis?.sources.some((source) => source.kind === "unavailable") && (
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={replaceMissing}
+                  disabled={replaceMissing}
+                  onChange={() => {
+                    setReplaceMissing(true);
+                    setSources((current) =>
+                      current.filter((source) => source.kind !== "unavailable"),
+                    );
+                  }}
+                />
+                {work.replaceUnavailable}
+              </label>
+            )}
             {sources.length > 0 && (
               <ul className="space-y-2">
                 {sources.map((source, index) => {
@@ -269,6 +292,7 @@ export function AssignmentPageForm({
                       <Button
                         type="button"
                         variant="outline"
+                        disabled={needsConsent}
                         aria-label={copy.removeFile(name)}
                         onClick={() =>
                           setSources((current) =>
