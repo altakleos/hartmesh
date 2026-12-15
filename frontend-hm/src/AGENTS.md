@@ -210,7 +210,7 @@ Edit-and-rerun is deliberately latest-turn-only. `core/messages/utils.ts::getLat
   for it. Server routes load one dictionary at a time through
   `core/i18n/translations.ts`; the client provider builds the formatter-bearing
   dictionaries from the name because functions cannot cross the RSC boundary.
-  Scan only product sources and explicit library paths for utility CSS. `/` is a
+  Scan all Streamdown chunks for token colors. Detect spacing from source. `/` is a
   static redirect to the workspace; keep rich-content CSS on the routes that render it.
 - **Thread hooks** (`useThreadStream`, `useSubmitThread`, `useThreads`) are the primary API interface
 - **Thread routes** — construct Web UI chat paths through `core/threads/utils.ts::pathOfThread()`, which percent-encodes both custom agent names and thread IDs before inserting them into route segments
