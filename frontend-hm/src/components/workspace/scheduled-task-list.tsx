@@ -32,7 +32,7 @@ function cap(value: string, locale: string) {
 }
 
 export function taskTimeFormat(
-  task: ScheduledTask,
+  task: Pick<ScheduledTask, "timezone">,
   locale: string,
   copy: ScheduledTaskOverviewCopy,
 ) {

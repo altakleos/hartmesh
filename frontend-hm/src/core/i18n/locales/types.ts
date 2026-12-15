@@ -2103,6 +2103,12 @@ export interface Translations {
     markdown: string;
     json: string;
     scheduled: string;
+    scheduleCount: (n: number) => string;
+    taskOrigin: (title: string) => string;
+    openTask: string;
+    manualTime: (when: string) => string;
+    scheduledTime: (when: string) => string;
+    taskFailed: (why: string) => string;
     active: string;
     activeCount: (n: number) => string;
     rename: string;

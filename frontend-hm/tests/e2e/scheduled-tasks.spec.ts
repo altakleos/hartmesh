@@ -75,7 +75,9 @@ test("thread page links to filtered scheduled tasks", async ({ page }) => {
   await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
   await openConversationMenu(page);
   await page
-    .getByRole("button", { name: "Scheduled tasks from this conversation" })
+    .getByRole("button", {
+      name: "Scheduled tasks of this conversation 1 task",
+    })
     .click();
   await expect(page).toHaveURL(new RegExp(`conversation=${MOCK_THREAD_ID}`));
   await page.goBack();

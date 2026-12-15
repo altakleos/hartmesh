@@ -5524,6 +5524,10 @@ When an edit is refused, the form keeps the values you entered.
 
 The Scheduled tasks list groups active, paused and finished tasks. Open a task
 to see its next time, what it does and the conversations from its history.
+When a task runs, the conversation shows its name, the scheduled time and
+the instructions you gave it. Use **Open the task** to see its history. In a
+conversation used by multiple tasks, open the conversation menu to list them.
+
 A task's times use its own time zone. Administrators can expand **Details**
 when a refused task action has a server explanation.
 

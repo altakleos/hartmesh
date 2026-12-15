@@ -2737,7 +2737,14 @@ export function createEnUS(product: string): Translations {
       download: "Download this conversation",
       markdown: "As text (Markdown)",
       json: "As data (JSON)",
-      scheduled: "Scheduled tasks from this conversation",
+      scheduled: "Scheduled tasks of this conversation",
+      scheduleCount: (n) =>
+        n === 0 ? "None yet" : n === 1 ? "1 task" : `${n} tasks`,
+      taskOrigin: (title) => `Scheduled task: ${title}`,
+      openTask: "Open the task",
+      manualTime: (when) => `You started it ${when}.`,
+      scheduledTime: (when) => `It ran ${when}.`,
+      taskFailed: (why) => `It did not finish. ${why}`,
       active: "Running",
       activeCount: (n) =>
         n === 1 ? "1 task is running" : `${n} tasks are running`,

@@ -72,6 +72,7 @@ import { sharedCopyDate } from "@/core/file-areas/display";
 import { useProductName } from "@/core/i18n/context";
 import { useI18n } from "@/core/i18n/hooks";
 import { useThreadScheduledTasks } from "@/core/scheduled-tasks/hooks";
+import { startingTask, taskAddress } from "@/core/scheduled-tasks/origin";
 import { snapshotHref } from "@/core/shared-conversations/api";
 import { isStaticWebsiteOnly } from "@/core/static-mode";
 import { usePinThread } from "@/core/threads/hooks";
@@ -173,6 +174,9 @@ export function ConversationHeader({
   const jobs = useConversationJobs(threadId, fullscreenFeatures, hideEmptyJobs);
   const scheduled = !isNew && !isMock && legacyCapabilities && !customAgent;
   const scheduledTasks = useThreadScheduledTasks(scheduled ? threadId : null);
+  const taskId = scheduled
+    ? startingTask(metadata?.metadata, thread.messages)
+    : undefined;
   const runningScheduled =
     scheduledTasks.data?.filter((task) => task.status === "running").length ??
     0;
@@ -526,17 +530,19 @@ export function ConversationHeader({
                 <ConversationActionRow
                   icon={<CalendarClock />}
                   detail={
-                    runningScheduled
-                      ? copy.activeCount(runningScheduled)
+                    !taskId && scheduledTasks.data && !scheduledTasks.isError
+                      ? copy.scheduleCount(scheduledTasks.data.length)
                       : undefined
                   }
                   onClick={() =>
                     openDestination(
-                      `/workspace/scheduled-tasks?conversation=${encodeURIComponent(threadId)}`,
+                      taskId
+                        ? taskAddress(taskId)
+                        : `/workspace/scheduled-tasks?conversation=${encodeURIComponent(threadId)}`,
                     )
                   }
                 >
-                  {copy.scheduled}
+                  {taskId ? copy.openTask : copy.scheduled}
                 </ConversationActionRow>
               )}
               {background.enabled && (

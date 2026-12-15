@@ -24,12 +24,9 @@ import {
   taskTimeFormat,
 } from "@/components/workspace/scheduled-task-list";
 import { useI18n } from "@/core/i18n/hooks";
-import {
-  scheduledTaskOverviewTranslations,
-  type ScheduledTaskOverviewCopy,
-} from "@/core/i18n/locales/scheduled-task-overview";
+import { scheduledTaskOverviewTranslations } from "@/core/i18n/locales/scheduled-task-overview";
 import { parseCron } from "@/core/scheduled-tasks/cron";
-import { scheduledTaskErrorReason } from "@/core/scheduled-tasks/presentation";
+import { explainFailure } from "@/core/scheduled-tasks/failure";
 import {
   describeTaskSchedule,
   taskState,
@@ -40,67 +37,6 @@ import type {
 } from "@/core/scheduled-tasks/types";
 import { pathOfThread } from "@/core/threads/utils";
 import { cn } from "@/lib/utils";
-
-function explainFailure(
-  error: string | null | undefined,
-  copy: ScheduledTaskOverviewCopy,
-  product: string,
-  provider: string | undefined,
-) {
-  const reason = error ? scheduledTaskErrorReason(error) : undefined;
-  const { advice, why } = copy;
-  switch (reason) {
-    case "restarted":
-    case "lease_lost":
-      return { sentence: why.restart(product), next: advice.runNow };
-    case "interrupted":
-    case "stopped_early":
-      return { sentence: why.interrupted, next: advice.runNow };
-    case "queue_timeout":
-      return { sentence: why.queue_timeout, next: advice.runNow };
-    case "paused_while_queued":
-      return { sentence: why.paused_while_queued };
-    case "sandbox_capacity_exceeded":
-      return {
-        sentence: why.sandbox_capacity_exceeded(product),
-        next: advice.runNow,
-      };
-    case "loop_capped":
-      return { sentence: why.loop_capped, next: advice.precise };
-    case "token_capped":
-      return { sentence: why.token_capped, next: advice.less };
-    case "safety_capped":
-      return { sentence: why.safety_capped(product), next: advice.check };
-    case "model_length_capped":
-      return { sentence: why.model_length_capped, next: advice.shorter };
-    case "subagent_limit_capped":
-      return { sentence: why.subagent_limit_capped, next: advice.less };
-    case "time_limit": {
-      const duration = error?.match(
-        /^the task did not finish within (.*?);/,
-      )?.[1];
-      if (duration)
-        return { sentence: why.time_limit(duration), next: advice.less };
-      break;
-    }
-    case "end_reached":
-    case "deleted_while_queued":
-      return { sentence: "" };
-  }
-  if (
-    error &&
-    /^(?:(?:target |reuse |originating )?conversation|(?:target |reuse )?thread(?: [a-z0-9_-]+)?) (?:is missing|not found|no longer exists)$/i.test(
-      error,
-    )
-  ) {
-    return { sentence: why.conversation_gone, next: advice.editPlace };
-  }
-  return {
-    sentence: why.unknown,
-    next: advice.unknown(provider ?? advice.admin),
-    detail: error,
-  };
-}
 
 type TaskAction =
   | "run"
