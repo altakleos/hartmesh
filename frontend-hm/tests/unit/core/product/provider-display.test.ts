@@ -211,7 +211,6 @@ for (const [locale, t] of [
   });
 }
 
-
 test.each([
   [null, "Your service provider"],
   ["Example Provider", "Example Provider"],
