@@ -60,7 +60,7 @@ function RowWords({ label, value }: { label: string; value?: string }) {
   return (
     <>
       <span className="grid min-w-0 flex-1 gap-0.5">
-        <span className="break-words">{label}</span>
+        <span className="font-semibold break-words">{label}</span>
         {value !== undefined && (
           <span className="text-muted-foreground truncate text-xs">
             {value}
@@ -251,7 +251,13 @@ function BriefReadOnly({
   return (
     <>
       {!isOwner(instance) && (
-        <p>
+        <p
+          className={
+            instance.owner_id === null
+              ? undefined
+              : "text-muted-foreground text-xs"
+          }
+        >
           {instance.owner_id
             ? copy.briefReader(ownerName ?? "…", instance.name)
             : copy.briefOwnerless(instance.name)}

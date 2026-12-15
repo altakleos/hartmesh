@@ -412,14 +412,33 @@ test.each(["shared", "owner"] as const)(
       within(section).queryByText(words.briefReader("Kim", "Researcher")) !==
         null,
     ).toBe(access === "shared");
+    if (access === "shared")
+      expectSmallPrint(
+        within(section).getByText(words.briefReader("Kim", "Researcher")),
+      );
   },
 );
+
+function expectSmallPrint(element: HTMLElement) {
+  expect(element.classList.contains("text-muted-foreground")).toBe(true);
+  expect(element.classList.contains("text-xs")).toBe(true);
+}
 
 test.each(["shared", "owner"] as const)(
   "Settings lists the %s controls in reading order",
   async (access) => {
     show({ access, shared_count: 2 });
     await screen.findByText("2 people");
+    for (const row of document.querySelectorAll(
+      "[data-synth-settings-row], button.border-b",
+    )) {
+      const label = row.querySelector("span > span");
+      expect(label?.classList.contains("font-semibold")).toBe(true);
+      if (label?.nextElementSibling)
+        expect(
+          label.nextElementSibling.classList.contains("font-semibold"),
+        ).toBe(false);
+    }
     const labels = Array.from(
       document.querySelectorAll("[data-synth-settings-row], button.border-b"),
       (element) => element.querySelector("span > span")?.textContent,
@@ -492,7 +511,9 @@ test("a person with shared access can read company connections but cannot manage
       : [{ name: "Notes", host: null }],
   }));
   show({ access: "shared", owner_id: "kim" }, "connections");
-  await screen.findByText(copy.people.readOnly("Kim", "Researcher"));
+  expectSmallPrint(
+    await screen.findByText(copy.people.readOnly("Kim", "Researcher")),
+  );
   await screen.findByText(
     copy.connections.companyReadOnly("Researcher", "Kim", "Notes"),
   );

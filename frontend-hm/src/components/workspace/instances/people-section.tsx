@@ -254,7 +254,11 @@ function PeopleList({
       )}
       {owner && data && !ids.length && <p>{words.unshared(instance.name)}</p>}
       {!owner && (
-        <p>
+        <p
+          className={
+            ownerId === null ? undefined : "text-muted-foreground text-xs"
+          }
+        >
           {ownerId === null
             ? copy.readOnlyOwnerless(instance.name)
             : copy.readOnly(nameOf(ownerId), instance.name)}
