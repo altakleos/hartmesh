@@ -62,8 +62,13 @@ def prepare(bundle, user):
     return agent, counts
 
 
-def region(page, name):
-    return page.get_by_role("region", name=re.compile("^" + re.escape(name) + "$", re.I))
+def synth_library(page):
+    heading = page.get_by_role("heading", level=1, name=TITLE, exact=True)
+    return files_place(page.get_by_role("main").filter(has=heading), "Files")
+
+
+def personal_destination(page):
+    return page.get_by_role("link", name="Files", exact=True)
 
 
 def files_place(page, title):
@@ -72,7 +77,7 @@ def files_place(page, title):
 
 def first_folder(page, title, name):
     if title == TITLE:
-        return region(page, title).get_by_role("button", name=name, exact=True)
+        return synth_library(page).get_by_role("link", name=name, exact=True)
     return files_place(page, title).get_by_role("link", name=f"{name} Folder", exact=True)
 
 
@@ -174,7 +179,7 @@ def measure(bundle, user, page, agent, evidence, record):
                     page.get_by_role("tab", name="Synths", exact=True).click(timeout=10000)
                     target = files_place(page, "Synths").get_by_role("link", name=re.compile(r"^" + re.escape(TITLE) + r"(?:\s|$)"))
                 elif key == "personal":
-                    target = region(page, TITLE).get_by_role("link", name=title, exact=True)
+                    target = personal_destination(page)
                 else:
                     target = page.get_by_role("tab", name=title, exact=True)
                 expect(target).to_be_visible(timeout=10000)
@@ -379,10 +384,10 @@ def check_upload(bundle, user, page, agent, evidence, result):
         page.locator('input[type="file"]').first.set_input_files({"name": UPLOAD, "mimeType": "text/plain", "buffer": CONTENT})
         expect(page.get_by_text("The result is currently unavailable.", exact=True)).to_be_visible(timeout=30000)
         assert actual and len(writes) == 1
-        region(page, TITLE).get_by_role("link", name="My files", exact=True).click()
+        personal_destination(page).click()
         expect(first_folder(page, "My files", LIBRARY)).to_be_visible(timeout=20000)
         page.go_back()
-        expect(region(page, TITLE)).to_be_visible(timeout=20000)
+        expect(synth_library(page)).to_be_visible(timeout=20000)
         expect(page.get_by_text("The result is currently unavailable.", exact=True)).to_be_visible()
         result.update({"original_id": writes[0], "requested_path": "uploads/" + UPLOAD, "saved_path": actual["path"], "sha256": digest})
         page.screenshot(path=evidence / "workspace-file-interrupted.png")
