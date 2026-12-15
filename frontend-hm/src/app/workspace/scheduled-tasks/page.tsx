@@ -43,6 +43,7 @@ import {
   taskTimeFormat,
 } from "@/components/workspace/scheduled-task-list";
 import { useScheduledTaskListHeading } from "@/components/workspace/scheduled-task-notices";
+import { Refusal } from "@/components/workspace/scheduled-task-refusal";
 import { WorkspaceContainer } from "@/components/workspace/workspace-container";
 import { GatewayApiError } from "@/core/api/errors";
 import { useAuth } from "@/core/auth/AuthProvider";
@@ -63,7 +64,6 @@ import {
   useThreadScheduledTasks,
   useTriggerScheduledTask,
 } from "@/core/scheduled-tasks/hooks";
-import { scheduledTaskRefusal } from "@/core/scheduled-tasks/presentation";
 import { taskState } from "@/core/scheduled-tasks/task-overview";
 import type {
   ScheduledTask,
@@ -238,7 +238,8 @@ export default function ScheduledTasksPage() {
   const runs = useScheduledTaskRuns(task?.id);
   const history = runs.data ?? [];
   const thread = useThreadMetadata(
-    conversation ??
+    formSource?.thread_id ??
+      conversation ??
       (task?.context_mode === "reuse_thread" ? task.thread_id : null),
   );
   const conversationTitle = thread.data ? titleOfThread(thread.data) : null;
@@ -371,6 +372,9 @@ export default function ScheduledTasksPage() {
     move({ task: taskToOpen.id, conversation });
   }
 
+  const formBack = useRef<((action?: () => void) => void) | null>(null);
+  const [reviewing, setReviewing] = useState<string>();
+  const suspended = !!reviewing && reviewing === taskId && !editForm;
   function back() {
     if (window.history.state?.scheduledTaskStep) {
       window.history.back();
@@ -381,14 +385,23 @@ export default function ScheduledTasksPage() {
   }
 
   function startForm(form: "new" | "edit", from?: ScheduledTask) {
+    setReviewing(undefined);
     setFormSource(from ?? null);
     move({ form, task: form === "edit" ? taskId : null, conversation });
   }
 
   function saved(updated: ScheduledTask) {
+    setReviewing(undefined);
     setOutcome({
       taskId: updated.id,
-      message: editForm ? "saved" : "scheduled",
+      message:
+        editForm &&
+        !(
+          task?.schedule_type === "once" &&
+          ["completed", "cancelled", "failed"].includes(task.status)
+        )
+          ? "saved"
+          : "scheduled",
       optimistic: updated,
     });
     nextFocus.current = "heading";
@@ -617,19 +630,23 @@ export default function ScheduledTasksPage() {
           {(showDetail || newForm || editForm) && (
             <Button
               variant="ghost"
-              onClick={back}
-              className={showDetail ? "min-[1024px]:hidden" : undefined}
+              onClick={() => (formBack.current ? formBack.current() : back())}
+              className={showDetail ? "min-[1024px]:hidden" : "min-w-0 shrink"}
             >
               <ChevronLeftIcon aria-hidden />
-              {t.sidebar.scheduledTasks}
+              <span className="truncate">
+                {editForm && task ? task.title : t.sidebar.scheduledTasks}
+              </span>
             </Button>
           )}
           <span
             className={cn(
               "font-semibold",
-              showDetail || newForm || editForm
-                ? "sr-only min-[1024px]:not-sr-only"
-                : undefined,
+              newForm || editForm
+                ? "sr-only"
+                : showDetail
+                  ? "sr-only min-[1024px]:not-sr-only"
+                  : undefined,
             )}
           >
             {t.sidebar.scheduledTasks}
@@ -637,121 +654,152 @@ export default function ScheduledTasksPage() {
         </div>
         {!newForm && !editForm && start("hidden min-[1024px]:inline-flex")}
       </header>
-      {newForm || editForm ? (
-        <div className="min-h-0 flex-1 overflow-auto px-4 py-5">
-          {(newForm || task) && (
-            <div className="mx-auto max-w-2xl">
-              <ScheduledTaskForm
-                key={editForm ? taskId : (formSource?.id ?? "new")}
-                editing={editForm ? (task ?? null) : null}
-                source={newForm ? formSource : null}
-                limit={quotaText}
-                conversation={conversation}
-                onSaved={saved}
-              />
+      <div className="grid min-h-0 flex-1 min-[1024px]:grid-cols-[minmax(0,400px)_minmax(0,1fr)]">
+        <div
+          ref={listScroll}
+          className={cn(
+            "min-h-0 overflow-y-auto overscroll-contain p-4 min-[1024px]:border-r",
+            (showDetail || newForm || editForm) && "hidden min-[1024px]:block",
+          )}
+        >
+          <h1
+            ref={listHeadingRef}
+            tabIndex={-1}
+            data-scheduled-tasks-heading
+            className="mb-4 text-xl font-semibold min-[1024px]:mb-6"
+          >
+            {t.sidebar.scheduledTasks}
+          </h1>
+          {query.data?.length ? (
+            <div className="mb-3 min-[1024px]:hidden">{start("w-full")}</div>
+          ) : null}
+          {off && (
+            <div id="scheduler-status" className="mb-3">
+              <SchedulerNotice state={scheduler.data} />
+            </div>
+          )}
+          {quotaText && (
+            <p id="schedule-limit" className="mb-3 text-sm">
+              {quotaText}
+            </p>
+          )}
+          {conversation && conversationTitle && (
+            <div className="bg-accent mb-3 space-y-1 rounded-lg p-3 text-sm">
+              <p>{copy.filtered(conversationTitle)}</p>
+              <Button
+                variant="link"
+                className="px-0"
+                onClick={() => move({}, true)}
+              >
+                {copy.showAll}
+              </Button>
+            </div>
+          )}
+          {query.isPending ? (
+            <div className="space-y-2" role="status" aria-label={copy.loading}>
+              {Array.from({ length: 5 }, (_, index) => (
+                <div
+                  key={index}
+                  className="flex min-h-[60px] items-center gap-3 border-b py-2"
+                >
+                  <span className="bg-muted size-9 shrink-0 animate-pulse rounded-lg" />
+                  <span className="grid grow gap-2">
+                    <span className="bg-muted h-2.5 w-2/3 animate-pulse rounded" />
+                    <span className="bg-muted h-2 w-2/5 animate-pulse rounded" />
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : query.isError ? (
+            <div
+              data-testid="scheduled-task-load-error"
+              role="status"
+              className="border-bad/40 bg-bad-bg space-y-2 rounded-lg border p-3"
+            >
+              <p className="flex gap-2">
+                <TriangleAlertIcon
+                  className="text-bad mt-0.5 size-4 shrink-0"
+                  aria-hidden
+                />
+                {copy.loadFailed}
+              </p>
+              <Button variant="outline" onClick={() => void query.refetch()}>
+                {copy.retry}
+              </Button>
+            </div>
+          ) : query.data?.length ? (
+            <ScheduledTaskList
+              tasks={query.data}
+              selected={taskId}
+              onOpen={(item, element) =>
+                formBack.current
+                  ? formBack.current(() => openTask(item, element))
+                  : openTask(item, element)
+              }
+              quota={quota}
+              schedulerRunning={!off}
+            />
+          ) : (
+            <div className="space-y-3 py-4">
+              <h2 className="font-semibold">
+                {conversation ? copy.emptyFilteredTitle : copy.emptyTitle}
+              </h2>
+              <p className="text-muted-foreground text-sm">
+                {conversation
+                  ? copy.emptyFiltered
+                  : copy.empty(t.pages.appName)}
+              </p>
+              {!newForm && !editForm && start()}
             </div>
           )}
         </div>
-      ) : (
-        <div className="grid min-h-0 flex-1 min-[1024px]:grid-cols-[minmax(0,400px)_minmax(0,1fr)]">
-          <div
-            ref={listScroll}
-            className={cn(
-              "min-h-0 overflow-y-auto overscroll-contain p-4 min-[1024px]:border-r",
-              showDetail && "hidden min-[1024px]:block",
-            )}
-          >
-            <h1
-              ref={listHeadingRef}
-              tabIndex={-1}
-              data-scheduled-tasks-heading
-              className="mb-4 text-xl font-semibold min-[1024px]:mb-6"
-            >
-              {t.sidebar.scheduledTasks}
-            </h1>
-            {query.data?.length ? (
-              <div className="mb-3 min-[1024px]:hidden">{start("w-full")}</div>
-            ) : null}
-            {off && (
-              <div id="scheduler-status" className="mb-3">
-                <SchedulerNotice state={scheduler.data} />
-              </div>
-            )}
-            {quotaText && (
-              <p id="schedule-limit" className="mb-3 text-sm">
-                {quotaText}
-              </p>
-            )}
-            {conversation && conversationTitle && (
-              <div className="bg-accent mb-3 space-y-1 rounded-lg p-3 text-sm">
-                <p>{copy.filtered(conversationTitle)}</p>
-                <Button
-                  variant="link"
-                  className="px-0"
-                  onClick={() => move({}, true)}
-                >
-                  {copy.showAll}
-                </Button>
-              </div>
-            )}
-            {query.isPending ? (
-              <div
-                className="space-y-2"
-                role="status"
-                aria-label={copy.loading}
-              >
-                {Array.from({ length: 5 }, (_, index) => (
-                  <div
-                    key={index}
-                    className="flex min-h-[60px] items-center gap-3 border-b py-2"
-                  >
-                    <span className="bg-muted size-9 shrink-0 animate-pulse rounded-lg" />
-                    <span className="grid grow gap-2">
-                      <span className="bg-muted h-2.5 w-2/3 animate-pulse rounded" />
-                      <span className="bg-muted h-2 w-2/5 animate-pulse rounded" />
-                    </span>
-                  </div>
-                ))}
-              </div>
-            ) : query.isError ? (
-              <div
-                data-testid="scheduled-task-load-error"
-                role="status"
-                className="border-bad/40 bg-bad-bg space-y-2 rounded-lg border p-3"
-              >
-                <p className="flex gap-2">
-                  <TriangleAlertIcon
-                    className="text-bad mt-0.5 size-4 shrink-0"
-                    aria-hidden
-                  />
-                  {copy.loadFailed}
-                </p>
-                <Button variant="outline" onClick={() => void query.refetch()}>
-                  {copy.retry}
-                </Button>
-              </div>
-            ) : query.data?.length ? (
-              <ScheduledTaskList
-                tasks={query.data}
-                selected={taskId}
-                onOpen={openTask}
-                quota={quota}
-                schedulerRunning={!off}
-              />
-            ) : (
-              <div className="space-y-3 py-4">
-                <h2 className="font-semibold">
-                  {conversation ? copy.emptyFilteredTitle : copy.emptyTitle}
-                </h2>
-                <p className="text-muted-foreground text-sm">
-                  {conversation
-                    ? copy.emptyFiltered
-                    : copy.empty(t.pages.appName)}
-                </p>
-                {start()}
+        {(newForm || editForm || suspended) && (
+          <div hidden={suspended} className="min-h-0 min-w-0 overflow-auto">
+            {editForm &&
+              !task &&
+              (query.isPending ? (
+                <p role="status">{t.common.loading}</p>
+              ) : query.error ? (
+                <div role="alert">
+                  {t.scheduledTasks.editor.taskFailed}
+                  <Button onClick={() => void query.refetch()}>
+                    {copy.retry}
+                  </Button>
+                </div>
+              ) : (
+                <div role="alert">
+                  {copy.goneDetail}
+                  <Button onClick={() => move({}, true)}>{copy.showAll}</Button>
+                </div>
+              ))}
+            {(newForm || task) && (
+              <div className="mx-auto h-full max-w-2xl">
+                <ScheduledTaskForm
+                  key={
+                    editForm || suspended ? taskId : (formSource?.id ?? "new")
+                  }
+                  editing={editForm || suspended ? (task ?? null) : null}
+                  source={newForm ? formSource : null}
+                  cancel={back}
+                  suspended={suspended}
+                  backRef={formBack}
+                  administrator={administrator}
+                  provider={provider}
+                  conversationTitle={conversationTitle}
+                  showAll={() => move({}, true)}
+                  showCurrent={() => {
+                    setReviewing(taskId ?? undefined);
+                    void query.refetch();
+                    move({ task: taskId, conversation });
+                  }}
+                  conversation={conversation}
+                  onSaved={saved}
+                />
               </div>
             )}
           </div>
+        )}
+        {!newForm && !editForm && (
           <div
             className={cn(
               "min-h-0 min-w-0",
@@ -908,8 +956,8 @@ export default function ScheduledTasksPage() {
               )}
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
       {moreMenu}
     </WorkspaceContainer>
   );
@@ -951,82 +999,5 @@ function MenuAction({
         )}
       </span>
     </Button>
-  );
-}
-
-function Refusal({
-  noticeRef,
-  error,
-  provider,
-  administrator,
-  retry,
-}: {
-  noticeRef: React.RefObject<HTMLDivElement | null>;
-  error: Error;
-  provider: string | undefined;
-  administrator: boolean;
-  retry: () => void;
-}) {
-  const { locale, t } = useI18n();
-  const { pageRefusal: copy, ...overview } =
-    scheduledTaskOverviewTranslations(locale);
-  const code = error instanceof GatewayApiError ? error.code : "";
-  const params = error instanceof GatewayApiError ? error.params : {};
-  const generic = () =>
-    copy.other(t.pages.appName, provider ?? overview.advice.admin);
-  const text = (() => {
-    switch (code) {
-      case "limits_exhausted":
-        return params.limit === "end_at"
-          ? copy.endTime
-          : typeof params.max_runs === "number"
-            ? copy.times(params.max_runs)
-            : generic();
-      case "task_running":
-      case "run_queued":
-      case "task_changed":
-      case "task_finished":
-      case "scheduler_unavailable":
-      case "trigger_failed":
-        return copy[code];
-      case "scheduler_not_running":
-        return copy.unavailable(
-          provider
-            ? overview.schedulerCopy.askStart(provider)
-            : overview.askAdmin,
-        );
-      case "task_quota_exceeded":
-        return typeof params.limit === "number"
-          ? copy.quota(params.limit)
-          : generic();
-      default:
-        return generic();
-    }
-  })();
-  const detail = administrator
-    ? scheduledTaskRefusal(error, t.scheduledTasks.refusals, locale)?.detail
-    : undefined;
-  return (
-    <div
-      ref={noticeRef}
-      tabIndex={-1}
-      role="alert"
-      className="border-bad/40 bg-bad-bg space-y-2 rounded-lg border p-3 wrap-anywhere"
-    >
-      <p>{text}</p>
-      {detail && (
-        <details>
-          <summary className="control-target cursor-pointer py-2">
-            {overview.showDetails}
-          </summary>
-          <p>{overview.detail(detail)}</p>
-        </details>
-      )}
-      {code === "trigger_failed" && (
-        <Button variant="outline" onClick={retry}>
-          {overview.retry}
-        </Button>
-      )}
-    </div>
   );
 }

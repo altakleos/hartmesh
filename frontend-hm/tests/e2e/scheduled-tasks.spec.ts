@@ -94,11 +94,14 @@ test("user can create a scheduled task from the page", async ({ page }) => {
     .first()
     .click();
   const createForm = page.getByTestId("scheduled-task-create-form");
-  await createForm.getByRole("button", { name: "One-time" }).click();
-  await createForm.getByLabel("Run at").fill("2026-07-02T09:00");
-  await createForm.getByPlaceholder("Task title").fill("Created from UI");
-  await createForm.getByPlaceholder("Prompt").fill("Summarize thread");
-  await createForm.getByRole("button", { name: "Create" }).click();
+  await createForm.getByText("Once", { exact: true }).click();
+  await createForm.getByLabel("Day", { exact: true }).fill("2035-07-02");
+  await createForm.getByLabel("Time", { exact: true }).fill("09:00");
+  await createForm.getByLabel("Name", { exact: true }).fill("Created from UI");
+  await createForm.getByLabel(/^What should /).fill("Summarize thread");
+  await createForm
+    .getByRole("button", { name: "Schedule", exact: true })
+    .click();
   await expect(
     page.getByRole("heading", { name: /Created from UI/i }),
   ).toBeVisible();
@@ -120,7 +123,7 @@ test("duplicate fills the create form without creating a task", async ({
     }
   });
   mockLangGraphAPI(page, {
-    threads: [],
+    threads: [{ thread_id: "thread-copy-source", title: "Warehouse planning" }],
     scheduledTasks: [
       {
         id: "task-copy-source",
@@ -146,27 +149,28 @@ test("duplicate fills the create form without creating a task", async ({
 
   await page.goto("/workspace/scheduled-tasks");
   await page.getByTestId("scheduled-task-item-task-copy-source").click();
-  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page
+    .getByTestId("scheduled-task-detail")
+    .getByRole("button", { name: "More", exact: true })
+    .click();
   await page
     .getByRole("dialog")
     .getByRole("button", { name: /^Make a copy/ })
     .click();
 
   const createForm = page.getByTestId("scheduled-task-create-form");
-  await expect(createForm.getByPlaceholder("Task title")).toHaveValue(
+  await expect(createForm.getByLabel("Name", { exact: true })).toHaveValue(
     "Daily summary (copy)",
   );
-  await expect(createForm.getByPlaceholder("Prompt")).toHaveValue(
+  await expect(createForm.getByLabel(/^What should /)).toHaveValue(
     "Summarize this conversation",
   );
-  await expect(createForm.getByPlaceholder("Thread ID")).toHaveValue(
-    "thread-copy-source",
-  );
+  await expect(createForm.getByText("Warehouse planning")).toBeVisible();
   await expect(createForm.getByTestId("schedule-preview")).toHaveText(
-    "Every day at 18:00 (UTC)",
+    /^Runs every day at 6:00 PM, UTC\. First: .+ at 6:00 PM\.$/,
   );
   await expect(
-    createForm.getByRole("heading", { name: "Create scheduled task" }),
+    createForm.getByRole("heading", { name: "New task" }),
   ).toBeFocused();
   expect(createRequests).toBe(0);
 });
@@ -210,18 +214,30 @@ test("reuse-thread tasks explain their context and busy-thread queue behavior", 
 
   const createForm = page.getByTestId("scheduled-task-create-form");
   await expect(createForm.getByRole("alert")).toHaveCount(0);
-  await createForm.getByRole("button", { name: "Reuse thread" }).click();
+  await expect(
+    createForm.getByText(/If that conversation is busy/),
+  ).toHaveCount(0);
+  await createForm
+    .getByRole("radio", { name: "The same conversation every time" })
+    .check();
 
-  const createNotice = createForm.getByRole("alert");
+  const createNotice = createForm.getByRole("group", {
+    name: "Where it answers",
+  });
   await expect(createNotice).toContainText(
-    "Uses this thread's conversation history",
+    "It can read what it answered before, so it can say what changed.",
   );
   await expect(createNotice).toContainText(
-    "It fails if the configured queue wait limit is exceeded",
+    "If that conversation is busy at the time, the task waits until it is free.",
   );
 
-  await createForm.getByRole("button", { name: "Fresh thread" }).click();
+  await createForm
+    .getByRole("radio", { name: "A new conversation each time" })
+    .check();
   await expect(createForm.getByRole("alert")).toHaveCount(0);
+  await expect(
+    createForm.getByText(/If that conversation is busy/),
+  ).toHaveCount(0);
 });
 
 test("user can pause a scheduled task from the detail pane", async ({

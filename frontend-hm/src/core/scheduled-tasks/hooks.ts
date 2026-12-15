@@ -126,45 +126,26 @@ export function useScheduledTaskRuns(taskId: string | null | undefined) {
 
 export function useCreateScheduledTask() {
   const queryClient = useQueryClient();
-  const { t, locale } = useI18n();
+
   return useMutation({
     mutationFn: (payload: ScheduledTaskPayload) => createScheduledTask(payload),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["scheduled-tasks"] });
-    },
-    onError: (error: Error) => {
-      showScheduledTaskError(
-        error,
-        t.scheduledTasks.errors.create,
-        t.scheduledTasks.refusals,
-        locale,
-      );
     },
   });
 }
 
 export function useUpdateScheduledTask(taskId: string) {
   const queryClient = useQueryClient();
-  const { t, locale } = useI18n();
+
   return useMutation({
-    mutationFn: (
-      payload: Partial<
-        Omit<ScheduledTaskPayload, "thread_id" | "schedule_type">
-      >,
-    ) => updateScheduledTask(taskId, payload),
+    mutationFn: (payload: Partial<ScheduledTaskPayload>) =>
+      updateScheduledTask(taskId, payload),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["scheduled-tasks"] });
       void queryClient.invalidateQueries({
         queryKey: ["scheduled-tasks", "thread"],
       });
-    },
-    onError: (error: Error) => {
-      showScheduledTaskError(
-        error,
-        t.scheduledTasks.errors.update,
-        t.scheduledTasks.refusals,
-        locale,
-      );
     },
   });
 }

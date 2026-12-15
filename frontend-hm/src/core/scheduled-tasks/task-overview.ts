@@ -136,7 +136,7 @@ const dateForWeekday: Record<Weekday, number> = {
 };
 
 export function describeTaskSchedule(
-  task: ScheduledTask,
+  task: Pick<ScheduledTask, "schedule_type" | "schedule_spec">,
   locale: string,
   copy: {
     once: string;

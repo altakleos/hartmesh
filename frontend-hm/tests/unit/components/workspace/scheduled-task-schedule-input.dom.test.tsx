@@ -39,12 +39,16 @@ test.each([
         <ScheduledTaskScheduleInput initial={initial} onChange={onChange} />
       </I18nContext.Provider>,
     );
-    const input = view.container.querySelector<HTMLInputElement>(
-      "input[type=datetime-local]",
-    )!;
-    expect(input.value).toBe(display);
+    const input =
+      view.container.querySelector<HTMLInputElement>("input[type=time]")!;
+    expect(
+      view.container.querySelector<HTMLInputElement>("input[type=date]")!
+        .value +
+        "T" +
+        input.value,
+    ).toBe(display);
     expect(onChange).toHaveBeenLastCalledWith(initial);
-    fireEvent.change(input, { target: { value: edited } });
+    fireEvent.change(input, { target: { value: edited.slice(11) } });
     expect(onChange).toHaveBeenLastCalledWith({
       ...initial,
       schedule_spec: { run_at: next },
@@ -89,9 +93,7 @@ test("a stored unsupported timezone keeps its one-time schedule visible for repa
       />
     </I18nContext.Provider>,
   );
-  expect(
-    view.container.querySelector("input[type=datetime-local]"),
-  ).toBeTruthy();
+  expect(view.container.querySelector("input[type=time]")).toBeTruthy();
   expect(onChange).toHaveBeenLastCalledWith({
     schedule_type: "once",
     schedule_spec: {},
@@ -100,8 +102,8 @@ test("a stored unsupported timezone keeps its one-time schedule visible for repa
 });
 
 for (const [locale, t, frequency, zone] of [
-  ["en-US", enUS, "Repeat", "Timezone"],
-  ["zh-CN", zhCN, "重复方式", "时区"],
+  ["en-US", enUS, "How often", "Change the time zone"],
+  ["zh-CN", zhCN, "重复频率", "更改时区"],
 ] as const) {
   test(`frequency and time zone have accessible names in ${locale}`, () => {
     const view = render(
@@ -119,9 +121,7 @@ for (const [locale, t, frequency, zone] of [
     expect(view.getByRole("combobox", { name: frequency })).toBe(
       view.getByTestId("schedule-preset"),
     );
-    expect(view.getByRole("combobox", { name: zone })).toBe(
-      view.getByTestId("schedule-timezone"),
-    );
+    expect(view.getByRole("button", { name: zone }).textContent).toBe(zone);
     view.unmount();
   });
 }

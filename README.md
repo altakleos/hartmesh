@@ -5527,6 +5527,12 @@ to see its next time, what it does and the conversations from its history.
 A task's times use its own time zone. Administrators can expand **Details**
 when a refused task action has a server explanation.
 
+Choose **New task**, name it and describe what it should do. Pick a repeating
+schedule or a single date, then check the first run in the selected time zone.
+**Custom** previews the next three times for a cron expression. Each run can
+start a new conversation or answer in one you choose. Use **Make a copy** to
+start from an existing task and adjust the draft before scheduling it.
+
 Your own Telegram bot for ordinary chat can also send a notice when a
 scheduled task first fails or is paused automatically. Repeated failures stay
 quiet until you open the task, dismiss its web notice, or the task runs

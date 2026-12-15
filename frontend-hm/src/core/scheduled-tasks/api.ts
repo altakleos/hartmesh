@@ -1,4 +1,4 @@
-import { throwGatewayApiError } from "@/core/api/errors";
+import { GatewayApiError, throwGatewayApiError } from "@/core/api/errors";
 import { fetch } from "@/core/api/fetcher";
 import { getBackendBaseURL } from "@/core/config";
 
@@ -103,10 +103,27 @@ export type ScheduledTaskPayload = {
   thread_id?: string | null;
   title: string;
   prompt: string;
-  schedule_type: "once" | "cron";
+  schedule_type: ScheduledTask["schedule_type"];
   schedule_spec: Record<string, unknown>;
   timezone: string;
 };
+
+export async function previewSchedule(
+  cron: string,
+  timezone: string,
+  signal: AbortSignal,
+) {
+  const response = await fetch(scheduledTasksUrl("/preview-cron"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cron, timezone, count: 3 }),
+    signal,
+  });
+  if (!response.ok)
+    await throwGatewayApiError(response, "Schedule preview unavailable");
+  const data = (await response.json()) as { occurrences: { run_at: string }[] };
+  return data.occurrences.map((item) => item.run_at);
+}
 
 export async function createScheduledTask(
   payload: ScheduledTaskPayload,
@@ -116,6 +133,14 @@ export async function createScheduledTask(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
+  if (response.status === 501)
+    throw new GatewayApiError(
+      "Schedule destination unavailable",
+      "synth_conversation",
+      "",
+      {},
+      response.status,
+    );
   if (!response.ok) {
     await throwGatewayApiError(
       response,
@@ -128,7 +153,7 @@ export async function createScheduledTask(
 
 export async function updateScheduledTask(
   taskId: string,
-  payload: Partial<Omit<ScheduledTaskPayload, "thread_id" | "schedule_type">>,
+  payload: Partial<ScheduledTaskPayload>,
 ): Promise<ScheduledTask> {
   const response = await fetch(
     scheduledTasksUrl(`/${encodeURIComponent(taskId)}`),
@@ -138,6 +163,14 @@ export async function updateScheduledTask(
       body: JSON.stringify(payload),
     },
   );
+  if (response.status === 501)
+    throw new GatewayApiError(
+      "Schedule destination unavailable",
+      "synth_conversation",
+      "",
+      {},
+      response.status,
+    );
   if (!response.ok) {
     await throwGatewayApiError(
       response,

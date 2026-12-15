@@ -29,47 +29,44 @@ const refused = (code: string, values: Record<string, unknown> = params) =>
 
 const sentences: Record<string, string> = {
   invalid_request:
-    "The task could not be saved, because something in it is not accepted. Check each field and try again.",
+    "The task could not be saved, because something in it is not accepted. Check each part and try again.",
   invalid_schedule:
-    "The schedule is not valid. Check the cron expression, or choose a preset under Repeat.",
+    "HartMesh cannot read this schedule. Check the cron expression, or choose one of the others under How often.",
   invalid_schedule_type:
-    "This kind of schedule is not available here. Choose one under Repeat, or a one-time task.",
-  invalid_timezone: "The timezone is not recognised. Check the Timezone field.",
-  interval_too_short: "A task cannot repeat more often than every 5 minutes.",
-  interval_too_long: "A task cannot repeat less often than every 2 hours.",
-  once_in_past: "Choose a time in the future for this one-time task.",
-  once_too_soon:
-    "The time is too soon for this task to start. Choose a later time and try again.",
-  once_time_passed:
-    "The time for this one-time task has passed. Choose a new future time and try again.",
-  invalid_context_mode: "Choose Fresh thread or Reuse thread.",
-  reuse_thread_requires_thread:
-    "Reuse thread needs a conversation. Enter its Thread ID, or choose Fresh thread.",
+    "This kind of schedule is not available here. Choose one under How often, or Once.",
+  invalid_timezone:
+    "This time zone is not recognised. Choose another under Change the time zone.",
+  interval_too_short:
+    "A task cannot repeat more often than once every 5 minutes.",
+  interval_too_long: "A task cannot repeat less often than once every 2 hours.",
+  once_in_past: "That time has passed. Choose a later one.",
+  once_too_soon: "That time is less than a minute away. Choose a later one.",
+  once_time_passed: "That time has passed. Choose a later one.",
+  invalid_context_mode: "Choose where it answers.",
+  reuse_thread_requires_thread: "Choose the conversation it answers in.",
   thread_not_found:
-    "That conversation was not found, or it is not yours. Check the Thread ID, or choose Fresh thread.",
+    "That conversation is gone, or it is not yours. Choose another, or a new conversation each time.",
   invalid_assistant: "This task names an agent that cannot be used.",
   unknown_assistant:
-    "The agent this task names does not exist. It may have been deleted.",
-  invalid_goal: "The goal is not accepted. It can have at most 600 characters.",
+    "The agent this task names no longer exists. It may have been deleted.",
+  invalid_goal: "The goal is too long. It can have at most 600 characters.",
   goal_requires_fresh_thread:
-    "A task with a goal has to start a fresh thread each time. Choose Fresh thread.",
+    "A task with a goal has to answer in a new conversation each time.",
   invalid_stop_condition:
-    "The stop condition is not accepted. It can have at most 600 characters.",
+    "What it stops at is too long. It can have at most 600 characters.",
   invalid_notification_group:
     "That group cannot be notified. Choose a connected group of your own.",
-  invalid_max_runs:
-    "The maximum number of runs has to be a whole number above zero.",
-  end_at_in_past: "The end time has to be in the future.",
+  invalid_max_runs: "The number of times has to be a whole number above zero.",
+  end_at_in_past: "The last day has to be in the future.",
   end_at_before_first_run:
-    "The end time comes before the first run. Set a later end time.",
+    "The last day comes before the first time it would run. Set a later one.",
   frequent_requires_limit:
-    "A task that runs more often than once an hour needs an end time or a maximum number of runs, and this page cannot set either. Give the schedule a fixed minute, so that it runs at most once an hour.",
+    "This task was made in a chat. To run more often than once an hour it needs a limit this page cannot set. Change the cron expression so that it names one minute of the hour.",
   max_runs_not_above_used:
-    "This task has already run 7 times. Set the maximum number of runs above 7.",
+    "This task has already run 7 times. The number of times has to be above 7.",
   limits_exhausted:
     "This task has used all 10 of its runs, and this page cannot raise that number. Use Duplicate to make a new task.",
-  task_not_found:
-    "This task no longer exists. It may have been deleted. Reload the page to see your tasks.",
+  task_not_found: "This task no longer exists. It may have been deleted.",
   task_running:
     "This task is running now. Try again when the run has finished.",
   run_queued:

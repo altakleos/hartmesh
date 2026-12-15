@@ -5,6 +5,10 @@ pinned `../frontend/`; port deliberately. HTTP, SSE, WebSocket and `../contracts
 are the backend boundary. [Isolation](../docs/FRONTEND_ISOLATION.md) and
 [synth workflows](README.md#synth-workflows).
 
+The scheduled task editor shares the page’s refusal messages and workspace
+navigation guard. Preview custom expressions on the server. Preserve interval
+schedules and omit chat-defined limits when saving unrelated edits.
+
 Management UI uses `useCustomerAdministration()` from `/api/features`, keyed by
 account ID and role, with missing flags denied. Private skill management requires
 delegation. Delegated private owners receive the Skills section in

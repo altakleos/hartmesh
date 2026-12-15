@@ -100,11 +100,20 @@ for (const { name, path } of destinations) {
       await page.goto(newSchedule);
       await checkBrowserZone(page);
       await expect(page.getByTestId("schedule-preview")).toHaveText(
-        `Every day at 09:00 (${browserZone})`,
+        new RegExp(
+          "^Runs every day at 8:00 AM, " +
+            (browserZone === "UTC" ? "UTC" : "Chicago time") +
+            "\\. First: .+ at 8:00 AM\\.$",
+        ),
       );
       await expect
         .soft(page.getByTestId("schedule-timezone"))
-        .toHaveText(browserZone, { timeout: 1000 });
+        .toHaveText(
+          browserZone === "UTC"
+            ? "Times are in UTC."
+            : "Times are in Chicago time.",
+          { timeout: 1000 },
+        );
       expect.soft(errors).toEqual([]);
       if (isMobile) {
         await pressControl(
