@@ -118,6 +118,17 @@ export const workspaceFilesEnUS = {
   personalFileAudience: "Only you can open this file.",
   sharedFileAudience:
     "Everyone at the company can open this file, including through synths.",
+  sharedConversations: "Shared conversations",
+  sharedConversationCount: (count: number) =>
+    `${count} ${count === 1 ? "conversation" : "conversations"}`,
+  sharedConversationDescription:
+    "Copies of conversations that colleagues shared with everyone at the company.",
+  sharedConversationsEmpty: "No conversation is shared yet.",
+  sharedConversationsEmptyHint:
+    "To share one, open the conversation's menu and choose “Share conversation with everyone…”.",
+  sharedConversationListFailed: "Shared conversations could not be loaded.",
+  noSharedFiles: "No file is shared yet.",
+  sharedByOn: (person: string, day: string) => `${person} shared it on ${day}.`,
   sharedBy: (person: string) => `Shared by ${person}`,
   sharedByYou: "Shared by you",
   sharedByNobody: "Nobody is recorded as having shared this file.",

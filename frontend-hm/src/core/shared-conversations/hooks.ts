@@ -11,6 +11,7 @@ import { useFeatures } from "@/core/features";
 import { snapshotDetail, snapshotList } from "./api";
 import {
   sharedConversationOperations,
+  type RetainedSharedFile,
   type SharingOperation,
 } from "./protocol";
 
@@ -20,6 +21,9 @@ export function useSharing() {
   return {
     account: user?.id,
     canUndo: !!user && hasCeiling(user.permissions, "threads:delete"),
+    settled: !discovery.isPending,
+    failed: discovery.isError,
+    refresh: discovery.refetch,
     scope: JSON.stringify([user?.id, user?.system_role, user?.permissions]),
     can: (action: SharingOperation) =>
       !!user &&
@@ -59,6 +63,17 @@ export function useSnapshotDetail(
     gcTime: 0,
   });
 }
+export function retainedSharedFilesKey(scope: string) {
+  return ["shared-conversation-removal", scope] as const;
+}
+
+export function useRetainedSharedFiles(scope: string) {
+  return useQuery<RetainedSharedFile[]>({
+    queryKey: retainedSharedFilesKey(scope),
+    enabled: false,
+  }).data;
+}
+
 export function useRefreshShared() {
   const client = useQueryClient();
   return () =>

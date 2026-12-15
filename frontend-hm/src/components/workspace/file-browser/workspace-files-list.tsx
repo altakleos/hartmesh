@@ -14,6 +14,7 @@ import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { StatusBlock } from "@/components/ui/status-block";
+import { usePersonNames } from "@/components/workspace/person-name";
 import {
   boundedBrowserRows,
   browserHref,
@@ -106,7 +107,13 @@ export function displayFileSize(size: number, locale: string, small: string) {
   return `${text} ${["B", "KB", "MB", "GB"][power]}`;
 }
 
-export function FilesTabs({ place }: { place: FilesPlace }) {
+export function FilesTabs({
+  place,
+  navigateFromList,
+}: {
+  place: FilesPlace;
+  navigateFromList?: (href: string) => void;
+}) {
   const { t, locale } = useI18n();
   const copy = workspaceFilesTranslations(locale);
   const tabs = [
@@ -166,6 +173,10 @@ export function FilesTabs({ place }: { place: FilesPlace }) {
             if (next === null) return;
             event.preventDefault();
             const target = tabs[next]!;
+            if (navigateFromList) {
+              navigateFromList(target.href);
+              return;
+            }
             history.pushState(
               { workspaceFilesTabFocus: target.place },
               "",
@@ -233,8 +244,16 @@ type FileListProps = {
   setSearchMode?: (searching: boolean) => void;
   retry: () => void;
   openFile: (path: string, scroll: number, count: number) => void;
-  related?: (query: string) => ReactNode;
-  publisher?: (path: string) => string | null | undefined;
+  relatedPending?: boolean;
+  related?: (query: string) =>
+    | {
+        content: ReactNode;
+        empty?: ReactNode;
+        hasMatches?: boolean;
+        hideTools?: boolean;
+      }
+    | undefined;
+  publisher?: (path: string) => string | undefined;
   focusAfterRemove?: string;
   onRemovalFocus?: () => void;
 };
@@ -256,6 +275,7 @@ export function WorkspaceFilesList({
   retry,
   openFile,
   related,
+  relatedPending,
   publisher,
   focusAfterRemove,
   onRemovalFocus,
@@ -271,10 +291,11 @@ export function WorkspaceFilesList({
     place,
     scope,
     folder,
-    ready,
+    ready && !relatedPending,
     searchMode,
     "newest",
   );
+
   const moreFocus = useRef<string | null>(null);
   const closedFile = useRef<string | null>(null);
   const beforeFileScroll = useRef<number | null>(null);
@@ -363,6 +384,15 @@ export function WorkspaceFilesList({
     view.count,
   ]);
 
+  const visibleRows = rows.slice(0, view.count);
+  const names = usePersonNames(
+    visibleRows.flatMap((row) =>
+      row.published_by_id ? [row.published_by_id] : [],
+    ),
+    true,
+  );
+  const companion = related?.(view.query);
+
   function changeQuery(query: string) {
     save({ query, count: 100 });
     setSearchMode?.(Boolean(query.trim()));
@@ -435,38 +465,40 @@ export function WorkspaceFilesList({
         />
       ) : (
         <>
-          <div className="flex min-w-0 items-center gap-2 pb-2">
-            <div className="relative min-w-0 flex-1">
-              <SearchIcon
-                className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 z-10 size-4 -translate-y-1/2"
-                aria-hidden
-              />
-              <Input
-                type="search"
-                className="control-target min-w-0 pl-9 text-base"
-                aria-label={copy.searchPlace(title)}
-                placeholder={copy.search}
-                value={view.query}
-                onChange={(event) => changeQuery(event.currentTarget.value)}
-              />
+          {!companion?.hideTools && (
+            <div className="flex min-w-0 items-center gap-2 pb-2">
+              <div className="relative min-w-0 flex-1">
+                <SearchIcon
+                  className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 z-10 size-4 -translate-y-1/2"
+                  aria-hidden
+                />
+                <Input
+                  type="search"
+                  className="control-target min-w-0 pl-9 text-base"
+                  aria-label={copy.searchPlace(title)}
+                  placeholder={copy.search}
+                  value={view.query}
+                  onChange={(event) => changeQuery(event.currentTarget.value)}
+                />
+              </div>
+              <select
+                aria-label={copy.order}
+                className="control-target bg-background border-control rounded-lg border px-2 text-base"
+                value={view.order}
+                onChange={(event) =>
+                  save({
+                    order: event.currentTarget.value as FileListOrder,
+                    count: 100,
+                  })
+                }
+              >
+                <option value="newest">{copy.newest}</option>
+                <option value="name">{copy.name}</option>
+                {personal && <option value="largest">{copy.largest}</option>}
+              </select>
             </div>
-            <select
-              aria-label={copy.order}
-              className="control-target bg-background border-control rounded-lg border px-2 text-base"
-              value={view.order}
-              onChange={(event) =>
-                save({
-                  order: event.currentTarget.value as FileListOrder,
-                  count: 100,
-                })
-              }
-            >
-              <option value="newest">{copy.newest}</option>
-              <option value="name">{copy.name}</option>
-              {personal && <option value="largest">{copy.largest}</option>}
-            </select>
-          </div>
-          {related?.(view.query)}
+          )}
+          {companion?.content}
           {loading ? (
             <div
               role="status"
@@ -499,37 +531,44 @@ export function WorkspaceFilesList({
                 </p>
               )}
               {rows.length === 0 ? (
-                <div className="space-y-2 rounded-lg border p-4">
-                  {view.query.trim() ? (
-                    <>
-                      <p>{copy.noMatch(view.query.trim())}</p>
-                      <Button variant="outline" onClick={() => changeQuery("")}>
-                        {copy.clearSearch}
-                      </Button>
-                    </>
-                  ) : (
-                    <>
-                      <p className="font-semibold">
-                        {personal ? copy.personalEmpty : copy.sharedEmpty}
-                      </p>
-                      <p>
-                        {personal
-                          ? copy.personalEmptyHint
-                          : copy.sharedEmptyHint}
-                      </p>
-                      {personal && !folder && (
-                        <Button asChild>
-                          <Link href="/workspace/chats/new">
-                            {t.sidebar.newChat}
-                          </Link>
-                        </Button>
+                companion?.hasMatches ? null : (
+                  (companion?.empty ?? (
+                    <div className="space-y-2 rounded-lg border p-4">
+                      {view.query.trim() ? (
+                        <>
+                          <p>{copy.noMatch(view.query.trim())}</p>
+                          <Button
+                            variant="outline"
+                            onClick={() => changeQuery("")}
+                          >
+                            {copy.clearSearch}
+                          </Button>
+                        </>
+                      ) : (
+                        <>
+                          <p className="font-semibold">
+                            {personal ? copy.personalEmpty : copy.sharedEmpty}
+                          </p>
+                          <p>
+                            {personal
+                              ? copy.personalEmptyHint
+                              : copy.sharedEmptyHint}
+                          </p>
+                          {personal && !folder && (
+                            <Button asChild>
+                              <Link href="/workspace/chats/new">
+                                {t.sidebar.newChat}
+                              </Link>
+                            </Button>
+                          )}
+                        </>
                       )}
-                    </>
-                  )}
-                </div>
+                    </div>
+                  ))
+                )
               ) : (
                 <ul aria-label={title} className="divide-y border-t border-b">
-                  {rows.slice(0, view.count).map((row) => {
+                  {visibleRows.map((row) => {
                     const folderRow = row.kind === "directory";
                     const rowFolder = parentFolder(row.path);
                     const href = folderRow
@@ -538,15 +577,12 @@ export function WorkspaceFilesList({
                     const selected = !folderRow && filePath === row.path;
                     const kind =
                       copy.kinds[folderRow ? "folder" : fileKind(row.name)];
-                    const publisherName = publisher?.(row.path);
-                    const attribution =
-                      publisherName === undefined
-                        ? undefined
-                        : publisherName === null
-                          ? copy.sharedByNobody
-                          : publisherName === ""
-                            ? copy.sharedByYou
-                            : copy.sharedBy(publisherName);
+                    const publisherName = row.published_by_id
+                      ? (names.get(row.published_by_id) ?? "…")
+                      : publisher?.(row.path);
+                    const attribution = publisherName
+                      ? copy.sharedBy(publisherName)
+                      : undefined;
                     const date = row.published_at
                       ? new Date(row.published_at)
                       : new Date(row.modified * 1000);

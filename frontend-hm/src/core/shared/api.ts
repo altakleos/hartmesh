@@ -187,6 +187,8 @@ export interface PublicationSelection {
   name: string;
   revision: string;
   publication_id: string | null;
+  published_by_id?: string | null;
+  published_at?: string | null;
   can_remove: boolean;
 }
 

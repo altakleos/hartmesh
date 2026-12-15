@@ -10,6 +10,7 @@ import {
   MOCK_THREAD_ID,
   MOCK_THREAD_ID_2,
 } from "./utils/mock-api";
+import { pressControl } from "./utils/pressable-target";
 
 const publication = "7".repeat(32);
 const member = {
@@ -25,6 +26,7 @@ const summary = {
   publication_id: publication,
   title: "Inventory handover",
   publisher: "Sam",
+  publisher_id: "publisher-sam",
   published_at: "2026-10-01T04:00:00Z",
 };
 const snapshot = {
@@ -190,20 +192,27 @@ for (const view of ["browser", "classic"]) {
   }) => {
     await setup(page);
     await page.goto("/workspace/files?tab=shared&view=" + view);
-    const group = page.getByRole("region", { name: "Conversations" });
-    await expect(
-      group.getByRole("link", { name: summary.title }),
-    ).toBeVisible();
+    const shortcut = page.getByRole("tabpanel").getByRole("link", {
+      name: /^Shared conversations/,
+    });
+    await expect(shortcut).toHaveText("Shared conversations");
     await expect(
       page.getByText("ordinary.md", { exact: true }).first(),
     ).toBeVisible();
     await expect(page.getByText("report.pdf", { exact: true })).toHaveCount(0);
+    await pressControl(page, shortcut);
+    const group = page.getByRole("tabpanel");
+    await expect(
+      group.getByRole("link", { name: summary.title }),
+    ).toBeVisible();
     await group
       .getByRole("button", { name: "Load more conversations" })
       .click();
     await expect(
       group.getByRole("link", { name: "Previous snapshot" }),
     ).toBeVisible();
+    await page.goBack();
+    await expect(shortcut).toBeFocused();
     const search = page
       .getByRole("searchbox")
       .or(page.getByRole("textbox", { name: /search/i }));
@@ -287,9 +296,9 @@ test("earlier Gateway leaves raw files available", async ({ page }) => {
   await page.goto("/workspace/files?tab=shared&view=classic");
   await page.getByRole("searchbox").fill("report.pdf");
   await expect(page.getByText("report.pdf", { exact: true })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Conversations" })).toHaveCount(
-    0,
-  );
+  await expect(
+    page.getByRole("link", { name: "Shared conversations" }),
+  ).toHaveCount(0);
   expect(snapshotReads).toBe(0);
 });
 test("retired manifest discloses only its byline", async ({ page }) => {
@@ -571,18 +580,32 @@ test("a different chat owner and a read-only member cannot request publication o
   expect(writes).toEqual([]);
 });
 
-test("Remove names retained members and refreshes the Shared group", async ({
+test("removing a shared conversation preserves and names the retained files on the list", async ({
   page,
 }) => {
   await setup(page);
   let removed = false;
+  await page.route("**/api/v1/auth/users?**", (route) =>
+    route.fulfill({
+      json: {
+        users: [
+          {
+            id: "publisher-jess",
+            email: "jess@example.test",
+            name: "Jess",
+            active: true,
+          },
+        ],
+      },
+    }),
+  );
   await page.route("**/api/shared-conversations/" + publication, (route) => {
     if (route.request().method() === "DELETE") {
       removed = true;
       return route.fulfill({
         json: {
           removed_publication_ids: [publication],
-          retained: [{ path: "sibling.txt", publisher: "Jess" }],
+          retained: [{ path: "sibling.txt", publisher_id: "publisher-jess" }],
         },
       });
     }
@@ -604,15 +627,14 @@ test("Remove names retained members and refreshes the Shared group", async ({
   });
   await expect(dialog).toContainText("keep their conversations");
   await dialog.getByRole("button", { name: "Remove", exact: true }).click();
-  await expect(page).toHaveURL(/tab=shared/);
+  await expect(page).toHaveURL(/\/workspace\/files\/conversations$/);
+  await expect(page.getByText(/Removed from Company shared\./)).toBeVisible();
+  const retained = page.getByRole("status").filter({ hasText: "Files kept" });
+  await expect(retained).toContainText(/sibling\.txt.*Jess/);
   await expect(
-    page.getByText(
-      /Removed from Company shared\..*Files kept.*sibling.txt.*Jess/,
-    ),
-  ).toBeVisible();
-  await expect(page.getByRole("region", { name: "Conversations" })).toHaveCount(
-    0,
-  );
+    page.getByRole("tabpanel").getByRole("link", { name: summary.title }),
+  ).toHaveCount(0);
+  await expect(page.getByText("No conversation is shared yet.")).toBeVisible();
 });
 
 test("a thread owner without history-read permission cannot preview or publish a snapshot", async ({
@@ -1164,3 +1186,91 @@ for (const { width, height } of [
     },
   );
 }
+
+test(
+  "opens the complete shared conversation list and returns focus to the first row",
+  { tag: ["@phone", "@workspace-smoke"] },
+  async ({ page }) => {
+    await setup(page);
+    const title =
+      "Follow-up on the winter inspection schedule for the west warehouse";
+    const summaries = [
+      { ...summary, title },
+      {
+        ...summary,
+        publication_id: "2".repeat(32),
+        title: "Garden supply inventory",
+      },
+      {
+        ...summary,
+        publication_id: "3".repeat(32),
+        title: "Water meter readings",
+      },
+    ];
+    await page.route("**/api/shared-conversations", (route) =>
+      route.fulfill({
+        json: { conversations: summaries, truncated: false, next_before: null },
+      }),
+    );
+    await page.route("**/api/shared", (route) =>
+      route.fulfill({ json: { files: [], count: 0, truncated: false } }),
+    );
+    await page.route("**/api/file-browser/v1/shared/folder?**", (route) =>
+      route.fulfill({ json: { files: [], truncated: false } }),
+    );
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.goto("/workspace/files?tab=shared");
+    const shortcut = page.getByRole("link", {
+      name: /Shared conversations.*3 conversations/,
+    });
+    await expect(shortcut).toBeVisible();
+    await expect(
+      page.getByText("No file is shared yet.", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("tabpanel").getByRole("link").first(),
+    ).toHaveAttribute("href", "/workspace/files/conversations");
+    await pressControl(page, shortcut);
+    await expect(page).toHaveURL(/\/workspace\/files\/conversations$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+      "Shared conversations",
+    );
+    await expect(page.getByRole("heading", { level: 1 })).toHaveCSS(
+      "outline-style",
+      "none",
+    );
+    await page.reload();
+    const row = page.getByRole("link", { name: new RegExp(title) });
+    await expect(row).toBeVisible();
+    await expect(row.getByText(title, { exact: true })).toHaveCSS(
+      "white-space",
+      "normal",
+    );
+    expect(
+      await row.evaluate(
+        (element) => element.scrollWidth <= element.clientWidth,
+      ),
+    ).toBe(true);
+    await page.goBack();
+    await expect(page).toHaveURL(/tab=shared$/);
+    await expect(shortcut).toBeFocused();
+  },
+);
+
+test(
+  "omits the shared-conversations row from a company with no shared conversations",
+  { tag: ["@phone", "@workspace-smoke"] },
+  async ({ page }) => {
+    await setup(page);
+    await page.route("**/api/shared-conversations", (route) =>
+      route.fulfill({
+        json: { conversations: [], truncated: false, next_before: null },
+      }),
+    );
+    await page.goto("/workspace/files?tab=shared");
+    await expect(
+      page.getByRole("link", { name: /Shared conversations/ }),
+    ).toHaveCount(0);
+    await expect(page.getByText("ordinary.md", { exact: true })).toBeVisible();
+  },
+);

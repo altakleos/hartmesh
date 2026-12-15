@@ -19,10 +19,15 @@ const pluginState = rs.hoisted(() => ({
 rs.mock("@/core/extensions/hooks", () => ({
   useFrontendExtensions: () => pluginState,
 }));
-// These existing file scenarios exercise the host before conversation publications.
+const snapshots = rs.hoisted(() => ({
+  enabled: false,
+  data: undefined as
+    | { conversations: SnapshotSummary[]; truncated: boolean }
+    | undefined,
+}));
 rs.mock("@/core/shared-conversations/hooks", () => ({
-  useSharing: () => ({ scope: "legacy", can: () => false }),
-  useSnapshotList: () => ({ data: undefined, isError: false }),
+  useSharing: () => ({ scope: "legacy", can: () => snapshots.enabled }),
+  useSnapshotList: () => ({ data: snapshots.data, isError: false }),
 }));
 const lifetime = rs.hoisted(() => ({
   active: true,
@@ -182,6 +187,7 @@ const shared = rs.hoisted(() => ({
           virtual_path: string;
           url: string;
           published_by: string | null;
+          published_by_id?: string | null;
           publication_id?: string | null;
           published_at: string | null;
           from_thread_id: string | null;
@@ -206,9 +212,11 @@ const selection = rs.hoisted(() => ({
 }));
 const sharedRead = rs.hoisted(() => rs.fn());
 const stopSharing = rs.hoisted(() => rs.fn());
+const selectShared = rs.hoisted(() => rs.fn());
 rs.mock("@/core/shared/api", () => ({
   ...rs.requireActual<typeof SharedFileAPI>("@/core/shared/api"),
   removeSharedFile: stopSharing,
+  selectSharedFile: selectShared,
 }));
 rs.mock("@/core/people/hooks", () => ({
   usePeople: (ids: readonly string[]) =>
@@ -217,12 +225,15 @@ rs.mock("@/core/people/hooks", () => ({
         id,
         {
           status: "ready",
-          person: {
-            id,
-            name: "Casey Turner",
-            email: "casey@example.test",
-            active: true,
-          },
+          person:
+            id === "former"
+              ? null
+              : {
+                  id,
+                  name: "Casey Turner",
+                  email: "casey@example.test",
+                  active: true,
+                },
         },
       ]),
     ),
@@ -285,6 +296,7 @@ import { enUS } from "@/core/i18n/locales/en-US";
 import { workspaceFilesEnUS } from "@/core/i18n/locales/workspace-files";
 import type * as SharedFileAPI from "@/core/shared/api";
 import { SharedRequestError } from "@/core/shared/api";
+import type { SnapshotSummary } from "@/core/shared-conversations/protocol";
 
 import { legacyReportContribution } from "../../../helpers/legacy-report";
 
@@ -332,6 +344,7 @@ const PUBLISHED = {
   virtual_path: "/mnt/user-data/shared/Reports/august.pdf",
   url: "/api/shared/Reports/august.pdf",
   published_by: "owner-1",
+  published_by_id: "colleague-1",
   publication_id: "publication-owned-1",
   published_at: new Date(Date.now() - 3600_000).toISOString(),
   from_thread_id: "11111111-1111-1111-1111-111111111111",
@@ -345,6 +358,8 @@ const PLACED = {
   virtual_path: "/mnt/user-data/shared/Exports/jobs.xlsx",
   url: "/api/shared/Exports/jobs.xlsx",
   published_by: null,
+  published_by_id: null,
+  publication_id: null,
   published_at: null,
   from_thread_id: null,
   can_remove: false,
@@ -405,6 +420,7 @@ describe("FilesPage", () => {
       alreadyShared: false,
     });
     stopSharing.mockReset();
+    selectShared.mockReset();
     Object.assign(selection, { success: true, shared: undefined });
     viewer.user.permissions = ["threads:read", "threads:write"];
     viewer.user.id = "default";
@@ -427,6 +443,8 @@ describe("FilesPage", () => {
     shared.isPending = false;
     shared.removeMutate.mockReset();
     shared.refetch.mockReset();
+    snapshots.enabled = false;
+    snapshots.data = undefined;
     window.history.replaceState(null, "", "/workspace/files");
   });
 
@@ -841,7 +859,8 @@ describe("FilesPage", () => {
     );
     const item = openFile("august.pdf");
     expect(item.getByRole("heading", { name: "august.pdf" })).toBeTruthy();
-    expect(item.getByText(/owner-1/)).toBeTruthy();
+    expect(item.getByText(/Shared by Casey Turner/)).toBeTruthy();
+    expect(item.queryByText(/owner-1/)).toBeNull();
     expect(
       item.getByRole("link", { name: "Download" }).getAttribute("href"),
     ).toBe("/api/shared/Reports/august.pdf?download=true");
@@ -1009,6 +1028,158 @@ describe("FilesPage", () => {
     ).toBeTruthy();
     expect(screen.queryByText("private diagnostic")).toBeNull();
     expect(files.deleteMutate).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["colleague-1", "unlisted-address@example.test", "Casey Turner"],
+    ["default", "unlisted-address@example.test", "you"],
+    ["former", null, "a former colleague"],
+  ] as const)(
+    "resolves the file sharer by identity (%s)",
+    async (id, address, name) => {
+      shared.data = {
+        files: [
+          {
+            ...PUBLISHED,
+            path: "overview.pdf",
+            name: "overview.pdf",
+            published_by_id: id,
+            published_by: address,
+            published_at: "2026-12-01T12:00:00Z",
+          },
+        ],
+        count: 1,
+        truncated: false,
+      };
+      renderPage();
+      openSharedTab();
+      expect(fileRow("overview.pdf").textContent).toContain(
+        `Shared by ${name}`,
+      );
+      const file = openFile("overview.pdf");
+      expect(
+        file.getByText(new RegExp(`Shared by ${name} on`, "i")),
+      ).toBeTruthy();
+      expect(
+        screen.queryByText(/unlisted-address@example.test|@released\./),
+      ).toBeNull();
+    },
+  );
+
+  it.each(["user", "admin"] as const)(
+    "only an administrator can remove a file without a publisher (%s)",
+    (role) => {
+      viewer.user.system_role = role;
+      viewer.user.permissions.push("threads:delete");
+      shared.data = {
+        files: [{ ...PLACED, path: "jobs.xlsx", can_remove: role === "admin" }],
+        count: 1,
+        truncated: false,
+      };
+      renderPage();
+      openSharedTab();
+      expect(fileRow("jobs.xlsx").textContent).not.toMatch(/shared by|nobody/i);
+      const file = openFile("jobs.xlsx");
+      expect(
+        file.getByText(/Nobody is recorded as having shared this file/),
+      ).toBeTruthy();
+      const more = file.queryByRole("button", { name: "More" });
+      if (role === "admin") {
+        expect(more).toBeTruthy();
+        fireEvent.click(more!);
+        expect(
+          screen.getByRole("button", { name: "Remove from Company shared…" }),
+        ).toBeTruthy();
+      } else {
+        expect(more).toBeNull();
+      }
+    },
+  );
+
+  it("names the owner and day in the one removal question and focuses Cancel", async () => {
+    viewer.user.permissions.push("threads:delete");
+    const own = {
+      ...PUBLISHED,
+      path: "ledger.pdf",
+      name: "ledger.pdf",
+      published_by_id: "default",
+      published_at: "2026-12-01T12:00:00Z",
+    };
+    shared.data = { files: [own], count: 1, truncated: false };
+    selectShared.mockResolvedValue({ ...own, revision: "a".repeat(64) });
+    renderPage();
+    openSharedTab();
+    const file = openFile(own.name);
+    fireEvent.click(file.getByRole("button", { name: "More" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /Remove from Company shared/ }),
+    );
+    const question = await screen.findByRole("dialog", {
+      name: "Remove this file from Company shared?",
+    });
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(within(question).getByText(own.name)).toBeTruthy();
+    expect(question.textContent).toContain("You shared it on Dec 1");
+    expect(question.textContent).toContain(
+      "Nobody at the company will be able to open it in Company shared, and synths will no longer find it.",
+    );
+    expect(
+      within(question).getByText("Your own copy stays in My files."),
+    ).toBeTruthy();
+    expect(document.activeElement).toBe(
+      within(question).getByRole("button", { name: "Cancel" }),
+    );
+  });
+
+  it("offers a separate shared-conversations list even with no files", () => {
+    snapshots.enabled = true;
+    snapshots.data = {
+      conversations: [
+        {
+          publication_id: "example-publication",
+          title: "Winter inspection schedule",
+          publisher: null,
+          published_at: "2026-12-01T12:00:00Z",
+        },
+      ],
+      truncated: false,
+    };
+    shared.data = { files: [], count: 0, truncated: false };
+    renderPage();
+    openSharedTab();
+    const link = screen.getByRole("link", {
+      name: /Shared conversations.*1 conversation/,
+    });
+    expect(link.getAttribute("href")).toBe("/workspace/files/conversations");
+    expect(screen.getByText("No file is shared yet.")).toBeTruthy();
+    expect(
+      screen.queryByRole("link", { name: /Winter inspection schedule/ }),
+    ).toBeNull();
+  });
+
+  it("finds shared conversation titles using the list already loaded", () => {
+    snapshots.enabled = true;
+    snapshots.data = {
+      conversations: [
+        {
+          publication_id: "example-publication",
+          title: "Winter inspection schedule",
+          publisher: null,
+          published_at: "2026-12-01T12:00:00Z",
+        },
+      ],
+      truncated: false,
+    };
+    renderPage();
+    openSharedTab();
+    search("winter");
+    expect(
+      screen.getByRole("heading", { name: "Shared conversations" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: /Winter inspection schedule/ }),
+    ).toBeTruthy();
+    expect(screen.queryByText(/No file here matches/)).toBeNull();
   });
 
   it("allows readers to download and withholds file mutations", () => {

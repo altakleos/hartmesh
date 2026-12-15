@@ -286,7 +286,8 @@ Agent defaults can replace mode presets. A thread effort selection is explicit. 
 - [Scheduled tasks](../README.md#scheduled-tasks).
 - Files guards publication. Personal and Shared use advertised folder reads and
   bounded flat search. Scope reads by account and grant. Distinguish missing
-  folders from missing routes. Cards and panels share `useSaveToMyFiles`:
+  folders from missing routes. Shared conversations reuse the loaded list for
+  title search and resolve names by publisher ID. Cards and panels share `useSaveToMyFiles`:
   cards use rendered paths; panels check whether the open file can be saved.
 - `src/components/workspace/messages/message-list.tsx` owns human-input card answered/latest/pending gating; entry pages only translate a submitted card response into `sendMessage` calls.
 - `src/components/workspace/browser-view/browser-view-panel.tsx` forwards each physical pointer click as one `click` input; do not also emit `down`/`up` for the same gesture because the remote Playwright click would run twice.

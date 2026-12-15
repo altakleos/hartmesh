@@ -27,8 +27,14 @@ export interface SnapshotSummary {
   publication_id: string;
   title: string;
   publisher: string | null;
+  publisher_id?: string | null;
   published_at: string;
 }
+export interface RetainedSharedFile {
+  path: string;
+  publisher_id?: string | null;
+}
+
 export type Answerer =
   | {
       kind: "assistant";

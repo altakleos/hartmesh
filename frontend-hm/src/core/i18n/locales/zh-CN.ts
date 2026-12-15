@@ -3978,6 +3978,16 @@ export const workspaceFilesZhCN: typeof workspaceFilesEnUS = {
   closeFile: "关闭此文件",
   personalFileAudience: "只有你可以打开此文件。",
   sharedFileAudience: "公司中的所有人都可以打开此文件，也可以通过 Synth 打开。",
+  sharedConversations: "共享对话",
+  sharedConversationCount: (count: number) => `${count} 个对话`,
+  sharedConversationDescription: "同事与公司所有人共享的对话副本。",
+  sharedConversationsEmpty: "尚无共享对话。",
+  sharedConversationsEmptyHint:
+    "要共享对话，请打开其菜单并选择“与所有人共享对话…”。",
+  sharedConversationListFailed: "无法加载共享对话。",
+  noSharedFiles: "尚无共享文件。",
+  sharedByOn: (person: string, day: string) =>
+    `${person}于${day}共享了此文件。`,
   sharedBy: (person: string) => `由 ${person} 共享`,
   sharedByYou: "由你共享",
   sharedByNobody: "没有此文件的共享者记录。",

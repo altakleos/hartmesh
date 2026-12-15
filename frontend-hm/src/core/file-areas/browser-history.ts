@@ -122,6 +122,14 @@ export function useBrowserHistory(
     )
       return;
     restore.current = false;
+    const returnToConversations =
+      source === "shared" &&
+      history.state?.sharedConversationsReturnFocus === true;
+    const shortcut = returnToConversations
+      ? container.current.querySelector<HTMLElement>(
+          "[data-shared-conversations-shortcut]",
+        )
+      : null;
     const active = value.current.control;
     const target = active
       ? Array.from(
@@ -131,12 +139,17 @@ export function useBrowserHistory(
         ).find((el) => el.dataset.fileControl === active)
       : undefined;
     if (
-      restoreFocus.current &&
+      (restoreFocus.current || returnToConversations) &&
       document.activeElement?.getAttribute("role") !== "tab"
     ) {
-      (target ?? heading.current)?.focus({ preventScroll: true });
+      (shortcut ?? target ?? heading.current)?.focus({ preventScroll: true });
+    }
+    if (returnToConversations) {
+      const state = { ...history.state };
+      delete state.sharedConversationsReturnFocus;
+      history.replaceState(state, "");
     }
     container.current.scrollTop = value.current.scroll;
-  }, [view, scope, ready, searchMode]);
+  }, [view, scope, source, ready, searchMode]);
   return { view, save, container, heading, openCurrentFolder };
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { ChevronLeftIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -15,7 +16,9 @@ import {
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { DialogFooter } from "@/components/ui/dialog";
 import { takeWorkspaceDialogDepth } from "@/components/ui/dialog-history";
+import { StatusBlock } from "@/components/ui/status-block";
 import { FilesStateNotice } from "@/components/workspace/chats/files-state-notice";
 import { useBrowserCopy } from "@/components/workspace/file-browser/copy";
 import { WorkspaceFileDetail } from "@/components/workspace/file-browser/workspace-file-detail";
@@ -28,7 +31,14 @@ import {
 } from "@/components/workspace/file-browser/workspace-files-list";
 import { WorkspacePersonalFileDetail } from "@/components/workspace/file-browser/workspace-personal-file-detail";
 import { WorkspaceSynthFiles } from "@/components/workspace/file-browser/workspace-synth-files";
-import { ConversationGroup } from "@/components/workspace/shared-conversations/group";
+import {
+  usePersonName,
+  usePersonNames,
+} from "@/components/workspace/person-name";
+import {
+  SharedConversationsShortcut,
+  SharedConversationRows,
+} from "@/components/workspace/shared-conversations/group";
 import {
   WorkspaceBody,
   WorkspaceContainer,
@@ -53,10 +63,12 @@ import {
   type StorageRefusal,
 } from "@/core/file-areas/storage-state";
 import { FolderRouteMissing } from "@/core/file-areas/workspace-folder";
-import { useMyFiles } from "@/core/files";
+import { MY_FILES_QUERY_KEY, useMyFiles } from "@/core/files";
 import { useI18n } from "@/core/i18n/hooks";
 import { workspaceFilesTranslations } from "@/core/i18n/locales/workspace-files";
 import {
+  removeSharedFile,
+  SHARED_FILES_QUERY_KEY,
   useRemoveSharedFile,
   useSharedFiles,
   type SharedFileInfo,
@@ -602,6 +614,13 @@ function SharedFiles({
   const { t, locale } = useI18n();
   const copy = workspaceFilesTranslations(locale);
   const { user } = useAuth();
+  const client = useQueryClient();
+  const protocol = useBrowserProtocol();
+  const ordinaryRemove =
+    protocol.ordinary &&
+    protocol.supports("shared", "remove") &&
+    !!user &&
+    hasCeiling(user.permissions, "threads:delete");
   const [searching, setSearching] = useState(false);
   const { data, error, isPending, refetch } = useSharedFiles(
     directFolder && !searching ? folder : undefined,
@@ -612,6 +631,9 @@ function SharedFiles({
   useBusyRetry(error, refetch);
   useStorageRecovery(error, storage, "shared", refetch);
   const removeFile = useRemoveSharedFile();
+  const [ordinaryPending, setOrdinaryPending] = useState(false);
+  const removing = ordinaryPending || removeFile.isPending;
+  const canRemove = ordinaryRemove || removeFile.enabled;
   const [pendingRemove, setPendingRemove] = useState<
     | (PublicationSelection & { operationId: string; file: SharedFileInfo })
     | null
@@ -626,8 +648,9 @@ function SharedFiles({
     if (pendingRemove) cancel.current?.focus({ preventScroll: true });
   }, [pendingRemove]);
   const eligible = (file: SharedFileInfo) =>
-    removeFile.enabled &&
+    canRemove &&
     file.can_remove &&
+    (file.published_by_id !== null || user?.system_role === "admin") &&
     ((typeof file.publication_id === "string" &&
       file.publication_id.length > 0) ||
       (file.publication_id === null && user?.system_role === "admin"));
@@ -693,18 +716,24 @@ function SharedFiles({
   const publisherByPath = new Map(
     loadedFiles.map((row) => [row.path, row] as const),
   );
+  const recordedName = usePersonName(file?.published_by_id ?? "", true);
   const publisher = (path: string) => {
-    const source = publisherByPath.get(path);
-    if (!source) return undefined;
-    if (
-      source.published_by_id === user?.id ||
-      (source.published_by_id === undefined &&
-        source.published_by === user?.email)
-    )
-      return "";
-    return source.published_by;
+    const row = publisherByPath.get(path);
+    if (!row || row.published_by_id !== undefined) return undefined;
+    if (row.published_by && row.published_by === user?.email)
+      return t.people.youInline;
+    return row.published_by ? t.people.unknown : undefined;
   };
-  const fileOwner = file ? (publisher(file.path) ?? null) : null;
+  const fileOwner = file?.published_by_id
+    ? (recordedName ?? "…")
+    : file
+      ? publisher(file.path)
+      : undefined;
+  const ownFile =
+    !!file &&
+    !!user &&
+    (file.published_by_id === user.id ||
+      (file.published_by_id === undefined && file.published_by === user.email));
   const when = file?.published_at ? new Date(file.published_at) : null;
   const day =
     when && Number.isFinite(when.getTime())
@@ -712,17 +741,17 @@ function SharedFiles({
       : null;
   const audience = [
     copy.sharedFileAudience,
-    fileOwner === null
+    fileOwner === undefined
       ? copy.sharedByNobody
       : day
-        ? copy.sharedByWhen(
-            fileOwner === "" ? t.people.youInline : fileOwner,
-            day,
-          )
-        : null,
+        ? copy.sharedByWhen(fileOwner, day)
+        : copy.sharedBy(fileOwner),
   ]
     .filter(Boolean)
     .join(" ");
+  const questionDay = pendingRemove?.published_at
+    ? displayFileDay(new Date(pendingRemove.published_at), locale, copy)
+    : day;
   const scope = JSON.stringify([
     user?.id,
     user?.system_role,
@@ -730,7 +759,7 @@ function SharedFiles({
     "shared",
   ]);
   async function confirmRemove(close: () => void) {
-    if (!pendingRemove || !removeFile.enabled || removeFile.isPending) return;
+    if (!pendingRemove || !canRemove || removing) return;
     const controls = Array.from(
       list.current?.querySelectorAll<HTMLAnchorElement>(
         "[data-file-control]",
@@ -743,10 +772,22 @@ function SharedFiles({
       index >= 0 ? (controls[index + 1] ?? controls[index - 1]) : undefined;
     const signal = captureSelection();
     try {
-      await removeFile.mutateAsync({
-        selection: pendingRemove,
-        operationId: pendingRemove.operationId,
-      });
+      if (ordinaryRemove) {
+        setOrdinaryPending(true);
+        await removeSharedFile(
+          pendingRemove.path,
+          pendingRemove.publication_id,
+          signal,
+        );
+        void client.invalidateQueries({ queryKey: SHARED_FILES_QUERY_KEY });
+        void client.invalidateQueries({ queryKey: MY_FILES_QUERY_KEY });
+        void client.invalidateQueries({ queryKey: ["file-browser"] });
+      } else {
+        await removeFile.mutateAsync({
+          selection: pendingRemove,
+          operationId: pendingRemove.operationId,
+        });
+      }
       if (signal.aborted) return;
       setFocusAfterRemove(next?.dataset.fileControl ?? "");
       toast.success(t.shared.removed(pendingRemove.name));
@@ -755,47 +796,131 @@ function SharedFiles({
       if (signal.aborted) return;
       close();
       toast.error(copy.removeFailed(pendingRemove.name));
+    } finally {
+      if (!signal.aborted) setOrdinaryPending(false);
     }
   }
+
+  const conversations = snapshots.isError
+    ? []
+    : (snapshots.data?.conversations ?? []);
+  const conversationPublishers = usePersonNames(
+    conversations.flatMap((row) =>
+      row.publisher_id ? [row.publisher_id] : [],
+    ),
+    true,
+  );
+  const relatedConversations: React.ComponentProps<
+    typeof WorkspaceFilesList
+  >["related"] = (filter) => {
+    if (!folder && snapshots.isError) {
+      return {
+        content: (
+          <StatusBlock
+            kind="failed"
+            role="alert"
+            className="mb-3"
+            title={copy.sharedConversationListFailed}
+            action={
+              <Button
+                variant="outline"
+                onClick={() => void snapshots.refetch()}
+              >
+                {copy.tryAgain}
+              </Button>
+            }
+          />
+        ),
+        ...(rows.length === 0 && { hasMatches: true }),
+      };
+    }
+
+    const query = filter.trim().toLocaleLowerCase(locale);
+    if (query) {
+      const found = conversations.filter((row) =>
+        row.title.toLocaleLowerCase(locale).includes(query),
+      );
+      return found.length
+        ? {
+            hasMatches: true,
+            content: (
+              <section className="mb-4 space-y-2">
+                <h2 className="font-semibold">{copy.sharedConversations}</h2>
+                <SharedConversationRows
+                  rows={found}
+                  publisherNames={conversationPublishers}
+                />
+              </section>
+            ),
+          }
+        : undefined;
+    }
+    if (!folder && snapshots.data && !conversations.length && !rows.length) {
+      return {
+        content: null,
+        hideTools: true,
+        empty: (
+          <div className="space-y-2 pt-4">
+            <p className="font-semibold">{copy.sharedEmpty}</p>
+            <p>{copy.sharedEmptyHint}</p>
+          </div>
+        ),
+      };
+    }
+    if (!conversations.length || folder) return undefined;
+    return {
+      content: (
+        <SharedConversationsShortcut
+          count={snapshots.data?.truncated ? undefined : conversations.length}
+        />
+      ),
+      empty: (
+        <p className="text-muted-foreground border-t py-3 text-sm">
+          {copy.noSharedFiles}
+        </p>
+      ),
+    };
+  };
+
   const confirmation = pendingRemove
     ? {
         title: copy.removeTitle,
         description: pendingRemove.name,
+        emphasizedDescription: true,
         body: (close: () => void) => (
-          <div className="space-y-3">
-            <p>
-              {day && fileOwner !== null && (
-                <>
-                  {fileOwner === ""
-                    ? copy.youSharedOn(day)
-                    : copy.sharedByWhen(fileOwner, day)}{" "}
-                </>
-              )}
-              {copy.removeImpact}
-            </p>
-            <p>
-              {fileOwner === "" ? copy.ownCopyStays : copy.noOwnCopiesChange}
-            </p>
-            <div className="flex flex-wrap justify-end gap-2">
+          <>
+            <div className="space-y-3 text-[15px] leading-6 wrap-anywhere">
+              <p>
+                {questionDay && fileOwner && (
+                  <>
+                    {ownFile
+                      ? copy.youSharedOn(questionDay)
+                      : copy.sharedByOn(fileOwner, questionDay)}{" "}
+                  </>
+                )}
+                {copy.removeImpact}
+              </p>
+              <p>{ownFile ? copy.ownCopyStays : copy.noOwnCopiesChange}</p>
+            </div>
+            <DialogFooter className="-mx-[var(--dialog-padding)] border-t px-[var(--dialog-padding)] max-md:flex-nowrap max-md:*:flex-1">
               <Button
                 ref={cancel}
-                className="max-md:flex-1"
                 variant="outline"
                 onClick={close}
-                disabled={removeFile.isPending}
+                disabled={removing}
               >
                 {t.common.cancel}
               </Button>
               <Button
-                className="max-md:flex-1"
-                variant="destructive"
-                disabled={removeFile.isPending || !removeFile.enabled}
+                variant="outline"
+                className="border-bad text-bad hover:text-bad"
+                disabled={removing || !canRemove}
                 onClick={() => void confirmRemove(close)}
               >
-                {removeFile.isPending ? t.shared.removing : t.shared.remove}
+                {removing ? t.shared.removing : t.shared.remove}
               </Button>
-            </div>
-          </div>
+            </DialogFooter>
+          </>
         ),
       }
     : undefined;
@@ -813,7 +938,10 @@ function SharedFiles({
             files={rows}
             filePath={filePath}
             limit={data?.truncated ? data.count : null}
-            loading={loading}
+            loading={
+              loading ||
+              (canReadSnapshots && rows.length === 0 && snapshots.isPending)
+            }
             missing={
               !!data &&
               (directFolder
@@ -832,12 +960,8 @@ function SharedFiles({
             openFile={openFile}
             focusAfterRemove={focusAfterRemove}
             onRemovalFocus={() => setFocusAfterRemove(undefined)}
-            related={(query) =>
-              canReadSnapshots &&
-              (!folder || query.trim() !== "") && (
-                <ConversationGroup listing={snapshots} filter={query} />
-              )
-            }
+            related={canReadSnapshots ? relatedConversations : undefined}
+            relatedPending={canReadSnapshots && snapshots.isPending}
             publisher={publisher}
           />
         </div>
@@ -852,8 +976,8 @@ function SharedFiles({
             previewHref={workspaceFileHref("shared", folder, file.path)}
             onGlobalFailure={onGlobalFailure}
             audience={audience}
-            allowKindActions={eligible(file) || fileOwner === ""}
-            working={removeFile.isPending}
+            allowKindActions={eligible(file) || ownFile}
+            working={removing}
             onActionsDismiss={() => setPendingRemove(null)}
             confirmation={confirmation}
             actions={
@@ -865,7 +989,7 @@ function SharedFiles({
                       onClick={() => void pick(file)}
                     >
                       {copy.remove}
-                      {fileOwner === "" && day && (
+                      {ownFile && day && (
                         <span className="text-muted-foreground text-sm font-normal">
                           {copy.youSharedOn(day)}
                         </span>

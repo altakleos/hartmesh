@@ -665,7 +665,8 @@ html[data-keyboard-focus]
   :is(
     [data-scheduled-tasks-heading],
     [data-synth-settings-heading],
-    [data-workspace-file-heading]
+    [data-workspace-file-heading],
+    [data-shared-conversations-heading]
   ):focus {
   outline: 2px solid var(--action);
   outline-offset: 2px;
@@ -677,7 +678,8 @@ html:not([data-keyboard-focus])
   :is(
     [data-scheduled-tasks-heading],
     [data-synth-settings-heading],
-    [data-workspace-file-heading]
+    [data-workspace-file-heading],
+    [data-shared-conversations-heading]
   ):focus {
   outline: none;
 }
