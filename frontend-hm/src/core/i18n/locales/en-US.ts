@@ -1,3 +1,5 @@
+import { smallSize } from "./en-US-base";
+
 export { createEnUS, enUS } from "./en-US-base";
 
 export const synthSettingsEnUS = {
@@ -164,7 +166,7 @@ export const workspaceFilesEnUS = {
   today: "Today",
   yesterday: "Yesterday",
   changed: (day: string, time: string) => `Changed ${day}, ${time}`,
-  smallSize: "less than 1 KB",
+  smallSize,
   shareDetail:
     "Everyone at the company can open a copy, including through synths. You can undo it.",
   shareFailed: "The file could not be shared, and nothing was changed.",

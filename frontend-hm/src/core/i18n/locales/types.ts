@@ -1522,6 +1522,7 @@ export interface Translations {
 
   // My files: what the person kept, across conversations
   files: {
+    smallSize: string;
     saveFull: (support: string, canDelete?: boolean) => string;
     busy: string;
     title: string;

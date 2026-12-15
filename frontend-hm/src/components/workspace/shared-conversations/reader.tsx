@@ -42,6 +42,7 @@ import { useAuth } from "@/core/auth/AuthProvider";
 import { browserHref } from "@/core/file-areas/browser";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
+import { workspaceFilesTranslations } from "@/core/i18n/locales/workspace-files";
 import { sentenceSubject } from "@/core/i18n/sentence-subject";
 import {
   continueSnapshot,
@@ -75,8 +76,14 @@ import { useIsMobile } from "@/hooks/use-mobile";
 
 import { useSnapshotCopy } from "./copy";
 
+function useReaderCopy() {
+  const copy = useSnapshotCopy();
+  const reader = workspaceFilesTranslations(copy.locale);
+  return { ...copy, reader, group: reader.sharedConversations };
+}
+
 function ConversationTable({ children }: { children?: ReactNode }) {
-  const w = useSnapshotCopy();
+  const w = useReaderCopy();
   return <ReplyTable hint={w.reader.readerTable}>{children}</ReplyTable>;
 }
 const messageMarkup = {
@@ -86,7 +93,7 @@ const messageMarkup = {
   ),
 };
 function Bar({ actions, back }: { actions?: ReactNode; back?: ReactNode }) {
-  const w = useSnapshotCopy();
+  const w = useReaderCopy();
   return (
     <header className="flex h-14 shrink-0 items-center gap-1 border-b px-2 sm:px-4">
       <SidebarTrigger />
@@ -130,7 +137,7 @@ const titleStyle = "text-xl font-semibold tracking-tight wrap-anywhere";
 const rowStyle =
   "control-target hover:bg-accent flex w-full min-w-0 items-center gap-3 px-2 py-3 text-start text-sm wrap-anywhere";
 export function SnapshotReader({ id }: { id: string }) {
-  const w = useSnapshotCopy(),
+  const w = useReaderCopy(),
     words = w.reader;
   const access = useSharing(),
     canRead = access.can("read");
@@ -308,7 +315,7 @@ function ActiveSnapshot({
   canContinue: boolean;
   refresh: () => void;
 }) {
-  const w = useSnapshotCopy(),
+  const w = useReaderCopy(),
     client = useQueryClient(),
     router = useRouter(),
     lifetime = useFileActionLifetime(),

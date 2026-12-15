@@ -41,7 +41,8 @@ menu loads once the chat starts. Before your first finished reply, New chat
 also offers shortcuts to attach a file, speak where the browser supports voice
 input, or focus the message box. On short screens, scroll the shortcuts or a
 long draft above the message box controls. Starter cards and Send stay in place
-when a scheduled-task notice appears or is dismissed.
+when a scheduled-task notice appears or is dismissed. The file picker uses the
+current language without loading a second dictionary when you open New chat.
 
 Settings opens on a list of sections with their current values. On a phone,
 Back returns from an open section to that list. On a wider screen the list and

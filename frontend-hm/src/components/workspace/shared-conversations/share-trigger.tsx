@@ -17,7 +17,6 @@ import {
 import { displayFileSize, sharedCopyDate } from "@/core/file-areas/display";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
-import { workspaceFilesTranslations } from "@/core/i18n/locales/workspace-files";
 import {
   publishSnapshot,
   removeSnapshot,
@@ -141,7 +140,6 @@ export function ConversationShareDialog({
     capture = useSpaceActionSignal(thread),
     refresh = useRefreshShared();
   const { t } = useI18n();
-  const fileCopy = workspaceFilesTranslations(w.locale);
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const inFlight = useRef(false);
@@ -335,7 +333,7 @@ export function ConversationShareDialog({
                 {data.files.map((f) => (
                   <li key={f.path}>
                     {f.path} ·{" "}
-                    {displayFileSize(f.size, w.locale, fileCopy.smallSize)}
+                    {displayFileSize(f.size, w.locale, t.files.smallSize)}
                     {f.also_named?.length ? (
                       <span className="block text-sm">
                         {w.alias(f.also_named)}

@@ -1,5 +1,4 @@
 import { useI18n } from "@/core/i18n/hooks";
-import { workspaceFilesTranslations } from "@/core/i18n/locales/workspace-files";
 import { SnapshotError } from "@/core/shared-conversations/api";
 
 export function useSnapshotCopy() {
@@ -8,13 +7,11 @@ export function useSnapshotCopy() {
   const product = t.pages.appName;
   return {
     locale,
-    reader: workspaceFilesTranslations(locale),
     product,
     moreFolderFiles: zh
       ? "此处仅显示部分文件夹内容。"
       : "Only part of the folder is shown here.",
     folderFiles: zh ? "查看文件夹中的当前文件" : "View current folder files",
-    group: workspaceFilesTranslations(locale).sharedConversations,
     shareConversation: zh
       ? "与所有人分享此对话"
       : "Share conversation with everyone",

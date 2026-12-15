@@ -37,7 +37,6 @@ import {
   type StorageRefusal,
 } from "@/core/file-areas/storage-state";
 import { useI18n } from "@/core/i18n/hooks";
-import { workspaceFilesTranslations } from "@/core/i18n/locales/workspace-files";
 import {
   importedAttachment,
   importConversationFile,
@@ -184,14 +183,14 @@ function FilePicker({
   const [folder, setFolder] = useState("");
   const parts = folder ? folder.split("/") : [];
   const didSave = useRef(false);
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const heading = useRef<HTMLHeadingElement>(null);
   const previousFolder = useRef(folder);
   useLayoutEffect(() => {
     if (previousFolder.current !== folder) heading.current?.focus();
     previousFolder.current = folder;
   }, [folder]);
-  const place = workspaceFilesTranslations(locale).personal;
+  const place = t.files.title;
   function close() {
     if (personal) {
       const depth = takeWorkspaceDialogDepth();

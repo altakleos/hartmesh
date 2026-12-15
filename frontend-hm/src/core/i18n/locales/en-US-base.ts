@@ -3,6 +3,8 @@ import { DEFAULT_PRODUCT_NAME } from "@/core/product";
 import { connectionsEn } from "./connections-en";
 import type { Translations } from "./types";
 
+export const smallSize = "less than 1 KB";
+
 export function createEnUS(product: string): Translations {
   const storageWait = (provider: string | null) =>
     provider
@@ -1925,6 +1927,7 @@ export function createEnUS(product: string): Translations {
     },
 
     files: {
+      smallSize,
       saveFull: (support, canDelete) =>
         `Your files are full, so the file could not be saved to My files. ${canDelete ? "Delete files in My files or delete" : "Delete"} old conversations, then try again. If that is not enough, ask ${support} for more room.`,
       busy: "Your files are being changed right now. Try again in a moment.",

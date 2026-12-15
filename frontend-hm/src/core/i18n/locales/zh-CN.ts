@@ -4,6 +4,8 @@ import { connectionsZh } from "./connections-zh";
 import type { synthSettingsEnUS, workspaceFilesEnUS } from "./en-US";
 import type { Translations } from "./types";
 
+const smallSize = "小于 1 KB";
+
 export function createZhCN(product: string): Translations {
   const storageWait = (provider: string | null) =>
     provider
@@ -1772,6 +1774,7 @@ export function createZhCN(product: string): Translations {
     },
 
     files: {
+      smallSize,
       saveFull: (support, canDelete) =>
         `您的文件存储已满，无法保存到“我的文件”。请删除${canDelete ? "“我的文件”中的文件或" : ""}旧对话，然后重试。如果仍然不够，请联系${support}增加存储。`,
       busy: "您的文件正在更改中。请稍后重试。",
@@ -4102,7 +4105,7 @@ export const workspaceFilesZhCN: typeof workspaceFilesEnUS = {
   today: "今天",
   yesterday: "昨天",
   changed: (day: string, time: string) => `更改于 ${day}，${time}`,
-  smallSize: "小于 1 KB",
+  smallSize,
   shareDetail:
     "公司中的所有人都可以打开副本，也可以通过 Synth 打开。你可以撤销共享。",
   shareFailed: "无法共享此文件，未进行任何更改。",
