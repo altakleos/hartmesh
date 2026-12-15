@@ -17,6 +17,7 @@ export class GatewayApiError extends Error {
     readonly code: string,
     readonly detail: string,
     readonly params: Record<string, unknown>,
+    readonly status?: number,
   ) {
     super(fallback);
   }

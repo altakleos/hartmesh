@@ -82,7 +82,7 @@ test("the active count stays global and changes with each action @phone", async 
     await (await showMore())
       .getByRole("button", { name: /^Make a copy/ })
       .click();
-    await expect(form.getByPlaceholder("Task title")).toHaveValue(
+    await expect(form.getByLabel("Name", { exact: true })).toHaveValue(
       "Summarize notes (copy)",
     );
   };
@@ -110,8 +110,8 @@ test("the active count stays global and changes with each action @phone", async 
   await expectWithinPageWidth(page, resumeLimit);
   await makeCopy();
   await expect(
-    form.getByRole("button", { name: "Create", exact: true }),
-  ).toBeDisabled();
+    form.getByRole("button", { name: "Schedule", exact: true }),
+  ).toBeEnabled();
   await page.goto("/workspace/scheduled-tasks");
   await expect(count(3)).toBeVisible();
 
@@ -125,7 +125,7 @@ test("the active count stays global and changes with each action @phone", async 
   await expect(newTask).toBeEnabled();
   await page.getByRole("button", { name: /Summarize notes/ }).click();
   await makeCopy();
-  await form.getByRole("button", { name: "Create", exact: true }).click();
+  await form.getByRole("button", { name: "Schedule", exact: true }).click();
   await expect(
     current.getByRole("heading", { name: "Summarize notes (copy)" }),
   ).toBeVisible();
@@ -175,38 +175,38 @@ const detail = "The planned delivery was revised.";
 const refusals = [
   {
     code: "task_quota_exceeded",
-    en: "The limit is 3 active scheduled tasks.",
-    zh: "启用和运行中的定时任务上限为 3 项。",
+    en: "It was not scheduled. You have 3 active scheduled tasks, the most each person can have here. Pause or delete a task, or wait for one to finish, then press Schedule again.",
+    zh: "未安排。你有 3 个活动定时任务，已达到每人上限。",
   },
   {
     code: "once_in_past",
-    en: "Choose a time in the future for this one-time task.",
-    zh: "请为这项一次性任务选择将来的时间。",
+    en: "That time has passed. Choose a later one.",
+    zh: "该时间已过，请选择更晚的时间。",
   },
   {
     code: "once_too_soon",
-    en: "The time is too soon for this task to start.",
-    zh: "离任务开始的时间太近。",
+    en: "That time is less than a minute away. Choose a later one.",
+    zh: "距离该时间不足一分钟，请选择更晚的时间。",
   },
   {
     code: "once_time_passed",
-    en: "The time for this one-time task has passed.",
-    zh: "这项一次性任务的原定时间已过。",
+    en: "That time has passed. Choose a later one.",
+    zh: "该时间已过，请选择更晚的时间。",
   },
   {
     code: "task_changed",
-    en: "This task was changed somewhere else in the meantime. Reload the page and make your change again.",
-    zh: "此任务在此期间已在别处被修改。请重新加载页面后再修改。",
+    en: "This task was changed somewhere else in the meantime. Here it is as it is now. Make your change again.",
+    zh: "此任务已在别处更改，此处已显示最新内容。请重新更改。",
   },
   {
     code: "future_rule",
-    en: "The scheduled task action could not be completed.",
-    zh: "未能完成定时任务操作。",
+    en: "HartMesh did not accept this. Try again. If it happens again, tell an administrator.",
+    zh: "HartMesh 未接受此操作。请重试。如果再次发生，请告诉管理员。",
   },
   {
     code: "",
-    en: "The scheduled task action could not be completed.",
-    zh: "未能完成定时任务操作。",
+    en: "HartMesh did not accept this. Try again. If it happens again, tell an administrator.",
+    zh: "HartMesh 未接受此操作。请重试。如果再次发生，请告诉管理员。",
   },
 ];
 
@@ -249,19 +249,19 @@ for (const language of ["en", "zh"] as const) {
       await loaded;
       const form = page.getByTestId("scheduled-task-create-form");
       await form
-        .getByPlaceholder(language === "en" ? "Task title" : "任务标题")
+        .getByLabel(language === "en" ? "Name" : "名称", { exact: true })
         .fill("Check deliveries");
       await form
-        .getByPlaceholder(language === "en" ? "Prompt" : "提示词")
+        .getByLabel(language === "en" ? /^What should / : /^要让/)
         .fill("Check this week's delivery times.");
       await form
         .getByRole("button", {
-          name: language === "en" ? "Create" : "创建",
+          name: language === "en" ? "Schedule" : "安排",
           exact: true,
         })
         .click();
       const notice = page
-        .locator("[data-sonner-toast][data-visible=true]")
+        .getByRole("alert")
         .filter({ hasText: refusal[language] });
       await expect(notice).toBeVisible();
       if (refusal.code === "future_rule" || !refusal.code)
@@ -275,14 +275,14 @@ for (const language of ["en", "zh"] as const) {
 
 const taskRefusals = [
   {
-    action: "Save edit",
+    action: "Save",
     status: "enabled",
     method: "PATCH",
     path: "/route",
     code: "frequent_requires_limit",
     params: {},
     sentence:
-      "A task that runs more often than once an hour needs an end time or a maximum number of runs, and this page cannot set either. Give the schedule a fixed minute, so that it runs at most once an hour.",
+      "This task was made in a chat. To run more often than once an hour it needs a limit this page cannot set. Change the cron expression so that it names one minute of the hour.",
   },
   {
     action: "Resume",
@@ -328,9 +328,9 @@ for (const refusal of taskRefusals) {
     const current = page.getByTestId("scheduled-task-detail");
     await expect(current).toBeVisible();
     const editedPrompt = "Keep the delivery schedule in the team's notes.";
-    const prompt = page.getByPlaceholder("Edit prompt", { exact: true });
+    const prompt = page.getByLabel(/^What should /);
 
-    if (refusal.action === "Save edit") {
+    if (refusal.action === "Save") {
       await current.getByRole("button", { name: "Edit", exact: true }).click();
       await prompt.fill(editedPrompt);
     }
@@ -354,14 +354,14 @@ for (const refusal of taskRefusals) {
     await page.keyboard.press("Enter");
 
     const notice = (
-      refusal.action === "Save edit"
-        ? page.locator("[data-sonner-toast][data-visible=true]")
+      refusal.action === "Save"
+        ? page.getByRole("alert")
         : current.locator("..").getByRole("alert")
     ).filter({ hasText: refusal.sentence });
     await expect(notice).toBeVisible();
     await expect(notice).not.toContainText(/422|Unprocessable/);
     await expect(notice).not.toContainText(detail);
-    if (refusal.action === "Save edit") {
+    if (refusal.action === "Save") {
       await expect(prompt).toHaveValue(editedPrompt);
     }
     await expect

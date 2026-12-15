@@ -13,11 +13,16 @@ import type { PropsWithChildren } from "react";
 
 const context = rs.hoisted(() => ({
   id: "alice",
+  scheduled: false,
+  tasks: rs.fn(),
   demo: false,
   messages: false,
   failedFeatures: false,
   recentTitle: "Recent conversation",
   updatedAt: undefined as string | undefined,
+}));
+rs.mock("@/core/scheduled-tasks/api", () => ({
+  fetchScheduledTasks: context.tasks,
 }));
 rs.mock("@/core/config", () => ({ getBackendBaseURL: () => "" }));
 rs.mock("@/core/api/fetcher", () => ({ fetch: rs.fn() }));
@@ -47,6 +52,9 @@ rs.mock("@/core/threads/hooks", () => ({
         [
           {
             thread_id: "recent",
+            metadata: context.scheduled
+              ? { deerflow_origin: { kind: "schedule" } }
+              : {},
             updated_at: context.updatedAt,
             values: { title: context.recentTitle },
           },
@@ -94,6 +102,8 @@ beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   request.mockReset();
   context.id = "alice";
+  context.scheduled = false;
+  context.tasks.mockReset().mockResolvedValue([]);
   context.demo = false;
   context.messages = false;
   context.failedFeatures = false;
@@ -499,3 +509,44 @@ it("hides cached discovery and message words when the active feature read fails"
   expect(screen.queryByRole("region", { name: "Messages" })).toBeNull();
   expect(screen.getByRole("link", { name: /Title/ })).toBeTruthy();
 });
+
+it("keeps a launch marker inside its link when schedules cannot be loaded", async () => {
+  context.scheduled = true;
+  context.tasks.mockRejectedValue(new Error("offline"));
+  render(app());
+  const link = screen.getByRole("link", {
+    name: /Recent conversation.*Started by a scheduled task/,
+  });
+  expect(within(link).queryByRole("button")).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "More for Recent conversation" }),
+  ).toBeDefined();
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(context.tasks).toHaveBeenCalledTimes(1);
+});
+it("marks a paused destination but leaves title search results unmarked", async () => {
+  context.tasks.mockResolvedValue([
+    { thread_id: "recent", context_mode: "reuse_thread", status: "paused" },
+  ]);
+  render(app());
+  await screen.findByRole("link", {
+    name: /Recent conversation.*A scheduled task answers here/,
+  });
+  request.mockResolvedValueOnce(page("Dispatch"));
+  type("Dispatch");
+  await screen.findByText("Dispatch");
+  expect(screen.queryByText("A scheduled task answers here")).toBeNull();
+  expect(context.tasks).toHaveBeenCalledTimes(1);
+});
+it.each(["failed", "completed", "cancelled"])(
+  "omits a finished %s destination",
+  async (status) => {
+    context.tasks.mockResolvedValue([
+      { thread_id: "recent", context_mode: "reuse_thread", status },
+    ]);
+    render(app());
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(screen.queryByText("A scheduled task answers here")).toBeNull();
+  },
+);

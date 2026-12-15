@@ -2165,52 +2165,50 @@ export function createEnUS(product: string): Translations {
         quotaWithoutLimit:
           "You have reached the active scheduled task limit. Pause or delete a task, or wait for one to finish, and try again.",
         messages: {
-          once_in_past: "Choose a time in the future for this one-time task.",
+          once_in_past: "That time has passed. Choose a later one.",
           once_too_soon:
-            "The time is too soon for this task to start. Choose a later time and try again.",
-          once_time_passed:
-            "The time for this one-time task has passed. Choose a new future time and try again.",
+            "That time is less than a minute away. Choose a later one.",
+          once_time_passed: "That time has passed. Choose a later one.",
           invalid_request:
-            "The task could not be saved, because something in it is not accepted. Check each field and try again.",
-          invalid_schedule:
-            "The schedule is not valid. Check the cron expression, or choose a preset under Repeat.",
+            "The task could not be saved, because something in it is not accepted. Check each part and try again.",
+          invalid_schedule: `${product} cannot read this schedule. Check the cron expression, or choose one of the others under How often.`,
           invalid_schedule_type:
-            "This kind of schedule is not available here. Choose one under Repeat, or a one-time task.",
+            "This kind of schedule is not available here. Choose one under How often, or Once.",
           invalid_timezone:
-            "The timezone is not recognised. Check the Timezone field.",
+            "This time zone is not recognised. Choose another under Change the time zone.",
           interval_too_short:
-            "A task cannot repeat more often than every {minimumInterval}.",
+            "A task cannot repeat more often than once every {minimumInterval}.",
           interval_too_long:
-            "A task cannot repeat less often than every {maximumInterval}.",
-          invalid_context_mode: "Choose Fresh thread or Reuse thread.",
+            "A task cannot repeat less often than once every {maximumInterval}.",
+          invalid_context_mode: "Choose where it answers.",
           reuse_thread_requires_thread:
-            "Reuse thread needs a conversation. Enter its Thread ID, or choose Fresh thread.",
+            "Choose the conversation it answers in.",
           thread_not_found:
-            "That conversation was not found, or it is not yours. Check the Thread ID, or choose Fresh thread.",
+            "That conversation is gone, or it is not yours. Choose another, or a new conversation each time.",
           invalid_assistant: "This task names an agent that cannot be used.",
           unknown_assistant:
-            "The agent this task names does not exist. It may have been deleted.",
+            "The agent this task names no longer exists. It may have been deleted.",
           invalid_goal:
-            "The goal is not accepted. It can have at most {characterLimit} characters.",
+            "The goal is too long. It can have at most {characterLimit} characters.",
           goal_requires_fresh_thread:
-            "A task with a goal has to start a fresh thread each time. Choose Fresh thread.",
+            "A task with a goal has to answer in a new conversation each time.",
           invalid_stop_condition:
-            "The stop condition is not accepted. It can have at most {characterLimit} characters.",
+            "What it stops at is too long. It can have at most {characterLimit} characters.",
           invalid_notification_group:
             "That group cannot be notified. Choose a connected group of your own.",
           invalid_max_runs:
-            "The maximum number of runs has to be a whole number above zero.",
-          end_at_in_past: "The end time has to be in the future.",
+            "The number of times has to be a whole number above zero.",
+          end_at_in_past: "The last day has to be in the future.",
           end_at_before_first_run:
-            "The end time comes before the first run. Set a later end time.",
+            "The last day comes before the first time it would run. Set a later one.",
           frequent_requires_limit:
-            "A task that runs more often than once an hour needs an end time or a maximum number of runs, and this page cannot set either. Give the schedule a fixed minute, so that it runs at most once an hour.",
+            "This task was made in a chat. To run more often than once an hour it needs a limit this page cannot set. Change the cron expression so that it names one minute of the hour.",
           max_runs_not_above_used:
-            "This task has already run {runsUsed} times. Set the maximum number of runs above {runsUsed}.",
+            "This task has already run {runsUsed} times. The number of times has to be above {runsUsed}.",
           limits_exhausted:
             "This task has used all {maximumRuns} of its runs, and this page cannot raise that number. Use Duplicate to make a new task.",
           task_not_found:
-            "This task no longer exists. It may have been deleted. Reload the page to see your tasks.",
+            "This task no longer exists. It may have been deleted.",
           task_running:
             "This task is running now. Try again when the run has finished.",
           run_queued:
@@ -2299,52 +2297,99 @@ export function createEnUS(product: string): Translations {
           time_limit: "The task exceeded its time limit. Try a shorter task.",
         },
       },
-      scheduleType: {
-        cron: "Recurring",
-        once: "One-time",
-      },
-      preset: {
-        label: "Repeat",
-        hourly: "Hourly",
-        daily: "Daily",
-        weekly: "Weekly",
-        monthly: "Monthly",
-        custom: "Custom cron",
-      },
-      fields: {
-        minute: "Minute",
+      editor: {
+        newTask: "New task",
+        edit: "Edit the task",
+        again: "Schedule it again",
+        name: "Name",
+        prompt: (product) => `What should ${product} do?`,
+        help: "Write it as you would in a chat. Nobody is there when it runs and it cannot ask you anything, so say everything it needs.",
+        when: "When",
+        repeat: "Repeats",
+        once: "Once",
+        frequency: "How often",
+        daily: "Every day",
+        weekly: "Every week",
+        monthly: "Every month",
+        hourly: "Every hour",
+        custom: "Custom",
         time: "Time",
-        weekday: "On",
-        dayOfMonth: "Day of month",
+        on: "On",
+        monthDay: "Day of the month",
+        minutes: "Minutes past the hour",
+        zero: "0, on the hour",
+        day: "Day",
         cron: "Cron expression",
-        cronPlaceholder: "0 9 * * *",
-        runAt: "Run at",
-        timezone: "Timezone",
-      },
-      weekdays: {
-        mon: "Mon",
-        tue: "Tue",
-        wed: "Wed",
-        thu: "Thu",
-        fri: "Fri",
-        sat: "Sat",
-        sun: "Sun",
-      },
-      preview: "Preview",
-      cronHelp: "Open crontab.guru",
-      create: {
-        title: "Create scheduled task",
-        taskTitle: "Task title",
-        prompt: "Prompt",
-        submit: "Create",
-        fillRequired: "Fill all required fields",
-      },
-      context: {
-        fresh: "Fresh thread",
-        reuse: "Reuse thread",
-        threadIdPlaceholder: "Thread ID",
-        reuseNoticeTitle: "Uses this thread's conversation history",
-        reuseNoticeDescription: `If this thread has an active run at the scheduled time, ${product} queues this occurrence and starts it when the thread is available. It fails if the configured queue wait limit is exceeded.`,
+        cronHelp:
+          "Five parts: minute, hour, day of the month, month, day of the week. For a schedule the choices above cannot say.",
+        next: (times) => `The next three times: ${times}.`,
+        changeZone: "Change the time zone",
+        zone: "Time zone",
+        zoneHelp:
+          "The task's times are read in this time zone, wherever you are when it runs.",
+        city: "Find a city",
+        device: (place) => `${place} (this device)`,
+        noCity: (typed) =>
+          `No city matches “${typed}”. Try the largest city in that time zone.`,
+        clock: (zone) => `Times are in ${zone}.`,
+        runs: (schedule, zone) => `Runs ${schedule}, ${zone}.`,
+        first: (when) => `First: ${when}.`,
+        where: "Where it answers",
+        fresh: "A new conversation each time",
+        freshHelp:
+          "Each answer stands alone. You find them under the task's History.",
+        reuse: "The same conversation every time",
+        reuseHelp:
+          "It can read what it answered before, so it can say what changed.",
+        none: "No conversation chosen yet.",
+        choose: "Choose a conversation",
+        change: "Change",
+        wait: "If that conversation is busy at the time, the task waits until it is free.",
+        find: "Find a conversation",
+        noMatch: (typed) => `No conversation matches “${typed}”.`,
+        listHelp: (product) =>
+          `Your own conversations with ${product} are listed. A conversation with a synth cannot be chosen.`,
+        access:
+          "A scheduled task can use what your chats use: your files, the web and your company's connections. Nothing asks you before it does.",
+        bounds:
+          "What this task stops at was set in a conversation and stays as it is.",
+        cancel: "Cancel",
+        schedule: "Schedule",
+        save: "Save",
+        saving: "Saving…",
+        retry: "Try again",
+        needName: "Give the task a name.",
+        needPrompt: "Say what it should do.",
+        needDays: "Choose at least one day.",
+        needDate: "Choose the day.",
+        needTime: "Choose the time.",
+        past: "That time has passed. Choose a later one.",
+        soon: "That time is less than a minute away. Choose a later one.",
+        needCron:
+          "Write the schedule, or choose one of the others under How often.",
+        badCron: (product) =>
+          `This is not a schedule ${product} can read. It needs five parts: 0 8 * * 1 means every Monday at 8:00 AM.`,
+        needChat: "Choose the conversation it answers in.",
+        offline: (product) =>
+          `It was not saved. ${product} could not be reached. What you wrote is still here. Check your connection and try again.`,
+        quota: (limit) =>
+          `It was not scheduled. You have ${limit} active scheduled tasks, the most each person can have here. Pause or delete a task, or wait for one to finish, then press Schedule again.`,
+        leaveNew: "Leave without scheduling the task?",
+        discardNew: "What you typed is not kept.",
+        leaveEdit: "Leave without saving?",
+        discardEdit: "What you changed is not kept.",
+        keep: "Keep editing",
+        leave: "Leave",
+        current: "Show it as it is now",
+        loadFailed: "Your conversations could not be loaded.",
+        empty:
+          "You have no conversation to choose yet. Choose “A new conversation each time”, or start one first.",
+        more: "Show 20 more",
+        noPreview:
+          "The next times cannot be shown just now. The schedule is checked again when you save.",
+        taskFailed: "This task could not be loaded.",
+        synth:
+          "A task cannot answer in a conversation with a synth. Choose another, or a new conversation each time.",
       },
       scheduler: {
         offTitle: "Scheduling is turned off",
@@ -2377,11 +2422,6 @@ export function createEnUS(product: string): Translations {
         resume: "Failed to resume scheduled task",
         trigger: "Failed to trigger scheduled task",
         delete: "Failed to delete scheduled task",
-      },
-      edit: {
-        titlePlaceholder: "Edit title",
-        promptPlaceholder: "Edit prompt",
-        submit: "Save edit",
       },
     },
 
@@ -2697,7 +2737,14 @@ export function createEnUS(product: string): Translations {
       download: "Download this conversation",
       markdown: "As text (Markdown)",
       json: "As data (JSON)",
-      scheduled: "Scheduled tasks from this conversation",
+      scheduled: "Scheduled tasks of this conversation",
+      scheduleCount: (n) =>
+        n === 0 ? "None yet" : n === 1 ? "1 task" : `${n} tasks`,
+      taskOrigin: (title) => `Scheduled task: ${title}`,
+      openTask: "Open the task",
+      manualTime: (when) => `You started it ${when}.`,
+      scheduledTime: (when) => `It ran ${when}.`,
+      taskFailed: (why) => `It did not finish. ${why}`,
       active: "Running",
       activeCount: (n) =>
         n === 1 ? "1 task is running" : `${n} tasks are running`,
@@ -2754,6 +2801,8 @@ export function createEnUS(product: string): Translations {
       loadFailed: "Chats could not be loaded.",
       today: "Today",
       yesterday: "Yesterday",
+      scheduledStart: "Started by a scheduled task",
+      scheduledAnswers: "A scheduled task answers here",
       moreForChat: (title) => "More for " + title,
       renameChatTitle: "Rename this chat",
       chatName: "Name",

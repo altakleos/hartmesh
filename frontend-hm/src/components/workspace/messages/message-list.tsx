@@ -95,6 +95,7 @@ import {
   type StreamMetadataSnapshot,
 } from "@/core/messages/utils";
 import { getWorkspaceChangeAnchorGroupIndices } from "@/core/messages/workspace-change-anchor";
+import { scheduledOrigin } from "@/core/scheduled-tasks/origin";
 import {
   buildMessageSidecarContext,
   type SidecarContext,
@@ -1026,6 +1027,8 @@ export function MessageList({
   const lastAssistantToolCalls =
     latestAssistantTarget?.additional_kwargs?.tool_calls;
   const latestEditableHumanMessageId =
+    latestEditableTurn &&
+    !scheduledOrigin(latestEditableTurn.humanMessage) &&
     latestAssistantTarget &&
     extractTextFromMessage(latestAssistantTarget).trim() &&
     !hasToolCalls(latestAssistantTarget) &&

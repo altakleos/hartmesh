@@ -59,6 +59,7 @@ import {
   stripUploadedFilesTag,
   type FileInMessage,
 } from "@/core/messages/utils";
+import { scheduledOrigin } from "@/core/scheduled-tasks/origin";
 import { readReferenceMessageContexts } from "@/core/sidecar";
 import {
   parseSlashSkillReference,
@@ -79,6 +80,7 @@ import { Tooltip } from "../tooltip";
 import { MarkdownContent } from "./markdown-content";
 import { createMarkdownLinkComponent } from "./markdown-link";
 import { PackageOriginLabel } from "./package-origin-label";
+import { ScheduledMessage } from "./scheduled-message";
 
 function FeedbackButtons({
   threadId,
@@ -256,6 +258,9 @@ export function MessageListItem({
     }
   }, [editSubmitDisabled, onEditAndRegenerate, trimmedDraft]);
 
+  const origin = scheduledOrigin(message);
+  if (origin && !employeeConversation && synthReader === undefined)
+    return <ScheduledMessage origin={origin} />;
   return (
     <AIElementMessage
       className={cn("group/conversation-message relative w-full", className)}

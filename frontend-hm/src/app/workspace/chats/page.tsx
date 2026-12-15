@@ -1,5 +1,6 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
 import { PencilIcon, SearchIcon } from "lucide-react";
 import Link from "next/link";
 import {
@@ -29,10 +30,14 @@ import { WorkspaceContainer } from "@/components/workspace/workspace-container";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useDocumentTitle, useFeatures } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
+import { fetchScheduledTasks } from "@/core/scheduled-tasks/api";
 import { useOwnSnapshots, useSharing } from "@/core/shared-conversations/hooks";
 import { isStaticWebsiteOnly } from "@/core/static-mode";
 import { useInfiniteThreads } from "@/core/threads/hooks";
-import { buildThreadListModel } from "@/core/threads/thread-list-model";
+import {
+  buildThreadListModel,
+  startedBySchedule,
+} from "@/core/threads/thread-list-model";
 import {
   channelSourceOfThread,
   pathOfThread,
@@ -62,11 +67,44 @@ export default function ChatsPage() {
 }
 
 function LiveChatList() {
+  const { user } = useAuth();
+  const tasks = useQuery({
+    queryKey: ["scheduled-tasks", "chat-destinations", user?.id],
+    queryFn: fetchScheduledTasks,
+    enabled: !!user,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+  const destinations = useMemo(() => {
+    const ids = new Set<string>();
+    if (!tasks.isError)
+      for (const task of tasks.data ?? []) {
+        if (
+          task.context_mode === "reuse_thread" &&
+          task.thread_id &&
+          !["completed", "failed", "cancelled"].includes(task.status)
+        )
+          ids.add(task.thread_id);
+      }
+    return ids;
+  }, [tasks.data, tasks.isError]);
   const feature = useFeatures((data) => data.message_search === true);
-  return <ChatList messageSearch={feature.data === true && !feature.isError} />;
+  return (
+    <ChatList
+      destinations={destinations}
+      messageSearch={feature.data === true && !feature.isError}
+    />
+  );
 }
 
-function ChatList({ messageSearch }: { messageSearch: boolean }) {
+function ChatList({
+  messageSearch,
+  destinations,
+}: {
+  messageSearch: boolean;
+  destinations?: ReadonlySet<string>;
+}) {
   const { t } = useI18n();
   const {
     data: infiniteThreads,
@@ -308,6 +346,13 @@ function ChatList({ messageSearch }: { messageSearch: boolean }) {
                       updatedAt: thread.updated_at,
                       source: channelSourceOfThread(thread),
                       hasSharedCopy: sharedChatIds.has(thread.thread_id),
+                      taskNote: query
+                        ? undefined
+                        : startedBySchedule(thread)
+                          ? t.chats.scheduledStart
+                          : destinations?.has(thread.thread_id)
+                            ? t.chats.scheduledAnswers
+                            : undefined,
                     }}
                   />
                 )}

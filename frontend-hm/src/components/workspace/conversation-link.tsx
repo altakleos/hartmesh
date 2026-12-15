@@ -1,6 +1,6 @@
 "use client";
 
-import { EllipsisIcon } from "lucide-react";
+import { ClockIcon, EllipsisIcon } from "lucide-react";
 import Link from "next/link";
 import type { ComponentProps } from "react";
 
@@ -16,6 +16,7 @@ export type ChatListEntry = {
   updatedAt?: string;
   source: ChannelThreadSource | null;
   hasSharedCopy?: boolean;
+  taskNote?: string;
 };
 
 export type OpenChatOptions = (
@@ -80,6 +81,12 @@ export function ConversationLink({
         </span>
         {details && (
           <span className="text-muted-foreground block text-sm">{details}</span>
+        )}
+        {entry.taskNote && (
+          <span className="text-muted-foreground flex items-start gap-1 text-sm">
+            <ClockIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+            {entry.taskNote}
+          </span>
         )}
       </Link>
       {onOptions && (

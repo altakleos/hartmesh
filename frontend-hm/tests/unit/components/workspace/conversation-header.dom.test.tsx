@@ -160,7 +160,7 @@ test("worded rows open the existing tools or invoke the conversation action", ()
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   fireEvent.click(
     openMenu().getByRole("button", {
-      name: "Scheduled tasks from this conversation",
+      name: "Scheduled tasks of this conversation None yet",
     }),
   );
   expect(actions.navigate).toHaveBeenCalledWith(

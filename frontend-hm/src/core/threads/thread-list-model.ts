@@ -4,6 +4,16 @@ import { isThreadPinned, sortPinnedThreads } from "./utils";
 const MAX_VISIBLE_THREADS = 200;
 const modelCache = new WeakMap<object, ThreadListModel>();
 
+const menuCache = new WeakMap<object, ThreadListModel>();
+export function startedBySchedule(thread: AgentThread) {
+  const origin = thread.metadata?.deerflow_origin;
+  return (
+    !!origin &&
+    typeof origin === "object" &&
+    "kind" in origin &&
+    origin.kind === "schedule"
+  );
+}
 export type ThreadListModel = {
   byId: ReadonlyMap<string, AgentThread>;
   threads: readonly AgentThread[];
@@ -13,14 +23,22 @@ export type ThreadListModel = {
 
 export function buildThreadListModel(
   pages: readonly (readonly AgentThread[])[],
+  view: "chats" | "recent" = "chats",
 ): ThreadListModel {
   const cacheKey = pages as object;
-  const cached = modelCache.get(cacheKey);
+  const cache = view === "recent" ? menuCache : modelCache;
+  const cached = cache.get(cacheKey);
   if (cached) return cached;
 
   const byId = new Map<string, AgentThread>();
   for (const page of pages) {
     for (const thread of page) {
+      if (
+        view === "recent" &&
+        startedBySchedule(thread) &&
+        !isThreadPinned(thread)
+      )
+        continue;
       if (!byId.has(thread.thread_id)) {
         byId.set(thread.thread_id, thread);
       }
@@ -38,6 +56,6 @@ export function buildThreadListModel(
     displayedThreads: [...pinnedThreads, ...recentThreads],
     canLoadMore: recentThreads.length < MAX_VISIBLE_THREADS,
   };
-  modelCache.set(cacheKey, model);
+  cache.set(cacheKey, model);
   return model;
 }

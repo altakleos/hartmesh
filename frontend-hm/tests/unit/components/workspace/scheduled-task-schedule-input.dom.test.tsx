@@ -1,9 +1,12 @@
-import { expect, rs, test } from "@rstest/core";
-import { fireEvent, render } from "@testing-library/react";
+import { afterEach, expect, rs, test } from "@rstest/core";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 
 import { ScheduledTaskScheduleInput } from "@/components/workspace/scheduled-task-schedule-input";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
+import { zhCN } from "@/core/i18n/locales/zh-CN";
+
+afterEach(cleanup);
 
 test.each([
   [
@@ -36,12 +39,16 @@ test.each([
         <ScheduledTaskScheduleInput initial={initial} onChange={onChange} />
       </I18nContext.Provider>,
     );
-    const input = view.container.querySelector<HTMLInputElement>(
-      "input[type=datetime-local]",
-    )!;
-    expect(input.value).toBe(display);
+    const input =
+      view.container.querySelector<HTMLInputElement>("input[type=time]")!;
+    expect(
+      view.container.querySelector<HTMLInputElement>("input[type=date]")!
+        .value +
+        "T" +
+        input.value,
+    ).toBe(display);
     expect(onChange).toHaveBeenLastCalledWith(initial);
-    fireEvent.change(input, { target: { value: edited } });
+    fireEvent.change(input, { target: { value: edited.slice(11) } });
     expect(onChange).toHaveBeenLastCalledWith({
       ...initial,
       schedule_spec: { run_at: next },
@@ -86,12 +93,35 @@ test("a stored unsupported timezone keeps its one-time schedule visible for repa
       />
     </I18nContext.Provider>,
   );
-  expect(
-    view.container.querySelector("input[type=datetime-local]"),
-  ).toBeTruthy();
+  expect(view.container.querySelector("input[type=time]")).toBeTruthy();
   expect(onChange).toHaveBeenLastCalledWith({
     schedule_type: "once",
     schedule_spec: {},
     timezone: "Removed/Zone",
   });
 });
+
+for (const [locale, t, frequency, zone] of [
+  ["en-US", enUS, "How often", "Change the time zone"],
+  ["zh-CN", zhCN, "重复频率", "更改时区"],
+] as const) {
+  test(`frequency and time zone have accessible names in ${locale}`, () => {
+    const view = render(
+      <I18nContext.Provider value={{ locale, t, setLocale: () => undefined }}>
+        <ScheduledTaskScheduleInput
+          initial={{
+            schedule_type: "cron",
+            schedule_spec: { cron: "0 8 * * *" },
+            timezone: "UTC",
+          }}
+          onChange={rs.fn()}
+        />
+      </I18nContext.Provider>,
+    );
+    expect(view.getByRole("combobox", { name: frequency })).toBe(
+      view.getByTestId("schedule-preset"),
+    );
+    expect(view.getByRole("button", { name: zone }).textContent).toBe(zone);
+    view.unmount();
+  });
+}
