@@ -458,6 +458,9 @@ test(
     ).toBeVisible();
     await press(page, resume);
     await expect(pause).toBeFocused();
+    await expect(
+      page.getByText(`${name} is paused.`, { exact: true }),
+    ).toHaveCount(0);
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(state.lifecycle.map((change) => change.action)).toEqual([
       "suspend",

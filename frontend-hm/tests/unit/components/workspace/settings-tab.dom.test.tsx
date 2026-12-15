@@ -62,6 +62,7 @@ import { DeletedAgentNavigation } from "@/components/workspace/instances/delete-
 import {
   LifecycleActionsProvider,
   LifecycleState,
+  useLifecycleActions,
 } from "@/components/workspace/instances/lifecycle-actions";
 import { SettingsTab } from "@/components/workspace/instances/settings-tab";
 import type { SettingsSection } from "@/core/agent-instances/addresses";
@@ -411,14 +412,33 @@ test.each(["shared", "owner"] as const)(
       within(section).queryByText(words.briefReader("Kim", "Researcher")) !==
         null,
     ).toBe(access === "shared");
+    if (access === "shared")
+      expectSmallPrint(
+        within(section).getByText(words.briefReader("Kim", "Researcher")),
+      );
   },
 );
+
+function expectSmallPrint(element: HTMLElement) {
+  expect(element.classList.contains("text-muted-foreground")).toBe(true);
+  expect(element.classList.contains("text-xs")).toBe(true);
+}
 
 test.each(["shared", "owner"] as const)(
   "Settings lists the %s controls in reading order",
   async (access) => {
     show({ access, shared_count: 2 });
     await screen.findByText("2 people");
+    for (const row of document.querySelectorAll(
+      "[data-synth-settings-row], button.border-b",
+    )) {
+      const label = row.querySelector("span > span");
+      expect(label?.classList.contains("font-semibold")).toBe(true);
+      if (label?.nextElementSibling)
+        expect(
+          label.nextElementSibling.classList.contains("font-semibold"),
+        ).toBe(false);
+    }
     const labels = Array.from(
       document.querySelectorAll("[data-synth-settings-row], button.border-b"),
       (element) => element.querySelector("span > span")?.textContent,
@@ -491,7 +511,9 @@ test("a person with shared access can read company connections but cannot manage
       : [{ name: "Notes", host: null }],
   }));
   show({ access: "shared", owner_id: "kim" }, "connections");
-  await screen.findByText(copy.people.readOnly("Kim", "Researcher"));
+  expectSmallPrint(
+    await screen.findByText(copy.people.readOnly("Kim", "Researcher")),
+  );
   await screen.findByText(
     copy.connections.companyReadOnly("Researcher", "Kim", "Notes"),
   );
@@ -662,5 +684,58 @@ test.each([
       await waitFor(() =>
         expect(screen.queryByRole("switch", control)).toBeNull(),
       );
+  },
+);
+
+function OtherResumeControl() {
+  const actions = useLifecycleActions();
+  return (
+    <button onClick={() => void actions.change({ action: "restore" })}>
+      Header restore
+    </button>
+  );
+}
+test.each(["row", "header", "refresh"])(
+  "clears the pause status on resume by %s and announces a later pause",
+  async (source) => {
+    const message = words.paused("Researcher");
+    const tree = (status: "suspended" | "active") => (
+      <LifecycleActionsProvider
+        instance={synthDetail({ name: "Researcher", status })}
+        operations={[]}
+        refresh={() => {
+          if (sent().at(-1)?.action === "restore") view.show(tree("active"));
+        }}
+      >
+        <OtherResumeControl />
+        <SettingsTab />
+      </LifecycleActionsProvider>
+    );
+    const view = renderSynth(tree("active"));
+    const pause = async () => {
+      fireEvent.click(settingsAction(words.pauseRow));
+      fireEvent.click(dialog().getByRole("button", { name: "Pause" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      view.show(tree("suspended"));
+      await waitFor(() =>
+        expect(screen.getByText(message).getAttribute("role")).toBe("status"),
+      );
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    };
+    await pause();
+    if (source === "refresh") view.show(tree("active"));
+    else
+      fireEvent.click(
+        source === "row"
+          ? settingsAction(copy.pause.resume)
+          : screen.getByText("Header restore"),
+      );
+    await waitFor(() => expect(settingsAction(words.pauseRow)).toBeDefined());
+    expect(screen.queryByText(message)).toBeNull();
+    if (source === "row")
+      await waitFor(() =>
+        expect(document.activeElement).toBe(settingsAction(words.pauseRow)),
+      );
+    await pause();
   },
 );
