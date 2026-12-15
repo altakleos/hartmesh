@@ -56,6 +56,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { closeWorkspaceDialogThen } from "@/components/ui/dialog-history";
 import { RetryContinuedFiles } from "@/components/workspace/shared-conversations/retry-files";
 import { hasCeiling } from "@/core/agent-instances/presentation";
 import type { Agent } from "@/core/agents/types";
@@ -156,6 +157,7 @@ import { ComposerStatus, composerUploadSize } from "./chats/composer-status";
 import { ConversationActionRow } from "./chats/conversation-action-row";
 import { ConversationFilePicker } from "./chats/conversation-file-picker";
 import { FilesStateNotice } from "./chats/files-state-notice";
+import { PersonalAttachmentAction } from "./chats/personal-attachment-action";
 import {
   abortGoalRequest,
   beginGoalRequest,
@@ -353,6 +355,7 @@ export function InputBox({
     content: React.ReactNode;
     uploading: boolean;
     restoredCount: number;
+    restoredBytes?: number;
     pendingPartIds: readonly string[];
     restoreFiles: (files: FileInMessage[]) => void;
   };
@@ -495,6 +498,7 @@ export function InputBox({
   ]);
   const [openPicker, setOpenPicker] = useState<{
     owner: { scope: string };
+    personal: boolean;
     request: number;
   } | null>(null);
   const localImports = useComposerImports(pickerScope);
@@ -591,6 +595,7 @@ export function InputBox({
   const textareaId = useId();
   // Keep the server-rendered textarea mounted while its handlers become ready.
   const preserveNativeText = useRef(earlyComposer).current;
+  const attachButton = useRef<HTMLButtonElement>(null);
   const newChatAttachmentStarter = useRef<HTMLElement>(null);
   const newChatStarterViewport = useRef<HTMLDivElement>(null);
   const newChatStarterContent = useRef<HTMLDivElement>(null);
@@ -3391,6 +3396,7 @@ export function InputBox({
             <PromptInputTools className="flex min-w-0 flex-1 flex-nowrap gap-0.5 sm:gap-1">
               {allowAttachments && (
                 <AddAttachmentsButton
+                  triggerRef={attachButton}
                   open={attachmentsOpen}
                   onOpenChange={setAttachmentsOpen}
                   returnFocus={newChatAttachmentStarter}
@@ -3408,9 +3414,10 @@ export function InputBox({
                     conversationFilePicker &&
                     user?.id &&
                     !isMockThread
-                      ? () =>
+                      ? (personal) =>
                           setOpenPicker((previous) => ({
                             owner: imports.owner,
+                            personal,
                             request: (previous?.request ?? 0) + 1,
                           }))
                       : undefined
@@ -3437,14 +3444,26 @@ export function InputBox({
                       "agents:read",
                     )}
                     openRequest={openPicker.request}
+                    personal={openPicker.personal}
+                    focusAfterClose={(saved) => {
+                      const target = saved
+                        ? (inlineSkillTextRef.current ?? textareaRef.current)
+                        : attachButton.current;
+                      target?.focus({ preventScroll: true });
+                    }}
                     destination={destination}
                     maxBytes={
-                      !agentFiles && uploadLimits
+                      (!agentFiles || openPicker.personal) &&
+                      uploadLimits &&
+                      configuredUploadLimits
                         ? Math.min(
-                            uploadLimits.max_file_size,
+                            configuredUploadLimits.max_file_size,
                             Math.max(
                               0,
-                              uploadLimits.max_total_size -
+                              (agentFiles
+                                ? configuredUploadLimits.max_total_size -
+                                  (agentFiles.restoredBytes ?? 0)
+                                : uploadLimits.max_total_size) -
                                 attachmentParts.reduce(
                                   (total, part) =>
                                     total + (part.file?.size ?? 0),
@@ -3643,6 +3662,7 @@ function VoiceInputButton({
 }
 
 function AddAttachmentsButton({
+  triggerRef,
   open,
   onOpenChange: setOpen,
   returnFocus,
@@ -3659,6 +3679,7 @@ function AddAttachmentsButton({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   returnFocus: React.RefObject<HTMLElement | null>;
+  triggerRef: React.RefObject<HTMLButtonElement | null>;
   className?: string;
   disabled?: boolean;
   disabledReason?: string;
@@ -3666,7 +3687,7 @@ function AddAttachmentsButton({
   unavailable?: boolean;
   agentName?: string;
   agentPrivate?: boolean;
-  openPicker?: () => void;
+  openPicker?: (personal: boolean) => void;
   pickerFull?: boolean;
 }) {
   const { t, locale } = useI18n();
@@ -3684,6 +3705,7 @@ function AddAttachmentsButton({
           }}
           aria-label={t.composer.attach}
           className={cn("min-h-11 gap-1 px-2!", className)}
+          ref={triggerRef}
           data-testid="add-attachments-button"
           disabled={disabled}
           title={
@@ -3727,11 +3749,22 @@ function AddAttachmentsButton({
               disabled={pickerFull}
               onClick={() => {
                 setOpen(false);
-                openPicker();
+                openPicker(false);
               }}
             >
               {t.inputBox.conversationFile.menu}
             </ConversationActionRow>
+          )}
+          {openPicker && (
+            <PersonalAttachmentAction
+              disabled={pickerFull}
+              open={() =>
+                closeWorkspaceDialogThen(
+                  () => setOpen(false),
+                  () => openPicker(true),
+                )
+              }
+            />
           )}
         </div>
       </DialogContent>

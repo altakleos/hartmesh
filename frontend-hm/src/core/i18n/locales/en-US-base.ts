@@ -1698,6 +1698,11 @@ export function createEnUS(product: string): Translations {
         untitled: "Untitled conversation",
       },
       conversationFile: {
+        mine: "From My files",
+        mineHint:
+          "A copy is attached to your message. The file in My files stays as it is.",
+        mineBack: (name) => `Back to ${name}`,
+        mineEmpty: "Nothing is kept in My files yet.",
         menu: "From a conversation",
         device: "Upload from device",
         sources: "Choose a conversation",

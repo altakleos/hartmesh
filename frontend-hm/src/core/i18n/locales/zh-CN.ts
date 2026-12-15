@@ -1570,6 +1570,10 @@ export function createZhCN(product: string): Translations {
         untitled: "未命名对话",
       },
       conversationFile: {
+        mine: "从我的文件中选择",
+        mineHint: "副本将附加到你的消息中。我的文件中的原文件保持不变。",
+        mineBack: (name) => `返回${name}`,
+        mineEmpty: "我的文件中还没有文件。",
         menu: "从对话中选择",
         device: "从设备上传",
         sources: "选择对话",

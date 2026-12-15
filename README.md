@@ -472,8 +472,8 @@ folder, including groups that contain a visible file. Entering a search loads th
 listings and search results each indicate when they reach their own limit.
 
 When storage is full, saving, sharing or uploading a file explains how to
-make room or get help. The attachment API can copy a file from your own files
-into a chat. Later edits to the original leave the attachment intact.
+make room or get help. Choose **Attach → From My files** to copy a file into a chat.
+In a synth conversation, check who can open the copy before confirming. Later edits to the original leave the attachment intact.
 
 To add a chat file to My files, choose **Save to My files**. In the developer workspace with
 managed Storage Spaces, choose **Spaces → your personal Space → files**, then

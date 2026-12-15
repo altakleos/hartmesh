@@ -1351,6 +1351,10 @@ export interface Translations {
       untitled: string;
     };
     conversationFile: {
+      mine: string;
+      mineHint: string;
+      mineBack: (name: string) => string;
+      mineEmpty: string;
       menu: string;
       device: string;
       sources: string;
