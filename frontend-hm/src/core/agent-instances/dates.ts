@@ -19,3 +19,15 @@ export function dateTimeText(value: string | null, locale: string): string {
       }).format(date)
     : "…";
 }
+
+export function assignmentTime(value: string | null, locale: string): string {
+  const date = read(value);
+  return date
+    ? new Intl.DateTimeFormat(locale, {
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      }).format(date)
+    : "…";
+}

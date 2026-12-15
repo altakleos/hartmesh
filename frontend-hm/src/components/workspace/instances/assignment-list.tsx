@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight, Plus } from "lucide-react";
+import { ChevronRight, Plus, TriangleAlert } from "lucide-react";
 import { useId } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -110,8 +110,14 @@ export function AssignmentList({
           <Skeleton className="h-16 rounded-xl" />
         </div>
       ) : failed ? (
-        <div className="space-y-2">
-          <p role="alert">{copy.loadFailed}</p>
+        <div className="bg-destructive/10 relative space-y-2 rounded-xl p-4 pl-11">
+          <TriangleAlert
+            aria-hidden
+            className="text-destructive absolute top-4 left-4 size-5"
+          />
+          <p role="alert" className="font-semibold">
+            {copy.loadFailed}
+          </p>
           <Button variant="outline" onClick={retry}>
             {copy.retry}
           </Button>

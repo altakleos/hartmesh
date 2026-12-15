@@ -8,6 +8,18 @@ rs.mock("@/core/features", () => ({
   useStorage: () => ({ reason: null }),
 }));
 rs.mock("@/core/attention/api", () => ({
+  getInput: async (id: string) => ({
+    id,
+    purpose: "decision",
+    state: "pending",
+    question: "Which route?",
+    reason: "There are two.",
+    expected_response: "Pick a route.",
+    choices: ["East", "West"],
+    sources: [],
+    revision: 1,
+  }),
+  getResponses: async () => ({ responses: [], has_more: false }),
   listInput: async () => ({ requests: [], has_more: false }),
 }));
 rs.mock("@/core/file-areas/browser-protocol", { spy: true });
@@ -873,4 +885,74 @@ it("a withdrawn assignment cannot be reopened while an attempt is closing", asyn
   await open();
   await screen.findByText(/Withdrawn by Kim,/);
   expect(screen.queryByText("Reopen…")).toBeNull();
+});
+
+it.each(["owner", "shared"] as const)(
+  "shows a decision without an inline answer form for %s",
+  async (access) => {
+    const id = "a".repeat(32);
+    current(record({ status: "blocked", human_input_request_id: id }));
+    show(access === "owner" ? {} : shared);
+    await open();
+    await screen.findByText("Which route?");
+    for (const text of [
+      "Why it is needed",
+      "There are two.",
+      "What is wanted",
+      "Pick a route.",
+      "East",
+      "West",
+    ])
+      expect(screen.getByText(text)).toBeTruthy();
+    const link = screen.queryByRole("link", {
+      name: "View requests in Attention",
+    });
+    if (access === "owner")
+      expect(link?.getAttribute("href")).toBe(
+        "/workspace/attention?request=" + id,
+      );
+    else {
+      expect(link).toBeNull();
+      expect(screen.getByText("Only Kim can decide.")).toBeTruthy();
+    }
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByText("Request human input")).toBeNull();
+  },
+);
+
+it("uses the completion event for work reported without review", async () => {
+  const value = record({
+    status: "completed",
+    review_required: false,
+    review_state: "reported",
+    outcome: {
+      id: "report",
+      statement: "Five gaps",
+      sources: [],
+      evidence_revision: 1,
+    },
+  });
+  current(value);
+  rs.mocked(api.workHistory).mockResolvedValue({
+    events: [
+      {
+        id: "entry",
+        action: "attempt_settled",
+        actor_kind: "human",
+        actor_id: "alice",
+        created_at: "2026-03-10T12:00:00Z",
+        record: value,
+        revision: 1,
+        assignment_revision: 1,
+        note: null,
+      },
+    ],
+  });
+  show();
+  await open();
+  await screen.findByText(
+    "Done. Nova reported this complete on Mar 10. Nobody was asked to review it.",
+  );
+  expect(screen.getByText("Five gaps")).toBeTruthy();
+  expect(screen.queryByText("Review")).toBeNull();
 });

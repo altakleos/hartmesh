@@ -637,3 +637,71 @@ test("a long assignment and its report fit both themes @phone", async ({
     }
   }
 });
+
+for (const [reason, description] of [
+  ["capacity", /Another assignment is running/],
+  [
+    "operator-hold",
+    /Synths are paused.*Answers are kept until Inventory clerk can work again/,
+  ],
+  ["files-full", /files are full/],
+  ["busy", /files are being changed/],
+  ["pending", /This change is not finished/],
+] as const) {
+  test(`a start blocked by ${reason} stays keyboard reachable and explains why @phone`, async ({
+    page,
+  }) => {
+    const { records, synth } = await prepareAssignments(page);
+    if (reason === "capacity")
+      await page.route(/\/work(?:\?.*)?$/, (route) =>
+        route.fulfill({
+          json: {
+            work: records,
+            work_capacity: { max: 1, in_use: 1, running: [] },
+          },
+        }),
+      );
+    else if (reason === "pending")
+      await page.route("**/lifecycle", (route) =>
+        route.fulfill({
+          json: {
+            operations: [
+              {
+                operation_id: "a".repeat(32),
+                action: "pause",
+                complete: false,
+              },
+            ],
+          },
+        }),
+      );
+    else if (reason === "busy") Object.assign(synth.home!, { state: "busy" });
+    else if (reason === "files-full")
+      Object.assign(synth.home!, { files_full: true });
+    else
+      Object.assign(records[0]!, {
+        execution_available: false,
+        execution_reason: reason,
+      });
+    const posts: string[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "POST" && r.url().includes("/work/"))
+        posts.push(r.url());
+    });
+    await page.goto(assignmentList + "&work=" + records[0]!.id);
+    const start = page.getByRole("button", {
+      name: "Work on this",
+      exact: true,
+    });
+    await expect(start).toHaveAccessibleDescription(description);
+    await expect(start).toHaveAttribute("aria-disabled", "true");
+    await start.evaluate((button) =>
+      (button as HTMLElement).focus({ preventScroll: true }),
+    );
+    await expect(start).toBeFocused();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Space");
+    await expect(start).toBeFocused();
+    expect(posts).toEqual([]);
+  });
+}

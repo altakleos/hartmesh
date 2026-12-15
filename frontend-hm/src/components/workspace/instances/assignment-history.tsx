@@ -5,7 +5,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { ActorName } from "@/components/workspace/actor-name";
 import { workHistory, type WorkEvent } from "@/core/agent-instances/api";
-import { dateTimeText } from "@/core/agent-instances/dates";
+import { assignmentTime } from "@/core/agent-instances/dates";
 import type { RefusalReader } from "@/core/agent-instances/refusals";
 import type { SynthDetail } from "@/core/agent-instances/synths";
 import { useI18n } from "@/core/i18n/hooks";
@@ -112,7 +112,7 @@ export function AssignmentHistory({
                   className="text-muted-foreground"
                   dateTime={event.created_at}
                 >
-                  {dateTimeText(event.created_at, locale)}
+                  {assignmentTime(event.created_at, locale)}
                 </time>
               </span>
             );

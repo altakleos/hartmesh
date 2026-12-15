@@ -6,7 +6,7 @@ import { useId } from "react";
 
 import { Button } from "@/components/ui/button";
 import { ActorName } from "@/components/workspace/actor-name";
-import { dateTimeText } from "@/core/agent-instances/dates";
+import { assignmentTime } from "@/core/agent-instances/dates";
 import type { RefusalReader } from "@/core/agent-instances/refusals";
 import type { SynthDetail } from "@/core/agent-instances/synths";
 import {
@@ -216,7 +216,7 @@ function ClosedQuestion({
       <p className="text-muted-foreground">
         {request.purpose === "decision" ? copy.decision : copy.question} ·{" "}
         <time dateTime={request.updated_at}>
-          {dateTimeText(request.updated_at, locale)}
+          {assignmentTime(request.updated_at, locale)}
         </time>
       </p>
       <h3 className="font-semibold whitespace-pre-wrap">{request.question}</h3>

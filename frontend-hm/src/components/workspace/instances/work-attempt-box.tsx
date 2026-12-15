@@ -273,7 +273,7 @@ function AttemptBox({
         className="control-target bg-card flex w-full items-center justify-center rounded-lg border px-3"
         href={synthURL(instance.id, { tab: "files" })}
       >
-        {t.agentInstances.home}
+        {pages.openFiles}
       </Link>
     ) : null;
   let ending: React.ReactNode = null;
@@ -345,12 +345,13 @@ function AttemptBox({
   return (
     <section
       aria-label={copy.execution(name)}
-      className={`relative space-y-3 rounded-xl p-4 pl-11 wrap-anywhere ${label === "failed" ? "bg-destructive/10" : attempt.contained || label === "noResult" || label === "uncertain" ? "bg-amber-500/10" : "bg-accent"}`}
+      className={`relative space-y-3 rounded-xl p-4 pl-11 wrap-anywhere ${label === "failed" ? "bg-destructive/10" : attempt.contained || label === "notStarted" || label === "noResult" || label === "uncertain" ? "bg-amber-500/10" : "bg-accent"}`}
       ref={status}
       tabIndex={-1}
     >
       {attempt.contained ||
       label === "failed" ||
+      label === "notStarted" ||
       label === "noResult" ||
       label === "uncertain" ? (
         <TriangleAlert aria-hidden className="absolute top-4 left-4 size-5" />

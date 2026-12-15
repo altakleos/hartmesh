@@ -5,7 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { Check, TriangleAlert } from "lucide-react";
+import { Check, Info, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -21,7 +21,7 @@ import {
   type AssignmentView,
 } from "@/core/agent-instances/addresses";
 import * as api from "@/core/agent-instances/api";
-import { dateTimeText } from "@/core/agent-instances/dates";
+import { assignmentTime } from "@/core/agent-instances/dates";
 import { readRefusal, type Refusal } from "@/core/agent-instances/errors";
 import type { AgentBlock } from "@/core/agent-instances/presentation";
 import {
@@ -1215,7 +1215,9 @@ function WorkDetail({
     true,
   );
   const reports =
-    record.review_state === "pending" || record.review_state === "accepted";
+    record.review_state === "pending" ||
+    record.review_state === "accepted" ||
+    record.review_state === "reported";
   const day = new Intl.DateTimeFormat(locale, {
     month: "short",
     day: "numeric",
@@ -1314,7 +1316,8 @@ function WorkDetail({
       </p>
       <div tabIndex={-1} data-assignment-status aria-live="polite">
         {record.status === "cancelled" && cancelled && (
-          <p className="border-border bg-card rounded-lg border p-4">
+          <p className="bg-accent flex gap-2 rounded-xl p-4">
+            <Info aria-hidden className="text-primary size-5 shrink-0" />
             {pages.withdrawn(
               collaborators.get(cancelled?.actor_id ?? "") ?? "…",
               day.format(new Date(cancelled.created_at)),
@@ -1372,7 +1375,25 @@ function WorkDetail({
         ) : (
           (editable || active) &&
           (line && instance.status === "active" ? (
-            <div className="bg-accent space-y-3 rounded-xl p-4">
+            <div
+              className={`relative space-y-3 rounded-xl p-4 pl-11 ${reader.owner === null ? "bg-amber-500/10" : cannot ? "bg-accent" : "bg-emerald-500/10"}`}
+            >
+              {reader.owner === null ? (
+                <TriangleAlert
+                  aria-hidden
+                  className="absolute top-4 left-4 size-5 text-amber-800 dark:text-amber-300"
+                />
+              ) : cannot ? (
+                <Info
+                  aria-hidden
+                  className="text-primary absolute top-4 left-4 size-5"
+                />
+              ) : (
+                <Check
+                  aria-hidden
+                  className="absolute top-4 left-4 size-5 text-emerald-700 dark:text-emerald-300"
+                />
+              )}
               <p>{line}</p>
               {cannot && manager && (
                 <Button onClick={edit} disabled={disabled}>
@@ -1517,7 +1538,7 @@ function WorkDetail({
                 className="text-muted-foreground"
                 dateTime={progress.created_at}
               >
-                {dateTimeText(progress.created_at, locale)}
+                {assignmentTime(progress.created_at, locale)}
               </time>
             )}
           </section>

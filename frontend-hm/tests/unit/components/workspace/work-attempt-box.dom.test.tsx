@@ -170,7 +170,7 @@ test("a contained attempt without a report explains the interruption and links t
   expect(
     screen.getByText(/its workspace was closed to keep the files safe/i),
   ).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Open files" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open its files" })).toBeTruthy();
   expect(screen.queryByText("outcome-uncertain")).toBeNull();
   expect(readWorkRun).not.toHaveBeenCalled();
 });
@@ -191,7 +191,7 @@ test("an unsubmitted report explains how to recover without showing it as a resu
     ),
   ).toBeTruthy();
   expect(screen.queryByText("Draft complete")).toBeNull();
-  expect(screen.queryByRole("link", { name: "Open files" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Open its files" })).toBeNull();
   expect(screen.queryByText("outcome-uncertain")).toBeNull();
   expect(readWorkRun).not.toHaveBeenCalled();
 });

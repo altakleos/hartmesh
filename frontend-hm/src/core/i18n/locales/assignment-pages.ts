@@ -2,6 +2,7 @@ import type { Locale } from "../locale";
 
 const assignmentPagesEnglish = {
   assignment: "Assignment",
+  openFiles: "Open its files",
   openConversation: "Open the conversation",
   closeManually: "Close this by hand",
   recoveryHelp: (name: string) =>
@@ -206,6 +207,7 @@ const assignmentPagesEnglish = {
 };
 
 const assignmentPagesChinese: typeof assignmentPagesEnglish = {
+  openFiles: "打开其文件",
   openConversation: "打开对话",
   closeManually: "手动关闭",
   recoveryHelp: (name) =>

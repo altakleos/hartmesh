@@ -164,7 +164,7 @@ export function WorkActivation({
     pending,
     status: instance.status,
     execution: record.execution_available && !unavailable,
-    busy: filesBlocked(instance),
+    busy: filesBlocked(instance) || !!instance.home?.files_full,
     reconcile: record.needs_mandate_reconciliation,
     capacity: capacity ?? null,
   });
@@ -208,6 +208,8 @@ export function WorkActivation({
         record.execution_reason === "operator-hold" ||
         instance.execution?.reason === "operator-hold" ? (
           `${branding.providerLabel ? pages.heldBy(branding.providerLabel) : pages.held} ${pages.heldAnswers(name)}`
+        ) : instance.home?.files_full ? (
+          filesFull(t, reader)
         ) : unavailable?.busy || filesBlocked(instance) ? (
           t.agentInstances.filesBusy(name)
         ) : (
