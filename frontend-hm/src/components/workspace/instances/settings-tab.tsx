@@ -302,13 +302,20 @@ export function SettingsTab({
   );
   const actionRow = useRef<HTMLButtonElement>(null);
   const [question, setQuestion] = useState<Question | null>(null);
-  const [status, setStatus] = useState<string>();
+  const [status, setStatus] = useState<"paused" | "renamed">();
   const [briefBusy, setBriefBusy] = useState(false);
   const block = agentBlock(instance, feature);
   const busy = actions.pending || actions.busy || briefBusy;
   const disabled = !actions.canManage || busy;
   const blockId = useId();
   const paused = instance.status === "suspended";
+  // Pause can be confirmed before the refreshed instance arrives.
+  // Clear its announcement only when we actually leave the paused state.
+  const [wasPaused, setWasPaused] = useState(paused);
+  if (wasPaused !== paused) {
+    setWasPaused(paused);
+    if (!paused && status === "paused") setStatus(undefined);
+  }
   const pauseAction = paused ? "restore" : "suspend";
   const unavailableTelegram =
     selected === "telegram" && telegram.known && !readingBots && !hasTelegram;
@@ -457,7 +464,13 @@ export function SettingsTab({
               {t.synths.private.note}
             </p>
           )}
-          {status && <p role="status">{status}</p>}
+          {(status === "renamed" || (status === "paused" && paused)) && (
+            <p role="status">
+              {status === "paused"
+                ? copy.paused(instance.name)
+                : t.agentInstances.settings.renamed}
+            </p>
+          )}
           {owner && (
             <div className="mt-5 border-t">
               {(instance.status === "active" || paused) &&
@@ -565,7 +578,7 @@ export function SettingsTab({
           returnFocus={actionRow}
           onClose={() => setQuestion(null)}
           onRenamed={() => {
-            setStatus(t.agentInstances.settings.renamed);
+            setStatus("renamed");
             setQuestion(null);
           }}
         />
@@ -574,7 +587,7 @@ export function SettingsTab({
         <PauseConfirmation
           open
           close={() => setQuestion(null)}
-          onPaused={() => setStatus(copy.paused(instance.name))}
+          onPaused={() => setStatus("paused")}
           returnFocus={actionRow}
         />
       )}

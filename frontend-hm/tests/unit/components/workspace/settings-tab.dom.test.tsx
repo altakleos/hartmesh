@@ -62,6 +62,7 @@ import { DeletedAgentNavigation } from "@/components/workspace/instances/delete-
 import {
   LifecycleActionsProvider,
   LifecycleState,
+  useLifecycleActions,
 } from "@/components/workspace/instances/lifecycle-actions";
 import { SettingsTab } from "@/components/workspace/instances/settings-tab";
 import type { SettingsSection } from "@/core/agent-instances/addresses";
@@ -662,5 +663,58 @@ test.each([
       await waitFor(() =>
         expect(screen.queryByRole("switch", control)).toBeNull(),
       );
+  },
+);
+
+function OtherResumeControl() {
+  const actions = useLifecycleActions();
+  return (
+    <button onClick={() => void actions.change({ action: "restore" })}>
+      Header restore
+    </button>
+  );
+}
+test.each(["row", "header", "refresh"])(
+  "clears the pause status on resume by %s and announces a later pause",
+  async (source) => {
+    const message = words.paused("Researcher");
+    const tree = (status: "suspended" | "active") => (
+      <LifecycleActionsProvider
+        instance={synthDetail({ name: "Researcher", status })}
+        operations={[]}
+        refresh={() => {
+          if (sent().at(-1)?.action === "restore") view.show(tree("active"));
+        }}
+      >
+        <OtherResumeControl />
+        <SettingsTab />
+      </LifecycleActionsProvider>
+    );
+    const view = renderSynth(tree("active"));
+    const pause = async () => {
+      fireEvent.click(settingsAction(words.pauseRow));
+      fireEvent.click(dialog().getByRole("button", { name: "Pause" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      view.show(tree("suspended"));
+      await waitFor(() =>
+        expect(screen.getByText(message).getAttribute("role")).toBe("status"),
+      );
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    };
+    await pause();
+    if (source === "refresh") view.show(tree("active"));
+    else
+      fireEvent.click(
+        source === "row"
+          ? settingsAction(copy.pause.resume)
+          : screen.getByText("Header restore"),
+      );
+    await waitFor(() => expect(settingsAction(words.pauseRow)).toBeDefined());
+    expect(screen.queryByText(message)).toBeNull();
+    if (source === "row")
+      await waitFor(() =>
+        expect(document.activeElement).toBe(settingsAction(words.pauseRow)),
+      );
+    await pause();
   },
 );
