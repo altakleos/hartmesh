@@ -162,7 +162,19 @@ test("a failed start reads the exact run and offers a named fixed refusal withou
     ),
   ).toBeTruthy();
 });
-test("a contained completion report is labelled interrupted and keeps its candidate separate", () => {
+test("a contained attempt without a report explains the interruption and links to files", () => {
+  const props = options();
+  props.record.attempt!.status = "failed";
+  props.record.attempt!.contained = { reason: "outcome-uncertain", at: "now" };
+  show(props);
+  expect(
+    screen.getByText(/its workspace was closed to keep the files safe/i),
+  ).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open files" })).toBeTruthy();
+  expect(screen.queryByText("outcome-uncertain")).toBeNull();
+  expect(readWorkRun).not.toHaveBeenCalled();
+});
+test("an unsubmitted report explains how to recover without showing it as a result", () => {
   const props = options();
   props.record.attempt!.status = "failed";
   props.record.attempt!.contained = { reason: "outcome-uncertain", at: "now" };
@@ -174,10 +186,12 @@ test("a contained completion report is labelled interrupted and keeps its candid
   };
   show(props);
   expect(
-    screen.getByText(/its workspace was closed to keep the files safe/i),
+    screen.getByText(
+      "Researcher's workspace stopped unexpectedly while it was working on this. It had written a completion report before this happened; the report was not submitted. Press Resume so it can check the work and report again.",
+    ),
   ).toBeTruthy();
-  expect(screen.getByText("Draft complete")).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Open files" })).toBeTruthy();
+  expect(screen.queryByText("Draft complete")).toBeNull();
+  expect(screen.queryByRole("link", { name: "Open files" })).toBeNull();
   expect(screen.queryByText("outcome-uncertain")).toBeNull();
   expect(readWorkRun).not.toHaveBeenCalled();
 });
