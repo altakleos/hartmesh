@@ -2,31 +2,50 @@
 
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
+import { sentenceSubject } from "@/core/i18n/sentence-subject";
 import { usePeople } from "@/core/people/hooks";
 
-export function usePersonNames(
-  ids: readonly string[],
-  inline = false,
-): Map<string, string | null> {
+class PersonNames extends Map<string, string | null> {
+  private readonly subjects = new Map<string, string>();
+
+  standIn(id: string, label: string) {
+    this.set(id, label);
+    this.subjects.set(id, sentenceSubject(null, label));
+  }
+
+  override get(id: string, position?: "sentence") {
+    if (position === "sentence" && this.subjects.has(id))
+      return this.subjects.get(id);
+    return super.get(id);
+  }
+}
+
+export function usePersonNames(ids: readonly string[], inline = false) {
   const { user } = useAuth();
   const { t } = useI18n();
   const people = usePeople(ids.filter((id) => !!id && id !== user?.id));
-  return new Map(
-    ids.map((id) => {
-      if (id === user?.id)
-        return [id, inline ? t.people.youInline : t.people.you];
-      const result = people.get(id);
-      if (!result || result.status === "loading") return [id, null];
-      if (result.status === "error") return [id, t.people.unknown];
-      if (!result.person) return [id, t.people.former];
+  const names = new PersonNames();
+  for (const id of ids) {
+    const result = people.get(id);
+    if (id === user?.id)
+      names.standIn(id, inline ? t.people.youInline : t.people.you);
+    else if (!result || result.status === "loading") names.set(id, null);
+    else if (result.status === "error") names.standIn(id, t.people.unknown);
+    else if (!result.person) names.standIn(id, t.people.former);
+    else {
       const trimmed = result.person.name?.trim();
       const name = trimmed?.length ? trimmed : result.person.email;
-      return [id, result.person.active ? name : t.people.formerNamed(name)];
-    }),
-  );
+      names.set(id, result.person.active ? name : t.people.formerNamed(name));
+    }
+  }
+  return names;
 }
-export function usePersonName(id: string, inline = false): string | null {
-  return usePersonNames([id], inline).get(id) ?? null;
+export function usePersonName(
+  id: string,
+  inline: boolean | "sentence" = false,
+): string | null {
+  const names = usePersonNames([id], inline === true);
+  return names.get(id, inline === "sentence" ? "sentence" : undefined) ?? null;
 }
 
 export function PersonName({

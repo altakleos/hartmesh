@@ -270,7 +270,10 @@ function HeaderContent({
             ? synths.memoryNoticeForOwner(instance.name)
             : ownerName === null
               ? synths.memoryNoticeOwnerless(instance.name)
-              : synths.memoryNotice(instance.name, ownerName)}
+              : synths.memoryNotice(
+                  instance.name,
+                  names.get(instance.owner_id ?? "", "sentence") ?? ownerName,
+                )}
       </p>
       {createdWithoutConversation && owner && (
         <StatusBlock

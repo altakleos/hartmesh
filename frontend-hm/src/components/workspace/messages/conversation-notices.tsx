@@ -22,7 +22,7 @@ export function ConversationNotices({
           data-testid="conversation-notice"
         >
           {t.synths.conversation.added(
-            names.get(notice.adder) ?? "…",
+            names.get(notice.adder, "sentence") ?? "…",
             names.get(notice.person) ?? "…",
           )}
         </p>

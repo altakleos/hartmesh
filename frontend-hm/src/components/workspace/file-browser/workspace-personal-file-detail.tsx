@@ -129,7 +129,7 @@ export function WorkspacePersonalFileDetail({
       : lastReceipt;
   const publishedBy =
     receipt?.kind === "already" ? receipt.file.published_by_id : null;
-  const publisherName = usePersonName(publishedBy ?? "", true);
+  const publisherName = usePersonName(publishedBy ?? "", "sentence");
   const canShare =
     !!user &&
     hasCeiling(user.permissions, "threads:write") &&

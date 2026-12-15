@@ -159,6 +159,7 @@ export function ConversationPeople({
     ],
     true,
   );
+  const subject = (id: string) => names.get(id, "sentence") ?? "…";
   const nameOf = (id: string) => names.get(id) ?? "…";
   const selfName = user?.name?.trim();
   const selfLabel = selfName?.length ? selfName : (user?.email ?? t.people.you);
@@ -227,7 +228,7 @@ export function ConversationPeople({
               isOwner: owner,
               owner: synth.owner_id === null ? null : nameOf(synth.owner_id),
             },
-            { person: nameOf(person) },
+            { person: subject(person) },
           )
         : null;
       if (reason && text) {
@@ -296,10 +297,11 @@ export function ConversationPeople({
     view === "confirm" &&
     failure?.kind === "retry" &&
     retryBottom !== undefined;
+  const chosenSubject = chosen ? subject(chosen) : "";
   const chosenName = chosen ? nameOf(chosen) : "";
   const refusalTitle =
     failure?.kind === "refused" && failure.reason === "no-access"
-      ? copy.cannotAdd(chosenName)
+      ? copy.cannotAdd(chosenSubject)
       : undefined;
 
   return (
@@ -374,7 +376,7 @@ export function ConversationPeople({
                 className="[&_strong]:font-bold"
                 role="status"
                 inlineTitle
-                title={copy.added(nameOf(added.user_id))}
+                title={copy.added(subject(added.user_id))}
               >
                 {copy.addedHelp}
               </StatusBlock>
@@ -561,7 +563,7 @@ export function ConversationPeople({
                 }
                 title={
                   failure.kind === "retry"
-                    ? copy.addFailed(chosenName)
+                    ? copy.addFailed(chosenSubject)
                     : (refusalTitle ?? failure.text)
                 }
               >
@@ -573,7 +575,7 @@ export function ConversationPeople({
             )}
             {!refuses && (
               <div className="space-y-2 text-sm wrap-anywhere">
-                <p>{copy.addWarning(chosenName)}</p>
+                <p>{copy.addWarning(chosenSubject)}</p>
                 <p>
                   <strong>{copy.cannotUndo}</strong> {copy.cannotUndoHelp}
                 </p>

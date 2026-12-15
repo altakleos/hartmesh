@@ -3,6 +3,7 @@ import { describe, expect, test } from "@rstest/core";
 import { createEnUS } from "@/core/i18n/locales/en-US";
 import type { Translations } from "@/core/i18n/locales/types";
 import { createZhCN } from "@/core/i18n/locales/zh-CN";
+import { sentenceSubject } from "@/core/i18n/sentence-subject";
 import {
   DEFAULT_IDENTITY,
   type ProductIdentity,
@@ -209,3 +210,35 @@ for (const [locale, t] of [
     expect(() => assertMemberCopy(changed)).toThrow();
   });
 }
+
+
+test.each([
+  [null, "Your service provider"],
+  ["Example Provider", "Example Provider"],
+  ["example Provider", "example Provider"],
+  ["your service provider", "your service provider"],
+] as const)(
+  "starts provider sentences without editing the name %s",
+  (name, expected) => {
+    const t = createEnUS(product);
+    const details = providerForReader(
+      "admin",
+      DEFAULT_IDENTITY,
+      t.agentInstances.providerFallback,
+      { providerName: name, supportURL: null },
+    );
+    const subject = sentenceSubject(
+      details.providerName,
+      details.providerLabel!,
+    );
+    expect(t.synths.list.unavailableHelp(subject)).toBe(
+      expected + " can say why, and when they will be.",
+    );
+    expect(t.synths.card.assignedByProvider(subject, "May 6")).toBe(
+      expected + " made you the owner, May 6",
+    );
+    expect(
+      t.agentInstances.unavailable.agentsPaused(details.providerLabel),
+    ).toBe("Synths are paused by " + (name ?? "your service provider") + ".");
+  },
+);
