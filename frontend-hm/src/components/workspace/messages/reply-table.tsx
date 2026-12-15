@@ -9,8 +9,10 @@ import { cn } from "@/lib/utils";
 export function ReplyTable({
   children,
   className,
+  hint,
   focusable = false,
-}: ComponentProps<"table"> & ExtraProps & { focusable?: boolean }) {
+}: ComponentProps<"table"> &
+  ExtraProps & { hint?: string; focusable?: boolean }) {
   const { t } = useI18n();
   const viewport = useRef<HTMLDivElement>(null);
   const table = useRef<HTMLTableElement>(null);
@@ -83,7 +85,7 @@ export function ReplyTable({
       </div>
       {layout.wide && (
         <p className="text-muted-foreground mt-2 text-xs" role="status">
-          {layout.end ? t.reply.tableEnd : t.reply.tableHint}
+          {layout.end ? t.reply.tableEnd : (hint ?? t.reply.tableHint)}
         </p>
       )}
     </div>

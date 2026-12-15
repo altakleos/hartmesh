@@ -118,6 +118,33 @@ export const workspaceFilesEnUS = {
   personalFileAudience: "Only you can open this file.",
   sharedFileAudience:
     "Everyone at the company can open this file, including through synths.",
+
+  readerTable: "Slide the table sideways to see every column.",
+  readerIntro:
+    "A copy for everyone at the company. It shows the conversation as it was when it was shared.",
+  readerBy: (person: string, date: string) => `Shared by ${person} on ${date}`,
+  readerMessages: (n: number) => `${n} ${n === 1 ? "message" : "messages"}`,
+  readerFiles: (n: number) => `${n} ${n === 1 ? "file" : "files"}`,
+  readerContinue:
+    "Starts a chat of your own from a copy of these messages. The shared copy does not change.",
+  readerFileHeading: "Files in this conversation",
+  readerAudience: (title: string) =>
+    `From the shared conversation “${title}”. Everyone at the company can open it.`,
+  readerMore: "More for this shared conversation",
+  readerOriginal: "Open your conversation",
+  readerOriginalHint: "The conversation this copy was made from",
+  readerRemove: (person: string, date: string) =>
+    `${person} shared it on ${date}. Nobody at the company will be able to open it or its files in Company shared.`,
+  readerRemoved: (title: string) => `Removed “${title}” from Company shared.`,
+  readerGone: "This conversation is no longer shared.",
+  readerGoneDetail: (person: string, date: string) =>
+    `${person} shared it on ${date}. It has since been removed from Company shared.`,
+  readerMissing: "This shared conversation cannot be found.",
+  readerWrongLink: "The link may be wrong.",
+  readerFailed: "The conversation could not be loaded.",
+  readerDamaged:
+    "This shared conversation cannot be shown. Its files can still be opened.",
+  readerRetry: "Try again",
   sharedConversations: "Shared conversations",
   sharedConversationCount: (count: number) =>
     `${count} ${count === 1 ? "conversation" : "conversations"}`,

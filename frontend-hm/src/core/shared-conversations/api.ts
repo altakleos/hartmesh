@@ -181,6 +181,9 @@ export async function snapshotDetail(
     )
       return {
         removed: true,
+        ...("publisher_id" in d && typeof d.publisher_id === "string"
+          ? { publisher_id: d.publisher_id }
+          : {}),
         publisher: d.publisher,
         published_at: d.published_at,
       };

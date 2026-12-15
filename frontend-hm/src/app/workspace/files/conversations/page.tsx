@@ -1,5 +1,6 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { ChevronLeftIcon, UsersIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -39,10 +40,25 @@ export default function SharedConversationsPage() {
     ),
     true,
   );
+  const client = useQueryClient();
   const heading = useRef<HTMLHeadingElement>(null);
 
-  useDocumentTitle(words.sharedConversations, t.pages.appName);
   useLayoutEffect(() => heading.current?.focus({ preventScroll: true }), []);
+  useLayoutEffect(() => {
+    if (!listing.data || listing.isFetching) return;
+    const key = ["removed-snapshot", access.scope];
+    const removed = client.getQueryData<{ index: number }>(key);
+    if (!removed) return;
+    const links =
+      heading.current?.parentElement?.querySelectorAll<HTMLElement>(
+        "a[data-snapshot]",
+      );
+    (
+      links?.[Math.min(removed.index, links.length - 1)] ?? heading.current
+    )?.focus();
+    client.removeQueries({ queryKey: key, exact: true });
+  }, [client, access.scope, listing.data, listing.isFetching]);
+  useDocumentTitle(words.sharedConversations, t.pages.appName);
 
   return (
     <WorkspaceContainer className="h-full min-h-0 max-md:[--control-target-size:44px]">
@@ -137,6 +153,12 @@ export default function SharedConversationsPage() {
           ) : listing.data?.conversations.length ? (
             <>
               <SharedConversationRows
+                onVisit={(id, index) =>
+                  client.setQueryData(
+                    ["snapshot-position", access.scope, id],
+                    index,
+                  )
+                }
                 rows={listing.data.conversations}
                 publisherNames={names}
               />

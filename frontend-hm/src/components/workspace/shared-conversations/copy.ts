@@ -8,10 +8,8 @@ export function useSnapshotCopy() {
   const product = t.pages.appName;
   return {
     locale,
+    reader: workspaceFilesTranslations(locale),
     product,
-    damaged: zh
-      ? "无法读取此共享对话。以下是它在公司共享中的文件夹当前包含的内容。"
-      : "The shared conversation could not be read. These are the current contents of its folder in Company shared.",
     moreFolderFiles: zh
       ? "此处仅显示部分文件夹内容。"
       : "Only part of the folder is shown here.",
@@ -53,17 +51,7 @@ export function useSnapshotCopy() {
     partial: zh
       ? "仅显示部分已分享对话。"
       : "Only part of the shared conversation list is shown.",
-    unavailable: zh
-      ? "此对话不可用或未分享。"
-      : "This conversation is unavailable or is no longer shared.",
     missing: zh ? "不再分享" : "No longer shared",
-    files: zh ? "文件" : "Files",
-    transcript: zh ? "文字记录" : "Transcript",
-    user: zh ? "用户" : "User",
-    by: (who: string, date: string) =>
-      zh ? `${who}于${date}分享` : `Shared by ${who} on ${date}`,
-    with: (name: string) =>
-      zh ? `与${name}的对话` : `Conversation with ${name}`,
     continue: zh ? `使用${product}继续` : `Continue with ${product}`,
     continueWith: (name: string) =>
       zh ? `与${name}继续对话` : `Continue with ${name}`,
@@ -94,7 +82,6 @@ export function useSnapshotCopy() {
       ? "从公司共享中移除此对话？"
       : "Remove this conversation from Company shared?",
     retained: zh ? "保留的文件" : "Files kept",
-    removed: zh ? "已从公司共享中移除。" : "Removed from Company shared.",
     copies: zh
       ? "已继续此对话的人将保留其对话和文件副本。"
       : "People who continued from it keep their conversations and their copies of the files.",
@@ -229,11 +216,16 @@ export function useSnapshotCopy() {
         ? "无法分享对话，未进行任何更改。请重试。"
         : "The conversation could not be shared, and nothing was changed. Try again.";
     },
-    error: (error: unknown) => {
+    error: (error: unknown, includeDetail = true) => {
       if (error instanceof SnapshotError) {
-        if (typeof error.detail === "string" && error.detail !== "Not Found")
+        if (
+          includeDetail &&
+          typeof error.detail === "string" &&
+          error.detail !== "Not Found"
+        )
           return error.detail;
         if (
+          includeDetail &&
           error.detail &&
           typeof error.detail === "object" &&
           "message" in error.detail &&

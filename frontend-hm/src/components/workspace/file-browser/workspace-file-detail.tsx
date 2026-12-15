@@ -90,6 +90,7 @@ export function WorkspaceFileDetail({
   previewVersion,
   working,
   allowKindActions = true,
+  secondaryHeading = false,
 }: {
   file: BrowserRow;
   place: Exclude<FilesPlace, "synths">;
@@ -114,12 +115,14 @@ export function WorkspaceFileDetail({
   previewVersion?: string;
   working?: boolean;
   allowKindActions?: boolean;
+  secondaryHeading?: boolean;
 }) {
   const { t, locale } = useI18n();
   const copy = workspaceFilesTranslations(locale);
   const words = t.returnedFile;
   const { user } = useAuth();
   const heading = useRef<HTMLHeadingElement>(null);
+  const Heading = secondaryHeading ? "h2" : "h1";
   const defaultActionsTrigger = useRef<HTMLButtonElement>(null);
   const actionsTrigger = moreButton ?? defaultActionsTrigger;
   const [menu, setMenu] = useState(false);
@@ -225,7 +228,7 @@ export function WorkspaceFileDetail({
     >
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
         <div className="flex min-w-0 justify-between gap-3">
-          <h1
+          <Heading
             id="workspace-file-name"
             data-workspace-file-heading
             ref={heading}
@@ -233,7 +236,7 @@ export function WorkspaceFileDetail({
             className="min-w-0 text-lg font-semibold wrap-anywhere lg:text-xl"
           >
             {file.name}
-          </h1>
+          </Heading>
           <Button
             type="button"
             variant="ghost"

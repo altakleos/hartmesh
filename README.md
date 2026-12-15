@@ -5088,6 +5088,8 @@ If the published conversation cannot be read, its page lists the current content
 
 ### Continue a shared conversation
 
+Shared conversations shows who shared each copy and when. Select a file count to jump to the files, open a file to read or download it, and go Back to return to the same row. The person who shared the copy can open the original from **More**. Administrators and publishers with removal permission can remove the copy there.
+
 Open a published conversation in Company shared. **Continue** names who will answer. You can continue an earlier publication with its original synth when you still have access and it is available. Otherwise, your ordinary assistant can answer. The new conversation includes the published messages and copies of files that are still shared. In a synth conversation the copies go into its working folder, which only its participants can open. Removing the publication later leaves your chat and saved copies available.
 
 Automatic memory extraction skips copied turns and continues to process your subsequent conversation. A deployment configured with model-operated memory tools uses those tools under its existing policy.

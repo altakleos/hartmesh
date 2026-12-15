@@ -232,23 +232,19 @@ for (const view of ["browser", "classic"]) {
       page.getByText("No longer shared", { exact: true }),
     ).toBeVisible();
     await expect(page.getByText(/will answer, not Maya/)).toBeVisible();
-    for (const [name, id] of [
-      ["Transcript", snapshot.transcript.publication_id],
-      ["report.pdf", member.publication_id],
-    ] as const) {
-      const row = page.getByRole("listitem").filter({
-        has: page.getByText(name, { exact: true }),
-      });
-      const href = `/api/shared-conversations/${publication}/members/${id}`;
-      await expect(row.getByRole("link", { name: "Open" })).toHaveAttribute(
-        "href",
-        href,
-      );
-      await expect(row.getByRole("link", { name: "Download" })).toHaveAttribute(
-        "href",
-        href + "?download=true",
-      );
-    }
+    await expect(page.getByText("Transcript", { exact: true })).toHaveCount(0);
+    await expect(
+      page.getByRole("link", { name: /report\.pdf/ }),
+    ).toHaveAttribute(
+      "href",
+      "/workspace/files/conversations/" +
+        publication +
+        "?file=" +
+        member.publication_id,
+    );
+    await expect(page.getByRole("link", { name: /missing\.pdf/ })).toHaveCount(
+      0,
+    );
   });
 }
 test("an open reader follows its selected member links after replacement", async ({
@@ -260,7 +256,7 @@ test("an open reader follows its selected member links after replacement", async
   const row = page.getByRole("listitem").filter({
     has: page.getByText("report.pdf", { exact: true }),
   });
-  await expect(row.getByRole("link", { name: "Open" })).toBeVisible();
+  await expect(row.getByRole("link", { name: /report\.pdf/ })).toBeVisible();
   const href = `/api/shared-conversations/${publication}/members/${member.publication_id}`;
   await context.route(
     (url) => url.pathname === href,
@@ -273,18 +269,22 @@ test("an open reader follows its selected member links after replacement", async
         },
       }),
   );
-  for (const name of ["Open", "Download"]) {
-    const pending = context.waitForEvent("page");
-    await row.getByRole("link", { name }).click();
-    const opened = await pending;
-    await expect(opened.locator("body")).toContainText("no longer available");
-    const url = new URL(opened.url());
-    expect(url.pathname).toBe(href);
-    expect(url.searchParams.get("download")).toBe(
-      name === "Open" ? null : "true",
-    );
-    await opened.close();
-  }
+  const preview = page.waitForResponse(
+    (r) => new URL(r.url()).pathname === href,
+  );
+  await row.getByRole("link", { name: /report\.pdf/ }).click();
+  const response = await preview;
+  expect(response.status()).toBe(410);
+  expect(new URL(response.url()).searchParams.get("download")).toBeNull();
+  expect(await response.text()).toContain("no longer available");
+  const download = page.getByRole("link", { name: "Download", exact: true });
+  await expect(download).toHaveAttribute("href", href + "?download=true");
+  const refused = await download.evaluate(async (link) => {
+    const response = await fetch((link as HTMLAnchorElement).href);
+    return { status: response.status, text: await response.text() };
+  });
+  expect(refused.status).toBe(410);
+  expect(refused.text).toContain("no longer available");
 });
 
 test("earlier Gateway leaves raw files available", async ({ page }) => {
@@ -317,7 +317,9 @@ test("retired manifest discloses only its byline", async ({ page }) => {
   );
   await page.goto("/workspace/files/conversations/" + publication);
   await expect(
-    page.getByText(/Sam.*since removed from Company shared/),
+    page.getByText(
+      /Sam shared it on .*It has since been removed from Company shared/,
+    ),
   ).toBeVisible();
   await expect(
     page.getByRole("main").getByText(summary.title, { exact: true }),
@@ -460,7 +462,9 @@ test("stopping a shared conversation keeps the confirmation on the open chat @ph
   expect(copyAddress).toBeTruthy();
   await page.goto(copyAddress!);
   await expect(
-    page.getByText(/since removed from Company shared\./),
+    page.getByText(
+      /Sam shared it on .*It has since been removed from Company shared\./,
+    ),
   ).toBeVisible();
 });
 
@@ -843,7 +847,9 @@ test("Continue retries the same operation, preserves returned leaf and shows a s
   const button = page.getByRole("button", { name: /Continue with/ });
   await button.click();
   await expect(
-    page.getByRole("alert").filter({ hasText: "busy" }),
+    page
+      .getByRole("alert")
+      .filter({ hasText: "This operation could not be completed. Try again." }),
   ).toBeVisible();
   await button.click();
   await expect(page).toHaveURL(new RegExp(MOCK_THREAD_ID_2 + "$"));
@@ -964,14 +970,20 @@ test("removing a shared conversation preserves and names the retained files on t
     }),
   );
   await page.goto("/workspace/files/conversations/" + publication);
-  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await page
+    .getByRole("button", { name: "More for this shared conversation" })
+    .click();
+  await page
+    .getByRole("button", { name: "Remove from Company shared…" })
+    .click();
   const dialog = page.getByRole("dialog", {
     name: "Remove this conversation from Company shared?",
   });
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
   await expect(dialog).toContainText("keep their conversations");
   await dialog.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(page).toHaveURL(/\/workspace\/files\/conversations$/);
-  await expect(page.getByText(/Removed from Company shared\./)).toBeVisible();
+  await expect(page.getByText(/Removed from Company shared\./)).toHaveCount(0);
   const retained = page.getByRole("status").filter({ hasText: "Files kept" });
   await expect(retained).toContainText(/sibling\.txt.*Jess/);
   await expect(
@@ -1217,7 +1229,9 @@ test("same-agent Continue replays one request and sends the returned Home filena
   const button = page.getByRole("button", { name: "Continue with Researcher" });
   await button.click();
   await expect(
-    page.getByRole("alert").filter({ hasText: "busy" }),
+    page
+      .getByRole("alert")
+      .filter({ hasText: "This operation could not be completed. Try again." }),
   ).toBeVisible();
   await button.click();
   await expect(
@@ -1634,3 +1648,213 @@ test(
     await expect(page.getByText("ordinary.md", { exact: true })).toBeVisible();
   },
 );
+
+test("shared reader navigation and returning from a file @phone", async ({
+  page,
+  isMobile,
+}) => {
+  await setup(page);
+  const root = "/workspace/files/conversations";
+  await page.goto(root + "/" + publication);
+  const heading = page.getByRole("heading", { name: summary.title });
+  await expect(heading).toBeFocused();
+  await expect(page.getByRole("main")).toHaveCount(1);
+  if (isMobile) {
+    await pressControl(
+      page,
+      page.getByRole("button", { name: "Open the menu" }),
+    );
+    await expect(page.getByRole("dialog", { name: "Menu" })).toBeVisible();
+    await page.keyboard.press("Escape");
+  }
+  const files = page.getByRole("heading", {
+    name: "Files in this conversation",
+  });
+  await pressControl(page, page.getByRole("link", { name: "2 files" }));
+  await expect(files).toBeFocused();
+  const row = page.getByRole("link", { name: /report\.pdf/ });
+  await expect(row).toBeInViewport();
+  await row.evaluate((el) => el.focus({ preventScroll: true }));
+  const top = await row.evaluate((el) => el.getBoundingClientRect().top);
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("link", { name: "Download", exact: true }),
+  ).toHaveAttribute(
+    "href",
+    `/api/shared-conversations/${publication}/members/${member.publication_id}?download=true`,
+  );
+  await expect(
+    page
+      .locator("section")
+      .filter({ has: page.locator("[data-workspace-file-heading]") })
+      .getByRole("button", { name: /More/ }),
+  ).toHaveCount(0);
+  await page.goBack();
+  await expect(row).toBeFocused();
+  await expect
+    .poll(() => row.evaluate((el) => el.getBoundingClientRect().top))
+    .toBeCloseTo(top, 0);
+  await pressControl(
+    page,
+    page.getByRole("link", { name: "Shared conversations", exact: true }),
+  );
+  await expect(page).toHaveURL(new RegExp(root + "$"));
+});
+
+for (const index of [0, 1]) {
+  test(
+    "continue from shared reader position " + index + " @phone",
+    async ({ page }) => {
+      await setup(page);
+      const url = "**/api/shared-conversations/" + publication;
+      await page.route(url, (r) =>
+        r.fulfill({
+          json: {
+            ...snapshot,
+            with: null,
+            messages: [
+              ...snapshot.messages,
+              ...snapshot.messages,
+              snapshot.messages[0],
+            ],
+          },
+        }),
+      );
+      await page.route(url + "/continue", (r) =>
+        r.fulfill({
+          json: {
+            thread_id: MOCK_THREAD_ID_2,
+            answerer: { kind: "assistant" },
+            files: [],
+          },
+        }),
+      );
+      await page.route(
+        "**/api/threads/" + MOCK_THREAD_ID_2 + "/shared-history",
+        (r) =>
+          r.fulfill({
+            json: {
+              publication_id: publication,
+              message_ids: ["copied", "end"],
+            },
+          }),
+      );
+      await page.goto("/workspace/files/conversations/" + publication);
+      const buttons = page.getByRole("button", {
+        name: "Continue with HartMesh",
+        exact: true,
+      });
+      await expect(buttons).toHaveCount(2);
+      await buttons
+        .nth(index)
+        .evaluate((el) => el.focus({ preventScroll: true }));
+      await page.keyboard.press("Enter");
+      await expect(page).toHaveURL(new RegExp(MOCK_THREAD_ID_2 + "$"));
+      await expect(
+        page.getByText(/Copied from .*Inventory handover/).first(),
+      ).toBeVisible();
+    },
+  );
+}
+
+test("removing a copy returns to the next row and leaves a dated byline @phone", async ({
+  page,
+}) => {
+  await setup(page);
+  const root = "/workspace/files/conversations";
+  let removed = false;
+  const next = {
+    ...summary,
+    title: "Afternoon inventory",
+    publication_id: "a".repeat(32),
+  };
+  const first = {
+    ...summary,
+    title: "Morning inventory",
+    publication_id: "b".repeat(32),
+  };
+  await page.route("**/api/shared-conversations", (r) =>
+    r.fulfill({
+      json: {
+        conversations: removed ? [first, next] : [first, summary, next],
+        truncated: false,
+        next_before: null,
+      },
+    }),
+  );
+  await page.route("**/api/v1/auth/users?**", (r) =>
+    r.fulfill({
+      json: {
+        users: [
+          {
+            id: summary.publisher_id,
+            email: "sam@example.test",
+            name: "Sam",
+            active: true,
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/api/shared-conversations/" + publication, (r) => {
+    if (r.request().method() === "DELETE") {
+      removed = true;
+      return r.fulfill({
+        json: { removed_publication_ids: [publication], retained: [] },
+      });
+    }
+    return removed
+      ? r.fulfill({
+          status: 410,
+          json: {
+            detail: {
+              code: "snapshot_removed",
+              published_at: summary.published_at,
+              publisher_id: summary.publisher_id,
+              publisher: summary.publisher,
+            },
+          },
+        })
+      : r.fulfill({ json: snapshot });
+  });
+  await page.goto(root);
+  await pressControl(
+    page,
+    page.getByRole("main").getByRole("link", { name: /Inventory handover/ }),
+  );
+  await pressControl(
+    page,
+    page.getByRole("button", { name: "More for this shared conversation" }),
+  );
+  await pressControl(
+    page,
+    page.getByRole("button", { name: "Remove from Company shared…" }),
+  );
+  const sheet = page.getByRole("dialog", {
+    name: "Remove this conversation from Company shared?",
+  });
+  await expect(sheet.getByRole("button", { name: "Cancel" })).toBeFocused();
+  expect(removed).toBe(false);
+  await pressControl(
+    page,
+    sheet.getByRole("button", { name: "Remove", exact: true }),
+  );
+  await expect(page).toHaveURL(new RegExp(root + "$"));
+  await expect(
+    page.getByText("Removed “Inventory handover” from Company shared.").first(),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: /Afternoon inventory/ }),
+  ).toBeFocused();
+  await page.goto(root + "/" + publication);
+  await expect(
+    page.getByRole("heading", {
+      name: "This conversation is no longer shared.",
+    }),
+  ).toBeFocused();
+  await expect(
+    page.getByText(
+      "Sam shared it on October 1, 2026. It has since been removed from Company shared.",
+    ),
+  ).toBeVisible();
+});
