@@ -143,6 +143,7 @@ jobs:
         include:
           - project: chromium-phone
             browser: chromium
+            workers: 2
           - project: webkit-phone
             browser: webkit
             # The full phone suite exceeds the job limit with one WebKit worker.
