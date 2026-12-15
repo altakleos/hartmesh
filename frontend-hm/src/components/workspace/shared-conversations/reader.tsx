@@ -37,11 +37,12 @@ import {
 } from "@/components/workspace/file-browser/workspace-files-list";
 import { MarkdownContent } from "@/components/workspace/messages/markdown-content";
 import { ReplyTable } from "@/components/workspace/messages/reply-table";
-import { usePersonName } from "@/components/workspace/person-name";
+import { usePersonNames } from "@/components/workspace/person-name";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { browserHref } from "@/core/file-areas/browser";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
+import { sentenceSubject } from "@/core/i18n/sentence-subject";
 import {
   continueSnapshot,
   SnapshotError,
@@ -106,17 +107,17 @@ function Bar({ actions, back }: { actions?: ReactNode; back?: ReactNode }) {
 function usePublisher(id?: string | null, legacy?: string | null) {
   const { user } = useAuth();
   const { t } = useI18n();
-  const person = usePersonName(id ?? "", true);
+  const names = usePersonNames(id ? [id] : [], true);
   const own = !!id && user?.id === id;
-  const label = id
-    ? (person ?? "…")
-    : legacy && !legacy.includes("@")
-      ? legacy
-      : t.people.former;
+  const legacyName = legacy && !legacy.includes("@") ? legacy : null;
+  const label = id ? (names.get(id) ?? "…") : (legacyName ?? t.people.former);
   return {
     own,
     label,
-    subject: own ? t.people.you : label,
+    author: own ? t.people.you : label,
+    subject: id
+      ? (names.get(id, "sentence") ?? "…")
+      : sentenceSubject(legacyName, t.people.former),
     admin: user?.system_role === "admin",
   };
 }
@@ -725,7 +726,7 @@ function ActiveSnapshot({
                 <li key={i} className="min-w-0 space-y-2 py-4">
                   <h2 className="text-muted-foreground text-xs font-semibold">
                     {m.type === "human"
-                      ? viewer.subject
+                      ? viewer.author
                       : (row.with?.name ?? w.product)}
                   </h2>
                   <MarkdownContent

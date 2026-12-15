@@ -191,3 +191,35 @@ test("temporary failure can retry without exposing diagnostics", () => {
     screen.getByRole("heading", { name: copy.title }),
   );
 });
+
+test("the removal question starts with a capitalized fallback without changing the byline", () => {
+  state.role = "admin";
+  state.detail = { data: { ...copy, publisher_id: "former" } };
+  view();
+  expect(
+    screen.getByText("Shared by a former colleague on September 15, 2026"),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", more));
+  fireEvent.click(screen.getByText("Remove from Company shared…"));
+  expect(
+    screen.getByText(/^A former colleague shared it on September 15, 2026\./),
+  ).toBeTruthy();
+});
+
+for (const [publisher, subject] of [
+  [null, "A former colleague"],
+  ["lower case", "lower case"],
+] as const) {
+  test("retired copy keeps the sentence subject " + subject, () => {
+    state.detail = {
+      data: { removed: true, published_at: copy.published_at, publisher },
+    };
+    view();
+    expect(
+      screen.getByText(
+        subject +
+          " shared it on September 15, 2026. It has since been removed from Company shared.",
+      ),
+    ).toBeTruthy();
+  });
+}
