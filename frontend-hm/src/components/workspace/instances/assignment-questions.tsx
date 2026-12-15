@@ -1,0 +1,245 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
+import { useId } from "react";
+
+import { Button } from "@/components/ui/button";
+import { ActorName } from "@/components/workspace/actor-name";
+import { assignmentTime } from "@/core/agent-instances/dates";
+import type { RefusalReader } from "@/core/agent-instances/refusals";
+import type { SynthDetail } from "@/core/agent-instances/synths";
+import {
+  getInput,
+  getResponses,
+  listInput,
+  type InputRequest,
+  type InputResponse,
+} from "@/core/attention/api";
+import { useI18n } from "@/core/i18n/hooks";
+import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
+
+import { WorkSources } from "./work-sources";
+
+export function useAssignmentQuestion(
+  queryKey: unknown[],
+  requestId?: string | null,
+) {
+  return useQuery({
+    queryKey: [...queryKey, "assignment-question", requestId],
+    queryFn: ({ signal }) => getInput(requestId!, signal),
+    enabled: !!requestId,
+    retry: false,
+    refetchInterval: 3000,
+  });
+}
+
+export function AssignmentQuestion({
+  instance,
+  reader,
+  query,
+}: {
+  instance: SynthDetail;
+  reader: RefusalReader;
+  query: ReturnType<typeof useAssignmentQuestion>;
+}) {
+  const { t, locale } = useI18n();
+  const copy = assignmentPagesTranslations(locale);
+  const heading = useId();
+  const request = query.data;
+  if (request?.purpose === "review") return null;
+  const decision = request?.purpose === "decision";
+  return (
+    <section
+      aria-labelledby={heading}
+      className="border-border bg-card space-y-3 rounded-lg border p-4 wrap-anywhere"
+    >
+      <h2 id={heading} className="font-semibold">
+        {decision
+          ? copy.decisionBy(instance.name)
+          : copy.askedBy(instance.name)}
+      </h2>
+      {query.isPending ? (
+        <p role="status">{t.common.loading}</p>
+      ) : query.isError ? (
+        <div className="space-y-2">
+          <p role="alert">{copy.questionLoadFailed}</p>
+          <Button variant="outline" onClick={() => void query.refetch()}>
+            {copy.retry}
+          </Button>
+        </div>
+      ) : request ? (
+        <>
+          <h3 className="font-semibold whitespace-pre-wrap">
+            {request.question}
+          </h3>
+          {request.reason && (
+            <div>
+              <h4 className="font-medium">{copy.reason}</h4>
+              <p className="whitespace-pre-wrap">{request.reason}</p>
+            </div>
+          )}
+          {request.expected_response && (
+            <div>
+              <h4 className="font-medium">{copy.expected}</h4>
+              <p className="whitespace-pre-wrap">{request.expected_response}</p>
+            </div>
+          )}
+          {decision && request.choices.length > 0 && (
+            <ul className="list-disc space-y-1 ps-5">
+              {request.choices.map((choice, index) => (
+                <li key={index}>{choice}</li>
+              ))}
+            </ul>
+          )}
+          <WorkSources
+            sources={request.sources}
+            instance={instance}
+            reader={reader}
+          />
+          {reader.isOwner ? (
+            <Link
+              className="control-target text-primary inline-flex items-center underline"
+              href={`/workspace/attention?request=${encodeURIComponent(request.id)}`}
+            >
+              {copy.attention}
+            </Link>
+          ) : reader.owner === null ? null : (
+            <p className="text-muted-foreground">
+              {decision
+                ? copy.onlyDecide(reader.owner)
+                : copy.onlyAnswer(reader.owner)}
+            </p>
+          )}
+        </>
+      ) : null}
+    </section>
+  );
+}
+
+async function closedQuestions(work: string, signal: AbortSignal) {
+  const closed: InputRequest[] = [];
+  for (let offset = 0; ; offset += 50) {
+    const page = await listInput("all", offset, work, signal);
+    closed.push(
+      ...page.requests.filter(
+        (request) => request.state === "closed" && request.purpose !== "review",
+      ),
+    );
+    if (!page.has_more) return closed;
+  }
+}
+
+export async function questionResponses(request: string, signal: AbortSignal) {
+  const responses: InputResponse[] = [];
+  for (let offset = 0; ; offset += 100) {
+    const page = await getResponses(request, offset, signal);
+    responses.push(...page.responses);
+    if (!page.has_more) return responses;
+  }
+}
+
+export function AssignmentQuestionsHistory({
+  instance,
+  reader,
+  work,
+  queryKey,
+}: {
+  instance: SynthDetail;
+  reader: RefusalReader;
+  work: string;
+  queryKey: unknown[];
+}) {
+  const { t, locale } = useI18n();
+  const copy = assignmentPagesTranslations(locale);
+  const heading = useId();
+  const history = useQuery({
+    queryKey: [...queryKey, "assignment-questions", work],
+    queryFn: ({ signal }) => closedQuestions(work, signal),
+    retry: false,
+  });
+  if (history.data?.length === 0) return null;
+  return (
+    <section aria-labelledby={heading} className="space-y-3 wrap-anywhere">
+      <h2 id={heading} className="font-semibold">
+        {copy.questionHistory}
+      </h2>
+      {history.isPending && <p role="status">{t.common.loading}</p>}
+      {history.isError && (
+        <div className="space-y-2">
+          <p role="alert">{copy.questionsLoadFailed}</p>
+          <Button variant="outline" onClick={() => void history.refetch()}>
+            {copy.retry}
+          </Button>
+        </div>
+      )}
+      {history.data?.map((request) => (
+        <ClosedQuestion
+          key={request.id}
+          request={request}
+          queryKey={queryKey}
+          instance={instance}
+          reader={reader}
+        />
+      ))}
+    </section>
+  );
+}
+
+function ClosedQuestion({
+  request,
+  queryKey,
+  instance,
+  reader,
+}: {
+  request: InputRequest;
+  queryKey: unknown[];
+  instance: SynthDetail;
+  reader: RefusalReader;
+}) {
+  const { t, locale } = useI18n();
+  const copy = assignmentPagesTranslations(locale);
+  const responses = useQuery({
+    queryKey: [
+      ...queryKey,
+      "assignment-responses",
+      request.id,
+      request.revision,
+    ],
+    queryFn: ({ signal }) => questionResponses(request.id, signal),
+    retry: false,
+  });
+  return (
+    <article className="border-border bg-card space-y-2 rounded-lg border p-4 wrap-anywhere">
+      <p className="text-muted-foreground">
+        {request.purpose === "decision" ? copy.decision : copy.question} ·{" "}
+        <time dateTime={request.updated_at}>
+          {assignmentTime(request.updated_at, locale)}
+        </time>
+      </p>
+      <h3 className="font-semibold whitespace-pre-wrap">{request.question}</h3>
+      {responses.isPending && <p role="status">{t.common.loading}</p>}
+      {responses.isError && (
+        <div className="space-y-2">
+          <p role="alert">{copy.questionsLoadFailed}</p>
+          <Button variant="outline" onClick={() => void responses.refetch()}>
+            {copy.retry}
+          </Button>
+        </div>
+      )}
+      {responses.data?.map((reply) => (
+        <div key={reply.id} className="space-y-1">
+          <p className="whitespace-pre-wrap">{reply.text ?? reply.choice}</p>
+          <p className="text-muted-foreground">
+            <ActorName id={reply.actor_id} instance={instance} />
+          </p>
+          <WorkSources
+            sources={reply.sources}
+            instance={instance}
+            reader={reader}
+          />
+        </div>
+      ))}
+    </article>
+  );
+}

@@ -1,7 +1,10 @@
+import { Info } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { usePersonName } from "@/components/workspace/person-name";
+import { synthURL } from "@/core/agent-instances/addresses";
 import type { WorkCapacity, WorkRecord } from "@/core/agent-instances/api";
 import type { Refusal } from "@/core/agent-instances/errors";
 import {
@@ -10,7 +13,6 @@ import {
 } from "@/core/agent-instances/presentation";
 import {
   filesFull,
-  pausedRefusal,
   synthRefusal,
   type RefusalReader,
 } from "@/core/agent-instances/refusals";
@@ -19,6 +21,7 @@ import { workActivationBlock } from "@/core/agent-instances/work-presentation";
 import { useBranding, useStorage } from "@/core/features";
 import { EXECUTION_REASONS } from "@/core/features/api";
 import { useI18n } from "@/core/i18n/hooks";
+import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
 
 import { ExecutionNotice } from "./execution-notice";
 
@@ -27,6 +30,7 @@ export interface WorkActivationProps {
   reader: RefusalReader;
   record: WorkRecord;
   allowed: boolean;
+  hasStatus?: boolean;
   pending: boolean;
   unavailable?: AgentBlock | null;
   capacity?: WorkCapacity;
@@ -34,7 +38,7 @@ export interface WorkActivationProps {
   activate: () => void;
 }
 function CapacityLine({ entry }: { entry: WorkCapacity["running"][number] }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const person = usePersonName(entry.requester_id ?? "", true);
   const at = entry.started_at ? new Date(entry.started_at) : null;
   return (
@@ -43,7 +47,11 @@ function CapacityLine({ entry }: { entry: WorkCapacity["running"][number] }) {
         ? t.agentWork.workLimit.which(
             entry.instance_name,
             entry.objective,
-            at && Number.isFinite(at.getTime()) ? at.toLocaleString() : "…",
+            at && Number.isFinite(at.getTime())
+              ? new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(
+                  at,
+                )
+              : "…",
             person ?? "…",
           )
         : t.agentWork.workLimit.starting(entry.instance_name)}
@@ -131,13 +139,15 @@ export function WorkActivation({
   reader,
   record,
   allowed,
+  hasStatus,
   pending,
   unavailable,
   capacity,
   disabled,
   activate,
 }: WorkActivationProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const pages = assignmentPagesTranslations(locale);
   const branding = useBranding();
   const storage = useStorage();
   const copy = t.agentWork;
@@ -154,7 +164,7 @@ export function WorkActivation({
     pending,
     status: instance.status,
     execution: record.execution_available && !unavailable,
-    busy: filesBlocked(instance),
+    busy: filesBlocked(instance) || !!instance.home?.files_full,
     reconcile: record.needs_mandate_reconciliation,
     capacity: capacity ?? null,
   });
@@ -166,17 +176,41 @@ export function WorkActivation({
   if (!allowed || active || !["open", "blocked"].includes(record.status))
     return null;
   const name = instance.name;
+  if (instance.status !== "active") {
+    return (
+      <div className="bg-accent space-y-2 rounded-xl p-4">
+        <p>
+          {reader.isOwner
+            ? pages.pausedOwner(name)
+            : reader.owner === null
+              ? pages.ownerless(name)
+              : pages.pausedReader(name, reader.owner)}
+        </p>
+        {reader.isOwner && (
+          <Link
+            className="control-target inline-flex items-center lg:hidden"
+            href={synthURL(instance.id, { tab: "settings" })}
+          >
+            {pages.openSynth}
+          </Link>
+        )}
+      </div>
+    );
+  }
   let sentence: React.ReactNode = null;
   switch (blocked) {
     case "pending":
       sentence = t.agentInstances.pending(name);
       break;
-    case "paused":
-      sentence = pausedRefusal(t, reader);
-      break;
     case "execution":
       sentence =
-        unavailable?.busy || filesBlocked(instance) ? (
+        unavailable?.reason === "operator-hold" ||
+        record.execution_reason === "operator-hold" ||
+        instance.execution?.reason === "operator-hold" ? (
+          `${branding.providerLabel ? pages.heldBy(branding.providerLabel) : pages.held} ${pages.heldAnswers(name)}`
+        ) : instance.home?.files_full ? (
+          filesFull(t, reader)
+        ) : unavailable?.busy || filesBlocked(instance) ? (
           t.agentInstances.filesBusy(name)
         ) : (
           <ExecutionNotice
@@ -209,9 +243,25 @@ export function WorkActivation({
       break;
   }
   return (
-    <div className="space-y-2">
+    <div
+      className={
+        record.attempt || hasStatus
+          ? "space-y-2"
+          : "bg-accent relative space-y-3 rounded-xl p-4 pl-11"
+      }
+    >
+      {!hasStatus && !record.attempt && (
+        <Info
+          aria-hidden
+          className="text-primary absolute top-4 left-4 size-5"
+        />
+      )}
+      {!hasStatus && !record.attempt && <p>{pages.notStarted(name)}</p>}
       <Button
-        disabled={disabled || !!blocked}
+        className="w-full aria-disabled:opacity-50"
+        disabled={disabled}
+        aria-busy={disabled}
+        aria-disabled={blocked ? true : undefined}
         aria-describedby={sentence ? description : undefined}
         onClick={() => {
           if (disabled || blocked) return;

@@ -19,14 +19,8 @@ const attempt = {
   workspace: "ready" as const,
 };
 
-for (const [elapsed, sentence] of [
-  [0, "Starting Researcher's workspace…"],
-  [
-    31_000,
-    "Still starting Researcher's workspace. After a quiet period this can take up to two minutes.",
-  ],
-] as const) {
-  test(`shows starting workspace, Working, Stop and Stopped after ${elapsed} ms`, async ({
+for (const elapsed of [0, 31_000]) {
+  test(`shows starting and running work, Stop and Stopped after ${elapsed} ms`, async ({
     page,
   }) => {
     await page.clock.setFixedTime(new Date(Date.parse(NOW) + elapsed));
@@ -37,22 +31,16 @@ for (const [elapsed, sentence] of [
       }),
     ];
     await detail(page, "work");
-    await page.getByRole("button", { name: /Review the guide ·/ }).click();
+    await page.getByRole("button", { name: /^Review the guide / }).click();
     await expect(
       page
         .getByRole("region", { name: "Researcher's work", exact: true })
-        .getByText(sentence, { exact: true }),
+        .getByText("Researcher is working on this.", { exact: true }),
     ).toBeVisible();
-    state.work[0]!.attempt = attempt;
-    await page
-      .getByRole("button", { name: "Refresh assignments", exact: true })
-      .click();
+    state.work[0]!.attempt = { ...attempt, started_at: NOW };
     await expect(
-      page.getByRole("heading", {
-        name: "Researcher\'s work: Working",
-        exact: true,
-      }),
-    ).toBeVisible();
+      page.getByText(/Researcher is working on this. Started at .+ by you\./),
+    ).toBeVisible({ timeout: 10000 });
     await page.getByRole("button", { name: "Stop", exact: true }).click();
     await expect(
       page.getByRole("dialog").getByText(/Stop Researcher working on this/),
@@ -62,10 +50,7 @@ for (const [elapsed, sentence] of [
       .getByRole("button", { name: "Stop now", exact: true })
       .click();
     await expect(
-      page.getByRole("heading", {
-        name: "Researcher\'s work: Stopped",
-        exact: true,
-      }),
+      page.getByText("Stopped. Press Resume to continue.", { exact: true }),
     ).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Resume", exact: true }),
@@ -85,12 +70,9 @@ test("shows Interrupted with its reason and Resume", async ({ page }) => {
     }),
   ];
   await detail(page, "work");
-  await page.getByRole("button", { name: /Review the guide ·/ }).click();
+  await page.getByRole("button", { name: /^Review the guide / }).click();
   await expect(
-    page.getByRole("heading", {
-      name: "Researcher\'s work: Interrupted",
-      exact: true,
-    }),
+    page.getByRole("region", { name: "Researcher's work" }),
   ).toBeVisible();
   await expect(
     page.getByText(/Researcher's workspace stopped unexpectedly/),
@@ -120,7 +102,7 @@ test("a second assignment shows the limit and what is running", async ({
     ],
   };
   await detail(page, "work");
-  await page.getByRole("button", { name: /Review the guide ·/ }).click();
+  await page.getByRole("button", { name: /^Review the guide / }).click();
   await expect(
     page.getByRole("button", { name: "Work on this", exact: true }),
   ).toBeDisabled();
@@ -172,7 +154,7 @@ test("the conversation of an assignment whose command met a blocked site shows t
   ).toHaveCount(0);
 });
 
-test("after a brief was applied, Resume is disabled with its sentence until the owner confirms the assignment", async ({
+test("after a brief was applied, Resume is absent with its sentence until the owner confirms the assignment", async ({
   page,
 }) => {
   const state = await setupAgents(page);
@@ -183,20 +165,24 @@ test("after a brief was applied, Resume is disabled with its sentence until the 
     }),
   ];
   await detail(page, "work");
-  await page.getByRole("button", { name: /Review the guide ·/ }).click();
+  await page.getByRole("button", { name: /^Review the guide / }).click();
   await expect(
     page.getByRole("button", { name: "Resume", exact: true }),
-  ).toBeDisabled();
+  ).toHaveCount(0);
   await expect(
     page.getByText(
       /Researcher's brief changed after this assignment was saved/,
     ),
   ).toBeVisible();
   await page
-    .getByLabel("Note or response", { exact: true })
+    .getByRole("button", { name: "Confirm it still fits", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await dialog
+    .getByLabel("A note", { exact: true })
     .fill("The assignment still fits the updated brief.");
-  await page
-    .getByRole("button", { name: "Confirm for the updated brief", exact: true })
+  await dialog
+    .getByRole("button", { name: "Confirm it still fits", exact: true })
     .click();
   await expect(
     page.getByRole("button", { name: "Resume", exact: true }),
@@ -204,7 +190,7 @@ test("after a brief was applied, Resume is disabled with its sentence until the 
   expect(state.runs).toBe(0);
 });
 
-test("an assignment whose synth asked a question reads Blocked with the question, and the question is in Attention", async ({
+test("an assignment whose synth asked a question names the question, and the question is in Attention", async ({
   page,
 }) => {
   const state = await setupAgents(page);
@@ -228,19 +214,15 @@ test("an assignment whose synth asked a question reads Blocked with the question
     }),
   ];
   await detail(page, "work");
-  await page.getByRole("button", { name: /Review the guide ·/ }).click();
+  await page.getByRole("button", { name: /^Review the guide / }).click();
   await expect(
     page.getByRole("button", {
-      name: "Review the guide · Blocked · Normal",
-      exact: true,
+      name: /^Review the guide Asks a question/,
     }),
   ).toBeVisible();
   await expect(page.getByText(question, { exact: true }).first()).toBeVisible();
   await expect(
-    page.getByRole("heading", {
-      name: "Researcher\'s work: Ended without a result",
-      exact: true,
-    }),
+    page.getByRole("heading", { name: "Researcher asks" }),
   ).toBeVisible();
   await expect(
     page.getByText(/stopped without reporting a result or asking a question/),

@@ -186,9 +186,9 @@ export function createZhCN(product: string): Translations {
       reconcile_mandate: "按更新后的职责说明确认",
       accept: "接受结果陈述",
       reconcileNeeded: (name, owner) =>
-        `此任务保存后，${name} 的职责说明发生了变化。${owner} 需要确认任务仍然适用，${name} 才能继续。`,
+        `此任务保存后，${name} 的职责说明发生了变化。${owner} 需要确认任务仍然适用，才能继续。`,
       reconcileNeededOwnerless: (name) =>
-        `此任务保存后，${name} 的职责说明发生了变化。需要由它的下一位所有者确认任务仍然适用，${name} 才能继续。`,
+        `此任务保存后，${name} 的职责说明发生了变化。需要由它的下一位所有者确认任务仍然适用，才能继续。`,
       note: "备注或回复",
       input: "提供事实信息",
       decide: "记录所有者的决定",
@@ -226,14 +226,14 @@ export function createZhCN(product: string): Translations {
         `${person}编辑了任务，因此工作已停止。点击恢复以按新版本继续。`,
       stoppedByWithdraw: (person) => `${person}撤回了任务，因此工作已停止。`,
       stoppedByService: (name) =>
-        `服务重启或维护导致工作停止。${name}已经完成的内容保留在${name}的文件中。点击恢复以继续。`,
+        `服务重启或维护导致工作停止。${name}已经完成的内容保留在其文件中。点击恢复以继续。`,
       stoppedPlain: "已停止。点击恢复以继续。",
       uncertainWaiting: (name) =>
         `${name}的最后一步没有返回结果。待${name}的其他工作结束后，将关闭${name}的工作环境；之后可恢复此任务。`,
       attemptFailed: (name, support) =>
         `${name}因错误停止了此任务。请点击恢复以重试；如果持续发生，请联系${support}。`,
       endedWithoutReport: (name) =>
-        `${name}停止了工作，但没有报告结果或在此任务上提问。${name}最后写下的内容在对话中。如果${name}在那里提问，请先在对话中回答或编辑任务，然后点击恢复。`,
+        `${name}停止了工作，但没有报告结果或提问。它最后写下的内容在任务对话中。如果它在那里提了问题，请编辑任务说明，然后点击恢复。`,
       recoverActivationNote: "这不会重复启动工作。",
       advanced: "高级",
       latest: "（最新）",
@@ -294,31 +294,30 @@ export function createZhCN(product: string): Translations {
       },
       contained: {
         containerAbsent: (name) =>
-          `${name}处理此任务时，${name}的工作环境意外停止。`,
+          `${name}的工作环境在它处理此任务时意外停止。`,
         runOrphaned: (name) => `${name}处理此任务时，服务已重启。`,
         runNeverStarted: (name) =>
           `启动${name}的请求未完成，没有更改任何内容。`,
         startFailed: (name, support) =>
           `${name}的工作环境无法启动，未执行任何工作。请点击恢复以重试；如果持续发生，请联系${support}。`,
         outcomeUncertain: (name) =>
-          `${name}的最后一步没有返回结果，因此已关闭${name}的工作环境以保护文件。继续前请检查文件。`,
+          `${name}的最后一步没有返回结果，因此已关闭其工作环境以保护文件。继续前请检查文件。`,
         idle: (name) =>
-          `${name}没有完成此任务，且${name}的工作环境在一段时间未使用后关闭。`,
+          `${name}没有完成此任务，且其工作环境在一段时间未使用后关闭。`,
         lifecycle: (name) =>
-          `${name} 工作期间，其所有者暂停了 ${name} 或修改了职责说明，这停止了这项工作。`,
+          `${name}工作期间，其所有者暂停了它或修改了职责说明，因此这项工作停止了。`,
         storageRecovery: (name) =>
           `这项任务期间，${name} 的工作区已关闭。请先检查文件，再继续。`,
         operator: (name, provider) =>
           provider
-            ? `${name}处理此任务时，${provider}关闭了${name}的工作环境以进行维护。`
+            ? `${name}处理此任务时，${provider}关闭了它的工作环境以进行维护。`
             : `${name}处理此任务时，它的工作环境因维护而关闭。`,
         hostReplaced: (name) =>
-          `${name}处理此任务时，服务已迁移到新服务器。${name}的文件为上次备份时的版本；继续前请检查文件。`,
+          `${name}处理此任务时，服务已迁移到新服务器。其文件为上次备份时的版本；继续前请检查文件。`,
         unknown: (name) => `${name}处理此任务的工作已中断。`,
-        kept: (name) =>
-          `${name}已完成的内容保留在${name}的文件中；没有提交审核。`,
-        candidate: (name) =>
-          `中断前${name}已写下完成报告，但未提交。请点击恢复，让${name}检查工作并再次报告。`,
+        kept: "它已完成的内容保留在其文件中，未提交审核。",
+        candidate:
+          "中断前它已写下完成报告，但未提交。请点击恢复，让它检查工作并再次报告。",
       },
     },
     sandboxNetwork: {

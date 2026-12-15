@@ -1,14 +1,27 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import {
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { Check, Info, TriangleAlert } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ActorName } from "@/components/workspace/actor-name";
-import { RequestInput } from "@/components/workspace/attention/create";
-import { usePersonName } from "@/components/workspace/person-name";
+import {
+  usePersonName,
+  usePersonNames,
+} from "@/components/workspace/person-name";
+import {
+  synthURL,
+  type AssignmentView,
+} from "@/core/agent-instances/addresses";
 import * as api from "@/core/agent-instances/api";
+import { assignmentTime } from "@/core/agent-instances/dates";
 import { readRefusal, type Refusal } from "@/core/agent-instances/errors";
 import type { AgentBlock } from "@/core/agent-instances/presentation";
 import {
@@ -16,18 +29,33 @@ import {
   type RefusalReader,
 } from "@/core/agent-instances/refusals";
 import { isOwner, type SynthDetail } from "@/core/agent-instances/synths";
-import { workAttemptLabel } from "@/core/agent-instances/work-presentation";
+import { assignmentTitle } from "@/core/agent-instances/work-presentation";
 import type { WorkPolicy } from "@/core/agents/types";
 import { useAuth } from "@/core/auth/AuthProvider";
+import { useBranding } from "@/core/features";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
+import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
+import { pathOfThread } from "@/core/threads/utils";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { cn } from "@/lib/utils";
 
 import { AreaFiles } from "./area-files";
+import { AssignmentAction } from "./assignment-action";
+import { AssignmentHistory } from "./assignment-history";
+import { AssignmentList } from "./assignment-list";
+import { AssignmentPageForm } from "./assignment-page-form";
+import {
+  AssignmentQuestion,
+  AssignmentQuestionsHistory,
+  useAssignmentQuestion,
+  questionResponses,
+} from "./assignment-questions";
 import { useRefusalReader } from "./refusal-reader";
 import { SourceField } from "./source-field";
 import { WorkActivation, WorkActivationRefusal } from "./work-activation";
-import { WorkAttemptBox, WorkContainedNotice } from "./work-attempt-box";
+import { WorkAttemptBox } from "./work-attempt-box";
 import { WorkSources as Sources } from "./work-sources";
 
 interface Props {
@@ -40,6 +68,7 @@ interface Props {
   canActivate?: boolean;
   canStop?: boolean;
   initialWork?: string | null;
+  view?: AssignmentView | null;
   lifecycleOperations?: api.LifecycleOperation[];
 }
 type Pending =
@@ -76,25 +105,84 @@ function WorkControls({
   canActivate = false,
   canStop = false,
   initialWork,
+  view,
   lifecycleOperations = [],
   unavailable,
 }: Props) {
   const { user } = useAuth();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const copy = t.agentWork;
+  const pages = assignmentPagesTranslations(locale);
   const baseReader = useRefusalReader(instance);
   const ownerSubject = usePersonName(instance.owner_id ?? "", "sentence");
   const reader = { ...baseReader, ownerSubject: ownerSubject ?? undefined };
+  const branding = useBranding();
   const client = useQueryClient();
+  const router = useRouter();
   const account = useFileActionLifetime();
   const captureSignal = useSpaceActionSignal();
   const inspect = canRead;
   const manage = inspect && canWrite && isOwner(instance);
   const collaborate = inspect && canWrite;
-  const [offset, setOffset] = useState(0);
-  const [selected, setSelected] = useState<string | null>(
-    initialWork && /^[0-9a-f]{32}$/.test(initialWork) ? initialWork : null,
-  );
+  const [finishedCount, setFinishedCount] = useState(5);
+  const loadingOlder = useRef(false);
+  const narrow = useIsMobile(1024);
+  const container = useRef<HTMLElement>(null);
+  const detailPane = useRef<HTMLDivElement>(null);
+  const listPosition = useRef<{ id?: string; top: number } | null>(null);
+  const focusedView = useRef<string | null>(null);
+  const creating = view === "new";
+  const [newFormParent, setNewFormParent] = useState<string | null>(null);
+  const editing = view === "edit" && manage;
+  const selected =
+    initialWork && /^[0-9a-f]{32}$/.test(initialWork) ? initialWork : null;
+
+  function scrollContainer() {
+    return container.current?.closest<HTMLElement>(
+      "[data-synth-detail-scroll]",
+    );
+  }
+
+  const listHref = synthURL(instance.id, { tab: "work" });
+  function select(work: string, replace = false) {
+    if (work === selected && !replace) return;
+    const href = synthURL(instance.id, { tab: "work", work });
+    if (replace) {
+      window.history.replaceState(
+        { assignmentParent: window.history.state?.assignmentParent },
+        "",
+        href,
+      );
+    } else {
+      listPosition.current = {
+        id: work,
+        top: scrollContainer()?.scrollTop ?? 0,
+      };
+      window.history.pushState({ assignmentParent: listHref }, "", href);
+    }
+  }
+
+  function create() {
+    if (!selected)
+      listPosition.current = { top: scrollContainer()?.scrollTop ?? 0 };
+    const parent = selected
+      ? synthURL(instance.id, { tab: "work", work: selected })
+      : listHref;
+    setNewFormParent(parent);
+    window.history.pushState(
+      { assignmentParent: parent },
+      "",
+      synthURL(instance.id, { tab: "work", assignment: "new" }),
+    );
+  }
+
+  function leaveForm(href: string) {
+    if (href === window.history.state?.assignmentParent) window.history.back();
+    else router.replace(href, { scroll: false });
+    setPending(null);
+    setError(null);
+    setSuggested("");
+  }
   const [suggested, setSuggested] = useState("");
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
@@ -106,6 +194,9 @@ function WorkControls({
     action: string;
   } | null>(null);
   const [formVersion, setFormVersion] = useState(0);
+  const [saved, setSaved] = useState<{ id: string; message: string } | null>(
+    null,
+  );
   const key = [
     "agent-work",
     user?.id,
@@ -114,9 +205,13 @@ function WorkControls({
     instance.id,
     instance.access,
   ];
-  const records = useQuery({
-    queryKey: [...key, "list", offset],
-    queryFn: ({ signal }) => api.listWork(instance.id, offset, signal),
+  const records = useInfiniteQuery({
+    queryKey: [...key, "list"],
+    initialPageParam: 0,
+    queryFn: ({ pageParam, signal }) =>
+      api.listWork(instance.id, pageParam, signal),
+    getNextPageParam: (page, _pages, offset) =>
+      page.work.length === 50 ? offset + 50 : undefined,
     enabled: inspect,
     retry: false,
     staleTime: 0,
@@ -132,6 +227,88 @@ function WorkControls({
     gcTime: 0,
     refetchInterval: 3000,
   });
+  const editingRecord = editing ? detail.data : undefined;
+  const closing =
+    view === "close" &&
+    manage &&
+    !!selected &&
+    detail.data?.attempt?.status === "uncertain";
+  const showingHistory = view === "history" && selected !== null;
+  const form = creating || !!editingRecord;
+  const detailHref = selected
+    ? synthURL(instance.id, { tab: "work", work: selected })
+    : listHref;
+  const pageKey = closing
+    ? "close:" + selected
+    : creating
+      ? "new"
+      : showingHistory
+        ? `history:${selected}`
+        : editingRecord
+          ? `edit:${selected}`
+          : (selected ?? (initialWork ? "missing" : null));
+  const detailUnavailable =
+    pageKey === "missing" ||
+    (detail.error instanceof api.InstanceApiError &&
+      [403, 404].includes(detail.error.status));
+  const DetailHeading = narrow ? "h1" : "h2";
+  const detailTitle = closing
+    ? pages.closeManually
+    : detailUnavailable
+      ? pages.missing
+      : detail.error
+        ? pages.detailLoadFailed
+        : showingHistory
+          ? copy.history
+          : detail.data
+            ? assignmentTitle(detail.data.objective)
+            : pages.assignment;
+  useLayoutEffect(() => {
+    const scroll = container.current?.closest<HTMLElement>(
+      "[data-synth-detail-scroll]",
+    );
+    if (!pageKey) {
+      focusedView.current = null;
+      if (!listPosition.current || records.isPending) return;
+      const { top, id } = listPosition.current;
+      if (scroll) scroll.scrollTop = top;
+      const row = id
+        ? container.current?.querySelector<HTMLElement>(
+            `[data-assignment-row="${id}"]`,
+          )
+        : null;
+      (
+        row ??
+        container.current?.querySelector<HTMLElement>("[data-assignment-list]")
+      )?.focus({ preventScroll: true });
+      listPosition.current = null;
+      return;
+    }
+    if (focusedView.current === pageKey) return;
+    const heading = detailPane.current?.querySelector<HTMLElement>(
+      "[data-assignment-heading]",
+    );
+    if (!heading) return;
+    if (scroll && (narrow || form || showingHistory || closing))
+      scroll.scrollTop = 0;
+    else if (scroll && detailPane.current) {
+      const offset =
+        detailPane.current.getBoundingClientRect().top -
+        scroll.getBoundingClientRect().top;
+      if (offset < 0) scroll.scrollTop += offset;
+    }
+    heading.focus({ preventScroll: true });
+    focusedView.current = pageKey;
+  }, [
+    form,
+    detail.data?.id,
+    detail.isError,
+    narrow,
+    pageKey,
+    records.isPending,
+    showingHistory,
+    closing,
+  ]);
   useEffect(() => {
     if (
       activationFailure &&
@@ -145,6 +322,7 @@ function WorkControls({
     busyRef.current = true;
     const signal = captureSignal();
     setBusy(true);
+    setSaved(null);
     setPending(intent);
     setError(null);
     setActivationFailure(null);
@@ -167,10 +345,35 @@ function WorkControls({
               );
       if (signal.aborted || !account.active) return;
       setPending(null);
-      setSelected(result.id);
+      const edited = intent.kind === "command" && intent.body.action === "edit";
+      if (intent.kind === "delegate" || edited) {
+        setSaved({
+          id: result.id,
+          message: edited ? pages.changesSaved : pages.saved,
+        });
+        client.setQueryData([...key, "record", result.id], result);
+        if (edited && window.history.state?.assignmentParent === detailHref) {
+          window.history.back();
+        } else {
+          select(result.id, true);
+        }
+      } else {
+        if (
+          intent.kind === "command" &&
+          intent.body.action === "reconcile_mandate"
+        )
+          setSaved({ id: result.id, message: pages.confirmed });
+        select(result.id, closing);
+      }
       setSuggested("");
       setFormVersion((value) => value + 1);
       await client.invalidateQueries({ queryKey: key });
+      if (!edited && intent.kind !== "delegate")
+        requestAnimationFrame(() =>
+          document
+            .querySelector<HTMLElement>("[data-assignment-status]")
+            ?.focus(),
+        );
     } catch (failure) {
       if (signal.aborted || !account.active) return;
       // A definite rejection permits correcting the draft. Unknown transport
@@ -180,6 +383,12 @@ function WorkControls({
         failure.status >= 400 &&
         failure.status < 500;
       let observed: api.WorkRecord | null = null;
+      if (definite && failure.reason === "work-changed") {
+        setPending(null);
+        setError(pages.stale);
+        await client.invalidateQueries({ queryKey: key });
+        return;
+      }
       if (definite) {
         let unreserved = intent.kind !== "activate";
         if (intent.kind === "activate") {
@@ -228,30 +437,45 @@ function WorkControls({
     }
   }
   const disabled = busy || pending !== null;
+  const capacity = records.isError
+    ? undefined
+    : records.data?.pages[0]?.work_capacity;
+  let creationRefusal: string | null = null;
+  if (
+    unavailable?.reason === "operator-hold" ||
+    instance.execution?.reason === "operator-hold"
+  ) {
+    creationRefusal = `${branding.providerLabel ? pages.heldBy(branding.providerLabel) : pages.held} ${pages.heldAnswers(instance.name)}`;
+  } else if (instance.status !== "active") {
+    creationRefusal = reader.isOwner
+      ? pages.pausedOwner(instance.name)
+      : pages.pausedReader(instance.name, reader.owner ?? t.people.unknown);
+  } else if (lifecyclePending) {
+    creationRefusal = t.agentInstances.pending(instance.name);
+  }
+  async function showOlder(hidden: number) {
+    if (loadingOlder.current) return;
+    const increment = finishedCount < 25 ? 5 : 20;
+    if (hidden) {
+      setFinishedCount((count) => count + Math.min(hidden, increment));
+      return;
+    }
+    loadingOlder.current = true;
+    try {
+      const result = await records.fetchNextPage();
+      if (!result.isError) setFinishedCount((count) => count + increment);
+    } finally {
+      loadingOlder.current = false;
+    }
+  }
   if (!inspect) return null;
   return (
     <section
-      className="flex flex-col gap-3 border-t pt-4"
+      ref={container}
+      className="flex flex-col gap-3"
       aria-label={copy.title}
     >
-      <h3 className="font-semibold">{copy.title}</h3>
-      <p role="status">{copy.recordsOnly(instance.name)}</p>
-      {instance.sharing === "shared" && (
-        <p className="text-muted-foreground text-sm">
-          {copy.sharedNotice(instance.name)}
-        </p>
-      )}
-      {policy?.responsibilities?.length ? (
-        <div>
-          <h4>{copy.responsibilities}</h4>
-          <ul>
-            {policy.responsibilities.map((item) => (
-              <li key={item.key}>{item.label}</li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-      {error && <p role="alert">{error}</p>}
+      {error && !form && <p role="alert">{error}</p>}
       {selected === activationFailure?.work &&
         !detail.isError &&
         detail.data &&
@@ -261,217 +485,267 @@ function WorkControls({
             reader={reader}
             refusal={activationFailure.refusal}
             action={activationFailure.action}
-            capacity={records.isError ? undefined : records.data?.work_capacity}
+            capacity={capacity}
           />
         )}
-      {pending && (
+      {pending && !form && (
         <Button disabled={busy} onClick={() => void execute(pending)}>
           {copy.retry}
         </Button>
       )}
-      <Button
-        variant="outline"
-        disabled={busy}
-        onClick={() => void client.invalidateQueries({ queryKey: key })}
+      <div
+        className={cn(
+          "grid min-w-0 gap-6",
+          !form && "lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)]",
+        )}
       >
-        {copy.refresh}
-      </Button>
-      {collaborate && instance.status === "active" && !lifecyclePending && (
-        <AssignmentForm
-          key={formVersion}
-          homeId={instance.home_id}
-          policy={policy}
-          manager={manage}
-          disabled={disabled}
-          suggested={suggested}
-          submit={(assignment) =>
-            void execute({
-              kind: "delegate",
-              body: { ...assignment, operation_id: api.operationID() },
-            })
-          }
-        />
-      )}
-      {records.isPending ? (
-        <p>{t.common.loading}</p>
-      ) : records.error ? (
-        <p role="alert">{t.agentInstances.operationError}</p>
-      ) : (
-        <>
-          {!records.data?.work.length && <p>{copy.empty}</p>}
-          {(
-            [
-              ["currentWork", ["open"]],
-              ["needsInput", ["blocked", "submitted"]],
-              ["recentOutcomes", ["completed", "cancelled"]],
-            ] as const
-          ).map(([label, statuses]) => (
-            <section key={label} aria-label={copy[label]}>
-              <h4>{copy[label]}</h4>
-              <ul className="space-y-2">
-                {records.data?.work
-                  .filter((record) =>
-                    unresolved(record) && record.status === "cancelled"
-                      ? label === "needsInput"
-                      : (statuses as readonly string[]).includes(record.status),
-                  )
-                  .map((record) => (
-                    <li key={record.id}>
-                      <Button
-                        variant="outline"
-                        className="h-auto w-full justify-start text-left whitespace-normal"
-                        onClick={() => setSelected(record.id)}
-                      >
-                        {record.objective} · {copy[record.status]} ·{" "}
-                        {copy[record.priority ?? "normal"]}
-                      </Button>
-                      {record.attempt && (
-                        <p className="text-sm">
-                          {copy.execution(instance.name)}:{" "}
-                          {copy.attemptStatus[workAttemptLabel(record)!]}
-                        </p>
-                      )}
-                      <p className="text-sm">{record.next_action}</p>
-                      <p className="text-muted-foreground text-xs">
-                        {copy.lastActivity}:{" "}
-                        {new Date(record.updated_at).toLocaleString()}
-                      </p>
-                    </li>
-                  ))}
-              </ul>
-            </section>
-          ))}
-          <div className="flex gap-2">
-            <Button
-              variant="outline"
-              disabled={offset === 0}
-              onClick={() => setOffset((value) => Math.max(0, value - 50))}
+        <div className={cn(form && "hidden", pageKey && "max-lg:hidden")}>
+          <AssignmentList
+            reader={reader}
+            records={records.data?.pages.flatMap((page) => page.work) ?? []}
+            loading={records.isPending}
+            failed={records.isError && !records.data}
+            retry={() => void records.refetch()}
+            canCreate={collaborate}
+            creationRefusal={creationRefusal}
+            create={create}
+            selected={selected}
+            select={select}
+            finishedCount={finishedCount}
+            hasNextPage={records.hasNextPage}
+            loadingOlder={records.isFetchingNextPage}
+            showOlder={(hidden) => void showOlder(hidden)}
+          />
+        </div>
+        <div ref={detailPane} className="min-w-0 space-y-3">
+          {!form && saved?.id === selected && (
+            <p
+              role="status"
+              className="flex items-center gap-2 rounded-xl bg-emerald-500/10 p-4"
             >
-              {copy.previous}
-            </Button>
-            <Button
-              variant="outline"
-              disabled={records.data?.work.length !== 50}
-              onClick={() => setOffset((value) => value + 50)}
-            >
-              {copy.next}
-            </Button>
-          </div>
-        </>
-      )}
-      {selected &&
-        (detail.isPending ? (
-          <p>{t.common.loading}</p>
-        ) : detail.error ? (
-          <p role="alert">{t.agentInstances.operationError}</p>
-        ) : (
-          detail.data && (
-            <div>
-              <RequestInput
-                instance={instance}
-                key={`request:${selected}:${formVersion}`}
-                record={detail.data}
-                manager={manage}
-                disabled={
-                  disabled || lifecyclePending || unresolved(detail.data)
-                }
+              <Check
+                aria-hidden
+                className="size-5 shrink-0 text-emerald-700 dark:text-emerald-300"
               />
-              <WorkDetail
-                key={`${selected}:${formVersion}`}
-                record={detail.data}
+              {saved.message}
+            </p>
+          )}
+          {!!pageKey && !form && (
+            <DetailHeading
+              data-assignment-heading
+              tabIndex={-1}
+              className="text-xl font-semibold wrap-anywhere outline-none"
+            >
+              {detailTitle}
+            </DetailHeading>
+          )}
+          {form ? (
+            <div className="space-y-4">
+              <h1
+                data-assignment-heading
+                tabIndex={-1}
+                className="text-xl font-semibold outline-none"
+              >
+                {editingRecord ? pages.editAssignment : pages.newAssignment}
+              </h1>
+              <p className="text-muted-foreground wrap-anywhere">
+                {pages.forSynth(instance.name)}
+              </p>
+              <AssignmentPageForm
+                key={editingRecord?.id ?? formVersion}
                 instance={instance}
-                lifecyclePending={lifecyclePending}
-                unavailable={unavailable}
-                capacity={
-                  records.isError ? undefined : records.data?.work_capacity
-                }
-                changed={() => void client.invalidateQueries({ queryKey: key })}
                 policy={policy}
-                reader={reader}
                 manager={manage}
-                collaborate={collaborate}
-                disabled={disabled || records.isError || records.isPending}
-                canStop={canStop}
-                canActivate={collaborate && canActivate}
-                activate={(record, recover = false) =>
-                  void execute({
-                    kind: "activate",
-                    work: record.id,
-                    body:
-                      recover && record.attempt?.activation_request
-                        ? record.attempt.activation_request
-                        : {
-                            operation_id: api.operationID(),
-                            expected_revision: record.revision,
-                            expected_assignment_revision:
-                              record.assignment_revision,
-                          },
-                  })
+                record={editingRecord}
+                suggested={editingRecord ? undefined : suggested}
+                saving={busy}
+                retry={pending ? () => void execute(pending) : undefined}
+                error={error}
+                cancelHref={
+                  editingRecord ? detailHref : (newFormParent ?? listHref)
                 }
-                suggest={(statement) => {
-                  setSuggested(statement);
-                  setFormVersion((value) => value + 1);
+                leave={leaveForm}
+                submit={(assignment, basis) => {
+                  if (basis) {
+                    void execute({
+                      kind: "command",
+                      work: basis.id,
+                      body: {
+                        ...assignment,
+                        action: "edit",
+                        operation_id: api.operationID(),
+                        expected_revision: basis.revision,
+                        expected_assignment_revision: basis.assignment_revision,
+                      },
+                    });
+                  } else {
+                    void execute({
+                      kind: "delegate",
+                      body: { ...assignment, operation_id: api.operationID() },
+                    });
+                  }
                 }}
-                queryKey={key}
-                submit={(body) =>
-                  void execute({ kind: "command", work: selected, body })
-                }
               />
-              {detail.data.attempt &&
-                ["stopping", "uncertain"].includes(
-                  detail.data.attempt.status,
-                ) && (
-                  <AttemptRecovery
-                    key={`${detail.data.id}:${detail.data.attempt.id}`}
-                    record={detail.data}
-                    name={instance.name}
-                    manager={manage}
-                    owner={reader.owner}
-                    operations={lifecycleOperations}
-                    disabled={
-                      busy ||
-                      lifecyclePending ||
-                      (pending !== null &&
-                        (pending.kind !== "activate" ||
-                          pending.work !== selected ||
-                          pending.body.operation_id !==
-                            detail.data.attempt?.activation_id))
+            </div>
+          ) : detailUnavailable ? (
+            <>
+              <p>{pages.missingHelp}</p>
+              <Button
+                variant="outline"
+                onClick={() => window.history.replaceState(null, "", listHref)}
+              >
+                {pages.openAssignments}
+              </Button>
+            </>
+          ) : (
+            selected &&
+            (detail.isPending ? (
+              <p role="status">{t.common.loading}</p>
+            ) : detail.error ? (
+              <Button variant="outline" onClick={() => void detail.refetch()}>
+                {pages.retry}
+              </Button>
+            ) : (
+              detail.data &&
+              (closing ? (
+                <AttemptRecovery
+                  key={`${detail.data.id}:${detail.data.attempt?.id}`}
+                  record={detail.data}
+                  name={instance.name}
+                  operations={lifecycleOperations}
+                  disabled={
+                    busy ||
+                    lifecyclePending ||
+                    (pending !== null &&
+                      (pending.kind !== "activate" ||
+                        pending.work !== selected ||
+                        pending.body.operation_id !==
+                          detail.data.attempt?.activation_id))
+                  }
+                  submit={(body) =>
+                    void execute({
+                      kind: "command",
+                      work: selected,
+                      body,
+                    })
+                  }
+                />
+              ) : showingHistory ? (
+                <>
+                  <p className="text-muted-foreground text-sm wrap-anywhere">
+                    {assignmentTitle(detail.data.objective)}
+                  </p>
+                  <AssignmentHistory
+                    instance={instance}
+                    work={selected}
+                    reader={reader}
+                    queryKey={key}
+                  />
+                </>
+              ) : (
+                <div>
+                  <WorkDetail
+                    key={`${selected}:${formVersion}`}
+                    recovery={
+                      <RecoveryLink
+                        record={detail.data}
+                        name={instance.name}
+                        manager={manage}
+                        owner={reader.owner}
+                        href={detailHref}
+                      />
                     }
+                    actionError={error}
+                    record={detail.data}
+                    instance={instance}
+                    lifecyclePending={lifecyclePending}
+                    unavailable={unavailable}
+                    capacity={capacity}
+                    changed={() =>
+                      void client.invalidateQueries({ queryKey: key })
+                    }
+                    edit={() => {
+                      window.history.pushState(
+                        { assignmentParent: detailHref },
+                        "",
+                        synthURL(instance.id, {
+                          tab: "work",
+                          work: selected,
+                          assignment: "edit",
+                        }),
+                      );
+                    }}
+                    history={() => {
+                      window.history.pushState(
+                        { assignmentParent: detailHref },
+                        "",
+                        synthURL(instance.id, {
+                          tab: "work",
+                          work: selected,
+                          assignment: "history",
+                        }),
+                      );
+                    }}
+                    reader={reader}
+                    manager={manage}
+                    collaborate={collaborate}
+                    disabled={disabled || records.isError || records.isPending}
+                    canStop={canStop}
+                    canActivate={collaborate && canActivate}
+                    activate={(record, recover = false) =>
+                      void execute({
+                        kind: "activate",
+                        work: record.id,
+                        body:
+                          recover && record.attempt?.activation_request
+                            ? record.attempt.activation_request
+                            : {
+                                operation_id: api.operationID(),
+                                expected_revision: record.revision,
+                                expected_assignment_revision:
+                                  record.assignment_revision,
+                              },
+                      })
+                    }
+                    suggest={(statement) => {
+                      setSuggested(statement);
+                      setFormVersion((value) => value + 1);
+                      create();
+                    }}
+                    queryKey={key}
                     submit={(body) =>
                       void execute({ kind: "command", work: selected, body })
                     }
                   />
-                )}
-            </div>
-          )
-        ))}
+                </div>
+              ))
+            ))
+          )}
+          {!pageKey && (
+            <p className="text-muted-foreground max-lg:hidden">
+              {pages.choose}
+            </p>
+          )}
+        </div>
+      </div>
     </section>
   );
 }
 
-function AttemptRecovery({
+function RecoveryLink({
   record,
   name,
   manager,
   owner,
-  operations,
-  disabled,
-  submit,
+  href,
 }: {
   record: api.WorkRecord;
   name: string;
   manager: boolean;
-  /** Null while the synth has no owner. */
   owner: string | null;
-  operations: api.LifecycleOperation[];
-  disabled: boolean;
-  submit: (body: api.WorkCommand) => void;
+  href: string;
 }) {
-  const { t } = useI18n();
-  const copy = t.agentWork;
-  const [basis, setBasis] = useState(record);
-  const [operation, setOperation] = useState("");
-  const [note, setNote] = useState("");
+  const { t, locale } = useI18n();
   const [aged, setAged] = useState(false);
   useEffect(() => {
     setAged(false);
@@ -483,6 +757,48 @@ function AttemptRecovery({
     );
     return () => clearTimeout(timer);
   }, [record.updated_at]);
+
+  if (record.attempt?.status !== "uncertain" || !aged) return null;
+  if (!manager)
+    return (
+      <p>
+        {owner === null
+          ? t.agentWork.unresolvedAskOwnerless(name)
+          : t.agentWork.unresolvedAsk(owner)}
+      </p>
+    );
+  return (
+    <Button
+      variant="outline"
+      onClick={() =>
+        window.history.pushState(
+          { assignmentParent: href },
+          "",
+          href + "&assignment=close",
+        )
+      }
+    >
+      {assignmentPagesTranslations(locale).closeManually}
+    </Button>
+  );
+}
+function AttemptRecovery({
+  record,
+  name,
+  operations,
+  disabled,
+  submit,
+}: {
+  record: api.WorkRecord;
+  name: string;
+  operations: api.LifecycleOperation[];
+  disabled: boolean;
+  submit: (body: api.WorkCommand) => void;
+}) {
+  const { t, locale } = useI18n();
+  const pages = assignmentPagesTranslations(locale);
+  const [basis, setBasis] = useState(record);
+  const [note, setNote] = useState("");
   const receipts = operations
     .filter(
       (item) =>
@@ -492,98 +808,90 @@ function AttemptRecovery({
         item.generation >= record.attempt.instance_generation,
     )
     .sort((a, b) => b.generation - a.generation);
-  if (!manager)
-    return aged ? (
-      <p>
-        {owner === null
-          ? copy.unresolvedAskOwnerless(name)
-          : copy.unresolvedAsk(owner)}
-      </p>
-    ) : null;
+
+  const receipt = receipts[0];
   return (
-    <details>
-      <summary>{copy.advanced}</summary>
-      {!receipts.length ? (
-        <p>{copy.manualFirst(name)}</p>
-      ) : (
-        <form
-          className="mt-3 space-y-2 rounded border p-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (
-              disabled ||
-              !operation ||
-              !note.trim() ||
-              basis.revision !== record.revision ||
-              !basis.attempt
-            )
-              return;
-            submit({
-              operation_id: api.operationID(),
-              action: "reconcile_attempt",
-              expected_revision: basis.revision,
-              expected_assignment_revision: basis.assignment_revision,
-              attempt_id: basis.attempt.id,
-              containment_operation_id: operation,
-              note: note.trim(),
-            });
-          }}
-        >
-          <h5>{copy.reconcileAttempt}</h5>
-          <p>{copy.containmentNotice(name)}</p>
+    <form
+      className="space-y-2 leading-snug wrap-anywhere"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (
+          disabled ||
+          !receipt ||
+          !note.trim() ||
+          basis.revision !== record.revision ||
+          !basis.attempt
+        )
+          return;
+        submit({
+          operation_id: api.operationID(),
+          action: "reconcile_attempt",
+          expected_revision: basis.revision,
+          expected_assignment_revision: basis.assignment_revision,
+          attempt_id: basis.attempt.id,
+          containment_operation_id: receipt.operation_id,
+          note: note.trim(),
+        });
+      }}
+    >
+      <p className="text-muted-foreground text-sm">
+        {assignmentTitle(record.objective)}
+      </p>
+      <p>{pages.recoveryHelp(name)}</p>
+      <ol className="list-decimal space-y-2 pl-6">
+        <li>
+          <strong>{pages.recoveryStep(name)}</strong>
+          {!receipt && (
+            <p className="text-muted-foreground text-sm">
+              {pages.recoveryPending}
+            </p>
+          )}
+          <Link
+            className="control-target inline-flex items-center rounded-lg border px-3"
+            href={synthURL(record.instance_id, { tab: "settings" })}
+          >
+            {pages.settings}
+          </Link>
+        </li>
+        <li>
           <label>
-            {copy.containmentReceipt(name)}
-            <select
-              value={operation}
-              disabled={disabled}
-              onChange={(event) => setOperation(event.target.value)}
-            >
-              <option value="">—</option>
-              {receipts.map((item, index) => (
-                <option key={item.operation_id} value={item.operation_id}>
-                  {t.agentInstances.lifecycleAction[item.action]}
-                  {index === 0 ? ` ${copy.latest}` : ""}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            {copy.note}
+            {pages.describe}
             <textarea
-              required
+              className="mt-1 block min-h-16 w-full rounded-lg border p-2"
+              rows={2}
               maxLength={4096}
-              disabled={disabled}
               value={note}
-              onChange={(event) => setNote(event.target.value)}
+              onChange={(e) => setNote(e.target.value)}
+              disabled={disabled}
             />
           </label>
+          <p className="text-muted-foreground text-sm">{pages.describeHelp}</p>
           {basis.revision !== record.revision && (
             <Button
               type="button"
-              variant="outline"
               onClick={() => {
                 setBasis(record);
                 setNote("");
-                setOperation("");
               }}
             >
-              {copy.resetResponse}
+              {t.agentWork.resetResponse}
             </Button>
           )}
           <Button
-            type="submit"
+            className="mt-3"
             disabled={
               disabled ||
-              !operation ||
+              !receipt ||
               !note.trim() ||
               basis.revision !== record.revision
             }
+            aria-busy={disabled}
           >
-            {copy.reconcileAttempt}
+            {pages.closeWork}
           </Button>
-        </form>
-      )}
-    </details>
+        </li>
+      </ol>
+    </form>
   );
 }
 
@@ -826,13 +1134,16 @@ export function AssignmentForm({
 }
 
 function WorkDetail({
+  recovery,
+  actionError,
   record,
   instance,
   lifecyclePending,
   unavailable,
   capacity,
   changed,
-  policy,
+  edit,
+  history,
   reader,
   manager,
   collaborate,
@@ -844,13 +1155,16 @@ function WorkDetail({
   activate,
   suggest,
 }: {
+  recovery: React.ReactNode;
+  actionError: string | null;
   record: api.WorkRecord;
   instance: SynthDetail;
   lifecyclePending: boolean;
   unavailable?: AgentBlock | null;
   capacity?: api.WorkCapacity;
   changed: () => void;
-  policy?: WorkPolicy | null;
+  edit: () => void;
+  history: () => void;
   reader: RefusalReader;
   manager: boolean;
   collaborate: boolean;
@@ -863,24 +1177,65 @@ function WorkDetail({
   suggest: (statement: string) => void;
 }) {
   const { user } = useAuth();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const copy = t.agentWork;
-  const [editing, setEditing] = useState<api.WorkRecord | null>(null);
+  const pages = assignmentPagesTranslations(locale);
   const [note, setNote] = useState("");
   const [acceptanceBasis, setAcceptanceBasis] = useState<api.WorkRecord | null>(
     null,
   );
   const [noteBasis, setNoteBasis] = useState<api.WorkRecord | null>(null);
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const [offset, setOffset] = useState(0);
-  const history = useQuery({
-    queryKey: [...queryKey, "history", record.id, offset],
-    queryFn: ({ signal }) =>
-      api.workHistory(record.instance_id, record.id, offset, signal),
-    enabled: historyOpen,
+  const recent = useQuery({
+    queryKey: [...queryKey, "recent-events", record.id, record.revision],
+    queryFn: ({ signal }) => api.workHistory(instance.id, record.id, 0, signal),
     retry: false,
-    staleTime: 0,
-    gcTime: 0,
+  });
+  const events = recent.data?.events ?? [];
+  const cancelled = events.find((event) => event.action === "cancel");
+  const completed = events.find(
+    (event) =>
+      event.action === "attempt_settled" &&
+      event.record.review_state === "reported",
+  );
+  const progress = events.find(
+    (event) =>
+      event.action === "progress" && event.record.progress === record.progress,
+  );
+  const last = events[0];
+  const question = useAssignmentQuestion(
+    queryKey,
+    record.human_input_request_id,
+  );
+  const request = question.data;
+  const responses = useQuery({
+    queryKey: [
+      ...queryKey,
+      "assignment-responses",
+      request?.id,
+      request?.revision,
+    ],
+    queryFn: ({ signal }) => questionResponses(request!.id, signal),
+    enabled: !!request && request.purpose !== "review",
+    retry: false,
+  });
+  const answer = responses.data?.at(-1);
+  const collaborators = usePersonNames(
+    [
+      record.creator_id,
+      record.review?.actor_id ?? "",
+      cancelled?.actor_id ?? "",
+      last?.actor_id ?? "",
+      answer?.actor_id ?? "",
+    ],
+    true,
+  );
+  const reports =
+    record.review_state === "pending" ||
+    record.review_state === "accepted" ||
+    record.review_state === "reported";
+  const day = new Intl.DateTimeFormat(locale, {
+    month: "short",
+    day: "numeric",
   });
   function command(
     action: api.WorkCommand["action"],
@@ -898,60 +1253,311 @@ function WorkDetail({
   }
   const editable = record.status === "open" || record.status === "blocked";
   const active = unresolved(record);
-  return (
-    <article className="flex flex-col gap-3 rounded border p-4">
-      <h4 className="font-semibold">{record.objective}</h4>
-      <p>
-        {copy[record.status]} · {copy[record.priority ?? "normal"]}
-      </p>
-      <p className="whitespace-pre-wrap">{record.success_criteria}</p>
-      <p>
-        {copy.creator}: <ActorName id={record.creator_id} instance={instance} />
-      </p>
-      <p>
-        {copy.lastActivity}: {new Date(record.updated_at).toLocaleString()}
-      </p>
-      {record.due_at && (
-        <p>
-          {copy.due}: {new Date(record.due_at).toLocaleString()}
-        </p>
-      )}
-      {record.progress && (
-        <p>
-          {copy.progress}: {record.progress}
-        </p>
-      )}
-      {record.next_action && (
-        <p>
-          {copy.nextAction}: {record.next_action}
-        </p>
-      )}
-      <Sources sources={record.sources} instance={instance} reader={reader} />
-      <WorkAttemptBox
-        instance={instance}
-        reader={reader}
+  function actionButton(action: "cancel" | "reopen" | "reconcile_mandate") {
+    return (
+      <AssignmentAction
+        name={instance.name}
+        action={action}
         record={record}
-        manager={manager}
-        collaborate={collaborate}
-        canStop={canStop}
-        canResume={canActivate && editable && !active}
         disabled={disabled}
-        queryKey={queryKey}
-        changed={changed}
-        activation={
-          <WorkActivation
-            instance={instance}
-            record={record}
-            allowed={canActivate}
-            reader={reader}
-            pending={lifecyclePending}
-            unavailable={unavailable}
-            capacity={capacity}
-            disabled={disabled}
-            activate={() => activate(record)}
-          />
+        error={actionError}
+        submit={(basis, text) =>
+          command(action, { note: text || undefined }, basis)
         }
       />
+    );
+  }
+  const person = (id: string) => collaborators.get(id) ?? "…";
+  const dateOf = (event: api.WorkEvent) => {
+    const at = new Date(event.created_at);
+    return at.toDateString() === new Date().toDateString()
+      ? pages.today
+      : day.format(at);
+  };
+  const restart = record.attempt ? copy.resume : copy.activate;
+  const cannot =
+    answer?.disposition === "cannot_provide" && request?.state === "pending";
+  function statusLine() {
+    if (!editable || active) return null;
+    if (reader.owner === null) return pages.ownerless(instance.name);
+    if (cannot) return pages.cantAnswer(instance.name);
+    if (request?.state === "answered")
+      return reader.isOwner
+        ? pages.answered(instance.name)
+        : pages.answeredBy(
+            answer ? person(answer.actor_id) : reader.owner,
+            instance.name,
+          );
+    if (record.human_input_request_id) return null;
+    if (last?.action === "reopen")
+      return pages.reopened(
+        person(last.actor_id),
+        dateOf(last),
+        instance.name,
+        restart,
+      );
+    if (last?.action === "edit" && events[1]?.record.blocker)
+      return pages.edited(person(last.actor_id), dateOf(last), instance.name);
+    if (last?.action === "changes_requested" && last.note)
+      return pages.changes(last.note, instance.name);
+    if (last?.action === "decide" && last.note && reader.isOwner)
+      return pages.decided(last.note, instance.name);
+    if (
+      record.attempt?.status === "succeeded" &&
+      !record.outcome &&
+      last?.action === "reconcile_mandate"
+    )
+      return pages.notRunning(instance.name);
+    return null;
+  }
+  const line = statusLine();
+  const canContinue =
+    canActivate &&
+    reader.owner !== null &&
+    (!record.human_input_request_id || request?.state === "answered");
+  const legacy =
+    !record.human_input_request_id &&
+    (record.status === "submitted" || !!record.blocker);
+  return (
+    <article className="flex min-w-0 flex-col gap-4 wrap-anywhere">
+      <p className="text-muted-foreground text-sm">
+        {instance.name} ·{" "}
+        {pages.given(
+          collaborators.get(record.creator_id) ?? "…",
+          day.format(new Date(record.created_at)),
+        )}
+        {record.due_at &&
+          ` · ${pages.dueBy(day.format(new Date(record.due_at)))}`}
+      </p>
+      <div tabIndex={-1} data-assignment-status aria-live="polite">
+        {record.status === "cancelled" && cancelled && (
+          <p className="bg-accent flex gap-2 rounded-xl p-4">
+            <Info aria-hidden className="text-primary size-5 shrink-0" />
+            {pages.withdrawn(
+              collaborators.get(cancelled?.actor_id ?? "") ?? "…",
+              day.format(new Date(cancelled.created_at)),
+            )}
+          </p>
+        )}
+        {record.review && (
+          <p className="flex gap-2 rounded-xl bg-emerald-500/10 p-4">
+            <Check
+              className="size-5 shrink-0 text-emerald-700 dark:text-emerald-300"
+              aria-hidden
+            />
+            {pages.accepted(
+              collaborators.get(record.review.actor_id) ?? "…",
+              day.format(new Date(record.review.accepted_at)),
+            )}
+          </p>
+        )}
+        {record.review_state === "reported" && completed && (
+          <p className="flex gap-2 rounded-xl bg-emerald-500/10 p-4">
+            <Check
+              className="size-5 shrink-0 text-emerald-700 dark:text-emerald-300"
+              aria-hidden
+            />
+            {pages.reported(
+              instance.name,
+              day.format(new Date(completed.created_at)),
+            )}
+          </p>
+        )}
+        {editable &&
+        !active &&
+        reader.owner !== null &&
+        record.needs_mandate_reconciliation &&
+        instance.status === "active" ? (
+          <section className="flex gap-2 rounded-xl bg-amber-500/10 p-4">
+            <TriangleAlert
+              aria-hidden
+              className="mt-1 size-5 shrink-0 text-amber-800 dark:text-amber-300"
+            />
+            <div className="min-w-0 flex-1 space-y-3">
+              <p>
+                {reader.isOwner
+                  ? pages.confirmBlock(instance.name)
+                  : reader.owner === null
+                    ? copy.reconcileNeededOwnerless(instance.name)
+                    : copy.reconcileNeeded(
+                        instance.name,
+                        reader.ownerSubject ?? reader.owner,
+                      )}
+              </p>
+              {manager && actionButton("reconcile_mandate")}
+            </div>
+          </section>
+        ) : (
+          (editable || active) &&
+          (line && instance.status === "active" ? (
+            <div
+              className={`relative space-y-3 rounded-xl p-4 pl-11 ${reader.owner === null ? "bg-amber-500/10" : cannot ? "bg-accent" : "bg-emerald-500/10"}`}
+            >
+              {reader.owner === null ? (
+                <TriangleAlert
+                  aria-hidden
+                  className="absolute top-4 left-4 size-5 text-amber-800 dark:text-amber-300"
+                />
+              ) : cannot ? (
+                <Info
+                  aria-hidden
+                  className="text-primary absolute top-4 left-4 size-5"
+                />
+              ) : (
+                <Check
+                  aria-hidden
+                  className="absolute top-4 left-4 size-5 text-emerald-700 dark:text-emerald-300"
+                />
+              )}
+              <p>{line}</p>
+              {cannot && manager && (
+                <Button onClick={edit} disabled={disabled}>
+                  {pages.editAssignment}
+                </Button>
+              )}
+              <WorkActivation
+                instance={instance}
+                reader={reader}
+                record={record}
+                allowed={canContinue}
+                disabled={disabled}
+                pending={lifecyclePending}
+                unavailable={unavailable}
+                capacity={capacity}
+                activate={() => activate(record)}
+                hasStatus
+              />
+            </div>
+          ) : !active && !!record.human_input_request_id ? null : (
+            <WorkAttemptBox
+              readAnswer={request?.state === "answered"}
+              instance={instance}
+              reader={reader}
+              record={record}
+              manager={manager}
+              collaborate={collaborate}
+              canStop={canStop}
+              canResume={canActivate && editable && !active}
+              disabled={disabled}
+              queryKey={queryKey}
+              changed={changed}
+              activation={
+                <WorkActivation
+                  instance={instance}
+                  record={record}
+                  allowed={canContinue}
+                  reader={reader}
+                  pending={lifecyclePending}
+                  unavailable={unavailable}
+                  capacity={capacity}
+                  disabled={disabled}
+                  activate={() => activate(record)}
+                />
+              }
+            />
+          ))
+        )}
+        {recovery}
+      </div>
+      {!!record.human_input_request_id &&
+        request?.state !== "answered" &&
+        question.data?.purpose !== "review" && (
+          <AssignmentQuestion
+            instance={instance}
+            reader={reader}
+            query={question}
+          />
+        )}
+      {reports && record.outcome && (
+        <section className="border-border bg-card space-y-2 rounded-lg border p-4">
+          <h2 className="font-semibold">{pages.reports(instance.name)}</h2>
+          <p className="whitespace-pre-wrap">{record.outcome.statement}</p>
+          <Sources
+            sources={record.outcome.sources}
+            instance={instance}
+            reader={reader}
+          />
+          {record.review_state === "pending" && !reader.isOwner && (
+            <p className="text-muted-foreground">
+              {reader.owner === null
+                ? pages.ownerless(instance.name)
+                : pages.waitsReview(reader.owner)}
+            </p>
+          )}
+          {record.review_state === "pending" &&
+            reader.isOwner &&
+            record.human_input_request_id && (
+              <a
+                className="control-target text-primary inline-flex items-center underline"
+                href={`/workspace/attention?request=${encodeURIComponent(record.human_input_request_id)}`}
+              >
+                {pages.attention}
+              </a>
+            )}
+        </section>
+      )}
+      <section className="border-border bg-card space-y-4 rounded-xl border p-4 [&_h3]:text-sm">
+        <h2 className="font-semibold">{pages.brief}</h2>
+        {assignmentTitle(record.objective) !== record.objective.trim() && (
+          <div>
+            <h3 className="font-medium">{pages.whatToDo}</h3>
+            <p className="whitespace-pre-wrap">{record.objective}</p>
+          </div>
+        )}
+        <div>
+          <h3 className="font-medium">{pages.doneWhen}</h3>
+          <p className="whitespace-pre-wrap">{record.success_criteria}</p>
+        </div>
+        {record.sources.length > 0 && (
+          <div className="space-y-2">
+            <h3 className="font-medium">{pages.filesToUse}</h3>
+            <Sources
+              sources={record.sources}
+              instance={instance}
+              reader={reader}
+            />
+          </div>
+        )}
+        {!!record.responsibility && (
+          <div>
+            <h3 className="font-medium">{copy.responsibility}</h3>
+            <p>{record.responsibility}</p>
+          </div>
+        )}
+        <div>
+          <h3 className="font-medium">{copy.priority}</h3>
+          <p>{copy[record.priority ?? "normal"]}</p>
+        </div>
+        {record.review_required &&
+          (reader.isOwner || reader.owner !== null) && (
+            <div>
+              <h3 className="font-medium">{pages.reviewLabel}</h3>
+              <p>
+                {reader.isOwner
+                  ? pages.review
+                  : pages.ownerReviews(reader.owner!)}
+              </p>
+            </div>
+          )}
+      </section>
+      {record.progress &&
+        record.status !== "completed" &&
+        record.status !== "cancelled" && (
+          <section className="space-y-1">
+            <h2 className="font-semibold">{copy.progress}</h2>
+            {record.progress && (
+              <p className="whitespace-pre-wrap">{record.progress}</p>
+            )}
+            {progress && (
+              <time
+                className="text-muted-foreground"
+                dateTime={progress.created_at}
+              >
+                {assignmentTime(progress.created_at, locale)}
+              </time>
+            )}
+          </section>
+        )}
       {canActivate &&
         active &&
         record.attempt?.requester_id === user?.id &&
@@ -971,20 +1577,20 @@ function WorkDetail({
         )}
       {record.suggestion && (
         <section>
-          <h5>{copy.suggestion}</h5>
-          <p>{record.suggestion.statement}</p>
+          <h2 className="font-semibold">{pages.suggests(instance.name)}</h2>
+          <p className="whitespace-pre-wrap">{record.suggestion.statement}</p>
           {collaborate && (
             <Button
               variant="outline"
               disabled={disabled}
               onClick={() => suggest(record.suggestion!.statement)}
             >
-              {copy.delegateSuggestion}
+              {pages.fromSuggestion}
             </Button>
           )}
         </section>
       )}
-      {record.outcome && (
+      {record.outcome && !reports && (
         <>
           <p className="whitespace-pre-wrap">{record.outcome.statement}</p>
           <Sources
@@ -994,6 +1600,12 @@ function WorkDetail({
           />
         </>
       )}
+      <AssignmentQuestionsHistory
+        instance={instance}
+        reader={reader}
+        work={record.id}
+        queryKey={queryKey}
+      />
       <section aria-label={t.agentInstances.tabs.files} className="space-y-2">
         <h5 className="font-medium">{t.agentInstances.tabs.files}</h5>
         <AreaFiles
@@ -1004,20 +1616,13 @@ function WorkDetail({
           empty={t.storageSpaces.empty}
         />
       </section>
-      <p className="text-muted-foreground text-sm">{copy.unchecked}</p>
-      {record.review && (
-        <p>
-          {copy.acceptedBy}:{" "}
-          <ActorName id={record.review.actor_id} instance={instance} />
-        </p>
+      {legacy && (
+        <p className="text-muted-foreground text-sm">{copy.unchecked}</p>
       )}
-      {record.review_state === "reported" && (
-        <p>{copy.reportedComplete(instance.name)}</p>
-      )}
-      {record.blocker && (
+      {legacy && record.blocker && (
         <p className="whitespace-pre-wrap">{record.blocker.question}</p>
       )}
-      {manager && (
+      {manager && legacy && (
         <label>
           {copy.note}
           <textarea
@@ -1046,70 +1651,16 @@ function WorkDetail({
           {copy.resetResponse}
         </Button>
       )}
-      {editing ? (
-        <AssignmentForm
-          record={editing}
-          homeId={instance.home_id}
-          policy={policy}
-          manager={manager}
-          disabled={disabled}
-          submit={(assignment) => command("edit", assignment, editing)}
-          cancel={() => setEditing(null)}
-        />
-      ) : (
-        <div className="flex flex-wrap gap-2">
-          {manager && editable && (!active || canStop) && (
-            <Button
-              variant="outline"
-              disabled={disabled}
-              onClick={() => setEditing(record)}
-            >
-              {copy.edit}
-            </Button>
-          )}
-          {manager &&
-            editable &&
-            !active &&
-            record.needs_mandate_reconciliation && (
-              <Button
-                disabled={disabled || !note.trim()}
-                onClick={() => command("reconcile_mandate")}
-              >
-                {copy.reconcile_mandate}
-              </Button>
-            )}
-          {manager &&
-            (!active || canStop) &&
-            (editable || record.status === "submitted") && (
-              <Button
-                variant="outline"
-                disabled={disabled}
-                onClick={() => command("cancel")}
-              >
-                {copy.cancel}
-              </Button>
-            )}
-          {manager &&
-            !active &&
-            (record.status === "completed" ||
-              record.status === "cancelled") && (
-              <Button
-                disabled={disabled || !note.trim()}
-                onClick={() => command("reopen")}
-              >
-                {copy.reopen}
-              </Button>
-            )}
-          {manager && record.status === "submitted" && (
-            <Button
-              disabled={disabled || !note.trim()}
-              onClick={() => command("changes_requested")}
-            >
-              {copy.changes_requested}
-            </Button>
-          )}
-        </div>
-      )}
+      <div className="flex flex-wrap gap-2">
+        {manager && legacy && record.status === "submitted" && (
+          <Button
+            disabled={disabled || !note.trim()}
+            onClick={() => command("changes_requested")}
+          >
+            {copy.changes_requested}
+          </Button>
+        )}
+      </div>
       {manager &&
         !record.human_input_request_id &&
         record.status === "submitted" &&
@@ -1180,87 +1731,38 @@ function WorkDetail({
             )}
           </>
         )}
-      <details onToggle={(event) => setHistoryOpen(event.currentTarget.open)}>
-        <summary>{copy.history}</summary>
-        {history.isFetching && <p>{t.common.loading}</p>}
-        {history.error ? (
-          <p role="alert">{t.agentInstances.operationError}</p>
-        ) : (
-          history.data?.events.map((event) => (
-            <div className="my-2 rounded border p-2" key={event.id}>
-              <p>
-                <ActorName
-                  id={event.actor_id}
-                  kind={event.actor_kind}
-                  instance={instance}
-                />{" "}
-                · {new Date(event.created_at).toLocaleString()} ·{" "}
-                {Object.hasOwn(copy.event, event.action)
-                  ? copy.event[event.action as keyof typeof copy.event]
-                  : copy.event.other}
-              </p>
-              <p>
-                {event.record.objective} · {copy[event.record.status]}
-              </p>
-              <p>{event.record.success_criteria}</p>
-              {event.note && (
-                <p className="whitespace-pre-wrap">{event.note}</p>
-              )}
-              {event.record.outcome && <p>{event.record.outcome.statement}</p>}
-              {event.report?.statement && <p>{event.report.statement}</p>}
-              {event.action === "attempt_contained" && (
-                <WorkContainedNotice
-                  reason={event.report?.reason ?? ""}
-                  instance={instance}
-                />
-              )}
-              {event.report?.sources && (
-                <Sources
-                  sources={event.report.sources}
-                  instance={instance}
-                  reader={reader}
-                />
-              )}
-              {event.report?.status && (
-                <p>
-                  {copy.execution(instance.name)}:{" "}
-                  {copy.attemptStatus[
-                    event.report.status as keyof typeof copy.attemptStatus
-                  ] ?? copy.event.other}
-                </p>
-              )}
-              {event.record.review && (
-                <p>
-                  {copy.acceptedBy}:{" "}
-                  <ActorName
-                    id={event.record.review.actor_id}
-                    instance={instance}
-                  />
-                </p>
-              )}
-              <Sources
-                sources={event.record.sources}
-                instance={instance}
-                reader={reader}
-              />
-            </div>
-          ))
-        )}
-        <Button
-          variant="outline"
-          disabled={offset === 0}
-          onClick={() => setOffset((value) => Math.max(0, value - 50))}
+      {record.attempt?.conversation_readable && record.attempt.thread_id && (
+        <Link
+          className="control-target flex flex-col justify-center border-t py-3"
+          href={pathOfThread({ thread_id: record.attempt.thread_id })}
         >
-          {copy.previous}
-        </Button>
+          <span>{pages.conversation}</span>
+          <span className="text-muted-foreground text-sm">
+            {pages.readOnly}
+          </span>
+        </Link>
+      )}
+      <Button variant="ghost" onClick={history} className="justify-start">
+        {copy.history}
+      </Button>
+      {manager && editable && (!active || canStop) && (
         <Button
-          variant="outline"
-          disabled={history.data?.events.length !== 50}
-          onClick={() => setOffset((value) => value + 50)}
+          variant="ghost"
+          className="justify-start"
+          disabled={disabled}
+          onClick={edit}
         >
-          {copy.next}
+          {pages.actionEdit}
         </Button>
-      </details>
+      )}
+      {manager &&
+        (!active || canStop) &&
+        (editable || record.status === "submitted") &&
+        actionButton("cancel")}
+      {manager &&
+        !active &&
+        (record.status === "completed" || record.status === "cancelled") &&
+        actionButton("reopen")}
     </article>
   );
 }

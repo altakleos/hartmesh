@@ -1,12 +1,28 @@
 import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
-import {
-  act,
-  fireEvent,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { useLayoutEffect, useState } from "react";
 
+rs.mock("next/navigation", () => ({ useRouter: () => ({ replace: rs.fn() }) }));
+rs.mock("@/core/features", () => ({
+  useBranding: () => ({}),
+  useStorage: () => ({ reason: null }),
+}));
+rs.mock("@/core/attention/api", () => ({
+  getInput: async (id: string) => ({
+    id,
+    purpose: "decision",
+    state: "pending",
+    question: "Which route?",
+    reason: "There are two.",
+    expected_response: "Pick a route.",
+    choices: ["East", "West"],
+    sources: [],
+    revision: 1,
+  }),
+  getResponses: async () => ({ responses: [], has_more: false }),
+  listInput: async () => ({ requests: [], has_more: false }),
+}));
+rs.mock("@/core/file-areas/browser-protocol", { spy: true });
 const state = rs.hoisted(() => ({ user: "alice" }));
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({
@@ -19,6 +35,7 @@ rs.mock("@/core/auth/AuthProvider", () => ({
 }));
 rs.mock("@/components/workspace/person-name", () => ({
   usePersonName: (id: string) => (id ? "Kim" : null),
+  usePersonNames: (ids: string[]) => new Map(ids.map((id) => [id, "Kim"])),
   PersonName: () => "Kim",
 }));
 rs.mock("@/components/workspace/instances/area-files", () => ({
@@ -37,9 +54,11 @@ rs.mock("@/core/agent-instances/api", () => ({
 }));
 rs.mock("@/core/file-areas/workspace-folder", { spy: true });
 import { WorkPanel } from "@/components/workspace/instances/work-panel";
+import { readAssignmentView } from "@/core/agent-instances/addresses";
 import * as api from "@/core/agent-instances/api";
 import { pausedRefusal } from "@/core/agent-instances/refusals";
 import type { SynthDetail } from "@/core/agent-instances/synths";
+import { readAgentFolder } from "@/core/file-areas/browser-protocol";
 import { readWorkspaceFolder } from "@/core/file-areas/workspace-folder";
 import { enUS } from "@/core/i18n/locales/en-US";
 
@@ -49,7 +68,7 @@ import { cleanSynth, renderSynth } from "../../helpers/render-synth";
 const copy = enUS.agentWork;
 const instance = workInstance({ name: "Nova", owner_id: "alice" });
 const shared = { access: "shared", owner_id: "kim" } as const;
-const ROW = "Review the guide · Open · Normal";
+const ROW = "Review the guide";
 function record(overrides: Partial<api.WorkRecord> = {}): api.WorkRecord {
   return {
     ...workRecord(),
@@ -68,13 +87,41 @@ const attempt = (overrides: Partial<Attempt> = {}): Attempt => ({
   instance_generation: 1,
   ...overrides,
 });
+function RoutedPanel({ args }: { args: Parameters<typeof panel> }) {
+  const [search, setSearch] = useState(() => new URLSearchParams());
+  useLayoutEffect(() => {
+    const push = window.history.pushState.bind(window.history);
+    const replace = window.history.replaceState.bind(window.history);
+    const update: History["pushState"] = (data, title, url) => {
+      push.call(window.history, data, title, url);
+      setSearch(new URLSearchParams(location.search));
+    };
+    window.history.pushState = update;
+    window.history.replaceState = update;
+    return () => {
+      window.history.pushState = push;
+      window.history.replaceState = replace;
+    };
+  }, []);
+  return body(search, ...args);
+}
 function panel(
+  overrides: Partial<SynthDetail> = {},
+  operations: api.LifecycleOperation[] = [],
+  canWrite = true,
+) {
+  return <RoutedPanel args={[overrides, operations, canWrite]} />;
+}
+function body(
+  search: URLSearchParams,
   overrides: Partial<SynthDetail> = {},
   operations: api.LifecycleOperation[] = [],
   canWrite = true,
 ) {
   return (
     <WorkPanel
+      initialWork={search.get("work") ?? undefined}
+      view={readAssignmentView(search)}
       instance={{ ...instance, ...overrides }}
       policy={{ review_required: true }}
       canRead
@@ -88,7 +135,11 @@ function panel(
 }
 const show = (...args: Parameters<typeof panel>) => renderSynth(panel(...args));
 const open = async (name = ROW) =>
-  fireEvent.click(await screen.findByRole("button", { name }));
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: new RegExp("^" + name.split(" · ")[0]),
+    }),
+  );
 const press = async (name: string) =>
   fireEvent.click(await screen.findByRole("button", { name }));
 function current(value: api.WorkRecord) {
@@ -116,8 +167,8 @@ it("a person it is shared with gives and starts assignments, and decides nothing
   show(shared);
   await open();
   await screen.findByRole("button", { name: "Work on this" });
-  expect(screen.getByRole("button", { name: "Add assignment" })).toBeTruthy();
-  for (const name of [copy.edit, copy.cancel])
+  expect(screen.getByRole("button", { name: "New assignment" })).toBeTruthy();
+  for (const name of ["Edit…", "Withdraw…"])
     expect(screen.queryByRole("button", { name })).toBeNull();
   expect(screen.queryByLabelText(copy.priority)).toBeNull();
   expect(screen.queryByLabelText(copy.note)).toBeNull();
@@ -128,11 +179,13 @@ it.each([
   "A follow-up assignment was created and has not been started: " +
     "f".repeat(32),
   "The last work on this was interrupted. Check what it changed before you press Resume.",
-])("shows the server's next action: %s", async (next_action) => {
+])("keeps the server’s next action off the page: %s", async (next_action) => {
   current(record({ next_action }));
   show();
   await open();
-  expect(await screen.findByText("Next action: " + next_action)).toBeTruthy();
+  await screen.findByText("Explain the gaps");
+  expect(screen.queryByText("Next action: " + next_action)).toBeNull();
+  expect(screen.queryByText(next_action)).toBeNull();
 });
 
 it("only the owner decides, accepts, reopens and asks for changes", async () => {
@@ -165,14 +218,14 @@ it("only the owner decides, accepts, reopens and asks for changes", async () => 
     [
       record({ status: "completed" }),
       `Review the guide · ${copy.completed} · Normal`,
-      [copy.reopen],
+      ["Reopen…"],
     ],
   ] as const)
     for (const access of ["owner", "shared"] as const) {
       current(value);
       const view = show(access === "owner" ? {} : shared);
       await open(row);
-      await screen.findByText("Review the guide", { selector: "h4" });
+      await screen.findByText("Review the guide", { selector: "h1,h2" });
       for (const name of names)
         expect(screen.queryByRole("button", { name }) !== null).toBe(
           access === "owner",
@@ -182,9 +235,11 @@ it("only the owner decides, accepts, reopens and asks for changes", async () => 
 });
 it("a shared synth says that everyone with access sees its assignments, and a private one does not", async () => {
   const view = show();
+  await press("New assignment");
   expect(screen.getByText(copy.sharedNotice("Nova"))).toBeTruthy();
   view.unmount();
   show({ sharing: "private", shared_count: 0 });
+  await press("New assignment");
   expect(screen.queryByText(copy.sharedNotice("Nova"))).toBeNull();
 });
 it("every assignment shows its files to everyone with access", async () => {
@@ -209,7 +264,7 @@ it("an assignment starts without a conversation, and everyone sees who may read 
   await open();
   expect(
     (
-      await screen.findByRole("link", { name: copy.openConversation })
+      await screen.findByRole("link", { name: "Open the conversation" })
     ).getAttribute("href"),
   ).toBe("/workspace/chats/work-chat");
   await press("Resume");
@@ -233,7 +288,7 @@ it("an assignment starts without a conversation, and everyone sees who may read 
   await open();
   await screen.findByText(enUS.synths.work.privateAttempt);
   expect(
-    screen.queryByRole("link", { name: copy.openConversation }),
+    screen.queryByRole("link", { name: "Open the conversation" }),
   ).toBeNull();
 });
 it("a refused start shows fixed copy before a fresh manual start", async () => {
@@ -264,7 +319,7 @@ it("refreshes a 409 before displaying a refusal and shows a colleague's newly st
   show();
   await open();
   await press("Work on this");
-  await screen.findByText("Nova's work: Working", { selector: "h5" });
+  await screen.findByText("Nova is working on this.", { selector: "p" });
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByText(/PRIVATE/)).toBeNull();
 });
@@ -283,7 +338,7 @@ it("retires a refusal when a later normal refresh sees a colleague working", asy
     attempt: attempt({ status: "running", requester_id: "colleague" }),
   });
   await act(() => view.client.invalidateQueries({ queryKey: ["agent-work"] }));
-  await screen.findByText("Nova's work: Working", { selector: "h5" });
+  await screen.findByText("Nova is working on this.", { selector: "p" });
   expect(screen.queryByRole("alert")).toBeNull();
   value = record();
   await act(() => view.client.invalidateQueries({ queryKey: ["agent-work"] }));
@@ -296,15 +351,10 @@ const receipt: api.LifecycleOperation = {
   complete: true,
 };
 async function closeByHand(note: string) {
-  fireEvent.click(await screen.findByText("Advanced"));
-  fireEvent.change(
-    await screen.findByLabelText(copy.containmentReceipt("Nova")),
-    {
-      target: { value: receipt.operation_id },
-    },
-  );
-  const notes = screen.getAllByLabelText("Note or response");
-  fireEvent.change(notes[notes.length - 1]!, { target: { value: note } });
+  await press("Close this by hand");
+  fireEvent.change(await screen.findByLabelText("Say what happened"), {
+    target: { value: note },
+  });
 }
 it("switching to another unresolved assignment retires the first one's recovery draft", async () => {
   const a = record({ attempt: attempt() });
@@ -321,11 +371,11 @@ it("switching to another unresolved assignment retires the first one's recovery 
   await open();
   await closeByHand("A recovery draft");
   await open("Check examples · Open · Normal");
-  await screen.findByText("Check examples", { selector: "h4" });
+  await screen.findByText("Check examples", { selector: "h1,h2" });
   expect(screen.queryByDisplayValue("A recovery draft")).toBeNull();
-  expect(screen.getByText("Advanced").closest("details")!.open).toBe(false);
+  expect(screen.queryByLabelText("Say what happened")).toBeNull();
   await closeByHand("B recovery");
-  await press("Close this by hand");
+  await press("Close the work");
   await waitFor(() => expect(api.commandWork).toHaveBeenCalledTimes(1));
   expect(rs.mocked(api.commandWork).mock.calls[0]!.slice(0, 2)).toEqual([
     instance.id,
@@ -356,15 +406,17 @@ it("allows exact containment recovery while its activation acknowledgement remai
   await open();
   await press("Work on this");
   await screen.findByRole("button", { name: "Retry same request" });
-  expect(screen.queryByText("Advanced")).toBeNull();
+  expect(screen.queryByText("Close this by hand")).toBeNull();
   value = record({
     revision: 2,
     attempt: { ...value.attempt!, status: "uncertain" },
   });
   view.show(panel({}, [receipt]));
-  await press("Refresh assignments");
+  await act(async () => {
+    await view.client.invalidateQueries();
+  });
   await closeByHand("Environment contained");
-  await press("Close this by hand");
+  await press("Close the work");
   await waitFor(() => expect(api.commandWork).toHaveBeenCalledTimes(1));
   expect(rs.mocked(api.commandWork).mock.calls[0]?.[2]).toMatchObject({
     action: "reconcile_attempt",
@@ -380,7 +432,7 @@ it("someone else is told who can close an unresolved attempt", async () => {
   const view = show(shared);
   await open();
   await screen.findByText(copy.unresolvedAsk("Kim"));
-  expect(screen.queryByText("Advanced")).toBeNull();
+  expect(screen.queryByText("Close this by hand")).toBeNull();
   view.unmount();
   show({ access: "shared", owner_id: null });
   await open();
@@ -446,15 +498,16 @@ it("keeps uncertain completion reports separate from review and forbids replacem
 it("delegates records without claiming execution and retries an uncertain response exactly", async () => {
   rs.mocked(api.delegateWork).mockRejectedValueOnce(new Error("response lost"));
   show(shared);
-  expect(screen.getByText(copy.recordsOnly("Nova"))).toBeTruthy();
-  fireEvent.change(screen.getByLabelText("Objective"), {
+  expect(screen.queryByText(/is working on this/)).toBeNull();
+  await press("New assignment");
+  fireEvent.change(screen.getByLabelText("What should be done?"), {
     target: { value: "Review the guide" },
   });
-  fireEvent.change(screen.getByLabelText("Success criteria"), {
+  fireEvent.change(screen.getByLabelText("How will you know it is done?"), {
     target: { value: "Explain the gaps" },
   });
-  await press("Add assignment");
-  await press("Retry same request");
+  await press("Save assignment");
+  await press("Try again");
   await waitFor(() => expect(api.delegateWork).toHaveBeenCalledTimes(2));
   const calls = rs.mocked(api.delegateWork).mock.calls;
   expect(calls[0]![1]).toEqual(calls[1]![1]);
@@ -474,13 +527,14 @@ it.each([
       new api.InstanceApiError(409, "PRIVATE", reason),
     );
     show(shared);
-    fireEvent.change(screen.getByLabelText("Objective"), {
+    await press("New assignment");
+    fireEvent.change(screen.getByLabelText("What should be done?"), {
       target: { value: "Review the guide" },
     });
-    fireEvent.change(screen.getByLabelText("Success criteria"), {
+    fireEvent.change(screen.getByLabelText("How will you know it is done?"), {
       target: { value: "Explain the gaps" },
     });
-    await press("Add assignment");
+    await press("Save assignment");
     await screen.findByText(text);
     expect(screen.queryByText(/PRIVATE/)).toBeNull();
   },
@@ -490,7 +544,7 @@ it("retains history and withholds every change without the permission to write",
   show({}, [], false);
   await open();
   expect(await screen.findByText("Explain the gaps")).toBeTruthy();
-  for (const name of ["Add assignment", "Edit assignment", "Work on this"])
+  for (const name of ["New assignment", "Edit…", "Work on this"])
     expect(screen.queryByRole("button", { name })).toBeNull();
   fireEvent.click(screen.getByText("History"));
   await waitFor(() => expect(api.workHistory).toHaveBeenCalled());
@@ -499,7 +553,8 @@ it("sends the displayed row and assignment revisions for the owner's commands", 
   current(record());
   show();
   await open();
-  await press("Withdraw assignment");
+  await press("Withdraw…");
+  await press("Withdraw");
   await waitFor(() => expect(api.commandWork).toHaveBeenCalledTimes(1));
   expect(rs.mocked(api.commandWork).mock.calls[0]?.[2]).toMatchObject({
     action: "cancel",
@@ -516,13 +571,14 @@ it("retires a pending delegation when the account changes", async () => {
       }),
   );
   const view = show();
-  fireEvent.change(screen.getByLabelText("Objective"), {
+  await press("New assignment");
+  fireEvent.change(screen.getByLabelText("What should be done?"), {
     target: { value: "Private draft" },
   });
-  fireEvent.change(screen.getByLabelText("Success criteria"), {
+  fireEvent.change(screen.getByLabelText("How will you know it is done?"), {
     target: { value: "Current account" },
   });
-  await press("Add assignment");
+  await press("Save assignment");
   await waitFor(() => expect(api.delegateWork).toHaveBeenCalledTimes(1));
   const signal = rs.mocked(api.delegateWork).mock.calls[0]?.[2];
   state.user = "bob";
@@ -585,21 +641,21 @@ it("requires consent to replace unavailable sources and strips projection fields
   );
   show();
   await open();
-  await press("Edit assignment");
+  await press("Edit…");
   expect(
-    screen.getAllByRole("button", { name: "Add assignment" }),
+    screen.getAllByRole("button", { name: "New assignment" }),
   ).toHaveLength(1);
-  expect(
-    screen.getAllByRole("button", { name: "Save assignment" }),
-  ).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: "Save changes" })).toHaveLength(
+    1,
+  );
   const buttons = screen.getAllByRole<HTMLButtonElement>("button", {
-    name: "Remove reference",
+    name: /Remove .*first.txt/,
     hidden: true,
   });
   expect(buttons[0]!.disabled).toBe(true);
   fireEvent.click(screen.getByLabelText(/Replace the reference list/));
   fireEvent.click(buttons[0]!);
-  await press("Save assignment");
+  await press("Save changes");
   await waitFor(() => expect(api.commandWork).toHaveBeenCalledTimes(1));
   expect(
     Reflect.get(rs.mocked(api.commandWork).mock.calls[0]![2], "sources"),
@@ -607,75 +663,69 @@ it("requires consent to replace unavailable sources and strips projection fields
     { kind: "space_file", space_id: home, path: "library/second.txt" },
   ]);
 });
-it("a new source is chosen from the library, the assignments or Shared, never from a person's files", async () => {
-  rs.mocked(readWorkspaceFolder).mockImplementation(async (_area, folder) =>
-    folder
-      ? {
-          files: [{ name: "travel.md", path: "Policies/travel.md" }],
-          count: 1,
-          truncated: false,
-        }
-      : {
-          files: [],
-          directories: [
-            {
-              name: "Policies",
-              path: "Policies",
-              kind: "directory" as const,
-              modified: 0,
-              size: 0,
-            },
-          ],
-          count: 1,
-          truncated: false,
-          spaceId: "shared",
-        },
+it("new sources come from the synth’s own folders, without a path field", async () => {
+  const folder = rs.mocked(readAgentFolder).mockImplementation(
+    async (_id, path) =>
+      ({
+        files: path
+          ? [
+              {
+                kind: "file",
+                name: "travel.md",
+                path: "Policies/travel.md",
+                size: 1,
+                modified: 0,
+              },
+            ]
+          : [
+              {
+                kind: "directory",
+                name: "Policies",
+                path: "Policies",
+                size: 0,
+                modified: 0,
+              },
+            ],
+        truncated: false,
+      }) as Awaited<ReturnType<typeof readAgentFolder>>,
   );
   show(shared);
-  fireEvent.click(screen.getByText(copy.sources));
-  await screen.findByRole("option", { name: "Company shared" });
-  const place = () => screen.getByLabelText(copy.space);
-  expect(
-    within(place())
-      .getAllByRole("option")
-      .map((option) => option.textContent),
-  ).toEqual(["—", enUS.synths.library.switch, copy.title, "Company shared"]);
-  fireEvent.change(place(), { target: { value: "library" } });
-  fireEvent.change(screen.getByLabelText(copy.path), {
-    target: { value: "guide.md" },
-  });
-  await press(copy.addSource);
-  await screen.findByRole("option", { name: "Company shared" });
-  fireEvent.change(place(), { target: { value: "shared" } });
-  await press("Policies/");
+  await press("New assignment");
+  await press("Add a file");
+  await press("Policies");
   await press("travel.md");
-  await press(copy.addSource);
-  fireEvent.change(screen.getByLabelText("Objective"), {
+  expect(folder.mock.calls.at(-1)?.slice(0, 2)).toEqual([
+    instance.id,
+    "Policies",
+  ]);
+  expect(screen.queryByLabelText(copy.path)).toBeNull();
+  expect(screen.queryByRole("option", { name: "Company shared" })).toBeNull();
+  expect(screen.queryByText("Policies/travel.md")).toBeNull();
+  fireEvent.change(screen.getByLabelText("What should be done?"), {
     target: { value: "Review" },
   });
-  fireEvent.change(screen.getByLabelText("Success criteria"), {
+  fireEvent.change(screen.getByLabelText("How will you know it is done?"), {
     target: { value: "Gaps" },
   });
-  await press("Add assignment");
+  await press("Save assignment");
   await waitFor(() => expect(api.delegateWork).toHaveBeenCalledTimes(1));
   expect(rs.mocked(api.delegateWork).mock.calls[0]![1].sources).toEqual([
     {
       kind: "space_file",
       space_id: instance.home_id,
-      path: "library/guide.md",
-    },
-    {
-      kind: "space_file",
-      space_id: "shared",
-      path: "shared/Policies/travel.md",
+      path: "library/Policies/travel.md",
     },
   ]);
 });
 it("Shared is not offered where no Space holds it", async () => {
+  rs.mocked(readAgentFolder).mockResolvedValue({
+    files: [],
+    truncated: false,
+  } as Awaited<ReturnType<typeof readAgentFolder>>);
   show(shared);
-  fireEvent.click(screen.getByText(copy.sources));
-  await waitFor(() => expect(readWorkspaceFolder).toHaveBeenCalled());
-  await screen.findByRole("option", { name: enUS.synths.library.switch });
+  await press("New assignment");
+  await press("Add a file");
+  await screen.findByText("Nova has no files yet.");
   expect(screen.queryByRole("option", { name: "Company shared" })).toBeNull();
 });
 it("lets the owner discard a stale note and answer the current blocker", async () => {
@@ -713,4 +763,196 @@ it("lets the owner discard a stale note and answer the current blocker", async (
     note: "Use the newer guide",
     action: "input",
   });
+});
+
+it("starts at five finished rows and reads the next fifty only after showing the first page", async () => {
+  const rows = Array.from({ length: 75 }, (_, index) =>
+    record({
+      id: index.toString(16).padStart(32, "0"),
+      objective: "Item " + index,
+      status: index < 15 ? "open" : "completed",
+    }),
+  );
+  rs.mocked(api.listWork).mockImplementation(async (_, offset = 0) => ({
+    work: rows.slice(offset, offset + 50),
+  }));
+  show();
+  await screen.findByText("Show older (30 more)");
+  for (const size of [5, 10, 15, 20, 25, 35, 55, 60]) {
+    await waitFor(() =>
+      expect(document.querySelectorAll("[data-assignment-row]")).toHaveLength(
+        15 + size,
+      ),
+    );
+    if (size < 60)
+      fireEvent.click(screen.getByRole("button", { name: /Show older/ }));
+  }
+  expect(rs.mocked(api.listWork).mock.calls.map((call) => call[1])).toEqual([
+    0, 50,
+  ]);
+  expect(screen.queryByText(/Previous page|Next page|Show older/)).toBeNull();
+  expect(api.getWork).not.toHaveBeenCalled();
+});
+
+it("distinguishes a loading, failed and empty list and lets the person try again", async () => {
+  rs.mocked(api.listWork).mockRejectedValueOnce(new Error("service"));
+  show();
+  expect(
+    screen.getByRole("status", { name: "Loading the assignments" }),
+  ).toBeTruthy();
+  await screen.findByText("The assignments could not be loaded.");
+  await press("Try again");
+  await screen.findByText("No assignments yet.");
+  expect(api.listWork).toHaveBeenCalledTimes(2);
+});
+
+it("a note keeps focus and its original revision while a single confirmation is in flight", async () => {
+  let value = record({ needs_mandate_reconciliation: true });
+  rs.mocked(api.listWork).mockResolvedValue({ work: [value] });
+  rs.mocked(api.getWork).mockImplementation(async () => value);
+  let release!: (result: api.WorkRecord) => void;
+  rs.mocked(api.commandWork).mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  );
+  const view = show();
+  await open();
+  await press("Confirm it still fits");
+  const field = screen.getByRole("textbox");
+  field.focus();
+  fireEvent.change(field, { target: { value: "Still applies" } });
+  value = { ...value, revision: 2 };
+  await act(async () => {
+    await view.client.invalidateQueries();
+  });
+  expect(document.activeElement).toBe(field);
+  expect(screen.getByDisplayValue("Still applies")).toBe(field);
+  const send = screen.getByRole("dialog").querySelector("button[type=submit]")!;
+  fireEvent.click(send);
+  fireEvent.click(send);
+  expect(send.getAttribute("aria-busy")).toBe("true");
+  expect(api.commandWork).toHaveBeenCalledTimes(1);
+  expect(rs.mocked(api.commandWork).mock.calls[0]![2]).toMatchObject({
+    expected_revision: 1,
+    note: "Still applies",
+  });
+  value = record({ revision: 3 });
+  await act(async () => release(value));
+  await screen.findByText("Confirmed. The assignment can be worked on again.");
+});
+
+it("refreshes a refused withdrawal without showing server diagnostics", async () => {
+  let value = record();
+  rs.mocked(api.listWork).mockImplementation(async () => ({ work: [value] }));
+  rs.mocked(api.getWork).mockImplementation(async () => value);
+  rs.mocked(api.commandWork).mockImplementation(async () => {
+    value = record({ revision: 2, attempt: attempt({ status: "running" }) });
+    throw new api.InstanceApiError(409, "server reload", "work-changed");
+  });
+  show();
+  await open();
+  await press("Withdraw…");
+  await press("Withdraw");
+  await screen.findByText("This assignment changed while you were reading it.");
+  await screen.findByText("Nova is working on this.");
+  expect(screen.queryByText(/server reload/)).toBeNull();
+});
+
+it("a withdrawn assignment cannot be reopened while an attempt is closing", async () => {
+  const value = record({
+    status: "cancelled",
+    attempt: attempt({ status: "stopping" }),
+  });
+  current(value);
+  rs.mocked(api.workHistory).mockResolvedValue({
+    events: [
+      {
+        id: "entry",
+        action: "cancel",
+        actor_kind: "human",
+        actor_id: "alice",
+        created_at: value.created_at,
+        record: value,
+        revision: 1,
+        assignment_revision: 1,
+        note: null,
+      },
+    ],
+  });
+  show();
+  await open();
+  await screen.findByText(/Withdrawn by Kim,/);
+  expect(screen.queryByText("Reopen…")).toBeNull();
+});
+
+it.each(["owner", "shared"] as const)(
+  "shows a decision without an inline answer form for %s",
+  async (access) => {
+    const id = "a".repeat(32);
+    current(record({ status: "blocked", human_input_request_id: id }));
+    show(access === "owner" ? {} : shared);
+    await open();
+    await screen.findByText("Which route?");
+    for (const text of [
+      "Why it is needed",
+      "There are two.",
+      "What is wanted",
+      "Pick a route.",
+      "East",
+      "West",
+    ])
+      expect(screen.getByText(text)).toBeTruthy();
+    const link = screen.queryByRole("link", {
+      name: "View requests in Attention",
+    });
+    if (access === "owner")
+      expect(link?.getAttribute("href")).toBe(
+        "/workspace/attention?request=" + id,
+      );
+    else {
+      expect(link).toBeNull();
+      expect(screen.getByText("Only Kim can decide.")).toBeTruthy();
+    }
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByText("Request human input")).toBeNull();
+  },
+);
+
+it("uses the completion event for work reported without review", async () => {
+  const value = record({
+    status: "completed",
+    review_required: false,
+    review_state: "reported",
+    outcome: {
+      id: "report",
+      statement: "Five gaps",
+      sources: [],
+      evidence_revision: 1,
+    },
+  });
+  current(value);
+  rs.mocked(api.workHistory).mockResolvedValue({
+    events: [
+      {
+        id: "entry",
+        action: "attempt_settled",
+        actor_kind: "human",
+        actor_id: "alice",
+        created_at: "2026-03-10T12:00:00Z",
+        record: value,
+        revision: 1,
+        assignment_revision: 1,
+        note: null,
+      },
+    ],
+  });
+  show();
+  await open();
+  await screen.findByText(
+    "Done. Nova reported this complete on Mar 10. Nobody was asked to review it.",
+  );
+  expect(screen.getByText("Five gaps")).toBeTruthy();
+  expect(screen.queryByText("Review")).toBeNull();
 });

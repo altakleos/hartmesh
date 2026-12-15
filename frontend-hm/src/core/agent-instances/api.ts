@@ -316,6 +316,7 @@ export interface WorkRecord extends Omit<WorkAssignment, "sources"> {
     activation_id?: string;
     activation_request?: WorkActivation;
     requester_id?: string;
+    started_at?: string;
     candidate?: WorkRecord["outcome"];
     settled_at?: string | null;
     instance_generation?: number;
@@ -326,6 +327,7 @@ export interface WorkRecord extends Omit<WorkAssignment, "sources"> {
   execution_reason?: ExecutionReason | null;
   availability: "explicit_activation" | "records_only" | "unavailable";
   needs_mandate_reconciliation: boolean;
+  brief_changed_at?: string | null;
   current_contents: "not_checked";
   created_at: string;
   updated_at: string;
@@ -464,9 +466,10 @@ export function workHistory(
   work: string,
   offset = 0,
   signal?: AbortSignal,
+  limit = 50,
 ) {
   return request<{ events: WorkEvent[] }>(
-    `${workBase(instance, work)}/history?limit=50&offset=${offset}`,
+    `${workBase(instance, work)}/history?limit=${limit}&offset=${offset}`,
     { signal },
   );
 }

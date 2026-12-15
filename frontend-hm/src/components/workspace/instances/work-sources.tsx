@@ -1,3 +1,5 @@
+import { FileIcon } from "lucide-react";
+
 import type { VisibleWorkSource } from "@/core/agent-instances/api";
 import type { RefusalReader } from "@/core/agent-instances/refusals";
 import { areaContentURL } from "@/core/agent-instances/synth-files";
@@ -44,17 +46,40 @@ export function WorkSources({
 }) {
   const { t } = useI18n();
   return (
-    <ul>
+    <ul className="space-y-2">
       {sources.map((source, index) => {
         if (source.kind !== "space_file")
           return <li key={index}>{t.agentWork.unavailableSource}</li>;
         const closed = source.before_upgrade && !reader.isOwner;
         const href = closed ? null : sourceURL(instance, source);
+        const name = source.path.split("/").at(-1) ?? "";
         return (
-          <li key={index}>
-            {href ? <a href={href}>{source.path}</a> : source.path}
+          <li
+            key={index}
+            className="border-border bg-card min-w-0 rounded-lg border"
+          >
+            {href ? (
+              <a
+                className="control-target flex min-w-0 items-center gap-2 rounded-lg p-2 hover:underline"
+                href={href}
+              >
+                <FileIcon
+                  aria-hidden
+                  className="text-muted-foreground size-5 shrink-0"
+                />
+                <span className="min-w-0 wrap-anywhere">{name}</span>
+              </a>
+            ) : (
+              <p className="flex min-w-0 items-center gap-2 p-2">
+                <FileIcon
+                  aria-hidden
+                  className="text-muted-foreground size-5 shrink-0"
+                />
+                <span className="min-w-0 wrap-anywhere">{name}</span>
+              </p>
+            )}
             {closed && (
-              <span className="text-muted-foreground block text-sm">
+              <span className="text-muted-foreground block px-2 pb-2 text-sm wrap-anywhere">
                 {reader.owner === null
                   ? t.synths.work.sourceBeforeUpgradeOwnerless(reader.name)
                   : t.synths.work.sourceBeforeUpgrade(reader.owner)}

@@ -488,3 +488,60 @@ async def test_decision_locks_persisted_sources_before_instance_and_rechecks_rev
     finally:
         resume.set()
         await asyncio.gather(action, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_brief_change_date_is_only_in_owner_web_detail(work):
+    from datetime import UTC, datetime
+
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+
+    service, instance, sf = work
+    row = await delegate(service, instance)
+    target = dict(instance_id=instance.id, work_id=row["id"])
+    assert (await service.get(actor=ALICE, **target, web_detail=True))["brief_changed_at"] is None
+    when = datetime(2026, 2, 10, 3, 4, tzinfo=UTC)
+    async with sf() as session, session.begin():
+        (await session.get(AgentInstanceRow, instance.id)).brief_changed_at = when
+    assert (await service.get(actor=ALICE, **target, web_detail=True))["brief_changed_at"] == when.isoformat()
+    assert "brief_changed_at" not in await service.get(actor=BOB, **target, web_detail=True)
+    assert "brief_changed_at" not in await service.get(actor=ALICE, **target)
+
+
+@pytest.mark.asyncio
+async def test_owner_sees_actual_adoption_time_until_confirmation(work, instances):
+    from datetime import UTC, datetime
+
+    from test_agent_lifecycle import lifecycle_fixture
+
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+
+    service, instance, sf = work
+    first = await delegate(service, instance)
+    _, _, _, lifecycle, *_ = await lifecycle_fixture(instances)
+    result = await lifecycle.change(actor=ALICE, instance_id=instance.id, expected_generation=instance.generation, operation_id=operation(), action="adopt", definition=definition(soul="Review shipping documents"))
+    assert result["complete"]
+    async with sf() as session:
+        current = await session.get(AgentInstanceRow, instance.id)
+        when = current.brief_changed_at.replace(tzinfo=UTC)
+    target = dict(actor=ALICE, instance_id=instance.id, work_id=first["id"])
+    detail = await service.get(**target, web_detail=True)
+    assert detail["needs_mandate_reconciliation"]
+    assert datetime.fromisoformat(detail["brief_changed_at"]) == when
+    confirmed = await service.command(**target, request=command(detail, "reconcile_mandate", note="The documents still apply"))
+    assert not confirmed["needs_mandate_reconciliation"]
+
+
+@pytest.mark.asyncio
+async def test_owner_edits_and_withdraws_an_existing_assignment_while_paused(work):
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+
+    service, instance, sf = work
+    first = await delegate(service, instance)
+    async with sf() as session, session.begin():
+        (await session.get(AgentInstanceRow, instance.id)).status = "suspended"
+    target = dict(actor=ALICE, instance_id=instance.id, work_id=first["id"])
+    edited = await service.command(**target, request=command(first, "edit", objective="Check the revised guide"))
+    assert edited["objective"] == "Check the revised guide"
+    withdrawn = await service.command(**target, request=command(edited, "cancel"))
+    assert withdrawn["status"] == "cancelled"

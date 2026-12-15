@@ -233,6 +233,9 @@ test("a human reply starts no run; Open the assignment selects the exact assignm
     page.getByRole("button", { name: "Resume", exact: true }),
   ).toHaveCount(0);
   await expect(
-    page.getByRole("link", { name: "Open the assignment's conversation" }),
+    page.getByRole("link", {
+      name: "The assignment’s conversation Every step, read only",
+      exact: true,
+    }),
   ).toHaveAttribute("href", "/workspace/chats/work-chat");
 });

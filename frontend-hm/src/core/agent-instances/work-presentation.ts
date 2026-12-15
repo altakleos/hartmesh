@@ -40,6 +40,120 @@ export function workAttemptLabel(
     return "noResult";
   return attempt.status;
 }
+
+const rowAttemptState = {
+  starting: "working",
+  running: "working",
+  stopping: "stopping",
+  uncertain: "checking",
+  succeeded: "notRunning",
+  failed: "failed",
+  cancelled: "stopped",
+  contained: "interrupted",
+  notStarted: "failed",
+  noResult: "noResult",
+} as const satisfies Record<AttemptLabel, string>;
+
+export type AssignmentRowState =
+  | (typeof rowAttemptState)[AttemptLabel]
+  | "question"
+  | "decision"
+  | "review"
+  | "briefChanged"
+  | "notStarted"
+  | "due"
+  | "done"
+  | "withdrawn"
+  | "withdrawnClosing";
+
+export interface AssignmentRow {
+  id: string;
+  title: string;
+  state: AssignmentRowState;
+  date: string | null;
+}
+
+export function assignmentTitle(objective: string): string {
+  const line = objective.trim().split(/\r?\n/, 1)[0] ?? "";
+  const characters = Array.from(line);
+  return characters.length > 120
+    ? `${characters.slice(0, 120).join("")}…`
+    : line;
+}
+
+const inFlight = new Set<AssignmentRowState>([
+  "working",
+  "stopping",
+  "checking",
+  "withdrawnClosing",
+]);
+
+function assignmentListState(
+  record: WorkRecord,
+): Pick<AssignmentRow, "state" | "date"> {
+  const attempt = workAttemptLabel(record);
+  const runState = attempt ? rowAttemptState[attempt] : null;
+  const settled = record.attempt?.settled_at ?? null;
+  if (record.status === "cancelled")
+    return {
+      state:
+        runState && inFlight.has(runState) ? "withdrawnClosing" : "withdrawn",
+      date: null,
+    };
+  if (record.status === "completed")
+    return { state: "done", date: record.review?.accepted_at ?? settled };
+  if (record.status === "blocked")
+    return {
+      state: record.blocker?.kind === "decision" ? "decision" : "question",
+      date: null,
+    };
+  if (record.status === "submitted") return { state: "review", date: settled };
+  if (runState && inFlight.has(runState))
+    return { state: runState, date: null };
+  if (record.needs_mandate_reconciliation)
+    return { state: "briefChanged", date: null };
+  if (runState)
+    return {
+      state: runState,
+      date: runState === "notRunning" ? null : settled,
+    };
+  return record.due_at
+    ? { state: "due", date: record.due_at }
+    : { state: "notStarted", date: record.created_at };
+}
+
+function openRowRank(row: AssignmentRow): number {
+  if (inFlight.has(row.state)) return 0;
+  return row.state === "notStarted" || row.state === "due" ? 2 : 1;
+}
+
+export function groupAssignments(records: readonly WorkRecord[]) {
+  const waiting: AssignmentRow[] = [];
+  const open: AssignmentRow[] = [];
+  const done: { row: AssignmentRow; sortTime: string }[] = [];
+  for (const record of records) {
+    const row = {
+      id: record.id,
+      title: assignmentTitle(record.objective),
+      ...assignmentListState(record),
+    };
+    if (
+      row.state === "question" ||
+      row.state === "decision" ||
+      row.state === "review"
+    )
+      waiting.push(row);
+    else if (row.state === "done" || row.state === "withdrawn")
+      done.push({ row, sortTime: row.date ?? record.updated_at });
+    else open.push(row);
+  }
+  open.sort((left, right) => openRowRank(left) - openRowRank(right));
+  done.sort(
+    (left, right) => Date.parse(right.sortTime) - Date.parse(left.sortTime),
+  );
+  return { waiting, open, done: done.map(({ row }) => row) };
+}
+
 export type StopCause =
   | { kind: "plain" | "service" }
   | { kind: "stop" | "edit" | "cancel"; actor: string; at: string };

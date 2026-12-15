@@ -6,7 +6,8 @@ from app.gateway.authz import require_permission
 from app.gateway.routers.agent_instances import InstanceRoute, _service
 from app.gateway.routers.spaces import _actor
 from app.gateway.stored_sources import with_sources
-from deerflow.agent_instances.work import AgentWork
+from deerflow.agent_instances.contract import AgentConflict
+from deerflow.agent_instances.work import AgentWork, WorkRevisionConflict
 from deerflow.agent_instances.work_contract import DelegateWork, WorkCommand
 from deerflow.agent_instances.work_execution_contract import ActivateWork
 from deerflow.utils.file_io import run_file_io
@@ -88,7 +89,15 @@ async def delegate_work(instance_id: str, body: DelegateWork, request: Request):
 @require_permission("agents", "read")
 @with_sources
 async def get_work(instance_id: str, work_id: str, request: Request):
-    return await AgentWork(await _service(request)).get(actor=await _actor(request), instance_id=instance_id, work_id=work_id)
+    agents = await _service(request)
+    record = await AgentWork(agents).get(actor=await _actor(request), instance_id=instance_id, work_id=work_id, web_detail=True)
+    attempt = record.get("attempt")
+    if attempt and "started_at" in attempt and attempt["run_id"] and agents.residents is not None:
+        for item in agents.residents.attempts_in_flight():
+            if item["attempt_id"] == attempt["id"] and item["instance_id"] == instance_id and item["run_id"] == attempt["run_id"] and item["started_at"]:
+                attempt["started_at"] = item["started_at"]
+                break
+    return record
 
 
 @router.get("/{instance_id}/work/{work_id}/history")
@@ -108,7 +117,11 @@ async def command_work(instance_id: str, work_id: str, body: WorkCommand, reques
 
     work, actor = AgentWork(await _service(request)), await _actor(request)
     can_stop = await run_cancel_allowed(request)
-    result = await work.command(actor=actor, instance_id=instance_id, work_id=work_id, request=body, can_stop=can_stop)
+    try:
+        result = await work.command(actor=actor, instance_id=instance_id, work_id=work_id, request=body, can_stop=can_stop)
+    except WorkRevisionConflict as exc:
+        # The web page needs a distinct reason. Other callers retain their conflict recovery semantics.
+        raise AgentConflict(str(exc), reason="work-changed") from exc
     if can_stop and body.action in {"stop", "edit", "cancel"}:
         await dispatch_work_stop(request, work, actor=actor, instance_id=instance_id, work_id=work_id, expected_attempt_id=body.attempt_id if body.action == "stop" else None)
     return result

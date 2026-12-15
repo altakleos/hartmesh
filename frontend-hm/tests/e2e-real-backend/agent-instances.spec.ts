@@ -148,30 +148,32 @@ test("Work delegation requires separate activation, retries exactly and retains 
   });
   await detail(page, "work");
   await page
-    .getByLabel("Objective", { exact: true })
+    .getByRole("button", { name: "New assignment", exact: true })
+    .click();
+  await page
+    .getByLabel("What should be done?", { exact: true })
     .fill("Review the deployment guide");
   await page
-    .getByLabel("Success criteria", { exact: true })
+    .getByLabel("How will you know it is done?", { exact: true })
     .fill("Explain verified gaps");
   await page
-    .getByRole("button", { name: "Add assignment", exact: true })
+    .getByRole("button", { name: "Save assignment", exact: true })
     .click();
-  await page
-    .getByRole("button", { name: "Retry same request", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Work on this", exact: true }),
   ).toBeEnabled();
   expect(bodies).toHaveLength(2);
   expect(bodies[1]).toEqual(bodies[0]);
   expect(state.runs).toBe(0);
+  await page.getByRole("button", { name: "Withdraw…", exact: true }).click();
   await page
-    .getByRole("button", { name: "Withdraw assignment", exact: true })
+    .getByRole("dialog")
+    .getByRole("button", { name: "Withdraw", exact: true })
     .click();
   await expect(
     page.getByRole("button", {
-      name: "Review the deployment guide · Cancelled · Normal",
-      exact: true,
+      name: /^Review the deployment guide Withdrawn/,
     }),
   ).toBeVisible();
   expect(state.commands[0]).toMatchObject({
@@ -180,8 +182,18 @@ test("Work delegation requires separate activation, retries exactly and retains 
     expected_assignment_revision: 1,
   });
   await page.getByText("History", { exact: true }).click();
-  await expect(page.getByText(/You.*Assignment saved/)).toBeVisible();
-  await expect(page.getByText(/You.*Assignment withdrawn/)).toBeVisible();
+  await expect(
+    page
+      .getByRole("listitem")
+      .filter({ hasText: "Assignment saved" })
+      .filter({ hasText: /you/i }),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByRole("listitem")
+      .filter({ hasText: "Assignment withdrawn" })
+      .filter({ hasText: /you/i }),
+  ).toBeVisible();
   expect(state.executionStarts).toEqual([]);
   await expect(page.locator("body")).not.toContainText("Human: default");
 });

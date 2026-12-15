@@ -526,3 +526,50 @@ async def test_abandon_wins_before_original_retry_admission_and_is_reported_trut
     monkeypatch.setattr(attachments, "retire", abandon_between_preflight_and_admission)
     result = await lifecycle.change(actor=ALICE, instance_id=agent.id, expected_generation=agent.generation, operation_id=key, action="suspend")
     assert result["complete"] and result["abandoned"] and result["instance"].status == "suspended"
+
+
+@pytest.mark.asyncio
+async def test_only_completed_changes_date_the_current_brief(instances):
+    from datetime import UTC, datetime
+
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+
+    agents, _, sf, lifecycle, attachments, provider, _ = await lifecycle_fixture(instances)
+    original = definition()
+    agent = await create(agents, snapshot=original, shared_with=BOB)
+
+    async def stored():
+        async with sf() as session:
+            row = await session.get(AgentInstanceRow, agent.id)
+            return row.definition_revision, row.brief_changed_at
+
+    async def change(action, **kwargs):
+        current = await agents.get(actor=ALICE, instance_id=agent.id)
+        return await lifecycle.change(actor=ALICE, instance_id=agent.id, expected_generation=current.generation, operation_id=operation(), action=action, **kwargs)
+
+    assert await stored() == (original.revision, None)
+    other = definition(soul="Review quarterly orders")
+    start = datetime.now(UTC)
+    assert (await change("adopt", definition=other))["complete"]
+    revision, first = await stored()
+    assert revision == other.revision and start <= first.replace(tzinfo=UTC) <= datetime.now(UTC)
+    assert (await change("adopt", definition=original))["complete"]
+    revision, second = await stored()
+    assert revision == original.revision and second > first
+    for action, args in [("adopt", {"definition": original}), ("suspend", {}), ("restore", {})]:
+        assert (await change(action, **args))["complete"]
+        assert await stored() == (original.revision, second)
+
+    home = await agents.files.registry.get(actor=agent.principal, space_id=agent.home_id)
+    writer = await attachments.attach(actor=agent.principal, incarnation=operation(), resources=[ResourceMount(home.id, home.generation, "home", writable=True)])
+    provider.uncertain = True
+    pending = await change("adopt", definition=other)
+    assert not pending["complete"]
+    assert await stored() == (original.revision, second)
+    provider.uncertain = False
+    await attachments.retire(reason="lifecycle", actor=host(agent), space_id=home.id, expected_generation=home.generation, attachment_ids=[writer.id])
+    result = await lifecycle.abandon(actor=ALICE, instance_id=agent.id, expected_generation=pending["instance"].generation, operation_id=pending["operation_id"])
+    assert result["abandoned"]
+    assert await stored() == (original.revision, second)
+    await owned_by(agents, agent, BOB)
+    assert await stored() == (original.revision, second)

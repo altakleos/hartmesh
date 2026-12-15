@@ -46,8 +46,8 @@ test("synth identity and people appear in Recent chats, the header, Assignments 
   await page.keyboard.press("Escape");
   state.work = [assignment({ creator_id: "colleague" })];
   await detail(page, "work");
-  await page.getByRole("button", { name: /Review the guide ·/ }).click();
-  await expect(page.getByText(/Delegated by: Alex Rivera/)).toBeVisible();
+  await page.getByRole("button", { name: /^Review the guide / }).click();
+  await expect(page.getByText(/Given by Alex Rivera/)).toBeVisible();
   const workspace = page.getByRole("main");
   await expect(workspace.getByRole("img", avatar).first()).toHaveText("R");
   await expect(workspace.getByText("AI", { exact: true })).toHaveCount(0);

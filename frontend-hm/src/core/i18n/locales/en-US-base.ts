@@ -196,9 +196,9 @@ export function createEnUS(product: string): Translations {
       reconcile_mandate: "Confirm for the updated brief",
       accept: "Accept outcome statement",
       reconcileNeeded: (name, owner) =>
-        `${name}'s brief changed after this assignment was saved. ${owner} has to confirm that the assignment still fits before ${name} can work on it.`,
+        `${name}'s brief changed after this assignment was saved. ${owner} has to confirm that the assignment still fits before it can be worked on.`,
       reconcileNeededOwnerless: (name) =>
-        `${name}'s brief changed after this assignment was saved. Its next owner has to confirm that the assignment still fits before ${name} can work on it.`,
+        `${name}'s brief changed after this assignment was saved. Its next owner has to confirm that the assignment still fits before it can be worked on.`,
       note: "Note or response",
       input: "Supply factual input",
       decide: "Record the owner's decision",
@@ -239,14 +239,14 @@ export function createEnUS(product: string): Translations {
       stoppedByWithdraw: (person) =>
         `Stopped because ${person} withdrew the assignment.`,
       stoppedByService: (name) =>
-        `Stopped because the service was restarted or maintained. What ${name} had done is kept in ${name}'s files. Press Resume to continue.`,
+        `Stopped because the service was restarted or maintained. What ${name} had done is kept in its files. Press Resume to continue.`,
       stoppedPlain: "Stopped. Press Resume to continue.",
       uncertainWaiting: (name) =>
         `${name}'s last step did not report back. ${name}'s workspace will be closed when ${name}'s other work finishes; this assignment can be resumed after that.`,
       attemptFailed: (name, support) =>
         `${name} stopped working on this because of an error. Press Resume to try again; if this keeps happening, ask ${support}.`,
       endedWithoutReport: (name) =>
-        `${name} stopped without reporting a result or asking a question on this assignment. What ${name} wrote last is in the conversation. If ${name} asked something there, answer in the conversation or edit the assignment first. Then press Resume.`,
+        `${name} stopped without reporting a result or asking a question. What it wrote last is in the assignment’s conversation. If it asked something there, edit the assignment to say so. Then press Resume.`,
       recoverActivationNote: "This does not start the work a second time.",
       advanced: "Advanced",
       latest: "(latest)",
@@ -308,7 +308,7 @@ export function createEnUS(product: string): Translations {
       },
       contained: {
         containerAbsent: (name) =>
-          `${name}'s workspace stopped unexpectedly while ${name} was working on this.`,
+          `${name}'s workspace stopped unexpectedly while it was working on this.`,
         runOrphaned: (name) =>
           `The service restarted while ${name} was working on this.`,
         runNeverStarted: (name) =>
@@ -316,22 +316,21 @@ export function createEnUS(product: string): Translations {
         startFailed: (name, support) =>
           `${name}'s workspace could not start, so no work was done. Press Resume to try again; if this keeps happening, ask ${support}.`,
         outcomeUncertain: (name) =>
-          `${name}'s last step did not report back, so ${name}'s workspace was closed to keep the files safe. Check the files before you continue.`,
+          `${name}'s last step did not report back, so its workspace was closed to keep the files safe. Check the files before you continue.`,
         idle: (name) =>
-          `${name} did not finish this, and ${name}'s workspace closed after a period without activity.`,
+          `${name} did not finish this, and its workspace closed after a period without activity.`,
         lifecycle: (name) =>
-          `${name}'s owner paused ${name} or changed its brief while ${name} was working on this, which stopped this work.`,
+          `${name}'s owner paused it or changed its brief while it was working on this, which stopped this work.`,
         storageRecovery: (name) =>
           `${name}'s workspace closed during this assignment. Check the files before continuing.`,
         operator: (name, provider) =>
-          `${name}'s workspace was closed for maintenance${provider ? ` by ${provider}` : ""} while ${provider ? name : "it"} was working on this.`,
+          `${name}'s workspace was closed for maintenance${provider ? ` by ${provider}` : ""} while it was working on this.`,
         hostReplaced: (name) =>
-          `The service moved to a new server while ${name} was working on this. ${name}'s files are as of the last backup; check the files before you continue.`,
+          `The service moved to a new server while ${name} was working on this. Its files are as of the last backup; check the files before you continue.`,
         unknown: (name) => `${name}'s work on this was interrupted.`,
-        kept: (name) =>
-          `What ${name} had done is kept in ${name}'s files; nothing was submitted for review.`,
-        candidate: (name) =>
-          `${name} had written a completion report before this happened; the report was not submitted. Press Resume so ${name} can check the work and report again.`,
+        kept: "What it had done is kept in its files; nothing was submitted for review.",
+        candidate:
+          "It had written a completion report before this happened; the report was not submitted. Press Resume so it can check the work and report again.",
       },
     },
     sandboxNetwork: {

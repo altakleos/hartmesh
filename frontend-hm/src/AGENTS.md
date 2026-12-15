@@ -242,15 +242,15 @@ conversation. Senders come from the Gateway's stamp (`senderOf`), so nobody edit
 another person's message. Branching, adding people and leaving follow the conversation's kind.
 A line about an added person is placed by time and is no message.
 
-Work controls separate delegation, explicit activation and review. Everyone with access
+Work routes select list, detail, form or history. Anyone with access
 delegates, starts and resumes; the owner changes assignments, answers questions and reviews
-exact statements; the requester or the owner stops an attempt. Sources are chosen from the
-library, the assignments and Shared (`work-sources.tsx`). An attempt's conversation is a link
+exact statements; the requester or the owner stops an attempt. Pick library files by name, keep existing
+references. Link the attempt's conversation
 only while `conversation_readable` holds. Retain uncertain mutation bodies/IDs, retire actions on account/permission changes,
 and capture revisions for drafts and acknowledgements. Source projections carry
 read-only availability metadata: strip it from command DTOs and require explicit
 consent before replacing unavailable references. Definition policy settings do not
-change an existing synth until its owner saves the brief. Activation requires current
+change a synth until adoption. Only date confirmations from `brief_changed_at`. Activation requires current
 access plus run/agent ceilings and names no conversation. Preserve the activation
 identity across unknown replies; receipt recovery never changes the bound thread.
 Unresolved attempts prohibit replacement. Polling preserves captured draft/review

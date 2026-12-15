@@ -16,11 +16,7 @@ import {
   WorkActivationRefusal,
   type WorkActivationProps,
 } from "@/components/workspace/instances/work-activation";
-import {
-  filesFull,
-  pausedRefusal,
-  type RefusalReader,
-} from "@/core/agent-instances/refusals";
+import { filesFull, type RefusalReader } from "@/core/agent-instances/refusals";
 import { enUS } from "@/core/i18n/locales/en-US";
 
 import { workInstance, workRecord } from "../../../fixtures/agent-work";
@@ -96,16 +92,29 @@ test("a full-files refusal says what each reader can do", () => {
   expect(new Set(texts).size).toBe(3);
   expect(texts[1]).toContain("Casey");
 });
-test("a paused synth keeps a disabled start button with its explanation", () => {
-  for (const reader of [owner, other, ownerless]) {
+test("a paused synth explains the pause and has no start button", () => {
+  for (const [reader, explanation] of [
+    [
+      owner,
+      "Researcher is paused. Its assignments cannot start or change until you resume it.",
+    ],
+    [
+      other,
+      "Researcher is paused, so its assignments cannot start or change until Casey resumes it.",
+    ],
+    [
+      ownerless,
+      "Researcher has no owner. Its questions wait for the next owner.",
+    ],
+  ] as const) {
     const view = renderSynth(
       ui(options({ reader, instance: workInstance({ status: "suspended" }) })),
     );
-    expect(button().disabled).toBe(true);
-    expect(
-      document.getElementById(button().getAttribute("aria-describedby")!)
-        ?.textContent,
-    ).toBe(pausedRefusal(enUS, reader));
+    expect(screen.queryByRole("button", { name: "Work on this" })).toBeNull();
+    expect(screen.getByText(explanation)).toBeTruthy();
+    expect(!!screen.queryByRole("link", { name: "Open its page" })).toBe(
+      reader.isOwner,
+    );
     view.unmount();
   }
 });
@@ -144,7 +153,16 @@ test("capacity names visible running work and announces a freed slot until the p
   expect(
     screen.getByText(/Reviewer is working on “Check guide”.*by Jordan/),
   ).toBeTruthy();
-  expect(button().disabled).toBe(true);
+  expect(button().disabled).toBe(false);
+  expect(button().getAttribute("aria-disabled")).toBe("true");
+  expect(
+    document.getElementById(button().getAttribute("aria-describedby")!)
+      ?.textContent,
+  ).toBe(copy.workLimit.one);
+  button().focus();
+  expect(document.activeElement).toBe(button());
+  fireEvent.click(button());
+  expect(props.activate).not.toHaveBeenCalled();
   view.show(
     ui({ ...props, capacity: { ...capacity, in_use: 0, running: [] } }),
   );
@@ -153,7 +171,7 @@ test("capacity names visible running work and announces a freed slot until the p
   expect(props.activate).toHaveBeenCalledOnce();
   expect(screen.queryByText(copy.workLimit.free("Researcher"))).toBeNull();
 });
-test("only permissions, or an unresolved or settled assignment, remove the control", () => {
+test("permissions, an unresolved attempt, or a settled assignment remove the start control", () => {
   const props = options();
   const view = renderSynth(ui({ ...props, allowed: false }));
   expect(screen.queryByRole("button")).toBeNull();
