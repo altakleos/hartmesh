@@ -25,6 +25,9 @@ rs.mock("@/core/i18n/hooks", () => ({
 rs.mock("@/components/workspace/person-name", () => ({
   usePersonNames: () => new Map(),
 }));
+rs.mock("@/core/auth/AuthProvider", () => ({
+  useAuth: () => ({ user: { id: "reader", role: "user" } }),
+}));
 rs.mock("@/core/features", () => ({
   useBranding: () => ({ administrator: false }),
   useStorage: () => ({
