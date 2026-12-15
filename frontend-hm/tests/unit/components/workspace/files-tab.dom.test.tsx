@@ -143,11 +143,14 @@ function show(
     update: (current: Partial<SynthDetail>) => view.show(ui(current)),
   };
 }
-const list = async () => screen.findByRole("list", { name: "Nova" });
+const list = async () => screen.findByRole("list", { name: "Library" });
 async function more(name: string) {
-  fireEvent.click(
-    await screen.findByRole("button", { name: `More actions for ${name}` }),
-  );
+  fireEvent.click(await screen.findByRole("link", { name }));
+  expect(
+    (await screen.findByRole<HTMLButtonElement>("button", { name: "Download" }))
+      .disabled,
+  ).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "More" }));
   return within(screen.getByRole("dialog", { name }));
 }
 const actionsOf = async (name: string) =>
@@ -223,37 +226,42 @@ afterEach(() => {
 test("everyone with access reads the library, and only its owner changes it", async () => {
   const view = show(shared);
   await list();
-  expect(screen.getByText(copy.library.note("Nova"))).toBeDefined();
-  expect(screen.queryByText(copy.library.ownerNote)).toBeNull();
-  for (const name of ["Upload", "New folder"])
+  expect(
+    screen.getByText(copy.library.readerNote("Nova", "Kim")),
+  ).toBeDefined();
+  expect(screen.queryByText(copy.library.note("Nova"))).toBeNull();
+  for (const name of ["Add", "Upload files", "New folder"])
     expect(screen.queryByRole("button", { name })).toBeNull();
   expect(await actionsOf("note.txt")).toEqual([
-    "Download",
+    "Copy the text",
     copy.library.copyToConversation,
     copy.files.copyToMyFiles,
   ]);
   view.unmount();
   show();
   await list();
-  expect(screen.getByText(copy.library.ownerNote)).toBeDefined();
-  for (const name of ["Upload", "New folder"])
+  expect(screen.getByText(copy.library.note("Nova"))).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  for (const name of [/Upload files/, "New folder"])
     expect(screen.getByRole("button", { name })).toBeDefined();
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   expect(await actionsOf("note.txt")).toEqual([
-    "Download",
+    "Copy the text",
     copy.library.copyToConversation,
     copy.files.copyToMyFiles,
-    "Rename",
-    words.move,
-    "Delete",
+    "Edit",
+    "Rename…",
+    "Move…",
+    "Delete…",
   ]);
 });
 test("the library of a private synth says nothing about other people", async () => {
   show({ sharing: "private", shared_count: 0 });
   await list();
   expect(screen.queryByText(copy.library.note("Nova"))).toBeNull();
-  expect(screen.queryByText(copy.library.ownerNote)).toBeNull();
+  expect(screen.queryByText(copy.library.note("Nova"))).toBeNull();
 });
-test("each file says who saved it and from where, or that the synth made it", async () => {
+test("each source shows the kind, saver or synth and one day", async () => {
   const saved = (source_kind: string | null) => ({
     saved_by: "kim",
     saved_at: "2026-11-01T10:00:00Z",
@@ -269,14 +277,14 @@ test("each file says who saved it and from where, or that the synth made it", as
   );
   show(shared);
   await list();
-  for (const line of [
-    copy.library.savedFromConversation("Kim", "Nov 1, 2026"),
-    copy.library.savedFromAssignment("Kim", "Nov 1, 2026"),
-    copy.library.savedFromBeforeUpgrade("Kim", "Nov 1, 2026"),
-    copy.library.addedBy("Kim", "Nov 1, 2026"),
-    copy.library.madeBy("Nova", "Nov 2, 2026"),
-  ])
-    expect(screen.getByText(line)).toBeDefined();
+  for (const n of ["a.txt", "b.txt", "c.txt", "d.txt"]) {
+    expect(screen.getByRole("link", { name: n }).textContent).toMatch(
+      /Text document · Saved by Kim · Nov 2/,
+    );
+  }
+  expect(screen.getByRole("link", { name: "e.txt" }).textContent).toMatch(
+    /Text document · Made by Nova · Nov 2/,
+  );
   expect(screen.queryByText(".hidden")).toBeNull();
 });
 test("an empty library says what will appear there", async () => {
@@ -292,15 +300,14 @@ test("a person deletes a file they saved themselves and no other", async () => {
   routes[`POST ${BASE}/library/remove-mine`] = () =>
     Response.json({ complete: true, path: "library/mine.txt" });
   show(shared);
-  expect(await actionsOf("theirs.txt")).not.toContain("Delete");
+  expect(await actionsOf("theirs.txt")).not.toContain("Delete…");
   fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   const menu = await more("mine.txt");
-  fireEvent.click(menu.getByRole("button", { name: "Delete" }));
+  fireEvent.click(menu.getByRole("button", { name: "Delete…" }));
   fireEvent.click(
-    within(await screen.findByRole("dialog", { name: "Delete" })).getByRole(
-      "button",
-      { name: "Delete" },
-    ),
+    within(
+      await screen.findByRole("dialog", { name: "Delete this file?" }),
+    ).getByRole("button", { name: "Delete" }),
   );
   await waitFor(() =>
     expect(calls(`POST ${BASE}/library/remove-mine`)).toHaveLength(1),
@@ -314,12 +321,11 @@ test("a person deletes a file they saved themselves and no other", async () => {
 test("the owner's delete uses the owner's own route", async () => {
   show();
   const menu = await more("note.txt");
-  fireEvent.click(menu.getByRole("button", { name: "Delete" }));
+  fireEvent.click(menu.getByRole("button", { name: "Delete…" }));
   fireEvent.click(
-    within(await screen.findByRole("dialog", { name: "Delete" })).getByRole(
-      "button",
-      { name: "Delete" },
-    ),
+    within(
+      await screen.findByRole("dialog", { name: "Delete this file?" }),
+    ).getByRole("button", { name: "Delete" }),
   );
   await waitFor(() =>
     expect(transfers.changeAgentFile).toHaveBeenCalledTimes(1),
@@ -380,12 +386,15 @@ test("while paused nobody changes the library, and reading goes on", async () =>
     screen.getByText(copy.refusals["synth-paused"]("Nova", "Kim")),
   ).toBeDefined();
   const menu = await more("mine.txt");
-  for (const name of [copy.library.copyToConversation, "Delete"])
+  for (const name of [copy.library.copyToConversation, "Delete…"])
     expect(menu.getByRole<HTMLButtonElement>("button", { name }).disabled).toBe(
       true,
     );
   expect(
-    menu.getByRole<HTMLButtonElement>("button", { name: "Download" }).disabled,
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: "Download",
+      hidden: true,
+    }).disabled,
   ).toBe(false);
 });
 
@@ -425,6 +434,7 @@ test("earlier files and whole folders are saved to the library or deleted", asyn
     Response.json({ complete: true, path: "reports" });
   show({ before_upgrade: true }, "before-upgrade");
   await screen.findByRole("button", { name: "reports/" });
+  expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
   expect(screen.getByRole("button", { name: ".settings/" })).toBeDefined();
   expect(screen.getByText(copy.files.beforeUpgradeNote("Nova"))).toBeDefined();
   const row = within(
@@ -472,10 +482,23 @@ const row = {
   updated_at: "2026-11-01T10:00:00Z",
 };
 async function openPlanning(change: Partial<SynthDetail> = {}) {
+  history.replaceState(
+    null,
+    "",
+    "/workspace/instances?tab=files&place=conversations",
+  );
+  const before = calls("GET " + CONVERSATION).length;
   routes[CONVERSATIONS] = () => Response.json({ conversations: [row] });
   const view = show(change, "conversations");
-  fireEvent.click(await screen.findByRole("button", { name: "Planning" }));
+  const planning = await screen.findByRole("button", { name: "Planning" });
+  expect(planning.textContent).toMatch(/PlanningNov 1/);
+  expect(calls("GET " + CONVERSATION)).toHaveLength(before);
+  fireEvent.click(planning);
   return view;
+}
+async function draftMenu() {
+  fireEvent.click(await screen.findByRole("button", { name: "draft.md" }));
+  fireEvent.click(await screen.findByRole("button", { name: "More" }));
 }
 test("a person sees the files of the conversations they are in, and who else does", async () => {
   routes[`GET ${CONVERSATION}`] = listing(
@@ -484,19 +507,25 @@ test("a person sees the files of the conversations they are in, and who else doe
     file(".cache"),
   );
   await openPlanning(shared);
-  expect(
-    screen.getByText(copy.library.conversationsNote("Nova")),
-  ).toBeDefined();
-  const link = await screen.findByRole("link", { name: "draft.md" });
-  expect(link.getAttribute("href")).toBe(
-    `${CONVERSATION}/content?path=draft.md`,
+  expect(screen.getByText(copy.library.conversationNote)).toBeDefined();
+  expect(await screen.findByRole("button", { name: "draft.md" })).toBeDefined();
+  expect(screen.queryByRole("link", { name: "draft.md" })).toBeNull();
+  await draftMenu();
+  await waitFor(() =>
+    expect(
+      calls("GET " + CONVERSATION + "/content")[0]?.url.searchParams.get(
+        "path",
+      ),
+    ).toBe("draft.md"),
   );
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  fireEvent.click(screen.getByRole("button", { name: "Close this file" }));
   expect(screen.queryByText(/\.cache/)).toBeNull();
   const outputs = within(
-    screen.getByRole("button", { name: "outputs/" }).closest("li")!,
+    screen.getByRole("button", { name: "Made by Nova" }).closest("li")!,
   );
   expect(outputs.queryByRole("button", { name: "Delete" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "outputs/" }));
+  fireEvent.click(screen.getByRole("button", { name: "Made by Nova" }));
   await waitFor(() =>
     expect(
       calls(`GET ${CONVERSATION}`).at(-1)!.url.searchParams.get("path"),
@@ -513,19 +542,23 @@ test("saving to the library asks first on a shared synth and not on a private on
       saved_at: "2026-11-02T10:00:00Z",
     });
   const view = await openPlanning(shared);
-  const save = { name: copy.files.saveToLibrary };
+  await draftMenu();
+  const save = { name: copy.library.saveLibrary };
   fireEvent.click(await screen.findByRole("button", save));
   const ask = within(screen.getByRole("dialog"));
   expect(ask.getByText(copy.files.saveTitle("draft.md", "Nova"))).toBeDefined();
   expect(ask.getByText(copy.files.saveBody("Nova"))).toBeDefined();
   expect(calls(route)).toHaveLength(0);
-  fireEvent.click(ask.getByRole("button", save));
+  fireEvent.click(ask.getByRole("button", { name: copy.files.saveToLibrary }));
   await waitFor(() => expect(calls(route)).toHaveLength(1));
   view.unmount();
   await openPlanning({ sharing: "private", shared_count: 0 });
+  await draftMenu();
   expect(screen.queryByText(copy.library.conversationsNote("Nova"))).toBeNull();
   fireEvent.click(await screen.findByRole("button", save));
-  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(
+    screen.queryByText(copy.files.saveTitle("draft.md", "Nova")),
+  ).toBeNull();
   await waitFor(() => expect(calls(route)).toHaveLength(2));
 });
 test.each(["storage-unavailable", "space-not-assigned"])(
@@ -535,8 +568,9 @@ test.each(["storage-unavailable", "space-not-assigned"])(
     routes[`POST ${CONVERSATION}/save-to-library`] = () =>
       refused(409, "execution-unavailable", { execution_reason: reason });
     await openPlanning({ sharing: "private", shared_count: 0 });
+    await draftMenu();
     fireEvent.click(
-      await screen.findByRole("button", { name: copy.files.saveToLibrary }),
+      await screen.findByRole("button", { name: copy.library.saveLibrary }),
     );
     await screen.findByText("Couldn't save draft.md to the library right now.");
     expect(screen.queryByText(enUS.sidebar.synthsUnavailable)).toBeNull();
@@ -549,8 +583,9 @@ test("a save whose answer was lost is sent again as the same request", async () 
     throw new TypeError("lost");
   };
   await openPlanning({ sharing: "private", shared_count: 0 });
+  await draftMenu();
   const save = await screen.findByRole("button", {
-    name: copy.files.saveToLibrary,
+    name: copy.library.saveLibrary,
   });
   fireEvent.click(save);
   await screen.findByText(words.actionFailed);
@@ -607,6 +642,7 @@ test("a conversation's file is deleted or copied to My files", async () => {
     Response.json({ complete: true, path: "draft.md" });
   routes[MINE] = () => Response.json({ name: "draft.md" });
   await openPlanning();
+  await draftMenu();
   fireEvent.click(
     await screen.findByRole("button", { name: copy.files.copyToMyFiles }),
   );
@@ -620,9 +656,12 @@ test("a conversation's file is deleted or copied to My files", async () => {
       },
     }),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-  expect(screen.getByText(copy.files.deleteTitle("draft.md"))).toBeDefined();
-  expect(screen.getByText(copy.files.deleteBody)).toBeDefined();
+  fireEvent.click(await screen.findByRole("button", { name: "More" }));
+  fireEvent.click(screen.getByRole("button", { name: copy.library.remove }));
+  expect(screen.getByText(copy.library.deleteTitle)).toBeDefined();
+  expect(
+    screen.getByText("draft.md · " + copy.library.deleteConversation),
+  ).toBeDefined();
   fireEvent.click(
     within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }),
   );
@@ -655,8 +694,9 @@ test.each([
   routes[`GET ${CONVERSATION}`] = listing(file("draft.md"));
   routes[`POST ${CONVERSATION}/save-to-library`] = () => refused(409, reason);
   await openPlanning({ sharing: "private", shared_count: 0 });
+  await draftMenu();
   fireEvent.click(
-    await screen.findByRole("button", { name: copy.files.saveToLibrary }),
+    await screen.findByRole("button", { name: copy.library.saveLibrary }),
   );
   await screen.findByText(text);
   expect(document.body.textContent).not.toContain("DIAGNOSTIC");
@@ -679,7 +719,7 @@ test.each([
     show(change, place);
     await screen.findByText(BUSY);
     expect(screen.queryByRole("button", { name: "Upload" })).toBeNull();
-    expect(screen.queryByRole("list", { name: "Nova" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "nested" })).toBeNull();
   },
 );
 test("a conversation's and an assignment's files say so too", async () => {
@@ -807,7 +847,7 @@ test("the list comes back by itself when the files can be used again", async () 
   };
   show();
   await screen.findByText(BUSY);
-  await screen.findByRole("button", { name: "note.txt" }, { timeout: 4500 });
+  await screen.findByRole("link", { name: "note.txt" }, { timeout: 4500 });
   expect(document.body.textContent).not.toContain("DIAGNOSTIC");
 });
 
@@ -947,6 +987,7 @@ test("a busy new folder keeps its original ID across manual checks and never res
     return Response.json(answers.shift());
   });
   show();
+  fireEvent.click(await screen.findByRole("button", { name: "Add" }));
   fireEvent.click(await screen.findByRole("button", { name: "New folder" }));
   fireEvent.change(screen.getByLabelText("Folder name"), {
     target: { value: "renamed.txt" },
@@ -964,81 +1005,75 @@ test("a busy new folder keeps its original ID across manual checks and never res
     expect(url).toContain(`/home/operations/${actions[0]![1].operation_id}`);
 });
 async function edit(text: string) {
-  fireEvent.click(await screen.findByRole("button", { name: "note.txt" }));
-  fireEvent.change(await screen.findByLabelText("File contents"), {
+  const menu = await more("note.txt");
+  fireEvent.click(menu.getByRole("button", { name: "Edit" }));
+  fireEvent.change(await screen.findByLabelText("Text of note.txt"), {
     target: { value: text },
   });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
 }
 const draft = () =>
-  screen.getByLabelText<HTMLTextAreaElement>("File contents").value;
-test("a changed-file refusal keeps the draft, and reloading uses the newly read revision", async () => {
+  screen.getByLabelText<HTMLTextAreaElement>("Text of note.txt").value;
+test("a changed-file refusal keeps the draft, and a copy never overwrites the changed file", async () => {
   rs.mocked(transfers.putAgentFile).mockRejectedValueOnce(
     new InstanceApiError(409, "private", "file-changed"),
   );
   show();
   await edit("my draft");
-  await screen.findByText(words.fileChanged);
+  await screen.findByText(copy.library.conflict);
   expect(draft()).toBe("my draft");
   expect(
     rs.mocked(transfers.putAgentFile).mock.calls[0]![4]?.expectedSha256,
   ).toBe("old-revision");
-  routes[TEXT] = () =>
-    Response.json({
-      text: "someone else's version",
-      sha256: "new-revision",
-      concurrency: "sha256",
-    });
-  fireEvent.click(
-    within(screen.getByRole("dialog")).getByRole("button", { name: "Refresh" }),
-  );
-  await waitFor(() => expect(calls(TEXT)).toHaveLength(2));
-  expect(draft()).toBe("my draft");
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  rs.mocked(transfers.putAgentFile).mockResolvedValueOnce({
+    path: "note (Copy).txt",
+    size: 8,
+    sha256: "new-revision",
+    deduplicated: false,
+  });
+  fireEvent.click(screen.getByRole("button", { name: copy.library.saveCopy }));
   await waitFor(() => expect(transfers.putAgentFile).toHaveBeenCalledTimes(2));
-  expect(
-    rs.mocked(transfers.putAgentFile).mock.calls[1]![4]?.expectedSha256,
-  ).toBe("new-revision");
+  const second = rs.mocked(transfers.putAgentFile).mock.calls[1]!;
+  expect(second[1]).toBe("note (Copy).txt");
+  expect(second[4]?.expectedSha256).toBeUndefined();
+  expect(second[2].size).toBe(8);
 });
 test("a person it is shared with reads a text file and cannot change it", async () => {
+  routes[TEXT.replace("/text", "/content")] = () => new Response("hello");
   show(shared);
-  fireEvent.click(await screen.findByRole("button", { name: "note.txt" }));
-  expect(
-    (await screen.findByLabelText<HTMLTextAreaElement>("File contents"))
-      .readOnly,
-  ).toBe(true);
+  fireEvent.click(await screen.findByRole("link", { name: "note.txt" }));
+  await screen.findByText("hello");
+  fireEvent.click(screen.getByRole("button", { name: "More" }));
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
 });
 test("a file that is no text gives fixed download guidance", async () => {
-  routes[TEXT] = () =>
-    Response.json({ detail: "private decoder traceback" }, { status: 415 });
+  routes[FOLDER] = listing(file("note.bin"));
   show();
-  fireEvent.click(await screen.findByRole("button", { name: "note.txt" }));
-  await screen.findByText(
-    "Binary and unsupported text files can be downloaded.",
-  );
+  fireEvent.click(await screen.findByRole("link", { name: "note.bin" }));
+  await screen.findByText("This file cannot be shown here.");
+  await screen.findByText("Download it to open it on this device.");
   expect(screen.queryByText("private decoder traceback")).toBeNull();
-  expect(screen.queryByLabelText("File contents")).toBeNull();
+  expect(screen.queryByLabelText("Text of note.bin")).toBeNull();
 });
-
 // Addresses -----------------------------------------------------------------
 
 test("an address of a folder opens it, and a refused one says it is not there", async () => {
   routes[FOLDER] = listing(file("reports/nested/note.txt"));
   const view = show({}, "library", "reports/nested");
-  await list();
+  await screen.findByRole("list", { name: "nested" });
   expect(calls(FOLDER)[0]!.url.searchParams.get("path")).toBe("reports/nested");
   view.unmount();
   routes[FOLDER] = () => refused(404, "not-found");
   show({}, "library", "reports/nested");
   await screen.findByRole("alert");
-  expect(screen.queryByRole("list", { name: "Nova" })).toBeNull();
+  expect(screen.queryByRole("list", { name: "nested" })).toBeNull();
   expect(transfers.putAgentFile).not.toHaveBeenCalled();
 });
 test.each([
   ["busy", BUSY],
-  ["failed listing", words.listFailed("Nova")],
-  ["failed discovery", words.listFailed("Nova")],
+  ["failed listing", copy.library.failed("Nova")],
+  ["failed discovery", copy.library.failed("Nova")],
   ["pending discovery", enUS.common.loading],
 ] as const)("Locations stays usable during %s", async (condition, text) => {
   if (condition === "failed discovery") state.protocol.isError = true;
@@ -1071,4 +1106,22 @@ test.each([
     ]),
   );
   expect(screen.queryByRole("button", { name: "Upload" })).toBeNull();
+});
+
+test("the library uses a current link, a single Add action and a read-first file page", async () => {
+  show();
+  const row = await screen.findByRole("link", { name: "note.txt" });
+  expect(
+    screen.getByRole("link", { name: "Library" }).getAttribute("aria-current"),
+  ).toBe("page");
+  expect(screen.queryByRole("tab")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Add" })).toBeDefined();
+  fireEvent.click(row);
+  await screen.findByRole("heading", { name: "note.txt" });
+  expect(
+    screen.queryByRole("textbox", { name: "Text of note.txt" }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "More" }));
+  expect(await screen.findByRole("button", { name: "Edit" })).toBeDefined();
 });

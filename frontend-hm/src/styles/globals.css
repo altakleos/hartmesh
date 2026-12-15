@@ -721,6 +721,14 @@ html:not([data-keyboard-focus])
   scroll-padding-block: 64px 72px;
 }
 
+/* The editor is a page. Keep the dialog's focus and history behavior. */
+[data-slot="dialog-content"].library-editor {
+  height: calc(100dvh - var(--notice-space, 0px));
+  max-height: none;
+  border-radius: 0;
+  padding-inline: max(var(--dialog-padding), (100% - 46rem) / 2);
+}
+
 [data-slot="dialog-content"].settings-navigation {
   height: calc(100dvh - 24px - var(--notice-space, 0px));
 }

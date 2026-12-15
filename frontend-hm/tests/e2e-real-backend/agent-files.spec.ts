@@ -55,17 +55,21 @@ test("a library file says who put it there, and a conversation's file is saved t
   state.files.push(storedFile("report.txt"));
   state.conversationFiles.push(storedFile("draft.txt"));
   await detail(page, "files");
-  await expect(page.getByText(/^Made by Researcher, /)).toBeVisible();
+  await expect(page.getByText(/Made by Researcher · /)).toBeVisible();
   await page
     .getByRole("link", { name: copy.library.myConversations, exact: true })
     .click();
   await page
     .getByRole("button", { name: "Guide discussion", exact: true })
     .click();
+  await page.getByRole("button", { name: "draft.txt", exact: true }).click();
+  await page.locator("[data-file-more]").click();
   await page
-    .getByRole("button", { name: copy.files.saveToLibrary, exact: true })
+    .getByRole("button", { name: copy.library.saveLibrary, exact: true })
     .click();
-  const dialog = page.getByRole("dialog");
+  const dialog = page.getByRole("dialog", {
+    name: copy.files.saveTitle("draft.txt", "Researcher"),
+  });
   await expect(
     dialog.getByText(copy.files.saveTitle("draft.txt", "Researcher")),
   ).toBeVisible();
@@ -75,15 +79,14 @@ test("a library file says who put it there, and a conversation's file is saved t
     .click();
   await expect(page.getByText(copy.files.saved("draft.txt"))).toBeVisible();
   expect(state.saved).toEqual([{ path: "draft.txt" }]);
+  await page.getByRole("button", { name: "Close this file" }).click();
   await page
     .getByRole("link", { name: copy.library.switch, exact: true })
     .click();
   await expect(
-    page.getByRole("button", { name: "draft.txt", exact: true }),
+    page.getByRole("link", { name: "draft.txt", exact: true }),
   ).toBeVisible();
-  await expect(
-    page.getByText(/^Saved by you from a conversation, /i),
-  ).toBeVisible();
+  await expect(page.getByText(/Saved by you · /i)).toBeVisible();
 });
 
 test("while the earlier files are being moved the owner accepts a pending change and the list comes back", async ({
@@ -124,7 +127,7 @@ test("while the earlier files are being moved the owner accepts a pending change
   moving = false;
   await dialog.getByRole("button", accept).click();
   await expect(
-    page.getByRole("button", { name: "report.txt", exact: true }),
+    page.getByRole("link", { name: "report.txt", exact: true }),
   ).toBeVisible();
   expect(state.recovery).toEqual([]);
 });

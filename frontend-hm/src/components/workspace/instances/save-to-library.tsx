@@ -35,6 +35,7 @@ export function SaveToLibraryButton({
   reader,
   disabled = false,
   saved,
+  inFileMenu = false,
 }: {
   area: FileArea;
   path: string;
@@ -43,6 +44,7 @@ export function SaveToLibraryButton({
   reader: RefusalReader;
   disabled?: boolean;
   saved?: () => void;
+  inFileMenu?: boolean;
 }) {
   const { t } = useI18n();
   const copy = t.synths.files;
@@ -103,7 +105,7 @@ export function SaveToLibraryButton({
           else void save();
         }}
       >
-        {copy.saveToLibrary}
+        {inFileMenu ? t.synths.library.saveLibrary : copy.saveToLibrary}
       </Button>
       {!asking && refusal}
       <Dialog

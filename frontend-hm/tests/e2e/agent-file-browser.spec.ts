@@ -108,6 +108,7 @@ test("discovery pages past synths whose files do not open and the selected one u
     return route.fulfill({ status: 404 });
   });
   await page.goto("/workspace/files");
+  await expect(page.getByRole("searchbox")).toBeVisible();
   const synths = page.getByRole("tab", { name: "Synths", exact: true });
   await synths.click();
   await expect(synths).toHaveAttribute("aria-selected", "true");
@@ -122,22 +123,21 @@ test("discovery pages past synths whose files do not open and the selected one u
   );
   await researcher.click();
   await expect(page).toHaveURL(new RegExp("instance=" + AGENT_ID));
-  await page.getByRole("button", { name: "outputs", exact: true }).click();
-  await page.getByRole("button", { name: "nested", exact: true }).click();
+  await page.getByRole("link", { name: "outputs", exact: true }).click();
+  await page.getByRole("link", { name: "nested", exact: true }).click();
   await expect(page).toHaveURL(/folder=outputs%2Fnested/);
-  await page.getByRole("button", { name: "answer.txt", exact: true }).click();
-  await expect(
-    page.getByRole("textbox", { name: "File contents" }),
-  ).toHaveValue("reader-safe");
+  await page.getByRole("link", { name: "answer.txt", exact: true }).click();
+  await expect(page.getByText("reader-safe")).toBeVisible();
   expect(network).toContain(
     "/api/file-browser/v1/agents/" +
       AGENT_ID +
-      "/text?outputs/nested/answer.txt",
+      "/content?outputs/nested/answer.txt",
+  );
+  await page.locator("[data-file-more]").click();
+  await expect(page.getByRole("button", { name: /Rename|Delete/ })).toHaveCount(
+    0,
   );
   await page.keyboard.press("Escape");
-  await page
-    .getByRole("button", { name: "More actions for answer.txt" })
-    .click();
   const request = page.waitForRequest((r) =>
     r
       .url()
@@ -220,6 +220,8 @@ for (const scenario of ["denied", "offline", "retired account"] as const) {
           },
         });
       if (url.pathname.endsWith("/content")) {
+        if (!url.searchParams.has("download"))
+          return route.fulfill({ body: "preview", contentType: "text/plain" });
         reads.push(url.searchParams.get("path")!);
         if (scenario === "retired account") {
           await held;
@@ -240,10 +242,8 @@ for (const scenario of ["denied", "offline", "retired account"] as const) {
     await page.goto(
       "/workspace/instances?instance=" + AGENT_ID + "&tab=files&view=browser",
     );
-    await page
-      .getByRole("button", { name: "More actions for report.txt" })
-      .click();
-    const menu = page.getByRole("dialog", { name: "report.txt" });
+    await page.getByRole("link", { name: "report.txt" }).click();
+    const menu = page.getByRole("region", { name: "report.txt" });
     await menu.getByRole("button", { name: "Download", exact: true }).click();
     await expect.poll(() => reads).toEqual(["report.txt"]);
     if (scenario === "retired account") {
@@ -252,9 +252,9 @@ for (const scenario of ["denied", "offline", "retired account"] as const) {
       await refreshAccount(page);
       await expect(menu).toHaveCount(0);
       release();
-      await expect(
-        page.getByRole("button", { name: "More actions for report.txt" }),
-      ).toHaveCount(0);
+      await expect(page.getByRole("link", { name: "report.txt" })).toHaveCount(
+        0,
+      );
     } else {
       await expect(menu.getByRole("alert")).toHaveText(
         scenario === "denied"
@@ -302,7 +302,7 @@ test("agent navigation retains the same collision-safe upload receipt", async ({
       "&tab=files&folder=uploads&view=browser",
   );
   await expect(
-    page.getByRole("button", { name: "Upload", exact: true }),
+    page.getByRole("button", { name: "Add", exact: true }),
   ).toBeVisible();
   await page.locator('input[type="file"]').setInputFiles({
     name: "report.txt",
@@ -311,9 +311,9 @@ test("agent navigation retains the same collision-safe upload receipt", async ({
   });
   const row = page
     .getByRole("listitem")
-    .filter({ has: page.getByRole("button", { name: filename, exact: true }) });
+    .filter({ has: page.getByRole("link", { name: filename, exact: true }) });
   await expect(row.getByRole("status")).toContainText(filename);
-  await page.getByRole("link", { name: "My files", exact: true }).click();
+  await page.getByRole("link", { name: "Files", exact: true }).click();
   await expect(page).toHaveURL(/\/workspace\/files$/);
   await page.goBack();
   await expect(page).toHaveURL(/folder=uploads/);

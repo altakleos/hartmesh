@@ -171,7 +171,11 @@ After an operator closes a workspace, the next message confirms its original
 containment before preparing a replacement; uncertain cleanup keeps it unavailable.
 See [the file API](docs/AGENT_EXECUTION.md#direct-agent-file-writes). Open **Synths**
 for Conversations, Files and Assignments. The owner also has Settings for its brief,
-people, connections, memory and Telegram. Attachments save to their conversation’s folder. **From a conversation** in
+people, connections, memory and Telegram. In a synth's **Files** tab, choose **Library** or **My conversations**.
+Open a file to read it, download it or choose **More** for copies and other actions.
+Owners can use **Add** to upload files or create a folder, and **More → Edit** to
+edit library text. If another change arrives first, save your draft as a separate
+copy or discard it. Attachments save to their conversation’s folder. **From a conversation** in
 the attach menu copies a file presented in another chat. In a personal chat,
 you can also browse the agent conversations you are in. The composer shows the source
 conversation beside the attachment. You can also paste a conversation link

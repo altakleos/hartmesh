@@ -16,7 +16,13 @@ import { MY_FILES_QUERY_KEY } from "@/core/files/hooks";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 
 /** The person's own copy of a file they can open; it works while the synth is paused. */
-export function CopyToMyFilesButton({ source }: { source: SynthFileSource }) {
+export function CopyToMyFilesButton({
+  source,
+  onCopied,
+}: {
+  source: SynthFileSource;
+  onCopied?: () => void;
+}) {
   const { user } = useAuth();
   const storage = useStorage();
   const client = useQueryClient();
@@ -40,7 +46,14 @@ export function CopyToMyFilesButton({ source }: { source: SynthFileSource }) {
         signal,
       );
       signal.throwIfAborted();
-      lifetime.toasts.add(toast.success(t.files.saved(kept.name)));
+      lifetime.toasts.add(
+        toast.success(
+          onCopied
+            ? t.synths.library.copied(kept.name)
+            : t.files.saved(kept.name),
+        ),
+      );
+      onCopied?.();
       void client.invalidateQueries({ queryKey: MY_FILES_QUERY_KEY });
     } catch (failure) {
       if (!signal.aborted)

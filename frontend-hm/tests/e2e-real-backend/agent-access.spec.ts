@@ -70,8 +70,12 @@ test("a colleague it is shared with opens a conversation, its files and the libr
   await expect(
     page.getByText("report.txt", { exact: true }).first(),
   ).toBeVisible();
-  await expect(page.getByText(copy.library.note("Researcher"))).toBeVisible();
-  await expect(page.getByRole("button", { name: "Upload" })).toHaveCount(0);
+  await expect(
+    page.getByText(copy.library.readerNote("Researcher", "Alex Rivera")),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Add", exact: true }),
+  ).toHaveCount(0);
   await page
     .getByRole("link", { name: copy.library.myConversations, exact: true })
     .click();
@@ -79,7 +83,7 @@ test("a colleague it is shared with opens a conversation, its files and the libr
     .getByRole("button", { name: "Guide discussion", exact: true })
     .click();
   await expect(
-    page.getByRole("button", { name: "outputs/", exact: true }),
+    page.getByRole("button", { name: "Made by Researcher", exact: true }),
   ).toBeVisible();
 });
 

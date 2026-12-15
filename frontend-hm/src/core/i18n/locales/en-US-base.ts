@@ -1002,25 +1002,63 @@ export function createEnUS(product: string): Translations {
           "This deletes it for good, with everything in it if it is a folder. Old conversations that showed it can no longer open it. A copy saved to the library stays.",
       },
       library: {
+        device: "Download it to open it on this device.",
         switch: "Library",
         myConversations: "My conversations",
         note: (name) =>
-          `${name}'s library. Everyone ${name} is shared with can open these files.`,
-        ownerNote:
-          "Only you can add, rename, move or delete files here. Anyone in a conversation can save a file to the library, and can delete a file they saved.",
-        savedFromConversation: (person, date) =>
-          `Saved by ${person} from a conversation, ${date}`,
-        savedFromAssignment: (person, date) =>
-          `Saved by ${person} from an assignment, ${date}`,
-        addedBy: (person, date) => `Added by ${person}, ${date}`,
-        madeBy: (name, date) => `Made by ${name}, ${date}`,
-        savedFromBeforeUpgrade: (person, date) =>
-          `Saved by ${person} from before the upgrade, ${date}`,
-        empty:
-          "The library is empty. Files saved from conversations and assignments appear here.",
-        copyToConversation: "Copy to a conversation",
+          `Everyone ${name} is shared with can open these files. Only you can change them.`,
+        readerNote: (name, person) =>
+          `Everyone ${name} is shared with can open these files. Only ${person} can change them.`,
+        privateNote: "Only you can open these files.",
+        add: "Add",
+        addTitle: "Add to the library",
+        upload: "Upload files",
+        uploadHint: "From this device, up to 64 MB each",
+        folderHint: (name) =>
+          `Everyone ${name} is shared with can open what is in the library. Only you can change it.`,
+        empty: "The library is empty.",
+        addHint: (name) =>
+          `Add the files ${name} should work from: a price list, your terms, how you answer common questions.`,
+        readerEmpty: (person) => `${person} has not added a file yet.`,
+        by: (person) => `Saved by ${person}`,
+        made: (name) => `Made by ${name}`,
+        audience: (name, person, day) =>
+          `Everyone ${name} is shared with can open this file. Saved by ${person} on ${day}.`,
+        copyToConversation: "Copy to a conversation…",
+        rename: "Rename…",
+        move: "Move…",
+        remove: "Delete…",
+        edit: "Edit",
+        editing: "Editing. Nothing is saved until you press “Save”.",
+        text: (name) => `Text of ${name}`,
+        conflict:
+          "This file changed while you were editing. Your text is still here.",
+        saveCopy: "Save your text as a copy",
+        discard: "Discard your text",
+        saved: (name) => `Saved ${name}.`,
+        savedCopy: (copy, name) =>
+          `Saved your text as “${copy}”, beside “${name}”.`,
+        leave: "Leave without saving?",
+        unsaved: "Your text is not saved.",
+        keep: "Keep editing",
+        deleteTitle: "Delete this file?",
+        deleteLibrary: (name) =>
+          `Everyone ${name} is shared with can open this file today. It is deleted from the library and cannot be brought back.`,
+        deletePrivate:
+          "It is deleted from the library and cannot be brought back.",
         conversationsNote: (name) =>
-          `Files of the conversations you are in. Only the people in each conversation can open its files. ${name} itself can read all its files, and could pass on what is in them if someone asks it to.`,
+          `Files from your conversations with ${name}. Only the people in a conversation can open its files.`,
+        conversationNote:
+          "Only the people in this conversation can open these files.",
+        conversationFile:
+          "Only the people in this conversation can open this file.",
+        people: "Added by people",
+        nothing: "Nothing yet.",
+        saveLibrary: "Save to library…",
+        deleteConversation:
+          "It is deleted from this conversation for everyone in it and cannot be brought back.",
+        copied: (name) => `Copied ${name} to My files.`,
+        failed: (name) => `${name}'s files could not be loaded.`,
       },
       work: {
         privateAttempt:

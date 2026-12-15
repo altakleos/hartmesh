@@ -1,12 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { PeopleLine } from "@/components/workspace/chats/people-line";
+import { displayFileDay } from "@/components/workspace/file-browser/workspace-files-list";
 import { synthURL, type FilePlace } from "@/core/agent-instances/addresses";
-import { dateTimeText } from "@/core/agent-instances/dates";
 import { hasCeiling } from "@/core/agent-instances/presentation";
 import type { RefusalReader } from "@/core/agent-instances/refusals";
 import {
@@ -16,6 +15,7 @@ import {
 } from "@/core/agent-instances/synths";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
+import { workspaceFilesTranslations } from "@/core/i18n/locales/workspace-files";
 
 import { AreaFiles } from "./area-files";
 import { useSynthConversations } from "./conversations-tab";
@@ -42,25 +42,24 @@ export function FilesTab({
   const shown = place === "before-upgrade" && !earlier ? "library" : place;
   if (!user || !hasCeiling(user.permissions, "agents:read")) return null;
   return (
-    <section className="space-y-4">
+    <section className="min-w-0 space-y-3 max-lg:min-h-[calc(100dvh-7rem)]">
       <nav
-        className="flex flex-wrap gap-2"
+        className="bg-muted flex flex-wrap rounded-xl border p-1"
         aria-label={t.agentInstances.tabs.files}
       >
         {(
           [
             ["library", copy.library.switch],
             ["conversations", copy.library.myConversations],
+            ...(earlier
+              ? [["before-upgrade", copy.files.beforeUpgrade] as const]
+              : []),
           ] as const
         ).map(([value, label]) => (
           <Link
             key={value}
-            aria-current={
-              (shown === "conversations") === (value === "conversations")
-                ? "page"
-                : undefined
-            }
-            className="aria-[current=page]:bg-muted rounded border px-3 py-2 text-sm aria-[current=page]:font-semibold"
+            aria-current={shown === value ? "page" : undefined}
+            className="control-target aria-[current=page]:bg-background flex grow items-center justify-center rounded-lg px-2 text-sm aria-[current=page]:font-semibold aria-[current=page]:shadow-sm"
             href={synthURL(instance.id, { tab: "files", place: value })}
           >
             {label}
@@ -69,17 +68,6 @@ export function FilesTab({
       </nav>
       {shown === "library" ? (
         <>
-          {earlier && (
-            <Link
-              className="block rounded border p-3 font-medium underline"
-              href={synthURL(instance.id, {
-                tab: "files",
-                place: "before-upgrade",
-              })}
-            >
-              {copy.files.beforeUpgrade}
-            </Link>
-          )}
           <LibraryFiles
             key={`${user.id}:${instance.id}:${instance.access}:${folder}`}
             instance={instance}
@@ -123,10 +111,42 @@ function MyConversations({
   const { t, locale } = useI18n();
   const copy = t.agentInstances.conversations;
   const list = useSynthConversations(instance);
-  const [opened, setOpened] = useState<SynthConversation>();
+  const [thread, selectThread] = useState(() =>
+    new URLSearchParams(location.search).get("thread"),
+  );
+  useEffect(() => {
+    function restore() {
+      selectThread(new URLSearchParams(location.search).get("thread"));
+    }
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, []);
+  function setOpened(row?: SynthConversation) {
+    const url = new URL(location.href);
+    url.searchParams.delete("file");
+    url.searchParams.delete("folder");
+    if (row) {
+      url.searchParams.set("thread", row.thread_id);
+      history.pushState({}, "", url);
+    } else {
+      url.searchParams.delete("thread");
+      history.replaceState({}, "", url);
+    }
+    selectThread(row?.thread_id ?? null);
+  }
   const rows = list.isError
     ? []
     : (list.data?.pages.flatMap((page) => page.conversations) ?? []);
+  const opened = rows.find((row) => row.thread_id === thread);
+  useEffect(() => {
+    if (!opened) return;
+    const heading = document.getElementById("conversation-files-title");
+    heading?.focus({ preventScroll: true });
+    if (window.innerWidth < 1024)
+      document
+        .querySelector('[role="tablist"]')
+        ?.scrollIntoView?.({ block: "start" });
+  }, [opened]);
   const titleOf = (row: SynthConversation) =>
     row.title?.trim() ? row.title : copy.untitled;
   return (
@@ -134,7 +154,7 @@ function MyConversations({
       className="space-y-3"
       aria-label={t.synths.library.myConversations}
     >
-      {instance.sharing === "shared" && (
+      {!opened && (
         <p className="text-muted-foreground text-sm">
           {t.synths.library.conversationsNote(instance.name)}
         </p>
@@ -148,7 +168,16 @@ function MyConversations({
           >
             {t.synths.library.myConversations}
           </Button>
-          <h3 className="font-medium">{titleOf(opened)}</h3>
+          <h3
+            id="conversation-files-title"
+            tabIndex={-1}
+            className="font-semibold wrap-anywhere"
+          >
+            {titleOf(opened)}
+          </h3>
+          <p className="text-muted-foreground text-sm">
+            {t.synths.library.conversationNote}
+          </p>
           <AreaFiles
             key={opened.thread_id}
             synth={instance}
@@ -158,7 +187,7 @@ function MyConversations({
               thread: opened.thread_id,
             }}
             reader={reader}
-            empty={t.synths.files.conversationEmpty(instance.name)}
+            empty={t.synths.library.nothing}
           />
         </>
       ) : list.isPending ? (
@@ -170,23 +199,22 @@ function MyConversations({
       ) : (
         <ul className="space-y-2">
           {rows.map((row) => (
-            <li key={row.thread_id} className="rounded border p-3">
+            <li key={row.thread_id} className="border-b">
               <button
                 type="button"
-                className="font-medium underline"
+                className="control-target w-full py-2 text-left font-semibold wrap-anywhere"
+                aria-label={titleOf(row)}
                 onClick={() => setOpened(row)}
               >
                 {titleOf(row)}
-              </button>
-              <p className="text-muted-foreground flex flex-wrap gap-x-3 text-sm">
-                <span>
-                  <PeopleLine
-                    ids={row.participant_ids}
-                    count={row.participant_count}
-                  />
+                <span className="text-muted-foreground block text-sm font-normal">
+                  {displayFileDay(
+                    new Date(row.updated_at),
+                    locale,
+                    workspaceFilesTranslations(locale),
+                  )}
                 </span>
-                <span>{dateTimeText(row.updated_at, locale)}</span>
-              </p>
+              </button>
             </li>
           ))}
         </ul>
