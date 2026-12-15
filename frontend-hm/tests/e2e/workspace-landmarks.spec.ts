@@ -106,11 +106,14 @@ for (const path of paths) {
     await expect(main).toHaveCount(1);
     await expect(main).toHaveAttribute("id", "workspace-content");
     await expect(main).not.toHaveText("");
-    if (path === "synths/new") {
-      // The heading receives initial focus on this page. Start sequential
+    if (path === "synths/new" || path.startsWith("files/conversations/")) {
+      // The heading receives initial focus on these pages. Start sequential
       // navigation at the document boundary without focusing the skip link.
       await expect(
-        page.getByRole("heading", { name: "New synth", exact: true }),
+        page.getByRole("heading", {
+          name: path === "synths/new" ? "New synth" : "Weekly summary",
+          exact: true,
+        }),
       ).toBeFocused();
       await page.evaluate(() => {
         const start = document.createElement("span");
