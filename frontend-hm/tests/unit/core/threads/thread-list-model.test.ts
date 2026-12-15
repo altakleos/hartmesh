@@ -82,3 +82,26 @@ describe("thread list model", () => {
     expect(buildThreadListModel(pages)).toBe(buildThreadListModel(pages));
   });
 });
+
+it("counts eligible rows only and keeps the complete Chats cache separate", () => {
+  const date = "2026-05-01T12:00:00Z";
+  const launches = Array.from({ length: 220 }, (_, n) => ({
+    ...thread("launch" + n, date),
+    metadata: { deerflow_origin: { kind: "schedule" } },
+  }));
+  const other = Array.from({ length: 201 }, (_, n) =>
+    thread("ordinary" + n, date),
+  );
+  const pin = {
+    ...launches[0]!,
+    metadata: { ...launches[0]!.metadata, deerflow_pinned: true },
+  };
+  const pages = [[pin, ...launches.slice(1)], other];
+  const chats = buildThreadListModel(pages);
+  const menu = buildThreadListModel(pages, "recent");
+  expect(menu.displayedThreads).toEqual([pin, ...other.slice(0, 200)]);
+  expect(menu.canLoadMore).toBe(false);
+  expect(buildThreadListModel([pages[0]!], "recent").canLoadMore).toBe(true);
+  expect(buildThreadListModel(pages)).toBe(chats);
+  expect(chats.threads).toHaveLength(421);
+});

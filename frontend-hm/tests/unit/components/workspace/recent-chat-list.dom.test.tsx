@@ -5,6 +5,7 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 const state = rs.hoisted(() => ({
   threads: [] as AgentThread[],
   pending: false,
+  current: "",
   paused: false,
   unreachable: false,
   failures: 0,
@@ -28,7 +29,7 @@ rs.mock("@/core/auth/AuthProvider", () => ({
 }));
 rs.mock("@/core/people/api", () => ({ getPeople: rs.fn() }));
 rs.mock("next/navigation", () => ({
-  useParams: () => ({}),
+  useParams: () => ({ thread_id: state.current }),
   usePathname: () => "/workspace/chats",
   useRouter: () => ({ push: rs.fn() }),
 }));
@@ -78,6 +79,7 @@ function show() {
 }
 beforeEach(() => {
   state.pending = false;
+  state.current = "";
   state.paused = false;
   state.unreachable = false;
   state.failures = 0;
@@ -192,4 +194,25 @@ test("resolves colleagues across visible rows in one batch without granting agen
   expect(getPeople).toHaveBeenCalledTimes(1);
   expect(rs.mocked(getPeople).mock.calls[0]![0].sort()).toEqual(["lee", "sam"]);
   expect(screen.queryByRole("link", { name: "Researcher" })).toBeNull();
+});
+
+test("a scheduled chat remains out of recents when open or continued, unless pinned", () => {
+  const generated = thread("generated", "Daily report");
+  generated.metadata = { deerflow_origin: { kind: "schedule" } };
+  generated.values.messages = [
+    { type: "human", content: "What about Tuesday?" },
+  ];
+  const pinned = thread("pin", "Pinned report");
+  pinned.metadata = { ...generated.metadata, deerflow_pinned: true };
+  state.current = generated.thread_id;
+  state.threads = [
+    generated,
+    pinned,
+    thread("destination", "Recurring destination"),
+  ];
+  show();
+  expect(screen.queryByText("Daily report")).toBeNull();
+  expect(screen.getByText("Pinned report")).toBeDefined();
+  expect(screen.getByText("Recurring destination")).toBeDefined();
+  expect(document.querySelector('[aria-current="page"]')).toBeNull();
 });

@@ -2158,6 +2158,8 @@ export interface Translations {
     loadFailed: string;
     today: string;
     yesterday: string;
+    scheduledStart: string;
+    scheduledAnswers: string;
     moreForChat: (title: string) => string;
     renameChatTitle: string;
     chatName: string;

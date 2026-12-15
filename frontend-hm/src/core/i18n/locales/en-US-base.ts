@@ -2801,6 +2801,8 @@ export function createEnUS(product: string): Translations {
       loadFailed: "Chats could not be loaded.",
       today: "Today",
       yesterday: "Yesterday",
+      scheduledStart: "Started by a scheduled task",
+      scheduledAnswers: "A scheduled task answers here",
       moreForChat: (title) => "More for " + title,
       renameChatTitle: "Rename this chat",
       chatName: "Name",

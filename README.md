@@ -5522,6 +5522,10 @@ tasks are failing, and run history links to conversations that started.
 Scheduled-task actions explain why they could not complete and what to do next.
 When an edit is refused, the form keeps the values you entered.
 
+Chats marks conversations a scheduled task started and conversations where
+a task keeps answering. Task-created conversations stay out of Recent chats
+unless you pin them. You can still find them in Chats or the task history.
+
 The Scheduled tasks list groups active, paused and finished tasks. Open a task
 to see its next time, what it does and the conversations from its history.
 When a task runs, the conversation shows its name, the scheduled time and

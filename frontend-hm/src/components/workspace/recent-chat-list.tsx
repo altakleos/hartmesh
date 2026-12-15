@@ -176,7 +176,7 @@ export function RecentChatList() {
     }
   }
   const threadListModel = useMemo(
-    () => buildThreadListModel(infiniteThreads?.pages ?? []),
+    () => buildThreadListModel(infiniteThreads?.pages ?? [], "recent"),
     [infiniteThreads?.pages],
   );
   const { threads } = threadListModel;
@@ -210,6 +210,14 @@ export function RecentChatList() {
     if (!element || !hasNextPage || !threadListModel.canLoadMore) {
       return;
     }
+    // A page of scheduled launches leaves no visible row to scroll past.
+    // Continue even if the sentinel mounted before the menu became visible.
+    if (!displayedThreads.length) {
+      if (fetchStatus === "idle" && !isError && !isFetchingNextPage) {
+        void fetchNextPage({ cancelRefetch: false });
+      }
+      return;
+    }
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (entry?.isIntersecting && hasNextPage && !isFetchingNextPage) {
@@ -225,6 +233,10 @@ export function RecentChatList() {
     hasNextPage,
     isFetchingNextPage,
     threadListModel.canLoadMore,
+    displayedThreads.length,
+    infiniteThreads?.pages.length,
+    fetchStatus,
+    isError,
   ]);
 
   const requestDelete = useThreadDeleteDialog();
@@ -354,6 +366,7 @@ export function RecentChatList() {
           )}
           {!showsLoading &&
             !showsFailure &&
+            !hasNextPage &&
             branchList.threads.length === 0 && (
               <p className="text-muted-foreground p-2 text-sm">
                 {t.sidebar.recentEmpty}

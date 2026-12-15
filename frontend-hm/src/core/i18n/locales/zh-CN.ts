@@ -2558,6 +2558,8 @@ export function createZhCN(product: string): Translations {
       loadFailed: "无法加载聊天。",
       today: "今天",
       yesterday: "昨天",
+      scheduledStart: "由定时任务发起",
+      scheduledAnswers: "有定时任务在此答复",
       moreForChat: (title) => "“" + title + "”的更多操作",
       renameChatTitle: "重命名此聊天",
       chatName: "名称",
