@@ -2446,11 +2446,16 @@ export function createZhCN(product: string): Translations {
       share: "与公司所有人分享对话…",
       shareHint: "公司里的所有人都可以阅读此副本",
       stopShare: "停止分享此对话",
-      sharedHint: "已与公司所有人分享",
-      shared: "已在“对话”中与公司所有人分享。",
-      unshared: "已停止分享。",
-      outside:
-        "要发给公司外部人员，请使用此对话菜单中的“下载此对话”下载对话记录。",
+      sharedHint: (day) => `自${day}起已与公司全体人员分享`,
+      sharedCopy: "已与公司全体人员分享一份副本。",
+      sharedEarlierCopy: (asOf) =>
+        `已与公司全体人员分享此对话在${asOf}时的副本。副本不含之后的消息。`,
+      openSharedCopy: "打开副本",
+      shareAgain: "分享对话的当前版本…",
+      replacesSharedCopy: (asOf) => `替换${asOf}分享的副本`,
+      shared: "已与公司全体人员分享，位于“公司共享”的“已分享的对话”中。",
+      unshared: "已停止分享。其他人无法再打开此副本。",
+      outside: "要发给公司外部人员，请使用此对话菜单中的“下载此对话”。",
       peopleControl: (n) => `此对话中的人员：${n} 人`,
       peopleCount: (n) => `${n} 人`,
       openSynth: (name) => `打开 ${name} 的页面`,
@@ -2489,6 +2494,9 @@ export function createZhCN(product: string): Translations {
       deleteChatTitle: "删除此聊天？",
       deleteChatHint:
         "此聊天及其文件将被删除，无法恢复。你保存到“我的文件”的文件会保留。",
+      sharedWithEveryone: "已与所有人分享",
+      sharedCopyStays:
+        "已与所有人分享的副本会留在公司共享中，直到你在那里移除它。",
       deletedChat: (title) => "已删除“" + title + "”。",
       deleteChat: "删除对话？",
       deleteConfirm: (title) => `删除“${title}”及其侧边对话？此操作无法撤销。`,

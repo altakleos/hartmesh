@@ -21,6 +21,7 @@ import {
   UserRound,
 } from "lucide-react";
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type ReactNode } from "react";
 
@@ -67,9 +68,11 @@ import type {
 import { isArtifactViewPath } from "@/core/artifact-views/contract";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useDocumentTitle } from "@/core/features";
+import { sharedCopyDate } from "@/core/file-areas/display";
 import { useProductName } from "@/core/i18n/context";
 import { useI18n } from "@/core/i18n/hooks";
 import { useThreadScheduledTasks } from "@/core/scheduled-tasks/hooks";
+import { snapshotHref } from "@/core/shared-conversations/api";
 import { isStaticWebsiteOnly } from "@/core/static-mode";
 import { usePinThread } from "@/core/threads/hooks";
 import type { AgentThread } from "@/core/threads/types";
@@ -143,7 +146,7 @@ export function ConversationHeader({
   synthSettings?: ReactNode;
   synthWorking?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const copy = t.chatHeader;
   const productName = useProductName();
   const router = useRouter();
@@ -199,10 +202,36 @@ export function ConversationHeader({
     hasCeiling(user.permissions, "threads:write");
   const sharing = useConversationSharing(
     threadId,
-    mayEdit && isOwner && metadata?.agent_instance === null && !customAgent,
-    view === "menu" || view === "share" || view === "unshare",
+    fullscreenFeatures &&
+      isOwner &&
+      metadata?.agent_instance === null &&
+      !customAgent,
+    view === "menu" || view === "share",
+    thread.isLoading,
   );
-  const publication = sharing.draft.data?.publication_id;
+  const sharedEntry = sharing.entry;
+  const sharedDay = sharedEntry?.published_at
+    ? sharedCopyDate(sharedEntry.published_at, locale, t.chats)
+    : undefined;
+  const publication =
+    sharedEntry?.publication_id ?? sharing.draft.data?.publication_id;
+  const grown = sharedEntry?.current === false && !!sharedDay;
+  const sharedNotice = sharedEntry
+    ? grown
+      ? copy.sharedEarlierCopy(sharedDay.asOf)
+      : copy.sharedCopy
+    : sharing.recentAction?.publication === null
+      ? copy.unshared
+      : "";
+  const announceShare = sharing.recentAction
+    ? sharing.recentAction.publication === null
+      ? sharedEntry
+        ? ""
+        : copy.unshared
+      : sharedEntry?.publication_id === sharing.recentAction.publication
+        ? copy.sharedCopy
+        : ""
+    : "";
   const pinned = !!metadata && isThreadPinned(metadata);
   const personCount = people?.length ?? 0;
   const sharedSynth = synth?.sharing === "shared";
@@ -337,6 +366,28 @@ export function ConversationHeader({
           </Button>
         )}
       </ChatHeaderFrame>
+      <span role="status" className="sr-only">
+        {announceShare}
+      </span>
+      {sharedNotice && (
+        <div className="bg-accent text-muted-foreground flex shrink-0 items-start gap-2 px-3 text-sm">
+          <Users aria-hidden className="mt-3 size-4 shrink-0" />
+          <p className="min-w-0 flex-1 py-2 wrap-anywhere">
+            <span>{sharedNotice}</span>
+            {sharedEntry && (
+              <>
+                {" "}
+                <Link
+                  href={snapshotHref(sharedEntry.publication_id)}
+                  className="control-target text-primary inline-flex items-center align-middle underline"
+                >
+                  {copy.openSharedCopy}
+                </Link>
+              </>
+            )}
+          </p>
+        </div>
+      )}
 
       <Dialog
         open={
@@ -437,11 +488,27 @@ export function ConversationHeader({
                   </div>
                 </>
               )}
+              {sharing.allowed && grown && (
+                <ConversationActionRow
+                  icon={<Share2 />}
+                  detail={copy.replacesSharedCopy(sharedDay.asOf)}
+                  onClick={() => setView("share")}
+                >
+                  {copy.shareAgain}
+                </ConversationActionRow>
+              )}
               {sharing.allowed && (
                 <ConversationActionRow
                   icon={<Share2 />}
-                  detail={publication ? copy.sharedHint : copy.shareHint}
-                  disabled={!!publication && !sharing.canUndo}
+                  detail={
+                    publication
+                      ? sharedDay && copy.sharedHint(sharedDay.day)
+                      : copy.shareHint
+                  }
+                  disabled={
+                    !!publication &&
+                    !(sharedEntry?.can_remove ?? sharing.canUndo)
+                  }
                   onClick={() => setView(publication ? "unshare" : "share")}
                 >
                   {publication ? copy.stopShare : copy.share}

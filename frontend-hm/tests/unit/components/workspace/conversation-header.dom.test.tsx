@@ -9,6 +9,8 @@ const actions = rs.hoisted(() => ({
   openBrowser: rs.fn(),
   closeBrowser: rs.fn(),
   activeTasks: [] as unknown[],
+  sharedEntry: undefined as OwnSnapshot | undefined,
+  announcedCopy: undefined as string | null | undefined,
 }));
 
 rs.mock("next/navigation", () => ({
@@ -54,7 +56,15 @@ rs.mock("@/components/workspace/messages/context", () => ({
 }));
 rs.mock("@/components/workspace/shared-conversations/share-trigger", () => ({
   ConversationShareDialog: () => null,
-  useConversationSharing: () => ({ allowed: false, draft: {} }),
+  useConversationSharing: () => ({
+    allowed: false,
+    draft: {},
+    entry: actions.sharedEntry,
+    recentAction:
+      actions.announcedCopy !== undefined
+        ? { publication: actions.announcedCopy }
+        : null,
+  }),
 }));
 rs.mock("@/components/workspace/thread-background-tasks", () => ({
   ThreadBackgroundTasks: () => <p>Background panel</p>,
@@ -83,6 +93,7 @@ rs.mock("@/core/threads/hooks", () => ({
 }));
 
 import { ConversationHeader } from "@/components/workspace/chats/conversation-header";
+import type { OwnSnapshot } from "@/core/shared-conversations/protocol";
 import type { AgentThread } from "@/core/threads/types";
 
 import { cleanSynth, renderSynth } from "../../helpers/render-synth";
@@ -100,7 +111,7 @@ const metadata = {
 } satisfies AgentThread;
 
 function show() {
-  renderSynth(
+  return renderSynth(
     <ConversationHeader
       threadId="thread"
       metadata={metadata}
@@ -118,6 +129,8 @@ function openMenu() {
 }
 beforeEach(() => {
   actions.activeTasks = [];
+  actions.sharedEntry = undefined;
+  actions.announcedCopy = undefined;
   rs.clearAllMocks();
 });
 afterEach(cleanSynth);
@@ -174,4 +187,43 @@ test("a running task adds a mark to More and a description to its row", () => {
   expect(row.textContent).toContain("1 task is running");
   fireEvent.click(row);
   expect(screen.getByText("Background panel")).toBeDefined();
+});
+
+test("an existing copy is visible on load and only local sharing actions populate the live region", () => {
+  const copy = "A copy is shared with everyone at the company.";
+  actions.sharedEntry = {
+    thread_id: "thread",
+    publication_id: "shared-inventory",
+    published_at: "2026-09-30T16:00:00Z",
+    can_remove: true,
+    current: true,
+  };
+  const view = show();
+  const status = screen.getByRole("status");
+  expect(status.textContent).toBe("");
+  expect(screen.getByText(copy)).toBeDefined();
+  expect(
+    screen.getByRole("link", { name: "Open the copy" }).getAttribute("href"),
+  ).toBe("/workspace/files/conversations/shared-inventory");
+  const refresh = () =>
+    view.show(
+      <ConversationHeader
+        threadId="thread"
+        metadata={metadata}
+        isNew={false}
+        legacyCapabilities
+        browserEnabled
+      />,
+    );
+  actions.announcedCopy = "shared-inventory";
+  refresh();
+  expect(status.textContent).toBe(copy);
+  expect(screen.getByRole("status")).toBe(status);
+  actions.sharedEntry = undefined;
+  actions.announcedCopy = null;
+  refresh();
+  expect(status.textContent).toBe(
+    "No longer shared. Nobody else can open the copy now.",
+  );
+  expect(screen.queryByRole("link", { name: "Open the copy" })).toBeNull();
 });

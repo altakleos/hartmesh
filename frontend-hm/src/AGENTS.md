@@ -277,9 +277,9 @@ Agent defaults can replace mode presets. A thread effort selection is explicit. 
 - `src/app/workspace/chats/[thread_id]/page.tsx` and `src/app/workspace/agents/[agent_name]/chats/[thread_id]/page.tsx` own edit-and-rerun submission wiring because the page must preserve normal/custom-agent run context; `MessageList` only detects the latest editable user turn and renders the inline editor.
 - `src/app/workspace/chats/[thread_id]/page.tsx` gates the Workspace Browser trigger and browser right panel on `/api/features -> browser_control.enabled`; `src/app/workspace/agents/[agent_name]/chats/[thread_id]/page.tsx` applies the same capability gate and additionally requires the Custom Agent's tool groups to be unrestricted or include `browser`. Default/failed feature discovery hides the browser control so optional backend installs do not show a dead Live socket.
 - `src/app/workspace/chats/[thread_id]/page.tsx` and `src/app/workspace/agents/[agent_name]/chats/[thread_id]/page.tsx` own active-goal display state for their composer overlays.
-- Chats title search is independent. Ready `message_search` enables paged
-  snippets and cancellable read-only context by message ID and sequence.
-  Scope both reads to the caller.
+- Title search stands alone. Ready `message_search` enables paged snippets
+  and cancelable read-only context by message ID/sequence. Scope reads to the
+  caller. Copy marks use `/mine`; refresh after replies.
 - The artifact provider keeps one same-URL entry for explicitly opened full-window
   files. Selection and outgoing links replace it. Back refocuses without scrolling.
   Close clears it before Back. Docking and session restore add no entry.

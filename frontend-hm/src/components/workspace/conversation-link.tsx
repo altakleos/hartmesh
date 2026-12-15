@@ -15,6 +15,7 @@ export type ChatListEntry = {
   href: string;
   updatedAt?: string;
   source: ChannelThreadSource | null;
+  hasSharedCopy?: boolean;
 };
 
 export type OpenChatOptions = (
@@ -55,7 +56,13 @@ export function ConversationLink({
   const day = entry.updatedAt
     ? dayOf(entry.updatedAt, locale, t.chats.today, t.chats.yesterday)
     : "";
-  const details = [day, entry.source?.label].filter(Boolean).join(" · ");
+  const details = [
+    day,
+    entry.source?.label,
+    entry.hasSharedCopy && t.chats.sharedWithEveryone,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <li
       {...layout}

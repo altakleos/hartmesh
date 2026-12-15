@@ -29,6 +29,7 @@ import { WorkspaceContainer } from "@/components/workspace/workspace-container";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useDocumentTitle, useFeatures } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
+import { useOwnSnapshots, useSharing } from "@/core/shared-conversations/hooks";
 import { isStaticWebsiteOnly } from "@/core/static-mode";
 import { useInfiniteThreads } from "@/core/threads/hooks";
 import { buildThreadListModel } from "@/core/threads/thread-list-model";
@@ -92,6 +93,20 @@ function ChatList({ messageSearch }: { messageSearch: boolean }) {
   const showMessages = messageSearch && unavailableQuery !== query;
   const isSearching = query.length > 0;
   const staticDemo = isStaticWebsiteOnly();
+  const sharing = useSharing();
+  const snapshots = useOwnSnapshots(
+    !staticDemo && sharing.can("read"),
+    sharing.scope,
+  ).query;
+  const sharedChatIds = useMemo(
+    () =>
+      new Set(
+        snapshots.isSuccess
+          ? snapshots.data.conversations.map((snapshot) => snapshot.thread_id)
+          : [],
+      ),
+    [snapshots.data, snapshots.isSuccess],
+  );
   const [selected, setSelected] = useState<ChatListEntry | null>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -236,6 +251,7 @@ function ChatList({ messageSearch }: { messageSearch: boolean }) {
                     key={query}
                     query={query}
                     knownThreads={threadListModel.byId}
+                    sharedChatIds={sharedChatIds}
                     clearSearch={clearSearch}
                     onOptions={openOptions}
                   />
@@ -291,6 +307,7 @@ function ChatList({ messageSearch }: { messageSearch: boolean }) {
                       title: titleOfThread(thread),
                       updatedAt: thread.updated_at,
                       source: channelSourceOfThread(thread),
+                      hasSharedCopy: sharedChatIds.has(thread.thread_id),
                     }}
                   />
                 )}
@@ -309,7 +326,7 @@ function ChatList({ messageSearch }: { messageSearch: boolean }) {
       </ScrollArea>
       {selected && (
         <ChatListOptions
-          entry={selected}
+          entry={{ ...selected, hasSharedCopy: sharedChatIds.has(selected.id) }}
           opener={opener}
           close={() => setSelected(null)}
           focusAfterDelete={focusAfterDelete}

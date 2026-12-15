@@ -2048,7 +2048,12 @@ export interface Translations {
     share: string;
     shareHint: string;
     stopShare: string;
-    sharedHint: string;
+    sharedHint: (day: string) => string;
+    sharedCopy: string;
+    sharedEarlierCopy: (asOf: string) => string;
+    openSharedCopy: string;
+    shareAgain: string;
+    replacesSharedCopy: (asOf: string) => string;
     shared: string;
     unshared: string;
     outside: string;
@@ -2088,6 +2093,8 @@ export interface Translations {
     deleteChatAction: string;
     deleteChatTitle: string;
     deleteChatHint: string;
+    sharedWithEveryone: string;
+    sharedCopyStays: string;
     deletedChat: (title: string) => string;
     deleteChat: string;
     deleteConfirm: (title: string) => string;
