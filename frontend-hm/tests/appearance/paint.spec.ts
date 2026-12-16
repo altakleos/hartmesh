@@ -156,6 +156,9 @@ for (const mode of ["light", "dark"] as const) {
     const failures = await page.evaluate(
       ({ mode, sample, cards, messages, card, message }) => {
         const root = document.documentElement;
+        // Exercise the hard shadow in isolation before combining it with glow.
+        const version = sample.versions[mode]!;
+        version.glow = false;
         const errors: string[] = [];
         const ref = document.createElement("div");
         document.body.append(ref);
@@ -358,6 +361,17 @@ for (const mode of ["light", "dark"] as const) {
           "error",
           getComputedStyle(find("fieldset label"), "::after").borderTop,
           expected.borderTop,
+        );
+        version.glow = true;
+        window.paint(
+          root,
+          { ...sample, layers: { ...base, cards: "hard", message: "tint" } },
+          mode,
+        );
+        verify(
+          "message glow",
+          String(getComputedStyle(find(message)).boxShadow.includes("22px")),
+          "true",
         );
         root.style.setProperty("--message-glow", "0 0 6px red");
         window.paint(

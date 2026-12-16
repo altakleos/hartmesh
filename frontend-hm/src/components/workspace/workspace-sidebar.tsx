@@ -80,6 +80,7 @@ export function WorkspaceSidebar({
           </div>
           <SidebarContent className="-mx-2 border-t">
             <RecentChatList />
+            <div className="hidden" data-sidebar="art" aria-hidden="true" />
           </SidebarContent>
           <SidebarFooter className="-mx-2 border-t p-1">
             <WorkspaceNavMenu />

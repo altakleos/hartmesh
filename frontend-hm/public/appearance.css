@@ -661,3 +661,198 @@ html[data-paint-active]
   padding-bottom: 12px;
   margin-bottom: -12px;
 }
+
+/* The application frame owns the background. Its panels scroll independently. */
+@media screen and (forced-colors: none) {
+  html[data-paint-active] [data-theme-part="page"] {
+    background-color: var(--page);
+    background-image:
+      var(--paint-pattern, none), var(--cloud-left, none),
+      var(--cloud-right, none),
+      linear-gradient(var(--page), var(--paint-wash, var(--page)));
+    background-position: left top;
+    background-repeat: repeat, no-repeat, no-repeat, no-repeat;
+    background-size:
+      var(--paint-pattern-width, auto) var(--paint-pattern-height, auto),
+      100% 100%,
+      100% 100%,
+      100% 100%;
+    background-attachment: scroll;
+  }
+  html[data-paint-clouds] {
+    --cloud-left: radial-gradient(
+      ellipse 70% 38% at 12% 8%,
+      var(--bubble),
+      transparent 72%
+    );
+    --cloud-right: radial-gradient(
+      ellipse 60% 34% at 96% 46%,
+      var(--action-soft),
+      transparent 72%
+    );
+  }
+  html[data-paint-active] [data-theme-part="side"] {
+    background-color: var(--sunken);
+    border-color: var(--line);
+  }
+  html[data-paint-active]
+    [data-theme-part="bar"]:where(:not(.sticky, .absolute, .fixed)) {
+    position: relative;
+  }
+  html[data-paint-active] [data-theme-part="bar"] {
+    z-index: 20;
+    backdrop-filter: none;
+  }
+  html[data-paint-active]:not([data-paint-bar])
+    [data-theme-part="bar"]:is(.sticky, .absolute, .fixed) {
+    background: var(--page);
+  }
+  html[data-paint-glass-bar]
+    [data-theme-part="bar"]:not(.sticky, .absolute, .fixed) {
+    backdrop-filter: var(--paint-window);
+  }
+  html[data-paint-bar] :is([data-theme-part="bar"], [data-theme-part="side"]) {
+    --text: var(--paint-bar-text);
+    --quiet-text: var(--paint-bar-quiet);
+    --line: var(--paint-bar-line);
+    --page: var(--paint-bar-ground);
+    --surface: var(--paint-bar-raised);
+    --secondary: var(--surface);
+    --secondary-foreground: var(--text);
+    --destructive: var(--text);
+    --paint-soft: var(--surface);
+    --sunken: var(--paint-bar-raised);
+    --action: var(--paint-bar-text);
+    --action-soft: var(--paint-bar-raised);
+    --on-action: var(--paint-bar-ground);
+    --foreground: var(--text);
+    --muted-foreground: var(--quiet-text);
+    --muted: var(--sunken);
+    --accent: var(--paint-bar-raised);
+    --accent-foreground: var(--paint-bar-text);
+    --background: var(--paint-bar-ground);
+    --sidebar: var(--page);
+    --sidebar-primary: var(--text);
+    --sidebar-primary-foreground: var(--page);
+    --sidebar-foreground: var(--text);
+    --sidebar-accent: var(--sunken);
+    --sidebar-accent-foreground: var(--text);
+    --sidebar-border: var(--line);
+    --border: var(--line);
+    --primary: var(--action);
+    --primary-foreground: var(--on-action);
+    color: var(--text);
+    border-color: var(--line);
+    background: var(--page) var(--paint-outline, none) left
+      bottom/var(--paint-outline-width, auto) var(--paint-outline-height, auto)
+      repeat-x;
+    backdrop-filter: none;
+  }
+  html[data-paint-repeat]
+    :is([data-theme-part="bar"], [data-theme-part="side"]) {
+    background-repeat: repeat;
+  }
+  html[data-paint-bar]
+    :is([data-theme-part="bar"], [data-theme-part="side"])
+    :is(button, a, [role="button"], [data-sidebar="menu-button"], svg) {
+    color: var(--text);
+  }
+  html[data-paint-bar]
+    :is([data-theme-part="bar"], [data-theme-part="side"])
+    :is(.text-muted-foreground, [data-sidebar="group-label"]) {
+    color: var(--quiet-text);
+    opacity: 1;
+  }
+  html[data-paint-bar]
+    :is([data-theme-part="bar"], [data-theme-part="side"])
+    :is(
+      [aria-current="page"],
+      [data-active="true"],
+      button:hover,
+      a:hover,
+      [role="button"]:hover
+    ) {
+    background-color: var(--paint-bar-raised);
+  }
+  html[data-paint-bar]
+    :is([data-theme-part="bar"], [data-theme-part="side"])
+    [data-theme-part="main"]:not([hidden]) {
+    background: var(--text);
+    color: var(--page);
+  }
+  html[data-paint-bar]
+    :is([data-theme-part="bar"], [data-theme-part="side"])
+    [data-theme-part="main"]
+    svg {
+    color: inherit;
+  }
+  html:is([data-paint-bare], [data-paint-double]) [data-theme-part="bar"] {
+    border-bottom-color: transparent;
+    box-shadow: none;
+  }
+  html:is([data-paint-edge], [data-paint-double])
+    [data-theme-part="bar"]::after {
+    content: "";
+    pointer-events: none;
+    position: absolute;
+    inset: auto 0 0;
+    top: 100%;
+    height: var(--paint-edge-height, 4px);
+    background: var(--paint-edge, none) left top / var(--paint-edge-width, auto)
+      var(--paint-edge-height, auto) repeat-x;
+  }
+  html[data-paint-double] [data-theme-part="bar"]::after {
+    border-bottom: 4px double var(--paint-double-line);
+    box-sizing: border-box;
+  }
+
+  /* A zero basis cannot compete with a row for space. Cancel just the
+     container gap preceding the decorative child. */
+  html[data-paint-picture] [data-sidebar="art"] {
+    display: block;
+    flex: 1 1 0;
+    min-height: 0;
+    container: scenery / size;
+    pointer-events: none;
+  }
+  html[data-paint-picture] [data-sidebar="art"]:not(:first-child) {
+    margin-top: calc(-2 * var(--spacing, 0.25rem));
+  }
+  html[data-paint-repeat] [data-sidebar="art"] {
+    --picture-fade: linear-gradient(
+      to top,
+      var(--paint-bar-ground) min(72%, 126px),
+      transparent min(100%, 205px)
+    );
+  }
+  @container scenery (height >= 72px) {
+    [data-sidebar="art"]::after {
+      content: "";
+      display: block;
+      height: 100%;
+      background:
+        var(--paint-picture) no-repeat left 16px bottom 10px /
+          min(calc(100cqw - 32px), calc((100cqh - 16px) * 3)) auto,
+        var(--picture-fade, none);
+    }
+  }
+  html[data-paint-glow] {
+    --message-glow: 0 0 22px color-mix(in srgb, var(--action) 45%, transparent);
+    --title-glow: 0 0 10px color-mix(in srgb, var(--action) 55%, transparent);
+  }
+  html[data-paint-glow]
+    :is([data-theme-heading], h1:not(.theme-answer *, .theme-message *)) {
+    text-shadow: var(--title-glow);
+  }
+  html[data-paint-glow]:not([data-paint-card-hard]) [data-theme-part="send"] {
+    box-shadow:
+      0 0 0 4px color-mix(in srgb, var(--action) 22%, transparent),
+      0 0 20px color-mix(in srgb, var(--action) 70%, transparent);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  html[data-paint-glass-bar]
+    [data-theme-part="bar"]:not(.sticky, .absolute, .fixed) {
+    backdrop-filter: none;
+  }
+}
