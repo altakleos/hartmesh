@@ -395,7 +395,7 @@ export function AssignmentResponseForm({
   );
   if (review)
     return (
-      <div className="space-y-3 border-t pt-2">
+      <div className="space-y-3 border-t pt-2 lg:space-y-2 lg:pt-1">
         <label
           className="control-target flex items-start gap-2"
           id={id + "tick"}
