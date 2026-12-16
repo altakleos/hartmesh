@@ -47,6 +47,7 @@ function Entry({
         <span
           role="img"
           aria-label={mark.label}
+          data-theme-name=""
           title={mark.label}
           aria-hidden={mark.alert ? true : undefined}
           className={

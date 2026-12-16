@@ -157,8 +157,8 @@ for build and start, distinct ports, and disk-backed suite temporary directories
 
 Use `data-theme-part` for shared appearance rules, with `.theme-message` and
 `.theme-answer` on the prose renderers. Mark the outer card only. Keep local
-radii as fallbacks in the utilities layer. [Compare the rendered screens](tests/appearance/README.md)
-when changing these selectors.
+radii as fallbacks. Keep paintTheme self-contained and its optional rules in
+`public/appearance.css`. [Compare screens](tests/appearance/README.md) on changes.
 
 In `tests/e2e/`, mock APIs with `page.route()`. `pnpm test:e2e` runs desktop Chromium. Select `chromium-phone`, `webkit-phone` or `webkit-desktop` with `pnpm exec playwright test --project=…`. Both phones select `@phone` and `@workspace-smoke`; desktop WebKit selects smoke.
 

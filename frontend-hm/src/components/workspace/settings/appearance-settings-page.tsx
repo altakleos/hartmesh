@@ -78,7 +78,11 @@ export function AppearanceSettingsPage() {
         <legend className="mb-1.5 text-sm font-semibold">
           {copy.themeTitle}
         </legend>
-        <div data-theme-part="card" className="rounded-xl border px-2 py-1">
+        <div
+          data-theme-choices=""
+          data-theme-part="card"
+          className="rounded-xl border px-2 py-1"
+        >
           {(["system", "light", "dark"] as const).map((mode) => (
             <label
               key={mode}

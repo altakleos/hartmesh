@@ -280,7 +280,10 @@ export function ConversationHeader({
       <ChatHeaderFrame isMock={isMock}>
         <div className="min-w-0 flex-1">
           {isNew ? (
-            <span className="block truncate px-2 font-semibold">
+            <span
+              data-theme-heading=""
+              className="block truncate px-2 font-semibold"
+            >
               {productName}
             </span>
           ) : (

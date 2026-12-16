@@ -53,7 +53,12 @@ export function NewChatHeader({ isMock }: { isMock: boolean }) {
   return (
     <ChatHeaderFrame isMock={isMock}>
       <div className="min-w-0 flex-1">
-        <span className="block truncate px-2 font-semibold">{productName}</span>
+        <span
+          data-theme-heading=""
+          className="block truncate px-2 font-semibold"
+        >
+          {productName}
+        </span>
       </div>
       {!isMock && (isMobile || !sidebarOpen) && (
         <NewChatShortcut href="/workspace/chats/new" />

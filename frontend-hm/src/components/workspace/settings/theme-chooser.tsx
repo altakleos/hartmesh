@@ -128,6 +128,7 @@ export function ThemeChooser({
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent
+        data-theme-settings=""
         returnFocus={opener}
         showCloseButton={false}
         aria-describedby={undefined}

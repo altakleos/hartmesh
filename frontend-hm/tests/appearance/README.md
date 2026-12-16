@@ -32,3 +32,11 @@ APPEARANCE_PARTS=1 APPEARANCE_OUTPUT=/tmp/screens-colours capture
 ```
 
 The last run checks for nested cards and gives each part a colour. Inspect the stripes between the cards and the solid backgrounds where content scrolls behind a control. Omit both project filters to include WebKit.
+
+Set `APPEARANCE_EXAMPLES=1` for an additional pass on each screen. It checks
+the example palettes against computed text and background colours, and compares
+control geometry with font metrics and answer wrapping held constant. The
+standalone cases in `paint.spec.ts` exercise the optional stylesheet, type
+loading, shapes, shadows, accessibility overrides and scrolling. The app does
+not request the sheet or a record. The harness injects the same self-contained
+function used in these checks and serves the sample font locally.

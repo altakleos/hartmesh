@@ -123,7 +123,10 @@ function SynthRecentChatLink({
           </span>
           <ThreadChannelIcon source={channel} className="mt-0.5" />
         </div>
-        <div className="text-muted-foreground truncate text-xs">
+        <div
+          data-theme-name=""
+          className="text-muted-foreground truncate text-xs"
+        >
           {synth.name}
           {ownerId && ` · ${t.agentInstances.conversations.with(person)}`}
         </div>

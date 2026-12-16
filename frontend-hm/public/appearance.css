@@ -1,0 +1,663 @@
+/* Optional appearance rules. Every switch is owned by the renderer.
+   Keep the ordinary borders in layout and paint variable lines separately. */
+html[data-paint-active] {
+  --paint-soft: color-mix(in srgb, var(--surface) 62%, transparent);
+  --paint-bevel:
+    inset 2px 2px color-mix(in srgb, var(--surface), white 80%),
+    inset -2px -2px color-mix(in srgb, var(--surface), black 26%);
+  --paint-window: blur(14px) saturate(1.3);
+}
+html[data-paint-active].dark {
+  --paint-bevel:
+    inset 2px 2px color-mix(in srgb, var(--surface), white 22%),
+    inset -2px -2px color-mix(in srgb, var(--surface), black 50%);
+}
+html[data-paint-active] body {
+  font-family: var(--paint-text);
+}
+html[data-paint-active]
+  :is(
+    h1:not(:where(.theme-message *, .theme-answer *)),
+    h2:not(:where(.theme-message *, .theme-answer *, [data-theme-name])),
+    h3:not(:where(.theme-message *, .theme-answer *, [data-theme-name])),
+    h4:not(:where(.theme-message *, .theme-answer *, [data-theme-name])),
+    h5:not(:where(.theme-message *, .theme-answer *, [data-theme-name])),
+    h6:not(:where(.theme-message *, .theme-answer *, [data-theme-name])),
+    [data-theme-heading],
+    [data-slot="dialog-title"],
+    [data-slot="sheet-title"],
+    [data-sidebar="group-label"]
+  ) {
+  font-family: var(--paint-heading);
+}
+html[data-paint-active]
+  :is(
+    button,
+    [role="button"],
+    [data-slot="button"],
+    [data-slot="card-title"],
+    [data-theme-name],
+    [data-theme-part="chip"],
+    [data-theme-part="card"] :is(bdi, strong, .font-semibold, .font-medium),
+    [data-theme-part="card"]:is(a, button, label)
+  ) {
+  font-family: var(--paint-names);
+}
+html[data-paint-active]
+  :is(
+    h1:not(:where(.theme-message *, .theme-answer *)),
+    [data-theme-heading],
+    [data-slot="dialog-title"],
+    [data-slot="sheet-title"]
+  ) {
+  font-weight: var(--paint-heading-weight);
+  letter-spacing: var(--paint-spacing);
+}
+html[data-paint-upper]
+  :is(
+    h1:not(:where(.theme-message *, .theme-answer *)),
+    [data-theme-heading],
+    [data-slot="dialog-title"],
+    [data-slot="sheet-title"]
+  ),
+html[data-paint-labels]
+  :is(h2, h3, [data-sidebar="group-label"]):not(
+    .theme-message *,
+    .theme-answer *,
+    [data-theme-name],
+    [data-slot="dialog-title"],
+    [data-slot="sheet-title"]
+  ) {
+  text-transform: uppercase;
+}
+html[data-paint-labels]
+  :is(h2, h3, [data-sidebar="group-label"]):not(
+    .theme-message *,
+    .theme-answer *,
+    [data-theme-name],
+    [data-slot="dialog-title"],
+    [data-slot="sheet-title"]
+  ) {
+  letter-spacing: 0.08em;
+}
+html[data-paint-active]
+  [data-theme-part="card"]
+  > span
+  > span.text-muted-foreground {
+  font-family: var(--paint-text);
+}
+html[data-paint-active] code [style*="--sdm-c"] {
+  color: var(--text);
+}
+html[data-paint-active] [data-theme-part="title"] {
+  border-radius: var(--part-title-radius);
+}
+html[data-paint-active] [data-theme-part="title"] > span:last-child {
+  font-family: var(--paint-title);
+  font-size: calc(1em * var(--paint-title-size));
+}
+html[data-paint-active] [data-theme-part="title"] > span.text-xs:last-child {
+  font-size: calc(var(--text-xs) * var(--paint-title-size));
+}
+html[data-paint-icons]
+  svg.lucide:not(
+    .lucide-check,
+    .lucide-check-check,
+    .lucide-circle-check,
+    [role="status"] *,
+    [role="alert"] *,
+    [data-slot="badge"] *,
+    [data-slot="checkbox"] *,
+    [aria-current] *
+  ) {
+  stroke-width: var(--paint-weight);
+  stroke-linecap: var(--paint-cap);
+  stroke-linejoin: var(--paint-join);
+}
+html[data-paint-active] [data-theme-part="field"] {
+  border-radius: var(--part-field-radius);
+  border-color: var(--control);
+  background-color: var(--surface);
+}
+html[data-paint-active]
+  [data-theme-part="field"]:is(
+    [aria-invalid="true"],
+    :has([aria-invalid="true"])
+  ) {
+  border-color: var(--bad);
+}
+html[data-paint-active] [data-theme-part="tile"] {
+  border-radius: var(--part-tile-radius);
+}
+html[data-paint-active]
+  [data-theme-part="sheet"]:not(
+    [data-slot="dialog-content"],
+    [data-workspace-menu-sheet]
+  ) {
+  border-radius: var(--part-sheet-radius);
+}
+html[data-paint-active] [data-theme-part="sheet"] {
+  background-color: var(--surface);
+}
+html[data-paint-active]
+  :is([data-theme-part="main"], [data-theme-part="plain"]) {
+  border-radius: var(--part-button-radius);
+}
+html[data-paint-active] [data-theme-part="composer"] {
+  border-radius: var(--part-composer-radius);
+  background: transparent;
+}
+html[data-paint-active]
+  :where([data-theme-part="composer"])
+  > [data-slot="input-group"] {
+  border-radius: var(--part-composer-radius);
+}
+html[data-paint-active] [data-theme-part="card"] {
+  border-radius: var(--paint-corners, var(--part-card-radius));
+  --edge-ink: var(--paint-line);
+}
+html[data-paint-active]
+  :where(.settings-navigation, [data-theme-settings])
+  [data-theme-part="card"] {
+  --edge-ink: var(--line);
+  border-radius: var(--part-card-radius);
+}
+html[data-paint-active] [data-theme-part="chip"] {
+  --edge-ink: var(--line);
+}
+html[data-paint-active]
+  :is(
+    [data-theme-part="plain"],
+    :where([data-theme-part="composer"]) > [data-slot="input-group"]
+  ) {
+  --edge-ink: var(--control);
+}
+html[data-paint-active]
+  :is(
+    [data-theme-part="card"],
+    [data-theme-part="chip"],
+    [data-theme-part="plain"],
+    :where([data-theme-part="composer"]) > [data-slot="input-group"]
+  ) {
+  --edge-style: solid;
+  --edge-size: var(--paint-width);
+  --depth: none;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--depth);
+}
+html[data-paint-active]
+  :is(
+    [data-theme-part="card"],
+    [data-theme-part="chip"],
+    [data-theme-part="plain"],
+    :where([data-theme-part="composer"]) > [data-slot="input-group"],
+    .theme-message
+  ),
+html:is([data-paint-card-hard], [data-paint-card-raised])
+  [data-theme-part="main"],
+html[data-paint-card-hard] [data-theme-part="send"] {
+  position: relative;
+  border-color: transparent;
+}
+html[data-paint-active]
+  :is(
+    [data-theme-part="card"],
+    [data-theme-part="chip"],
+    [data-theme-part="plain"],
+    :where([data-theme-part="composer"]) > [data-slot="input-group"]
+  )::after,
+/* Controls keep ::before for the pressable area. Messages use ::after for decoration. */
+html[data-paint-active] .theme-message::before,
+html:is([data-paint-card-hard], [data-paint-card-raised])
+  [data-theme-part="main"]::after,
+html[data-paint-card-hard] [data-theme-part="send"]::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset: 0;
+  border-radius: inherit;
+  border: var(--edge-size) var(--edge-style) var(--edge-ink);
+}
+html[data-paint-active]
+  :where([data-theme-part="composer"])
+  > [data-slot="input-group"]:has([aria-invalid="true"])::after {
+  border-color: var(--bad);
+}
+html[data-paint-card-fill]
+  :is([data-theme-part="card"], [data-theme-part="chip"]),
+html:is([data-paint-card-shadow], [data-paint-card-cushion])
+  :is([data-theme-part="card"], [data-theme-part="chip"]),
+html:is([data-paint-card-lift], [data-paint-card-inset])
+  [data-theme-part="card"] {
+  --edge-style: none;
+}
+html[data-paint-card-shadow] {
+  --relief:
+    0 2px 10px color-mix(in srgb, var(--action) 15%, transparent),
+    0 1px 2px color-mix(in srgb, var(--action) 12%, transparent);
+}
+html[data-paint-card-cushion] {
+  --relief:
+    0 8px 22px color-mix(in srgb, var(--action) 18%, transparent),
+    0 1px 3px color-mix(in srgb, var(--action) 14%, transparent);
+}
+html:is([data-paint-card-shadow], [data-paint-card-cushion])
+  :is(
+    [data-theme-part="card"],
+    [data-theme-part="chip"],
+    [data-theme-part="plain"],
+    :where([data-theme-part="composer"]) > [data-slot="input-group"]
+  ) {
+  --depth: var(--relief);
+}
+html[data-paint-card-lift] {
+  --lift-ink: color-mix(in srgb, var(--action) 30%, transparent);
+}
+html[data-paint-card-lift].dark {
+  --lift-ink: rgb(0 0 0 / 69%);
+}
+html[data-paint-card-lift] [data-theme-part="card"] {
+  --depth: 0 12px 22px -10px var(--lift-ink), 0 1px 4px var(--lift-ink);
+}
+html[data-paint-card-hard] {
+  --hard-depth: 4px 4px var(--text);
+  --hard-style: solid;
+}
+html[data-paint-card-hard]
+  :is(
+    [data-theme-part="card"],
+    [data-theme-part="chip"],
+    [data-theme-part="plain"],
+    [data-theme-part="main"],
+    [data-theme-part="send"],
+    :where([data-theme-part="composer"]) > [data-slot="input-group"]
+  ) {
+  --edge-ink: var(--text);
+  --edge-size: var(--paint-width);
+  --edge-style: solid;
+  --depth: var(--hard-depth);
+  box-shadow: var(--depth);
+}
+html[data-paint-card-hard]
+  :is([data-theme-part="chip"], [data-theme-part="send"]) {
+  --depth: 2px 2px var(--text);
+}
+html[data-paint-card-hard] [data-theme-part="bar"] {
+  border-bottom-color: transparent;
+  box-shadow: inset 0 calc(-1 * var(--paint-width)) var(--text);
+}
+html[data-paint-card-raised] {
+  --raise-ink: var(--control);
+}
+html[data-paint-card-raised][data-paint-high] {
+  --raise-ink: var(--paint-line);
+}
+html[data-paint-card-raised]
+  :is(
+    [data-theme-part="card"],
+    [data-theme-part="chip"],
+    [data-theme-part="plain"],
+    :where([data-theme-part="composer"]) > [data-slot="input-group"]
+  ) {
+  --edge-ink: var(--raise-ink);
+  --depth: 0 3px var(--raise-ink);
+}
+html[data-paint-card-raised] [data-theme-part="main"] {
+  --edge-ink: var(--text);
+  --edge-size: var(--paint-width);
+  --edge-style: solid;
+  box-shadow: 0 3px var(--text);
+}
+html[data-paint-card-double] [data-theme-part="card"] {
+  --edge-style: double;
+  --edge-size: 3px;
+  --edge-ink: var(--control);
+}
+html[data-paint-card-dash]
+  :is([data-theme-part="chip"], [data-theme-part="card"]) {
+  --edge-style: dashed;
+  --edge-ink: var(--action);
+}
+html[data-paint-card-stitch] [data-theme-part="card"] {
+  --edge-style: dashed;
+  --edge-size: 1.5px;
+  --edge-ink: var(--control);
+  --depth: 0 0 0 3px var(--surface), 0 0 0 4px var(--control);
+}
+html[data-paint-glass-bar] [data-theme-part="bar"],
+html[data-paint-card-glass]
+  :is(
+    [data-theme-part="card"],
+    [data-theme-part="chip"],
+    [data-theme-part="plain"],
+    :where([data-theme-part="composer"]) > [data-slot="input-group"]
+  ) {
+  background: var(--paint-soft);
+  backdrop-filter: var(--paint-window);
+}
+html[data-paint-card-glass]
+  :is([data-theme-part="card"], [data-theme-part="chip"]) {
+  --edge-ink: color-mix(in srgb, var(--control) 45%, transparent);
+}
+html[data-paint-card-rule] [data-theme-part="card"] {
+  border-radius: 0 !important;
+}
+html[data-paint-card-rule] [data-theme-part="card"]::after {
+  border-inline: 0;
+}
+html[data-paint-card-inset] [data-theme-part="card"] {
+  background: var(--sunken);
+  --depth: inset 0 0 0 1px var(--line), inset 0 2px var(--line);
+}
+html[data-paint-card-bevel]
+  :is(
+    [data-theme-part="card"],
+    [data-theme-part="plain"],
+    [data-theme-part="chip"]
+  ) {
+  --depth: var(--paint-bevel);
+}
+html[data-paint-card-neon]
+  :is(
+    [data-theme-part="card"],
+    :where([data-theme-part="composer"]) > [data-slot="input-group"]
+  ) {
+  --edge-ink: var(--action);
+  --depth:
+    0 0 0 1px color-mix(in srgb, var(--action) 35%, transparent),
+    0 0 14px color-mix(in srgb, var(--action) 40%, transparent);
+}
+html[data-paint-card-stack] [data-theme-part="card"] {
+  --depth:
+    0 5px 0 -2px var(--surface), 0 6px 0 -2px var(--control),
+    0 10px 0 -4px var(--surface), 0 11px 0 -4px var(--control);
+}
+html[data-paint-card-frame] {
+  --frame: white;
+}
+html[data-paint-card-frame].dark {
+  --frame: color-mix(in srgb, var(--surface), white 16%);
+}
+html[data-paint-card-frame] [data-theme-part="card"] {
+  --edge-ink: var(--line);
+  --depth: inset 0 0 0 4px var(--frame), 0 2px 7px rgb(0 0 0 / 20%);
+}
+html[data-paint-card-band] [data-theme-part="card"] {
+  --depth: inset 0 4px var(--action);
+}
+html[data-paint-card-gloss]
+  :is([data-theme-part="card"], [data-theme-part="plain"]) {
+  background: linear-gradient(var(--surface) 35%, var(--sunken));
+  --depth: inset 0 0 0 2px var(--surface), 0 2px 5px rgb(0 0 0 / 16%);
+}
+html[data-paint-card-tab] [data-theme-part="card"] {
+  --depth: inset 5px 0 var(--action);
+}
+html[data-paint-card-plate] [data-theme-part="card"] {
+  --depth: inset 0 0 0 3px var(--surface), inset 0 0 0 4px var(--control);
+}
+html[data-paint-active] [data-theme-choices] {
+  background: var(--surface);
+}
+html[data-paint-active]
+  [data-theme-part="card"]:is(
+    a,
+    button,
+    label,
+    [role="button"],
+    :has([data-slot="artifact-preview-trigger"])
+  ):hover {
+  background: var(--sunken);
+}
+
+html[data-paint-answer] .theme-answer {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--part-card-radius);
+  padding: 10px 12px 1px;
+}
+html[data-paint-active] .theme-message {
+  --edge-size: var(--paint-width);
+  --edge-ink: var(--text);
+  --edge-style: var(--hard-style, none);
+  --outside: var(--message-glow, var(--hard-depth, none));
+  background: var(--bubble);
+  color: var(--text);
+  border-radius: var(--part-message-radius);
+  border-end-end-radius: var(--part-tail-radius);
+  box-shadow: var(--outside);
+}
+html[data-paint-active] .theme-message a {
+  color: inherit;
+  text-decoration: underline;
+}
+html:is([data-paint-message-solid], [data-paint-message-gloss]) .theme-message {
+  background: var(--action);
+  color: var(--on-action);
+}
+html[data-paint-message-gloss] .theme-message {
+  background: linear-gradient(
+    var(--action),
+    color-mix(in srgb, var(--action), var(--paint-gloss) 20%)
+  );
+  --outside: inset 0 1.5px rgb(255 255 255 / 45%), 0 2px 5px rgb(0 0 0 / 20%);
+}
+html:is(
+    [data-paint-message-outline],
+    [data-paint-message-prompt],
+    [data-paint-message-stamp],
+    [data-paint-message-neon],
+    [data-paint-message-double],
+    [data-paint-message-ticket],
+    [data-paint-message-caption]
+  )
+  .theme-message {
+  background: var(--surface);
+  --edge-style: solid;
+  --edge-size: 1.5px;
+  --edge-ink: var(--action);
+}
+html[data-paint-message-outline] .theme-message {
+  --edge-size: max(1.5px, var(--paint-width));
+}
+html[data-paint-message-rule] .theme-message {
+  border-radius: var(--part-tile-radius);
+  --edge-style: none;
+}
+html[data-paint-message-rule] .theme-message::before {
+  border-left: 4px solid var(--action);
+}
+html[data-paint-message-prompt] .theme-message {
+  --edge-size: 1px;
+  padding-left: 30px;
+}
+html[data-paint-message-prompt] .theme-message::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  top: 15px;
+  width: 13px;
+  height: 13px;
+  background: var(--action);
+  clip-path: polygon(10% 10%, 24% 0, 90% 50%, 24% 100%, 10% 90%, 62% 50%);
+  pointer-events: none;
+}
+html[data-paint-message-glass] .theme-message {
+  background: color-mix(in srgb, var(--action-soft) 70%, transparent);
+  backdrop-filter: blur(14px);
+  --edge-ink: color-mix(in srgb, var(--action) 40%, transparent);
+  --edge-size: 1px;
+  --edge-style: solid;
+}
+html[data-paint-message-note] .theme-message {
+  background: var(--action-soft);
+  border-radius: 2px;
+  --outside: 2px 3px var(--line);
+}
+html[data-paint-message-stamp] .theme-message {
+  --edge-style: dashed;
+}
+html[data-paint-message-neon] .theme-message {
+  --outside: 0 0 14px color-mix(in srgb, var(--action) 50%, transparent);
+}
+html[data-paint-message-bevel] .theme-message {
+  border-radius: 0;
+  --outside: var(--paint-bevel);
+}
+html[data-paint-message-double] .theme-message {
+  --edge-size: 3px;
+  --edge-style: double;
+}
+html[data-paint-message-tape] .theme-message {
+  background: var(--surface);
+  --edge-style: solid;
+  --edge-size: 1px;
+  --edge-ink: var(--line);
+  --outside: 0 2px 6px rgb(0 0 0 / 14%);
+  border-radius: 2px;
+  overflow: visible;
+}
+html[data-paint-message-tape] .theme-message::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  width: 64px;
+  height: 15px;
+  box-sizing: border-box;
+  top: -8px;
+  left: 50%;
+  transform: translateX(-50%) rotate(-2deg);
+  background: var(--action-soft);
+  border-inline: 1px solid var(--line);
+}
+html[data-paint-message-ticket] .theme-message {
+  border-radius: 4px;
+  padding-left: 28px;
+}
+html[data-paint-message-ticket] .theme-message::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset: 6px auto 6px 14px;
+  border-left: 2px dashed var(--action);
+}
+html[data-paint-message-caption] .theme-message {
+  border-radius: 0;
+  --edge-size: 2px;
+}
+html[data-paint-message-caption] .theme-message::before {
+  border-inline: 0;
+}
+html[data-paint-message-shade] .theme-message {
+  background: linear-gradient(var(--surface), var(--bubble));
+  --edge-ink: var(--line);
+  --edge-style: solid;
+  --edge-size: 1px;
+}
+html[data-paint-active]
+  :is([data-theme-part="card"], [data-theme-part="plain"]):is(
+    [aria-current]:not([aria-current="false"]),
+    [aria-pressed="true"],
+    label:has(> input:checked)
+  )::after {
+  outline: 2px solid var(--action);
+  outline-offset: -2px;
+}
+html[data-paint-active] [data-theme-part="plain"][aria-pressed="true"] {
+  background: var(--action-soft);
+}
+html[data-paint-active]
+  :is([data-theme-part="card"], [data-theme-part="plain"]):is(
+    fieldset[aria-invalid="true"] > label,
+    [data-invalid="true"],
+    [aria-invalid="true"]
+  )::after {
+  border: var(--paint-width) solid var(--bad);
+}
+html[data-paint-active] [data-theme-settings] [aria-pressed="true"] {
+  outline: 2px solid var(--action);
+  outline-offset: 0;
+}
+html[data-paint-active]
+  :focus-visible:not(
+    input[type="checkbox"],
+    input[type="radio"],
+    [data-scheduled-tasks-heading],
+    [data-synth-settings-heading],
+    [data-workspace-file-heading],
+    [data-shared-conversations-heading]
+  ),
+html[data-paint-active][data-keyboard-focus]
+  input:is([type="checkbox"], [type="radio"]):focus {
+  outline: 2px solid var(--action) !important;
+  outline-offset: 2px !important;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  html[data-paint-glass-bar] [data-theme-part="bar"],
+  html[data-paint-card-glass]
+    :is(
+      [data-theme-part="card"],
+      [data-theme-part="chip"],
+      [data-theme-part="plain"],
+      [data-theme-part="composer"] > [data-slot="input-group"]
+    ),
+  html[data-paint-message-glass] .theme-message {
+    background: var(--surface);
+    backdrop-filter: none;
+  }
+}
+@media print, (forced-colors: active) {
+  html[data-paint-active]
+    :is(
+      [data-theme-part],
+      .theme-message,
+      .theme-answer,
+      [data-slot="input-group"],
+      [data-theme-heading],
+      h1
+    ) {
+    background: Canvas !important;
+    color: CanvasText !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+    backdrop-filter: none !important;
+  }
+  html[data-paint-active] [data-theme-part="card"]::after,
+  html[data-paint-active] .theme-message::before {
+    border: 1px solid CanvasText !important;
+  }
+  html[data-paint-active] .theme-message::after {
+    display: none;
+  }
+}
+/* Let the compositor reuse layers with expensive edges during scrolling. */
+html:is(
+    [data-paint-card-shadow],
+    [data-paint-card-cushion],
+    [data-paint-card-lift],
+    [data-paint-card-neon],
+    [data-paint-card-frame],
+    [data-paint-card-gloss],
+    [data-paint-card-stack],
+    [data-paint-card-stitch],
+    [data-paint-card-dash],
+    [data-paint-card-bevel],
+    [data-paint-card-plate],
+    [data-paint-card-inset]
+  )
+  [data-theme-part="card"] {
+  transform: translateZ(0);
+}
+
+/* Extend both scrollports into the gap, leaving the last starter and the
+   composer at their existing positions. Shadows and focus now have room. */
+html[data-paint-active]
+  :is(
+    div:has(> div > [data-testid="new-chat-starters"]),
+    div:has(> div > div > [data-testid="new-chat-starters"])
+  ) {
+  padding-bottom: 12px;
+  margin-bottom: -12px;
+}
