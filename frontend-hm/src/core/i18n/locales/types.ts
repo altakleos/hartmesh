@@ -2206,6 +2206,16 @@ export interface Translations {
     unavailable: string;
     unavailableShort: string;
     setupTitle: (name: string) => string;
+    unlink: (name: string) => string;
+    restoreNotifications: string;
+    connectAnother: string;
+    askAdmin: string;
+    disable: (name: string) => string;
+    disableTitle: (name: string) => string;
+    disableImpact: (name: string) => string;
+    saved: string;
+    unconfirmed: string;
+    bindingTitle: (name: string) => string;
     setupEditTitle: (name: string) => string;
     setupDescription: string;
     saveAndConnect: string;

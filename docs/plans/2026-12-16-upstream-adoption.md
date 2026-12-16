@@ -1,0 +1,291 @@
+# DeerFlow adoption, December 16, 2026
+
+## Scope
+
+HartMesh base `b7a954d64c0ce5f2632d8c2bcbe663c8beddac8e`
+
+Previous DeerFlow checkpoint `0f270dfc5b21a66f8489ceffd23da658195da226`
+
+Fixed DeerFlow target `9a6a6089b1b911595edbb06b3809a07440abde27`
+
+The inventory contains 213 commits in reverse topological order. The plan calls for
+82 direct adoptions, 88 adaptations and 43 deferrals. Only the progress
+entries identify integrated work.
+Carry the exact upstream reference frontend at each checkpoint and port selected
+client behavior separately. Preserve the published migration chain, local
+release versions, deployment defaults and merge checks.
+
+## Progress
+
+1. **Channel ownership and Gateway authorization.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-access-dec16).
+   Based on `b7a954d64c0ce5f2632d8c2bcbe663c8beddac8e`, with no preceding dependency.
+   Row 1 advances the checkpoint to `83ed7ff98ca5428e23bc0a9a151e832b9f281bee`
+   and the reference frontend to tree `dfdf920d42bde85d65522aaf722577e2f114bb14`.
+   Includes early ports of rows 44, 63, 69, 125 and 202. Retest each when
+   its source commit enters the ancestry. No later row is complete by implication.
+
+## Integration order and regression cases
+
+- **Row 1 and early ports.** A person can connect two workspaces and unlink
+  one without stopping the other. Reject mismatched attempts, revoked receipts,
+  disabled owners and managed bot codes. A local bot can still chat after
+  unlinking. Test notification recovery for the last revoked account.
+  An administrator can turn off a shared channel after confirmation. Check the role after reload, refuse
+  shared setup by a personal token and reject a stale recording before reading it.
+- **Rows 2–24.** Release short-lived sandbox clients only after dependent writes
+  finish. Reject links out of tool storage (159). Use an append-only migration
+  for retry arbitration, including upgrade locking (25) and failed prerequisites
+  (201). Prove that an old failed item cannot start twice. Keep accounting
+  across context updates (30), long-path projection (57) and both interrupted
+  stream guards (39) together with their prerequisites. Keep input files intact
+  on export failure and expose a replay gap after cleanup.
+- **Rows 25–80.** Reconcile wait and cancellation against the correct run,
+  including missing-stream cleanup (172). Verify that queued messages cannot
+  answer a later question (164). Exercise the effective provider extras (207),
+  current file permissions, channel coexistence and scheduler error isolation.
+  Pair the dependency override with 89 and provider cleanup with 121.
+  Qualify batch outage handling with shutdown, backoff and unused-attempt
+  fixes (157, 166, 168). Never retry an action whose outcome is uncertain.
+- **Rows 81–124.** Recover from oversized model requests with the full trimming
+  series (126, 143, 169, 208). Preserve the current question and its evidence.
+  Check tool history with repeated identifiers (187), sandbox start timeouts
+  and operator-selected defaults. A missing stream or broken output must
+  remain distinguishable from success.
+- **Rows 125–172.** Check client installation and cache refresh across peers,
+  scheduled recovery with damaged records, terminal usage and cancelled
+  cleanup. Verify durable work survives upgrades without a second admission.
+- **Rows 173–213.** Check Goal evidence against the current turn, keep raw
+  approval results distinct from notices, and preserve caller-owned schedules.
+  Verify no worker wakeup, desktop controller, cross-owner schedule control
+  or unreviewed release trigger is enabled. Recheck earlier ports against
+  the full target and review the cumulative implementation.
+
+## Earlier decisions revisited
+
+The [previous adoption](2026-12-04-upstream-adoption.md#subsequent-adoptions)
+records follow-up work on case-sensitive storage identities, interrupted
+sandbox recovery, queued attachments, edited-turn approvals and historical
+links. Preserve those implementations and exercise them on related changes.
+A new container is insufficient proof of whether an earlier command completed.
+Conversation transfers still require an authorized destination and delivery
+evidence. Keep provider credentials scoped to their current owner. New worker
+grants, parent wakeups and automated answers need equivalent admission,
+revocation, cancellation and settlement before enabling them.
+
+## Source decisions
+
+| Row | DeerFlow | Decision | Scope and rationale |
+| ---: | --- | --- | --- |
+| 1 | `83ed7ff98` | Adapt | Separate personal unlink from confirmed administrator shutdown. Match a live receipt to the exact attempt and workspace. Keep managed Telegram separate and restore local notification bindings after unlink. Retain the existing bot setup and code dialogs. |
+| 2 | `43486ed2d` | Defer | The optional Cua sidecar adds desktop control, observation storage and takeover. Revisit after per-owner authorization, approval, data retention and revocation are verified for both drivers. |
+| 3 | `c3912a489` | Adapt | Release tool-only AIO leases after output persistence and worker drain. Keep exact producing clients, managed paths and resident execution ownership. |
+| 4 | `aeb8e31f8` | Adapt | List recent saved threads and verify resume targets within the selected TUI backend and user scope. Retain Gateway routing for signed-in sessions. |
+| 5 | `21eb03f13` | Adopt | Keep previously archived source history when compaction captures no usable text. |
+| 6 | `1494b049a` | Adapt | Advance the retry generation atomically on failed-item reset. Append its nullable column after 0066_brief_changed_at and retain lease, usage and cancellation checks. |
+| 7 | `27693b167` | Defer | Website publication uses upstream environments, secrets and release ownership. Revisit only for an independently authorized site deployment. |
+| 8 | `f9de6243d` | Adopt | Allow a tokenized fallback for malformed FTS queries and surface index faults so a broken index cannot masquerade as no results. |
+| 9 | `76fe45720` | Adapt | Resolve relative or invalid report bases in the sandboxed preview and handle target-only bases. Keep existing content restrictions and omit upstream authenticated asset inlining. |
+| 10 | `3d02b936e` | Adopt | Emit a replay gap on a valid cursor after in-memory cleanup without recreating the stream. |
+| 11 | `f064b3f42` | Adopt | Reject exports targeting an input or an alias of it before writing any result. |
+| 12 | `fb5fe8d6f` | Adopt | Load DingTalk TLS trust and resolve multipart media types off the event loop with cancellation-safe setup. |
+| 13 | `f590e4d08` | Adapt | Keep durable context updates in server-owned checkpoint data with stable prompt prefixes. Preserve authentic sender, task, approval and receipt attribution and exclude internal messages from history. |
+| 14 | `ace0aa938` | Adopt | Fail empty skill benchmark runs without publishing misleading reports and compare shared evaluations on equal terms. |
+| 15 | `e6ef3da06` | Adopt | Drop unsupported GPT-6 sampling parameters across official OpenAI routes and preserve compatible endpoints and disabled reasoning. |
+| 16 | `480c359e1` | Defer | The product has no configurable code-point truncation marker. Revisit if a client introduces that helper. |
+| 17 | `c93afef8b` | Defer | The capability-center plugin editor is absent. Revisit localized parser errors if that editor is introduced. |
+| 18 | `fd3cfb98b` | Adapt | Expose the existing OpenSandbox and Tenki extras to builds without enabling them by default. Omit Boxd until that provider is supported. |
+| 19 | `f8a15a817` | Defer | The veFaaS adapter is absent. Include its path alias checks when qualifying the complete provider with managed storage. |
+| 20 | `1c74f95fb` | Adopt | Correct the Chinese development instructions to identify the backend working directory and the home override. |
+| 21 | `feba1a158` | Adapt | Check required top-level JSON keys on complete bounded reads through current storage authorization. Preserve the distinction between unchecked and invalid output. |
+| 22 | `227010fe8` | Defer | Unchanged edit submissions overlap retry and cannot establish which actions already ran. Revisit with unambiguous terminal evidence and sender authorization. |
+| 23 | `3ed609a87` | Adapt | Suppress unfinished tool calls on interrupted streams. Preserve run evidence and teach the product client the new subtask stop reason. |
+| 24 | `09ab6527c` | Adapt | Use extended Windows paths for projection staging while preserving local skill ownership checks and CI policy. |
+| 25 | `6c87b6f2e` | Adapt | Reserve the SQLite writer before a versioned upgrade reads the revision. Leave task listings and the coordination index out until the task and grant store is integrated. |
+| 26 | `74a46bddf` | Adopt | Show the saved top-of-mind summary in the TUI memory command, tolerating incomplete data. |
+| 27 | `38f2f5051` | Adapt | Apply disconnect cancellation only to the stream creator, preserving scoped idempotency and observer access checks. |
+| 28 | `e177b94d4` | Adapt | Accept a complete leading JSON result followed by prose. Retain strict Goal verdict validation and reject ambiguous or incomplete structures. |
+| 29 | `48253446c` | Adapt | Reject non-UTF-8 reads and block writes when the existing file cannot be checked. Preserve authorized managed and remote paths. |
+| 30 | `c7c9e6a2b` | Adopt | Attribute subagent usage to the initiating dispatch across framework-generated durable context updates. |
+| 31 | `8e5bba126` | Defer | The teardown fix is specific to Cua. Include it when desktop session ownership and driver integration are approved. |
+| 32 | `275bbefbf` | Adapt | Replan pending Steer input before downstream guards and release discarded delegations while retaining extension order, accounting and approvals. |
+| 33 | `80ffe5163` | Adapt | Take the corrected cross-spawn override from row 89 in the product workspace, skipping the interim version. |
+| 34 | `f877333e9` | Defer | The issue scorer sends issue text to a configured evaluator and assumes upstream labels. Reconsider with an approved triage workflow, label mapping and data boundary. |
+| 35 | `8e209dc14` | Adapt | Allow literal bracketed words in ordinary prompts while retaining the existing guard for known incomplete suggestion prompts. The product has no upstream template picker. |
+| 36 | `a00454e09` | Defer | The veFaaS readiness, startup and error changes require its missing provider. Revisit with the provider and its ownership and teardown tests. |
+| 37 | `d4359068a` | Adopt | Use the patched MiniMax preset so reasoning survives tool turns without changing ordinary response whitespace. |
+| 38 | `c94f2c481` | Adapt | Reject rollback without durable acceptance or a live executor. Carry the authorized cancelling actor through both APIs and keep uncertain results distinct. |
+| 39 | `ad3a71279` | Adopt | Apply the interrupted tool-call stream guard to DeepSeek-family adapters as well. |
+| 40 | `13d093adf` | Adapt | Return only a run's own checkpoint to wait callers, falling back to status after pruning and rechecking membership before delivery. |
+| 41 | `b30e5019c` | Defer | The tutorials describe the separate upstream Compose stack. Revisit if HartMesh ships the tutorial site or equivalent commands. |
+| 42 | `388a01b28` | Adopt | Normalize parsed fact times to UTC and use the latest confirmation as the extension reference. |
+| 43 | `1dddf9efc` | Adapt | Pause durable batches on repeated provider failures, preserving attempt, usage and lease state with the delayed retry and shutdown fixes. |
+| 44 | `55dea39d9` | Adapt | Check the resolved actor and final runtime name before shared setup. Preserve personal named setup, instance restrictions and internal owner checks. |
+| 45 | `2b864c30e` | Adopt | Center bounded LightRAG excerpts on matching terms while keeping the original head fallback for sparse matches. |
+| 46 | `79448fc35` | Defer | Sharing a pinned lead projection with durable items changes view isolation and teardown. Revisit with row 98 after revocation, ownership and stale-pin recovery are demonstrated for supported providers. |
+| 47 | `8dcc2bf64` | Adapt | Retain unambiguous skill and extension mentions still present after edits and revalidate current access before dispatch. |
+| 48 | `67251896c` | Adopt | Skip scans for absent run-event rows and empty histories during in-memory deletion. |
+| 49 | `7565dec44` | Adopt | Keep destructive-command detection linear on repeated input without losing existing matches. |
+| 50 | `3e6ccdc56` | Adopt | Keep Feishu mentions from rich-text posts using text or a user identifier. |
+| 51 | `5a96061e4` | Adopt | Use configured alias pricing for dated model snapshots only when exact pricing is absent. |
+| 52 | `bcbc0706b` | Adapt | Use the installed backend environment for upgrades. Pair deferred installation with refreshed extras detection in row 207 and preserve explicit config selection. |
+| 53 | `e2553382e` | Adapt | Check literal Markdown headings on complete bounded reads under existing storage authorization, with the parser declared in harness dependencies. |
+| 54 | `7d59828c1` | Adopt | Reject length-capped rewrites instead of returning incomplete polished input. |
+| 55 | `1c3b816bb` | Defer | The shielded follow-up close logic requires Cua. Include it with both earlier computer session patches when that feature is enabled. |
+| 56 | `1417300e9` | Adapt | Retain inline images through authorized retries and edits while preserving upload provenance, current access and original user text. |
+| 57 | `bf82c6af8` | Adopt | Use extended Windows paths consistently for projection locks, parser reads and long-path probes. |
+| 58 | `751b48994` | Defer | Linked-issue protection depends on the omitted stale closure policy. Reconsider if the repository adopts automatic closure. |
+| 59 | `71f1e6f60` | Adopt | Track detached MCP owner shutdown across loop eviction and cancellation until cleanup finishes. |
+| 60 | `c91576fea` | Defer | The nightly overlay would run another distribution's images. Revisit with matching HartMesh artifacts and upgrade qualification. |
+| 61 | `fbbe68c53` | Adopt | Move WeChat TLS and media type lookup off the event loop and close late clients when channel state changes. |
+| 62 | `f52d78b1b` | Adapt | Share built-in channel metadata across registration and credential handling while keeping managed Telegram, notification preferences and webhook dispatch distinct. |
+| 63 | `44eb525c8` | Adapt | Commit Slack and Telegram code consumption, binding and receipt together. A duplicate can confirm only the same live generation. Protect account holds and managed bot codes. |
+| 64 | `9ecc73c99` | Adapt | Resolve effective Compose socket, port and bind host before start without logging the rest of the environment or changing bind defaults. |
+| 65 | `d1cbabf5f` | Adapt | Support the H3 request format explicitly and retain the legacy MiniMax selection for existing installations. Avoid echoing provider error bodies. |
+| 66 | `f99a36b0c` | Adopt | Bound regex time across a local grep operation and report exhaustion distinctly from an empty match set. |
+| 67 | `2f0f4c0e8` | Adopt | Keep nonblank Feishu post titles, including posts without body text. |
+| 68 | `190f2d912` | Defer | Upstream site reviewers have no role in this repository. Reconsider with an approved deployment and local ownership rules. |
+| 69 | `abd7f183a` | Adapt | Apply atomic confirmation to the other built-in channels. Preserve private routing context and refuse old receipts after transfer, unlink or provider removal. |
+| 70 | `4bdfc7369` | Adopt | Write losslessly representable DECIMAL values as JSON numbers and reject lossy exports before replacing results. |
+| 71 | `53c29065d` | Adopt | Prepare TLS state off the event loop while preserving probe deadlines, proxy handling and cleanup. |
+| 72 | `1ee6407cb` | Adapt | Test provider coexistence, scoped message routing and credential-safe failures against the local channel controls without importing upstream CI triggers. |
+| 73 | `0c9dccd08` | Adopt | Keep prewarm URL and traceback detection linear on long input. |
+| 74 | `036766f15` | Adapt | Retain exact-client recovery and fresh authorization after loss. Extract generation-fenced provisioner cleanup without default transparent restart or reuse on uncertain liveness. |
+| 75 | `f7bf72e22` | Adapt | Keep bounded, transactional inserts and existing item ceilings. Require template expansion to pass ordinary item validation, dependency checks and replay admission. |
+| 76 | `99b260dcc` | Adapt | Distinguish failed remote reads from literal error-prefixed content before editing or checking deliverables. Retain managed-path validation. |
+| 77 | `52e78271f` | Adopt | Document the 50-result limit for each arXiv search and how to report limited coverage. |
+| 78 | `020b6676d` | Adapt | Index in-memory operations by thread and idempotency key, keeping actor scoping and index cleanup on replacement and deletion. |
+| 79 | `4d3a5322c` | Adopt | Normalize malformed stored timezone errors in automatic and manual runs so only the affected schedule is paused. |
+| 80 | `0ada4173a` | Adopt | Roll back failed FTS fact replacement so the prior index entry remains searchable. |
+| 81 | `515d82d29` | Adopt | Rotate E2B warm eviction attempts when one termination remains unconfirmed without freeing its capacity prematurely. |
+| 82 | `55576b218` | Adopt | Convert nested JSON values consistently and reject ambiguous map keys before writing. |
+| 83 | `910848580` | Defer | The upstream proposal template routes contributors to a different organization. Revisit if HartMesh adopts a separate hosting and review process for new extensions. |
+| 84 | `d127ddb79` | Adapt | Trim the outgoing request only, keeping current input, injected context and tool pairs intact. Combine with rows 126, 143, 169 and 208 before enabling recovery. |
+| 85 | `49400e077` | Adopt | Find TUI resume titles using recent activity so recently updated older conversations remain discoverable. |
+| 86 | `591d1af78` | Adapt | Preserve literal text in Markdown table exports and verify the rendered values against the product parser. |
+| 87 | `8a9cb50ba` | Adopt | Strip hidden upload and activation blocks in linear time for memory and workspace search. |
+| 88 | `da57678ad` | Adapt | Validate DingTalk delivery keys and recipient failures without logging bodies. Keep uncertain delivery distinct from confirmed rejection before retry. |
+| 89 | `dfce44edb` | Adopt | Pin cross-spawn 7.1.1 in the product workspace and frozen lockfile, replacing the interim override from row 33. |
+| 90 | `872faafee` | Adopt | Report Redis replay gaps for valid cursors even if cleanup races the initial read. |
+| 91 | `d0c0d6875` | Defer | Grant rotation is specific to the deferred coordination worker runtime. Reconsider with live revocation, cancellation and delivery authority integrated into current work execution. |
+| 92 | `6da3fc1f1` | Adopt | Construct inbound attachment clients off the event loop and drain late construction on cancellation. |
+| 93 | `b025bc147` | Adopt | Redact valid card numbers in additional grouped formats and retain the checksum filter. |
+| 94 | `b318fe138` | Adopt | Use the loopback bind choice for OrbStack while preserving explicit host settings. |
+| 95 | `00621b205` | Adopt | Bound sandbox audit pattern growth while preserving existing classifications. |
+| 96 | `ec4783552` | Adopt | Serialize nested values as readable text in CSV, Markdown and console output. |
+| 97 | `5588992ba` | Adopt | Explain encoding errors for readable non-UTF-8 input while preserving other CSV diagnostics. |
+| 98 | `0e4afd8b1` | Defer | The checkpointed lead view depends on row 46. Revisit both when resumed and durable runs enforce current skill permissions without broadening child views. |
+| 99 | `0bb27ea6b` | Adopt | Keep code-hint detection linear on blank lines while retaining indentation support. |
+| 100 | `7fdea983c` | Adopt | Diff workspace snapshots off the event loop and drain cancellation before removing the baseline. |
+| 101 | `cb783f4a2` | Adapt | Enable Claude prompt caching on explicit API-key presets and forbid silent fallback to local CLI credentials for managed providers. |
+| 102 | `e3b890c3c` | Adapt | Project tool images into model-compatible content on vision routes. Keep generated image messages out of human input, approval and sender attribution. |
+| 103 | `63953fe95` | Adopt | Bound the number and length of messages included in follow-up suggestion prompts. |
+| 104 | `dafb6c56d` | Adapt | Override ExcelJS unzipper in Office Preview and verify the lockfile, notices and shipped worker against the bounded preview tests. |
+| 105 | `256ed0a5a` | Defer | The product virtual list has no send-pin spacer. Reopen if scroll anchoring adopts one with content after the messages. |
+| 106 | `756927684` | Adapt | Exercise lease failover around commit boundaries and isolate MCP shutdown tests while retaining local CI timing policy. |
+| 107 | `21c865aab` | Adapt | Bound local startup and track uncertain launches by exact attempt identity. Do not free a port or tear down another owner's resources before reconciliation. |
+| 108 | `8bec5296e` | Adopt | Match incoming Feishu image filenames to detected byte formats while preserving safe filenames for unknown formats. |
+| 109 | `fc0702ae5` | Adapt | Share capacity failures among overlapping acquisitions for the same scoped lease only. Allow later independent retries after the original group drains. |
+| 110 | `803d06b4a` | Adapt | Allow column-based continuation across long lines while preserving managed read authorization, truncation budgets and repeated-read detection. |
+| 111 | `2dcb30d38` | Adopt | Treat nonzero WeChat errcode as rejection even with a successful ret and avoid including untrusted acknowledgement data in errors. |
+| 112 | `c2c481478` | Adopt | Disable automatic ServiceAccount tokens and service links on sandbox Pods. |
+| 113 | `9fbb35e4b` | Adopt | Neutralize untrusted page text and element names in browser tool results before model consumption. |
+| 114 | `bf7baea89` | Defer | Eight shards would replace locally measured runner allocations. Revisit after comparing equivalent collection, elapsed time and cost on the same suite. |
+| 115 | `71d6e30ca` | Adapt | Keep the system prompt stable when tools first add durable data, preserving signed thinking blocks and local tool-error handling. |
+| 116 | `d59114121` | Adopt | Place activated skill content before task text while retaining task delimiters and selection checks. |
+| 117 | `35e285c7c` | Adopt | Declare provisioner_url and warn without credentials when the API key is configured alone. |
+| 118 | `04f741060` | Defer | Upstream timings omit HartMesh tests. Refresh estimates from successful local-project CI samples with the current test IDs. |
+| 119 | `56c5587d9` | Adopt | Isolate local skill cache refresh tests from shared resets. |
+| 120 | `460ff9870` | Adapt | Use uploaded dictionaries to interpret fields after schema checks. Treat document text as untrusted and surface discrepancies before reporting results. |
+| 121 | `be8275780` | Adapt | Validate successful provisioner payloads before probing. Use fenced cleanup only for confirmed creations and preserve uncertain transport outcomes. |
+| 122 | `ac49400b3` | Adopt | Reject blank TUI resume values before starting a run. |
+| 123 | `555ed5ad6` | Adapt | Decode complete serialized tool calls for display and export, preserving malformed and duplicate-ID safeguards and independent file-delivery evidence. |
+| 124 | `4261629e1` | Adopt | Separate E2B warm reuse from cold capacity waits while respecting the per-thread acquisition lock. |
+| 125 | `192f741ff` | Adapt | Cache the live authorization configuration, signature and provider together on both sync and async paths. Preserve off-loop lookup and refusal on failure. |
+| 126 | `5d3b3de8e` | Adopt | With the context guard, allow an exact-fit active turn to shed all older history. |
+| 127 | `bbc4c23bb` | Adapt | Advance the run lease clock in rollback tests while retaining real transaction, heartbeat and cancellation interleavings. |
+| 128 | `673fd3f41` | Adapt | Reuse an empty SQLite schema only with independent writable copies. Keep HartMesh share-mode coverage and confine reduced bcrypt cost to setup. |
+| 129 | `e0a30bd54` | Defer | The consolidation rewrites provider, channel and executor fixtures and replaces timing data. Revisit after matching each local assertion and measuring the benefit on HartMesh shards. |
+| 130 | `28143a34a` | Adapt | Count interrupted, timed-out and waiting runs in both usage stores. Keep owner filters and separate output receipt eligibility from token accounting. |
+| 131 | `0a985246f` | Adapt | Exercise cross-Gateway cancellation with the opt-in local smoke model, bounded reads and Redis terminal checks. Preserve normal leases and suppress provider fallback. |
+| 132 | `d3d82490c` | Defer | The disabled sidebar option adds another status and acknowledgement model. Revisit with a client that reconciles owned runs, shared threads and existing schedule notices. |
+| 133 | `550d655eb` | Defer | The manual file-sharding pilot targets another test layout. Revisit when local timings show collection is material and the same tests run exactly once. |
+| 134 | `4cde188b4` | Adopt | Deep-copy event payloads per subscriber and preserve sentinel identity. |
+| 135 | `9afbab528` | Defer | Deleting three regressions offers little benefit. Revisit when equivalent assertions and test savings are demonstrated for the local suite. |
+| 136 | `d27b23eb7` | Adapt | Bind embedded prompts and ACP tools to one client configuration. Keep managed storage, text-only and agent-specific tool restrictions in force. |
+| 137 | `f4dd5b873` | Adopt | Read slide plans as UTF-8 with an optional byte order mark. |
+| 138 | `e11ef89ba` | Adapt | Read a branched image only through its current authorized host copy and verify its inherited digest. Keep Space, sandbox generation and thread storage checks. |
+| 139 | `001ea3040` | Adapt | Invalidate only the installing user's skill discovery and reset the embedded graph after success. Include peer notification from 5c4e3c21b. |
+| 140 | `8a42822f9` | Adopt | Disable path-derived Hive columns when reading an explicit CSV so directory names cannot change the data. |
+| 141 | `3c5b1eea1` | Defer | The guide describes an unqualified external runtime and data path. Include it when supported configurations verify per-owner access and retention. |
+| 142 | `037bbdc16` | Adopt | Collapse whitespace before truncating a fallback title and handle blank messages. |
+| 143 | `5f1f8b9b4` | Adopt | Reserve completion tokens and scale overflow recovery by provider counts. Avoid sending an unchanged retry when the active turn is too large. |
+| 144 | `76f39605c` | Adopt | Time growth samples with the thread CPU clock and avoid collecting all generations between samples. |
+| 145 | `71e52e8cf` | Defer | Replacing client regressions with shared serialization cases could miss local message handling. Revisit after mapping assertions and measuring test cost. |
+| 146 | `67820429b` | Adopt | Stub the pnpm runner in dotenv path tests so the host installation cannot affect their result. |
+| 147 | `4fb41f6f7` | Adopt | Shorten PII growth-test calibration without relaxing its scaling bound. |
+| 148 | `34b81eaf1` | Adopt | Escape embedded line breaks in console data tables without changing exported values. |
+| 149 | `dd044ca27` | Defer | This restart test requires the omitted coordination planner. Restore it if that planner gains supported admission and recovery. |
+| 150 | `09a9b755e` | Adopt | Quote generated skill names so YAML-like names remain strings through packaging. |
+| 151 | `399bf51e8` | Adapt | Recover damaged scheduled occurrences independently, retry only the same failed claim and preserve pauses, trial semantics, owner checks and atomic failure notices. |
+| 152 | `c46ec10bf` | Adapt | Limit SQLite setup to Gateway tests and strengthen cookie assertions. Retain HartMesh registration restrictions and sign-on method coverage. |
+| 153 | `d7d8505c9` | Adapt | Document behavior-level test audits with the existing focused-check and hosted qualification rules. Keep full coverage for changed contracts. |
+| 154 | `5c4e3c21b` | Adapt | Notify peers after durable skill installation even when local invalidation fails. Keep the success result and scope resets to the owner. |
+| 155 | `4956684fb` | Adapt | Include benchmark, blocking-I/O and extension coverage in consolidation guidance. Preserve hosted-only qualifications. |
+| 156 | `05b3d72e3` | Adopt | Observe actual POSIX mutation lock contention in the multiprocess skill tests and retain the platform fallback. |
+| 157 | `4ddfb7a03` | Adapt | Fence batch task creation during shutdown and drain acceptance work through repeated cancellation. Preserve settlement and unconfirmed worker outcomes. |
+| 158 | `975368742` | Adapt | Share benchmark and extension marker discovery while checking the local CI selections and retaining all coverage assertions. |
+| 159 | `d2cd553e5` | Adapt | Anchor host tool-output publication and restoration to no-follow directory handles, reject special files and retain managed sandbox paths and inline fallback. |
+| 160 | `7b7902bb3` | Adopt | Generate valid mixed-line-ending test inputs directly while retaining empty and no-op cases. |
+| 161 | `d34d8618d` | Adapt | Attribute child model calls and missing usage to the owning parent once. Preserve execution identity, batch totals and retry accounting. |
+| 162 | `4c4032729` | Adopt | Remove pytest parameter labels before interpreting reported test counts so labels cannot satisfy an acceptance check. |
+| 163 | `4f727e17c` | Adopt | Roll the Gateway on chart-managed external PostgreSQL URL changes using a non-secret revision. Preserve existing Secret references and support offline rendering. |
+| 164 | `e26516070` | Adapt | Pause ordinary queued inputs before dispatch and recheck after reserving a run. Keep attachments, sender and retry identity. Omit the separate coordination inbox. |
+| 165 | `8b39e06d7` | Adapt | Fence Redis writes as stopping begins, retry cancelled lease release with its token and drain owner cleanup before closing cluster clients. |
+| 166 | `b11bcfe94` | Adapt | Delay proven pre-tool provider failures under the existing lease and budget. Reconcile uncertain actions before retry. Chain new columns after the HartMesh retry revision. |
+| 167 | `e2f23328d` | Adapt | Exclude nested environment files from staged deployments and check the exact archive that will be uploaded. Reject unreadable or unsafe archives before network access. |
+| 168 | `0a8d1339d` | Adapt | Return unstarted batch claims without consuming an attempt. Keep started work fenced until worker stop and settlement are confirmed. |
+| 169 | `2d7d8f24e` | Adopt | Strip Responses continuation IDs only on rewritten outbound messages so trimmed history cannot be recovered by the provider. |
+| 170 | `12879a7bd` | Defer | An opt-in event store must preserve fenced writes, retention and durable output evidence. Revisit with a concrete store passing recovery, deletion and receipt tests. |
+| 171 | `9769e87ec` | Adopt | Exclude remote URL spans from artifact discovery while preserving nearby local references. |
+| 172 | `eae22eae8` | Adapt | Check for retired streams in the wait consumer and on the first quiet read. Recover the owner-scoped terminal run and return only its pinned result. |
+| 173 | `ae80d6ad7` | Defer | Persistent workers and parent wakeups introduce independent admissions and durable grants. Revisit when they use Work ownership, revocation, approval, cancellation and settlement. |
+| 174 | `005cbbe37` | Adapt | Normalize MCP transport aliases before validation and authorization. Retain approved definitions, credential handling and rejection of unknown transports. |
+| 175 | `79ddf44a3` | Defer | The scheduled writer assumes upstream timing data and workflow permissions. Revisit with local sampling, runner budgets and an approved maintenance policy. |
+| 176 | `3b0889705` | Adapt | Retain the current wait for metadata and configuration, discard stale suggestions on identity or turn changes and require a visible successful reply. |
+| 177 | `79fa96d72` | Adapt | Journal each Steer update once in its receiving run and retain the existing sender and receipt metadata. |
+| 178 | `1485c7a61` | Adapt | Separate delayed draft events from ready checks in the local PR workflow. Preserve strict merge-group concurrency, path policy and required gates. |
+| 179 | `a9dc4c2cb` | Adapt | Show projected structured MCP data before empty text blocks. Retain the original artifact, error handling and sanitization. |
+| 180 | `4fb718b98` | Adapt | Use named time zones for run and batch usage, retaining fixed-offset callers and owner filters. Omit the upstream console UI. |
+| 181 | `f9b8a5936` | Defer | Receipts and worker panels require the deferred coordination runtime. Reopen when worker authority and execution-bound answers are available. |
+| 182 | `bb7e42822` | Adopt | Recognize CRLF code fences in Feishu cards and ignore null DingTalk image text. |
+| 183 | `dc8463a1b` | Adapt | Stop promising conversion of binary .doc and .ppt files while preserving original uploads, supported conversions and extension handling. |
+| 184 | `5a6914248` | Defer | The upstream knowledge-scope selector is absent. Revisit if a project picker with multi-file selection is added. |
+| 185 | `f6c032cd9` | Adopt | Preserve leading indentation in piped CLI prompts and keep explicit arguments authoritative. |
+| 186 | `5c8f8cf73` | Adopt | Skip delegation reconciliation when there are no in-progress entries from earlier runs. |
+| 187 | `022ce0ffb` | Adapt | Match reused tool-call IDs to the issuing turn and preserve paired raw tool results and network notices in the journal. |
+| 188 | `d3805bf48` | Defer | Worker mentions introduce new conversation references without an admitted worker owner. Revisit with access-checked worker relationships and edit replay. |
+| 189 | `81f7f5298` | Defer | Composition snapshots add persistent metadata and estimates to ordinary chat. Revisit with a supported use for the breakdown and verified accounting after compaction. |
+| 190 | `cba951d4b` | Defer | Selecting another schedule owner exposes private task details and adds cross-owner pause authority. Revisit with an explicit permission, audit trail and redacted response. |
+| 191 | `98c3433fd` | Adapt | Publish materialized Goal checkpoint values for full and delta modes. Preserve ownership and output checks and skip a frame on failed materialization. |
+| 192 | `dd3f65060` | Defer | The rollback targets unadmitted coordination resumes. Include it if durable workers ship with conclusive rejection and uncertain-admission reconciliation. |
+| 193 | `14d1fb83f` | Adopt | Repair stale architecture links in setup, contribution and Chinese documentation. |
+| 194 | `41e7a836c` | Defer | The upstream navigation registry omits local destinations and visibility rules. Reopen if customization can preserve Attention, plugin permissions and keyboard access. |
+| 195 | `ab300b69d` | Defer | The site describes upstream Marketplace publication. Reopen with a supported marketplace and trusted installation policy. |
+| 196 | `50023f34f` | Adopt | Require a durable visible assistant reply after the current Goal turn boundary before continuing, including hidden automatic turns. |
+| 197 | `fa773e38a` | Defer | The upstream tutorial uses provider-specific video production and deployment instructions. Revisit with a supported publishing surface and execution profile. |
+| 198 | `040a5e8d5` | Adopt | Point translated repository overviews at the maintained architecture document. |
+| 199 | `787f3f6f6` | Defer | Parent-generated answers require the worker inbox. Revisit with an authorized worker workflow that binds text replies to the displayed execution and excludes approvals. |
+| 200 | `3be8c84fd` | Adapt | Journal only admitted prompts, including pre-model pauses, and exclude checkpoint history on resumes. Keep run ownership, sender and receipt handling without introducing worker wakeups. |
+| 201 | `1bc37bd1c` | Adapt | Fail blocked descendants in the same transaction as their prerequisite. Protect paused legacy batches against unintended launches on manual retry. |
+| 202 | `3e146f278` | Adapt | Resolve the transcription endpoint after permission, session and viewer checks. Use the validated provider base and a fixed relative path without reading rejected audio. |
+| 203 | `1efc7e026` | Adapt | Handle proxy failures without leaking arguments or assuming a decision. Preserve pending clarifications, separate raw results, authenticated network cards and unattended denials. |
+| 204 | `0283078be` | Adopt | Validate skills PVC placeholders, conversions and relative subpaths at startup even when the skills volume is disabled. |
+| 205 | `863780882` | Adopt | Support operator-only You.com domain filters with exclusion precedence and validation before sending requests. Leave unconfigured behavior unchanged. |
+| 206 | `cb63d3a13` | Adopt | Recognize Discord threads the bot owns after restart or replacement. Keep mention requirements for unrelated human-created threads. |
+| 207 | `4ae8d11cb` | Adapt | Recompute backend extras after a deferred config upgrade and resync only if changed. Preserve HartMesh startup, skip-install and frontend paths. |
+| 208 | `0145ef5a3` | Adapt | Protect injected context, the active question, related tool results and durable updates during trimming. Keep HartMesh provenance and shared-history boundaries. |
+| 209 | `e01ac221a` | Adopt | Cap cache reads at input tokens per model call before combining lead and child usage. |
+| 210 | `54ca709b1` | Defer | Keep upstream milestone notes out of HartMesh changelogs. Revisit individual entries during release preparation after verifying delivered behavior. |
+| 211 | `f514a01c5` | Defer | The authenticated workspace has no blog, author registry or MDX byline pipeline. Revisit with a supported public site. |
+| 212 | `16a496147` | Adopt | Hash the file bytes used for each managed subagent snapshot and read SQL definitions consistently so same-size edits invalidate stale caches. |
+| 213 | `9a6a6089b` | Adapt | Isolate the delayed MCP cleanup test from claim timeouts. Hold batch edits until bounded work, managed write guards, stale-read detection and provider schema compatibility are proven. |

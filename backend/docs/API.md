@@ -438,6 +438,7 @@ the same `Idempotency-Key`, whether the run is on this worker or another.
 - `config.configurable` and `config.context` must be objects or `null`; any other value returns `422` (`invalid_run_config_section`)
 - An `assistant_id` that does not normalize to letters, digits and hyphens returns `422`, as does a non-string `agent_name` in `config.configurable`, `config.context` or `context`
 - A message in `input.messages` that cannot be parsed returns `400` naming its index
+- A bootstrap run (`is_bootstrap`) without an agent name in `context` or `config.context` can replace the shared default agent’s `SOUL.md`. It returns `403` unless the caller or the active owner of an internal request has administrator authority. Personal access tokens cannot grant it. A name in `config.configurable` alone does not reach `setup_agent`. An instance run always uses its adopted definition.
 - These checks run before a run is created
 
 When outputs changed during the run, `run.delivery` events retain the Slice 1

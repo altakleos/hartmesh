@@ -1120,6 +1120,17 @@ class AccountsCommand:
         """
         issuer, subject = identity
         ids = [str(covered.id) for covered in accounts]
+        if self._channel_connections is not None and ids:
+            # Retire pending codes before listing bindings. A confirmation
+            # that already locked its code commits before this deletion
+            # finishes, so its new binding is included in the hold below.
+            try:
+                held.connect_codes += await self._channel_connections.delete_oauth_states_for_owners(ids)
+            except Exception as exc:  # noqa: BLE001 - counted as a binding not held; the next look tries again
+                logger.warning("Failed to forget a turned-off identity's connect codes: %s", exc)
+                held.failed["channel_bindings"].add(CONNECT_CODES_TARGET)
+            else:
+                held.failed["channel_bindings"].discard(CONNECT_CODES_TARGET)
         targets: list[tuple[str, str, str]] = []
         now = datetime.now(UTC)
         try:
@@ -1161,16 +1172,6 @@ class AccountsCommand:
                 # else turned it off meanwhile -- its owner's own pause, say --
                 # so it is theirs to turn on, not a restore's.
                 await self._users.discard_holds(issuer, subject, [(kind, target_id)])
-        if self._channel_connections is not None and ids:
-            # A connect code minted before the refusal would bind the person's
-            # chat account, or turn a held binding back on, once used.
-            try:
-                held.connect_codes += await self._channel_connections.delete_oauth_states_for_owners(ids)
-            except Exception as exc:  # noqa: BLE001 - counted as a binding not held; the next look tries again
-                logger.warning("Failed to forget a turned-off identity's connect codes: %s", exc)
-                held.failed["channel_bindings"].add(CONNECT_CODES_TARGET)
-            else:
-                held.failed["channel_bindings"].discard(CONNECT_CODES_TARGET)
         for surface in self._queued_work_surfaces():
             try:
                 ended, left = await self._end_queued_work(surface, ids, now=now) if ids else (0, 0)

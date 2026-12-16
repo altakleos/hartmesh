@@ -751,6 +751,9 @@ That prompt is intended for coding agents. It tells the agent to clone the repo 
 
 ### Configuration
 
+Only an administrator can set up the shared default agent. To set up your own
+custom agent through the API, include its name in the run context.
+
 Application SQL JSON writes normalize non-finite floats (`NaN`, `Infinity`, `-Infinity`) to `null` on SQLite and PostgreSQL, including DB-backed agent definitions and skill-mutation records. Existing rows are not rewritten.
 
 With `run_events.backend: db`, caller-supplied ISO 8601 event timestamps are normalized to UTC before storage, preserving their instant when SQLite drops timezone information. Timestamps without an offset are treated as UTC. Previously stored timestamps are not rewritten.
@@ -2384,6 +2387,12 @@ for the supported interceptor flow and the required rotation and retained-copy
 cleanup when migrating from legacy metadata credentials.
 
 #### IM Channels
+
+When personal channel connections are enabled, Settings lists each linked
+account or workspace separately. Disconnecting one leaves other connections
+in place. Only an administrator can disable the channel for everyone.
+The confirmation dialog for a new connection waits for that attempt, even
+when another workspace is already connected. [Connection details](backend/docs/IM_CHANNEL_CONNECTIONS.md)
 
 ##### Telegram bots
 

@@ -100,6 +100,32 @@ async def two_people(case):
 
 
 @pytest.mark.asyncio
+async def test_instance_admission_strips_bootstrap_before_selecting_the_agent(case, monkeypatch):
+    from app.gateway import services
+
+    chat = await case.conversation(BOB)
+    run = AsyncMock(wraps=services.run_agent)
+    monkeypatch.setattr(services, "run_agent", run)
+    response = await send(
+        case,
+        BOB,
+        chat,
+        {
+            "input": {"messages": [{"type": "human", "content": "hello"}]},
+            "context": {"is_bootstrap": True},
+            "config": {"configurable": {"is_bootstrap": True, "agent_name": "other"}},
+        },
+    )
+    assert response.status_code == 200, response.text
+    config = run.await_args.kwargs["config"]
+    instance = run.await_args.kwargs["ctx"].agent_execution
+    assert instance.instance.id == case.agent.id
+    for section in ("configurable", "context"):
+        assert "is_bootstrap" not in config[section]
+        assert config[section]["agent_name"] == instance.definition.config["name"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["conversation", "telegram"])
 async def test_the_gateway_says_who_sent_a_message_and_nobody_else_can(case, kind):
     chat = await case.conversation(BOB, kind=kind)

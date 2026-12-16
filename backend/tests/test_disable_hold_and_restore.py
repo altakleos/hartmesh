@@ -174,6 +174,27 @@ async def test_disable_holds_every_covered_accounts_active_schedules_and_binding
 
 
 @pytest.mark.anyio
+async def test_disable_retires_pending_codes_before_looking_for_active_bindings(stores, monkeypatch):
+    account = await stores.users.create_user(_account())
+    owner = str(account.id)
+    repo = stores.connections
+    await repo.create_oauth_state(owner_user_id=owner, provider="slack", state="pending", expires_at=datetime.now(UTC) + timedelta(minutes=10))
+    record = stores.users.record_holds
+    confirmations = []
+
+    async def confirm_after_enumeration(*args, **kwargs):
+        confirmations.append(await repo.confirm_binding(provider="slack", state="pending", external_account_id="account", workspace_id="workspace"))
+        return await record(*args, **kwargs)
+
+    monkeypatch.setattr(stores.users, "record_holds", confirm_after_enumeration)
+    document = await _command(stores).run("disable", email="pat@example.com")
+    assert document["returncode"] == 0
+    assert confirmations and all(result is None for result in confirmations)
+    assert document["surfaces"]["channel_bindings"]["connect_codes_ended"] == 1
+    assert await repo.list_connections(owner) == []
+
+
+@pytest.mark.anyio
 async def test_telegram_bots_are_counted_from_the_hold_record_so_a_re_run_prints_the_same_number(stores) -> None:
     account = await stores.users.create_user(_account())
     user_id = str(account.id)

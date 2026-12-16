@@ -187,16 +187,25 @@ export function SettingsDialog({
   const { profile, isLoading: presentationLoading } =
     useWorkspacePresentation();
   const telegram = useTelegram();
-  const { providers: channelProviders } = useChannelProviders();
+  const channels = useChannelProviders();
   const agents = useAgentInstances();
   const notification = useNotification();
-  const values = useSettingsRowValues(notification);
+  const rowValues = useSettingsRowValues(notification);
   const copy = t.settings.navigation;
   const labels = t.settings.sections;
-  const channelLabel =
-    telegram.known && !channelProviders.some(({ enabled }) => enabled)
-      ? t.telegramBots.sectionLabel
-      : labels.channels;
+  const telegramOnly =
+    telegram.known &&
+    !channels.isLoading &&
+    !channels.error &&
+    !channels.enabled &&
+    !channels.providers.some(({ enabled }) => enabled);
+  const channelLabel = telegramOnly
+    ? t.telegramBots.sectionLabel
+    : labels.channels;
+  // A bot count or status says nothing about other personal channel bindings.
+  const values = telegramOnly
+    ? rowValues
+    : { ...rowValues, channels: undefined };
   const titleRef = useRef<HTMLHeadingElement>(null);
   const listRef = useRef<HTMLElement>(null);
   const contentRef = useRef<HTMLElement>(null);

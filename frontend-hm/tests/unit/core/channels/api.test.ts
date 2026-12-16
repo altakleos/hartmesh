@@ -218,3 +218,18 @@ describe("channels api", () => {
     );
   });
 });
+
+test("reads only the specified binding receipt and never caches it", async () => {
+  const { getChannelConnectStatus } = await import("@/core/channels/api");
+  const signal = new AbortController().signal;
+  mockedFetch.mockResolvedValueOnce(
+    jsonResponse(200, { connection_id: "this-account" }),
+  );
+  await expect(
+    getChannelConnectStatus("slack", "id/1", signal),
+  ).resolves.toEqual({ connection_id: "this-account" });
+  expect(mockedFetch).toHaveBeenCalledWith(
+    "/backend/api/channels/slack/connect/id%2F1",
+    { signal, cache: "no-store" },
+  );
+});

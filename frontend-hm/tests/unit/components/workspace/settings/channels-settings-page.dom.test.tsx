@@ -1,11 +1,29 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 const state = rs.hoisted(() => ({
   known: true,
-  providers: [] as { provider: string; enabled: boolean }[],
+  error: null as Error | null,
+  unlink: rs.fn(),
+  disable: rs.fn(),
+  connections: [] as {
+    id: string;
+    provider: string;
+    status: string;
+    workspace_name: string;
+  }[],
+  providers: [] as {
+    provider: string;
+    enabled: boolean;
+    configured?: boolean;
+    connectable?: boolean;
+    display_name?: string;
+  }[],
 }));
 
+rs.mock("@/core/auth/AuthProvider", () => ({
+  useAuth: () => ({ user: { system_role: "user" } }),
+}));
 rs.mock("@/core/features/hooks", () => ({
   useTelegram: () => ({ known: state.known }),
 }));
@@ -17,14 +35,23 @@ rs.mock("@/core/channels/hooks", () => ({
     error: null,
   }),
   useChannelConnections: () => ({
-    connections: [],
+    connections: state.connections,
     isLoading: false,
-    error: null,
+    error: state.error,
   }),
   useConfigureChannelProvider: () => ({ mutate: rs.fn(), isPending: false }),
-  useConnectChannelProvider: () => ({ mutate: rs.fn(), isPending: false }),
-  useDisconnectChannelConnection: () => ({ mutate: rs.fn(), isPending: false }),
-  useDisconnectChannelProvider: () => ({ mutate: rs.fn(), isPending: false }),
+  useConnectChannelProvider: () => ({
+    connect: rs.fn(),
+    isPending: () => false,
+  }),
+  useDisconnectChannelConnection: () => ({
+    mutate: state.unlink,
+    isPending: false,
+  }),
+  useDisconnectChannelProvider: () => ({
+    mutate: state.disable,
+    isPending: false,
+  }),
 }));
 rs.mock("@/components/workspace/telegram/bots-section", () => ({
   TelegramBotsSection: () => <div>the Telegram section</div>,
@@ -46,7 +73,9 @@ const renderPage = () => render(page());
 afterEach(() => {
   cleanup();
   state.known = true;
+  state.error = null;
   state.providers = [];
+  state.connections = [];
 });
 
 describe("ChannelsSettingsPage", () => {
@@ -73,4 +102,38 @@ describe("ChannelsSettingsPage", () => {
     screen.getByText(enUS.settings.channels.title);
     expect(screen.getByText("the Telegram section")).toBe(section);
   });
+});
+
+it("keeps personal unlink available for a provider missing from the catalog", () => {
+  state.connections = [
+    {
+      id: "current",
+      provider: "slack",
+      workspace_name: "North",
+      status: "connected",
+    },
+  ];
+  renderPage();
+  fireEvent.click(screen.getByRole("button", { name: /Disconnect.*North/ }));
+  expect(state.unlink.mock.calls[0]?.[0]).toBe("current");
+  expect(state.disable).not.toHaveBeenCalled();
+});
+
+it("does not infer a missing binding when personal accounts fail to load", () => {
+  state.error = new Error("unavailable");
+  state.providers = [
+    {
+      provider: "slack",
+      display_name: "Slack",
+      enabled: true,
+      configured: true,
+      connectable: true,
+    },
+  ];
+  renderPage();
+  screen.getByText(enUS.channels.unavailableShort);
+  expect(screen.queryByText(enUS.channels.notConnected)).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: enUS.channels.connect }),
+  ).toBeNull();
 });

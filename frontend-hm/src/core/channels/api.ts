@@ -4,6 +4,7 @@ import { getBackendBaseURL } from "@/core/config";
 
 import type {
   ChannelConnectResponse,
+  ChannelConnectStatus,
   ChannelConnection,
   ChannelConnectionsResponse,
   ChannelProviderId,
@@ -27,8 +28,12 @@ export async function listChannelProviders(): Promise<ChannelProvidersResponse> 
   return response.json() as Promise<ChannelProvidersResponse>;
 }
 
-export async function listChannelConnections(): Promise<ChannelConnection[]> {
-  const response = await fetch(channelsUrl("/connections"));
+export async function listChannelConnections(
+  signal?: AbortSignal,
+): Promise<ChannelConnection[]> {
+  const response = signal
+    ? await fetch(channelsUrl("/connections"), { signal, cache: "no-store" })
+    : await fetch(channelsUrl("/connections"));
   if (!response.ok) {
     await throwGatewayApiError(
       response,
@@ -41,10 +46,11 @@ export async function listChannelConnections(): Promise<ChannelConnection[]> {
 
 export async function connectChannelProvider(
   provider: ChannelProviderId,
+  options?: { signal?: AbortSignal },
 ): Promise<ChannelConnectResponse> {
   const response = await fetch(
     channelsUrl(`/${encodeURIComponent(provider)}/connect`),
-    { method: "POST" },
+    { method: "POST", ...options },
   );
   if (!response.ok) {
     await throwGatewayApiError(
@@ -53,6 +59,26 @@ export async function connectChannelProvider(
     );
   }
   return response.json() as Promise<ChannelConnectResponse>;
+}
+
+export async function getChannelConnectStatus(
+  provider: ChannelProviderId,
+  attemptId: string,
+  signal: AbortSignal,
+): Promise<ChannelConnectStatus> {
+  const response = await fetch(
+    channelsUrl(
+      `/${encodeURIComponent(provider)}/connect/${encodeURIComponent(attemptId)}`,
+    ),
+    { signal, cache: "no-store" },
+  );
+  if (!response.ok) {
+    await throwGatewayApiError(
+      response,
+      `Failed to check ${provider} connection: ${response.statusText}`,
+    );
+  }
+  return response.json() as Promise<ChannelConnectStatus>;
 }
 
 export async function configureChannelProvider(

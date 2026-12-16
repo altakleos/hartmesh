@@ -16,9 +16,7 @@ pytestmark = pytest.mark.asyncio
 
 @pytest.fixture(autouse=True)
 def isolated_cache(monkeypatch):
-    monkeypatch.setattr(authz, "_route_provider_cache", {})
-    monkeypatch.setattr(authz, "_route_provider_config_id", None)
-    monkeypatch.setattr(authz, "_route_provider_config_sig", None)
+    monkeypatch.setattr(authz, "_route_provider_entry", None)
 
 
 def user():
@@ -105,7 +103,7 @@ async def test_cold_discovery_off_loop_construction_and_evaluation_on_original_l
     second = await authz.resolve_route_permissions(user(), is_internal=False, prepared_config=c, strict=True)
     assert first == second and "threads:read" in first and "runs:create" not in first
     assert len(discovered) == 1 and discovered[0] != loop_thread
-    cached = authz._route_provider_cache["provider"]
+    cached = authz._route_provider_entry.provider
     assert cached.loop is loop and all(not r.principal.is_internal for r in cached.requests)
 
 

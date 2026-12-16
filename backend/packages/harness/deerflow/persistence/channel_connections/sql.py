@@ -7,11 +7,13 @@ import hashlib
 import json
 import logging
 import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
@@ -35,12 +37,38 @@ logger = logging.getLogger(__name__)
 # now-visible state, so a small bound converges under realistic contention.
 _UPSERT_MAX_ATTEMPTS = 3
 
+# Legacy upserts replace capabilities, which the browser API already omits.
+# A legacy rebind therefore clears the generation used by earlier receipts.
+_BINDING_GENERATION = "_deerflow_binding_generation"
+_BINDING_EVENT = "_deerflow_binding_event"
+
+
+@dataclass(frozen=True, slots=True)
+class BindingConfirmation:
+    owner_user_id: str
+    connection_id: str
+    replayed: bool = False
+
 
 #: A binding whose owner was turned off: it routes nothing until its owner
 #: connects the same account again or the hold is restored. Not ``revoked``,
 #: which is the owner's own choice; like any binding, it is revoked when
 #: another person binds the same account.
 HELD_STATUS = "held"
+
+
+class _ManagedBotIdentity(Exception):
+    """The platform identity belongs to the separate Telegram bot lifecycle."""
+
+
+def _personal_channel():
+    # Managed bots share storage with the deployment-wide Telegram adapter.
+    # They are changed only through the bot lifecycle, never through Settings.
+    return or_(ChannelConnectionRow.provider != "telegram", ChannelConnectionRow.bot_user_id.is_(None))
+
+
+def _personal_code():
+    return or_(ChannelOAuthStateRow.provider != "telegram", ChannelOAuthStateRow.metadata_json["telegram_bot_link_id"].as_string().is_(None))
 
 
 class ChannelCredentialCipher(CredentialsCipher):
@@ -112,7 +140,8 @@ class ChannelConnectionRepository:
         data["external_account_id"] = data["external_account_id"] or None
         data["workspace_id"] = data["workspace_id"] or None
         data["scopes"] = data.pop("scopes_json") or []
-        data["capabilities"] = data.pop("capabilities_json") or {}
+        data["capabilities"] = dict(data.pop("capabilities_json") or {})
+        data["capabilities"].pop(_BINDING_GENERATION, None)
         data["metadata"] = data.pop("metadata_json") or {}
         for key in ("created_at", "updated_at", "last_seen_at", "last_error_at"):
             value = data.get(key)
@@ -135,84 +164,124 @@ class ChannelConnectionRepository:
         metadata: dict[str, Any] | None = None,
         status: str = "connected",
     ) -> dict[str, Any]:
-        external_account_id_value = self._normalize_optional_identity(external_account_id)
-        workspace_id_value = self._normalize_optional_identity(workspace_id)
+        async def write(session: AsyncSession) -> dict[str, Any]:
+            row = await self._upsert_connection_row(
+                session,
+                owner_user_id=owner_user_id,
+                provider=provider,
+                external_account_id=external_account_id,
+                external_account_name=external_account_name,
+                workspace_id=workspace_id,
+                workspace_name=workspace_name,
+                bot_user_id=bot_user_id,
+                scopes=scopes,
+                capabilities=capabilities,
+                metadata=metadata,
+                status=status,
+            )
+            await session.flush()
+            return self._connection_to_dict(row)
 
-        def _apply(row: ChannelConnectionRow) -> None:
-            row.status = status
-            row.external_account_name = external_account_name
-            row.workspace_name = workspace_name
-            row.bot_user_id = bot_user_id
-            row.scopes_json = list(scopes or [])
-            row.capabilities_json = dict(capabilities or {})
-            row.metadata_json = dict(metadata or {})
+        return await self._write_connection(write, reserve_sqlite_writer=False)
 
-        async def _revoke_other_active_owners(session: AsyncSession) -> None:
-            if status != "connected":
-                return
-            with session.no_autoflush:
-                result = await session.execute(
-                    select(ChannelConnectionRow.id).where(
-                        ChannelConnectionRow.provider == provider,
-                        ChannelConnectionRow.external_account_id == external_account_id_value,
-                        ChannelConnectionRow.workspace_id == workspace_id_value,
-                        ChannelConnectionRow.owner_user_id != owner_user_id,
-                        ChannelConnectionRow.status != "revoked",
-                    )
-                )
-            transferred_ids = [row_id for row_id in result.scalars()]
-            if not transferred_ids:
-                return
-            await session.execute(update(ChannelConnectionRow).where(ChannelConnectionRow.id.in_(transferred_ids)).values(status="revoked"))
-            await session.execute(delete(ChannelCredentialRow).where(ChannelCredentialRow.connection_id.in_(transferred_ids)))
-
-        stmt = select(ChannelConnectionRow).where(
-            ChannelConnectionRow.owner_user_id == owner_user_id,
-            ChannelConnectionRow.provider == provider,
-            ChannelConnectionRow.external_account_id == external_account_id_value,
-            ChannelConnectionRow.workspace_id == workspace_id_value,
-        )
-
+    async def _write_connection[T](
+        self,
+        write: Callable[[AsyncSession], Awaitable[T]],
+        *,
+        reserve_sqlite_writer: bool,
+    ) -> T:
         async with self.session_factory() as session:
-            last_error: IntegrityError | None = None
-            for _ in range(_UPSERT_MAX_ATTEMPTS):
+            for attempt in range(_UPSERT_MAX_ATTEMPTS):
                 try:
-                    row = (await session.execute(stmt)).scalar_one_or_none()
-                    # Revoke any other owner's active row for this external identity
-                    # *before* our connected row is flushed, so the partial unique
-                    # index on active identities is satisfied at commit time.
-                    await _revoke_other_active_owners(session)
-                    if row is None:
-                        row = ChannelConnectionRow(
-                            id=self._new_id(),
-                            owner_user_id=owner_user_id,
-                            provider=provider,
-                            external_account_id=external_account_id_value,
-                            workspace_id=workspace_id_value,
-                        )
-                        session.add(row)
-                    _apply(row)
+                    if reserve_sqlite_writer and session.get_bind().dialect.name == "sqlite":
+                        connection = await session.connection()
+                        await connection.exec_driver_sql("BEGIN IMMEDIATE")
+                    result = await write(session)
                     await session.commit()
-                    await session.refresh(row)
-                    return self._connection_to_dict(row)
-                except IntegrityError as exc:
-                    # A concurrent writer committed a conflicting row first (this
-                    # owner's identity, or the same active external identity). Roll
-                    # back and retry: the next pass re-reads the now-visible state,
-                    # revokes the newly-committed owner, and writes our row.
-                    last_error = exc
+                    return result
+                except IntegrityError:
+                    # A competing insert can win the unique identity. Roll back
+                    # the entire operation, including the binding code, and re-read.
                     await session.rollback()
-            raise last_error  # type: ignore[misc]  # loop runs at least once
+                    if attempt + 1 == _UPSERT_MAX_ATTEMPTS:
+                        raise
+        raise AssertionError("Connection write retry limit must be positive")
 
-    async def list_connections(self, owner_user_id: str) -> list[dict[str, Any]]:
+    async def _upsert_connection_row(
+        self,
+        session: AsyncSession,
+        *,
+        owner_user_id: str,
+        provider: str,
+        external_account_id: str | None,
+        external_account_name: str | None = None,
+        workspace_id: str | None,
+        workspace_name: str | None = None,
+        bot_user_id: str | None = None,
+        scopes: list[str] | None = None,
+        capabilities: dict[str, Any] | None = None,
+        metadata: dict[str, Any] | None = None,
+        status: str = "connected",
+        attempt: ChannelOAuthStateRow | None = None,
+    ) -> ChannelConnectionRow:
+        account = self._normalize_optional_identity(external_account_id)
+        workspace = self._normalize_optional_identity(workspace_id)
+        identity = (
+            ChannelConnectionRow.provider == provider,
+            ChannelConnectionRow.external_account_id == account,
+            ChannelConnectionRow.workspace_id == workspace,
+        )
+        if attempt is not None:
+            # Lock the exact rows we will update. A new identity racing this
+            # read is arbitrated by the unique indexes and retried above.
+            matches = (await session.scalars(select(ChannelConnectionRow).where(*identity).order_by(ChannelConnectionRow.id).with_for_update())).all()
+            if provider == "telegram" and any(match.bot_user_id is not None for match in matches):
+                raise _ManagedBotIdentity
+            row = next((match for match in matches if match.owner_user_id == owner_user_id), None)
+            transferred = [match.id for match in matches if match.owner_user_id != owner_user_id and match.status != "revoked"]
+        else:
+            stmt = select(ChannelConnectionRow).where(ChannelConnectionRow.owner_user_id == owner_user_id, *identity)
+            row = (await session.execute(stmt)).scalar_one_or_none()
+            transferred = (await session.scalars(select(ChannelConnectionRow.id).where(*identity, ChannelConnectionRow.owner_user_id != owner_user_id, ChannelConnectionRow.status != "revoked"))).all() if status == "connected" else []
+
+        if transferred:
+            await session.execute(update(ChannelConnectionRow).where(ChannelConnectionRow.id.in_(transferred)).values(status="revoked"))
+            await session.execute(delete(ChannelCredentialRow).where(ChannelCredentialRow.connection_id.in_(transferred)))
+
+        if row is None:
+            row = ChannelConnectionRow(id=self._new_id(), owner_user_id=owner_user_id, provider=provider, external_account_id=account, workspace_id=workspace)
+        current_generation = (row.capabilities_json or {}).get(_BINDING_GENERATION) if row.status == "connected" else None
+        row.status = status
+        row.external_account_name = external_account_name
+        row.workspace_name = workspace_name
+        row.bot_user_id = bot_user_id
+        row.scopes_json = list(scopes or [])
+        row.capabilities_json = dict(capabilities or {})
+        row.capabilities_json.pop(_BINDING_GENERATION, None)
+        row.metadata_json = dict(metadata or {})
+        if attempt is not None:
+            generation = current_generation or self._new_id()
+            row.capabilities_json[_BINDING_GENERATION] = generation
+            attempt.metadata_json = {
+                **(attempt.metadata_json or {}),
+                "connection_id": row.id,
+                _BINDING_GENERATION: generation,
+            }
+        session.add(row)
+        return row
+
+    async def list_connections(self, owner_user_id: str, *, include_managed: bool = True) -> list[dict[str, Any]]:
+        query = select(ChannelConnectionRow).where(ChannelConnectionRow.owner_user_id == owner_user_id)
+        if not include_managed:
+            query = query.where(_personal_channel())
         async with self.session_factory() as session:
-            result = await session.execute(select(ChannelConnectionRow).where(ChannelConnectionRow.owner_user_id == owner_user_id).order_by(ChannelConnectionRow.updated_at.desc(), ChannelConnectionRow.id.desc()))
+            result = await session.execute(query.order_by(ChannelConnectionRow.updated_at.desc(), ChannelConnectionRow.id.desc()))
             return [self._connection_to_dict(row) for row in result.scalars()]
 
     async def disconnect_connection(self, *, connection_id: str, owner_user_id: str) -> bool:
         async with self.session_factory() as session:
-            row = await session.get(ChannelConnectionRow, connection_id)
-            if row is None or row.owner_user_id != owner_user_id:
+            row = await session.scalar(select(ChannelConnectionRow).where(ChannelConnectionRow.id == connection_id, ChannelConnectionRow.owner_user_id == owner_user_id, _personal_channel()).with_for_update())
+            if row is None:
                 return False
 
             row.status = "revoked"
@@ -233,6 +302,11 @@ class ChannelConnectionRepository:
             if row is None or row.owner_user_id != owner_user_id or row.status != "connected":
                 await session.rollback()
                 return False
+            # A restore may route messages again, but must never complete an
+            # old browser attempt or authenticate a redelivered bind command.
+            capabilities = dict(row.capabilities_json or {})
+            capabilities.pop(_BINDING_GENERATION, None)
+            row.capabilities_json = capabilities
             row.status = HELD_STATUS
             await session.commit()
             return True
@@ -267,14 +341,21 @@ class ChannelConnectionRepository:
     async def disconnect_provider_connections(self, *, provider: str) -> int:
         """Revoke all active user connections for an instance-wide provider removal."""
         async with self.session_factory() as session:
+            # Serialize against confirmation on the code before listing rows.
+            # A confirmation which won the race will be included below.
+            await session.execute(delete(ChannelOAuthStateRow).where(ChannelOAuthStateRow.provider == provider, _personal_code(), ChannelOAuthStateRow.consumed_at.is_(None)).execution_options(synchronize_session=False))
             result = await session.execute(
-                select(ChannelConnectionRow.id).where(
+                select(ChannelConnectionRow.id)
+                .where(
                     ChannelConnectionRow.provider == provider,
                     ChannelConnectionRow.status != "revoked",
+                    _personal_channel(),
                 )
+                .with_for_update()
             )
             connection_ids = [row_id for row_id in result.scalars()]
             if not connection_ids:
+                await session.commit()
                 return 0
 
             await session.execute(update(ChannelConnectionRow).where(ChannelConnectionRow.id.in_(connection_ids)).values(status="revoked"))
@@ -544,7 +625,7 @@ class ChannelConnectionRepository:
         state_hash = self.hash_state(state)
         async with self.session_factory() as session:
             await session.execute(delete(ChannelOAuthStateRow).where(ChannelOAuthStateRow.expires_at < current_time))
-            row = await session.get(ChannelOAuthStateRow, state_hash)
+            row = await session.scalar(select(ChannelOAuthStateRow).where(ChannelOAuthStateRow.state_hash == state_hash, _personal_code()))
             if row is None or row.provider != provider or row.consumed_at is not None:
                 await session.commit()
                 return None
@@ -574,6 +655,109 @@ class ChannelConnectionRepository:
                 "metadata": row.metadata_json or {},
                 "redirect_after": row.redirect_after,
             }
+
+    async def get_pending_binding_metadata(self, *, provider: str, state: str) -> dict[str, Any] | None:
+        """Read metadata for optional preparation before attempting confirmation."""
+        statement = select(ChannelOAuthStateRow.metadata_json).where(
+            ChannelOAuthStateRow.state_hash == self.hash_state(state),
+            ChannelOAuthStateRow.provider == provider,
+            _personal_code(),
+            ChannelOAuthStateRow.consumed_at.is_(None),
+            ChannelOAuthStateRow.expires_at >= datetime.now(UTC),
+        )
+        async with self.session_factory() as session:
+            row = (await session.execute(statement)).one_or_none()
+            return dict(row[0] or {}) if row is not None else None
+
+    async def confirm_binding(
+        self,
+        *,
+        provider: str,
+        state: str,
+        external_account_id: str,
+        workspace_id: str | None,
+        platform_event_id: str | None = None,
+        external_account_name: str | None = None,
+        workspace_name: str | None = None,
+        workspace_name_from_attempt: Callable[[dict[str, Any]], str | None] | None = None,
+        metadata: dict[str, Any] | None = None,
+        now: datetime | None = None,
+    ) -> BindingConfirmation | None:
+        """Commit a validated platform binding and its browser receipt together.
+
+        The code determines the owner. A replay of the same event can read
+        the committed result during the code's lifetime without writing it again.
+        The optional name resolver reads the locked attempt's metadata and must
+        perform no I/O. Platform lookups belong before confirmation.
+        """
+        if not state or not external_account_id:
+            return None
+        state_hash = self.hash_state(state)
+        workspace = self._normalize_optional_identity(workspace_id)
+        event_fingerprint = self.hash_state(json.dumps((external_account_id, workspace, platform_event_id))) if platform_event_id else None
+
+        async def write(session: AsyncSession) -> BindingConfirmation | None:
+            await session.execute(delete(ChannelOAuthStateRow).where(ChannelOAuthStateRow.expires_at < (now or datetime.now(UTC))))
+            attempt = await session.scalar(select(ChannelOAuthStateRow).where(ChannelOAuthStateRow.state_hash == state_hash, ChannelOAuthStateRow.provider == provider, _personal_code()).with_for_update())
+            confirmed_at = now or datetime.now(UTC)
+            if attempt is None:
+                return None
+            expires_at = self._coerce_datetime(attempt.expires_at)
+            if expires_at is None or expires_at < confirmed_at:
+                return None
+            if attempt.consumed_at is not None:
+                receipt = attempt.metadata_json or {}
+                if not event_fingerprint or receipt.get(_BINDING_EVENT) != event_fingerprint:
+                    return None
+                connection_id = await self._active_receipt(session, attempt.owner_user_id, provider, state_hash, confirmed_at)
+                return BindingConfirmation(attempt.owner_user_id, connection_id, replayed=True) if connection_id else None
+
+            attempt_workspace_name = workspace_name_from_attempt(attempt.metadata_json or {}) if workspace_name_from_attempt is not None else None
+            row = await self._upsert_connection_row(
+                session,
+                owner_user_id=attempt.owner_user_id,
+                provider=provider,
+                external_account_id=external_account_id,
+                external_account_name=external_account_name,
+                workspace_id=workspace_id,
+                workspace_name=attempt_workspace_name or workspace_name,
+                metadata=metadata,
+                attempt=attempt,
+            )
+            attempt.consumed_at = confirmed_at
+            if event_fingerprint:
+                attempt.metadata_json = {**attempt.metadata_json, _BINDING_EVENT: event_fingerprint}
+            return BindingConfirmation(attempt.owner_user_id, row.id)
+
+        try:
+            return await self._write_connection(write, reserve_sqlite_writer=True)
+        except _ManagedBotIdentity:
+            return None
+
+    async def get_binding_connection_id(self, *, owner_user_id: str, provider: str, attempt_id: str, now: datetime | None = None) -> str | None:
+        """Read the active connection confirmed by this owner's short-lived binding attempt."""
+        async with reader_session(self.session_factory) as session:
+            return await self._active_receipt(session, owner_user_id, provider, attempt_id, now or datetime.now(UTC))
+
+    @staticmethod
+    async def _active_receipt(session: AsyncSession, owner_user_id: str, provider: str, attempt_id: str, now: datetime) -> str | None:
+        return await session.scalar(
+            select(ChannelConnectionRow.id)
+            .join(ChannelOAuthStateRow, ChannelConnectionRow.id == ChannelOAuthStateRow.metadata_json["connection_id"].as_string())
+            .where(
+                ChannelOAuthStateRow.state_hash == attempt_id,
+                _personal_code(),
+                _personal_channel(),
+                ChannelOAuthStateRow.owner_user_id == owner_user_id,
+                ChannelOAuthStateRow.provider == provider,
+                ChannelOAuthStateRow.consumed_at.is_not(None),
+                ChannelOAuthStateRow.expires_at >= now,
+                ChannelConnectionRow.owner_user_id == owner_user_id,
+                ChannelConnectionRow.provider == provider,
+                ChannelConnectionRow.status == "connected",
+                ChannelConnectionRow.capabilities_json[_BINDING_GENERATION].as_string() == ChannelOAuthStateRow.metadata_json[_BINDING_GENERATION].as_string(),
+            )
+        )
 
     async def find_connection_by_external_identity(
         self,

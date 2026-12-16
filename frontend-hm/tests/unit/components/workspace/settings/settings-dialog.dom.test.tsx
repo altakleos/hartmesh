@@ -21,6 +21,10 @@ const presentation = rs.hoisted(() => ({
 
 const channels = rs.hoisted(() => ({
   telegramKnown: false,
+  summary: undefined as string | undefined,
+  error: null as Error | null,
+  loading: false,
+  enabled: false,
   providers: [] as { enabled: boolean }[],
 }));
 
@@ -44,7 +48,7 @@ rs.mock("@/core/notification/hooks", () => ({
   useNotification: () => ({}),
 }));
 rs.mock("@/components/workspace/settings/settings-row-values", () => ({
-  useSettingsRowValues: () => ({}),
+  useSettingsRowValues: () => ({ channels: channels.summary }),
 }));
 rs.mock("@/core/features/hooks", () => ({
   useCustomerAdministration: () => ({
@@ -54,7 +58,12 @@ rs.mock("@/core/features/hooks", () => ({
 }));
 
 rs.mock("@/core/channels/hooks", () => ({
-  useChannelProviders: () => ({ providers: channels.providers }),
+  useChannelProviders: () => ({
+    providers: channels.providers,
+    enabled: channels.enabled,
+    error: channels.error,
+    isLoading: channels.loading,
+  }),
 }));
 
 import { SettingsDialog } from "@/components/workspace/settings/settings-dialog";
@@ -86,6 +95,10 @@ afterEach(() => {
   presentation.isLoading = false;
   presentation.localSkillManagement = false;
   channels.telegramKnown = false;
+  channels.summary = undefined;
+  channels.error = null;
+  channels.loading = false;
+  channels.enabled = false;
   channels.providers = [];
 });
 
@@ -189,4 +202,36 @@ describe("SettingsDialog", () => {
 
     expect(screen.getByRole("status")).toBeTruthy();
   });
+});
+
+it("uses the bot summary only when Telegram is the only known channel", () => {
+  channels.telegramKnown = true;
+  channels.summary = enUS.settings.navigation.telegramNotConnected;
+  renderDialog();
+  const telegram = screen.getByRole("button", {
+    name: enUS.telegramBots.sectionLabel,
+  });
+  expect(telegram.textContent).toContain(channels.summary);
+  expect(telegram.getAttribute("aria-describedby")).toBe(
+    "settings-value-channels",
+  );
+  cleanup();
+
+  for (const state of [
+    "mixed",
+    "loading",
+    "unavailable",
+    "empty but enabled",
+  ]) {
+    channels.providers = state === "mixed" ? [{ enabled: true }] : [];
+    channels.loading = state === "loading";
+    channels.enabled = state === "empty but enabled";
+    channels.error =
+      state === "unavailable" ? new Error("catalog unavailable") : null;
+    renderDialog();
+    const generic = screen.getByRole("button", { name: sections.channels });
+    expect(generic.textContent).not.toContain(channels.summary);
+    expect(generic.hasAttribute("aria-describedby")).toBe(false);
+    cleanup();
+  }
 });
