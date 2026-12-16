@@ -43,6 +43,27 @@ async function setup(page: Page, id: string | null = null) {
   });
   return { calls, writes };
 }
+test("an empty catalogue needs no account read on a fresh device", async ({
+  page,
+}) => {
+  const { calls } = await setup(page);
+  let reads = 0;
+  await page.route("**/api/v1/auth/preferences", (route) => {
+    if (route.request().method() === "GET") reads++;
+    return route.fallback();
+  });
+  await page.route("**/api/v1/themes", (route) =>
+    route.fulfill({ json: { default: null, categories: [] } }),
+  );
+  const catalogue = page.waitForResponse((response) =>
+    response.url().endsWith(endpoint),
+  );
+  await page.goto("/workspace/chats");
+  await (await catalogue).finished();
+  await expect(page.getByRole("heading", { name: "Chats" })).toBeVisible();
+  expect(reads).toBe(0);
+  expect(calls).toEqual([]);
+});
 test("uses the installed default and requests previews for the visible category only", async ({
   page,
 }) => {

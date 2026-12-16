@@ -38,6 +38,14 @@ export function ThemeAccountSync({ owner }: { owner?: string }) {
       const selectionReady = (async () => {
         let selection: unknown = pendingTheme(owner);
         if (selection !== "" && !validId(selection)) {
+          // With nothing installed or painted there is no choice to resolve.
+          // Always revalidate a painted copy, even after the last theme goes.
+          if (
+            !window.appearance.current &&
+            !(await catalogue)?.categories.length
+          )
+            return;
+          if (ticket !== serial || signal.aborted) return;
           const response = await fetch(
             getBackendBaseURL() + "/api/v1/auth/preferences",
             {
