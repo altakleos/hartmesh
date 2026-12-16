@@ -23,7 +23,7 @@ read-before-write middleware's own policy; both rewrite through the shared
 
 from __future__ import annotations
 
-import asyncio
+import errno
 import hashlib
 import json
 import logging
@@ -31,10 +31,11 @@ import os
 import posixpath
 import re
 import shlex
+import stat
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import replace as dc_replace
-from typing import TYPE_CHECKING, Any, NamedTuple, override
+from typing import TYPE_CHECKING, Any, BinaryIO, NamedTuple, override
 
 from langchain.agents import AgentState
 from langchain.agents.middleware import AgentMiddleware
@@ -55,7 +56,9 @@ from deerflow.config.tool_output_config import ToolOutputConfig
 from deerflow.constants import DEFAULT_SKILLS_CONTAINER_PATH, WRITE_ELISION_PLACEHOLDER_TEMPLATE
 from deerflow.knowledge.sources import budget_dependent_result, has_result_layout, prune_sources
 from deerflow.sandbox.lease import run_sync_lifecycle_operation
+from deerflow.sandbox.overwrite import unwrap_sandbox
 from deerflow.sandbox.sandbox_provider import get_sandbox_provider
+from deerflow.sandbox.tool_lease import sandbox_for_tool_result, sandbox_tool_lease_scope, sandbox_tool_lease_scope_async
 from deerflow.storage import BlobRef, BlobStoreError, get_blob_store_if_enabled
 
 if TYPE_CHECKING:
@@ -218,6 +221,157 @@ def _build_externalized_filename(*, tool_name: str, tool_call_id: str, content: 
     return f"{safe_name}-{digest.hexdigest()}.{ext}"
 
 
+# A mounted sandbox owns its outputs directory and everything below it, so it
+# can replace ``outputs`` or ``outputs/<storage_subdir>`` with a symlink to any
+# path on the Gateway host. Host reads, writes and cleanup open both levels
+# without following a link and name files relative to that descriptor, so a
+# link planted after the check cannot redirect them either. Windows has no
+# ``dir_fd`` support and refuses links and junctions by path instead.
+# ``os.supports_dir_fd`` never lists ``os.replace``; it uses the same
+# ``renameat`` as ``os.rename``.
+_STORAGE_DIR_FD = os.name == "posix" and hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY") and {os.open, os.mkdir, os.rename, os.unlink} <= os.supports_dir_fd
+# O_PATH (Linux) and O_SEARCH (macOS) open a directory for lookups only, so
+# write and search permission suffices, as it does for path-based writes.
+# Elsewhere O_RDONLY also needs read (list) permission on the directory.
+_STORAGE_DIR_FLAGS = (getattr(os, "O_PATH", 0) or getattr(os, "O_SEARCH", 0) or os.O_RDONLY) | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+# O_NONBLOCK keeps a named pipe at a learnable output name from blocking the
+# open until a writer appears; it does not change reads of a regular file.
+_STORAGE_FILE_READ_FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0)
+
+
+class _NotRegularFile(OSError):
+    """The storage entry is a named pipe, device, socket or directory."""
+
+
+def _refuse_link(path: str) -> None:
+    if os.path.islink(path) or os.path.isjunction(path):
+        raise OSError(errno.ELOOP, "Refusing to use tool output storage through a link", path)
+
+
+class _StorageDir:
+    """``<outputs>/<storage_subdir>``, opened without following a link at either level.
+
+    With ``dir_fd`` support, every entry is named relative to the held
+    descriptor. Without it (Windows), entries are full paths, after both levels
+    were checked by path and refused when they are links or junctions.
+    """
+
+    def __init__(self, path: str, fd: int | None) -> None:
+        self.path = path
+        self.fd = fd
+        self._identity = None if fd is not None else os.stat(path, follow_symlinks=False)
+
+    @classmethod
+    def open(cls, path: str, *, create: bool) -> _StorageDir:
+        """Open *path*, creating both levels when *create* is set.
+
+        Raises ``FileNotFoundError`` when a level is missing and *create* is
+        not set, and another ``OSError`` when a level is a link or not a
+        directory.
+        """
+        outputs_dir, name = os.path.split(path)
+        if create:
+            os.makedirs(outputs_dir, exist_ok=True)
+        if not _STORAGE_DIR_FD:
+            # Check each level before creating or using anything below it.
+            _refuse_link(outputs_dir)
+            if create:
+                try:
+                    os.mkdir(path)
+                except FileExistsError:
+                    pass
+            _refuse_link(path)
+            if not os.path.isdir(path):
+                if os.path.lexists(path):
+                    raise NotADirectoryError(errno.ENOTDIR, "Tool output storage is not a directory", path)
+                raise FileNotFoundError(errno.ENOENT, "Tool output storage is missing", path)
+            return cls(path, None)
+        parent = os.open(outputs_dir, _STORAGE_DIR_FLAGS)
+        try:
+            if create:
+                try:
+                    os.mkdir(name, dir_fd=parent)
+                except FileExistsError:
+                    pass
+            return cls(path, os.open(name, _STORAGE_DIR_FLAGS, dir_fd=parent))
+        finally:
+            os.close(parent)
+
+    def close(self) -> None:
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+
+    def still_published(self, name: str) -> bool:
+        """Check both directory levels again before advertising a virtual path."""
+        current = _StorageDir.open(self.path, create=False)
+        try:
+            original = os.fstat(self.fd) if self.fd is not None else self._identity
+            visible = os.fstat(current.fd) if current.fd is not None else current._identity
+            if original is None or visible is None or not os.path.samestat(original, visible):
+                return False
+            # Concurrent writers of identical content can publish a different
+            # inode at this name. A missing or linked result is not usable.
+            entry = os.stat(current.entry(name), follow_symlinks=False, **current.at())
+            return stat.S_ISREG(entry.st_mode)
+        finally:
+            current.close()
+
+    def entry(self, name: str) -> str:
+        """Name *name* relative to the descriptor, or by full path without one."""
+        if self.fd is not None:
+            return name
+        # A blob read may have yielded to a writer that swapped the directory.
+        # Without dir_fd recheck both levels before each path-based operation.
+        _refuse_link(os.path.dirname(self.path))
+        _refuse_link(self.path)
+        if self._identity is None or not os.path.samestat(self._identity, os.stat(self.path, follow_symlinks=False)):
+            raise OSError(errno.EIO, "Tool output directory changed", self.path)
+        return os.path.join(self.path, name)
+
+    def at(self) -> dict[str, int]:
+        return {} if self.fd is None else {"dir_fd": self.fd}
+
+    def rename_at(self) -> dict[str, int]:
+        return {} if self.fd is None else {"src_dir_fd": self.fd, "dst_dir_fd": self.fd}
+
+    def opener(self) -> Callable[[str, int], int] | None:
+        """Create files relative to the descriptor with ``open()``'s default ``0o666`` mode."""
+        fd = self.fd
+        if fd is None:
+            return None
+        return lambda name, flags: os.open(name, flags, 0o666, dir_fd=fd)
+
+    def open_read(self, name: str) -> BinaryIO:
+        """Open *name* for reading without following a final link or waiting on a pipe.
+
+        Raises ``_NotRegularFile`` for anything but a regular file, checked on
+        the opened descriptor so the check and the read see the same entry.
+        """
+        if self.fd is None:
+            filepath = self.entry(name)
+            _refuse_link(filepath)
+            fd = os.open(filepath, _STORAGE_FILE_READ_FLAGS)
+        else:
+            fd = os.open(name, _STORAGE_FILE_READ_FLAGS, dir_fd=self.fd)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise _NotRegularFile(errno.EINVAL, "Not a regular file", name)
+            return os.fdopen(fd, "rb")
+        except BaseException:
+            os.close(fd)
+            raise
+
+    def unlink(self, name: str) -> None:
+        os.unlink(self.entry(name), **self.at())
+
+
+def _valid_storage_subdir(name: str) -> bool:
+    # Both publication and checkpoint recovery rely on opening exactly two
+    # directory levels. Reject nested names even outside config validation.
+    return bool(name) and name != "." and ".." not in name and not os.path.splitdrive(name)[0] and "/" not in name and "\\" not in name and "\0" not in name
+
+
 def _externalize(
     content: str,
     *,
@@ -227,40 +381,46 @@ def _externalize(
     storage_subdir: str,
 ) -> str | None:
     """Write *content* to disk and return the virtual path, or ``None`` on failure."""
-    if os.path.isabs(storage_subdir) or ".." in storage_subdir:
+    if not _valid_storage_subdir(storage_subdir):
         return None
     storage_dir = os.path.join(outputs_path, storage_subdir)
     try:
-        os.makedirs(storage_dir, exist_ok=True)
+        storage = _StorageDir.open(storage_dir, create=True)
     except OSError:
+        logger.warning("Tool output storage %s is not a plain directory; keeping the output inline", storage_dir, exc_info=True)
         return None
 
     # Each writer owns a unique sibling temp file, so concurrent calls cannot
     # truncate or clean up each other's pending output. Publish only after close
     # (also required on Windows), keeping the final filename deterministic.
-    tmp_path = None
+    tmp_name = None
     try:
         filename = _build_externalized_filename(tool_name=tool_name, tool_call_id=tool_call_id, content=content)
         filepath = os.path.join(storage_dir, filename)
         if not os.path.abspath(filepath).startswith(os.path.abspath(storage_dir)):
             return None
 
-        candidate_path = os.path.join(storage_dir, f".tool-output-{uuid.uuid4().hex}.tmp")
+        candidate_name = f".tool-output-{uuid.uuid4().hex}.tmp"
         # Exclusive creation keeps per-writer ownership while honoring umask,
         # unlike NamedTemporaryFile's fixed 0600 mode on mounted outputs.
         # newline="" keeps the bytes equal to the stamped blob ref; Windows
         # text mode would write CRLF and restore would discard the file.
-        with open(candidate_path, "x", encoding="utf-8", newline="") as f:
-            tmp_path = candidate_path
+        with open(storage.entry(candidate_name), "x", encoding="utf-8", newline="", opener=storage.opener()) as f:
+            tmp_name = candidate_name
             f.write(content)
-        os.replace(tmp_path, filepath)
+        os.replace(storage.entry(tmp_name), storage.entry(filename), **storage.rename_at())
+        tmp_name = None
+        if not storage.still_published(filename):
+            return None
     except (OSError, UnicodeEncodeError):
-        if tmp_path is not None:
+        if tmp_name is not None:
             try:
-                os.unlink(tmp_path)
+                storage.unlink(tmp_name)
             except OSError:
                 pass
         return None
+    finally:
+        storage.close()
 
     return f"{_VIRTUAL_OUTPUTS_BASE}/{storage_subdir}/{filename}"
 
@@ -279,26 +439,21 @@ def _host_path_for_externalized_output(
     """
     if not isinstance(virtual_path, str) or not virtual_path:
         return None
-    if not storage_subdir or storage_subdir in {".", ".."} or os.path.isabs(storage_subdir) or "/" in storage_subdir or "\\" in storage_subdir:
+    if not _valid_storage_subdir(storage_subdir):
         return None
     virtual_dir = f"{_VIRTUAL_OUTPUTS_BASE}/{storage_subdir}"
     if posixpath.normpath(virtual_path) != virtual_path or posixpath.dirname(virtual_path) != virtual_dir:
         return None
     filename = posixpath.basename(virtual_path)
-    if not filename or filename in {".", ".."}:
+    if not filename or filename in {".", ".."} or os.path.splitdrive(filename)[0] or "\\" in filename or "\0" in filename:
         return None
 
-    outputs_root = os.path.realpath(os.path.abspath(outputs_path))
-    storage_root = os.path.realpath(os.path.join(outputs_root, storage_subdir))
-    candidate = os.path.realpath(os.path.join(storage_root, filename))
-    try:
-        if os.path.commonpath([outputs_root, storage_root]) != outputs_root:
-            return None
-        if os.path.commonpath([storage_root, candidate]) != storage_root:
-            return None
-    except ValueError:
-        return None
-    if os.path.dirname(candidate) != storage_root:
+    # Stay anchored at the thread's own outputs directory. Resolving links here
+    # would move the root along with a sandbox-planted link; _StorageDir opens
+    # both levels without following one instead.
+    storage_dir = os.path.join(os.path.normpath(os.path.abspath(outputs_path)), storage_subdir)
+    candidate = os.path.join(storage_dir, filename)
+    if os.path.dirname(candidate) != storage_dir or os.path.basename(candidate) != filename:
         return None
     return candidate
 
@@ -325,7 +480,7 @@ def _externalize_to_sandbox(
     file is written there; the model is still given the virtual path, which
     its ``read_file`` translates the same way.
     """
-    if os.path.isabs(storage_subdir) or ".." in storage_subdir:
+    if not _valid_storage_subdir(storage_subdir):
         return None
     try:
         # Hashing encodes provider text too; keep encoding errors within the
@@ -497,7 +652,7 @@ def _resolve_outputs_path(request: ToolCallRequest) -> str | None:
     return outputs_path if isinstance(outputs_path, str) else None
 
 
-def _resolve_sandbox_outputs_dir(request: ToolCallRequest) -> str | None:
+def _resolve_sandbox_outputs_dir(request: ToolCallRequest | ModelRequest) -> str | None:
     """Where an agent run's workspace holds its outputs; ``None`` for any other run.
 
     An agent's workspace has no link for the virtual outputs name, and the folder
@@ -523,33 +678,33 @@ def _resolve_thread_id(request: ToolCallRequest) -> str | None:
     return thread_id if isinstance(thread_id, str) and thread_id else None
 
 
-def _resolve_sandbox(request: ToolCallRequest) -> Sandbox | None:
-    """Resolve the active sandbox for the current tool call, or ``None``.
+class _OutputStorage(NamedTuple):
+    outputs_path: str | None = None
+    sandbox: Sandbox | None = None
+    acquire_remote: bool = False
 
-    Reads the sandbox_id that ``SandboxMiddleware`` (and the sandbox tools
-    themselves) write into ``runtime.state["sandbox"]``. We intentionally do
-    NOT call ``provider.acquire`` here: acquiring a sandbox can trigger
-    blocking remote I/O, and this resolver runs on every tool call. Tools
-    that do not use a sandbox (``web_search``, MCP, ...) will return ``None``
-    here, which is fine -- the caller falls back to inline truncation.
-    """
+
+def _resolve_output_storage(request: ToolCallRequest, result: ToolMessage | Command, config: ToolOutputConfig) -> _OutputStorage:
+    """Select host storage or the exact remote client needed for externalization."""
     runtime = getattr(request, "runtime", None)
     state = getattr(runtime, "state", None)
-    if not isinstance(state, dict):
-        return None
-    from deerflow.sandbox.overwrite import unwrap_sandbox
-
-    sandbox_state, _ = unwrap_sandbox(state.get("sandbox"))
-    if not isinstance(sandbox_state, dict):
-        return None
-    sandbox_id = sandbox_state.get("sandbox_id")
+    sandbox_state, _ = unwrap_sandbox(state.get("sandbox") if isinstance(state, dict) else None)
+    sandbox_id = sandbox_state.get("sandbox_id") if isinstance(sandbox_state, dict) else None
     if not sandbox_id:
-        return None
+        return _OutputStorage(outputs_path=_resolve_outputs_path(request))
     try:
-        return get_sandbox_provider().get(sandbox_id)
+        provider = get_sandbox_provider()
+        if getattr(provider, "uses_thread_data_mounts", False):
+            return _OutputStorage(outputs_path=_resolve_outputs_path(request))
+        sandbox = sandbox_for_tool_result(runtime, provider, sandbox_id)
+        # A previous tool can leave only a checkpoint ID after it parks its
+        # client. Enter the usual authorized, identity-scoped acquire path if
+        # this result actually needs a remote file (including a Command update).
+        acquire_remote = sandbox is None and getattr(provider, "requires_instance_bound_leases", False) is True and _needs_budget(result, config, externalize_only=True)
+        return _OutputStorage(sandbox=sandbox, acquire_remote=acquire_remote)
     except Exception:
-        logger.exception("Failed to look up sandbox %s for tool-output externalization", sandbox_id)
-        return None
+        logger.exception("Failed to resolve storage for sandbox tool output")
+        return _OutputStorage()
 
 
 def _budget_content(
@@ -810,28 +965,29 @@ def _effective_trigger(tool_name: str, config: ToolOutputConfig) -> int:
     return min(candidates) if candidates else -1
 
 
-def _tool_message_over_budget(msg: ToolMessage, config: ToolOutputConfig) -> bool:
+def _tool_message_over_budget(msg: ToolMessage, config: ToolOutputConfig, *, externalize_only: bool = False) -> bool:
     """Cheap, per-tool-aware check: is this ToolMessage non-exempt and over its trigger?"""
     if (msg.name or "") in config.exempt_tools:
         return False
-    trigger = _effective_trigger(msg.name or "", config)
-    if trigger < 0:
+    name = msg.name or "unknown"
+    trigger = config.tool_overrides.get(name, config.externalize_min_chars) if externalize_only else _effective_trigger(name, config)
+    if trigger <= 0:
         return False
     text = _message_text(msg.content)
     return text is not None and len(text) > trigger
 
 
-def _needs_budget(result: ToolMessage | Command, config: ToolOutputConfig) -> bool:
+def _needs_budget(result: ToolMessage | Command, config: ToolOutputConfig, *, externalize_only: bool = False) -> bool:
     """Fast check whether *result* could need budgeting (avoids thread offload for small outputs)."""
     if isinstance(result, ToolMessage):
-        return _tool_message_over_budget(result, config)
+        return _tool_message_over_budget(result, config, externalize_only=externalize_only)
     update = getattr(result, "update", None)
     if isinstance(update, dict):
         messages = update.get("messages", [])
         if isinstance(messages, ToolMessage):
-            return _tool_message_over_budget(messages, config)
+            return _tool_message_over_budget(messages, config, externalize_only=externalize_only)
         if isinstance(messages, (list, tuple)):
-            return any(isinstance(msg, ToolMessage) and _tool_message_over_budget(msg, config) for msg in messages)
+            return any(isinstance(msg, ToolMessage) and _tool_message_over_budget(msg, config, externalize_only=externalize_only) for msg in messages)
     return False
 
 
@@ -957,6 +1113,10 @@ def _patch_model_messages(messages: list[Any], config: ToolOutputConfig) -> list
 
 
 def _model_outputs_path(request: ModelRequest) -> str | None:
+    if _resolve_sandbox_outputs_dir(request) is not None:
+        # The resident workspace has no host copy, even if an old checkpoint
+        # advertises a host outputs directory.
+        return None
     state = getattr(request, "state", None)
     if not isinstance(state, Mapping):
         return None
@@ -972,40 +1132,55 @@ def _has_tool_output_blob_refs(messages: list[Any]) -> bool:
     return any(isinstance(message, ToolMessage) and isinstance(getattr(message, "additional_kwargs", None), dict) and TOOL_OUTPUT_BLOB_KEY in message.additional_kwargs for message in messages)
 
 
-def _write_restored_output(filepath: str, data: bytes) -> bool:
-    """Atomically publish restored bytes without exposing a partial file."""
-    directory = os.path.dirname(filepath)
-    tmp_path: str | None = None
+def _write_restored_output(filepath: str, data: bytes, *, storage: _StorageDir | None = None) -> bool:
+    """Atomically publish restored bytes without exposing a partial file.
+
+    Pass the *storage* handle that inspected the local copy, so the write
+    lands in that same directory; without one, the directory is opened (and
+    created) here.
+    """
+    directory, filename = os.path.split(filepath)
+    owned: _StorageDir | None = None
+    tmp_name: str | None = None
     try:
-        os.makedirs(directory, exist_ok=True)
-        candidate_path = os.path.join(directory, f".tool-output-{uuid.uuid4().hex}.tmp")
+        if storage is None:
+            storage = owned = _StorageDir.open(directory, create=True)
+        candidate_name = f".tool-output-{uuid.uuid4().hex}.tmp"
         # Match initial publication's creation permissions for mounted sandbox
         # readers, while retaining the recovering Gateway's restrictive umask.
-        with open(candidate_path, "xb") as handle:
-            tmp_path = candidate_path
+        with open(storage.entry(candidate_name), "xb", opener=storage.opener()) as handle:
+            tmp_name = candidate_name
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(tmp_path, filepath)
-        tmp_path = None
+        os.replace(storage.entry(tmp_name), storage.entry(filename), **storage.rename_at())
+        tmp_name = None
         return True
     except OSError:
         logger.warning("Failed to restore externalized tool output on this Gateway", exc_info=True)
         return False
     finally:
-        if tmp_path is not None:
+        if tmp_name is not None and storage is not None:
             try:
-                os.unlink(tmp_path)
+                storage.unlink(tmp_name)
             except FileNotFoundError:
                 pass
             except OSError:
                 logger.warning("Failed to clean up tool-output restore temp file", exc_info=True)
+        if owned is not None:
+            owned.close()
 
 
-def _discard_mismatched_output(filepath: str) -> None:
+def _discard_mismatched_output(storage: _StorageDir, filename: str, observed: os.stat_result) -> None:
     """Do not leave known-wrong bytes behind a trusted read_file reference."""
     try:
-        os.unlink(filepath)
+        # A blob fetch can take seconds. A writer can replace the file in
+        # that time even when the directory itself stays unchanged.
+        current = os.stat(storage.entry(filename), follow_symlinks=False, **storage.at())
+        if not os.path.samestat(observed, current) or observed.st_mode != current.st_mode:
+            return
+        if observed.st_size == current.st_size and observed.st_ctime_ns == current.st_ctime_ns and observed.st_mtime_ns == current.st_mtime_ns:
+            storage.unlink(filename)
     except FileNotFoundError:
         pass
     except OSError:
@@ -1047,46 +1222,65 @@ def _restore_tool_output_blobs(messages: list[Any], *, outputs_path: str) -> Non
         )
         if filepath is None:
             continue
-
-        local_mismatch = False
+        directory, filename = os.path.split(filepath)
+        # One handle covers inspection, restoration and mismatch cleanup, so a
+        # link swapped in between them cannot redirect any of the three.
         try:
-            if os.stat(filepath).st_size != ref.size:
-                local_mismatch = True
-            else:
-                with open(filepath, "rb") as handle:
-                    if ref.matches(handle.read()):
-                        continue
-                    local_mismatch = True
+            storage = _StorageDir.open(directory, create=False)
         except FileNotFoundError:
-            pass
+            storage = None
         except OSError:
-            logger.warning("Failed to inspect local externalized tool output", exc_info=True)
+            logger.warning("Tool output storage %s is not a plain directory; skipping restore", directory, exc_info=True)
+            continue
 
-        if not store_resolved:
-            blob_store = get_blob_store_if_enabled()
-            store_resolved = True
-        if blob_store is None:
-            if local_mismatch:
-                _discard_mismatched_output(filepath)
-            continue
         try:
-            data = blob_store.get_bytes(ref)
-        except BlobStoreError:
-            logger.warning(
-                "Failed to resolve externalized tool output blob %s",
-                ref.sha256[:12],
-                exc_info=True,
-            )
-            if local_mismatch:
-                _discard_mismatched_output(filepath)
-            continue
-        if not ref.matches(data):
-            logger.warning("Blob backend returned mismatched tool output %s", ref.sha256[:12])
-            if local_mismatch:
-                _discard_mismatched_output(filepath)
-            continue
-        if not _write_restored_output(filepath, data) and local_mismatch:
-            _discard_mismatched_output(filepath)
+            mismatch = None
+            if storage is not None:
+                try:
+                    # Capture the leaf without following it, including entries
+                    # which cannot be opened safely (a link or a named pipe).
+                    entry = os.stat(storage.entry(filename), follow_symlinks=False, **storage.at())
+                    if not stat.S_ISREG(entry.st_mode) or entry.st_size != ref.size:
+                        mismatch = entry
+                    else:
+                        with storage.open_read(filename) as handle:
+                            opened = os.fstat(handle.fileno())
+                            if opened.st_size == ref.size and ref.matches(handle.read(ref.size + 1)):
+                                continue
+                            mismatch = opened
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    logger.warning("Failed to inspect local externalized tool output", exc_info=True)
+
+            if not store_resolved:
+                blob_store = get_blob_store_if_enabled()
+                store_resolved = True
+            if blob_store is None:
+                if storage is not None and mismatch is not None:
+                    _discard_mismatched_output(storage, filename, mismatch)
+                continue
+            try:
+                data = blob_store.get_bytes(ref)
+            except BlobStoreError:
+                logger.warning(
+                    "Failed to resolve externalized tool output blob %s",
+                    ref.sha256[:12],
+                    exc_info=True,
+                )
+                if storage is not None and mismatch is not None:
+                    _discard_mismatched_output(storage, filename, mismatch)
+                continue
+            if not ref.matches(data):
+                logger.warning("Blob backend returned mismatched tool output %s", ref.sha256[:12])
+                if storage is not None and mismatch is not None:
+                    _discard_mismatched_output(storage, filename, mismatch)
+                continue
+            if not _write_restored_output(filepath, data, storage=storage) and storage is not None and mismatch is not None:
+                _discard_mismatched_output(storage, filename, mismatch)
+        finally:
+            if storage is not None:
+                storage.close()
 
 
 # ---------------------------------------------------------------------------
@@ -1241,19 +1435,27 @@ class ToolOutputBudgetMiddleware(AgentMiddleware[AgentState]):
         request: ToolCallRequest,
         handler: Callable[[ToolCallRequest], ToolMessage | Command],
     ) -> ToolMessage | Command:
-        result = handler(request)
-        if self._config.enabled and _needs_budget(result, self._config):
-            outputs_path = _resolve_outputs_path(request)
-            sandbox = _resolve_sandbox(request)
-            result = _patch_result(
-                result,
-                self._config,
-                outputs_path,
-                sandbox,
-                _resolve_thread_id(request),
-                _resolve_sandbox_outputs_dir(request),
-            )
-        return _record_visible_skill_usage(result, request, skill_read_tool_names=self._skill_read_tool_names, skills_root=self._skills_root)
+        with sandbox_tool_lease_scope(getattr(request, "runtime", None)):
+            result = handler(request)
+            if self._config.enabled and _needs_budget(result, self._config):
+                storage = _resolve_output_storage(request, result, self._config)
+                sandbox = storage.sandbox
+                if storage.acquire_remote:
+                    from deerflow.sandbox.tools import ensure_sandbox_initialized
+
+                    try:
+                        sandbox = ensure_sandbox_initialized(request.runtime)
+                    except Exception:
+                        logger.warning("Remote sandbox unavailable for tool-output externalization", exc_info=True)
+                result = _patch_result(
+                    result,
+                    self._config,
+                    storage.outputs_path,
+                    sandbox,
+                    _resolve_thread_id(request),
+                    _resolve_sandbox_outputs_dir(request),
+                )
+            return _record_visible_skill_usage(result, request, skill_read_tool_names=self._skill_read_tool_names, skills_root=self._skills_root)
 
     @override
     async def awrap_tool_call(
@@ -1261,23 +1463,28 @@ class ToolOutputBudgetMiddleware(AgentMiddleware[AgentState]):
         request: ToolCallRequest,
         handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command]],
     ) -> ToolMessage | Command:
-        result = await handler(request)
-        if self._config.enabled and _needs_budget(result, self._config):
-            outputs_path = _resolve_outputs_path(request)
-            # _resolve_sandbox only touches runtime.state and the provider's
-            # in-memory sandbox registry, so it is safe to call on the event
-            # loop. The actual sandbox I/O happens in the worker thread.
-            sandbox = _resolve_sandbox(request)
-            result = await asyncio.to_thread(
-                _patch_result,
-                result,
-                self._config,
-                outputs_path,
-                sandbox,
-                _resolve_thread_id(request),
-                _resolve_sandbox_outputs_dir(request),
-            )
-        return _record_visible_skill_usage(result, request, skill_read_tool_names=self._skill_read_tool_names, skills_root=self._skills_root)
+        async with sandbox_tool_lease_scope_async(getattr(request, "runtime", None)):
+            result = await handler(request)
+            if self._config.enabled and _needs_budget(result, self._config):
+                storage = await run_sync_lifecycle_operation(_resolve_output_storage, request, result, self._config)
+                sandbox = storage.sandbox
+                if storage.acquire_remote:
+                    from deerflow.sandbox.tools import ensure_sandbox_initialized_async
+
+                    try:
+                        sandbox = await ensure_sandbox_initialized_async(request.runtime)
+                    except Exception:
+                        logger.warning("Remote sandbox unavailable for tool-output externalization", exc_info=True)
+                result = await run_sync_lifecycle_operation(
+                    _patch_result,
+                    result,
+                    self._config,
+                    storage.outputs_path,
+                    sandbox,
+                    _resolve_thread_id(request),
+                    _resolve_sandbox_outputs_dir(request),
+                )
+            return _record_visible_skill_usage(result, request, skill_read_tool_names=self._skill_read_tool_names, skills_root=self._skills_root)
 
     # -- model call hooks (historical context budgeting) -------------------
 

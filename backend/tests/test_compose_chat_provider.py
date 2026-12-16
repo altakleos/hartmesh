@@ -129,7 +129,7 @@ async def test_inprocess_wrong_mount_profile_is_replaced_only_without_holders(tm
     manager = get_sandbox_lease_manager(provider)
     if held:
         with manager._metadata_lock:
-            manager._bind_locked("holder", "sandbox-id", ("alice", "chat-a"), release_on_last=False, storage_candidate=_ChatCandidate(provider, "sandbox-id", client, info, "a" * 64, ("alice", "chat-a")))
+            manager._bind_locked("holder", "sandbox-id", ("alice", "chat-a"), release_on_last=False, client=client, storage_candidate=_ChatCandidate(provider, "sandbox-id", client, info, "a" * 64, ("alice", "chat-a")))
 
     async def prepare(*args):
         return prepared
@@ -261,7 +261,7 @@ async def test_failed_admission_cleans_real_registered_client(tmp_path, monkeypa
             token = await validate(*args, **kwargs)
             manager = get_sandbox_lease_manager(provider)
             with manager._metadata_lock:
-                manager._bind_locked("borrower", "sandbox-id", ("alice", "child-chat"), release_on_last=False, storage_candidate=token)
+                manager._bind_locked("borrower", "sandbox-id", ("alice", "child-chat"), release_on_last=False, client=client, storage_candidate=token)
             raise exception
 
         provider.validate_storage_candidate_async = bind_then_refuse

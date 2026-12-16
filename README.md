@@ -4609,6 +4609,12 @@ For example, independent read-only research can run concurrently when the wall-c
 
 ### Sandbox & File System
 
+A direct AIO graph can keep a sandbox file between tool calls even without
+a run owner. Closing the stream or ending the graph returns the client once
+its tools and output writes finish. If the output folder or its tool storage
+subfolder is a symbolic link, the Gateway keeps a limited result in the
+conversation and skips recovery through the link.
+
 Host-externalized tool outputs use the Gateway's normal file-creation umask.
 Host and sandbox outputs use deterministic filenames hashed from the raw tool
 call ID and output content. Missing, colliding, or oversized IDs cannot overwrite

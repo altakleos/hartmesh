@@ -31,7 +31,7 @@ from deerflow.config.extensions_config import ExtensionsConfig
 from deerflow.config.paths import Paths
 from deerflow.config.sandbox_config import SandboxConfig
 from deerflow.sandbox import tools
-from deerflow.sandbox.lease import release_sandbox_execution_lease_async
+from deerflow.sandbox.lease import discard_sandbox_lease_manager, ensure_sandbox_lease_owner, get_sandbox_lease_manager, release_sandbox_execution_lease_async
 from deerflow.sandbox.local.local_sandbox_provider import LocalSandboxProvider
 from deerflow.sandbox.middleware import SandboxMiddleware
 from deerflow.sandbox.sandbox_provider import reset_sandbox_provider, set_sandbox_provider
@@ -145,7 +145,7 @@ def _make_provider_with_active_sandbox(tmp_path: Path, sandbox_id: str):
             created_at=1.0,
         )
     }
-    provider._thread_sandboxes = {}
+    provider._thread_sandboxes = {("default", "thread-1"): sandbox_id}
     provider._acquire_serializer = AcquireSerializer(thread_name_prefix="aio-sandbox-lock-wait")
     provider._last_activity = {sandbox_id: 1.0}
     provider._warm_pool = {}
@@ -182,8 +182,14 @@ async def test_aafter_agent_offloads_release_off_the_event_loop(tmp_path, monkey
     mw = mw_mod.SandboxMiddleware()
     state = {"sandbox": {"sandbox_id": "sb-release"}}
 
-    # Offloaded via asyncio.to_thread, so no BlockingError under the strict gate.
-    await mw.aafter_agent(state, MagicMock())
+    # A checkpoint ID cannot release an AIO client on its own.
+    runtime = Runtime(context={"thread_id": "thread-1"})
+    owner = ensure_sandbox_lease_owner(runtime.context)
+    try:
+        await get_sandbox_lease_manager(provider).retain_async(owner, "sb-release", thread_id="thread-1", user_id="default")
+        await mw.aafter_agent(state, runtime)
+    finally:
+        discard_sandbox_lease_manager(provider)
 
     # The release actually happened (parked in the warm pool), so the anchor is
     # exercising the real path, not a no-op.

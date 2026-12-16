@@ -8,7 +8,7 @@ import re
 import shlex
 import string
 import time
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator, MutableMapping
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from functools import lru_cache, partial
@@ -74,6 +74,7 @@ from deerflow.sandbox.sandbox_provider import SandboxProvider, get_sandbox_provi
 from deerflow.sandbox.search import GrepMatch, normalize_sandbox_path
 from deerflow.sandbox.security import LOCAL_HOST_BASH_DISABLED_MESSAGE, is_host_bash_allowed
 from deerflow.sandbox.skill_view import DEFERRED_SKILL_VIEW_KEY, DeferredSkillView
+from deerflow.sandbox.tool_lease import record_tool_client, tool_admission, tool_lease_owner, tool_owns_binding, tool_skill_view
 from deerflow.sandbox.tool_metadata import tag_sandbox_tool
 from deerflow.tools.presentation import with_presentation
 from deerflow.tools.types import Runtime
@@ -2265,6 +2266,8 @@ def _rollback_failed_sandbox_lookup(
     owner_id: str | None,
 ) -> None:
     """Undo an acquire whose active client disappeared before lookup."""
+    if tool_owns_binding(provider, owner_id):
+        return  # The last tool or graph holder will settle the shared lease.
     try:
         if owner_id is not None:
             get_sandbox_lease_manager(provider).release(owner_id)
@@ -2284,6 +2287,8 @@ async def _rollback_failed_sandbox_lookup_async(
     owner_id: str | None,
 ) -> None:
     """Async rollback without blocking the event loop on provider cleanup."""
+    if tool_owns_binding(provider, owner_id):
+        return  # The last tool or graph holder will settle the shared lease.
     try:
         if owner_id is not None:
             await get_sandbox_lease_manager(provider).release_async(owner_id)
@@ -2347,7 +2352,7 @@ def _deferred_skill_view(runtime: Runtime) -> DeferredSkillView | None:
         return None
     if view.scope != _resolve_runtime_thread_id(runtime) or view.user_id != resolve_runtime_user_id(runtime) or view.owner_id != sandbox_lease_owner(runtime.context):
         raise SandboxRuntimeError("The isolated sandbox scope does not match the execution")
-    return view
+    return tool_skill_view(runtime, view)
 
 
 def _check_chat_tool_candidate(provider, token, sandbox):
@@ -2404,9 +2409,11 @@ def ensure_sandbox_initialized(runtime: Runtime | None = None) -> Sandbox:
 
     view = _deferred_skill_view(runtime)
     if view is not None:
+        provider = get_sandbox_provider()
+        tool_lease_owner(runtime, provider)
         sandbox = view.initialize(runtime)
-        _validate_chat_tool_client(get_sandbox_provider(), sandbox.id, sandbox, thread_id=view.scope, user_id=view.user_id)
-        return sandbox
+        _validate_chat_tool_client(provider, sandbox.id, sandbox, thread_id=view.scope, user_id=view.user_id)
+        return record_tool_client(runtime, provider, sandbox)
 
     # Check if sandbox already exists in state. A fork-restored execution keeps
     # the wrapper so after_agent cannot park the parent's sandbox, but it still
@@ -2417,7 +2424,7 @@ def ensure_sandbox_initialized(runtime: Runtime | None = None) -> Sandbox:
         sandbox_id = sandbox_state.get("sandbox_id")
         if sandbox_id is not None:
             provider = get_sandbox_provider()
-            owner_id = sandbox_lease_owner(runtime.context)
+            owner_id = tool_lease_owner(runtime, provider)
             thread_id = _resolve_runtime_thread_id(runtime)
             fork_restored = fork_restored and not isinstance(thread_id, SkillSandboxScope)
             user_id = resolve_runtime_user_id(runtime)
@@ -2462,9 +2469,9 @@ def ensure_sandbox_initialized(runtime: Runtime | None = None) -> Sandbox:
                         if owned_acquisition:
                             _rollback_failed_sandbox_lookup(provider, sandbox_id, owner_id)
                         raise
-                    if runtime.context is not None:
+                    if isinstance(runtime.context, MutableMapping):
                         runtime.context["sandbox_id"] = sandbox_id  # Ensure sandbox_id is in context for releasing in after_agent
-                    return sandbox
+                    return record_tool_client(runtime, provider, sandbox)
             # Missing thread scope or released sandbox: use the lazy path below.
 
     # Lazy acquisition: get thread_id and acquire sandbox
@@ -2474,7 +2481,7 @@ def ensure_sandbox_initialized(runtime: Runtime | None = None) -> Sandbox:
 
     provider = get_sandbox_provider()
     user_id = resolve_runtime_user_id(runtime)
-    owner_id = sandbox_lease_owner(runtime.context)
+    owner_id = tool_lease_owner(runtime, provider)
     if owner_id is None:
         sandbox_id = provider.acquire(thread_id, user_id=user_id)
     else:
@@ -2498,9 +2505,9 @@ def ensure_sandbox_initialized(runtime: Runtime | None = None) -> Sandbox:
         _rollback_failed_sandbox_lookup(provider, sandbox_id, owner_id)
         raise
 
-    if runtime.context is not None:
+    if isinstance(runtime.context, MutableMapping):
         runtime.context["sandbox_id"] = sandbox_id  # Ensure sandbox_id is in context for releasing in after_agent
-    return sandbox
+    return record_tool_client(runtime, provider, sandbox)
 
 
 async def ensure_sandbox_initialized_async(runtime: Runtime | None = None) -> Sandbox:
@@ -2513,6 +2520,11 @@ async def ensure_sandbox_initialized_async(runtime: Runtime | None = None) -> Sa
     if runtime is None:
         raise SandboxRuntimeError("Tool runtime not available")
 
+    with tool_admission(runtime):
+        return await _initialize_sandbox_async(runtime)
+
+
+async def _initialize_sandbox_async(runtime: Runtime) -> Sandbox:
     if runtime.state is None:
         raise SandboxRuntimeError("Tool runtime state not available")
 
@@ -2526,9 +2538,11 @@ async def ensure_sandbox_initialized_async(runtime: Runtime | None = None) -> Sa
 
     view = _deferred_skill_view(runtime)
     if view is not None:
+        provider = await run_sync_lifecycle_operation(get_sandbox_provider)
+        tool_lease_owner(runtime, provider)
         sandbox = await view.initialize_async(runtime)
-        await _validate_chat_tool_client_async(get_sandbox_provider(), sandbox.id, sandbox, thread_id=view.scope, user_id=view.user_id)
-        return sandbox
+        await _validate_chat_tool_client_async(provider, sandbox.id, sandbox, thread_id=view.scope, user_id=view.user_id)
+        return record_tool_client(runtime, provider, sandbox)
 
     # Same borrowed-holder rule as the sync path above: keep the fork wrapper
     # while counting the child as an active client user.
@@ -2537,7 +2551,7 @@ async def ensure_sandbox_initialized_async(runtime: Runtime | None = None) -> Sa
         sandbox_id = sandbox_state.get("sandbox_id")
         if sandbox_id is not None:
             provider = get_sandbox_provider()
-            owner_id = sandbox_lease_owner(runtime.context)
+            owner_id = tool_lease_owner(runtime, provider)
             thread_id = _resolve_runtime_thread_id(runtime)
             fork_restored = fork_restored and not isinstance(thread_id, SkillSandboxScope)
             user_id = resolve_runtime_user_id(runtime)
@@ -2579,9 +2593,9 @@ async def ensure_sandbox_initialized_async(runtime: Runtime | None = None) -> Sa
                         if owned_acquisition:
                             await _rollback_failed_sandbox_lookup_async(provider, sandbox_id, owner_id)
                         raise
-                    if runtime.context is not None:
+                    if isinstance(runtime.context, MutableMapping):
                         runtime.context["sandbox_id"] = sandbox_id
-                    return sandbox
+                    return record_tool_client(runtime, provider, sandbox)
 
     thread_id = _resolve_runtime_thread_id(runtime)
     if thread_id is None:
@@ -2589,7 +2603,7 @@ async def ensure_sandbox_initialized_async(runtime: Runtime | None = None) -> Sa
 
     provider = get_sandbox_provider()
     user_id = resolve_runtime_user_id(runtime)
-    owner_id = sandbox_lease_owner(runtime.context)
+    owner_id = tool_lease_owner(runtime, provider)
     sandbox_id = await claim_sandbox_prewarm(runtime, provider=provider)
     if sandbox_id is None:
         if owner_id is None:
@@ -2613,9 +2627,9 @@ async def ensure_sandbox_initialized_async(runtime: Runtime | None = None) -> Sa
         await _rollback_failed_sandbox_lookup_async(provider, sandbox_id, owner_id)
         raise
 
-    if runtime.context is not None:
+    if isinstance(runtime.context, MutableMapping):
         runtime.context["sandbox_id"] = sandbox_id
-    return sandbox
+    return record_tool_client(runtime, provider, sandbox)
 
 
 def _sandbox_capacity_result(runtime: Runtime, error: SandboxCapacityExceededError, tool_name: str | None) -> ToolMessage:
