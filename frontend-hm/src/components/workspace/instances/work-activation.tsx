@@ -204,7 +204,7 @@ export function WorkActivation({
   const name = instance.name;
   if (instance.status !== "active") {
     return (
-      <div className="bg-accent space-y-2 rounded-xl p-4">
+      <div className={reasonOnly ? "" : "bg-accent space-y-2 rounded-xl p-4"}>
         <p>
           {reader.isOwner
             ? pages.pausedOwner(name)
@@ -214,7 +214,7 @@ export function WorkActivation({
         </p>
         {reader.isOwner && (
           <Link
-            className="control-target inline-flex items-center lg:hidden"
+            className="control-target text-primary inline-flex items-center underline lg:hidden"
             href={synthURL(instance.id, { tab: "settings" })}
           >
             {pages.openSynth}

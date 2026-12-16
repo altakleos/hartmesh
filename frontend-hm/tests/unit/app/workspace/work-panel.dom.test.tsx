@@ -4,7 +4,8 @@ import { useLayoutEffect, useState } from "react";
 
 rs.mock("next/navigation", () => ({ useRouter: () => ({ replace: rs.fn() }) }));
 rs.mock("@/core/features", () => ({
-  useBranding: () => ({}),
+  useBranding: () =>
+    state.admin ? { administrator: true, providerLabel: "Sample Host" } : {},
   useStorage: () => ({ reason: null }),
 }));
 rs.mock("@/core/attention/api", () => ({
@@ -24,7 +25,7 @@ rs.mock("@/core/attention/api", () => ({
   listInput: async () => ({ requests: [], has_more: false }),
 }));
 rs.mock("@/core/file-areas/browser-protocol", { spy: true });
-const state = rs.hoisted(() => ({ user: "alice" }));
+const state = rs.hoisted(() => ({ user: "alice", admin: false }));
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({
     user: {
@@ -153,6 +154,7 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue({ files: [], count: 0, truncated: false });
   state.user = "alice";
+  state.admin = false;
   rs.mocked(api.listWork).mockReset().mockResolvedValue({ work: [] });
   rs.mocked(api.getWork)
     .mockReset()
@@ -1155,6 +1157,7 @@ it("restores answer text only to its own account and assignment", async () => {
   expect(answerBox().value).toBe("");
   other.unmount();
   state.user = "alice";
+  state.admin = false;
   const elsewhere = await answering({ id: "2".repeat(32) });
   expect(answerBox().value).toBe("");
   elsewhere.unmount();
@@ -1378,4 +1381,15 @@ it("sends changes to an older report without starting on a paused synth", async 
     note: "Count again",
   });
   expect(api.activateWork).not.toHaveBeenCalled();
+});
+it("identifies the paused service for an administrator", async () => {
+  state.admin = true;
+  await answering({
+    execution_available: false,
+    execution_reason: "operator-hold",
+  });
+  await screen.findByText(
+    /Synths are paused by Sample Host\. You can still read/,
+  );
+  expect(screen.queryByText("Save and resume")).toBeNull();
 });

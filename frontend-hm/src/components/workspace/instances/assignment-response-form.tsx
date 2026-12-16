@@ -1,5 +1,5 @@
 "use client";
-import { X } from "lucide-react";
+import { TriangleAlert, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -229,7 +229,12 @@ export function AssignmentResponseForm({
     void submission.submit(action, clear);
   }
   const error = invalid && (
-    <p role="alert" className="text-destructive" id={id + "error"}>
+    <p
+      role="alert"
+      className="text-destructive flex items-start gap-2 text-sm"
+      id={id + "error"}
+    >
+      <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
       {invalid}
     </p>
   );
@@ -239,8 +244,12 @@ export function AssignmentResponseForm({
         data-save-notice
         tabIndex={-1}
         role="alert"
-        className="rounded-lg bg-amber-500/10 p-3"
+        className="bg-destructive/10 relative rounded-lg p-3 pl-10"
       >
+        <TriangleAlert
+          aria-hidden
+          className="text-destructive absolute top-3 left-3 size-5"
+        />
         {retry
           ? retry.act === "answer"
             ? copy.unknownAnswer
@@ -252,6 +261,7 @@ export function AssignmentResponseForm({
     ) : null;
   const retryButton = retry && (
     <Button
+      className="w-full md:w-auto"
       disabled={!!sending}
       aria-busy={!!sending}
       onClick={() => void submission.submit(retry, clear)}
@@ -282,7 +292,7 @@ export function AssignmentResponseForm({
     );
   }
   const restriction = !canStart && !(working && info) && (
-    <div id={id + "wait"} className="space-y-1 text-sm">
+    <div id={id + "wait"} className="text-muted-foreground space-y-1 text-sm">
       <p>
         {decision
           ? active
@@ -296,7 +306,7 @@ export function AssignmentResponseForm({
     </div>
   );
   const input =
-    "block mt-1 min-h-24 w-full rounded-lg border border-input bg-background p-2 text-base font-normal";
+    "block mt-1 min-h-24 w-full rounded-lg border border-input bg-card aria-invalid:border-destructive p-2 text-base font-normal";
   const modal = (
     <Modal
       open={open}
@@ -420,7 +430,7 @@ export function AssignmentResponseForm({
   const radio = (label: string, index: number) => (
     <label
       key={index}
-      className="control-target bg-background border-input flex min-h-12 items-center gap-2 rounded-xl border px-2 py-1 font-semibold"
+      className="control-target bg-background border-input has-checked:border-primary flex min-h-12 items-center gap-2 rounded-xl border px-2 py-1 font-semibold"
     >
       <input
         ref={index === (choices.length ? 0 : -1) ? first : undefined}
@@ -460,8 +470,12 @@ export function AssignmentResponseForm({
           data-question-changed
           tabIndex={-1}
           role="alert"
-          className="rounded-lg bg-amber-500/10 p-3"
+          className="relative rounded-lg bg-amber-500/10 p-3 pl-10"
         >
+          <TriangleAlert
+            aria-hidden
+            className="absolute top-3 left-3 size-5 text-amber-800 dark:text-amber-300"
+          />
           <strong>{copy.changed(name)}</strong> {copy.kept}
         </p>
       )}
@@ -495,7 +509,8 @@ export function AssignmentResponseForm({
         <label className="block font-semibold">
           {copy.note}
           <textarea
-            className={input}
+            className={input + " min-h-18"}
+            rows={2}
             ref={noteField}
             disabled={locked}
             maxLength={4096}
@@ -547,7 +562,13 @@ export function AssignmentResponseForm({
       )}
       {restriction}
       {!open && notice}
-      <div className="flex flex-wrap gap-2">
+      <div
+        className={
+          decision
+            ? "flex flex-col gap-2 md:flex-row md:flex-wrap"
+            : "flex flex-wrap gap-2"
+        }
+      >
         {(open ? undefined : retryButton) ??
           (canStart ? (
             decision ? (
