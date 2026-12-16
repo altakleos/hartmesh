@@ -226,6 +226,19 @@ class AgentWork:
                     states[parent.id] = await self.agents.execution_probe(parent.id)
         return [self._execution_projection(record, states.get(parent.id)) for record, (_row, parent, _attempt) in zip(records, results, strict=True)]
 
+    async def list_state(self, *, actor, instance_id, state, limit=50, cursor=None):
+        from deerflow.agent_instances.work_states import read_state
+
+        self._pagination(limit, 0)
+        await self.agents._human(actor)
+        async with self._sf() as session:
+            await self._parent(session, actor, instance_id)
+            result = await read_state(self, session, actor, instance_id, state, limit, cursor)
+        if self.agents.execution_probe is not None:
+            availability = await self.agents.execution_probe(instance_id)
+            result["work"] = [self._execution_projection(record, availability) for record in result["work"]]
+        return result
+
     async def list_page(self, *, actor, instance_id, limit=100, cursor=None, as_of=None):
         """Read one creation-ordered page; mutable status never moves its key."""
         from deerflow.agent_instances.paging import PageCursor

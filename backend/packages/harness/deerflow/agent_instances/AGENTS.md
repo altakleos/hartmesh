@@ -486,6 +486,8 @@ Instance AIO clients use the baseline provider's validated `max_bash_sessions`,
 matching the native container's Bash capacity; preserve distinct persistent-shell
 headroom and scoped command cancellation.
 
+`AgentWork.list_state` checks current access before reading a cursor. Add
+state-only facts after projection, keeping offset and service scans unchanged.
 `AgentWork.count_active` owns a drained SQL read of durable unresolved attempts,
 with current access in the aggregate itself. It has no page cap and does not
 use process-local resident capacity as a count of assignments.

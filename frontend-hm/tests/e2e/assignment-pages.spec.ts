@@ -1225,3 +1225,173 @@ for (const kind of ["decision", "review"] as const) {
       .toEqual([kind === "decision" ? "decide" : "accept"]);
   });
 }
+
+async function prepareLongList(page: Page, long = false) {
+  const { records, synth } = await prepareAssignments(page);
+  if (long)
+    Object.assign(synth, {
+      name: "A".repeat(79),
+      owner_id: "c".repeat(59) + "@example.test",
+      access: "shared",
+    });
+  const template = records[0]!;
+  records.splice(
+    0,
+    records.length,
+    ...Array.from({ length: 75 }, (_, index) => ({
+      ...template,
+      id: index.toString(16).padStart(32, "0"),
+      objective: long ? "F".repeat(420) : "Parcel " + index,
+      status:
+        index < 2
+          ? ("blocked" as const)
+          : index < 15
+            ? ("open" as const)
+            : ("completed" as const),
+    })),
+  );
+  const requests: string[] = [];
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/agent-instances/*/work?*", async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const done = params.get("state") === "finished";
+    const rows = records.filter((row) => (row.status === "completed") === done);
+    const start = Number(params.get("cursor"));
+    const size = Number(params.get("limit"));
+    if (start) {
+      requests.push(start + ":" + size);
+      if (start === 5) await wait;
+    }
+    await route.fulfill({
+      json: {
+        work: rows.slice(start, start + size),
+        total: done && long ? 10004 : rows.length,
+        next_cursor: start + size < rows.length ? String(start + size) : null,
+      },
+    });
+  });
+  await page.goto(assignmentList);
+  return { requests, release };
+}
+test("older assignments load once per press and keep the reader's place @phone", async ({
+  page,
+}) => {
+  const { requests, release } = await prepareLongList(page);
+  const list = page.locator("[data-assignment-list]");
+  const more = list.getByRole("button", { name: /Show older/ });
+  await expect(more).toHaveAccessibleName("Show older (55 more)");
+  for (const name of ["Waiting for you 2", "Open 13", "Done 60"])
+    await expect(list.getByRole("list", { name })).toBeVisible();
+  const rows = list.locator("[data-assignment-row]");
+  const tab =
+    process.platform === "darwin" &&
+    page.context().browser()?.browserType().name() === "webkit"
+      ? "Alt+Tab"
+      : "Tab";
+  await rows.first().evaluate((el) => el.focus({ preventScroll: true }));
+  for (let i = 0; i < 20; i++) {
+    await expect(rows.nth(i)).toBeFocused();
+    await page.keyboard.press(tab);
+  }
+  await expect(more).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(list.locator('button[aria-busy="true"]')).toBeDisabled();
+  await page.keyboard.press("Enter");
+  release();
+  for (const count of [50, 45, 40, 35, 15]) {
+    await expect(more).toHaveAccessibleName("Show older (" + count + " more)");
+    await expect(more).toBeFocused();
+    if (count === 45) {
+      const last = rows.last();
+      await last.evaluate((el) => el.focus({ preventScroll: true }));
+      const scroll = page.locator("[data-synth-detail-scroll]");
+      const top = await scroll.evaluate(async (el) => {
+        let position = el.scrollTop;
+        for (let frames = 0; frames < 15; ) {
+          await new Promise(requestAnimationFrame);
+          frames = el.scrollTop === position ? frames + 1 : 0;
+          position = el.scrollTop;
+        }
+        return position;
+      });
+      expect(top).toBeGreaterThan(0);
+      await page.keyboard.press("Enter");
+      await expect(
+        page.getByRole("heading", { name: "Parcel 29", exact: true }),
+      ).toBeFocused();
+      await page.goBack();
+      await expect(rows).toHaveCount(30);
+      await expect(last).toBeFocused();
+      await expect.poll(() => scroll.evaluate((el) => el.scrollTop)).toBe(top);
+      await page.keyboard.press(tab);
+    }
+    await page.keyboard.press("Enter");
+  }
+  await expect(more).toHaveCount(0);
+  await expect(rows).toHaveCount(75);
+  await expect(rows.nth(60)).toBeFocused();
+  expect(requests).toEqual(["5:5", "10:5", "15:5", "20:5", "25:20", "45:20"]);
+});
+
+test("long assignment groups fit narrow and wide screens in both themes @phone", async ({
+  page,
+}) => {
+  await prepareLongList(page, true);
+  const list = page.locator("[data-assignment-list]");
+  await expect(
+    list.getByRole("button", { name: "Show older (9,999 more)" }),
+  ).toBeVisible();
+  const touchScreen = await page.evaluate(() => navigator.maxTouchPoints > 0);
+  for (const width of touchScreen ? [320, 360, 375, 768] : [640, 1280]) {
+    await page.setViewportSize({
+      width,
+      height:
+        width === 640
+          ? 400
+          : width === 320
+            ? 568
+            : width === 360
+              ? 640
+              : width === 375
+                ? 667
+                : 800,
+    });
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate((value) => {
+        document.documentElement.classList.toggle("dark", value === "dark");
+        document.documentElement.dataset.theme = value;
+      }, theme);
+      await expect
+        .poll(() =>
+          list.evaluate(
+            (element, min) => {
+              const errors: string[] = [];
+              if (
+                document.documentElement.scrollWidth > innerWidth ||
+                element.scrollWidth > element.clientWidth + 1
+              )
+                errors.push("list overflow");
+              for (const control of element.querySelectorAll("button,h2")) {
+                const rect = control.getBoundingClientRect();
+                if (
+                  rect.left < 0 ||
+                  rect.right > innerWidth + 1 ||
+                  control.scrollWidth > control.clientWidth + 1 ||
+                  control.scrollHeight > control.clientHeight + 1 ||
+                  (control.matches("button") &&
+                    Math.min(rect.width, rect.height) < min)
+                )
+                  errors.push(control.textContent ?? "");
+              }
+              return errors;
+            },
+            touchScreen ? 44 : 36,
+          ),
+        )
+        .toEqual([]);
+    }
+  }
+});

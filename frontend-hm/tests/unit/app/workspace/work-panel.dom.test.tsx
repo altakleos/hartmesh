@@ -782,35 +782,142 @@ it("lets the owner keep a draft and answer the current blocker", async () => {
   });
 });
 
-it("starts at five finished rows and reads the next fifty only after showing the first page", async () => {
-  const rows = Array.from({ length: 75 }, (_, index) =>
+function stateRows() {
+  return Array.from({ length: 75 }, (_, index) =>
     record({
       id: index.toString(16).padStart(32, "0"),
       objective: "Item " + index,
-      status: index < 15 ? "open" : "completed",
+      status: index >= 15 ? "completed" : index < 2 ? "blocked" : "open",
+      question:
+        index < 2
+          ? {
+              purpose: "information",
+              asked_at: "2026-01-01T00:00:00Z",
+              answered_at: index ? "2026-01-02T00:00:00Z" : null,
+            }
+          : undefined,
     }),
   );
-  rs.mocked(api.listWork).mockImplementation(async (_, offset = 0) => ({
-    work: rows.slice(offset, offset + 50),
-  }));
+}
+function stateAnswer(
+  rows: api.WorkRecord[],
+  { state, limit, cursor }: api.WorkPageRequest,
+) {
+  const selected = rows.filter(
+    (row) => (row.status === "completed") === (state === "finished"),
+  );
+  const offset = Number(cursor ?? 0);
+  return {
+    work: selected.slice(offset, offset + limit),
+    total: selected.length,
+    next_cursor:
+      offset + limit < selected.length ? String(offset + limit) : null,
+  };
+}
+it("loads all unfinished rows and requests five then twenty older records at a time", async () => {
+  const rows = stateRows();
+  rs.mocked(api.listWork).mockImplementation(async (_, request) =>
+    stateAnswer(rows, request),
+  );
   show();
-  await screen.findByText("Show older (30 more)");
-  for (const size of [5, 10, 15, 20, 25, 35, 55, 60]) {
+  await screen.findByText("Show older (55 more)");
+  expect(screen.getByText("Waiting for you")).toBeTruthy();
+  expect(screen.getByText("Answered · not resumed")).toBeTruthy();
+  expect(screen.getByText("Item 0")).toBeTruthy();
+  for (const size of [5, 10, 15, 20, 25, 45, 60]) {
     await waitFor(() =>
       expect(document.querySelectorAll("[data-assignment-row]")).toHaveLength(
         15 + size,
       ),
     );
-    if (size < 60)
-      fireEvent.click(screen.getByRole("button", { name: /Show older/ }));
+    if (size < 60) {
+      const button = screen.getByRole("button", {
+        name: "Show older (" + (60 - size) + " more)",
+      });
+      fireEvent.click(button);
+      fireEvent.click(button);
+      expect(button.getAttribute("aria-busy")).toBe("true");
+    }
   }
-  expect(rs.mocked(api.listWork).mock.calls.map((call) => call[1])).toEqual([
-    0, 50,
+  expect(
+    rs
+      .mocked(api.listWork)
+      .mock.calls.map(([, q]) => [q.state, q.limit, q.cursor]),
+  ).toEqual([
+    ["unfinished", 100, null],
+    ["finished", 5, null],
+    ...["5", "10", "15", "20"].map((c) => ["finished", 5, c]),
+    ["finished", 20, "25"],
+    ["finished", 20, "45"],
   ]);
   expect(screen.queryByText(/Previous page|Next page|Show older/)).toBeNull();
   expect(api.getWork).not.toHaveBeenCalled();
 });
-
+it("waits for every unfinished page before showing a shared list", async () => {
+  const rows = Array.from({ length: 120 }, (_, i) =>
+    record({ ...stateRows()[0], id: String(i), objective: "Item " + i }),
+  );
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  rs.mocked(api.listWork).mockImplementation(async (_, q) => {
+    if (q.cursor) await hold;
+    return stateAnswer(rows, q);
+  });
+  show(shared);
+  await waitFor(() => expect(api.listWork).toHaveBeenCalledTimes(3));
+  expect(screen.queryByText("Item 0")).toBeNull();
+  release();
+  await screen.findByText("Item 119");
+  expect(document.querySelectorAll("[data-assignment-row]")).toHaveLength(120);
+  expect(screen.getByText(/^Waiting for kim/i)).toBeTruthy();
+});
+it("retries the same finished page and preserves older rows across refreshes", async () => {
+  const rows = stateRows();
+  let failed: string | null | false = null;
+  rs.mocked(api.listWork).mockImplementation(async (_, q) => {
+    if (q.state === "finished" && q.cursor === failed)
+      throw new Error("read failed");
+    return stateAnswer(rows, q);
+  });
+  const view = show();
+  await screen.findByText("The assignments could not be loaded.");
+  expect(screen.getByText("Item 0")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: /^Done/ })).toBeTruthy();
+  failed = "5";
+  await press("Try again");
+  await press("Show older (55 more)");
+  await screen.findByText("The assignments could not be loaded.");
+  expect(screen.getByText("Item 19")).toBeTruthy();
+  failed = false;
+  await press("Try again");
+  await screen.findByText("Show older (50 more)");
+  expect(screen.getByText("Item 24")).toBeTruthy();
+  rows[2]!.status = "completed";
+  await act(() => view.client.invalidateQueries());
+  await waitFor(() =>
+    expect(
+      screen
+        .getByRole("heading", { name: /^Done/ })
+        .nextElementSibling?.querySelectorAll("li"),
+    ).toHaveLength(11),
+  );
+  expect(
+    screen.getByRole("heading", { name: /^Done/ }).nextElementSibling
+      ?.firstElementChild?.textContent,
+  ).toContain("Item 2");
+  expect(screen.getByText("Show older (50 more)")).toBeTruthy();
+  rows[24]!.status = "open";
+  await act(() => view.client.invalidateQueries());
+  await waitFor(() =>
+    expect(
+      screen.getByRole("heading", { name: /^Open/ }).nextElementSibling
+        ?.textContent,
+    ).toContain("Item 24"),
+  );
+  expect(screen.getAllByText("Item 24")).toHaveLength(1);
+});
 it("distinguishes a loading, failed and empty list and lets the person try again", async () => {
   rs.mocked(api.listWork).mockRejectedValueOnce(new Error("service"));
   show();
@@ -820,7 +927,7 @@ it("distinguishes a loading, failed and empty list and lets the person try again
   await screen.findByText("The assignments could not be loaded.");
   await press("Try again");
   await screen.findByText("No assignments yet.");
-  expect(api.listWork).toHaveBeenCalledTimes(2);
+  expect(api.listWork).toHaveBeenCalledTimes(4);
 });
 
 it("a note keeps focus and its original revision while a single confirmation is in flight", async () => {
@@ -1393,3 +1500,28 @@ it("identifies the paused service for an administrator", async () => {
   );
   expect(screen.queryByText("Save and resume")).toBeNull();
 });
+
+it.each([
+  ["kim", "Waiting for Kim"],
+  [null, "Waiting for an owner"],
+] as const)(
+  "separates outstanding and supplied answers for a reader with owner %s",
+  async (owner, title) => {
+    const rows = stateRows();
+    rs.mocked(api.listWork).mockImplementation(async (_, request) =>
+      stateAnswer(rows, request),
+    );
+    show({ access: "shared", owner_id: owner });
+    await screen.findByText("Show older (55 more)");
+    expect(screen.getByText(title).nextElementSibling?.textContent).toContain(
+      "Item 0",
+    );
+    const openList = screen.getByRole("list", { name: "Open 14" });
+    expect(openList.textContent).toContain("Answered · not resumed");
+    expect(openList.textContent).toContain("Item 1");
+    expect(screen.getByRole("list", { name: "Done 60" }).children).toHaveLength(
+      5,
+    );
+    expect(api.getWork).not.toHaveBeenCalled();
+  },
+);

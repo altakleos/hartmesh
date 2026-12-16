@@ -217,3 +217,63 @@ test("activation notices use their specified precedence instead of hiding the co
   state.capacity.in_use = 0;
   expect(workActivationBlock(state)).toBeNull();
 });
+
+test("projects state page facts without using update times as event dates", () => {
+  const when = "2026-10-17T11:34:00Z";
+  const base = workRecord();
+  const attempt = base.attempt!;
+  const state = (patch: Partial<WorkRecord>) => {
+    const groups = groupAssignments([{ ...base, ...patch }], true);
+    const row = [...groups.waiting, ...groups.open, ...groups.done][0]!;
+    return [row.state, row.date];
+  };
+  for (const [action, label] of [
+    ["reopen", "reopened"],
+    ["edit", "edited"],
+    ["changes_requested", "changes"],
+    ["decide", "decided"],
+  ] as const) {
+    expect(state({ attempt: null, last_action: action })).toEqual([
+      label,
+      null,
+    ]);
+  }
+  expect(
+    state({ attempt: { ...attempt, status: "running", started_at: when } }),
+  ).toEqual(["working", when]);
+  expect(
+    state({
+      attempt: {
+        ...attempt,
+        status: "failed",
+        did_not_start: true,
+        settled_at: when,
+      },
+    }),
+  ).toEqual(["didNotStart", when]);
+  expect(
+    state({
+      status: "submitted",
+      attempt: { ...attempt, status: "succeeded", settled_at: when },
+    }),
+  ).toEqual(["review", when]);
+  expect(
+    state({ status: "cancelled", attempt: null, withdrawn_at: when }),
+  ).toEqual(["withdrawn", when]);
+  expect(
+    state({
+      status: "blocked",
+      question: { purpose: "decision", asked_at: when, answered_at: null },
+    }),
+  ).toEqual(["decision", when]);
+  expect(
+    state({
+      status: "blocked",
+      question: {
+        purpose: "information",
+        asked_at: base.created_at,
+        answered_at: when,
+      },
+    }),
+  ).toEqual(["answered", when]);
+});

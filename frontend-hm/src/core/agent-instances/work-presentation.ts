@@ -50,12 +50,17 @@ const rowAttemptState = {
   failed: "failed",
   cancelled: "stopped",
   contained: "interrupted",
-  notStarted: "failed",
+  notStarted: "didNotStart",
   noResult: "noResult",
 } as const satisfies Record<AttemptLabel, string>;
 
 export type AssignmentRowState =
   | (typeof rowAttemptState)[AttemptLabel]
+  | "answered"
+  | "decided"
+  | "changes"
+  | "edited"
+  | "reopened"
   | "question"
   | "decision"
   | "review"
@@ -91,27 +96,51 @@ const inFlight = new Set<AssignmentRowState>([
 function assignmentListState(
   record: WorkRecord,
 ): Pick<AssignmentRow, "state" | "date"> {
-  const attempt = workAttemptLabel(record);
+  const attempt = workAttemptLabel(
+    record,
+    record.attempt?.did_not_start ? "start-failed" : null,
+  );
   const runState = attempt ? rowAttemptState[attempt] : null;
   const settled = record.attempt?.settled_at ?? null;
   if (record.status === "cancelled")
     return {
       state:
         runState && inFlight.has(runState) ? "withdrawnClosing" : "withdrawn",
-      date: null,
+      date:
+        runState && inFlight.has(runState)
+          ? null
+          : (record.withdrawn_at ?? null),
     };
   if (record.status === "completed")
     return { state: "done", date: record.review?.accepted_at ?? settled };
+  if (record.status === "blocked" && record.question?.answered_at)
+    return { state: "answered", date: record.question.answered_at };
   if (record.status === "blocked")
     return {
-      state: record.blocker?.kind === "decision" ? "decision" : "question",
-      date: null,
+      state:
+        (record.question?.purpose ?? record.blocker?.kind) === "decision"
+          ? "decision"
+          : "question",
+      date: record.question?.asked_at ?? null,
     };
   if (record.status === "submitted") return { state: "review", date: settled };
   if (runState && inFlight.has(runState))
-    return { state: runState, date: null };
+    return {
+      state: runState,
+      date:
+        runState === "working" ? (record.attempt?.started_at ?? null) : null,
+    };
   if (record.needs_mandate_reconciliation)
     return { state: "briefChanged", date: null };
+  if (record.last_action) {
+    const actions = {
+      edit: "edited",
+      changes_requested: "changes",
+      reopen: "reopened",
+      decide: "decided",
+    } as const;
+    return { state: actions[record.last_action], date: null };
+  }
   if (runState)
     return {
       state: runState,
@@ -127,7 +156,10 @@ function openRowRank(row: AssignmentRow): number {
   return row.state === "notStarted" || row.state === "due" ? 2 : 1;
 }
 
-export function groupAssignments(records: readonly WorkRecord[]) {
+export function groupAssignments(
+  records: readonly WorkRecord[],
+  ordered = false,
+) {
   const waiting: AssignmentRow[] = [];
   const open: AssignmentRow[] = [];
   const done: { row: AssignmentRow; sortTime: string }[] = [];
@@ -148,9 +180,10 @@ export function groupAssignments(records: readonly WorkRecord[]) {
     else open.push(row);
   }
   open.sort((left, right) => openRowRank(left) - openRowRank(right));
-  done.sort(
-    (left, right) => Date.parse(right.sortTime) - Date.parse(left.sortTime),
-  );
+  if (!ordered)
+    done.sort(
+      (left, right) => Date.parse(right.sortTime) - Date.parse(left.sortTime),
+    );
   return { waiting, open, done: done.map(({ row }) => row) };
 }
 

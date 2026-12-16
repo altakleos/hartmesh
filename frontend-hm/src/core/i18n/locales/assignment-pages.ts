@@ -190,6 +190,12 @@ const assignmentPagesEnglish = {
     decision: "Needs a decision",
     review: "Ready for review",
     working: "Working now",
+    answered: "Answered · not resumed",
+    decided: "Decided · not resumed",
+    changes: "Changes requested · not resumed",
+    edited: "Edited · not resumed",
+    reopened: "Reopened",
+    didNotStart: "Did not start",
     stopping: "Stopping",
     checking: "Checking what happened",
     briefChanged: "Waits for the brief to be confirmed",
@@ -203,6 +209,7 @@ const assignmentPagesEnglish = {
     withdrawn: "Withdrawn",
     withdrawnClosing: "Withdrawn · still closing",
   },
+  workingSince: (time: string) => `Working since ${time}`,
   due: (date: string) => `Not started · due ${date}`,
 };
 
@@ -376,6 +383,12 @@ const assignmentPagesChinese: typeof assignmentPagesEnglish = {
     decision: "需要决定",
     review: "待审核",
     working: "正在工作",
+    answered: "已回答 · 尚未继续",
+    decided: "已决定 · 尚未继续",
+    changes: "已要求修改 · 尚未继续",
+    edited: "已编辑 · 尚未继续",
+    reopened: "已重新打开",
+    didNotStart: "未能启动",
     stopping: "正在停止",
     checking: "正在查明情况",
     briefChanged: "等待确认工作说明",
@@ -389,6 +402,7 @@ const assignmentPagesChinese: typeof assignmentPagesEnglish = {
     withdrawn: "已撤回",
     withdrawnClosing: "已撤回 · 仍在结束工作",
   },
+  workingSince: (time) => `从 ${time} 开始工作`,
   due: (date) => `尚未开始 · ${date} 到期`,
 };
 

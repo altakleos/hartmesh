@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronRight, Plus, TriangleAlert } from "lucide-react";
-import { useId } from "react";
+import { useId, useRef, useLayoutEffect } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -24,7 +24,7 @@ export function AssignmentList({
   selected,
   select,
   finishedCount,
-  hasNextPage,
+  olderFailed,
   loadingOlder,
   showOlder,
 }: {
@@ -39,15 +39,30 @@ export function AssignmentList({
   selected: string | null;
   select: (id: string) => void;
   finishedCount: number;
-  hasNextPage: boolean;
+  olderFailed: boolean;
   loadingOlder: boolean;
-  showOlder: (hidden: number) => void;
+  showOlder: () => Promise<void>;
 }) {
   const { locale, t } = useI18n();
   const copy = assignmentPagesTranslations(locale);
   const id = useId();
-  const { waiting, open, done } = groupAssignments(records);
-  const hidden = Math.max(0, done.length - finishedCount);
+  const { waiting, open, done } = groupAssignments(records, true);
+  const hidden = Math.max(0, finishedCount - done.length);
+  const list = useRef<HTMLElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const pressed = useRef<Set<string> | null>(null);
+  useLayoutEffect(() => {
+    if (loadingOlder || !pressed.current) return;
+    const previous = pressed.current;
+    const added = done.find((row) => !previous.has(row.id));
+    if (!added && !olderFailed) return;
+    pressed.current = null;
+    if (button.current) button.current.focus({ preventScroll: true });
+    else if (added)
+      list.current
+        ?.querySelector<HTMLElement>(`[data-assignment-row="${added.id}"]`)
+        ?.focus();
+  });
   const waitingTitle = reader.isOwner
     ? copy.waitingForYou
     : reader.owner === null
@@ -64,8 +79,8 @@ export function AssignmentList({
     {
       id: "done",
       title: copy.done,
-      total: done.length,
-      rows: done.slice(0, finishedCount),
+      total: finishedCount,
+      rows: done,
     },
   ];
   const dates = new Intl.DateTimeFormat(locale, {
@@ -73,11 +88,36 @@ export function AssignmentList({
     day: "numeric",
   });
 
+  const olderButton = (
+    <Button
+      variant="outline"
+      className="w-full"
+      aria-busy={loadingOlder}
+      ref={button}
+      aria-disabled={loadingOlder}
+      onClick={() => {
+        if (loadingOlder) return;
+        pressed.current = new Set(done.map((row) => row.id));
+        void showOlder();
+      }}
+    >
+      {loadingOlder
+        ? t.common.loading
+        : olderFailed
+          ? copy.retry
+          : hidden
+            ? copy
+                .showOlderCount(hidden)
+                .replace(String(hidden), hidden.toLocaleString(locale))
+            : copy.showOlder}
+    </Button>
+  );
   return (
     <section
       aria-label={t.agentWork.title}
       className="min-w-0 space-y-5"
       tabIndex={-1}
+      ref={list}
       data-assignment-list
     >
       {canCreate && (
@@ -110,18 +150,11 @@ export function AssignmentList({
           <Skeleton className="h-16 rounded-xl" />
         </div>
       ) : failed ? (
-        <div className="bg-destructive/10 relative space-y-2 rounded-xl p-4 pl-11">
-          <TriangleAlert
-            aria-hidden
-            className="text-destructive absolute top-4 left-4 size-5"
-          />
-          <p role="alert" className="font-semibold">
-            {copy.loadFailed}
-          </p>
+        <LoadFailure>
           <Button variant="outline" onClick={retry}>
             {copy.retry}
           </Button>
-        </div>
+        </LoadFailure>
       ) : (
         <>
           {reader.owner === null && (
@@ -129,7 +162,7 @@ export function AssignmentList({
               {copy.ownerless(reader.name)}
             </p>
           )}
-          {records.length === 0 && (
+          {records.length === 0 && !olderFailed && (
             <div className="space-y-1">
               <h2 className="font-semibold">{copy.empty}</h2>
               <p className="text-muted-foreground text-sm wrap-anywhere">
@@ -142,7 +175,8 @@ export function AssignmentList({
           )}
           {groups.map(
             (group) =>
-              group.rows.length > 0 && (
+              (group.rows.length > 0 ||
+                (group.id === "done" && olderFailed)) && (
                 <div className="space-y-2" key={group.id}>
                   <h2
                     id={`${id}-${group.id}`}
@@ -150,7 +184,9 @@ export function AssignmentList({
                   >
                     {group.title}{" "}
                     <span className="text-muted-foreground text-sm font-normal">
-                      {group.total}
+                      {group.id === "done" && olderFailed && !finishedCount
+                        ? null
+                        : group.total}
                     </span>
                   </h2>
                   <ul
@@ -179,7 +215,16 @@ export function AssignmentList({
                                 {row.title}
                               </span>
                               <span className="text-muted-foreground block text-xs">
-                                {row.state === "due" && date ? (
+                                {row.state === "working" && row.date ? (
+                                  <time dateTime={row.date}>
+                                    {copy.workingSince(
+                                      new Date(row.date).toLocaleTimeString(
+                                        locale,
+                                        { hour: "2-digit", minute: "2-digit" },
+                                      ),
+                                    )}
+                                  </time>
+                                ) : row.state === "due" && date ? (
                                   copy.due(date)
                                 ) : (
                                   <>
@@ -210,26 +255,34 @@ export function AssignmentList({
                       );
                     })}
                   </ul>
+                  {group.id === "done" &&
+                    (olderFailed ? (
+                      <LoadFailure>{olderButton}</LoadFailure>
+                    ) : hidden > 0 ? (
+                      olderButton
+                    ) : null)}
                 </div>
               ),
-          )}
-          {(hidden > 0 || hasNextPage) && (
-            <Button
-              variant="outline"
-              className="w-full"
-              aria-busy={loadingOlder}
-              disabled={loadingOlder}
-              onClick={() => showOlder(hidden)}
-            >
-              {loadingOlder
-                ? t.common.loading
-                : hidden
-                  ? copy.showOlderCount(hidden)
-                  : copy.showOlder}
-            </Button>
           )}
         </>
       )}
     </section>
+  );
+}
+
+function LoadFailure({ children }: { children: React.ReactNode }) {
+  const { locale } = useI18n();
+  const copy = assignmentPagesTranslations(locale);
+  return (
+    <div className="bg-destructive/10 relative space-y-2 rounded-xl p-4 pl-11">
+      <TriangleAlert
+        aria-hidden
+        className="text-destructive absolute top-4 left-4 size-5"
+      />
+      <p role="alert" className="font-semibold">
+        {copy.loadFailed}
+      </p>
+      {children}
+    </div>
   );
 }

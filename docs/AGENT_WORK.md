@@ -109,12 +109,26 @@ Endpoints below are under `/api/agent-instances/{instance_id}/work`:
 
 | Method/path | Operation |
 | --- | --- |
-| `GET /` | Records filtered by current access, `limit`1–100 and bounded `offset` |
+| `GET /` | Records filtered by current access, `limit` 1–100 (default 50), bounded `offset` when no state is requested |
 | `POST /` | Delegate objective/criteria with UUID-hex `operation_id` |
 | `GET /{work_id}` | Current record, attempt and explicit-activation availability |
 | `GET /{work_id}/history` | Newest-first attributed events, same pagination |
 | `POST /{work_id}/commands` | Typed human command with expected row/assignment revisions |
 | `POST /{work_id}/activate` | Explicit activation with exact operation and row/assignment revisions; the answer names the assignment's conversation as `thread_id` |
+
+For the list only, pass `state=unfinished` for creation order or
+`state=finished` for completion order, newest first with descending ID
+as the tie breaker. Pass the returned `next_cursor` as `cursor` until it is
+null. Restart at the first page if the gateway restarts. A position belongs
+to one person, synth and state. Every page checks current access.
+Finished pages include `total`. Withdrawal stays unfinished until the
+attempt closes. Its displayed date remains the time of withdrawal.
+
+State pages include the open question’s purpose and timestamps, the last
+applicable human action, the withdrawal time and attempt start information
+where recorded. The Assignments tab reads all unfinished pages and the first
+five finished records together every five seconds, keeping older pages open.
+Without a state the list keeps its offset pagination and original fields.
 
 Command actions: `edit`, `cancel`, `reopen`, `changes_requested`,
 `stop`, `reconcile_mandate`, `reconcile_attempt`, `input`, `decide`, `accept`. Every command rejects fields

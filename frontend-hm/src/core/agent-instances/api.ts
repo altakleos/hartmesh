@@ -267,6 +267,13 @@ export interface WorkAssignment {
   sources?: WorkSource[];
 }
 export interface WorkRecord extends Omit<WorkAssignment, "sources"> {
+  question?: {
+    purpose: "information" | "decision" | "review";
+    asked_at: string;
+    answered_at: string | null;
+  };
+  last_action?: "edit" | "reopen" | "changes_requested" | "decide";
+  withdrawn_at?: string;
   human_input_request_id?: string | null;
   id: string;
   instance_id: string;
@@ -317,6 +324,7 @@ export interface WorkRecord extends Omit<WorkAssignment, "sources"> {
     activation_request?: WorkActivation;
     requester_id?: string;
     started_at?: string;
+    did_not_start?: boolean;
     candidate?: WorkRecord["outcome"];
     settled_at?: string | null;
     instance_generation?: number;
@@ -399,14 +407,27 @@ function workBase(instance: string, work?: string) {
     throw new Error("Invalid Work identity");
   return `${base(instance)}/work${work ? `/${work}` : ""}`;
 }
-export function listWork(instance: string, offset = 0, signal?: AbortSignal) {
+export interface WorkPageRequest {
+  state: "finished" | "unfinished";
+  limit: number;
+  cursor: string | null;
+}
+export function listWork(
+  instance: string,
+  { state, limit, cursor }: WorkPageRequest,
+  signal?: AbortSignal,
+) {
+  const params = new URLSearchParams({ state, limit: String(limit) });
+  if (cursor) params.set("cursor", cursor);
   return request<{
     work: WorkRecord[];
+    next_cursor?: string | null;
+    total?: number;
     execution_available?: boolean;
     execution_reason?: ExecutionReason | null;
     availability?: "explicit_activation" | "unavailable";
     work_capacity?: WorkCapacity;
-  }>(`${workBase(instance)}?limit=50&offset=${offset}`, { signal });
+  }>(`${workBase(instance)}?${params}`, { signal });
 }
 export function getWork(instance: string, work: string, signal?: AbortSignal) {
   return request<WorkRecord>(workBase(instance, work), { signal });
