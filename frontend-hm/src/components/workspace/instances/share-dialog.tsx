@@ -347,6 +347,7 @@ export function ShareDialog({
               <ul className="space-y-2">
                 {add.map((person) => (
                   <li
+                    data-theme-part="card"
                     key={person}
                     className="flex min-w-0 items-center justify-between gap-2 rounded border py-1 pr-1 pl-2"
                   >
@@ -374,6 +375,7 @@ export function ShareDialog({
                 <legend className="mb-2 font-semibold">{copy.remove}</legend>
                 {[...people].map(([person, count]) => (
                   <label
+                    data-theme-part="card"
                     key={person}
                     className="control-target flex items-center gap-2 rounded border p-2"
                   >

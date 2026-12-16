@@ -127,6 +127,7 @@ export function UnfinishedCard({
   if (removed) return null;
   return (
     <article
+      data-theme-part={inList ? undefined : "card"}
       className={
         inList
           ? "bg-warn-bg relative space-y-3 rounded-xl p-3 pl-10 text-sm"

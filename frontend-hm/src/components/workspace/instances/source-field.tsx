@@ -60,6 +60,7 @@ export function SourceField({
       <label>
         {labels.space}
         <select
+          data-theme-part="field"
           value={place}
           onChange={(event) => choose(event.target.value as Place, "")}
         >

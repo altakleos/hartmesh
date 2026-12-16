@@ -62,6 +62,7 @@ function SheetContent({
       <DialogOverlay data-slot="sheet-overlay" />
       <SheetPrimitive.Content
         data-slot="sheet-content"
+        data-theme-part="sheet"
         onInteractOutside={(event) => {
           if (isNoticeButton(event.target)) {
             event.preventDefault();

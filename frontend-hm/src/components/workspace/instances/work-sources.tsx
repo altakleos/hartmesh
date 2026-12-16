@@ -36,10 +36,12 @@ export function sourceURL(
 }
 
 export function WorkSources({
+  standalone = false,
   sources,
   instance,
   reader,
 }: {
+  standalone?: boolean;
   sources: VisibleWorkSource[];
   instance: SourceSynth;
   reader: RefusalReader;
@@ -55,6 +57,7 @@ export function WorkSources({
         const name = source.path.split("/").at(-1) ?? "";
         return (
           <li
+            data-theme-part={standalone ? "card" : undefined}
             key={index}
             className="border-border bg-card min-w-0 rounded-lg border"
           >

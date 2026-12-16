@@ -263,6 +263,7 @@ export default function AttentionPage() {
               className={cn(
                 "min-h-0 min-w-0 overflow-y-auto px-4 py-5 lg:py-7 lg:pr-6 lg:pl-2",
                 !href && "max-lg:hidden",
+                !missing && "lg:bg-background",
               )}
             >
               {!href ? (

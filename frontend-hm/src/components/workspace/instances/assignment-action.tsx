@@ -145,6 +145,7 @@ export function AssignmentAction({
               <label className="block font-semibold">
                 {reopen ? pages.why : pages.actionNote}
                 <textarea
+                  data-theme-part="field"
                   ref={field}
                   className="mt-1 block min-h-24 w-full rounded-lg border p-2 font-normal"
                   maxLength={4096}

@@ -266,6 +266,7 @@ export function GatewayOfflineBanner({
         </span>
         <form action="/auth/logout-local" method="post">
           <button
+            data-theme-part="plain"
             type="submit"
             className="hover:bg-background rounded-md border px-3 py-1 text-xs"
           >

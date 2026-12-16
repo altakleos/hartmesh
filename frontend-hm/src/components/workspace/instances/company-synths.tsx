@@ -321,7 +321,7 @@ function OwnerlessRow({
   const id = useId();
   const previous = usePersonName(row.previous_owner_id ?? "", true) ?? "…";
   return (
-    <li className="rounded border">
+    <li data-theme-part="card" className="rounded border">
       <label className="flex items-start gap-3 p-3">
         <input
           aria-labelledby={id}
@@ -371,7 +371,7 @@ function SharedRow({
   const id = useId();
   const owner = usePersonName(row.owner_id, true) ?? "…";
   return (
-    <li className="rounded border">
+    <li data-theme-part="card" className="rounded border">
       <label className="flex items-start gap-3 p-3">
         <input
           aria-labelledby={id}

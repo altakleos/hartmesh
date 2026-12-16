@@ -209,6 +209,7 @@ export function ArtifactFileList({
                     }}
                   >
                     <span
+                      data-theme-part="tile"
                       aria-hidden="true"
                       className="bg-muted rounded-md p-2"
                     >

@@ -711,7 +711,8 @@ html:not([data-keyboard-focus])
   bottom: var(--notice-space, 0px);
   align-content: start;
   max-height: calc(100dvh - 24px - var(--notice-space, 0px));
-  border-radius: var(--sheet-radius) var(--sheet-radius) 0 0;
+  border-radius: var(--part-sheet-radius, var(--sheet-radius))
+    var(--part-sheet-radius, var(--sheet-radius)) 0 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
@@ -774,7 +775,7 @@ html:not([data-keyboard-focus])
     inset: 50% auto auto 50%;
     max-height: calc(100dvh - 24px);
     transform: translate(-50%, -50%);
-    border-radius: var(--sheet-radius);
+    border-radius: var(--part-sheet-radius, var(--sheet-radius));
   }
 
   [data-slot="dialog-content"][data-state="open"] {
@@ -946,7 +947,8 @@ html[data-named-appearance].dark
   width: min(88vw, 360px);
   max-width: none;
   padding: 0;
-  border-radius: 0 var(--sheet-radius) var(--sheet-radius) 0;
+  border-radius: 0 var(--part-sheet-radius, var(--sheet-radius))
+    var(--part-sheet-radius, var(--sheet-radius)) 0;
 }
 
 [data-sidebar="content"] {
@@ -1020,5 +1022,47 @@ html[data-named-appearance].dark
   .workspace-notices
     [data-sonner-toast].scheduled-task-toast[data-styled="true"] {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* A part can opt into a new corner without replacing the individual utility
+   that determines its ordinary shape. Keep this layer after utilities. */
+@layer appearance {
+  [data-theme-part="plain"],
+  [data-theme-part="main"] {
+    border-radius: var(--part-button-radius, revert-layer);
+  }
+
+  [data-theme-part="title"] {
+    border-radius: var(--part-title-radius, revert-layer);
+  }
+
+  [data-theme-part="field"] {
+    border-radius: var(--part-field-radius, revert-layer);
+  }
+
+  [data-theme-part="card"] {
+    border-radius: var(--part-card-radius, revert-layer);
+  }
+
+  [data-theme-part="composer"],
+  [data-theme-part="composer"] > [data-slot="input-group"] {
+    border-radius: var(--part-composer-radius, revert-layer);
+  }
+
+  [data-theme-part="sheet"] {
+    border-radius: var(--part-sheet-radius, revert-layer);
+  }
+
+  .theme-message {
+    border-radius: var(--part-message-radius, revert-layer);
+    border-end-end-radius: var(
+      --part-tail-radius,
+      var(--part-message-radius, revert-layer)
+    );
+  }
+
+  [data-theme-part="tile"] {
+    border-radius: var(--part-tile-radius, revert-layer);
   }
 }

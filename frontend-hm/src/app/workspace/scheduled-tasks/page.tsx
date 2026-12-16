@@ -624,7 +624,10 @@ export default function ScheduledTasksPage() {
 
   return (
     <WorkspaceContainer className="h-full min-h-0">
-      <header className="flex min-h-14 shrink-0 items-center justify-between gap-2 border-b px-3">
+      <header
+        data-theme-part="bar"
+        className="flex min-h-14 shrink-0 items-center justify-between gap-2 border-b px-3"
+      >
         <div className="flex min-w-0 items-center gap-2">
           <SidebarTrigger />
           {(showDetail || newForm || editForm) && (
@@ -754,7 +757,10 @@ export default function ScheduledTasksPage() {
           )}
         </div>
         {(newForm || editForm || suspended) && (
-          <div hidden={suspended} className="min-h-0 min-w-0 overflow-auto">
+          <div
+            hidden={suspended}
+            className="min-[1024px]:bg-background min-h-0 min-w-0 overflow-auto"
+          >
             {editForm &&
               !task &&
               (query.isPending ? (
@@ -802,7 +808,7 @@ export default function ScheduledTasksPage() {
         {!newForm && !editForm && (
           <div
             className={cn(
-              "min-h-0 min-w-0",
+              "min-[1024px]:bg-background min-h-0 min-w-0",
               !showDetail && "hidden min-[1024px]:block",
             )}
           >

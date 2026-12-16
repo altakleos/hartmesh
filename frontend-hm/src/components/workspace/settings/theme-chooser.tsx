@@ -153,6 +153,7 @@ export function ThemeChooser({
             {copy.category}
           </label>
           <select
+            data-theme-part="field"
             id={categoryControl}
             className="control-target border-control bg-surface min-w-0 flex-1 rounded-lg border px-2 text-sm"
             value={categoryId}
@@ -186,6 +187,7 @@ export function ThemeChooser({
               return (
                 <li key={theme.id} className="min-w-0">
                   <button
+                    data-theme-part="card"
                     ref={active ? selected : undefined}
                     type="button"
                     aria-pressed={active}

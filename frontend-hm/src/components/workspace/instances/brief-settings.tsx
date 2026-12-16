@@ -302,6 +302,7 @@ function BriefEditor({
           <label className="space-y-1 text-sm">
             <span className="block">{words.model}</span>
             <select
+              data-theme-part="field"
               className="control-target border-input bg-background w-full rounded-md border p-2"
               value={draft.model}
               disabled={frozen}
@@ -380,6 +381,7 @@ function BriefEditor({
             <label className="space-y-1 text-sm">
               <span className="block">{t.agents.settingsThinking}</span>
               <select
+                data-theme-part="field"
                 className="control-target border-input bg-background w-full rounded-md border p-2"
                 value={draft.thinking}
                 disabled={frozen}
@@ -402,6 +404,7 @@ function BriefEditor({
             <label className="space-y-1 text-sm">
               <span className="block">{t.agents.settingsReasoningEffort}</span>
               <select
+                data-theme-part="field"
                 className="control-target border-input bg-background w-full rounded-md border p-2"
                 value={draft.effort}
                 disabled={frozen}

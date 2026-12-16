@@ -155,6 +155,11 @@ config under `.hartmesh-test/` extending `../tsconfig.build.json`. Next can upda
 that config without rewriting the tracked build config. Use the same variables
 for build and start, distinct ports, and disk-backed suite temporary directories.
 
+Use `data-theme-part` for shared appearance rules, with `.theme-message` and
+`.theme-answer` on the prose renderers. Mark the outer card only. Keep local
+radii as fallbacks in the utilities layer. [Compare the rendered screens](tests/appearance/README.md)
+when changing these selectors.
+
 In `tests/e2e/`, mock APIs with `page.route()`. `pnpm test:e2e` runs desktop Chromium. Select `chromium-phone`, `webkit-phone` or `webkit-desktop` with `pnpm exec playwright test --project=…`. Both phones select `@phone` and `@workspace-smoke`; desktop WebKit selects smoke.
 
 `playwright.real-backend.config.ts` tests the real replay Gateway without

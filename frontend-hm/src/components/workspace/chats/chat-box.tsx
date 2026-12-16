@@ -577,7 +577,7 @@ const ChatBox: React.FC<{
           <aside
             aria-hidden={!rightPanelOpen}
             className={cn(
-              "size-full min-h-0 min-w-0 overflow-hidden transition-opacity duration-[280ms] ease-out motion-reduce:transition-none",
+              "bg-background size-full min-h-0 min-w-0 overflow-hidden transition-opacity duration-[280ms] ease-out motion-reduce:transition-none",
               rightPanelOpen ? "opacity-100" : "pointer-events-none opacity-0",
             )}
             id="artifacts"

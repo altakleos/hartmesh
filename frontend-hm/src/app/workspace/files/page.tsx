@@ -224,7 +224,7 @@ function FileGone({ place, close }: { place: FileArea; close: () => void }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus({ preventScroll: true }), []);
   return (
-    <div className="min-w-0 flex-1 space-y-3 p-4 sm:p-6">
+    <div className="lg:bg-background min-w-0 flex-1 space-y-3 p-4 sm:p-6">
       <h1 ref={heading} tabIndex={-1} className="font-semibold outline-none">
         {copy.fileGone}
       </h1>
@@ -240,7 +240,7 @@ function FileLoading() {
   return (
     <>
       <h1 className="sr-only">{t.files.pageTitle}</h1>
-      <p role="status" className="p-4">
+      <p role="status" className="lg:bg-background p-4 lg:flex-1">
         {t.common.loading}
       </p>
     </>

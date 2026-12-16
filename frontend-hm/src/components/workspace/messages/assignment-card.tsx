@@ -61,12 +61,16 @@ export function AssignmentCard({
     hasCeiling(user?.permissions, "agents:write");
   return (
     <section
+      data-theme-part="card"
       aria-labelledby={titleId}
       className="border-border bg-card/70 text-card-foreground rounded-lg border p-4 shadow-xs"
       data-testid="assignment-card"
     >
       <div className="flex items-start gap-3">
-        <div className="bg-primary/10 text-primary mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md">
+        <div
+          data-theme-part="tile"
+          className="bg-primary/10 text-primary mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md"
+        >
           <ClipboardListIcon className="size-4" />
         </div>
         <div className="min-w-0 flex-1 space-y-3">

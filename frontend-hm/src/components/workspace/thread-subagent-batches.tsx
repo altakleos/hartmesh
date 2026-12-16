@@ -289,6 +289,7 @@ function BatchCard({
 
   return (
     <article
+      data-theme-part="card"
       className="border-border bg-card rounded-xl border p-3"
       data-testid={`subagent-batch-${batch.id}`}
     >

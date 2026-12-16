@@ -223,7 +223,7 @@ export function WorkspaceFileDetail({
 
   return (
     <section
-      className="flex min-h-0 min-w-0 flex-1 flex-col"
+      className="lg:bg-background flex min-h-0 min-w-0 flex-1 flex-col"
       aria-labelledby="workspace-file-name"
     >
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">

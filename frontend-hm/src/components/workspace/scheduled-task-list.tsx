@@ -159,6 +159,7 @@ export function ScheduledTaskList({
                       )}
                     >
                       <span
+                        data-theme-part="tile"
                         aria-hidden
                         className={cn(
                           "grid size-9 shrink-0 place-items-center rounded-lg",

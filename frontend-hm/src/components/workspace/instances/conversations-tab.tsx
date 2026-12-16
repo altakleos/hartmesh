@@ -94,6 +94,7 @@ export function ConversationsTab({ instance }: { instance: SynthView }) {
               {rows.map((row, index) => (
                 <li key={row.thread_id}>
                   <Link
+                    data-theme-part="card"
                     aria-labelledby={`${titleId}-${index}`}
                     aria-describedby={`${titleId}-${index}-detail`}
                     className="border-border bg-card hover:border-primary focus-visible:outline-ring flex min-h-16 items-center gap-3 rounded-xl border px-3 py-2.5 text-sm focus-visible:outline-2 focus-visible:outline-offset-2"

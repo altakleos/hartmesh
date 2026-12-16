@@ -657,7 +657,7 @@ function MessageContent_({
             </div>
           </div>
         ) : contentToDisplay ? (
-          <AIElementMessageContent className="w-full max-w-full">
+          <AIElementMessageContent className="theme-message w-full max-w-full">
             <HumanMessageText content={contentToDisplay} />
           </AIElementMessageContent>
         ) : null}
@@ -678,7 +678,7 @@ function MessageContent_({
         replyTables={replyTables}
         content={contentToDisplay}
         isLoading={isLoading}
-        className="my-3"
+        className="theme-answer my-3"
         components={components}
       />
       <CitationSourcesPanel sources={citationSources} />
@@ -795,7 +795,10 @@ function RichFileCard({
 
   if (isUploading) {
     return (
-      <div className="bg-background border-border/40 flex max-w-50 min-w-30 flex-col gap-1 rounded-lg border p-3 opacity-60 shadow-sm">
+      <div
+        data-theme-part="chip"
+        className="bg-background border-border/40 flex max-w-50 min-w-30 flex-col gap-1 rounded-lg border p-3 opacity-60 shadow-sm"
+      >
         <div className="flex items-start gap-2">
           <Loader2Icon className="text-muted-foreground mt-0.5 size-4 shrink-0 animate-spin" />
           <span
@@ -827,6 +830,7 @@ function RichFileCard({
   if (isImage && !conversation.agent && !conversation.locked) {
     return (
       <a
+        data-theme-part="chip"
         href={fileUrl}
         target="_blank"
         rel="noopener noreferrer"
@@ -844,7 +848,10 @@ function RichFileCard({
   }
 
   return (
-    <div className="bg-background border-border/40 flex max-w-50 min-w-30 flex-col gap-1 rounded-lg border p-3 shadow-sm">
+    <div
+      data-theme-part="chip"
+      className="bg-background border-border/40 flex max-w-50 min-w-30 flex-col gap-1 rounded-lg border p-3 shadow-sm"
+    >
       <div className="flex items-start gap-2">
         <FileIcon className="text-muted-foreground mt-0.5 size-4 shrink-0" />
         <span

@@ -126,7 +126,10 @@ function WorkspaceChangeFile({
 
   return (
     <Collapsible defaultOpen={hasDiff}>
-      <div className="border-border/70 bg-background rounded-lg border">
+      <div
+        data-theme-part="card"
+        className="border-border/70 bg-background rounded-lg border"
+      >
         <CollapsibleTrigger className="flex w-full items-start justify-between gap-3 px-3 py-2 text-left">
           <div className="flex min-w-0 items-start gap-2">
             <StatusIcon status={file.status} />

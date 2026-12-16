@@ -226,6 +226,7 @@ export function AssignmentFilePicker({
                   <Button
                     type="button"
                     variant="outline"
+                    data-theme-part="card"
                     className="h-auto w-full justify-start gap-2 rounded-xl py-2 text-left whitespace-normal"
                     disabled={already || file.accessible === false}
                     onClick={() => {

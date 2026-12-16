@@ -88,6 +88,7 @@ export function PersonalAttachmentList({
               }
             >
               <span
+                data-theme-part="tile"
                 aria-hidden
                 className="bg-accent text-primary grid size-9 shrink-0 place-items-center rounded-lg"
               >

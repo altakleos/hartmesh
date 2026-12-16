@@ -200,6 +200,7 @@ export function TelegramBotRow({
 
   return (
     <li
+      data-theme-part="card"
       className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-3 rounded-lg border p-3 [overflow-wrap:anywhere] min-[1024px]:grid-cols-[auto_minmax(0,1fr)_auto]"
       data-telegram-row={view.row}
       data-telegram-target={target ? telegramTargetOf(target) : undefined}

@@ -312,6 +312,7 @@ export function PromptInputAttachment({
     <PromptInputHoverCard>
       <HoverCardTrigger asChild>
         <div
+          data-theme-part="chip"
           className={cn(
             "group border-border hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50 relative flex min-h-(--control-target-size) items-center gap-1.5 rounded-md border pl-1.5 text-sm font-medium transition-all select-none",
             className,
@@ -849,12 +850,13 @@ export const PromptInput = ({
         type="file"
       />
       <form
+        data-theme-part="composer"
         className={cn("w-full", className)}
         onSubmit={handleSubmit}
         ref={formRef}
         {...props}
       >
-        <InputGroup>{children}</InputGroup>
+        <InputGroup data-theme-part={undefined}>{children}</InputGroup>
       </form>
     </PromptInputValidationContext.Provider>
   );
@@ -1105,6 +1107,7 @@ export const PromptInputSubmit = ({
 
   return (
     <InputGroupButton
+      data-theme-part="send"
       aria-label="Submit"
       className={cn(className)}
       size={size}

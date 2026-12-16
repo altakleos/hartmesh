@@ -2908,8 +2908,9 @@ export function InputBox({
                   data-testid="new-chat-starters"
                 >
                   <ConversationActionRow
+                    data-theme-part="card"
                     className="bg-surface border-input [&>svg]:text-primary [&>svg]:bg-primary/10 rounded-[var(--card-radius)] border px-3 py-3 font-semibold [&_span>span]:font-normal [&>svg]:size-9 [&>svg]:rounded-lg [&>svg]:p-2"
-                    icon={<PaperclipIcon />}
+                    icon={<PaperclipIcon data-theme-part="tile" />}
                     detail={t.newChat.attachDetail}
                     disabled={!canAddAttachments}
                     onClick={(event) => {
@@ -2921,8 +2922,9 @@ export function InputBox({
                   </ConversationActionRow>
                   {(voiceInputSupported || showRecording) && (
                     <ConversationActionRow
+                      data-theme-part="card"
                       className="bg-surface border-input [&>svg]:text-primary [&>svg]:bg-primary/10 rounded-[var(--card-radius)] border px-3 py-3 font-semibold [&_span>span]:font-normal [&>svg]:size-9 [&>svg]:rounded-lg [&>svg]:p-2"
-                      icon={<MicIcon />}
+                      icon={<MicIcon data-theme-part="tile" />}
                       detail={t.newChat.voiceDetail}
                       disabled={composerLocked}
                       onClick={
@@ -2933,8 +2935,9 @@ export function InputBox({
                     </ConversationActionRow>
                   )}
                   <ConversationActionRow
+                    data-theme-part="card"
                     className="bg-surface border-input [&>svg]:text-primary [&>svg]:bg-primary/10 rounded-[var(--card-radius)] border px-3 py-3 font-semibold [&_span>span]:font-normal [&>svg]:size-9 [&>svg]:rounded-lg [&>svg]:p-2"
-                    icon={<PencilIcon />}
+                    icon={<PencilIcon data-theme-part="tile" />}
                     detail={t.newChat.typeDetail}
                     disabled={composerLocked}
                     onClick={() => textareaRef.current?.focus()}
@@ -3218,6 +3221,7 @@ export function InputBox({
           )}
           {imports.chips.map((chip) => (
             <div
+              data-theme-part="chip"
               key={chip.file.path}
               className="flex max-w-72 items-center gap-2 rounded border px-2 py-1 text-sm"
               data-composer-chip

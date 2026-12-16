@@ -30,7 +30,11 @@ export function ConversationAttachmentChips({
         />
       ))}
       {files.restored.map((file) => (
-        <article key={file.path} className="space-y-2 rounded border p-3">
+        <article
+          data-theme-part="chip"
+          key={file.path}
+          className="space-y-2 rounded border p-3"
+        >
           <p>{file.filename}</p>
           <p role="status">{t.inputBox.agentFile.saved}</p>
           <Button

@@ -202,6 +202,7 @@ export function AssignmentList({
                         <li key={row.id}>
                           <Button
                             variant="outline"
+                            data-theme-part="card"
                             data-assignment-row={row.id}
                             aria-current={current || undefined}
                             className={cn(

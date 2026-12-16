@@ -271,6 +271,7 @@ function AttemptBox({
   const files =
     label === "contained" && !attempt.candidate ? (
       <Link
+        data-theme-part="plain"
         className="control-target bg-card flex w-full items-center justify-center rounded-lg border px-3"
         href={synthURL(instance.id, { tab: "files" })}
       >
@@ -397,6 +398,7 @@ function AttemptBox({
       attempt.conversation_readable &&
       attempt.thread_id ? (
         <Link
+          data-theme-part="plain"
           className="control-target bg-card flex w-full items-center justify-center rounded-lg border px-3"
           href={pathOfThread({ thread_id: attempt.thread_id })}
         >
@@ -410,6 +412,7 @@ function AttemptBox({
           <p>{copy.candidate}</p>
           <p>{attempt.candidate.statement}</p>
           <WorkSources
+            standalone
             sources={attempt.candidate.sources}
             instance={instance}
             reader={reader}

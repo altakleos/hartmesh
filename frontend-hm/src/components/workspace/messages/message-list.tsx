@@ -1819,6 +1819,9 @@ export function MessageList({
                     groupIndex,
                     <div className="w-full">
                       <MarkdownContent
+                        className={
+                          message.type === "ai" ? "theme-answer" : undefined
+                        }
                         content={extractContentFromMessage(message)}
                         isLoading={thread.isLoading}
                       />
@@ -1872,7 +1875,7 @@ export function MessageList({
                           content={prose}
                           replyTables={showReplyDetails}
                           isLoading={thread.isLoading}
-                          className="mb-4"
+                          className="theme-answer mb-4"
                         />
                       )}
                       {!moved && renderPresentedFiles(group, groupIndex)}

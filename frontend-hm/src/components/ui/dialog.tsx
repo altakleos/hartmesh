@@ -85,6 +85,7 @@ function DialogContent({
       <DialogOverlay />
       <DialogPrimitive.Content
         data-slot="dialog-content"
+        data-theme-part="sheet"
         onOpenAutoFocus={(event) => {
           previousFocus.current =
             document.activeElement instanceof HTMLElement

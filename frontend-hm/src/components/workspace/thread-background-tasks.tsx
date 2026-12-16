@@ -235,6 +235,7 @@ function BackgroundTaskCard({
 
   return (
     <article
+      data-theme-part="card"
       className="border-border bg-card rounded-xl border p-3 shadow-xs"
       data-testid={`background-task-${task.task_id}`}
     >

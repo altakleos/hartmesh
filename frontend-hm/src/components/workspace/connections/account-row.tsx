@@ -426,7 +426,10 @@ export function AccountRow({
   );
   if (!sheet) {
     return (
-      <li className="space-y-2 rounded-lg border p-3 text-sm [overflow-wrap:anywhere]">
+      <li
+        data-theme-part="card"
+        className="space-y-2 rounded-lg border p-3 text-sm [overflow-wrap:anywhere]"
+      >
         {content}
       </li>
     );

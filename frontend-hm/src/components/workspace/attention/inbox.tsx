@@ -273,6 +273,7 @@ function Rows(
           : selected?.work === row.work_id && row.state !== "closed";
         return (
           <button
+            data-theme-part="card"
             type="button"
             data-input-row={row.id}
             key={row.id}

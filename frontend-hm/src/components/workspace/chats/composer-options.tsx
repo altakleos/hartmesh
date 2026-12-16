@@ -129,6 +129,7 @@ export function ComposerOptions({
               {copy.model}
             </label>
             <select
+              data-theme-part="field"
               id={modelField}
               className={selectClass}
               value={selectedModel?.name}
@@ -193,6 +194,7 @@ export function ComposerOptions({
               <label>
                 {t.inputBox.reasoningEffort}
                 <select
+                  data-theme-part="field"
                   className={selectClass}
                   value={currentEffort ?? "medium"}
                   onChange={(event) => onEffort(event.target.value as Effort)}

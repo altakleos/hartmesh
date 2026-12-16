@@ -334,6 +334,7 @@ function MessageGroupComponent({
   const renderAssistantText = (step: CoTAssistantTextStep) =>
     replySteps ? (
       <MarkdownContent
+        className="theme-answer"
         key={step.id}
         content={step.content}
         isLoading={isLoading}

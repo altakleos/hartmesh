@@ -139,6 +139,7 @@ export function ConnectionForm({
           {copy.transport}
         </label>
         <select
+          data-theme-part="field"
           id={id + "transport"}
           value={draft.type}
           disabled={pending}

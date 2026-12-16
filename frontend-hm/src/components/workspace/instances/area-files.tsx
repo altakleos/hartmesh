@@ -282,6 +282,7 @@ export function AreaFiles({
                   >
                     {!directory && (
                       <span
+                        data-theme-part="tile"
                         aria-hidden
                         className="bg-accent text-primary flex size-9 shrink-0 items-center justify-center rounded-lg"
                       >
@@ -589,7 +590,7 @@ function AreaRow({
     );
   }
   return (
-    <li className="space-y-2 rounded border p-3">
+    <li data-theme-part="card" className="space-y-2 rounded border p-3">
       <p className="font-medium break-words">
         {directory ? (
           <button type="button" className="underline" onClick={open}>

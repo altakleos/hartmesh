@@ -50,7 +50,10 @@ export function SuggestedConnection({
   )
     return <p>{fmt(copy.suggest.unavailable)}</p>;
   return (
-    <aside className="my-2 space-y-2 rounded-lg border p-3 text-sm">
+    <aside
+      data-theme-part="card"
+      className="my-2 space-y-2 rounded-lg border p-3 text-sm"
+    >
       <h4 className="flex items-center gap-3 font-medium">
         <ServiceTile name={name} picture={row.picture} glyph={row.glyph} />
         {fmt(copy.suggest.title)}

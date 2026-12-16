@@ -308,7 +308,10 @@ export function AgentSettingsDialog({
               </SelectContent>
             </Select>
             {subagentAccess === "selected" && (
-              <div className="max-h-40 space-y-2 overflow-y-auto rounded-md border p-3">
+              <div
+                data-theme-part="card"
+                className="max-h-40 space-y-2 overflow-y-auto rounded-md border p-3"
+              >
                 {selectableSubagents.map((item) => (
                   <label
                     key={item.name}

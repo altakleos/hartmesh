@@ -123,6 +123,7 @@ export function RequestInput({
                   <label>
                     {c.purpose}
                     <select
+                      data-theme-part="field"
                       value={purpose}
                       onChange={(e) =>
                         setPurpose(e.target.value as typeof purpose)
@@ -163,6 +164,7 @@ export function RequestInput({
                 <label>
                   {c.choices}
                   <textarea
+                    data-theme-part="field"
                     maxLength={4096}
                     value={choices}
                     onChange={(e) => setChoices(e.target.value)}

@@ -62,6 +62,7 @@ function Item({
   const Comp = asChild ? Slot : "div";
   return (
     <Comp
+      data-theme-part={variant === "outline" ? "card" : undefined}
       data-slot="item"
       data-variant={variant}
       data-size={size}
@@ -96,6 +97,7 @@ function ItemMedia({
   return (
     <div
       data-slot="item-media"
+      data-theme-part={variant === "icon" ? "tile" : undefined}
       data-variant={variant}
       className={cn(itemMediaVariants({ variant, className }))}
       {...props}
