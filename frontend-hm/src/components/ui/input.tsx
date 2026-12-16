@@ -8,19 +8,9 @@ function Input({ className, type, ...props }: React.ComponentProps<"input">) {
       type={type}
       data-slot="input"
       data-theme-part={
-        type &&
-        [
-          "checkbox",
-          "radio",
-          "hidden",
-          "file",
-          "range",
-          "button",
-          "submit",
-          "reset",
-          "image",
-          "color",
-        ].includes(type)
+        /^(checkbox|radio|hidden|file|range|button|submit|reset|image|color)$/.test(
+          type ?? "",
+        )
           ? undefined
           : "field"
       }

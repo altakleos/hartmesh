@@ -17,6 +17,7 @@ import {
   sampleCategories,
 } from "../fixtures/connection-catalogue";
 
+import { checkScreens } from "./renderer";
 const now = "2026-10-16T08:00:00Z";
 const base = "/workspace/chats/new";
 const chat = "/workspace/chats/" + MOCK_THREAD_ID;
@@ -482,6 +483,8 @@ for (const mode of ["light", "dark"] as const)
         animations: "disabled",
         caret: "hide",
       });
+      if (process.env.APPEARANCE_EXAMPLES)
+        expect(await checkScreens(page, mode, scene === "login")).toEqual([]);
       const baseline = process.env.APPEARANCE_BASELINE;
       if (baseline)
         expect(
