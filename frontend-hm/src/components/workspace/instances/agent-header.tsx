@@ -40,7 +40,9 @@ import { ShareDialog } from "./share-dialog";
 export function AgentAvailabilityNotice({
   instance,
   block,
+  sentenceOnly,
 }: {
+  sentenceOnly?: boolean;
   instance: { name: string };
   block: AgentBlock;
 }) {
@@ -50,6 +52,7 @@ export function AgentAvailabilityNotice({
   const administrator = branding.administrator;
   return (
     <ExecutionNotice
+      sentenceOnly={sentenceOnly}
       area="agent"
       name={instance.name}
       reason={block.reason}

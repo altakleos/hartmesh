@@ -58,6 +58,13 @@ clears that blocker without claiming the information was assessed. A submitted
 review requires the existing Work Changes requested/Cancel/Accept controls.
 History retains prior responses and the actions of earlier releases.
 
+The owner can upload one file at a time from the answer form. Each upload
+uses the library’s existing 64 MiB limit and name collision handling. Save
+waits for confirmed uploads. The response names each returned library path
+once, including any suffix added by the server. Retrying a response reuses
+the saved references. Leaving the page keeps draft text only. A file already
+saved stays in the library and can be selected again.
+
 References follow the rule for [assignment sources](AGENT_WORK.md#sources-limits-and-api).
 References do not upload, copy, verify contents or mount a resource for the agent. Its workspace mounts its own files at `/mnt/spaces/home` read-write and
 the company's Shared folder at `/mnt/user-data/shared` read-only, and none of the

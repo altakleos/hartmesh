@@ -338,6 +338,11 @@ questions, decisions and results to review. Open a row to answer on the assignme
 without losing your place. **Answered** shows replies awaiting pickup. **All**
 includes closed questions and those from shared synths. Saving alone starts no run. Domain rules remain in skills and optional trusted plugins.
 
+When answering a question, choose **Add a file** to pick an existing file or
+upload one from your phone or computer. Uploads go into the synth’s files,
+where everyone with access can open them. Removing an attachment from your
+answer leaves the uploaded file there.
+
 The [Storage Spaces foundation](docs/STORAGE_SPACES.md) adds stable resource
 identity, personal/company custody and explicit typed grants. Company custody
 does not make data public. With a qualified provider volume inventory and a

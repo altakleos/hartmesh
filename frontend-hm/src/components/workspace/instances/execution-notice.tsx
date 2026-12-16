@@ -101,6 +101,7 @@ export function ExecutionNotice({
   area = "files",
   name: agentName,
   storageReason,
+  sentenceOnly = false,
   busy = false,
 }: {
   reason: StorageReason | ExecutionReason | null;
@@ -114,6 +115,7 @@ export function ExecutionNotice({
   area?: "files" | "agent";
   name?: string;
   storageReason?: StorageReason | null;
+  sentenceOnly?: boolean;
   busy?: boolean;
 }) {
   const { t } = useI18n();
@@ -184,6 +186,7 @@ export function ExecutionNotice({
           ? STORAGE_REFERENCES[filesReason]
           : null;
   }
+  if (sentenceOnly) return sentence;
   return (
     <div className="space-y-2 text-sm" role={announce ? "alert" : undefined}>
       <p>{sentence}</p>

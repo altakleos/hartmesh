@@ -455,3 +455,37 @@ async def test_paused_synth_keeps_owner_input_but_cannot_start(attention, purpos
     with pytest.raises(WorkRefused) as refused:
         await WorkExecution(service.work).require_startable(**target, request=ActivateWork(operation_id=operation(), expected_revision=current["revision"], expected_assignment_revision=current["assignment_revision"]))
     assert refused.value.reason == "agent-not-active"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("paused", ["synth", "provider"])
+async def test_owner_can_answer_once_with_a_library_file_during_a_pause(attention, paused):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from deerflow.agent_instances.contract import WorkRefused
+    from deerflow.agent_instances.work_contract import WorkSource
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+
+    service, instance, _, sf = attention
+    req = await ask(attention)
+    if paused == "synth":
+        async with sf() as session, session.begin():
+            (await session.get(AgentInstanceRow, instance.id)).status = "suspended"
+    else:
+        service.agents.execution_probe = AsyncMock(return_value=SimpleNamespace(execution="unavailable", reason="operator-hold"))
+
+    def with_file(path):
+        return Respond(operation_id=operation(), expected_request_revision=req["request_revision"], expected_assignment_revision=req["assignment_revision"], sources=[WorkSource(space_id=instance.home_id, path=path)])
+
+    target = dict(actor=BOB, request_id=req["id"])
+    with pytest.raises(WorkRefused) as refused:
+        await service.respond(**target, request=with_file("conversations/private/uploads/parcel.jpg"))
+    assert refused.value.reason == "source-not-shared"
+    body = with_file("library/parcel (2).jpg")
+    saved = await service.respond(**target, request=body)
+    again = await service.respond(**target, request=body)
+    assert saved["receipt"] == again["receipt"]
+    replies = (await service.responses(**target))["responses"]
+    assert len(replies) == 1
+    assert replies[0]["sources"][0]["path"] == "library/parcel (2).jpg"
