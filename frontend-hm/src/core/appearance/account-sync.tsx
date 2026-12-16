@@ -11,7 +11,8 @@ import {
   THEME_SELECTED,
   useNamedThemeState,
 } from "./context";
-import { loadCatalogue, loadRecord, validId } from "./installed";
+import { validId } from "./id";
+import { loadCatalogue, loadRecord } from "./installed";
 
 const RETRY_MS = 5000;
 const writesByOwner = new Map<string, Promise<Response>>();

@@ -11,7 +11,8 @@ import {
   type ReactNode,
 } from "react";
 
-import { validId, type Catalogue } from "./installed";
+import { validId } from "./id";
+import type { Catalogue } from "./installed";
 import type { AppearanceRecord } from "./paint";
 import {
   THEME_STORAGE_KEY,

@@ -1,5 +1,6 @@
 import { getBackendBaseURL } from "@/core/config";
 
+import { validId } from "./id";
 import type { AppearanceRecord } from "./paint";
 
 export type Label = { en: string; zh: string };
@@ -12,14 +13,6 @@ export type Catalogue = {
   default: string | null;
   categories: { id: string; name: Label; themes: Option[] }[];
 };
-export function validId(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    /^[a-z0-9][a-z0-9-]{0,39}$/.test(value) &&
-    value !== "default" &&
-    value !== "fonts"
-  );
-}
 async function request(suffix: string, signal?: AbortSignal) {
   return fetch(getBackendBaseURL() + "/api/v1/themes" + suffix, {
     credentials: "include",
