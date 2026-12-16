@@ -20,3 +20,11 @@ current service state before it offers sign-in from a saved conversation.
 After a key probe or company OAuth exchange, lock the administrator’s account row
 and person key before storing credentials. Read account eligibility and the current
 role ceiling in that transaction. A provider response confers no local authority.
+
+### Installation themes
+
+`ConnectionService` loads the theme snapshot after the service catalogue, even
+when no services are available. Keep file access in the startup worker. The
+session routes under `/api/v1/themes` use only validated records and cached
+font bytes. Use `theme_drawing` to compile backgrounds and keep file names
+and operator diagnostics out of browser responses.

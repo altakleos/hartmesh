@@ -211,14 +211,6 @@ Per-service commands and the frontend's backend URL variables:
 
 Recheck hits against the current transcript. [Search provider](extensions/sources/hartmesh-message-search/README.md).
 
-### Installation themes
-
-`ConnectionService` loads the theme snapshot after the service catalogue, even
-when no services are available. Keep file access in the startup worker. The
-session routes under `/api/v1/themes` use only validated records and cached
-font bytes. Use `theme_drawing` to compile backgrounds and keep file names
-and operator diagnostics out of browser responses.
-
 ### Web Search Recency
 
 Optional `web_search` `time_range=day|week|month|year` mappings:
