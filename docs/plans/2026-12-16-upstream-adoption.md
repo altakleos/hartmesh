@@ -9,7 +9,7 @@ Previous DeerFlow checkpoint `0f270dfc5b21a66f8489ceffd23da658195da226`
 Fixed DeerFlow target `9a6a6089b1b911595edbb06b3809a07440abde27`
 
 The inventory contains 213 commits in reverse topological order. The plan calls for
-82 direct adoptions, 88 adaptations and 43 deferrals. Only the progress
+81 direct adoptions, 89 adaptations and 43 deferrals. Only the progress
 entries identify integrated work.
 Carry the exact upstream reference frontend at each checkpoint and port selected
 client behavior separately. Preserve the published migration chain, local
@@ -23,6 +23,13 @@ release versions, deployment defaults and merge checks.
    and the reference frontend to tree `dfdf920d42bde85d65522aaf722577e2f114bb14`.
    Includes early ports of rows 44, 63, 69, 125 and 202. Retest each when
    its source commit enters the ancestry. No later row is complete by implication.
+
+2. **Protect analysis inputs.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-outputs-dec16).
+   Based on `e1a80bce333f56e2217994965952ce3f73097e75`, after [#813](https://github.com/altakleos/hartmesh/pull/813).
+   This early port of row 11 keeps the checkpoint at
+   `83ed7ff98ca5428e23bc0a9a151e832b9f281bee`. Retest when row 11 enters
+   the ancestry. A separate report remains writable with its original
+   permissions. A link to any input must leave its contents intact.
 
 ## Integration order and regression cases
 
@@ -90,7 +97,7 @@ revocation, cancellation and settlement before enabling them.
 | 8 | `f9de6243d` | Adopt | Allow a tokenized fallback for malformed FTS queries and surface index faults so a broken index cannot masquerade as no results. |
 | 9 | `76fe45720` | Adapt | Resolve relative or invalid report bases in the sandboxed preview and handle target-only bases. Keep existing content restrictions and omit upstream authenticated asset inlining. |
 | 10 | `3d02b936e` | Adopt | Emit a replay gap on a valid cursor after in-memory cleanup without recreating the stream. |
-| 11 | `f064b3f42` | Adopt | Reject exports targeting an input or an alias of it before writing any result. |
+| 11 | `f064b3f42` | Adapt | Reject input aliases, including changes during formatting or opening. Check the opened report before truncation to preserve access rules on shared storage. |
 | 12 | `fb5fe8d6f` | Adopt | Load DingTalk TLS trust and resolve multipart media types off the event loop with cancellation-safe setup. |
 | 13 | `f590e4d08` | Adapt | Keep durable context updates in server-owned checkpoint data with stable prompt prefixes. Preserve authentic sender, task, approval and receipt attribution and exclude internal messages from history. |
 | 14 | `ace0aa938` | Adopt | Fail empty skill benchmark runs without publishing misleading reports and compare shared evaluations on equal terms. |

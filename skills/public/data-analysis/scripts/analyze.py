@@ -20,6 +20,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
 import uuid
@@ -234,7 +235,9 @@ def _cache_lifetime(root: Path):
                     try:
                         _prune_generations(root)
                     except OSError:
-                        logger.warning("Cache cleanup unavailable; retained older generations")
+                        logger.warning(
+                            "Cache cleanup unavailable; retained older generations"
+                        )
                     finally:
                         fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
@@ -620,11 +623,46 @@ def _quote_bare_multiword_names(sql: str, names: list[str]) -> str:
     return "".join(parts)
 
 
+class ExportOverInputError(ValueError):
+    """The export destination refers to one of the source files."""
+
+
+def _file_stat(path: str) -> os.stat_result | None:
+    try:
+        return os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        # The loader reports missing inputs. Reports can be newly created.
+        return None
+    except OSError as exc:
+        raise ValueError(f"Cannot verify file: {path}") from exc
+
+
+def _check_export_target(
+    output_file: str,
+    inputs: Mapping[str, os.stat_result | None],
+    target: os.stat_result | None,
+) -> None:
+    if target is None:
+        return
+    for path, original in inputs.items():
+        # Protect the original input even if it was moved during the query,
+        # and the file currently at the same path if it was replaced.
+        if any(
+            identity is not None and os.path.samestat(target, identity)
+            for identity in (original, _file_stat(path))
+        ):
+            raise ExportOverInputError(
+                f"--output-file {output_file} refers to input file {path}"
+            )
+
+
 def action_query(
     con: duckdb.DuckDBPyConnection,
     sql: str,
     table_map: dict[str, str],
     output_file: str | None = None,
+    *,
+    inputs: Mapping[str, os.stat_result | None] | None = None,
 ) -> str:
     """Execute a SQL query and return/export results."""
     try:
@@ -650,7 +688,7 @@ def action_query(
 
     # Format output
     if output_file:
-        return _export_results(columns, rows, output_file)
+        return _export_results(columns, rows, output_file, inputs=inputs)
 
     # Print as table
     return _format_table(columns, rows)
@@ -703,15 +741,55 @@ def _markdown_cell(value: object) -> str:
     )
 
 
-def _export_results(columns: list[str], rows: list[tuple], output_file: str) -> str:
+@contextmanager
+def _export_writer(
+    output_file: str, inputs: Mapping[str, os.stat_result | None], *, newline=None
+):
+    """Finish formatting, then check and write the same open regular file."""
+    # /tmp can consume sandbox memory. Spill large results on the output
+    # mount, or in the workspace cache when only the report is writable.
+    candidates = (os.path.dirname(output_file) or ".", CACHE_DIR, DEFAULT_WORKSPACE_DIR)
+    spill_dir = next(
+        (d for d in candidates if os.path.isdir(d) and os.access(d, os.W_OK | os.X_OK)),
+        None,
+    )
+    with tempfile.SpooledTemporaryFile(
+        max_size=1024 * 1024, mode="w+", encoding="utf-8", newline="", dir=spill_dir
+    ) as staged:
+        yield staged
+        staged.seek(0)
+        # Deliberately omit O_TRUNC. Opening the destination normally retains
+        # existing access rules and honors the workspace umask for new reports.
+        flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NONBLOCK", 0)
+        fd = os.open(output_file, flags, 0o666)
+        with os.fdopen(fd, "w", encoding="utf-8", newline=newline) as out:
+            target = os.fstat(out.fileno())
+            if not stat.S_ISREG(target.st_mode):
+                raise ValueError("--output-file requires a regular file")
+            _check_export_target(output_file, inputs, target)
+            out.truncate(0)
+            shutil.copyfileobj(staged, out)
+
+
+def _export_results(
+    columns: list[str],
+    rows: list[tuple],
+    output_file: str,
+    *,
+    inputs: Mapping[str, os.stat_result | None] | None = None,
+) -> str:
     """Export query results to a file (CSV, JSON, or Markdown)."""
     os.makedirs(os.path.dirname(output_file) or ".", exist_ok=True)
+    inputs = inputs or {}
+    # Creating missing parents can make a path such as new/../source.csv resolve.
+    if inputs:
+        _check_export_target(output_file, inputs, _file_stat(output_file))
     ext = os.path.splitext(output_file)[1].lower()
 
     if ext == ".csv":
         import csv
 
-        with open(output_file, "w", newline="", encoding="utf-8") as f:
+        with _export_writer(output_file, inputs, newline="") as f:
             writer = csv.writer(f)
             writer.writerow(columns)
             writer.writerows(rows)
@@ -741,11 +819,11 @@ def _export_results(columns: list[str], rows: list[tuple], output_file: str) -> 
         serialized = json.dumps(
             records, indent=2, ensure_ascii=False, default=str, allow_nan=False
         )
-        with open(output_file, "w", encoding="utf-8") as f:
+        with _export_writer(output_file, inputs) as f:
             f.write(serialized)
 
     elif ext == ".md":
-        with open(output_file, "w", encoding="utf-8") as f:
+        with _export_writer(output_file, inputs) as f:
             # Header
             f.write("| " + " | ".join(_markdown_cell(c) for c in columns) + " |\n")
             f.write("| " + " | ".join("---" for _ in columns) + " |\n")
@@ -918,13 +996,20 @@ def main():
         parser.error("--table is required for 'summary' action")
 
     try:
+        inputs = {}
+        if args.action == "query" and args.output_file:
+            inputs = {path: _file_stat(path) for path in args.files}
+            _check_export_target(args.output_file, inputs, _file_stat(args.output_file))
+
         with open_analysis_cache(args.files) as (con, table_map):
             if args.action == "inspect":
                 action_inspect(con, table_map)
             elif args.action == "query":
-                action_query(con, args.sql, table_map, args.output_file)
+                action_query(con, args.sql, table_map, args.output_file, inputs=inputs)
             elif args.action == "summary":
                 action_summary(con, args.table, table_map)
+    except ExportOverInputError as exc:
+        parser.error(str(exc))
     except ValueError as exc:
         logger.error("Error: %s", exc)
         sys.exit(1)

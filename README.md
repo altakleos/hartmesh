@@ -3453,7 +3453,24 @@ values nested in lists or structs, before opening the destination. Filter them
 or replace them with `NULL` in SQL; the CLI reports an error and preserves any
 existing output rather than writing invalid JSON.
 
-The **data-analysis** skill preserves each CSV file or Excel sheet when names collide across inputs. [Prepare its Python environment](skills/public/data-analysis/SKILL.md#environment-setup) explicitly with DuckDB and openpyxl; missing packages report setup instructions instead of installing themselves during analysis. Use the SQL names printed by `inspect` (such as `report`, `report_1`) for queries and summaries. Its cache follows ordered input basenames and contents, so renaming or reordering inputs rebuilds their table map instead of silently selecting a different source. Cache publication uses complete immutable generations: import writers close before their database and table map become visible together, so overlapping processes can read the same snapshot. Interrupted private builds are removed and damaged entries rebuild; legacy flat caches rebuild once. Complete generations remain available to active readers, so stop analyses before manually clearing `.data-analysis-cache/`. Automatic cache garbage collection is not provided. Quoted original names also resolve without rewriting query text; apostrophes in upload paths and double quotes in column names are preserved through loading, inspection, queries, and summaries. CSV, JSON, and Markdown exports accept bare filenames such as `report.csv` in the current working directory as well as nested relative and absolute paths.
+The **data-analysis** skill preserves each CSV file or Excel sheet when names
+collide across inputs. The [sandbox environment](skills/public/data-analysis/SKILL.md#workbook-fidelity)
+supplies DuckDB, pandas, openpyxl and xlrd. The script reports missing
+dependencies without installing packages. Use the SQL names printed by
+`inspect`, such as `report` and `report_1`. You can also quote unique original
+names. Apostrophes in paths and double quotes in column names are preserved.
+
+The [analysis cache](skills/public/data-analysis/SKILL.md#caching) tracks the
+ordered input names and contents. Renaming or reordering inputs rebuilds the
+table map. Readers see each completed database and its map together. Damaged
+entries rebuild. On POSIX, cleanup keeps the three newest completed generations
+when no analysis is using the cache. Stop analyses before clearing old caches.
+
+CSV, JSON and Markdown exports accept bare filenames such as `report.csv`
+in the current working directory as well as nested relative and absolute paths.
+Choose a report filename separate from every input in `--files`. The analysis
+script refuses to export over an input, even through a symbolic link or hard
+link. It can still update an existing, separate report.
 
 After an answer loads skills, its toolbar includes **Skills used**. Hover over or click the icon to see the skills and their sources; hovering a skill name underlines it. Select a skill to inspect its `SKILL.md` in the resizable side panel (a drawer on mobile). The view uses snapshots captured during successful configured read-tool loads or explicit slash activation, so later edits or removal of a skill do not rewrite its history. Repeated loads appear once per run, in first-load order. Range reads and bounded snapshots are labeled as partial; older conversations without captured evidence do not show this menu. Copy returns the captured Markdown, including YAML frontmatter. Package-relative links and images remain readable references rather than navigating away from the conversation. Skill loads performed through other tools, such as shell commands, are not inferred from answer text.
 

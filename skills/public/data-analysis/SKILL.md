@@ -100,7 +100,14 @@ Supported output formats (auto-detected from extension):
 Relative output paths are resolved from the current working directory. A bare
 filename such as `report.csv` writes there directly; missing parent directories
 in paths such as `reports/report.csv` are created automatically.
-An existing file at the target path is overwritten without warning.
+Choose a report path separate from every file in `--files`. The command
+rejects an input as the output, including a second name for the same file
+through a relative path, symbolic link or hard link. Choose a different
+filename and retry if the command reports this error.
+
+A successful export overwrites an existing writable report, including the
+target of a link to a separate report. A formatting error leaves the previous
+report intact. A failed write can leave a partial report.
 
 JSON result column names must be unique. Use explicit SQL aliases for repeated
 names, for example `SELECT a.id AS left_id, b.id AS right_id FROM ...`.
