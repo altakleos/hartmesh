@@ -4,11 +4,13 @@ import { useLayoutEffect, useState } from "react";
 
 rs.mock("next/navigation", () => ({ useRouter: () => ({ replace: rs.fn() }) }));
 rs.mock("@/core/features", () => ({
-  useBranding: () => ({}),
+  useBranding: () =>
+    state.admin ? { administrator: true, providerLabel: "Sample Host" } : {},
   useStorage: () => ({ reason: null }),
 }));
 rs.mock("@/core/attention/api", () => ({
-  getInput: async (id: string) => ({
+  respond: rs.fn(),
+  getInput: rs.fn(async (id: string) => ({
     id,
     purpose: "decision",
     state: "pending",
@@ -18,12 +20,12 @@ rs.mock("@/core/attention/api", () => ({
     choices: ["East", "West"],
     sources: [],
     revision: 1,
-  }),
+  })),
   getResponses: async () => ({ responses: [], has_more: false }),
   listInput: async () => ({ requests: [], has_more: false }),
 }));
 rs.mock("@/core/file-areas/browser-protocol", { spy: true });
-const state = rs.hoisted(() => ({ user: "alice" }));
+const state = rs.hoisted(() => ({ user: "alice", admin: false }));
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({
     user: {
@@ -58,6 +60,7 @@ import { readAssignmentView } from "@/core/agent-instances/addresses";
 import * as api from "@/core/agent-instances/api";
 import { pausedRefusal } from "@/core/agent-instances/refusals";
 import type { SynthDetail } from "@/core/agent-instances/synths";
+import * as attention from "@/core/attention/api";
 import { readAgentFolder } from "@/core/file-areas/browser-protocol";
 import { readWorkspaceFolder } from "@/core/file-areas/workspace-folder";
 import { enUS } from "@/core/i18n/locales/en-US";
@@ -151,6 +154,7 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue({ files: [], count: 0, truncated: false });
   state.user = "alice";
+  state.admin = false;
   rs.mocked(api.listWork).mockReset().mockResolvedValue({ work: [] });
   rs.mocked(api.getWork)
     .mockReset()
@@ -212,9 +216,13 @@ it("only the owner decides, accepts, reopens and asks for changes", async () => 
     [
       submitted,
       "Review the guide · Ready for review · Normal",
-      [copy.accept, copy.changes_requested],
+      ["Accept", "Request changes"],
     ],
-    [blocked, "Review the guide · Blocked · Normal", [copy.decide, copy.input]],
+    [
+      blocked,
+      "Review the guide · Blocked · Normal",
+      ["Decide only", "Decide and resume"],
+    ],
     [
       record({ status: "completed" }),
       `Review the guide · ${copy.completed} · Normal`,
@@ -493,7 +501,7 @@ it("keeps uncertain completion reports separate from review and forbids replacem
     screen.getByText(/Completion report awaiting confirmation/),
   ).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
-  expect(screen.queryByRole("button", { name: copy.accept })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
 });
 it("delegates records without claiming execution and retries an uncertain response exactly", async () => {
   rs.mocked(api.delegateWork).mockRejectedValueOnce(new Error("response lost"));
@@ -604,12 +612,12 @@ it("requires unchecked-content acknowledgement and invalidates it when the outco
   const view = show();
   await open("Review the guide · Ready for review · Normal");
   const accept = await screen.findByRole<HTMLButtonElement>("button", {
-    name: copy.accept,
+    name: "Accept",
   });
-  expect(accept.disabled).toBe(true);
-  fireEvent.click(
-    screen.getByLabelText(/I accept the recorded outcome statement/),
-  );
+  expect(accept.disabled).toBe(false);
+  fireEvent.click(accept);
+  await screen.findByText("Tick the box to accept.");
+  fireEvent.click(screen.getByLabelText(/I have read this report/));
   expect(accept.disabled).toBe(false);
   value = {
     ...value,
@@ -617,7 +625,14 @@ it("requires unchecked-content acknowledgement and invalidates it when the outco
     outcome: { ...value.outcome!, id: "f".repeat(32), evidence_revision: 2 },
   };
   await act(() => view.client.invalidateQueries({ queryKey: ["agent-work"] }));
-  await waitFor(() => expect(accept.disabled).toBe(true));
+  await waitFor(() =>
+    expect(
+      screen.getByLabelText<HTMLInputElement>(/I have read this report/)
+        .checked,
+    ).toBe(false),
+  );
+  fireEvent.click(accept);
+  await screen.findByText("Tick the box to accept.");
   expect(api.commandWork).not.toHaveBeenCalled();
 });
 it("requires consent to replace unavailable sources and strips projection fields from retained references", async () => {
@@ -728,7 +743,7 @@ it("Shared is not offered where no Space holds it", async () => {
   await screen.findByText("Nova has no files yet.");
   expect(screen.queryByRole("option", { name: "Company shared" })).toBeNull();
 });
-it("lets the owner discard a stale note and answer the current blocker", async () => {
+it("lets the owner keep a draft and answer the current blocker", async () => {
   let value = record({
     status: "blocked",
     blocker: {
@@ -742,7 +757,7 @@ it("lets the owner discard a stale note and answer the current blocker", async (
   rs.mocked(api.getWork).mockImplementation(async () => value);
   const view = show();
   await open("Review the guide · Blocked · Normal");
-  fireEvent.change(await screen.findByLabelText("Note or response"), {
+  fireEvent.change(await screen.findByLabelText("Your answer"), {
     target: { value: "An old response" },
   });
   value = {
@@ -751,11 +766,13 @@ it("lets the owner discard a stale note and answer the current blocker", async (
     blocker: { ...value.blocker!, revision: 2, question: "Which newer guide?" },
   };
   await act(() => view.client.invalidateQueries({ queryKey: ["agent-work"] }));
-  await press("Reset response for current record");
-  fireEvent.change(screen.getByLabelText("Note or response"), {
+  expect(screen.getByLabelText<HTMLTextAreaElement>("Your answer").value).toBe(
+    "An old response",
+  );
+  fireEvent.change(screen.getByLabelText("Your answer"), {
     target: { value: "Use the newer guide" },
   });
-  await press("Supply factual input");
+  await press("Save only");
   await waitFor(() => expect(api.commandWork).toHaveBeenCalledTimes(1));
   expect(rs.mocked(api.commandWork).mock.calls[0]?.[2]).toMatchObject({
     expected_revision: 2,
@@ -888,7 +905,7 @@ it("a withdrawn assignment cannot be reopened while an attempt is closing", asyn
 });
 
 it.each(["owner", "shared"] as const)(
-  "shows a decision without an inline answer form for %s",
+  "shows the decision with actions only for its owner for %s",
   async (access) => {
     const id = "a".repeat(32);
     current(record({ status: "blocked", human_input_request_id: id }));
@@ -903,19 +920,24 @@ it.each(["owner", "shared"] as const)(
       "East",
       "West",
     ])
-      expect(screen.getByText(text)).toBeTruthy();
+      expect(await screen.findByText(text)).toBeTruthy();
     const link = screen.queryByRole("link", {
       name: "View requests in Attention",
     });
-    if (access === "owner")
-      expect(link?.getAttribute("href")).toBe(
-        "/workspace/attention?request=" + id,
-      );
-    else {
-      expect(link).toBeNull();
+    expect(link).toBeNull();
+    if (access === "owner") {
+      expect(
+        await screen.findByRole("radiogroup", { name: "Your decision" }),
+      ).toBeTruthy();
+      expect(
+        screen.getByRole("textbox", {
+          name: "A note with your decision (you can leave it empty)",
+        }),
+      ).toBeTruthy();
+    } else {
       expect(screen.getByText("Only Kim can decide.")).toBeTruthy();
+      expect(screen.queryByRole("textbox")).toBeNull();
     }
-    expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByText("Request human input")).toBeNull();
   },
 );
@@ -955,4 +977,419 @@ it("uses the completion event for work reported without review", async () => {
   );
   expect(screen.getByText("Five gaps")).toBeTruthy();
   expect(screen.queryByText("Review")).toBeNull();
+});
+
+function question(
+  id = "f".repeat(32),
+  purpose: attention.InputRequest["purpose"] = "information",
+): attention.InputRequest {
+  return {
+    id,
+    instance_id: instance.id,
+    work_id: record().id,
+    instance_name: "Nova",
+    work_objective: ROW,
+    assignment_revision: 1,
+    basis_id: "basis",
+    basis_revision: 1,
+    revision: 1,
+    request_revision: 1,
+    purpose,
+    question: "Which manual?",
+    reason: "Two editions.",
+    expected_response: "A title",
+    choices: ["Blue", "Green"],
+    sources: [],
+    state: "pending",
+    closed_reason: null,
+    creator_id: "alice",
+    read_revision: 1,
+    can_answer: true,
+    can_decide: true,
+    can_recover_response: false,
+    can_recover_management: false,
+    updated_at: "2026-01-01T10:00:00Z",
+  };
+}
+async function answering(
+  changes: Partial<api.WorkRecord> = {},
+  synth: Partial<SynthDetail> = {},
+  purpose: attention.InputRequest["purpose"] = "information",
+) {
+  const request = question(undefined, purpose);
+  current(
+    record({
+      human_input_request_id: request.id,
+      status: "blocked",
+      ...changes,
+    }),
+  );
+  rs.mocked(attention.getInput).mockResolvedValue(request);
+  rs.mocked(attention.respond).mockReset();
+  const view = show(synth);
+  await open();
+  await screen.findByText("Which manual?");
+  if (!synth.access) await screen.findByRole("radio", { name: "Blue" });
+  return view;
+}
+const answerBox = () =>
+  screen.getByRole<HTMLTextAreaElement>("textbox", { name: /Add something/ });
+it.each(["running", "starting", "stopping", "uncertain"] as const)(
+  "keeps answers available but decisions waiting while %s",
+  async (status) => {
+    const changes = { attempt: attempt({ status }) };
+    const view = await answering(changes);
+    expect(screen.getByRole("button", { name: "Save answer" })).toBeTruthy();
+    expect(
+      screen.getByText(
+        ["running", "starting"].includes(status)
+          ? "Nova is working and will read it."
+          : "This saves your answer and starts nothing.",
+      ),
+    ).toBeTruthy();
+    view.unmount();
+    await answering(changes, {}, "decision");
+    const wait = screen.getByRole("button", { name: "Decide" });
+    expect(wait.getAttribute("aria-disabled")).toBe("true");
+    expect(
+      document.getElementById(wait.getAttribute("aria-describedby")!)
+        ?.textContent,
+    ).toContain("You can decide when Nova has stopped working.");
+    fireEvent.click(wait);
+    expect(api.commandWork).not.toHaveBeenCalled();
+  },
+);
+it.each(["answer", "decision"] as const)(
+  "locks the %s and repeats only the identical unconfirmed operation",
+  async (kind) => {
+    const decision = kind === "decision";
+    await answering({}, {}, decision ? "decision" : "information");
+    const mock = decision
+      ? rs.mocked(api.commandWork)
+      : rs.mocked(attention.respond);
+    mock.mockRejectedValueOnce(new Error("lost"));
+    fireEvent.click(screen.getByRole("radio", { name: "Green" }));
+    const button = screen.getByRole("button", {
+      name: decision ? "Decide and resume" : "Save and resume",
+    });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(mock).toHaveBeenCalledTimes(1);
+    expect(api.activateWork).not.toHaveBeenCalled();
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    await waitFor(() =>
+      expect(document.activeElement?.textContent).toMatch(
+        /^It is not confirmed/,
+      ),
+    );
+    expect(
+      screen.getByRole<HTMLInputElement>("radio", { name: "Green" }).disabled,
+    ).toBe(true);
+    if (decision)
+      rs.mocked(api.commandWork).mockResolvedValue(record({ revision: 2 }));
+    else
+      rs.mocked(attention.respond).mockResolvedValue({
+        ...question(),
+        state: "answered",
+      });
+    fireEvent.click(retry);
+    await waitFor(() => expect(api.activateWork).toHaveBeenCalledTimes(1));
+    expect(mock).toHaveBeenCalledTimes(2);
+    expect(mock.mock.calls[1]![decision ? 2 : 1]).toEqual(
+      mock.mock.calls[0]![decision ? 2 : 1],
+    );
+  },
+);
+it("keeps text, focus and files across a replacement, clears the choice and sends the new question a file alone", async () => {
+  const view = await answering();
+  rs.mocked(readAgentFolder).mockResolvedValue({
+    files: [
+      { kind: "file", name: "manual.md", path: "manual.md", accessible: true },
+    ],
+    truncated: false,
+  } as Awaited<ReturnType<typeof readAgentFolder>>);
+  await press("Add a file");
+  await press("manual.md");
+  await screen.findByRole("button", { name: "Remove manual.md" });
+  await press("Add a file");
+  await screen.findByText(/Already added/);
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  await waitFor(() =>
+    expect(document.activeElement?.textContent).toBe("Add a file"),
+  );
+  fireEvent.click(screen.getByRole("radio", { name: "Blue" }));
+  const field = answerBox();
+  field.focus();
+  fireEvent.change(field, { target: { value: "Edition two" } });
+  const other = question("g".repeat(32));
+  current(record({ human_input_request_id: other.id, status: "blocked" }));
+  rs.mocked(attention.getInput).mockResolvedValue(other);
+  await act(() => view.client.invalidateQueries({ queryKey: ["agent-work"] }));
+  await screen.findByText("Nova changed its question while you were writing.");
+  expect(document.activeElement).toBe(field);
+  expect(field.value).toBe("Edition two");
+  expect(
+    screen.getByRole<HTMLInputElement>("radio", { name: "Blue" }).checked,
+  ).toBe(false);
+  fireEvent.change(field, { target: { value: "" } });
+  rs.mocked(attention.respond).mockRejectedValueOnce(
+    new api.InstanceApiError(403, "diagnostic"),
+  );
+  await press("Save only");
+  await screen.findByText(enUS.agentInstances.operationError);
+  expect(screen.queryByText("diagnostic")).toBeNull();
+  expect(screen.getByRole("button", { name: "Remove manual.md" })).toBeTruthy();
+  expect(rs.mocked(attention.respond).mock.calls[0]![0]).toBe(other.id);
+  expect(rs.mocked(attention.respond).mock.calls[0]![1].sources).toEqual([
+    {
+      kind: "space_file",
+      path: "library/manual.md",
+      space_id: instance.home_id,
+    },
+  ]);
+});
+it("restores answer text only to its own account and assignment", async () => {
+  const view = await answering();
+  fireEvent.change(answerBox(), { target: { value: "Keep me" } });
+  view.unmount();
+  state.user = "bob";
+  const other = await answering({}, { owner_id: "bob" });
+  expect(answerBox().value).toBe("");
+  other.unmount();
+  state.user = "alice";
+  state.admin = false;
+  const elsewhere = await answering({ id: "2".repeat(32) });
+  expect(answerBox().value).toBe("");
+  elsewhere.unmount();
+  await answering();
+  expect(answerBox().value).toBe("Keep me");
+  fireEvent.change(answerBox(), { target: { value: "" } });
+});
+
+it.each(["paused", "full", "pending", "brief", "hold", "running"] as const)(
+  "saves without starting when blocked by %s",
+  async (block) => {
+    const synth: Partial<SynthDetail> =
+      block === "paused"
+        ? { status: "suspended" }
+        : block === "full"
+          ? { home: { ...instance.home!, files_full: true } }
+          : {};
+    const changes: Partial<api.WorkRecord> =
+      block === "brief"
+        ? { needs_mandate_reconciliation: true }
+        : block === "hold"
+          ? { execution_available: false, execution_reason: "operator-hold" }
+          : {};
+    const view = await answering(changes, synth);
+    if (block === "running" || block === "pending") {
+      if (block === "running") {
+        rs.mocked(api.listWork).mockResolvedValue({
+          work: [record()],
+          work_capacity: { max: 1, in_use: 1, running: [] },
+        });
+        await act(() =>
+          view.client.invalidateQueries({ queryKey: ["agent-work"] }),
+        );
+      } else
+        view.show(
+          <WorkPanel
+            canActivate
+            canWrite
+            canRead
+            initialWork={record().id}
+            instance={instance}
+            policy={{ review_required: true }}
+            lifecyclePending
+          />,
+        );
+    }
+    await screen.findByText("This saves your answer and starts nothing.");
+    if (block === "hold")
+      expect(
+        screen.getByText(/Synths are paused\. You can still read/),
+      ).toBeTruthy();
+    if (block === "paused")
+      expect(
+        screen.getAllByText(/Nova is paused. Its assignments cannot start/),
+      ).toHaveLength(2);
+    expect(screen.queryByText("Save and resume")).toBeNull();
+    rs.mocked(attention.respond).mockResolvedValue({
+      ...question(),
+      state: "answered",
+    });
+    fireEvent.click(await screen.findByRole("radio", { name: "Blue" }));
+    await press("Save answer");
+    await waitFor(() => expect(attention.respond).toHaveBeenCalledTimes(1));
+    expect(api.activateWork).not.toHaveBeenCalled();
+  },
+);
+it("keeps the saved answer and explains a refused start without submitting again", async () => {
+  await answering();
+  rs.mocked(attention.respond).mockImplementation(async () => {
+    const answered = { ...question(), state: "answered" as const };
+    rs.mocked(attention.getInput).mockResolvedValue(answered);
+    return answered;
+  });
+  rs.mocked(api.activateWork).mockImplementationOnce(async () => {
+    rs.mocked(api.listWork).mockResolvedValue({
+      work: [record()],
+      work_capacity: { max: 1, in_use: 1, running: [] },
+    });
+    throw new api.InstanceApiError(409, "diagnostic", "work-limit");
+  });
+  fireEvent.click(screen.getByRole("radio", { name: "Green" }));
+  await press("Save and resume");
+  await screen.findByText("Your answer is saved. Nova could not start.");
+  const resume = await screen.findByRole("button", { name: "Resume" });
+  await waitFor(() =>
+    expect(resume.getAttribute("aria-disabled")).toBe("true"),
+  );
+  expect(
+    document.getElementById(resume.getAttribute("aria-describedby")!)
+      ?.textContent,
+  ).toBe(copy.workLimit.one);
+  fireEvent.click(resume);
+  expect(attention.respond).toHaveBeenCalledTimes(1);
+  expect(api.activateWork).toHaveBeenCalledTimes(1);
+});
+it.each([true, false])(
+  "refreshes a refused answer with a replacement present: %s",
+  async (replaced) => {
+    await answering();
+    rs.mocked(attention.respond).mockImplementationOnce(async () => {
+      const next = question("e".repeat(32));
+      current(
+        record(
+          replaced
+            ? { status: "blocked", human_input_request_id: next.id }
+            : {},
+        ),
+      );
+      rs.mocked(attention.getInput).mockResolvedValue(next);
+      throw new api.InstanceApiError(409, "diagnostic");
+    });
+    fireEvent.change(answerBox(), { target: { value: "Edition five" } });
+    await press("Save and resume");
+    await waitFor(() =>
+      expect(document.activeElement?.textContent).toContain(
+        replaced
+          ? "Nova changed its question"
+          : "This assignment changed while you were reading it.",
+      ),
+    );
+    if (replaced) expect(answerBox().value).toBe("Edition five");
+    else expect(screen.queryByDisplayValue("Edition five")).toBeNull();
+    expect(api.activateWork).not.toHaveBeenCalled();
+  },
+);
+it("keeps a decision note and picks through a conflict, then uses the new revision", async () => {
+  const view = await answering({}, {}, "decision");
+  const note = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: /A note with/,
+  });
+  fireEvent.click(screen.getByRole("radio", { name: "Green" }));
+  note.focus();
+  fireEvent.change(note, { target: { value: "Current edition" } });
+  await act(() => view.client.invalidateQueries({ queryKey: ["agent-work"] }));
+  expect(document.activeElement).toBe(note);
+  rs.mocked(api.commandWork).mockImplementationOnce(async () => {
+    current(
+      record({
+        revision: 2,
+        human_input_request_id: question().id,
+        status: "blocked",
+      }),
+    );
+    throw new api.InstanceApiError(409, "diagnostic", "work-changed");
+  });
+  await press("Decide only");
+  await screen.findByText("This assignment changed while you were reading it.");
+  expect(note.value).toBe("Current edition");
+  await press("Decide only");
+  expect(rs.mocked(api.commandWork).mock.calls[1]?.[2]).toMatchObject({
+    action: "decide",
+    expected_revision: 2,
+    note: "Green\n\nCurrent edition",
+  });
+});
+it("preserves focus and explanation through a background update", async () => {
+  const view = await answering();
+  await press("I can’t answer");
+  const reason = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "In a few words, why?",
+  });
+  fireEvent.change(reason, { target: { value: "Not delivered" } });
+  await act(() => view.client.invalidateQueries({ queryKey: ["agent-work"] }));
+  expect(document.activeElement).toBe(reason);
+  expect(reason.value).toBe("Not delivered");
+});
+
+it("retains the question while polling sees an answer whose receipt was lost", async () => {
+  const view = await answering();
+  rs.mocked(attention.respond).mockRejectedValueOnce(new Error("lost"));
+  fireEvent.change(answerBox(), { target: { value: "Guide C" } });
+  await press("Save only");
+  await screen.findByRole("button", { name: "Try again" });
+  const answered = { ...question(), state: "answered" as const };
+  rs.mocked(attention.getInput).mockResolvedValue(answered);
+  await act(() => view.client.invalidateQueries({ queryKey: ["agent-work"] }));
+  expect(answerBox().value).toBe("Guide C");
+  expect(answerBox().disabled).toBe(true);
+  rs.mocked(attention.respond).mockResolvedValue(answered);
+  await press("Try again");
+  await screen.findByText(
+    "Your answer is saved. Nova has not picked this up yet.",
+  );
+  expect(screen.queryByDisplayValue("Guide C")).toBeNull();
+  expect(api.activateWork).not.toHaveBeenCalled();
+});
+it("records a decision without starting on a paused synth", async () => {
+  await answering({}, { status: "suspended" }, "decision");
+  await screen.findByText("This records your decision and starts nothing.");
+  fireEvent.click(screen.getByRole("radio", { name: "Blue" }));
+  await press("Decide");
+  expect(rs.mocked(api.commandWork).mock.calls[0]?.[2]).toMatchObject({
+    action: "decide",
+    note: "Blue",
+  });
+  expect(api.activateWork).not.toHaveBeenCalled();
+});
+it("sends changes to an older report without starting on a paused synth", async () => {
+  current(
+    record({
+      status: "submitted",
+      review_state: "pending",
+      outcome: {
+        id: "review",
+        statement: "Inventory checked",
+        sources: [],
+        evidence_revision: 1,
+      },
+    }),
+  );
+  show({ status: "suspended" });
+  await open();
+  await press("Request changes");
+  await screen.findByText("This sends your request and starts nothing.");
+  const field = screen.getByLabelText("What should change?");
+  fireEvent.change(field, { target: { value: "Count again" } });
+  fireEvent.click(screen.getByRole("button", { name: "Request changes" }));
+  await waitFor(() => expect(api.commandWork).toHaveBeenCalledTimes(1));
+  expect(rs.mocked(api.commandWork).mock.calls[0]?.[2]).toMatchObject({
+    action: "changes_requested",
+    note: "Count again",
+  });
+  expect(api.activateWork).not.toHaveBeenCalled();
+});
+it("identifies the paused service for an administrator", async () => {
+  state.admin = true;
+  await answering({
+    execution_available: false,
+    execution_reason: "operator-hold",
+  });
+  await screen.findByText(
+    /Synths are paused by Sample Host\. You can still read/,
+  );
+  expect(screen.queryByText("Save and resume")).toBeNull();
 });

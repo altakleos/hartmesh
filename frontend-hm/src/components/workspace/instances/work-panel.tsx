@@ -36,6 +36,7 @@ import { useBranding } from "@/core/features";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
 import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
+import { assignmentResponses } from "@/core/i18n/locales/assignment-responses";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 import { pathOfThread } from "@/core/threads/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -52,9 +53,15 @@ import {
   useAssignmentQuestion,
   questionResponses,
 } from "./assignment-questions";
+import { AssignmentResponseForm, writeDraft } from "./assignment-response-form";
+import { useSubmission } from "./assignment-submission";
 import { useRefusalReader } from "./refusal-reader";
 import { SourceField } from "./source-field";
-import { WorkActivation, WorkActivationRefusal } from "./work-activation";
+import {
+  activationBlock,
+  WorkActivation,
+  WorkActivationRefusal,
+} from "./work-activation";
 import { WorkAttemptBox } from "./work-attempt-box";
 import { WorkSources as Sources } from "./work-sources";
 
@@ -74,7 +81,12 @@ interface Props {
 type Pending =
   | { kind: "delegate"; body: api.WorkAssignment & { operation_id: string } }
   | { kind: "command"; work: string; body: api.WorkCommand }
-  | { kind: "activate"; work: string; body: api.WorkActivation };
+  | {
+      kind: "activate";
+      combined?: boolean;
+      work: string;
+      body: api.WorkActivation;
+    };
 
 function unresolved(record: api.WorkRecord) {
   return (
@@ -190,6 +202,7 @@ function WorkControls({
   const [error, setError] = useState<string | null>(null);
   const [activationFailure, setActivationFailure] = useState<{
     work: string;
+    combined?: boolean;
     refusal: Refusal;
     action: string;
   } | null>(null);
@@ -318,6 +331,7 @@ function WorkControls({
       setActivationFailure(null);
   }, [activationFailure, detail.data]);
   async function execute(intent: Pending) {
+    const combined = intent.kind === "activate" && intent.combined;
     if (busyRef.current || !account.active) return;
     busyRef.current = true;
     const signal = captureSignal();
@@ -383,7 +397,7 @@ function WorkControls({
         failure.status >= 400 &&
         failure.status < 500;
       let observed: api.WorkRecord | null = null;
-      if (definite && failure.reason === "work-changed") {
+      if (definite && failure.reason === "work-changed" && !combined) {
         setPending(null);
         setError(pages.stale);
         await client.invalidateQueries({ queryKey: key });
@@ -416,6 +430,7 @@ function WorkControls({
       } else if (definite && intent.kind === "activate" && observed) {
         setActivationFailure({
           work: intent.work,
+          combined,
           refusal: readRefusal(failure) ?? { extra: {} },
           action: observed.attempt ? copy.resume : copy.activate,
         });
@@ -477,6 +492,7 @@ function WorkControls({
     >
       {error && !form && <p role="alert">{error}</p>}
       {selected === activationFailure?.work &&
+        !activationFailure.combined &&
         !detail.isError &&
         detail.data &&
         !unresolved(detail.data) && (
@@ -490,8 +506,13 @@ function WorkControls({
         )}
       {pending && !form && (
         <Button disabled={busy} onClick={() => void execute(pending)}>
-          {copy.retry}
+          {pending.kind === "activate" && pending.combined
+            ? copy.recoverActivation
+            : copy.retry}
         </Button>
+      )}
+      {pending?.kind === "activate" && pending.combined && !busy && (
+        <p>{copy.recoverActivationNote}</p>
       )}
       <div
         className={cn(
@@ -655,6 +676,12 @@ function WorkControls({
                         href={detailHref}
                       />
                     }
+                    startFailure={
+                      activationFailure?.combined &&
+                      activationFailure.work === selected
+                        ? activationFailure.refusal
+                        : undefined
+                    }
                     actionError={error}
                     record={detail.data}
                     instance={instance}
@@ -692,9 +719,10 @@ function WorkControls({
                     disabled={disabled || records.isError || records.isPending}
                     canStop={canStop}
                     canActivate={collaborate && canActivate}
-                    activate={(record, recover = false) =>
-                      void execute({
+                    activate={(record, recover = false, combined = false) =>
+                      execute({
                         kind: "activate",
+                        combined,
                         work: record.id,
                         body:
                           recover && record.attempt?.activation_request
@@ -1134,9 +1162,10 @@ export function AssignmentForm({
 }
 
 function WorkDetail({
+  startFailure,
   recovery,
   actionError,
-  record,
+  record: liveRecord,
   instance,
   lifecyclePending,
   unavailable,
@@ -1155,6 +1184,7 @@ function WorkDetail({
   activate,
   suggest,
 }: {
+  startFailure?: Refusal;
   recovery: React.ReactNode;
   actionError: string | null;
   record: api.WorkRecord;
@@ -1173,18 +1203,25 @@ function WorkDetail({
   submit: (body: api.WorkCommand) => void;
   canStop: boolean;
   canActivate: boolean;
-  activate: (record: api.WorkRecord, recover?: boolean) => void;
+  activate: (
+    record: api.WorkRecord,
+    recover?: boolean,
+    combined?: boolean,
+  ) => Promise<void>;
   suggest: (statement: string) => void;
 }) {
   const { user } = useAuth();
   const { t, locale } = useI18n();
   const copy = t.agentWork;
   const pages = assignmentPagesTranslations(locale);
-  const [note, setNote] = useState("");
-  const [acceptanceBasis, setAcceptanceBasis] = useState<api.WorkRecord | null>(
-    null,
-  );
-  const [noteBasis, setNoteBasis] = useState<api.WorkRecord | null>(null);
+  const labels = assignmentResponses(locale);
+  // Polling may already see a committed command whose acknowledgement was lost.
+  // Keep its exact form available until the caller can confirm the receipt.
+  const [held, hold] = useState<{
+    record: api.WorkRecord;
+    request: ReturnType<typeof useAssignmentQuestion>["data"];
+  }>();
+  const record = held?.record ?? liveRecord;
   const recent = useQuery({
     queryKey: [...queryKey, "recent-events", record.id, record.revision],
     queryFn: ({ signal }) => api.workHistory(instance.id, record.id, 0, signal),
@@ -1206,7 +1243,7 @@ function WorkDetail({
     queryKey,
     record.human_input_request_id,
   );
-  const request = question.data;
+  const request = held ? held.request : question.data;
   const responses = useQuery({
     queryKey: [
       ...queryKey,
@@ -1215,17 +1252,55 @@ function WorkDetail({
       request?.revision,
     ],
     queryFn: ({ signal }) => questionResponses(request!.id, signal),
-    enabled: !!request && request.purpose !== "review",
+    enabled: !!request,
+    placeholderData: (previous) =>
+      question.isPlaceholderData ? previous : undefined,
     retry: false,
   });
   const answer = responses.data?.at(-1);
+  const submission = useSubmission(
+    record,
+    request,
+    queryKey,
+    reader,
+    (current) => activate(current, false, true),
+    (locked) => hold(locked ? { record, request } : undefined),
+  );
+  const draftKey = JSON.stringify([
+    "assignment-answer",
+    user?.id,
+    instance.id,
+    record.id,
+  ]);
+  const legacy =
+    !record.human_input_request_id && record.status === "blocked"
+      ? record.blocker
+      : null;
+  const answeredLegacy = !!legacy && submission.legacyAnswered === legacy.id;
+  useEffect(() => {
+    if (
+      reader.isOwner &&
+      (!record.human_input_request_id
+        ? !legacy || answeredLegacy
+        : request &&
+          (request.purpose !== "information" || request.state !== "pending"))
+    )
+      writeDraft(draftKey);
+  }, [
+    reader.isOwner,
+    record.human_input_request_id,
+    request,
+    legacy,
+    draftKey,
+    answeredLegacy,
+  ]);
   const collaborators = usePersonNames(
     [
       record.creator_id,
       record.review?.actor_id ?? "",
       cancelled?.actor_id ?? "",
       last?.actor_id ?? "",
-      answer?.actor_id ?? "",
+      ...(responses.data ?? []).map((r) => r.actor_id),
     ],
     true,
   );
@@ -1240,14 +1315,14 @@ function WorkDetail({
   function command(
     action: api.WorkCommand["action"],
     extra: Partial<api.WorkCommand> = {},
-    basis = noteBasis ?? record,
+    basis = record,
   ) {
     submit({
       operation_id: api.operationID(),
       expected_revision: basis.revision,
       expected_assignment_revision: basis.assignment_revision,
       action,
-      ...(note.trim() ? { note: note.trim() } : {}),
+
       ...extra,
     });
   }
@@ -1280,7 +1355,14 @@ function WorkDetail({
   function statusLine() {
     if (!editable || active) return null;
     if (reader.owner === null) return pages.ownerless(instance.name);
-    if (cannot) return pages.cantAnswer(instance.name);
+    if (startFailure && submission.combined) {
+      if (submission.combined === "answer") return labels.saved(instance.name);
+      if (submission.combined === "decide" && last?.note)
+        return labels.decided(last.note.split("\n\n")[0]!, instance.name);
+      if (last?.note) return labels.requested(last.note, instance.name);
+    }
+    if (answeredLegacy) return pages.answered(instance.name);
+    if (cannot && reader.isOwner) return pages.cantAnswer(instance.name);
     if (request?.state === "answered")
       return reader.isOwner
         ? pages.answered(instance.name)
@@ -1301,7 +1383,7 @@ function WorkDetail({
     if (last?.action === "changes_requested" && last.note)
       return pages.changes(last.note, instance.name);
     if (last?.action === "decide" && last.note && reader.isOwner)
-      return pages.decided(last.note, instance.name);
+      return pages.decided(last.note.split("\n\n")[0]!, instance.name);
     if (
       record.attempt?.status === "succeeded" &&
       !record.outcome &&
@@ -1315,9 +1397,57 @@ function WorkDetail({
     canActivate &&
     reader.owner !== null &&
     (!record.human_input_request_id || request?.state === "answered");
-  const legacy =
-    !record.human_input_request_id &&
-    (record.status === "submitted" || !!record.blocker);
+  const ready = !record.human_input_request_id || request?.state === "pending";
+  const controls = (
+    <>
+      {responses.isError && (
+        <Button variant="outline" onClick={() => void responses.refetch()}>
+          {pages.questionsLoadFailed} {pages.retry}
+        </Button>
+      )}
+      {responses.data?.map((r) => (
+        <div key={r.id} className="space-y-1 border-t pt-2">
+          <p className="text-muted-foreground text-sm">
+            {r.actor_id === user?.id
+              ? labels.answered(assignmentTime(r.created_at, locale))
+              : labels.by(
+                  person(r.actor_id),
+                  assignmentTime(r.created_at, locale),
+                )}
+          </p>
+          {r.disposition === "cannot_provide" && (
+            <p className="font-semibold">{labels.cant}</p>
+          )}
+          {r.choice && <p>{r.choice}</p>}
+          {r.text && <p className="whitespace-pre-wrap">{r.text}</p>}
+          <Sources instance={instance} reader={reader} sources={r.sources} />
+        </div>
+      ))}
+      {manager && ready && !answeredLegacy && (
+        <AssignmentResponseForm
+          key={request?.purpose ?? legacy?.kind ?? "review"}
+          request={request}
+          responses={responses.data ?? []}
+          submission={submission}
+          refreshing={
+            question.isPlaceholderData || (!!request && !responses.data)
+          }
+          draftKey={draftKey}
+          activation={{
+            instance,
+            record,
+            reader,
+            allowed: canActivate,
+            disabled,
+            pending: lifecyclePending,
+            capacity,
+            unavailable,
+            activate: () => void activate(record),
+          }}
+        />
+      )}
+    </>
+  );
   return (
     <article className="flex min-w-0 flex-col gap-4 wrap-anywhere">
       <p className="text-muted-foreground text-sm">
@@ -1329,7 +1459,17 @@ function WorkDetail({
         {record.due_at &&
           ` · ${pages.dueBy(day.format(new Date(record.due_at)))}`}
       </p>
-      <div tabIndex={-1} data-assignment-status aria-live="polite">
+      {submission.stale && (
+        <p role="alert" tabIndex={-1} data-stale-assignment>
+          {submission.stale}
+        </p>
+      )}
+      <div
+        className="empty:-mt-4"
+        tabIndex={-1}
+        data-assignment-status
+        aria-live="polite"
+      >
         {record.status === "cancelled" && cancelled && (
           <p className="bg-accent flex gap-2 rounded-xl p-4">
             <Info aria-hidden className="text-primary size-5 shrink-0" />
@@ -1391,9 +1531,9 @@ function WorkDetail({
           (editable || active) &&
           (line && instance.status === "active" ? (
             <div
-              className={`relative space-y-3 rounded-xl p-4 pl-11 ${reader.owner === null ? "bg-amber-500/10" : cannot ? "bg-accent" : "bg-emerald-500/10"}`}
+              className={`relative space-y-3 rounded-xl p-4 pl-11 ${reader.owner === null || startFailure ? "bg-amber-500/10" : cannot ? "bg-accent" : "bg-emerald-500/10"}`}
             >
-              {reader.owner === null ? (
+              {reader.owner === null || startFailure ? (
                 <TriangleAlert
                   aria-hidden
                   className="absolute top-4 left-4 size-5 text-amber-800 dark:text-amber-300"
@@ -1409,9 +1549,32 @@ function WorkDetail({
                   className="absolute top-4 left-4 size-5 text-emerald-700 dark:text-emerald-300"
                 />
               )}
-              <p>{line}</p>
+              <p className={startFailure ? "font-semibold" : undefined}>
+                {line}
+              </p>
+              {startFailure?.reason &&
+                !activationBlock({
+                  pending: lifecyclePending,
+                  instance,
+                  record,
+                  capacity,
+                  unavailable,
+                }) && (
+                  <WorkActivationRefusal
+                    instance={instance}
+                    reader={reader}
+                    refusal={startFailure}
+                    action={copy.resume}
+                    capacity={capacity}
+                  />
+                )}
               {cannot && manager && (
-                <Button onClick={edit} disabled={disabled}>
+                <Button
+                  variant="outline"
+                  className="w-full"
+                  onClick={edit}
+                  disabled={disabled}
+                >
                   {pages.editAssignment}
                 </Button>
               )}
@@ -1426,6 +1589,7 @@ function WorkDetail({
                 capacity={capacity}
                 activate={() => activate(record)}
                 hasStatus
+                reasonFirst={!!startFailure}
               />
             </div>
           ) : !active && !!record.human_input_request_id ? null : (
@@ -1459,18 +1623,31 @@ function WorkDetail({
         )}
         {recovery}
       </div>
-      {!!record.human_input_request_id &&
-        request?.state !== "answered" &&
-        question.data?.purpose !== "review" && (
-          <AssignmentQuestion
-            instance={instance}
-            reader={reader}
-            query={question}
-          />
+      {(!!legacy || !!record.human_input_request_id) &&
+        request?.purpose !== "review" &&
+        request?.state !== "closed" && (
+          <>
+            <AssignmentQuestion
+              instance={instance}
+              reader={reader}
+              query={question}
+              request={request}
+              legacy={legacy}
+            >
+              {controls}
+            </AssignmentQuestion>
+            {instance.sharing === "shared" && (
+              <p className="text-muted-foreground text-sm">
+                {labels.share(instance.name)}
+              </p>
+            )}
+          </>
         )}
       {reports && record.outcome && (
-        <section className="border-border bg-card space-y-2 rounded-lg border p-4">
-          <h2 className="font-semibold">{pages.reports(instance.name)}</h2>
+        <section className="border-input bg-card space-y-2 rounded-xl border p-3">
+          <h2 className="text-muted-foreground text-sm font-semibold">
+            {pages.reports(instance.name)}
+          </h2>
           <p className="whitespace-pre-wrap">{record.outcome.statement}</p>
           <Sources
             sources={record.outcome.sources}
@@ -1484,16 +1661,7 @@ function WorkDetail({
                 : pages.waitsReview(reader.owner)}
             </p>
           )}
-          {record.review_state === "pending" &&
-            reader.isOwner &&
-            record.human_input_request_id && (
-              <a
-                className="control-target text-primary inline-flex items-center underline"
-                href={`/workspace/attention?request=${encodeURIComponent(record.human_input_request_id)}`}
-              >
-                {pages.attention}
-              </a>
-            )}
+          {record.review_state === "pending" && controls}
         </section>
       )}
       <section className="border-border bg-card space-y-4 rounded-xl border p-4 [&_h3]:text-sm">
@@ -1601,6 +1769,7 @@ function WorkDetail({
         </>
       )}
       <AssignmentQuestionsHistory
+        decisions={events}
         instance={instance}
         reader={reader}
         work={record.id}
@@ -1616,121 +1785,6 @@ function WorkDetail({
           empty={t.storageSpaces.empty}
         />
       </section>
-      {legacy && (
-        <p className="text-muted-foreground text-sm">{copy.unchecked}</p>
-      )}
-      {legacy && record.blocker && (
-        <p className="whitespace-pre-wrap">{record.blocker.question}</p>
-      )}
-      {manager && legacy && (
-        <label>
-          {copy.note}
-          <textarea
-            maxLength={4096}
-            className="w-full rounded border p-2"
-            disabled={disabled}
-            value={note}
-            onChange={(event) => {
-              setNote(event.target.value);
-              if (!event.target.value) setNoteBasis(null);
-              else if (!noteBasis) setNoteBasis(record);
-            }}
-          />
-        </label>
-      )}
-      {noteBasis && noteBasis.revision !== record.revision && (
-        <Button
-          variant="outline"
-          disabled={disabled}
-          onClick={() => {
-            setNote("");
-            setNoteBasis(null);
-            setAcceptanceBasis(null);
-          }}
-        >
-          {copy.resetResponse}
-        </Button>
-      )}
-      <div className="flex flex-wrap gap-2">
-        {manager && legacy && record.status === "submitted" && (
-          <Button
-            disabled={disabled || !note.trim()}
-            onClick={() => command("changes_requested")}
-          >
-            {copy.changes_requested}
-          </Button>
-        )}
-      </div>
-      {manager &&
-        !record.human_input_request_id &&
-        record.status === "submitted" &&
-        record.outcome && (
-          <>
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={acceptanceBasis?.revision === record.revision}
-                disabled={disabled}
-                onChange={(event) =>
-                  setAcceptanceBasis(event.target.checked ? record : null)
-                }
-              />
-              {copy.acceptUnchecked}
-            </label>
-            <Button
-              disabled={
-                disabled || acceptanceBasis?.revision !== record.revision
-              }
-              onClick={() =>
-                command(
-                  "accept",
-                  {
-                    outcome_id: record.outcome!.id,
-                    evidence_revision: record.outcome!.evidence_revision,
-                    basis: "outcome_statement",
-                    acknowledge_unchecked_sources: true,
-                  },
-                  acceptanceBasis ?? record,
-                )
-              }
-            >
-              {copy.accept}
-            </Button>
-          </>
-        )}
-      {!record.human_input_request_id &&
-        record.status === "blocked" &&
-        record.blocker && (
-          <>
-            <p>{copy.inputNotice(instance.name)}</p>
-            {manager && (
-              <Button
-                disabled={disabled || !note.trim()}
-                onClick={() =>
-                  command("input", {
-                    blocker_id: record.blocker!.id,
-                    blocker_revision: record.blocker!.revision,
-                  })
-                }
-              >
-                {copy.input}
-              </Button>
-            )}
-            {manager && record.blocker.kind === "decision" && (
-              <Button
-                disabled={disabled || !note.trim()}
-                onClick={() =>
-                  command("decide", {
-                    blocker_id: record.blocker!.id,
-                    blocker_revision: record.blocker!.revision,
-                  })
-                }
-              >
-                {copy.decide}
-              </Button>
-            )}
-          </>
-        )}
       {record.attempt?.conversation_readable && record.attempt.thread_id && (
         <Link
           className="control-target flex flex-col justify-center border-t py-3"

@@ -31,6 +31,8 @@ export interface WorkActivationProps {
   record: WorkRecord;
   allowed: boolean;
   hasStatus?: boolean;
+  reasonOnly?: boolean;
+  reasonFirst?: boolean;
   pending: boolean;
   unavailable?: AgentBlock | null;
   capacity?: WorkCapacity;
@@ -134,12 +136,33 @@ export function WorkActivationRefusal({
   }
   return <div role="alert">{sentence}</div>;
 }
+export function activationBlock({
+  pending,
+  instance,
+  record,
+  capacity,
+  unavailable,
+}: Pick<
+  WorkActivationProps,
+  "pending" | "instance" | "record" | "capacity" | "unavailable"
+>) {
+  return workActivationBlock({
+    pending,
+    status: instance.status,
+    execution: record.execution_available && !unavailable,
+    busy: filesBlocked(instance) || !!instance.home?.files_full,
+    reconcile: record.needs_mandate_reconciliation,
+    capacity: capacity ?? null,
+  });
+}
 export function WorkActivation({
   instance,
   reader,
   record,
   allowed,
   hasStatus,
+  reasonOnly,
+  reasonFirst,
   pending,
   unavailable,
   capacity,
@@ -160,25 +183,28 @@ export function WorkActivation({
     previousFull.current = full;
   }, [full]);
   const description = useId();
-  const blocked = workActivationBlock({
+  const blocked = activationBlock({
     pending,
-    status: instance.status,
-    execution: record.execution_available && !unavailable,
-    busy: filesBlocked(instance) || !!instance.home?.files_full,
-    reconcile: record.needs_mandate_reconciliation,
-    capacity: capacity ?? null,
+    instance,
+    record,
+    capacity,
+    unavailable,
   });
   const active =
     !!record.attempt &&
     ["starting", "running", "stopping", "uncertain"].includes(
       record.attempt.status,
     );
-  if (!allowed || active || !["open", "blocked"].includes(record.status))
+  if (
+    !allowed ||
+    active ||
+    (!reasonOnly && !["open", "blocked"].includes(record.status))
+  )
     return null;
   const name = instance.name;
   if (instance.status !== "active") {
     return (
-      <div className="bg-accent space-y-2 rounded-xl p-4">
+      <div className={reasonOnly ? "" : "bg-accent space-y-2 rounded-xl p-4"}>
         <p>
           {reader.isOwner
             ? pages.pausedOwner(name)
@@ -188,7 +214,7 @@ export function WorkActivation({
         </p>
         {reader.isOwner && (
           <Link
-            className="control-target inline-flex items-center lg:hidden"
+            className="control-target text-primary inline-flex items-center underline lg:hidden"
             href={synthURL(instance.id, { tab: "settings" })}
           >
             {pages.openSynth}
@@ -242,6 +268,22 @@ export function WorkActivation({
           : copy.workLimit.many(capacity!.max);
       break;
   }
+  const explanation = (
+    <>
+      {sentence && <div id={description}>{sentence}</div>}
+      {blocked === "capacity" && capacity && (
+        <ul>
+          {capacity.running.map((entry, index) => (
+            <CapacityLine
+              key={`${entry.instance_id}:${entry.work_id ?? index}`}
+              entry={entry}
+            />
+          ))}
+        </ul>
+      )}
+    </>
+  );
+  if (reasonOnly) return explanation;
   return (
     <div
       className={
@@ -257,6 +299,7 @@ export function WorkActivation({
         />
       )}
       {!hasStatus && !record.attempt && <p>{pages.notStarted(name)}</p>}
+      {reasonFirst && explanation}
       <Button
         className="w-full aria-disabled:opacity-50"
         disabled={disabled}
@@ -269,19 +312,9 @@ export function WorkActivation({
           activate();
         }}
       >
-        {record.attempt ? copy.resume : copy.activate}
+        {record.attempt || hasStatus ? copy.resume : copy.activate}
       </Button>
-      {sentence && <div id={description}>{sentence}</div>}
-      {blocked === "capacity" && capacity && (
-        <ul>
-          {capacity.running.map((entry, index) => (
-            <CapacityLine
-              key={`${entry.instance_id}:${entry.work_id ?? index}`}
-              entry={entry}
-            />
-          ))}
-        </ul>
-      )}
+      {!reasonFirst && explanation}
       {!blocked && free && <p role="status">{copy.workLimit.free(name)}</p>}
     </div>
   );

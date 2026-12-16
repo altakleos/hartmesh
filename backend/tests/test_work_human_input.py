@@ -427,3 +427,31 @@ async def test_failed_canonical_acceptance_rolls_back_request_closure(attention)
         )
     assert (await service.get(actor=ALICE, request_id=req["id"]))["state"] == "pending"
     assert len((await service.history(actor=ALICE, request_id=req["id"]))["events"]) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("purpose", ["information", "decision"])
+async def test_paused_synth_keeps_owner_input_but_cannot_start(attention, purpose):
+    from deerflow.agent_instances.contract import WorkRefused
+    from deerflow.agent_instances.work_execution import WorkExecution
+    from deerflow.agent_instances.work_execution_contract import ActivateWork
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+
+    service, instance, work, sf = attention
+    target = dict(actor=BOB, instance_id=instance.id, work_id=work["id"])
+    body = CreateRequest(operation_id=operation(), expected_work_revision=1, expected_assignment_revision=1, purpose=purpose, question="Which guide?", reason="Select a guide", expected_response="A guide name")
+    req = await service.create(**target, request=body)
+    async with sf() as session, session.begin():
+        (await session.get(AgentInstanceRow, instance.id)).status = "suspended"
+    if purpose == "information":
+        result = await service.respond(actor=BOB, request_id=req["id"], request=reply(req))
+        assert result["state"] == "answered"
+    else:
+        current = await service.work.get(**target)
+        basis = dict(id=req["id"], revision=req["revision"], request_revision=req["request_revision"], response_ids=[])
+        result = await service.work.command(**target, request=command(current, "decide", blocker_id=req["basis_id"], blocker_revision=req["basis_revision"], note="Use the latest guide", request_basis=basis))
+        assert result["status"] == "open"
+    current = await service.work.get(**target)
+    with pytest.raises(WorkRefused) as refused:
+        await WorkExecution(service.work).require_startable(**target, request=ActivateWork(operation_id=operation(), expected_revision=current["revision"], expected_assignment_revision=current["assignment_revision"]))
+    assert refused.value.reason == "agent-not-active"
