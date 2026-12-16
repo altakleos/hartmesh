@@ -583,3 +583,25 @@ test("preview records are refreshed when the open catalogue changes", async ({
     page.getByRole("dialog", { name: "Choose a theme" }).getByRole("status"),
   ).toContainText("Sample Full 2");
 });
+
+test("Undo preserves a known choice even when its record could not be read", async ({
+  page,
+}) => {
+  const { writes } = await setup(page, "sample-night");
+  await page.route("**/api/v1/themes/sample-night", (r) =>
+    r.fulfill({ status: 500 }),
+  );
+  await page.goto(path);
+  await pressControl(
+    page,
+    page.getByRole("button", { name: "Choose a theme" }),
+  );
+  const dialog = page.getByRole("dialog", { name: "Choose a theme" });
+  await pressControl(page, dialog.getByRole("button", { name: "Sample Full" }));
+  await pressControl(page, dialog.getByRole("button", { name: "Undo" }));
+  await expect.poll(() => writes).toEqual(["sample-full", "sample-night"]);
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByText("The theme you chose before is not offered any more."),
+  ).toHaveCount(0);
+});

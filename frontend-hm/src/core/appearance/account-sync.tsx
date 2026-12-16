@@ -17,9 +17,9 @@ const RETRY_MS = 5000;
 const writesByOwner = new Map<string, Promise<Response>>();
 
 export function ThemeAccountSync({ owner }: { owner?: string }) {
-  const { restore, session, list } = useNamedThemeState() ?? {};
+  const { restore, session, list, setDesired } = useNamedThemeState() ?? {};
   useEffect(() => {
-    if (!owner || !restore || !session || !list) return;
+    if (!owner || !restore || !session || !list || !setDesired) return;
     session(true);
     const abort = new AbortController();
     const { signal } = abort;
@@ -51,6 +51,7 @@ export function ThemeAccountSync({ owner }: { owner?: string }) {
         }
         const id = validId(selection) ? selection : null;
         if (ticket !== serial || signal.aborted) return;
+        setDesired(id);
         let record = await loadRecord(id ?? "default", signal);
         const missing = !!id && !record;
         if (missing) record = await loadRecord("default", signal);
@@ -81,7 +82,7 @@ export function ThemeAccountSync({ owner }: { owner?: string }) {
       window.removeEventListener("focus", refresh);
       session(false);
     };
-  }, [owner, restore, session, list]);
+  }, [owner, restore, session, list, setDesired]);
   useEffect(() => {
     if (!owner || !restore) return;
     const account = owner;

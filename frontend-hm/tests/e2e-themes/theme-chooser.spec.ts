@@ -474,6 +474,7 @@ test("keeps an offline selection and sends it when the preferences route returns
     "true",
   );
   expect(changes).toEqual([]);
+  await expect(chooser.getByRole("button", { name: "Undo" })).toHaveCount(0);
   await page.reload();
   await expect(page.getByText("Sample Plain 1", { exact: true })).toBeVisible();
   available = true;

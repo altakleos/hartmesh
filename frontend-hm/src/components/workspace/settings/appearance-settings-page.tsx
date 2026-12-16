@@ -78,7 +78,9 @@ export function AppearanceSettingsPage() {
               desired={desired}
               current={current ?? null}
               version={version}
-              choose={(record, id) => choose(record, user?.id, id)}
+              choose={(record, id, wasMissing) =>
+                choose(record, user?.id, id, wasMissing)
+              }
               onClose={() => setChooserOpen(false)}
               opener={opener}
             />

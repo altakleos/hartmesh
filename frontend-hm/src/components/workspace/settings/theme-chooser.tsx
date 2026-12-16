@@ -135,7 +135,11 @@ export function ThemeChooser({
   desired?: string | null;
   current: AppearanceRecord | null;
   version: ThemeGround;
-  choose: (record: AppearanceRecord | null, id?: string | null) => void;
+  choose: (
+    record: AppearanceRecord | null,
+    id?: string | null,
+    wasMissing?: boolean,
+  ) => void;
   onClose: () => void;
   opener: RefObject<HTMLButtonElement | null>;
 }) {
@@ -144,6 +148,7 @@ export function ThemeChooser({
   const lang = locale === "zh-CN" ? "zh" : "en";
   const [original] = useState(current);
   const [originalId] = useState(desired);
+  const [wasMissing] = useState(missing);
   const [categoryId, setCategoryId] = useState(
     current?.category ?? catalogue.categories[0]!.id,
   );
@@ -202,7 +207,7 @@ export function ThemeChooser({
       return;
     }
     setFocusCard(null);
-    setHasChanged(true);
+    setHasChanged(originalId !== undefined);
     choose(record);
   }
   const selected = useRef<HTMLButtonElement>(null);
@@ -352,7 +357,7 @@ export function ThemeChooser({
               onClick={() => {
                 turn.current++;
                 fail("");
-                choose(original, originalId);
+                choose(original, originalId, wasMissing);
                 setCategoryId(
                   original?.category ?? catalogue.categories[0]!.id,
                 );

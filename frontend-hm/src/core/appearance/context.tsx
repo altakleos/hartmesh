@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from "react";
 
-import type { Catalogue } from "./installed";
+import { validId, type Catalogue } from "./installed";
 import type { AppearanceRecord } from "./paint";
 import {
   THEME_STORAGE_KEY,
@@ -40,11 +40,14 @@ type NamedThemeState = {
   record: AppearanceRecord | null;
   catalogue: Catalogue | null;
   missing: boolean;
-  desired: string | null;
+  // Undefined means a read failed. Null is a confirmed default.
+  desired: string | null | undefined;
+  setDesired: (id: string | null) => void;
   choose: (
     record: AppearanceRecord | null,
     owner?: string,
     id?: string | null,
+    wasMissing?: boolean,
   ) => void;
   restore: (
     record: AppearanceRecord | null,
@@ -64,7 +67,7 @@ export function NamedThemeProvider({ children }: { children: ReactNode }) {
       JSON.stringify(previous) === JSON.stringify(data) ? previous : data,
     );
   }, []);
-  const [desired, setDesired] = useState<string | null>(null);
+  const [desired, setDesired] = useState<string | null>();
   const [missing, setMissing] = useState(false);
   const restore = useCallback(
     (value: AppearanceRecord | null, id: string | null, missing: boolean) => {
@@ -82,7 +85,7 @@ export function NamedThemeProvider({ children }: { children: ReactNode }) {
     if (!app) return;
     app.show(app.current, undefined, signedIn);
     setCatalogue(null);
-    setDesired(null);
+    setDesired(undefined);
     setMissing(false);
   }, []);
   const choose = useCallback(
@@ -90,8 +93,9 @@ export function NamedThemeProvider({ children }: { children: ReactNode }) {
       value: AppearanceRecord | null,
       owner?: string,
       id = value?.id ?? null,
+      wasMissing = false,
     ) => {
-      restore(value, id, !!id && value?.id !== id);
+      restore(value, id, wasMissing);
       if (owner) {
         rememberPendingTheme(owner, id ?? "");
         window.dispatchEvent(new Event(THEME_SELECTED));
@@ -119,8 +123,10 @@ export function NamedThemeProvider({ children }: { children: ReactNode }) {
       const app = window.appearance;
       const record = app.show(app.read());
       setRecord(record);
-      setDesired(record?.id ?? null);
-      setMissing(false);
+      const saved = readThemePreference(THEME_STORAGE_KEY);
+      const id = validId(saved) ? saved : null;
+      setDesired(id);
+      setMissing(!!id && id !== record?.id);
     }
     window.addEventListener("storage", load);
     return () => window.removeEventListener("storage", load);
@@ -132,6 +138,7 @@ export function NamedThemeProvider({ children }: { children: ReactNode }) {
         catalogue,
         missing,
         desired,
+        setDesired,
         restore,
         session,
         list,
