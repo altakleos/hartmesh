@@ -255,7 +255,11 @@ access plus run/agent ceilings and names no conversation. Preserve the activatio
 identity across unknown replies; receipt recovery never changes the bound thread.
 Unresolved attempts prohibit replacement. Polling preserves captured draft/review
 bases. Candidate reports are separate from submitted outcomes; a response starts no
-run. Work Stop captures its attempt/revisions; guarded retries never stop a replacement.
+run. Assignment forms send the full response ID set for decisions and acceptance.
+Only a combined action activates after confirmation. Retry the captured operation
+on an unknown result. Keep unsent answer text per tab, user and work, with the
+question ID so changing questions resets the choice and warns without losing text.
+Work Stop captures its attempt/revisions; guarded retries never stop a replacement.
 Stopping/uncertain recovery stays collapsed under Advanced and requires exact
 completed containment receipts and the owner. Work and Attention open a source through the
 route of its place with its exact path. Questions and replies remain available during

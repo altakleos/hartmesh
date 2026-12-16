@@ -1,11 +1,11 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import Link from "next/link";
 import { useId } from "react";
 
 import { Button } from "@/components/ui/button";
 import { ActorName } from "@/components/workspace/actor-name";
+import type { WorkEvent, WorkRecord } from "@/core/agent-instances/api";
 import { assignmentTime } from "@/core/agent-instances/dates";
 import type { RefusalReader } from "@/core/agent-instances/refusals";
 import type { SynthDetail } from "@/core/agent-instances/synths";
@@ -29,6 +29,7 @@ export function useAssignmentQuestion(
     queryKey: [...queryKey, "assignment-question", requestId],
     queryFn: ({ signal }) => getInput(requestId!, signal),
     enabled: !!requestId,
+    placeholderData: (previous) => (requestId ? previous : undefined),
     retry: false,
     refetchInterval: 3000,
   });
@@ -38,7 +39,13 @@ export function AssignmentQuestion({
   instance,
   reader,
   query,
+  request,
+  children,
+  legacy,
 }: {
+  request?: InputRequest;
+  children: React.ReactNode;
+  legacy?: WorkRecord["blocker"];
   instance: SynthDetail;
   reader: RefusalReader;
   query: ReturnType<typeof useAssignmentQuestion>;
@@ -46,20 +53,24 @@ export function AssignmentQuestion({
   const { t, locale } = useI18n();
   const copy = assignmentPagesTranslations(locale);
   const heading = useId();
-  const request = query.data;
+
   if (request?.purpose === "review") return null;
-  const decision = request?.purpose === "decision";
+  const decision = (request?.purpose ?? legacy?.kind) === "decision";
   return (
     <section
       aria-labelledby={heading}
-      className="border-border bg-card space-y-3 rounded-lg border p-4 wrap-anywhere"
+      className="border-input bg-card space-y-3 rounded-xl border p-3 wrap-anywhere"
     >
-      <h2 id={heading} className="font-semibold">
+      <h2 id={heading} className="text-muted-foreground text-sm font-semibold">
         {decision
           ? copy.decisionBy(instance.name)
           : copy.askedBy(instance.name)}
       </h2>
-      {query.isPending ? (
+      {legacy ? (
+        <h3 className="text-lg leading-snug font-semibold">
+          {legacy.question}
+        </h3>
+      ) : query.isPending ? (
         <p role="status">{t.common.loading}</p>
       ) : query.isError ? (
         <div className="space-y-2">
@@ -70,22 +81,26 @@ export function AssignmentQuestion({
         </div>
       ) : request ? (
         <>
-          <h3 className="font-semibold whitespace-pre-wrap">
+          <h3 className="-mt-2 text-lg leading-snug font-semibold whitespace-pre-wrap">
             {request.question}
           </h3>
           {request.reason && (
             <div>
-              <h4 className="font-medium">{copy.reason}</h4>
+              <h4 className="text-muted-foreground text-sm font-semibold">
+                {copy.reason}
+              </h4>
               <p className="whitespace-pre-wrap">{request.reason}</p>
             </div>
           )}
           {request.expected_response && (
             <div>
-              <h4 className="font-medium">{copy.expected}</h4>
+              <h4 className="text-muted-foreground text-sm font-semibold">
+                {copy.expected}
+              </h4>
               <p className="whitespace-pre-wrap">{request.expected_response}</p>
             </div>
           )}
-          {decision && request.choices.length > 0 && (
+          {decision && !reader.isOwner && request.choices.length > 0 && (
             <ul className="list-disc space-y-1 ps-5">
               {request.choices.map((choice, index) => (
                 <li key={index}>{choice}</li>
@@ -97,22 +112,16 @@ export function AssignmentQuestion({
             instance={instance}
             reader={reader}
           />
-          {reader.isOwner ? (
-            <Link
-              className="control-target text-primary inline-flex items-center underline"
-              href={`/workspace/attention?request=${encodeURIComponent(request.id)}`}
-            >
-              {copy.attention}
-            </Link>
-          ) : reader.owner === null ? null : (
-            <p className="text-muted-foreground">
-              {decision
-                ? copy.onlyDecide(reader.owner)
-                : copy.onlyAnswer(reader.owner)}
-            </p>
-          )}
         </>
       ) : null}
+      {children}
+      {!reader.isOwner && reader.owner !== null && (
+        <p className="text-muted-foreground">
+          {decision
+            ? copy.onlyDecide(reader.owner)
+            : copy.onlyAnswer(reader.owner)}
+        </p>
+      )}
     </section>
   );
 }
@@ -143,11 +152,13 @@ export function AssignmentQuestionsHistory({
   instance,
   reader,
   work,
+  decisions,
   queryKey,
 }: {
   instance: SynthDetail;
   reader: RefusalReader;
   work: string;
+  decisions: WorkEvent[];
   queryKey: unknown[];
 }) {
   const { t, locale } = useI18n();
@@ -175,6 +186,11 @@ export function AssignmentQuestionsHistory({
       )}
       {history.data?.map((request) => (
         <ClosedQuestion
+          decision={decisions.find(
+            (e) =>
+              e.action === "decide" &&
+              e.record.blocker?.id === request.basis_id,
+          )}
           key={request.id}
           request={request}
           queryKey={queryKey}
@@ -187,12 +203,14 @@ export function AssignmentQuestionsHistory({
 }
 
 function ClosedQuestion({
+  decision,
   request,
   queryKey,
   instance,
   reader,
 }: {
   request: InputRequest;
+  decision?: WorkEvent;
   queryKey: unknown[];
   instance: SynthDetail;
   reader: RefusalReader;
@@ -217,7 +235,9 @@ function ClosedQuestion({
           {assignmentTime(request.updated_at, locale)}
         </time>
       </p>
-      <h3 className="font-semibold whitespace-pre-wrap">{request.question}</h3>
+      <h3 className="-mt-2 text-lg leading-snug font-semibold whitespace-pre-wrap">
+        {request.question}
+      </h3>
       {responses.isPending && <p role="status">{t.common.loading}</p>}
       {responses.isError && (
         <div className="space-y-2">
@@ -240,6 +260,7 @@ function ClosedQuestion({
           />
         </div>
       ))}
+      {decision?.note && <p className="whitespace-pre-wrap">{decision.note}</p>}
     </article>
   );
 }

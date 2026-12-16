@@ -282,6 +282,13 @@ from the synth's library. To change an assignment, open its page and choose
 can check whether the assignment still fits. The confirmation shows the local
 date of the change when the service recorded it.
 
+On the assignment page, owners can answer questions with a choice, text or a
+file from the synth, record a decision, and review a report. **Save only** leaves
+the work waiting. **Save and resume** starts a separate run after the answer is
+confirmed. Decisions and requests for changes offer the same choice when work
+can start. Everyone with access can read saved answers. Only unsent answer text
+is kept in the current browser tab, separately for each account and assignment.
+
 A reviewer’s request-for-changes note stays in later attempts’ context until the
 result is accepted or the assignment is cancelled or reopened.
 In an agent bot, Start on an assignment awaiting review opens the current full

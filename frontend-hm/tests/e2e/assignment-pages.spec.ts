@@ -788,3 +788,440 @@ test("saving from the bottom of the desktop form reveals confirmation and start"
     page.getByRole("button", { name: "Work on this" }),
   ).toBeInViewport({ ratio: 1 });
 });
+
+async function waitingAssignment(
+  page: Page,
+  purpose: "information" | "decision" | "review",
+  long = false,
+) {
+  const { records, synth } = await prepareAssignments(page);
+  const item = records[0]!;
+  const id = "d".repeat(32);
+  const now = "2026-02-15T21:05:00Z";
+  const question = {
+    id,
+    work_id: item.id,
+    instance_id: synth.id,
+    purpose,
+    question: long ? "Q".repeat(4000) : "Which district?",
+    reason: "Two districts have stores.",
+    expected_response: "A district name.",
+    state: "pending",
+    choices: long ? ["V".repeat(200)] : ["North", "South"],
+    sources: [],
+    revision: 2,
+    request_revision: 1,
+    assignment_revision: item.assignment_revision,
+    basis_id: "basis",
+    basis_revision: 1,
+    updated_at: now,
+  };
+  if (long) synth.name = "N".repeat(79);
+  const report = long
+    ? "word ".repeat(384) + "x".repeat(80)
+    : "Stock was checked. ".repeat(12).slice(0, 220);
+  const file = {
+    kind: "space_file",
+    space_id: synth.home_id,
+    path: "library/" + (long ? "x".repeat(106) : "stock") + ".csv",
+  };
+  Object.assign(item, {
+    human_input_request_id: id,
+    ...(purpose === "review"
+      ? {
+          status: "submitted",
+          review_state: "pending",
+          outcome: {
+            id: "report",
+            statement: report,
+            sources: [file],
+            evidence_revision: 1,
+          },
+        }
+      : {
+          status: "blocked",
+          blocker: {
+            id: "basis",
+            kind: purpose,
+            revision: 1,
+            question: question.question,
+          },
+        }),
+  });
+  const responses: Record<string, unknown>[] = [];
+  const events: Record<string, unknown>[] = [];
+  const calls: string[] = [];
+  await page.route("**/api/human-input**", (r) => {
+    if (r.request().url().includes("/responses")) {
+      if (r.request().method() === "POST") {
+        const body = r.request().postDataJSON() as Record<string, unknown>;
+        calls.push("answer");
+        responses.push({
+          sources: [],
+          ...body,
+          id: "answer",
+          actor_id: "default",
+          created_at: now,
+        });
+        if (body.disposition !== "cannot_provide") question.state = "answered";
+        item.revision++;
+        question.revision++;
+        return r.fulfill({ json: question });
+      }
+      return r.fulfill({ json: { responses, has_more: false } });
+    }
+    return r.fulfill({
+      json: r.request().url().includes(id)
+        ? question
+        : {
+            requests: question.state === "closed" ? [question] : [],
+            has_more: false,
+          },
+    });
+  });
+  await page.route("**/work/*/history?**", (r) =>
+    r.fulfill({ json: { events } }),
+  );
+  await page.route("**/work/*/commands", (r) => {
+    const body = r.request().postDataJSON() as {
+      action: string;
+      note?: string;
+      request_basis?: { response_ids: string[] };
+    };
+    calls.push(body.action);
+    if (body.action !== "changes_requested")
+      expect(body.request_basis?.response_ids).toEqual(
+        responses.map((v) => v.id),
+      );
+    question.state = "closed";
+    Object.assign(item, {
+      human_input_request_id: null,
+      status: "open",
+      revision: item.revision + 1,
+    });
+    if (body.action === "accept")
+      Object.assign(item, {
+        status: "completed",
+        review_state: "accepted",
+        review: { actor_id: "default", accepted_at: now },
+      });
+    if (body.action === "changes_requested")
+      Object.assign(item, { review_state: "none", outcome: null });
+    events.unshift({
+      ...body,
+      id: "event",
+      actor_id: "default",
+      record: { ...item },
+      created_at: now,
+    });
+    return r.fulfill({ json: item });
+  });
+  await page.route("**/work/*/activate", (r) => {
+    const body = r.request().postDataJSON() as { expected_revision: number };
+    expect(body.expected_revision).toBe(item.revision);
+    calls.push("start");
+    Object.assign(item, {
+      attempt: {
+        ...workRecord().attempt,
+        requester_id: "default",
+        started_at: now,
+      },
+    });
+    return r.fulfill({ json: item });
+  });
+  return {
+    calls,
+    responses,
+    events,
+    question,
+    report,
+    item,
+    synth,
+    visit: () => page.goto(assignmentList + "&work=" + item.id),
+  };
+}
+const actButton = (page: Page, name: string) =>
+  page.getByRole("button", { name, exact: true });
+async function enter(page: Page, target: Locator, key = "Enter") {
+  await expect(target).toBeVisible();
+  await target.evaluate((e) =>
+    (e as HTMLElement).focus({ preventScroll: true }),
+  );
+  await page.keyboard.press(key);
+}
+for (const resume of [true, false]) {
+  test(`an owner answers with a choice and ${resume ? "resumes" : "saves only"} @phone`, async ({
+    page,
+  }) => {
+    const { calls, responses, visit } = await waitingAssignment(
+      page,
+      "information",
+    );
+    await visit();
+    const box = page.getByRole("textbox", {
+      name: "Add something (you can leave it empty)",
+    });
+    await expect(box).toBeVisible();
+    for (const label of [
+      "Which district?",
+      "Why it is needed",
+      "What is wanted",
+      "Choose one",
+      "Everyone Inventory clerk is shared with can read questions and answers.",
+    ])
+      await expect(page.getByText(label, { exact: true })).toBeVisible();
+    for (const name of [
+      "Add a file",
+      "Save and resume",
+      "Save only",
+      "I can’t answer",
+    ])
+      await expect(actButton(page, name)).toBeVisible();
+    await expect(page.locator('article a[href*="attention"]')).toHaveCount(0);
+    const save = actButton(page, resume ? "Save and resume" : "Save only");
+    await enter(page, save);
+    await expect(box).toBeFocused();
+    await expect(box).toHaveAttribute("aria-invalid", "true");
+    await expect(
+      page.getByText("Type an answer, choose one or add a file."),
+    ).toBeVisible();
+    await enter(page, page.getByRole("radio", { name: "North" }), "Space");
+    await enter(page, save);
+    const status = page.locator("[data-assignment-status]");
+    await expect(status).toContainText(
+      resume
+        ? "It will read your answer."
+        : "Your answer is saved. Inventory clerk has not picked this up yet.",
+    );
+    await expect(status).toBeFocused();
+    await expect(actButton(page, resume ? "Stop" : "Resume")).toBeVisible();
+    await expect(box).toHaveCount(0);
+    await expect(page.getByText(/^You answered,/)).toBeVisible();
+    expect(calls).toEqual(resume ? ["answer", "start"] : ["answer"]);
+    expect(responses[0]?.choice).toBe("North");
+  });
+  test(`a decision includes a note and ${resume ? "resumes" : "waits"} @phone`, async ({
+    page,
+  }) => {
+    const { calls, events, visit } = await waitingAssignment(page, "decision");
+    await visit();
+    const decide = actButton(
+      page,
+      resume ? "Decide and resume" : "Decide only",
+    );
+    await enter(page, decide);
+    await expect(page.getByRole("radio", { name: "North" })).toBeFocused();
+    await expect(
+      page.getByText(
+        "Choose one, or choose Something else and write your decision.",
+      ),
+    ).toBeVisible();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    const field = page.getByRole("textbox", {
+      name: "Your decision, in your words",
+    });
+    await enter(page, decide);
+    await expect(field).toBeFocused();
+    await page.keyboard.type("Both");
+    await page.keyboard.press("Tab");
+    await expect(
+      page.getByRole("textbox", { name: /A note with/ }),
+    ).toBeFocused();
+    await page.keyboard.type("In order");
+    await enter(page, decide);
+    await expect(
+      page.getByText("Both In order", { exact: true }),
+    ).toBeVisible();
+    if (!resume)
+      await expect(page.locator("[data-assignment-status]")).toHaveText(
+        /You decided: “Both”. Inventory clerk has not continued yet./,
+      );
+    expect(events[0]?.note).toBe("Both\n\nIn order");
+    expect(calls).toEqual(resume ? ["decide", "start"] : ["decide"]);
+  });
+  test(`asking for changes and ${resume ? "resuming" : "waiting"} @phone`, async ({
+    page,
+  }) => {
+    const { calls, visit } = await waitingAssignment(page, "review");
+    await visit();
+    const trigger = actButton(page, "Request changes");
+    await enter(page, trigger);
+    const field = page.getByRole("textbox", { name: "What should change?" });
+    await expect(field).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+    await enter(page, trigger);
+    const send = actButton(page, resume ? "Send and resume" : "Send only");
+    await enter(page, send);
+    await expect(page.getByText("Say what should change.")).toBeVisible();
+    await expect(field).toBeFocused();
+    await page.keyboard.type("Add totals");
+    await enter(page, send);
+    await expect(page.getByText("Inventory clerk reports")).toHaveCount(0);
+    if (!resume)
+      await expect(page.locator("[data-assignment-status]")).toContainText(
+        "Changes requested: “Add totals”. Inventory clerk has not started on them.",
+      );
+    expect(calls).toEqual(
+      resume ? ["changes_requested", "start"] : ["changes_requested"],
+    );
+  });
+}
+test("a reason leaves the question open @phone", async ({ page }) => {
+  const { calls, question, visit } = await waitingAssignment(
+    page,
+    "information",
+  );
+  question.choices = [];
+  await visit();
+  const field = page.getByRole("textbox", { name: "Your answer" });
+  await enter(page, actButton(page, "Save only"));
+  await expect(field).toBeFocused();
+  await expect(page.getByText("Type an answer or add a file.")).toBeVisible();
+  const trigger = actButton(page, "I can’t answer");
+  for (const close of ["Escape", "Cancel", "Save"]) {
+    await enter(page, trigger);
+    const why = page.getByRole("textbox", { name: "In a few words, why?" });
+    await expect(why).toBeFocused();
+    if (close === "Escape") await page.keyboard.press("Escape");
+    else await enter(page, actButton(page, close));
+    if (close !== "Save") await expect(trigger).toBeFocused();
+  }
+  await expect(page.getByText("Write a few words.")).toBeVisible();
+  await page.keyboard.type("Need the map");
+  await enter(page, actButton(page, "Save"));
+  await expect(page.locator("[data-assignment-status]")).toContainText(
+    "Noted. The question stays open.",
+  );
+  await expect(page.getByText("Need the map")).toBeVisible();
+  await expect(field).toBeVisible();
+  await expect(trigger).toHaveCount(0);
+  expect(calls).toEqual(["answer"]);
+});
+test("accepting a report requires reading acknowledgement on the first screen @phone", async ({
+  page,
+}) => {
+  const { visit, calls } = await waitingAssignment(page, "review");
+  await visit();
+  const accept = actButton(page, "Accept");
+  await expect(accept).toBeEnabled();
+  await page.evaluate(() => document.fonts.ready);
+  await expect(accept).toBeInViewport({ ratio: 1 });
+  await touch(page, accept);
+  const tick = page.getByRole("checkbox", { name: /I have read this report/ });
+  await expect(tick).toBeFocused();
+  await expect(page.getByText("Tick the box to accept.")).toBeVisible();
+  await page.keyboard.press("Space");
+  await enter(page, accept);
+  const status = page.locator("[data-assignment-status]");
+  await expect(status).toContainText(/Done. Accepted by you,/i);
+  await expect(status).toBeFocused();
+  expect(calls).toEqual(["accept"]);
+});
+
+for (const kind of ["information", "decision", "review"] as const) {
+  test(`long ${kind} text wraps and sheet targets fit @phone`, async ({
+    page,
+  }) => {
+    const data = await waitingAssignment(page, kind, true);
+    data.item.creator_id = "staff";
+    await page.route("**/api/v1/auth/users?**", (r) =>
+      r.fulfill({
+        json: {
+          users: [
+            {
+              id: "staff",
+              name: null,
+              email: "a".repeat(59) + "@example.test",
+              active: true,
+            },
+          ],
+        },
+      }),
+    );
+    await data.visit();
+    const trigger = actButton(
+      page,
+      kind === "review"
+        ? "Request changes"
+        : kind === "decision"
+          ? "Decide only"
+          : "I can’t answer",
+    );
+    await expect(trigger).toBeEnabled();
+    const check = async (selector: string) => {
+      const defects = await page
+        .locator(selector)
+        .first()
+        .evaluate((root) => {
+          const results: string[] = [];
+          if (
+            root.scrollWidth > root.clientWidth + 1 ||
+            document.documentElement.scrollWidth > innerWidth
+          )
+            results.push("width");
+          const size = matchMedia("(pointer: coarse)").matches ? 44 : 36;
+          for (const control of root.querySelectorAll(
+            "textarea, input,button",
+          )) {
+            const target = control.matches(
+              "input[type=checkbox],input[type=radio]",
+            )
+              ? (control.closest("label") ?? control)
+              : control;
+            const rect = target.getBoundingClientRect();
+            if (!rect.width) continue;
+            if (
+              rect.width < size - 0.5 ||
+              rect.height < size - 0.5 ||
+              rect.left < 0 ||
+              rect.right > innerWidth
+            )
+              results.push(control.outerHTML.slice(0, 120));
+          }
+          return results;
+        });
+      expect(defects).toEqual([]);
+    };
+    await check("article");
+    if (kind !== "decision") {
+      await enter(page, trigger);
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await check('[role="dialog"]');
+      await page.keyboard.press("Escape");
+      await expect(trigger).toBeFocused();
+    }
+  });
+}
+
+for (const kind of ["decision", "review"] as const) {
+  test(`an earlier reply is visible and part of the ${kind} command @phone`, async ({
+    page,
+  }) => {
+    const { responses, calls, visit } = await waitingAssignment(page, kind);
+    responses.push({
+      id: "one",
+      actor_id: "default",
+      created_at: "2026-01-02T00:00:00Z",
+      text: "Checked both districts",
+      sources: [],
+    });
+    await visit();
+    await expect(page.getByText("Checked both districts")).toBeVisible();
+    if (kind === "decision") {
+      await enter(page, page.getByRole("radio", { name: "North" }), "Space");
+      await enter(page, actButton(page, "Decide only"));
+    } else {
+      await enter(
+        page,
+        page.getByRole("checkbox", { name: /I have read/ }),
+        "Space",
+      );
+      await enter(page, actButton(page, "Accept"));
+    }
+    await expect
+      .poll(() => calls)
+      .toEqual([kind === "decision" ? "decide" : "accept"]);
+  });
+}
