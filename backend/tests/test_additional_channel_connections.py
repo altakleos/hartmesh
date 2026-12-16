@@ -88,12 +88,12 @@ def test_pending_connect_code_is_none_when_connections_disabled():
     assert channel._pending_connect_code("@bot /connect abc123") is None
 
 
-async def _make_repo(tmp_path, name: str):
+async def _make_repo(tmp_path, name: str, *, cipher=None):
     from deerflow.persistence.channel_connections import ChannelConnectionRepository
     from deerflow.persistence.engine import get_session_factory, init_engine
 
     await init_engine("sqlite", url=f"sqlite+aiosqlite:///{tmp_path / f'{name}.db'}", sqlite_dir=str(tmp_path))
-    return ChannelConnectionRepository(get_session_factory())
+    return ChannelConnectionRepository(get_session_factory(), cipher=cipher)
 
 
 async def _seed_state(repo, provider: str, state: str, owner_user_id: str = "deerflow-user-1", *, metadata=None) -> None:
@@ -249,9 +249,10 @@ def test_wechat_connect_command_binds_identity(tmp_path):
     import anyio
 
     from app.channels.wechat import WechatChannel
+    from deerflow.persistence.channel_connections import ChannelCredentialCipher
 
     async def go():
-        repo = await _make_repo(tmp_path, "wechat")
+        repo = await _make_repo(tmp_path, "wechat", cipher=ChannelCredentialCipher.from_key("test-only-key"))
         state = "wechat-bind-code"
         await _seed_state(repo, "wechat", state)
         channel = WechatChannel(
@@ -259,7 +260,6 @@ def test_wechat_connect_command_binds_identity(tmp_path):
             config={"bot_token": "token", "connection_repo": repo},
         )
         channel._send_connection_reply = AsyncMock()
-        channel._remember_notification_context = AsyncMock()
 
         message = {
             "message_type": 1,
@@ -276,13 +276,15 @@ def test_wechat_connect_command_binds_identity(tmp_path):
         assert await repo.get_binding_connection_id(owner_user_id="deerflow-user-1", provider="wechat", attempt_id=repo.hash_state(state)) == connections[0]["id"]
         assert connections[0]["external_account_id"] == "wx-user-1"
         assert connections[0]["workspace_id"] == "wx-user-1"
+        credentials = await repo.get_credentials(connections[0]["id"])
+        assert credentials["extra"]["wechat_notification_context"]["context_token"] == "ctx-1"
         channel._send_connection_reply.assert_awaited_once_with("wx-user-1", "ctx-1", "WeChat connected to DeerFlow.")
         await channel._handle_update(message)
         channel._send_connection_reply.assert_awaited_with("wx-user-1", "ctx-1", "WeChat connection request was already processed.")
         assert await repo.disconnect_connection(connection_id=connections[0]["id"], owner_user_id="deerflow-user-1")
         await channel._handle_update(message)
         channel._send_connection_reply.assert_awaited_with("wx-user-1", "ctx-1", "WeChat connection code is invalid or expired.")
-        channel._remember_notification_context.assert_awaited_once()
+        assert await repo.get_credentials(connections[0]["id"]) is None
         assert (await repo.list_connections("deerflow-user-1"))[0]["status"] == "revoked"
         await close_engine()
 

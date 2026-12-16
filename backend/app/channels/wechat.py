@@ -470,6 +470,9 @@ class WechatChannel(Channel):
             raise RuntimeError("WeChat notification identity is no longer connected")
         return connection
 
+    def _notification_context(self, chat_id: str, context_token: str) -> dict[str, Any]:
+        return {"wechat_notification_context": {"chat_id": chat_id, "context_token": context_token, "bot_token_sha256": hashlib.sha256(self._bot_token.encode()).hexdigest()}}
+
     async def _remember_notification_context(self, *, connection_id: str, owner_user_id: str, chat_id: str, context_token: str) -> None:
         if not context_token or not self._bot_token:
             return
@@ -480,7 +483,7 @@ class WechatChannel(Channel):
                 provider=self.name,
                 external_account_id=chat_id,
                 workspace_id=chat_id,
-                extra={"wechat_notification_context": {"chat_id": chat_id, "context_token": context_token, "bot_token_sha256": hashlib.sha256(self._bot_token.encode()).hexdigest()}},
+                extra=self._notification_context(chat_id, context_token),
             )
         except Exception as exc:
             # A context write failure must not drop an otherwise valid chat turn.
@@ -799,7 +802,8 @@ class WechatChannel(Channel):
             return
 
         text = self._extract_text(raw_message)
-        context_token = str(raw_message.get("context_token") or "").strip()
+        raw_context = raw_message.get("context_token")
+        context_token = raw_context.strip() if isinstance(raw_context, str) else ""
         message_id = str(raw_message.get("message_id") or raw_message.get("msg_id") or "").strip()
 
         # Handle the connect code before applying allowed_users so a browser-initiated
@@ -872,36 +876,43 @@ class WechatChannel(Channel):
         if self._connection_repo is None or not code:
             return False
 
+        if not context_token.strip() or not self._bot_token:
+            # We cannot route a reply or restore notifications from this event.
+            return True
         if not chat_id:
             await self._send_connection_reply(chat_id, context_token, await self._connect_reply_text("incomplete"))
             return True
 
-        confirmation = await self._connection_repo.confirm_binding(
-            provider="wechat",
-            state=code,
-            external_account_id=chat_id,
-            workspace_id=chat_id,
-            platform_event_id=message_id or None,
-        )
-        if confirmation is None:
-            text = await self._connect_reply_text("invalid_code")
+        try:
+            confirmation = await self._connection_repo.confirm_binding(
+                provider="wechat",
+                state=code,
+                external_account_id=chat_id,
+                workspace_id=chat_id,
+                platform_event_id=message_id or None,
+                credential_extra=self._notification_context(chat_id, context_token),
+            )
+        except Exception as exc:
+            logger.warning("[WeChat] connection confirmation failed: %s", type(exc).__name__)
+            text = await self._connect_reply_text("incomplete")
         else:
-            if not confirmation.replayed:
-                await self._remember_notification_context(connection_id=confirmation.connection_id, owner_user_id=confirmation.owner_user_id, chat_id=chat_id, context_token=context_token)
-            text = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id)
+            if confirmation is None:
+                text = await self._connect_reply_text("invalid_code")
+            else:
+                text = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id)
         await self._send_connection_reply(chat_id, context_token, text)
         return True
 
     async def _send_connection_reply(self, chat_id: str, context_token: str, text: str) -> None:
         if not context_token:
             return
-        await self._send_text_message(
-            chat_id=chat_id,
-            context_token=context_token,
-            text=text,
-            client_id_prefix="deerflow-connect",
-            max_retries=1,
-        )
+        payload = self._text_message_payload(chat_id=chat_id, context_token=context_token, text=text, client_id_prefix="deerflow-connect")
+        try:
+            data = await self._request_json("/ilink/bot/sendmessage", payload)
+            self._ensure_success(data, "sendmessage")
+        except Exception:
+            # The provider may echo the private token. Keep it out of poller logs.
+            raise RuntimeError("WeChat connection reply failed") from None
 
     async def _ensure_authenticated(self) -> bool:
         async with self._auth_lock:
@@ -1385,7 +1396,7 @@ class WechatChannel(Channel):
         if staged_file is None:
             return None
 
-        mime_type = detected_image[1] if detected_image else mimetypes.guess_type(filename)[0] or "image/jpeg"
+        mime_type = detected_image[1] if detected_image else "image/jpeg"
         return {
             "type": "image",
             **staged_file,
@@ -1423,7 +1434,8 @@ class WechatChannel(Channel):
             return None
 
         filename = self._normalize_inbound_filename(file_item.get("file_name"), default_prefix="wechat-file", message_id=message_id, index=index)
-        mime_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        # The first lookup reads system MIME files.
+        mime_type = (await asyncio.to_thread(mimetypes.guess_type, filename))[0] or "application/octet-stream"
         if not self._is_allowed_file_type(filename, mime_type):
             logger.warning("[WeChat] inbound file type blocked, skipping message_id=%s filename=%s", message_id, filename)
             return None

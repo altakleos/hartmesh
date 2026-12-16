@@ -1,10 +1,13 @@
 import {
   type QueryClient,
+  useIsMutating,
   useMutation,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
+
+import { awaitAbortable } from "@/core/api/abort";
 
 import {
   configureChannelProvider,
@@ -38,8 +41,9 @@ export function useChannelProviders() {
   };
 }
 
-export function useChannelConnections() {
+export function useChannelConnections(enabled = true) {
   const { data, isLoading, error } = useQuery({
+    enabled,
     queryKey: channelConnectionsQueryKey,
     queryFn: () => listChannelConnections(),
   });
@@ -114,6 +118,7 @@ export function useConnectChannelProvider() {
   }
   return {
     connect,
+    issuing: pending.length > 0,
     isPending: (provider: ChannelProviderId) => pending.includes(provider),
   };
 }
@@ -141,11 +146,55 @@ export function useDisconnectChannelConnection() {
   });
 }
 
-export function useDisconnectChannelProvider() {
+async function withDeadline<T>(
+  request: (signal: AbortSignal) => Promise<T>,
+  milliseconds: number,
+) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), milliseconds);
+  try {
+    return await awaitAbortable(request(controller.signal), controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// The server may finish a DELETE even if the response was lost. Replace
+// pre-shutdown reads and keep retry unavailable until both lists settle.
+async function reconcileChannels(client: QueryClient) {
+  async function reload<T>(
+    queryKey: readonly string[],
+    read: (signal: AbortSignal) => Promise<T>,
+  ) {
+    await client.cancelQueries({ queryKey });
+    await client.fetchQuery({
+      queryKey,
+      queryFn: () => withDeadline(read, 10_000),
+      networkMode: "always",
+      retry: false,
+      staleTime: 0,
+    });
+  }
+  await Promise.allSettled([
+    reload(channelProviderQueryKey, listChannelProviders),
+    reload(channelConnectionsQueryKey, listChannelConnections),
+  ]);
+}
+
+export function useDisconnectChannelProvider(provider: ChannelProviderId) {
   const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (provider: ChannelProviderId) =>
-      disconnectChannelProvider(provider),
-    onSuccess: () => refreshChannelConnections(queryClient),
+  const mutationKey = ["disconnectChannelProvider", provider];
+  const active = useIsMutating({ mutationKey });
+  const mutation = useMutation({
+    mutationKey,
+    networkMode: "always",
+    retry: false,
+    mutationFn: () =>
+      withDeadline(
+        (signal) => disconnectChannelProvider(provider, signal),
+        20_000,
+      ),
+    onSettled: () => reconcileChannels(queryClient),
   });
+  return { ...mutation, isPending: mutation.isPending || active > 0 };
 }

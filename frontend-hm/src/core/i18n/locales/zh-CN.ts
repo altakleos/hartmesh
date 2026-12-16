@@ -2616,6 +2616,16 @@ export function createZhCN(product: string): Translations {
       connectAnother: "连接另一个账号",
       askAdmin: "请联系管理员设置此渠道。",
       disable: (name: string) => `为所有人停用 ${name}`,
+      settingsChanged: "渠道设置已更改。请重新加载“设置”，然后再申请连接码。",
+      checkValues: "未能设置此渠道。请检查输入的值后重试。",
+      codeLimit:
+        "有效的连接码过多。请使用现有的连接码，或等待其中一个过期后再试。",
+      credentialStorage:
+        "无法确认设置是否已保存。请联系支持人员检查凭据存储，然后重试。",
+      workspaceId: (id: string) => `工作区 ID ${id}`,
+      accountId: (id: string) => `账号 ID ${id}`,
+      connectionId: (id: string) => `连接 ID ${id}`,
+      disabling: (name: string) => `正在为所有人停用 ${name}…`,
       disableTitle: (name: string) => `为所有人停用 ${name}？`,
       disableImpact: (name: string) =>
         `此操作会移除 ${name} 的共享设置，并断开通过此渠道连接的所有账号。重新设置后，所有人都需要重新连接。`,

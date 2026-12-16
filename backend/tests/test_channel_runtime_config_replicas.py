@@ -120,7 +120,7 @@ def test_credentials_saved_on_one_replica_are_served_by_the_other(tmp_path, runt
         assert client_b.post("/api/channels/telegram/runtime-config", json={"values": {"bot_token": "123:abc", "bot_username": "ui_bot"}}).status_code == 200
         assert _provider(client_a, "telegram")["credential_values"]["bot_username"] == "ui_bot"
 
-        disconnected = client_b.delete("/api/channels/slack/runtime-config")
+        disconnected = client_b.delete("/api/channels/slack/runtime-config", headers={"X-HartMesh-Channel-Action": "disable-for-everyone"})
         assert disconnected.status_code == 200
         assert _provider(client_a, "slack")["configured"] is False
 
@@ -394,3 +394,76 @@ def test_startup_imports_the_legacy_file_before_overlaying_runtime_config(runtim
     assert "feishu" not in service._config  # the imported disconnect still suppresses config.yaml
     assert not legacy.exists()
     assert service._runtime_config_store is store
+
+
+@pytest_lease
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["startup", "catalog", "restart"])
+async def test_new_holder_does_not_start_from_a_snapshot_taken_before_shutdown(lease_engine, runtime_sessions, tmp_path, monkeypatch, path):
+    shared = _runtime_store(runtime_sessions)
+    shared.set_provider_config("telegram", {"enabled": True, "bot_token": "t-1"})
+    holder = _service(lease_engine, "A", tmp_path, shared)
+    peer = _service(lease_engine, "B", tmp_path, _runtime_store(runtime_sessions))
+    await holder.start()
+    try:
+        assert holder._transport_running("telegram")
+        if path != "startup":
+            await peer.start()
+        starts = len(FakeTransport.started)
+        acquire = peer._claim_transport
+        handoffs = []
+
+        async def persist():
+            await asyncio.to_thread(shared.set_provider_disconnected, "telegram")
+
+        async def handoff(name):
+            assert await holder.remove_channel(name, persist=persist)
+            handoffs.append(await acquire(name))
+            return handoffs[-1]
+
+        monkeypatch.setattr(peer, "_claim_transport", handoff)
+        if path == "startup":
+            await peer.start()
+        elif path == "restart":
+            await peer.restart_channel("telegram")
+        else:
+
+            async def load_config():
+                return await asyncio.to_thread(shared.get_provider_config, "telegram")
+
+            await peer.ensure_channel_ready("telegram", load_config=load_config)
+        assert handoffs == [True]
+        assert len(FakeTransport.started) == starts
+        assert not peer._transport_running("telegram")
+        assert not peer.is_channel_enabled("telegram")
+        assert not peer.get_status()["channels"]["telegram"]["leader_here"]
+        await _round(peer)
+        assert len(FakeTransport.started) == starts
+    finally:
+        await holder.stop()
+        await peer.stop()
+
+
+@pytest_lease
+@pytest.mark.asyncio
+async def test_new_holder_waits_for_readable_settings_and_uses_rotated_credentials(lease_engine, runtime_sessions, tmp_path, monkeypatch):
+    shared = _runtime_store(runtime_sessions)
+    shared.set_provider_config("telegram", {"enabled": True, "bot_token": "t-1"})
+    peer_store = _runtime_store(runtime_sessions)
+    peer = _service(lease_engine, "B", tmp_path, peer_store)
+    shared.set_provider_config("telegram", {"enabled": True, "bot_token": "t-2"})
+
+    def unavailable():
+        raise OSError("transient read failure")
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(peer_store, "load_all", unavailable)
+            await peer.start()
+            assert peer.get_status()["channels"]["telegram"]["leader_here"]
+            assert not FakeTransport.started
+        await _round(peer)
+        assert [transport.config["bot_token"] for transport in FakeTransport.started] == ["t-2"]
+        assert peer._transport_running("telegram")
+    finally:
+        await peer.stop()

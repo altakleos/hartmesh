@@ -2392,7 +2392,9 @@ When personal channel connections are enabled, Settings lists each linked
 account or workspace separately. Disconnecting one leaves other connections
 in place. Only an administrator can disable the channel for everyone.
 The confirmation dialog for a new connection waits for that attempt, even
-when another workspace is already connected. [Connection details](backend/docs/IM_CHANNEL_CONNECTIONS.md)
+when another workspace is already connected. Upgrade all Gateways together
+and refresh Settings before managing channels. See the
+[connection and upgrade guide](backend/docs/IM_CHANNEL_CONNECTIONS.md#connect-flow).
 
 ##### Telegram bots
 

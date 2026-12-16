@@ -1,4 +1,4 @@
-import { throwGatewayApiError } from "@/core/api/errors";
+import { GatewayApiError, throwGatewayApiError } from "@/core/api/errors";
 import { fetch } from "@/core/api/fetcher";
 import { getBackendBaseURL } from "@/core/config";
 
@@ -17,8 +17,12 @@ function channelsUrl(path: string): string {
   return `${getBackendBaseURL()}/api/channels${path}`;
 }
 
-export async function listChannelProviders(): Promise<ChannelProvidersResponse> {
-  const response = await fetch(channelsUrl("/providers"));
+export async function listChannelProviders(
+  signal?: AbortSignal,
+): Promise<ChannelProvidersResponse> {
+  const response = signal
+    ? await fetch(channelsUrl("/providers"), { signal, cache: "no-store" })
+    : await fetch(channelsUrl("/providers"));
   if (!response.ok) {
     await throwGatewayApiError(
       response,
@@ -41,7 +45,11 @@ export async function listChannelConnections(
     );
   }
   const data = (await response.json()) as ChannelConnectionsResponse;
-  return data.connections;
+  // Older Gateways also listed managed bots. Only a server-verified
+  // personal Telegram account can be unlinked or confirm a receipt.
+  return data.connections.filter(
+    (row) => row.provider !== "telegram" || row.personal_binding === true,
+  );
 }
 
 export async function connectChannelProvider(
@@ -52,6 +60,17 @@ export async function connectChannelProvider(
     channelsUrl(`/${encodeURIComponent(provider)}/connect`),
     { method: "POST", ...options },
   );
+  if (response.status === 409 || response.status === 429) {
+    throw new GatewayApiError(
+      "Could not issue a connection code",
+      response.status === 409
+        ? "channel_settings_changed"
+        : "channel_code_limit",
+      "",
+      {},
+      response.status,
+    );
+  }
   if (!response.ok) {
     await throwGatewayApiError(
       response,
@@ -93,6 +112,17 @@ export async function configureChannelProvider(
       body: JSON.stringify({ values }),
     },
   );
+  if (response.status === 400 || response.status === 503) {
+    throw new GatewayApiError(
+      "Could not save channel settings",
+      response.status === 400
+        ? "channel_setup_rejected"
+        : "channel_setup_unavailable",
+      "",
+      {},
+      response.status,
+    );
+  }
   if (!response.ok) {
     await throwGatewayApiError(
       response,
@@ -119,10 +149,15 @@ export async function disconnectChannelConnection(
 
 export async function disconnectChannelProvider(
   provider: ChannelProviderId,
+  signal?: AbortSignal,
 ): Promise<ChannelProvider> {
   const response = await fetch(
     channelsUrl(`/${encodeURIComponent(provider)}/runtime-config`),
-    { method: "DELETE" },
+    {
+      method: "DELETE",
+      ...(signal && { signal }),
+      headers: { "X-HartMesh-Channel-Action": "disable-for-everyone" },
+    },
   );
   if (!response.ok) {
     await throwGatewayApiError(
@@ -130,5 +165,8 @@ export async function disconnectChannelProvider(
       `Failed to disconnect ${provider}: ${response.statusText}`,
     );
   }
-  return response.json() as Promise<ChannelProvider>;
+  const updated = (await response.json()) as ChannelProvider;
+  if (updated.provider !== provider || updated.configured !== false)
+    throw new Error("Unconfirmed channel shutdown");
+  return updated;
 }

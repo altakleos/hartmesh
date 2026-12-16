@@ -496,7 +496,11 @@ docker compose --project-directory /opt/hartmesh --env-file /srv/hartmesh/.env \
   names them under `held` (`schedules`, `channel_bindings`:
   ids). It forgets the connect codes the person had not used yet
   (`channel_bindings.connect_codes_ended`), so none can bind a chat account
-  or turn a held binding back on. It records what it held for the identity
+  or turn a held binding back on. The initial refusal ends existing sessions
+  in the same transaction. If `disable` is interrupted, run it again to finish
+  cleanup. Both forms of `enable` discard any remaining personal connection
+  codes and receipts before lifting the refusal. Use a fresh code to link
+  another account. The command records what it held for the identity
   -- migration `0027_account_access` -- before it acts on it, so an
   interrupted command leaves a record a re-run completes; `list` shows every
   record still held, under `holds`.

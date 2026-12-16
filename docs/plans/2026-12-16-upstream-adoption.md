@@ -17,7 +17,7 @@ release versions, deployment defaults and merge checks.
 
 ## Progress
 
-1. **Channel ownership and Gateway authorization.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-access-dec16).
+1. **Channel ownership and Gateway authorization.** [Pull request and checks](https://github.com/altakleos/hartmesh/pull/813).
    Based on `b7a954d64c0ce5f2632d8c2bcbe663c8beddac8e`, with no preceding dependency.
    Row 1 advances the checkpoint to `83ed7ff98ca5428e23bc0a9a151e832b9f281bee`
    and the reference frontend to tree `dfdf920d42bde85d65522aaf722577e2f114bb14`.
@@ -30,8 +30,12 @@ release versions, deployment defaults and merge checks.
   one without stopping the other. Reject mismatched attempts, revoked receipts,
   disabled owners and managed bot codes. A local bot can still chat after
   unlinking. Test notification recovery for the last revoked account.
-  An administrator can turn off a shared channel after confirmation. Check the role after reload, refuse
-  shared setup by a personal token and reject a stale recording before reading it.
+  Reject ambiguous shutdown requests from older clients and keep managed
+  Telegram bots out of personal controls during upgrades. Race code issuance
+  against revocation and retry a failed WeChat notification-context write.
+  An administrator can turn off a shared channel after confirmation. Check the
+  role after reload, refuse shared setup by a personal token and reject a
+  stale recording before reading it.
 - **Rows 2–24.** Release short-lived sandbox clients only after dependent writes
   finish. Reject links out of tool storage (159). Use an append-only migration
   for retry arbitration, including upgrade locking (25) and failed prerequisites

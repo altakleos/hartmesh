@@ -6,7 +6,7 @@ import asyncio
 import threading
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import ANY, AsyncMock
 from uuid import UUID
 
 import pytest
@@ -31,6 +31,11 @@ def _stub_app_config(monkeypatch):
     set_app_config(AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}}))
     yield
     reset_app_config()
+
+
+async def _persist_change(*args, persist):
+    await persist()
+    return True
 
 
 def _user() -> User:
@@ -117,6 +122,18 @@ def _channels_config() -> dict:
         "wechat": {"enabled": True, "bot_token": "wechat-token"},
         "wecom": {"enabled": True, "bot_id": "wecom-bot", "bot_secret": "wecom-secret"},
     }
+
+
+def test_disabled_catalog_never_advertises_or_restarts_configured_children(monkeypatch):
+    config = ChannelConnectionsConfig.model_validate({"enabled": False, "slack": {"enabled": True}})
+    app = _make_app(config, None, _channels_config())
+    ready = AsyncMock()
+    monkeypatch.setattr(channel_connections, "_ensure_runtime_channel_ready_if_available", ready)
+    with TestClient(app) as client:
+        response = client.get("/api/channels/providers")
+    assert response.status_code == 200
+    assert response.json() == {"enabled": False, "providers": []}
+    ready.assert_not_awaited()
 
 
 def test_get_providers_only_returns_enabled_channels_and_setup_fields(tmp_path):
@@ -393,8 +410,8 @@ def test_get_providers_restarts_configured_channel_when_service_can_reconcile(tm
     }
     reconciled: list[tuple[str, dict]] = []
 
-    async def ensure_channel_ready(provider, runtime_config):
-        reconciled.append((provider, dict(runtime_config)))
+    async def ensure_channel_ready(provider, *, load_config):
+        reconciled.append((provider, dict(await load_config())))
         status["channels"][provider]["running"] = True
         return True
 
@@ -834,7 +851,8 @@ def test_configure_provider_runtime_credentials_enables_connect_without_file_edi
     anyio.run(close_engine)
 
 
-def test_runtime_config_endpoints_require_admin(tmp_path):
+@pytest.mark.parametrize("headers", [{}, {"X-HartMesh-Channel-Action": "disable-for-everyone"}])
+def test_runtime_config_endpoints_require_admin(tmp_path, headers):
     import anyio
 
     repo = anyio.run(_make_repo, tmp_path)
@@ -857,7 +875,7 @@ def test_runtime_config_endpoints_require_admin(tmp_path):
             "/api/channels/slack/runtime-config",
             json={"values": {"bot_token": "xoxb-ui", "app_token": "xapp-ui"}},
         )
-        disconnect_response = client.delete("/api/channels/slack/runtime-config")
+        disconnect_response = client.delete("/api/channels/slack/runtime-config", headers=headers)
         providers_response = client.get("/api/channels/providers")
 
     assert configure_response.status_code == 403
@@ -910,6 +928,7 @@ def test_configure_provider_runtime_rolls_back_visible_state_when_start_fails(tm
             "bot_token": "xoxb-new",
             "app_token": "xapp-new",
         },
+        persist=ANY,
     )
     assert _channels(app)["slack"] == existing_runtime_config
     assert runtime_config_store.get_provider_config("slack") == existing_runtime_config
@@ -1040,7 +1059,7 @@ def test_runtime_disconnect_on_one_worker_is_not_undone_by_a_peer_save(tmp_path)
     worker_b = _make_app(config, repo, {"slack": dict(slack_config)}, runtime_config_store=ChannelRuntimeConfigStore(runtime_config_path))
 
     with TestClient(worker_a) as client:
-        disconnect_response = client.delete("/api/channels/slack/runtime-config")
+        disconnect_response = client.delete("/api/channels/slack/runtime-config", headers={"X-HartMesh-Channel-Action": "disable-for-everyone"})
     with TestClient(worker_b) as client:
         telegram_response = client.post(
             "/api/channels/telegram/runtime-config",
@@ -1197,7 +1216,7 @@ def test_disconnect_provider_runtime_config_clears_connected_state(tmp_path):
             "/api/channels/slack/runtime-config",
             json={"values": {"bot_token": "xoxb-ui", "app_token": "xapp-ui"}},
         )
-        disconnect_response = client.delete("/api/channels/slack/runtime-config")
+        disconnect_response = client.delete("/api/channels/slack/runtime-config", headers={"X-HartMesh-Channel-Action": "disable-for-everyone"})
         providers_response = client.get("/api/channels/providers")
 
     assert configure_response.status_code == 200
@@ -1254,7 +1273,7 @@ def test_disconnect_provider_runtime_config_suppresses_file_config_and_stops_cha
     )
     service = SimpleNamespace(
         configure_channel=AsyncMock(return_value=True),
-        remove_channel=AsyncMock(return_value=True),
+        remove_channel=AsyncMock(side_effect=_persist_change),
     )
     monkeypatch.setattr("app.channels.service.get_channel_service", lambda: service)
     app = _make_app(
@@ -1271,7 +1290,7 @@ def test_disconnect_provider_runtime_config_suppresses_file_config_and_stops_cha
     )
 
     with TestClient(app) as client:
-        disconnect_response = client.delete("/api/channels/feishu/runtime-config")
+        disconnect_response = client.delete("/api/channels/feishu/runtime-config", headers={"X-HartMesh-Channel-Action": "disable-for-everyone"})
         providers_response = client.get("/api/channels/providers")
 
     assert disconnect_response.status_code == 200
@@ -1281,7 +1300,7 @@ def test_disconnect_provider_runtime_config_suppresses_file_config_and_stops_cha
     assert disconnected["connectable"] is False
     assert disconnected["connection_status"] == "not_connected"
     assert "feishu" not in _channels(app)
-    service.remove_channel.assert_awaited_once_with("feishu")
+    service.remove_channel.assert_awaited_once_with("feishu", persist=ANY)
     service.configure_channel.assert_not_awaited()
 
     assert providers_response.status_code == 200
@@ -1290,6 +1309,39 @@ def test_disconnect_provider_runtime_config_suppresses_file_config_and_stops_cha
     assert by_provider["feishu"]["connection_status"] == "not_connected"
 
     anyio.run(close_engine)
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        [],
+        [("X-HartMesh-Channel-Action", "disconnect")],
+        [("X-HartMesh-Channel-Action", "disable-for-everyone")] * 2,
+    ],
+    ids=["legacy-browser", "wrong-action", "duplicate"],
+)
+def test_admin_cannot_disable_shared_channel_without_explicit_intent(tmp_path, monkeypatch, headers):
+    import anyio
+
+    repo = anyio.run(_make_repo, tmp_path)
+    stop = AsyncMock(return_value=True)
+    monkeypatch.setattr(channel_connections, "_change_runtime_channel", stop)
+
+    async def seed():
+        await repo.upsert_connection(owner_user_id="another-owner", provider="slack", external_account_id="other-account")
+
+    try:
+        anyio.run(seed)
+        app = _make_app(_enabled_connections_config(), repo, _channels_config())
+        with TestClient(app) as client:
+            result = client.delete("/api/channels/slack/runtime-config", headers=headers)
+        assert result.status_code == 409
+        assert "everyone" in result.json()["detail"]
+        stop.assert_not_awaited()
+        assert _channels(app)["slack"]["enabled"] is True
+        assert (anyio.run(repo.list_connections, "another-owner"))[0]["status"] == "connected"
+    finally:
+        anyio.run(close_engine)
 
 
 def test_disconnect_provider_runtime_config_revokes_all_provider_connections(tmp_path):
@@ -1332,7 +1384,7 @@ def test_disconnect_provider_runtime_config_revokes_all_provider_connections(tmp
             "/api/channels/slack/runtime-config",
             json={"values": {"bot_token": "xoxb-ui", "app_token": "xapp-ui"}},
         )
-        disconnect_response = client.delete("/api/channels/slack/runtime-config")
+        disconnect_response = client.delete("/api/channels/slack/runtime-config", headers={"X-HartMesh-Channel-Action": "disable-for-everyone"})
 
     assert configure_response.status_code == 200
     assert disconnect_response.status_code == 200
@@ -1402,10 +1454,11 @@ def test_configure_provider_runtime_does_not_clobber_concurrent_config_update(tm
     runtime_config_store = ChannelRuntimeConfigStore(tmp_path / "channels" / "runtime-config.json")
     app = _make_app(config, repo, {}, runtime_config_store=runtime_config_store)
 
-    async def configure_channel(provider, runtime_config):
+    async def configure_channel(provider, runtime_config, *, persist):
         # Simulate a concurrent admin request for a *different* provider whose
         # save lands while this request awaits the worker restart.
         await asyncio.to_thread(runtime_config_store.set_provider_config, "telegram", {"enabled": True, "bot_token": "tg-token"})
+        await persist()
         return True
 
     service = SimpleNamespace(configure_channel=configure_channel)
@@ -1448,7 +1501,7 @@ def test_disconnect_provider_runtime_keeps_state_consistent_when_revoke_fails(tm
     repo.disconnect_provider_connections = AsyncMock(side_effect=RuntimeError("db down"))
 
     with TestClient(app, raise_server_exceptions=False) as client:
-        disconnect_response = client.delete("/api/channels/slack/runtime-config")
+        disconnect_response = client.delete("/api/channels/slack/runtime-config", headers={"X-HartMesh-Channel-Action": "disable-for-everyone"})
 
     assert disconnect_response.status_code == 500
     # When the DB revoke fails, the store/cache must not be left diverged from
@@ -1481,8 +1534,29 @@ def test_channel_settings_cannot_list_unlink_or_disable_managed_telegram_bots(tm
             providers = client.get("/api/channels/providers").json()["providers"]
             assert next(item["connection_status"] for item in providers if item["provider"] == "telegram") == "not_connected"
             assert client.delete(f"/api/channels/connections/{managed['id']}").status_code == 404
-            assert client.delete("/api/channels/telegram/runtime-config").status_code == 200
+            assert client.delete("/api/channels/telegram/runtime-config", headers={"X-HartMesh-Channel-Action": "disable-for-everyone"}).status_code == 200
         assert anyio.run(repo.list_connections, owner) == [managed]
+    finally:
+        anyio.run(close_engine)
+
+
+def test_personal_telegram_listing_identifies_only_safe_unlink_targets(tmp_path):
+    import anyio
+
+    repo = anyio.run(_make_repo, tmp_path)
+    owner = str(_user().id)
+
+    async def seed():
+        await repo.upsert_connection(owner_user_id=owner, provider="telegram", external_account_id="42", workspace_id="123", bot_user_id="123")
+        return await repo.upsert_connection(owner_user_id=owner, provider="telegram", external_account_id="42", workspace_id="456")
+
+    try:
+        personal = anyio.run(seed)
+        app = _make_app(_enabled_connections_config(), repo, _channels_config())
+        with TestClient(app) as client:
+            rows = client.get("/api/channels/connections").json()["connections"]
+        assert [row["id"] for row in rows] == [personal["id"]]
+        assert rows[0]["personal_binding"] is True
     finally:
         anyio.run(close_engine)
 
@@ -1557,8 +1631,8 @@ def test_wechat_qr_login_saves_credentials_without_exposing_token(monkeypatch, e
     login = WechatQRLogin()
     login.request = AsyncMock(side_effect=[{"qrcode": "poll-secret", "qrcode_img_content": "scan-url"}, {"status": "confirmed", "bot_token": "new-secret", "ilink_bot_id": "bot-1"}])
     app.state.wechat_qr_login = login
-    restart = AsyncMock(return_value=True)
-    monkeypatch.setattr(channel_connections, "_restart_runtime_channel_if_available", restart)
+    restart = AsyncMock(side_effect=_persist_change)
+    monkeypatch.setattr("app.channels.service.get_channel_service", lambda: SimpleNamespace(configure_channel=restart))
     with TestClient(app) as client:
         started = client.post("/api/channels/wechat/qr-login")
         assert started.status_code == 200
@@ -1621,7 +1695,7 @@ def test_manual_wechat_setup_invalidates_pending_qr(monkeypatch):
     login = WechatQRLogin()
     login.request = AsyncMock(return_value={"qrcode": "id", "qrcode_img_content": "scan"})
     app.state.wechat_qr_login = login
-    monkeypatch.setattr(channel_connections, "_restart_runtime_channel_if_available", AsyncMock(return_value=True))
+    monkeypatch.setattr("app.channels.service.get_channel_service", lambda: SimpleNamespace(configure_channel=_persist_change))
     with TestClient(app) as client:
         session = client.post("/api/channels/wechat/qr-login").json()
         assert client.post("/api/channels/wechat/runtime-config", json={"values": {"bot_token": "manual-token"}}).status_code == 200
@@ -1642,7 +1716,7 @@ def test_wechat_pairing_code_is_validated_and_forwarded_without_echo(monkeypatch
         ]
     )
     app.state.wechat_qr_login = login
-    monkeypatch.setattr(channel_connections, "_restart_runtime_channel_if_available", AsyncMock(return_value=True))
+    monkeypatch.setattr("app.channels.service.get_channel_service", lambda: SimpleNamespace(configure_channel=_persist_change))
     with TestClient(app) as client:
         session = client.post("/api/channels/wechat/qr-login").json()
         poll_url = f"/api/channels/wechat/qr-login/{session['id']}/poll"
@@ -1671,8 +1745,8 @@ def test_wechat_qr_confirmation_preserves_bot_id_unless_replaced(monkeypatch, re
     login = WechatQRLogin()
     login.request = AsyncMock(side_effect=[{"qrcode": "private-id", "qrcode_img_content": "scan-url"}, {"status": "confirmed", "bot_token": "new-token", **returned_fields}])
     app.state.wechat_qr_login = login
-    restart = AsyncMock(return_value=True)
-    monkeypatch.setattr(channel_connections, "_restart_runtime_channel_if_available", restart)
+    restart = AsyncMock(side_effect=_persist_change)
+    monkeypatch.setattr("app.channels.service.get_channel_service", lambda: SimpleNamespace(configure_channel=restart))
 
     with TestClient(app) as client:
         started = client.post("/api/channels/wechat/qr-login")
@@ -1682,7 +1756,7 @@ def test_wechat_qr_confirmation_preserves_bot_id_unless_replaced(monkeypatch, re
         assert result.json()["status"] == "confirmed"
 
     expected = {**existing, "bot_token": "new-token", "ilink_bot_id": expected_id}
-    restart.assert_awaited_once_with("wechat", expected)
+    restart.assert_awaited_once_with("wechat", expected, persist=ANY)
     assert _channels(app)["wechat"] == expected
     saved = ChannelRuntimeConfigStore(app.state.channel_runtime_config_store._path).get_provider_config("wechat")
     assert saved == expected
@@ -1729,8 +1803,8 @@ def test_wechat_qr_routes_reject_unsupported_workers_before_session_access(monke
 def test_manual_wechat_setup_remains_available_with_multiple_workers(monkeypatch):
     monkeypatch.setenv("GATEWAY_WORKERS", "2")
     app = _make_app(_enabled_connections_config(), None)
-    restart = AsyncMock(return_value=True)
-    monkeypatch.setattr(channel_connections, "_restart_runtime_channel_if_available", restart)
+    restart = AsyncMock(side_effect=_persist_change)
+    monkeypatch.setattr("app.channels.service.get_channel_service", lambda: SimpleNamespace(configure_channel=restart))
 
     with TestClient(app) as client:
         result = client.post("/api/channels/wechat/runtime-config", json={"values": {"bot_token": "manual-token"}})
@@ -1813,3 +1887,115 @@ def test_qq_runtime_credentials_can_be_configured_from_browser(tmp_path):
             assert client.post("/api/channels/qq/connect").status_code == 200
     finally:
         anyio.run(close_engine)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["catalog", "connect"])
+@pytest.mark.parametrize("when", ["before_stop", "after_stop"])
+async def test_readiness_cannot_restart_a_channel_during_shared_shutdown(tmp_path, monkeypatch, action, when):
+    from httpx import ASGITransport, AsyncClient
+
+    from app.channels.service import ChannelService
+    from app.channels.store import JsonChannelStore
+
+    repo = await _make_repo(tmp_path)
+    app = _make_app(ChannelConnectionsConfig.model_validate({"enabled": True, "slack": {"enabled": True}}), repo, _channels_config())
+    service = ChannelService(_channels_config(), store=JsonChannelStore(tmp_path / "state"))
+    service._running = True
+    service._channels["slack"] = SimpleNamespace(is_running=True, stop=AsyncMock())
+    starts = []
+
+    async def start(name, config):
+        starts.append(name)
+        service._channels[name] = SimpleNamespace(is_running=True, stop=AsyncMock())
+        return True
+
+    monkeypatch.setattr(service, "_start_channel", start)
+    monkeypatch.setattr("app.channels.service.get_channel_service", lambda: service)
+    stopped, release, snapshot, proceed = (asyncio.Event() for _ in range(4))
+    revoke = repo.disconnect_provider_connections
+    reconcile = channel_connections._ensure_runtime_channel_ready_if_available
+
+    async def pause_removal(**kwargs):
+        stopped.set()
+        await release.wait()
+        return await revoke(**kwargs)
+
+    async def pause_snapshot(*args, **kwargs):
+        snapshot.set()
+        await proceed.wait()
+        return await reconcile(*args, **kwargs)
+
+    monkeypatch.setattr(repo, "disconnect_provider_connections", pause_removal)
+    monkeypatch.setattr(channel_connections, "_ensure_runtime_channel_ready_if_available", pause_snapshot)
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as browser:
+
+            def read():
+                return asyncio.create_task(browser.get("/api/channels/providers") if action == "catalog" else browser.post("/api/channels/slack/connect"))
+
+            async with asyncio.timeout(10):
+                if when == "before_stop":
+                    check = read()
+                    await snapshot.wait()
+                removal = asyncio.create_task(browser.delete("/api/channels/slack/runtime-config", headers={"X-HartMesh-Channel-Action": "disable-for-everyone"}))
+                await stopped.wait()
+                assert service.get_channel("slack") is None
+                if when == "after_stop":
+                    check = read()
+                    await snapshot.wait()
+                    proceed.set()
+                    await asyncio.sleep(0)
+                release.set()
+                assert (await removal).status_code == 200
+                proceed.set()
+                result = await check
+                assert service.get_channel("slack") is None
+                assert not starts
+                assert result.status_code == 200 if action == "catalog" else result.status_code in (400, 409)
+    finally:
+        release.set()
+        proceed.set()
+        await close_engine()
+
+
+@pytest.mark.asyncio
+async def test_first_runtime_requests_share_one_mutable_store(tmp_path, monkeypatch):
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    first, release = threading.Event(), threading.Event()
+    stores = []
+
+    def resolve(*args, **kwargs):
+        store = ChannelRuntimeConfigStore(tmp_path / "runtime-config.json")
+        stores.append(store)
+        if len(stores) == 1:
+            first.set()
+            assert release.wait(10)
+        return store
+
+    monkeypatch.setattr(channel_connections, "resolve_runtime_config_store", resolve)
+    initial = asyncio.create_task(channel_connections._get_runtime_config_store(request))
+    try:
+        assert await asyncio.to_thread(first.wait, 5)
+        other = await channel_connections._get_runtime_config_store(request)
+        await asyncio.to_thread(other.set_provider_disconnected, "slack")
+    finally:
+        release.set()
+    assert await initial is other
+    assert await channel_connections._get_runtime_config_store(request) is other
+    assert other.versions()["slack"] == 1
+
+
+@pytest.mark.asyncio
+async def test_router_and_worker_reload_share_runtime_store(tmp_path, monkeypatch):
+    from app.channels.service import ChannelService
+    from app.channels.store import JsonChannelStore
+
+    runtime = ChannelRuntimeConfigStore(tmp_path / "runtime-config.json")
+    service = ChannelService({}, store=JsonChannelStore(tmp_path / "threads"), runtime_config_store=runtime)
+    monkeypatch.setattr("app.channels.service.get_channel_service", lambda: service)
+    monkeypatch.setattr(channel_connections, "resolve_runtime_config_store", lambda *a, **kw: ChannelRuntimeConfigStore(tmp_path / "runtime-config.json"))
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    store = await channel_connections._get_runtime_config_store(request)
+    await asyncio.to_thread(store.set_provider_disconnected, "slack")
+    assert runtime.get_provider_config("slack") == {"enabled": False, "_runtime_disabled": True}

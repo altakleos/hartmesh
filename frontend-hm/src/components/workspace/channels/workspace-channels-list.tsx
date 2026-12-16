@@ -105,7 +105,7 @@ export function WorkspaceChannelsList() {
                     "h-8 w-24 px-2 text-xs",
                     isConnected && "gap-1",
                   )}
-                  disabled={isPending || (!canConnect && !canEditRuntimeConfig)}
+                  disabled={flow.busy || (!canConnect && !canEditRuntimeConfig)}
                   title={unavailableReason}
                   onClick={(event) => {
                     if (

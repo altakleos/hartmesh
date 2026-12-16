@@ -395,7 +395,8 @@ class ChannelService:
     async def ensure_ready_channels(self, *, attempts: int = 1) -> dict[str, bool]:
         """Start or restart enabled configured channels that are not ready."""
         ready_status: dict[str, bool] = {}
-        for name, channel_config in self._config.items():
+        # Claiming a lease may drop a channel disabled by the previous holder.
+        for name, channel_config in list(self._config.items()):
             if not isinstance(channel_config, dict):
                 continue
             if name not in _CHANNEL_REGISTRY:
@@ -423,6 +424,7 @@ class ChannelService:
         config: dict[str, Any] | None = None,
         *,
         attempts: int = 1,
+        load_config: Callable[[], Awaitable[dict[str, Any] | None]] | None = None,
     ) -> bool:
         """Ensure a single enabled channel is running using its current config."""
         if not self._running:
@@ -434,7 +436,17 @@ class ChannelService:
             if not self._running:
                 return False
 
-            if config is not None:
+            if load_config is not None:
+                # A browser may have taken its snapshot before a shutdown.
+                # Recover a stopped transport only from the current settings,
+                # under the same lock that covers removal and persistence.
+                if self._transport_running(name):
+                    return True
+                config = await load_config()
+                if not self._running or not config or not config.get("enabled"):
+                    return False
+                self._config[name] = dict(config)
+            elif config is not None:
                 if self._config_epochs.get(name, 0) == epoch:
                     self._config[name] = dict(config)
                 else:
@@ -472,6 +484,11 @@ class ChannelService:
             max_attempts = max(1, attempts)
             for attempt in range(max_attempts):
                 if not self._running:
+                    return False
+                # The previous holder may have finished a shutdown while we
+                # waited for the lease, or between failed startup attempts.
+                channel_config = await self._claimed_transport_config(name, channel_config)
+                if channel_config is None or not self._running:
                     return False
                 if attempt > 0:
                     logger.info("Retrying channel startup after readiness check")
@@ -567,6 +584,11 @@ class ChannelService:
         channel_config = channels_config.get(name)
         return dict(channel_config) if isinstance(channel_config, dict) else None
 
+    @property
+    def runtime_config_store(self) -> RuntimeConfigStore | None:
+        """The Gateway and transport reloads must see the same in-memory snapshot."""
+        return self._runtime_config_store
+
     def _runtime_store(self, app_config: Any) -> RuntimeConfigStore | None:
         """The runtime config store, resolved on first use (blocks); ``None`` while ``channel_connections`` is off."""
         if not _runtime_config_enabled(app_config):
@@ -654,40 +676,48 @@ class ChannelService:
                 return True
             return False
 
+        if not accept_peer_leader:
+            # Only a deliberate configuration change supplies new credentials
+            # that have not been persisted yet.
+            config = await self._claimed_transport_config(name, config)
+            if config is None:
+                return False
         return await self._start_channel(name, config)
 
-    async def configure_channel(self, name: str, config: dict[str, Any]) -> bool:
+    async def configure_channel(self, name: str, config: dict[str, Any], *, persist: Callable[[], Awaitable[None]] | None = None) -> bool:
         """Apply runtime config for a channel and restart it if the service is running."""
         async with self._channel_lock(name):
             self._bump_config_epoch(name)
             try:
                 self._config[name] = dict(config)
-                if not self._running:
-                    return True
                 # The caller just supplied the authoritative config (e.g. credentials
                 # entered in the browser that are never written to config.yaml) — a
                 # file reload here would clobber it with the stale on-disk entry.
-                return await self._restart_channel_locked(name, reload_config=False, accept_peer_leader=True)
+                if self._running and not await self._restart_channel_locked(name, reload_config=False, accept_peer_leader=True):
+                    return False
+                if persist is not None:
+                    await persist()
+                return True
             finally:
                 self._bump_config_epoch(name)
 
-    async def remove_channel(self, name: str) -> bool:
+    async def remove_channel(self, name: str, *, persist: Callable[[], Awaitable[None]] | None = None) -> bool:
         """Remove runtime config for a channel and stop it if currently running."""
         async with self._channel_lock(name):
             self._bump_config_epoch(name)
             try:
                 self._config.pop(name, None)
                 channel = self._channels.get(name)
-                if channel is None:
-                    await self._release_idle_lease(name)
-                    return True
-                # Stop-then-drop with the shared ownership rule: a channel whose
-                # stop() fails stays tracked (and returns False) instead of being
-                # popped first and leaking its subscribed listener on failure.
-                await self._stop_and_discard_channel(name, channel)
-                if self._channels.get(name) is channel:
-                    logger.warning("Removal incomplete: %s channel failed to stop and remains tracked", name)
-                    return False
+                if channel is not None:
+                    # A failed stop stays tracked and must not publish a removal.
+                    await self._stop_and_discard_channel(name, channel)
+                    if self._channels.get(name) is channel:
+                        logger.warning("Removal incomplete: %s channel failed to stop and remains tracked", name)
+                        return False
+                # Keep local readiness and restart serialized through the commit.
+                # A peer taking the lease after release must see the tombstone.
+                if persist is not None:
+                    await persist()
                 await self._release_idle_lease(name)
                 logger.info("Channel stopped and removed")
                 return True
@@ -863,6 +893,24 @@ class ChannelService:
         if not self._arbitrated(name):
             return True
         return await self._leadership.acquire(name)
+
+    async def _claimed_transport_config(self, name: str, snapshot: dict[str, Any]) -> dict[str, Any] | None:
+        """Read shared settings after acquisition, while holding the local lifecycle lock."""
+        if not self._arbitrated(name) or self._runtime_config_store is None:
+            return snapshot
+        try:
+            current = await asyncio.to_thread(self._read_channel_config, name)
+        except Exception as exc:
+            # A failed read cannot authorize a start. Retain the enabled
+            # intent so the next lease round can retry the read.
+            logger.warning("Cannot verify channel %s settings after acquiring its lease: %s", name, type(exc).__name__)
+            return None
+        if not current or not current.get("enabled"):
+            self._config.pop(name, None)
+            await self._release_idle_lease(name)
+            return None
+        self._config[name] = current
+        return current
 
     async def _release_idle_lease(self, name: str) -> None:
         """Hand back a held lease once the provider is disabled here and its transport is gone."""

@@ -246,7 +246,8 @@ async def test_bind_saves_private_context_outside_public_metadata(channel):
     channel._send_connection_reply = AsyncMock()
     await channel._bind_connection_from_connect_code(chat_id="wx-user", context_token="new-private-context", message_id="wx-message", code="fixture-code")
     assert "context_token" not in repo.confirm_binding.call_args.kwargs.get("metadata", {})
-    context = repo.store_connection_context.call_args.kwargs["extra"]["wechat_notification_context"]
+    repo.store_connection_context.assert_not_awaited()
+    context = repo.confirm_binding.call_args.kwargs["credential_extra"]["wechat_notification_context"]
     assert context["context_token"] == "new-private-context"
     assert context["chat_id"] == "wx-user"
 
@@ -286,3 +287,12 @@ async def test_group_connect_code_cannot_seed_private_notification_context(chann
     channel._bind_connection_from_connect_code.assert_not_awaited()
     channel._send_connection_reply.assert_awaited_once()
     channel._connection_repo.store_connection_context.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_bind_reply_failure_does_not_log_provider_echo(channel, caplog):
+    channel._request_json = AsyncMock(return_value={"ret": 1, "errmsg": "new-private-context"})
+    with pytest.raises(RuntimeError) as error:
+        await channel._send_connection_reply("wx-user", "new-private-context", "WeChat connected to DeerFlow.")
+    assert "new-private-context" not in caplog.text
+    assert "new-private-context" not in str(error.value)

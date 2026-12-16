@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 const state = rs.hoisted(() => ({
   known: true,
+  enabled: true,
   error: null as Error | null,
   unlink: rs.fn(),
   disable: rs.fn(),
@@ -29,7 +30,7 @@ rs.mock("@/core/features/hooks", () => ({
 }));
 rs.mock("@/core/channels/hooks", () => ({
   useChannelProviders: () => ({
-    enabled: true,
+    enabled: state.enabled,
     providers: state.providers,
     isLoading: false,
     error: null,
@@ -58,14 +59,20 @@ rs.mock("@/components/workspace/telegram/bots-section", () => ({
 }));
 
 import { ChannelsSettingsPage } from "@/components/workspace/settings/channels-settings-page";
+import { useSettingsChannels } from "@/components/workspace/settings/use-settings-channels";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
+
+function Page() {
+  const channels = useSettingsChannels(true);
+  return <ChannelsSettingsPage {...channels} />;
+}
 
 const page = () => (
   <I18nContext.Provider
     value={{ locale: "en-US", setLocale: () => undefined, t: enUS }}
   >
-    <ChannelsSettingsPage />
+    <Page />
   </I18nContext.Provider>
 );
 const renderPage = () => render(page());
@@ -73,6 +80,7 @@ const renderPage = () => render(page());
 afterEach(() => {
   cleanup();
   state.known = true;
+  state.enabled = true;
   state.error = null;
   state.providers = [];
   state.connections = [];
@@ -136,4 +144,28 @@ it("does not infer a missing binding when personal accounts fail to load", () =>
   expect(
     screen.queryByRole("button", { name: enUS.channels.connect }),
   ).toBeNull();
+});
+
+it("keeps managed Telegram alone when the catalog is globally disabled", () => {
+  state.enabled = false;
+  state.providers = [
+    {
+      provider: "slack",
+      enabled: true,
+      configured: true,
+      display_name: "Slack",
+    },
+  ];
+  state.connections = [
+    {
+      id: "stale",
+      provider: "slack",
+      status: "connected",
+      workspace_name: "North",
+    },
+  ];
+  renderPage();
+  screen.getByText("the Telegram section");
+  expect(screen.queryByText(enUS.settings.channels.title)).toBeNull();
+  expect(screen.queryByRole("region", { name: /slack/i })).toBeNull();
 });

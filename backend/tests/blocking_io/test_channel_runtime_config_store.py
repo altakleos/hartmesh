@@ -106,6 +106,7 @@ async def test_disconnect_runtime_channel_does_not_block_event_loop(tmp_path) ->
         {"enabled": True, "bot_token": "xoxb-ui", "app_token": "xapp-ui"},
     )
 
+    request.scope["headers"].append((b"x-hartmesh-channel-action", b"disable-for-everyone"))
     response = await disconnect_channel_provider_runtime("slack", request)
 
     assert response.provider == "slack"
@@ -203,6 +204,7 @@ async def test_database_store_configure_list_and_disconnect_do_not_block_event_l
         request,
     )
     listed = await get_channel_providers(request)
+    request.scope["headers"].append((b"x-hartmesh-channel-action", b"disable-for-everyone"))
     disconnected = await disconnect_channel_provider_runtime("slack", request)
 
     assert configured.configured is True

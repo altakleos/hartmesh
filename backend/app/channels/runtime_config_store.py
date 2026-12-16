@@ -24,6 +24,7 @@ file or a database round trip), so async callers run it in a worker thread.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -39,6 +40,8 @@ from app.channels.credential_staging import cleanup_stale_credential_staging, cr
 from deerflow.utils.file_lock import retry_until_locked
 
 if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
     from deerflow.config.credentials_key import CredentialsCipher
     from deerflow.persistence.channel_runtime_configs import SqlChannelRuntimeConfigRepository, StoredChannelRuntimeConfig
 
@@ -147,6 +150,7 @@ class ChannelRuntimeConfigStore:
         cleanup_stale_credential_staging(self._path)
         self._data: dict[str, dict[str, Any]] = self._load()
         self._lock = threading.Lock()
+        self._versions: dict[str, int] = {}
 
     def _load(self, fallback: dict[str, dict[str, Any]] | None = None) -> dict[str, dict[str, Any]]:
         if self._path.exists():
@@ -163,7 +167,7 @@ class ChannelRuntimeConfigStore:
         return {}
 
     @contextmanager
-    def _mutation(self) -> Iterator[dict[str, dict[str, Any]]]:
+    def _mutation(self, provider: str) -> Iterator[dict[str, dict[str, Any]]]:
         """Yield the file's current providers for one read-modify-write cycle.
 
         Each Gateway worker keeps its own store, loaded when that worker first
@@ -179,6 +183,7 @@ class ChannelRuntimeConfigStore:
             data = self._load(fallback=self._data)
             yield data
             self._data = data
+            self._versions[provider] = self._versions.get(provider, 0) + 1
 
     def _save(self, data: dict[str, dict[str, Any]]) -> None:
         fd = tempfile.NamedTemporaryFile(
@@ -228,12 +233,12 @@ class ChannelRuntimeConfigStore:
             return dict(config) if isinstance(config, dict) else None
 
     def set_provider_config(self, provider: str, config: dict[str, Any]) -> None:
-        with self._mutation() as data:
+        with self._mutation(provider) as data:
             data[provider] = dict(config)
             self._save(data)
 
     def set_provider_disconnected(self, provider: str) -> None:
-        with self._mutation() as data:
+        with self._mutation(provider) as data:
             data[provider] = {
                 "enabled": False,
                 RUNTIME_CHANNEL_DISABLED_FLAG: True,
@@ -241,7 +246,7 @@ class ChannelRuntimeConfigStore:
             self._save(data)
 
     def remove_provider_config(self, provider: str) -> bool:
-        with self._mutation() as data:
+        with self._mutation(provider) as data:
             if provider not in data:
                 return False
             del data[provider]
@@ -249,10 +254,10 @@ class ChannelRuntimeConfigStore:
             return True
 
     def versions(self) -> dict[str, int]:
-        # One process owns the file (a ``memory`` database cannot be shared), so
-        # every save already went through this process: there is no peer save
-        # to notice.
-        return {}
+        # The JSON fallback has a single process. A request can still
+        # span a removal and a save of exactly the same credentials.
+        with self._lock:
+            return dict(self._versions)
 
 
 _TOMBSTONE: dict[str, Any] = {"enabled": False, RUNTIME_CHANNEL_DISABLED_FLAG: True}
@@ -304,6 +309,19 @@ class SqlChannelRuntimeConfigStore:
 
     def versions(self) -> dict[str, int]:
         return self._repo.versions()
+
+    async def version_in_session(self, provider: str, session: AsyncSession) -> int | None:
+        """Recheck one provider on the existing writer connection whenever possible."""
+        if not self._repo.shares_database(session.sync_session):
+            return (await asyncio.to_thread(self.versions)).get(provider)
+        return await session.run_sync(self._repo.version_in_session, provider)
+
+    async def disconnect_in_session(self, provider: str, session: AsyncSession) -> bool:
+        """Write the tombstone alongside the revocation when both use the application database."""
+        if not self._repo.shares_database(session.sync_session):
+            return False
+        await session.run_sync(self._repo.save_in_session, provider, config_ciphertext=None, disconnected=True, now=time.time())
+        return True
 
     def import_legacy_json(self) -> int:
         """Move ``runtime-config.json`` into the table once, then delete it; returns how many rows this call inserted.

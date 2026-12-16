@@ -2211,6 +2211,14 @@ export interface Translations {
     connectAnother: string;
     askAdmin: string;
     disable: (name: string) => string;
+    settingsChanged: string;
+    checkValues: string;
+    codeLimit: string;
+    credentialStorage: string;
+    workspaceId: (id: string) => string;
+    accountId: (id: string) => string;
+    connectionId: (id: string) => string;
+    disabling: (name: string) => string;
     disableTitle: (name: string) => string;
     disableImpact: (name: string) => string;
     saved: string;

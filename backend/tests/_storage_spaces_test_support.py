@@ -140,9 +140,10 @@ async def make_storage_fixture(tmp_path, request):
 
 
 async def create_synth_tables(connection):
-    """The tables an account command changes the synths of a person in."""
+    """Tables the account commands use alongside the synths of a person."""
     from deerflow.persistence.agent_instances import model
     from deerflow.persistence.agent_instances.work import AgentWorkRow
+    from deerflow.persistence.channel_connections.model import ChannelOAuthStateRow
     from deerflow.persistence.service_connections.model import ServiceConnectionRow, SynthConnectionGrantRow
     from deerflow.persistence.thread_meta.model import ThreadMetaRow
 
@@ -150,6 +151,7 @@ async def create_synth_tables(connection):
         SpaceRow,
         ThreadMetaRow,
         AgentWorkRow,
+        ChannelOAuthStateRow,
         model.AgentDefinitionRevisionRow,
         model.AgentInstanceRow,
         model.AgentInstanceGrantRow,

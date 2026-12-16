@@ -6,19 +6,20 @@ import asyncio
 import json
 import os
 import uuid
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 import pytest_asyncio
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.sql.dml import Update
 from support.postgres import asyncpg_test_url
 
 from app.channels.message_bus import MessageBus
 from app.channels.wechat import WechatChannel
-from deerflow.persistence.channel_connections import ChannelConnectionRepository, ChannelCredentialCipher, ChannelCredentialRow
+from deerflow.persistence.channel_connections import ChannelConnectionRepository, ChannelCredentialCipher, ChannelCredentialRow, ChannelOAuthStateRow
 from deerflow.persistence.postgres_schema import build_asyncpg_connect_args
 
 
@@ -187,3 +188,120 @@ async def test_wechat_private_context_survives_channel_and_repository_restart(re
         assert len(sent) == 1
     finally:
         await channel.stop()
+
+
+async def _assert_notification_context(repo, owner, expected):
+    restored = ChannelConnectionRepository(repo.session_factory, cipher=ChannelCredentialCipher.from_key("test-only-context-key"))
+    worker = WechatChannel(MessageBus(), {"bot_token": "bot-token", "connection_repo": restored})
+    worker._running = True
+    sent = []
+
+    def transport(request):
+        sent.append(json.loads(request.content)["msg"]["context_token"])
+        return httpx.Response(200, json={"ret": 0})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
+        worker._client = client
+        await worker.send_notification_for_owner(owner_user_id=owner, target="wx-user", text_markdown="Done")
+    assert sent == [expected]
+
+
+async def _connect_message(repo, owner, code, context_token):
+    await repo.create_oauth_state(owner_user_id=owner, provider="wechat", state=code, expires_at=datetime.now(UTC) + timedelta(minutes=5))
+    return {
+        "message_type": 1,
+        "message_id": f"message-{owner}",
+        "from_user_id": "wx-user",
+        "context_token": context_token,
+        "item_list": [{"type": 1, "text_item": {"text": f"/connect {code}"}}],
+    }
+
+
+@pytest.mark.asyncio
+async def test_wechat_context_failure_rolls_back_transfer_and_receipt_until_retry(repo, caplog):
+    channel = WechatChannel(MessageBus(), {"bot_token": "bot-token", "connection_repo": repo})
+    channel._send_connection_reply = AsyncMock()
+    first = await _connect_message(repo, "alice", "first", "alice-context")
+    await channel._handle_update(first)
+    alice = await repo.get_binding_connection_id(owner_user_id="alice", provider="wechat", attempt_id=repo.hash_state("first"))
+    assert alice
+    transfer = await _connect_message(repo, "bob", "second-code", "bob-context")
+    receipt = {"owner_user_id": "bob", "provider": "wechat", "attempt_id": repo.hash_state("second-code")}
+
+    write_attempts = 0
+
+    def fail_write(_conn, _cursor, statement, _parameters, _context, _many):
+        nonlocal write_attempts
+        if statement.startswith("INSERT INTO channel_credentials "):
+            write_attempts += 1
+            raise RuntimeError("bob-context second-code bot-token")
+
+    engine = repo.session_factory.kw["bind"].sync_engine
+    event.listen(engine, "before_cursor_execute", fail_write)
+    try:
+        await channel._handle_update(transfer)
+    finally:
+        event.remove(engine, "before_cursor_execute", fail_write)
+
+    assert write_attempts == 1
+    assert await repo.get_binding_connection_id(**receipt) is None
+    assert await repo.get_pending_binding_metadata(provider="wechat", state="second-code") == {}
+    assert await repo.list_connections("bob") == []
+    assert await repo.get_binding_connection_id(owner_user_id="alice", provider="wechat", attempt_id=repo.hash_state("first")) == alice
+    await _assert_notification_context(repo, "alice", "alice-context")
+    channel._send_connection_reply.assert_awaited_with("wx-user", "bob-context", "WeChat connection could not be completed from this message.")
+    assert all(secret not in caplog.text for secret in ("bob-context", "second-code", "bot-token"))
+
+    await channel._handle_update(transfer)
+    channel._send_connection_reply.assert_awaited_with("wx-user", "bob-context", "WeChat connected to DeerFlow.")
+    bob = await repo.get_binding_connection_id(**receipt)
+    assert bob and bob != alice
+    assert await repo.get_credentials(alice) is None
+    assert "bob-context" not in str(await repo.list_connections("bob"))
+    async with repo.session_factory() as session:
+        attempt = await session.get(ChannelOAuthStateRow, receipt["attempt_id"])
+        credentials = await session.get(ChannelCredentialRow, bob)
+        assert "bob-context" not in str(attempt.metadata_json)
+        assert "bob-context" not in credentials.encrypted_extra_json
+    await channel._handle_update(first)
+    channel._send_connection_reply.assert_awaited_with("wx-user", "alice-context", "WeChat connection code is invalid or expired.")
+    assert await repo.get_credentials(alice) is None
+
+    await _assert_notification_context(repo, "bob", "bob-context")
+
+
+@pytest.mark.asyncio
+async def test_wechat_bind_replay_preserves_fresher_private_context(repo):
+    channel = WechatChannel(MessageBus(), {"bot_token": "bot-token", "connection_repo": repo})
+    channel._send_connection_reply = AsyncMock()
+    message = await _connect_message(repo, "bob", "code", "bob-context")
+    await channel._handle_update(message)
+    channel._publish_inbound_or_drop = AsyncMock()
+    await channel._handle_update({"message_type": 1, "from_user_id": "wx-user", "context_token": "latest", "item_list": [{"type": 1, "text_item": {"text": "hello"}}]})
+    await channel._handle_update(message)
+    channel._send_connection_reply.assert_awaited_with("wx-user", "bob-context", "WeChat connection request was already processed.")
+    await _assert_notification_context(repo, "bob", "latest")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("bot_token", "context"), [("", "context"), ("bot-token", None), ("bot-token", "  "), ("bot-token", {"bad": "token"})])
+async def test_wechat_unusable_private_context_leaves_code_pending(repo, bot_token, context):
+    channel = WechatChannel(MessageBus(), {"bot_token": bot_token, "connection_repo": repo})
+    channel._send_connection_reply = AsyncMock()
+    channel._publish_inbound_or_drop = AsyncMock()
+    message = await _connect_message(repo, "alice", "code", context)
+    await channel._handle_update(message)
+    assert await repo.get_pending_binding_metadata(provider="wechat", state="code") == {}
+    assert await repo.list_connections("alice") == []
+    channel._publish_inbound_or_drop.assert_not_awaited()
+    channel._send_connection_reply.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_wechat_missing_encryption_key_does_not_consume_code(repo):
+    channel = WechatChannel(MessageBus(), {"bot_token": "bot-token", "connection_repo": ChannelConnectionRepository(repo.session_factory)})
+    channel._send_connection_reply = AsyncMock()
+    await channel._handle_update(await _connect_message(repo, "alice", "code", "private-context"))
+    assert await repo.get_pending_binding_metadata(provider="wechat", state="code") == {}
+    assert await repo.list_connections("alice") == []
+    channel._send_connection_reply.assert_awaited_once_with("wx-user", "private-context", "WeChat connection could not be completed from this message.")

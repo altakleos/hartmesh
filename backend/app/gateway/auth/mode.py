@@ -13,25 +13,10 @@ from typing import Any
 from fastapi import HTTPException, status
 
 from app.gateway.auth.errors import AuthErrorCode, AuthErrorResponse
+from deerflow.config.auth_config import sign_on_only
 
 AUTH_MODE_LOCAL = "local"
 AUTH_MODE_SIGN_ON_ONLY = "sign_on_only"
-
-
-def sign_on_only() -> bool:
-    """Whether local passwords are switched off, read from the live config.
-
-    Only ``FileNotFoundError`` falls back, and to local mode: a bare app
-    without a ``config.yaml`` is today's local-password deployment. A
-    malformed config propagates, so a deployment that switched local
-    passwords off never silently gets them back.
-    """
-    from deerflow.config.app_config import get_app_config
-
-    try:
-        return get_app_config().auth.local.enabled is False
-    except FileNotFoundError:
-        return False
 
 
 def auth_mode() -> str:

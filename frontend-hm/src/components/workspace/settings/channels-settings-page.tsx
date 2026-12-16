@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -15,8 +15,6 @@ import {
 import { TelegramBotsSection } from "@/components/workspace/telegram/bots-section";
 import { TelegramSetupFromSettings } from "@/components/workspace/telegram/setup-host";
 import {
-  useChannelConnections,
-  useChannelProviders,
   useDisconnectChannelConnection,
   useDisconnectChannelProvider,
 } from "@/core/channels/hooks";
@@ -25,44 +23,49 @@ import {
   providerCanEditRuntimeConfig,
   providerNeedsRuntimeConfig,
 } from "@/core/channels/provider-state";
-import type { ChannelConnection, ChannelProvider } from "@/core/channels/types";
-import { useTelegram } from "@/core/features/hooks";
+import type { ChannelConnection } from "@/core/channels/types";
 import { useI18n } from "@/core/i18n/hooks";
 
 import { ChannelProviderIcon } from "../channels/channel-provider-icon";
 import { useChannelConnectFlow } from "../channels/use-channel-connect-flow";
 
 import { SettingsSection } from "./settings-section";
+import type { Group, useSettingsChannels } from "./use-settings-channels";
 
-type Group = {
-  provider?: ChannelProvider;
-  connections: ChannelConnection[];
-  bindingStatus?: "connected" | "revoked";
-};
-
-function channelGroups(
-  providers: ChannelProvider[],
+function accountLabels(
   connections: ChannelConnection[],
+  copy: ReturnType<typeof useI18n>["t"]["channels"],
 ) {
-  const groups = new Map<string, Group>();
-  for (const provider of providers) {
-    if (provider.enabled)
-      groups.set(provider.provider, { provider, connections: [] });
-  }
-  // People can still revoke their own binding after a provider disappears.
-  for (const account of connections) {
-    const existing = groups.get(account.provider);
-    if (account.status !== "connected") {
-      if (existing && account.status === "revoked")
-        existing.bindingStatus ??= "revoked";
-      continue;
-    }
-    const group: Group = existing ?? { connections: [] };
-    group.bindingStatus = "connected";
-    group.connections.push(account);
-    groups.set(account.provider, group);
-  }
-  return groups;
+  const names = new Map<string, number>();
+  const identities = new Map<string, number>();
+  const rows = connections.map((account) => {
+    const name =
+      [
+        account.external_account_name ?? account.external_account_id,
+        account.workspace_name ?? account.workspace_id,
+      ]
+        .filter(Boolean)
+        .join(" · ") || account.id;
+    const identity = [
+      account.workspace_id && copy.workspaceId(account.workspace_id),
+      account.external_account_id &&
+        copy.accountId(account.external_account_id),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const key = JSON.stringify([name, identity]);
+    names.set(name, (names.get(name) ?? 0) + 1);
+    identities.set(key, (identities.get(key) ?? 0) + 1);
+    return { account, name, identity, key };
+  });
+  return rows.map(({ account, name, identity, key }) => {
+    if (names.get(name) === 1) return { account, label: name };
+    const detail =
+      identity && identities.get(key) === 1
+        ? identity
+        : copy.connectionId(account.id);
+    return { account, label: `${name} · ${detail}` };
+  });
 }
 
 function ChannelProviderItem({
@@ -80,13 +83,21 @@ function ChannelProviderItem({
   const title = useRef<HTMLHeadingElement>(null);
   const flow = useChannelConnectFlow(title);
   const unlink = useDisconnectChannelConnection();
-  const disable = useDisconnectChannelProvider();
-  const [confirm, setConfirm] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const disable = useDisconnectChannelProvider(id);
+  const [confirm, setConfirm] = useState<"ready" | "pending" | "failed" | null>(
+    null,
+  );
+  const disabling = confirm === "pending";
+  const opener = useRef<HTMLButtonElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
+  const feedback = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    feedback.current?.focus();
+  }, [confirm]);
   const { provider, connections } = group;
   const name = provider?.display_name ?? id;
-  const pending = flow.isPending(id) || unlink.isPending || disable.isPending;
+  const pending =
+    flow.isPending(id) || unlink.isPending || disabling || disable.isPending;
   const setup =
     !unavailable &&
     !!provider &&
@@ -109,8 +120,7 @@ function ChannelProviderItem({
       (provider.personal_binding_enabled === true &&
         provider.connectable === true &&
         !provider.unavailable_reason));
-  const configured =
-    !unavailable && provider && provider.configured && flow.isAdmin;
+  const configured = !unavailable && !!provider?.configured && flow.isAdmin;
   const local = provider?.personal_binding_enabled === false;
   const status =
     unavailable || !provider || provider.unavailable_reason
@@ -141,14 +151,7 @@ function ChannelProviderItem({
       {provider && !provider.configured && !flow.isAdmin && (
         <p className="text-sm">{t.channels.askAdmin}</p>
       )}
-      {connections.map((account) => {
-        const label =
-          [
-            account.external_account_name ?? account.external_account_id,
-            account.workspace_name ?? account.workspace_id,
-          ]
-            .filter(Boolean)
-            .join(" · ") || account.id;
+      {accountLabels(connections, t.channels).map(({ account, label }) => {
         return (
           <div
             key={account.id}
@@ -215,20 +218,37 @@ function ChannelProviderItem({
               variant="outline"
               className="text-bad h-auto max-w-full whitespace-normal"
               disabled={pending}
-              onClick={() => {
-                setFailed(false);
-                setConfirm(true);
-              }}
+              ref={opener}
+              onClick={() => setConfirm("ready")}
             >
               {t.channels.disable(name)}
             </Button>
           )}
         </div>
       )}
-      {configured && (
-        <Dialog open={confirm} onOpenChange={setConfirm}>
+      {(configured || !!confirm) && (
+        <Dialog
+          open={!!confirm}
+          onOpenChange={(open) => {
+            if (!open && !disabling) setConfirm(null);
+          }}
+        >
           <DialogContent
             className="[overflow-wrap:anywhere]"
+            returnFocus={opener}
+            showCloseButton={!disabling}
+            onEscapeKeyDown={(event) => {
+              if (disabling) event.preventDefault();
+            }}
+            onInteractOutside={(event) => {
+              if (disabling) event.preventDefault();
+            }}
+            onCloseAutoFocus={(event) => {
+              if (disable.isSuccess || !opener.current) {
+                event.preventDefault();
+                onRemoved();
+              }
+            }}
             onOpenAutoFocus={(event) => {
               event.preventDefault();
               cancel.current?.focus();
@@ -240,8 +260,18 @@ function ChannelProviderItem({
                 {t.channels.disableImpact(name)}
               </DialogDescription>
             </DialogHeader>
-            {failed && (
-              <p role="alert" className="text-bad text-sm">
+            {disabling && (
+              <p ref={feedback} tabIndex={-1} role="status" className="text-sm">
+                {t.channels.disabling(name)}
+              </p>
+            )}
+            {confirm === "failed" && (
+              <p
+                ref={feedback}
+                tabIndex={-1}
+                role="alert"
+                className="text-bad text-sm"
+              >
                 {t.channels.unconfirmed}
               </p>
             )}
@@ -250,28 +280,31 @@ function ChannelProviderItem({
                 ref={cancel}
                 type="button"
                 variant="outline"
-                onClick={() => setConfirm(false)}
+                disabled={disabling}
+                onClick={() => setConfirm(null)}
               >
                 {t.common.cancel}
               </Button>
-              <Button
-                type="button"
-                variant="destructive"
-                className="h-auto max-w-full whitespace-normal"
-                disabled={pending}
-                onClick={() =>
-                  disable.mutate(id, {
-                    onSuccess: () => {
-                      setConfirm(false);
-                      onRemoved();
-                      toast.success(t.channels.disabled);
-                    },
-                    onError: () => setFailed(true),
-                  })
-                }
-              >
-                {t.channels.disable(name)}
-              </Button>
+              {(configured || disabling) && (
+                <Button
+                  type="button"
+                  variant="destructive"
+                  className="h-auto max-w-full whitespace-normal"
+                  disabled={pending}
+                  onClick={() => {
+                    setConfirm("pending");
+                    disable.mutate(undefined, {
+                      onSuccess: () => {
+                        setConfirm(null);
+                        toast.success(t.channels.disabled);
+                      },
+                      onError: () => setConfirm("failed"),
+                    });
+                  }}
+                >
+                  {t.channels.disable(name)}
+                </Button>
+              )}
             </DialogFooter>
           </DialogContent>
         </Dialog>
@@ -281,19 +314,15 @@ function ChannelProviderItem({
   );
 }
 
-export function ChannelsSettingsPage() {
+export function ChannelsSettingsPage({
+  telegramKnown,
+  telegramOnly,
+  groups,
+  loading,
+  error,
+}: ReturnType<typeof useSettingsChannels>) {
   const { t } = useI18n();
-  const providers = useChannelProviders();
-  const accounts = useChannelConnections();
-  const { known: telegramKnown } = useTelegram();
-  const groups = channelGroups(
-    providers.providers,
-    accounts.error ? [] : accounts.connections,
-  );
-  const loading = providers.isLoading || accounts.isLoading;
-  const error = providers.error ?? accounts.error;
   const heading = useRef<HTMLHeadingElement>(null);
-  const telegramOnly = telegramKnown && groups.size === 0 && !error;
   // The managed Telegram section must stay mounted while the catalog loads.
   return (
     <div className="space-y-8">

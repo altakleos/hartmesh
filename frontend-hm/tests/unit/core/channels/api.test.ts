@@ -76,6 +76,7 @@ describe("channels api", () => {
         connections: [
           {
             id: "connection-1",
+            personal_binding: true,
             provider: "telegram",
             status: "connected",
             external_account_name: "Alice",
@@ -92,6 +93,33 @@ describe("channels api", () => {
     expect(mockedFetch).toHaveBeenCalledWith(
       "/backend/api/channels/connections",
     );
+  });
+
+  test("withholds unverified Telegram accounts from Settings and receipt polling", async () => {
+    const telegram = { provider: "telegram", status: "connected" };
+    const verified = { ...telegram, id: "verified", personal_binding: true };
+    const slack = { provider: "slack", id: "legacy", status: "connected" };
+    for (const signal of [undefined, new AbortController().signal]) {
+      mockedFetch.mockResolvedValueOnce(
+        jsonResponse(200, {
+          connections: [
+            {
+              ...telegram,
+              id: "managed",
+              metadata: { personal_binding: true },
+            },
+            { ...telegram, id: "invalid", personal_binding: "true" },
+            { ...telegram, id: "denied", personal_binding: false },
+            verified,
+            slack,
+          ],
+        }),
+      );
+      await expect(listChannelConnections(signal)).resolves.toEqual([
+        verified,
+        slack,
+      ]);
+    }
   });
 
   test("starts a provider connection flow", async () => {
@@ -204,7 +232,10 @@ describe("channels api", () => {
     });
     expect(mockedFetch).toHaveBeenCalledWith(
       "/backend/api/channels/slack/runtime-config",
-      { method: "DELETE" },
+      {
+        method: "DELETE",
+        headers: { "X-HartMesh-Channel-Action": "disable-for-everyone" },
+      },
     );
   });
 
@@ -232,4 +263,32 @@ test("reads only the specified binding receipt and never caches it", async () =>
     "/backend/api/channels/slack/connect/id%2F1",
     { signal, cache: "no-store" },
   );
+});
+
+test("an acknowledged shutdown must identify the provider and confirm it is off", async () => {
+  for (const body of [
+    { provider: "discord", configured: false },
+    { provider: "slack", configured: true },
+    {},
+  ]) {
+    mockedFetch.mockResolvedValueOnce(jsonResponse(200, body));
+    await expect(disconnectChannelProvider("slack")).rejects.toThrow();
+  }
+});
+
+test("channel setup and issuance preserve refusal status without exposing server details", async () => {
+  for (const [status, request] of [
+    [409, () => connectChannelProvider("slack")],
+    [429, () => connectChannelProvider("slack")],
+    [400, () => configureChannelProvider("slack", { token: "example" })],
+    [503, () => configureChannelProvider("slack", { token: "example" })],
+  ] as const) {
+    mockedFetch.mockResolvedValueOnce(
+      jsonResponse(status, { detail: "private diagnostic" }),
+    );
+    await expect(request()).rejects.toMatchObject({
+      status,
+      message: expect.not.stringContaining("private diagnostic"),
+    });
+  }
 });

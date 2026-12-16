@@ -12,6 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { GatewayApiError } from "@/core/api/errors";
 import { useAuth } from "@/core/auth/AuthProvider";
 import {
   useConfigureChannelProvider,
@@ -34,7 +35,7 @@ import { ChannelRuntimeConfigDialog } from "./channel-runtime-config-dialog";
 type Binding = {
   provider: ChannelProvider;
   instruction: string;
-  result?: "connected" | "unconfirmed";
+  result?: "connected" | "unconfirmed" | "codeLimit" | "settingsChanged";
 };
 
 function prepare(provider: ChannelProvider) {
@@ -52,7 +53,12 @@ export function useChannelConnectFlow(
   const configure = useConfigureChannelProvider();
   const [setup, setSetup] = useState<ChannelProvider | null>(null);
   const [binding, setBinding] = useState<Binding | null>(null);
+  const [setupError, setSetupError] = useState<
+    "credentialStorage" | "checkValues" | "unavailable" | null
+  >(null);
   const setupGeneration = useRef(0);
+  // Sidebar rows share a single dialog and return-focus target.
+  const issuing = useRef(false);
   const opener = useRef<HTMLButtonElement>(null);
   useLayoutEffect(
     () => () => {
@@ -63,6 +69,7 @@ export function useChannelConnectFlow(
 
   function changeSetup(provider: ChannelProvider | null) {
     setupGeneration.current++;
+    setSetupError(null);
     setSetup(provider);
   }
 
@@ -71,6 +78,11 @@ export function useChannelConnectFlow(
     trigger: HTMLButtonElement | null,
     popup = prepare(provider),
   ) {
+    if (issuing.current) {
+      closeConnectWindow(popup);
+      return;
+    }
+    issuing.current = true;
     const id = provider.provider;
     function finish(result: Binding["result"]) {
       setBinding((current) =>
@@ -94,8 +106,22 @@ export function useChannelConnectFlow(
       }
     } catch (error) {
       closeConnectWindow(popup);
-      if (!(error instanceof DOMException && error.name === "AbortError"))
+      if (
+        error instanceof GatewayApiError &&
+        (error.status === 409 || error.status === 429)
+      ) {
+        opener.current = trigger;
+        setBinding({
+          provider,
+          instruction: "",
+          result: error.status === 409 ? "settingsChanged" : "codeLimit",
+        });
+      } else if (
+        !(error instanceof DOMException && error.name === "AbortError")
+      )
         toast.error(t.channels.unavailable);
+    } finally {
+      issuing.current = false;
     }
   }
 
@@ -104,6 +130,7 @@ export function useChannelConnectFlow(
     values: ChannelRuntimeConfigValues,
   ) {
     if (!isAdmin || configure.isPending) return;
+    setSetupError(null);
     const generation = setupGeneration.current;
     const popup = provider.configured ? null : prepare(provider);
     try {
@@ -125,17 +152,22 @@ export function useChannelConnectFlow(
         closeConnectWindow(popup);
         toast.success(t.channels.saved);
       }
-    } catch {
+    } catch (error) {
       closeConnectWindow(popup);
-      if (generation === setupGeneration.current)
-        toast.error(t.channels.unavailable);
+      if (generation !== setupGeneration.current) return;
+      const status =
+        error instanceof GatewayApiError ? error.status : undefined;
+      if (status === 400) setSetupError("checkValues");
+      else if (status === 503) setSetupError("credentialStorage");
+      else setSetupError("unavailable");
     }
   }
 
   return {
     isAdmin,
+    busy: connection.issuing || configure.isPending,
     openSetup: (provider: ChannelProvider, trigger: HTMLButtonElement) => {
-      if (!isAdmin) return;
+      if (!isAdmin || issuing.current || configure.isPending) return;
       opener.current = trigger;
       changeSetup(provider);
     },
@@ -150,6 +182,7 @@ export function useChannelConnectFlow(
             provider={setup}
             open={!!setup}
             submitting={configure.isPending}
+            error={setupError ? t.channels[setupError] : undefined}
             onOpenChange={(open) => {
               if (!open) changeSetup(null);
             }}

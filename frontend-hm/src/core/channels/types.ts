@@ -30,6 +30,7 @@ export interface ChannelProvidersResponse {
 }
 
 export interface ChannelConnection {
+  personal_binding?: boolean;
   id: string;
   provider: ChannelProviderId;
   status: string;

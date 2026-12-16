@@ -21,6 +21,9 @@ const presentation = rs.hoisted(() => ({
 
 const channels = rs.hoisted(() => ({
   telegramKnown: false,
+  connections: [] as { status: string }[],
+  accountsLoading: false,
+  accountsError: null as Error | null,
   summary: undefined as string | undefined,
   error: null as Error | null,
   loading: false,
@@ -58,6 +61,11 @@ rs.mock("@/core/features/hooks", () => ({
 }));
 
 rs.mock("@/core/channels/hooks", () => ({
+  useChannelConnections: () => ({
+    connections: channels.connections,
+    isLoading: channels.accountsLoading,
+    error: channels.accountsError,
+  }),
   useChannelProviders: () => ({
     providers: channels.providers,
     enabled: channels.enabled,
@@ -95,6 +103,9 @@ afterEach(() => {
   presentation.isLoading = false;
   presentation.localSkillManagement = false;
   channels.telegramKnown = false;
+  channels.connections = [];
+  channels.accountsLoading = false;
+  channels.accountsError = null;
   channels.summary = undefined;
   channels.error = null;
   channels.loading = false;
@@ -123,6 +134,7 @@ describe("SettingsDialog", () => {
     expect(tabNames()).toContain(enUS.telegramBots.sectionLabel);
     cleanup();
 
+    channels.enabled = true;
     channels.providers = [{ enabled: true }];
     renderDialog();
     expect(tabNames()).toContain(sections.channels);
@@ -206,6 +218,7 @@ describe("SettingsDialog", () => {
 
 it("uses the bot summary only when Telegram is the only known channel", () => {
   channels.telegramKnown = true;
+  channels.enabled = true;
   channels.summary = enUS.settings.navigation.telegramNotConnected;
   renderDialog();
   const telegram = screen.getByRole("button", {
@@ -221,11 +234,16 @@ it("uses the bot summary only when Telegram is the only known channel", () => {
     "mixed",
     "loading",
     "unavailable",
-    "empty but enabled",
+    "orphan",
+    "accounts loading",
+    "accounts unavailable",
   ]) {
     channels.providers = state === "mixed" ? [{ enabled: true }] : [];
     channels.loading = state === "loading";
-    channels.enabled = state === "empty but enabled";
+    channels.accountsLoading = state === "accounts loading";
+    channels.accountsError =
+      state === "accounts unavailable" ? new Error("unavailable") : null;
+    channels.connections = state === "orphan" ? [{ status: "connected" }] : [];
     channels.error =
       state === "unavailable" ? new Error("catalog unavailable") : null;
     renderDialog();
@@ -234,4 +252,11 @@ it("uses the bot summary only when Telegram is the only known channel", () => {
     expect(generic.hasAttribute("aria-describedby")).toBe(false);
     cleanup();
   }
+});
+
+it("ignores enabled children of a globally disabled catalog", () => {
+  channels.telegramKnown = true;
+  channels.providers = [{ enabled: true }];
+  renderDialog();
+  expect(tabNames()).toContain(enUS.telegramBots.sectionLabel);
 });

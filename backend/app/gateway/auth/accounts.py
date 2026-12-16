@@ -46,10 +46,11 @@ owner -- a due scheduled task, a channel message, an MCP task notification
 (``services._refuse_launch_for_refused_owner``). Sign-in is refused before
 an account is created or returned (``user_provisioning``). A run that a
 request authenticated just before the refusal committed was able to start is
-one the command's second look cancels (below). On top of the derived refusal
-the command ends
-the sessions (``token_version``) and revokes the personal access tokens of
-every account the identity covers, so ``enable`` cannot revive them.
+one the command's second look cancels (below). The refusal transaction
+also advances ``token_version`` for every covered account it sees. The
+follow-up pass ends any sessions discovered later and revokes personal
+access tokens. Re-enabling the identity retires any remaining personal
+channel codes and receipts before withdrawing the refusal.
 
 A connection that authenticated once never reads the refusal again: an SSE
 stream, a streaming download, the browser WebSocket. This command does not
@@ -441,6 +442,7 @@ class _Disabling:
     account: User | None
     clock: SurfaceClock
     recorded: bool = False
+    sessions_ended: frozenset[str] = frozenset()
     synths: dict[str, int] = field(default_factory=dict)
     committed: int = 0
     document: dict[str, Any] = field(default_factory=dict)
@@ -953,6 +955,7 @@ class AccountsCommand:
     async def _disable_refuse(self, state: _Disabling) -> None:
         change = await self._users.disable_identity(*state.identity)
         state.recorded = change.changed
+        state.sessions_ended = change.sessions_ended
         state.synths = {"ownerless": change.ownerless, "operations_abandoned": change.operations_abandoned}
         state.committed = state.clock.now_ms()
 
@@ -995,10 +998,9 @@ class AccountsCommand:
         clock.stopped("sign_in", ACTION_REFUSED_AT_NEXT_USE, len(accounts), at_ms=committed)
         if account is None:
             return
-        # The derived refusal already stops every session and token from the
-        # commit; ending the sessions and revoking the tokens is what keeps
-        # them dead after an enable.
-        ended = [await self._users.end_sessions(str(covered.id)) for covered in accounts]
+        # The refusal ended every session it saw. End those of any account
+        # discovered since then without rotating the other versions twice.
+        ended = [str(covered.id) in state.sessions_ended or await self._users.end_sessions(str(covered.id)) for covered in accounts]
         document["sessions_ended"] = any(ended)
         document["tokens_revoked"] = sum([await self._revoke_tokens(covered) for covered in accounts])
         document["schedules_held"] = await self._count_schedules(account)
