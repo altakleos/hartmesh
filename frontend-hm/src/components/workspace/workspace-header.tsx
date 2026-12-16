@@ -30,7 +30,10 @@ export function WorkspaceHeader({ className }: { className?: string }) {
     <div className={cn("flex flex-col gap-2 pb-2", className)}>
       <div className="flex min-h-11 items-center gap-2">
         {logo}
-        <div className="min-w-0 flex-1 font-serif text-lg font-semibold [overflow-wrap:anywhere]">
+        <div
+          data-theme-heading=""
+          className="min-w-0 flex-1 font-serif text-lg font-semibold [overflow-wrap:anywhere]"
+        >
           {env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" ? (
             <Link href="/">{name}</Link>
           ) : (

@@ -93,6 +93,90 @@ export async function checkScreens(
           }, 0)
         );
       }
+      // The pressable square extends outside a round button. Its own
+      // positioning must survive the separate layer used for a visible line.
+      const sample = examples[0]!;
+      const controls = parts.filter((el) =>
+        el.matches(".control-target[data-theme-part]"),
+      );
+      function target(el: Element) {
+        const style = getComputedStyle(el, "::before");
+        return [
+          style.width,
+          style.height,
+          style.transform,
+          style.pointerEvents,
+        ].join();
+      }
+      function hits(el: Element) {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        const radius =
+          parseFloat(
+            getComputedStyle(el).getPropertyValue("--control-target-size"),
+          ) /
+            2 -
+          1;
+        return [-radius, 0, radius].flatMap((a) =>
+          [-radius, 0, radius].map((b) =>
+            el.contains(
+              document.elementFromPoint(x + width / 2 + a, y + height / 2 + b),
+            ),
+          ),
+        );
+      }
+      const points = controls.map(hits);
+      const squares = controls.map(target);
+      const starter = document.querySelector(
+        '[data-testid="new-chat-starters"] > :last-child',
+      );
+      if (starter) {
+        for (const cards of ["stitch", "stack"]) {
+          window.paint(
+            root,
+            { ...sample, layers: { ...sample.layers, cards } },
+            mode,
+          );
+          for (let el = starter.parentElement; el; el = el.parentElement) {
+            if (getComputedStyle(el).overflowY === "visible") continue;
+            const edge =
+              el.getBoundingClientRect().bottom +
+              el.scrollHeight -
+              el.clientHeight -
+              el.scrollTop;
+            if (edge - starter.getBoundingClientRect().bottom < 7)
+              problems.add(cards + " clipped at " + identify(el));
+          }
+        }
+      }
+      window.paint(
+        root,
+        { ...sample, layers: { ...sample.layers, cards: "hard" } },
+        mode,
+      );
+      controls.forEach((el, i) => {
+        if (hits(el).some((hit, j) => points[i]![j] && !hit))
+          problems.add("lost hit target " + identify(el));
+        if (target(el) !== squares[i])
+          problems.add("changed target " + identify(el));
+        if (
+          el.matches(
+            '[data-theme-part="send"],[data-theme-part="main"],[data-theme-part="plain"],[data-theme-part="card"]',
+          )
+        ) {
+          const edge = getComputedStyle(el, "::after");
+          if (
+            edge.transform !== "none" ||
+            edge.left !== "0px" ||
+            edge.right !== "0px" ||
+            edge.top !== "0px" ||
+            edge.bottom !== "0px" ||
+            edge.pointerEvents !== "none" ||
+            edge.borderTopStyle !== "solid"
+          )
+            problems.add("displaced edge " + identify(el));
+        }
+      });
+      window.paint(root, null, mode);
       for (const example of examples) {
         // Isolate geometry from changes of font metrics and answer wrapping.
         window.paint(
@@ -119,6 +203,45 @@ export async function checkScreens(
         window.paint(root, example, mode, !login);
         document.body.getBoundingClientRect();
         await document.fonts.ready;
+        measure().forEach((box, i) => {
+          const el = parts[i]!;
+          if (
+            !el.closest('[data-theme-part="title"]') &&
+            box[4] !== before[i]![4]
+          )
+            problems.add("text size " + identify(el));
+          if (
+            el.matches("button,input,textarea,select") &&
+            box[2]! > 0 &&
+            box[3]! > 0
+          ) {
+            const size = parseFloat(
+              getComputedStyle(el).getPropertyValue("--control-target-size"),
+            );
+            for (const axis of [2, 3]) {
+              if (box[axis]! + 0.01 < Math.min(size, before[i]![axis]!))
+                problems.add("smaller target " + identify(el));
+            }
+          }
+          if (
+            example.type["heading-capitals"] &&
+            el.matches("[data-theme-heading]") &&
+            getComputedStyle(el).textTransform !== "uppercase"
+          )
+            problems.add("heading " + identify(el));
+        });
+        if (example.type["heading-capitals"]) {
+          for (const title of document.querySelectorAll(
+            "[data-theme-heading]",
+          )) {
+            const style = getComputedStyle(title);
+            if (
+              style.textTransform !== "uppercase" ||
+              (!login && !style.fontFamily.includes("HMDisplay"))
+            )
+              problems.add("heading style " + identify(title));
+          }
+        }
         const grounds = new Map<Element, number[]>();
         function ground(el: Element): number[] {
           if (!grounds.has(el)) {

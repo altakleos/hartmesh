@@ -643,6 +643,7 @@ export default function ScheduledTasksPage() {
             </Button>
           )}
           <span
+            data-theme-heading=""
             className={cn(
               "font-semibold",
               newForm || editForm
