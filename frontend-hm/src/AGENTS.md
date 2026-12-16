@@ -242,28 +242,24 @@ conversation. Senders come from the Gateway's stamp (`senderOf`), so nobody edit
 another person's message. Branching, adding people and leaving follow the conversation's kind.
 A line about an added person is placed by time and is no message.
 
-Work routes select list, detail, form or history. Anyone with access
-delegates, starts and resumes; the owner changes assignments, answers questions and reviews
-exact statements; the requester or the owner stops an attempt. Pick library files by name, keep existing
-references. Link the attempt's conversation
-only while `conversation_readable` holds. Retain uncertain mutation bodies/IDs, retire actions on account/permission changes,
-and capture revisions for drafts and acknowledgements. Source projections carry
-read-only availability metadata: strip it from command DTOs and require explicit
-consent before replacing unavailable references. Definition policy settings do not
-change a synth until adoption. Only date confirmations from `brief_changed_at`. Activation requires current
-access plus run/agent ceilings and names no conversation. Preserve the activation
-identity across unknown replies; receipt recovery never changes the bound thread.
-Unresolved attempts prohibit replacement. Polling preserves captured draft/review
-bases. Candidate reports are separate from submitted outcomes; a response starts no
-run. Assignment forms send the full response ID set for decisions and acceptance.
-Only a combined action activates after confirmation. Retry the captured operation
-on an unknown result. Keep unsent answer text per tab, user and work, with the
-question ID so changing questions resets the choice and warns without losing text.
-Work Stop captures its attempt/revisions; guarded retries never stop a replacement.
-Stopping/uncertain recovery stays collapsed under Advanced and requires exact
-completed containment receipts and the owner. Work and Attention open a source through the
-route of its place with its exact path. Questions and replies remain available during
-execution holds and never start work.
+Work routes select list, detail, form or history. Anyone with access can delegate,
+start or resume. Only owners edit, answer and review exact statements. Owner or
+requester can stop. Keep existing file references, pick library files by name,
+strip projection metadata and confirm replacement of unavailable references.
+Work and Attention open exact paths through their own area routes. Link chats
+only with `conversation_readable`. Retire actions on account or permission changes.
+Preserve draft and review revisions across polls. Retry uncertain operations
+with identical IDs and bodies. Changes to brief policy require adoption.
+Date confirmations only from `brief_changed_at`.
+
+Questions and replies survive execution holds. Store only draft text and question ID
+per tab, account and assignment. Reset choice and warn on replacement. Decisions
+and acceptance name all response IDs. Only explicit combined actions start after
+save confirmation. Activation checks access and run/agent ceilings and names no
+chat. Recovery preserves chat binding. Never replace unresolved attempts or stop a
+replacement on retry. Bind Stop to attempt and revisions. Keep candidate reports
+separate from submitted outcomes. Under Advanced, only owners recover stopping
+or uncertain attempts with exact completed containment receipts.
 
 `area-files.tsx` shows one conversation's, one assignment's or the earlier files;
 `library-files.tsx` the library. Each shows only the unfinished changes of its own place.
