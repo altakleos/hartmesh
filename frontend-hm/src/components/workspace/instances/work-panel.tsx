@@ -27,6 +27,7 @@ import {
 import { isOwner, type SynthDetail } from "@/core/agent-instances/synths";
 import { assignmentTitle } from "@/core/agent-instances/work-presentation";
 import type { WorkPolicy } from "@/core/agents/types";
+import { markRead, type InputRequest } from "@/core/attention/api";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useBranding } from "@/core/features";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
@@ -63,6 +64,7 @@ import { WorkAttemptBox } from "./work-attempt-box";
 import { WorkSources as Sources } from "./work-sources";
 
 interface Props {
+  attention?: { href: string; request?: InputRequest; notice?: string };
   instance: SynthDetail;
   unavailable?: AgentBlock | null;
   policy?: WorkPolicy | null;
@@ -106,6 +108,7 @@ export function WorkPanel(props: Props) {
 }
 
 function WorkControls({
+  attention,
   instance,
   policy,
   canRead,
@@ -154,7 +157,8 @@ function WorkControls({
   const listHref = synthURL(instance.id, { tab: "work" });
   function select(work: string, replace = false) {
     if (work === selected && !replace) return;
-    const href = synthURL(instance.id, { tab: "work", work });
+    const href =
+      attention?.href ?? synthURL(instance.id, { tab: "work", work });
     if (replace) {
       window.history.replaceState(
         { assignmentParent: window.history.state?.assignmentParent },
@@ -224,6 +228,28 @@ function WorkControls({
     gcTime: 0,
     refetchInterval: 3000,
   });
+  // Read the addressed version once per visit, even when a poll changes it.
+  const opened = useRef<string | null>(null);
+  const target = attention?.request;
+  const id = detail.data?.human_input_request_id;
+  const questionAtOpen = useAssignmentQuestion(key, target ? null : id);
+  const question = target ?? questionAtOpen.data;
+  useEffect(() => {
+    if (!selected) {
+      opened.current = null;
+      return;
+    }
+    if (!detail.data || opened.current === selected) return;
+    if (!target && id && question?.id !== id) return;
+    opened.current = selected;
+    if (
+      question &&
+      (target || question.state !== "closed") &&
+      question.read_revision < question.revision
+    ) {
+      void markRead(question.id, question.revision).catch(() => undefined);
+    }
+  }, [selected, detail.data, id, question, target]);
   const editingRecord = editing ? detail.data : undefined;
   const closing =
     view === "close" &&
@@ -232,9 +258,11 @@ function WorkControls({
     detail.data?.attempt?.status === "uncertain";
   const showingHistory = view === "history" && selected !== null;
   const form = creating || !!editingRecord;
-  const detailHref = selected
-    ? synthURL(instance.id, { tab: "work", work: selected })
-    : listHref;
+  const detailHref =
+    attention?.href ??
+    (selected
+      ? synthURL(instance.id, { tab: "work", work: selected })
+      : listHref);
   const pageKey = closing
     ? "close:" + selected
     : creating
@@ -365,6 +393,7 @@ function WorkControls({
       }
       setSuggested("");
       setFormVersion((value) => value + 1);
+      void client.invalidateQueries({ queryKey: ["attention"] });
       await client.invalidateQueries({ queryKey: key });
       if (!edited && intent.kind !== "delegate")
         requestAnimationFrame(() =>
@@ -484,27 +513,29 @@ function WorkControls({
       <div
         className={cn(
           "grid min-w-0 gap-6",
-          !form && "lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)]",
+          !attention && !form && "lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)]",
         )}
       >
-        <div className={cn(form && "hidden", pageKey && "max-lg:hidden")}>
-          <AssignmentList
-            reader={reader}
-            records={records.rows}
-            loading={records.isPending}
-            failed={records.isError}
-            retry={() => void records.refetch()}
-            canCreate={collaborate}
-            creationRefusal={creationRefusal}
-            create={create}
-            selected={selected}
-            select={select}
-            finishedCount={records.data?.total ?? 0}
-            olderFailed={!!records.data?.failed}
-            loadingOlder={records.loadingOlder}
-            showOlder={records.showOlder}
-          />
-        </div>
+        {!attention && (
+          <div className={cn(form && "hidden", pageKey && "max-lg:hidden")}>
+            <AssignmentList
+              reader={reader}
+              records={records.rows}
+              loading={records.isPending}
+              failed={records.isError}
+              retry={() => void records.refetch()}
+              canCreate={collaborate}
+              creationRefusal={creationRefusal}
+              create={create}
+              selected={selected}
+              select={select}
+              finishedCount={records.data?.total ?? 0}
+              olderFailed={!!records.data?.failed}
+              loadingOlder={records.loadingOlder}
+              showOlder={records.showOlder}
+            />
+          </div>
+        )}
         <div ref={detailPane} className="min-w-0 space-y-3">
           {!form && saved?.id === selected && (
             <p
@@ -516,6 +547,15 @@ function WorkControls({
                 className="size-5 shrink-0 text-emerald-700 dark:text-emerald-300"
               />
               {saved.message}
+            </p>
+          )}
+          {attention?.notice && !view && (
+            <p
+              role="status"
+              className="bg-accent flex items-start gap-2 rounded-xl p-3 text-sm"
+            >
+              <Info aria-hidden className="text-primary size-5 shrink-0" />
+              <span>{attention.notice}</span>
             </p>
           )}
           {!!pageKey && !form && (
@@ -633,6 +673,7 @@ function WorkControls({
               ) : (
                 <div>
                   <WorkDetail
+                    linkSynth={!!attention}
                     key={`${selected}:${formVersion}`}
                     recovery={
                       <RecoveryLink
@@ -662,22 +703,26 @@ function WorkControls({
                       window.history.pushState(
                         { assignmentParent: detailHref },
                         "",
-                        synthURL(instance.id, {
-                          tab: "work",
-                          work: selected,
-                          assignment: "edit",
-                        }),
+                        attention
+                          ? detailHref + "&assignment=edit"
+                          : synthURL(instance.id, {
+                              tab: "work",
+                              work: selected,
+                              assignment: "edit",
+                            }),
                       );
                     }}
                     history={() => {
                       window.history.pushState(
                         { assignmentParent: detailHref },
                         "",
-                        synthURL(instance.id, {
-                          tab: "work",
-                          work: selected,
-                          assignment: "history",
-                        }),
+                        attention
+                          ? detailHref + "&assignment=history"
+                          : synthURL(instance.id, {
+                              tab: "work",
+                              work: selected,
+                              assignment: "history",
+                            }),
                       );
                     }}
                     reader={reader}
@@ -1129,6 +1174,7 @@ export function AssignmentForm({
 }
 
 function WorkDetail({
+  linkSynth,
   startFailure,
   recovery,
   actionError,
@@ -1151,6 +1197,7 @@ function WorkDetail({
   activate,
   suggest,
 }: {
+  linkSynth: boolean;
   startFailure?: Refusal;
   recovery: React.ReactNode;
   actionError: string | null;
@@ -1418,7 +1465,17 @@ function WorkDetail({
   return (
     <article className="flex min-w-0 flex-col gap-4 wrap-anywhere">
       <p className="text-muted-foreground text-sm">
-        {instance.name} ·{" "}
+        {linkSynth ? (
+          <Link
+            className="control-target text-primary inline-flex items-center underline"
+            href={synthURL(instance.id)}
+          >
+            {instance.name}
+          </Link>
+        ) : (
+          instance.name
+        )}{" "}
+        ·{" "}
         {pages.given(
           collaborators.get(record.creator_id) ?? "…",
           day.format(new Date(record.created_at)),

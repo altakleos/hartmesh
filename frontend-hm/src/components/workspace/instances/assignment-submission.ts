@@ -85,11 +85,13 @@ export function useSubmission(
         await activate(current);
       }
       if (signal.aborted) return;
+      void client.invalidateQueries({ queryKey: ["attention"] });
       await client.invalidateQueries({ queryKey });
       focus("[data-assignment-status]");
     } catch (error) {
       if (signal.aborted) return;
       if (saved) {
+        void client.invalidateQueries({ queryKey: ["attention"] });
         await client.invalidateQueries({ queryKey });
         focus("[data-assignment-status]");
       } else if (
@@ -105,6 +107,7 @@ export function useSubmission(
             error.reason === "work-changed" ||
             error.reason === "conflict")
         ) {
+          void client.invalidateQueries({ queryKey: ["attention"] });
           await client.invalidateQueries({ queryKey });
           const latest = client.getQueryData<api.WorkRecord>(key);
           if (

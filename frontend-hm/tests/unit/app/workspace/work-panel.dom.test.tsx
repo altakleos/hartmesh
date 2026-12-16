@@ -10,10 +10,12 @@ rs.mock("@/core/features", () => ({
 }));
 rs.mock("@/core/attention/api", () => ({
   respond: rs.fn(),
+  markRead: rs.fn(async () => undefined),
   getInput: rs.fn(async (id: string) => ({
     id,
     purpose: "decision",
     state: "pending",
+    read_revision: 0,
     question: "Which route?",
     reason: "There are two.",
     expected_response: "Pick a route.",
@@ -66,6 +68,7 @@ import { readWorkspaceFolder } from "@/core/file-areas/workspace-folder";
 import { enUS } from "@/core/i18n/locales/en-US";
 
 import { workInstance, workRecord } from "../../../fixtures/agent-work";
+import { inputRequest } from "../../../fixtures/attention";
 import { cleanSynth, renderSynth } from "../../helpers/render-synth";
 
 const copy = enUS.agentWork;
@@ -1523,5 +1526,52 @@ it.each([
       5,
     );
     expect(api.getWork).not.toHaveBeenCalled();
+  },
+);
+
+it("reads an open question once on the synth tab, even if the receipt fails", async () => {
+  const id = "e".repeat(32);
+  rs.mocked(attention.getInput).mockResolvedValue(inputRequest({ id }));
+  current(record({ human_input_request_id: id, status: "blocked" }));
+  rs.mocked(attention.markRead)
+    .mockClear()
+    .mockRejectedValueOnce(new Error("silent receipt failure"));
+  const { client } = show();
+  await open();
+  await waitFor(() => expect(attention.markRead).toHaveBeenCalledWith(id, 1));
+  await act(() => client.invalidateQueries({ queryKey: ["agent-work"] }));
+  expect(attention.markRead).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText(/silent receipt failure|Mark read/)).toBeNull();
+});
+
+it.each([0, 4])(
+  "links to the synth and reads only the addressed version with read revision %s",
+  async (read) => {
+    const item = record();
+    current(item);
+    rs.mocked(attention.markRead).mockClear();
+    const request = inputRequest({
+      revision: 4,
+      read_revision: read,
+      state: "closed",
+    });
+    const href = "/workspace/attention?request=" + request.id;
+    renderSynth(
+      <WorkPanel
+        instance={instance}
+        canRead
+        canWrite
+        lifecyclePending={false}
+        initialWork={item.id}
+        attention={{ href, request }}
+      />,
+    );
+    await screen.findByRole("link", { name: "Nova" });
+    expect(attention.markRead).toHaveBeenCalledTimes(read ? 0 : 1);
+    if (!read) expect(attention.markRead).toHaveBeenCalledWith(request.id, 4);
+    await press("History");
+    expect(location.pathname + location.search).toBe(
+      href + "&assignment=history",
+    );
   },
 );

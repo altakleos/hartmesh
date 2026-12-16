@@ -334,9 +334,9 @@ Synths read blocked-site events through their prepared
 workspace provider, so manager prompts and denied-result details reach the same
 conversation path without reading another workspace's events.
 [Attention](docs/HUMAN_INPUT_REQUESTS.md) gives a synth's owner its
-requests for information, decisions and review, and everyone with access a view of
-them, with current-access counts and attributed replies. Responses never start a
-run. Domain rules remain in skills and optional trusted plugins.
+questions, decisions and results to review. Open a row to answer on the assignment
+without losing your place. **Answered** shows replies awaiting pickup. **All**
+includes closed questions and those from shared synths. Saving alone starts no run. Domain rules remain in skills and optional trusted plugins.
 
 The [Storage Spaces foundation](docs/STORAGE_SPACES.md) adds stable resource
 identity, personal/company custody and explicit typed grants. Company custody

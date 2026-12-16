@@ -1,7 +1,7 @@
 # Human-input requests and Attention
 
 **Attention** gives people a durable inbox for questions attached
-to a synth's assignments. The owner opens one and selects **Request human input**.
+to a synth's assignments. Each row opens its assignment.
 The question, reason and expected response are shared with everyone with access.
 HartMesh handles attribution, current access and history. Domain rules
 and specialist validation remain in skills and optional trusted plugins.
@@ -16,9 +16,12 @@ email, reminder or background activation is implied.
 
 ## Discovery and permissions
 
-Attention has **Needs your input** and **Awaiting check**, the questions of the
-synths a person owns, and **Shared requests**, every question of the synths they
-have access to. Counts reflect current access and action eligibility
+**Waiting for you** shows the owner's open questions, decisions and results.
+**Answered** shows replies waiting for the synth. Both lists load all pages.
+**All** includes shared and closed requests, with 50 more rows per press of
+**Show older**. A question link opens its assignment and records the read version.
+A link to an assignment resolves through its questions. An assignment without a
+question is available from the synth's Assignments tab. Counts reflect current access and action eligibility
 before pagination. The navigation refreshes every 30 seconds while mounted;
 account changes retire queries and in-flight actions. Failed access revalidation
 hides protected cached details and counts.

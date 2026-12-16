@@ -395,14 +395,11 @@ Unit tests live in `tests/unit/` (`pnpm test`), E2E in `tests/e2e/` (`pnpm test:
 ownership or split points before documenting and reviewing budget increases.
 Defer `ConversationHeader` actions, account theme sync and server search results.
 
-`/workspace/attention` owns durable Work-backed human requests, separate from chat
-clarification cards. Poll every30 seconds while mounted; zero inactive retention,
-account retirement and failed-current-access handling apply to titles and counts.
-Capture routing/request/response revisions with drafts; never silently rebase a
-human decision or uncertain retry. Linked Work controls lead to Attention, whose
-canonical decision includes every reviewed response ID. Read is independent and
-no response invokes run/resume. Generic inputs survive optional plugin absence;
-file references use existing Spaces and never imply upload or mounting.
+Attention polls human requests every 30 seconds. Scope counts and pages to current
+access. Open WorkPanel in place, keep the list mounted, and mark the addressed
+revision read once. Preserve draft revisions and retry identity. Saving an answer
+never runs work. Resume requires a separate command.
+
 
 Telegram screens: [the client guide](src/core/telegram-bots/AGENTS.md).
 
