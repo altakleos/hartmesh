@@ -285,6 +285,7 @@ export function BrowserView({
             <label className="flex items-center gap-2 text-sm">
               {t.files.sortLabel}
               <select
+                data-theme-part="field"
                 className="bg-background min-h-11 rounded-md border px-2"
                 value={view.order}
                 onChange={(e) =>

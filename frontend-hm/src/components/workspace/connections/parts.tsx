@@ -79,6 +79,7 @@ export function ServiceTile({
   const size = large ? 32 : 20;
   return (
     <span
+      data-theme-part="tile"
       aria-hidden="true"
       className={cn(
         "outline-border grid shrink-0 place-items-center rounded-lg bg-white font-semibold text-neutral-600 outline",

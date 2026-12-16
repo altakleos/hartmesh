@@ -19,8 +19,9 @@ export function ChatHeaderFrame({
 }) {
   return (
     <header
+      data-theme-part="bar"
       data-testid="conversation-header"
-      className="bg-background/95 z-40 flex h-14 w-full min-w-0 shrink-0 items-center gap-0.5 border-b px-1 sm:gap-2 sm:px-3"
+      className="z-40 flex h-14 w-full min-w-0 shrink-0 items-center gap-0.5 border-b px-1 sm:gap-2 sm:px-3"
     >
       {!isMock && <SidebarTrigger className="shrink-0" />}
       {children}

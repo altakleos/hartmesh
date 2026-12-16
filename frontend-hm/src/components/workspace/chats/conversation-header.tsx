@@ -285,6 +285,7 @@ export function ConversationHeader({
             </span>
           ) : (
             <button
+              data-theme-part="title"
               type="button"
               aria-haspopup="dialog"
               aria-expanded={view === "menu"}

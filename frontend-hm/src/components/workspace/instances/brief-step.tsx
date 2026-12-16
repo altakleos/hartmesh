@@ -187,6 +187,7 @@ export function BriefStep({
         </p>
         {(["private", "shared"] as const).map((sharing) => (
           <label
+            data-theme-part="card"
             key={sharing}
             className={cn(
               "bg-card flex min-w-0 items-start gap-3 rounded-xl border p-3",

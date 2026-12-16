@@ -486,6 +486,7 @@ export function WorkspaceFilesList({
                 />
               </div>
               <select
+                data-theme-part="field"
                 aria-label={copy.order}
                 className="control-target bg-background border-control rounded-lg border px-2 text-base"
                 value={view.order}
@@ -617,6 +618,7 @@ export function WorkspaceFilesList({
                     const content = (
                       <>
                         <span
+                          data-theme-part="tile"
                           aria-hidden
                           className="bg-accent text-primary flex size-9 shrink-0 items-center justify-center rounded-lg"
                         >

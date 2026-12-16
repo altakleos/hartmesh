@@ -95,7 +95,10 @@ const messageMarkup = {
 function Bar({ actions, back }: { actions?: ReactNode; back?: ReactNode }) {
   const w = useReaderCopy();
   return (
-    <header className="flex h-14 shrink-0 items-center gap-1 border-b px-2 sm:px-4">
+    <header
+      data-theme-part="bar"
+      className="flex h-14 shrink-0 items-center gap-1 border-b px-2 sm:px-4"
+    >
       <SidebarTrigger />
       {back ?? (
         <Link
@@ -230,6 +233,7 @@ export function SnapshotReader({ id }: { id: string }) {
                         <Link className={rowStyle} href={href}>
                           <span
                             aria-hidden
+                            data-theme-part="tile"
                             className="bg-accent text-primary grid size-9 shrink-0 place-items-center rounded-lg"
                           >
                             {dir ? (
@@ -737,6 +741,9 @@ function ActiveSnapshot({
                       : (row.with?.name ?? w.product)}
                   </h2>
                   <MarkdownContent
+                    className={
+                      m.type === "human" ? "theme-message" : "theme-answer"
+                    }
                     components={messageMarkup}
                     content={m.content}
                     isLoading={false}
@@ -765,6 +772,7 @@ function ActiveSnapshot({
                       <>
                         <span
                           aria-hidden
+                          data-theme-part="tile"
                           className="bg-accent text-primary grid size-9 shrink-0 place-items-center rounded-lg"
                         >
                           {getFileIcon(name, "size-4")}

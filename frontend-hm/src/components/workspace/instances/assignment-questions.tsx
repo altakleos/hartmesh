@@ -58,6 +58,7 @@ export function AssignmentQuestion({
   const decision = (request?.purpose ?? legacy?.kind) === "decision";
   return (
     <section
+      data-theme-part="card"
       aria-labelledby={heading}
       className="border-input bg-card space-y-3 rounded-xl border p-3 wrap-anywhere"
     >
@@ -228,7 +229,10 @@ function ClosedQuestion({
     retry: false,
   });
   return (
-    <article className="border-border bg-card space-y-2 rounded-lg border p-4 wrap-anywhere">
+    <article
+      data-theme-part="card"
+      className="border-border bg-card space-y-2 rounded-lg border p-4 wrap-anywhere"
+    >
       <p className="text-muted-foreground">
         {request.purpose === "decision" ? copy.decision : copy.question} ·{" "}
         <time dateTime={request.updated_at}>

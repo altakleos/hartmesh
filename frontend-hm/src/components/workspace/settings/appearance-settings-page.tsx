@@ -37,7 +37,10 @@ export function AppearanceSettingsPage() {
       {enabled && (
         <section className="space-y-2">
           <h3 className="text-sm font-semibold">{copy.namedTheme}</h3>
-          <div className="space-y-2 rounded-xl border p-2">
+          <div
+            data-theme-part="card"
+            className="space-y-2 rounded-xl border p-2"
+          >
             <ThemePreview theme={current} version={version} large />
             <div className="flex flex-wrap items-center justify-between gap-2 px-1">
               <div className="min-w-0">
@@ -75,7 +78,7 @@ export function AppearanceSettingsPage() {
         <legend className="mb-1.5 text-sm font-semibold">
           {copy.themeTitle}
         </legend>
-        <div className="rounded-xl border px-2 py-1">
+        <div data-theme-part="card" className="rounded-xl border px-2 py-1">
           {(["system", "light", "dark"] as const).map((mode) => (
             <label
               key={mode}
@@ -103,6 +106,7 @@ export function AppearanceSettingsPage() {
           {copy.languageTitle}
         </label>
         <select
+          data-theme-part="field"
           id={language}
           className="control-target border-control bg-surface w-full rounded-lg border px-3 text-sm"
           value={locale}

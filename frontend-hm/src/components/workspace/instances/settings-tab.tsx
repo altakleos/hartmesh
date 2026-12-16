@@ -263,7 +263,10 @@ function BriefReadOnly({
             : copy.briefOwnerless(instance.name)}
         </p>
       )}
-      <p className="bg-surface min-h-12 rounded-lg border p-3 wrap-anywhere whitespace-pre-wrap">
+      <p
+        data-theme-part="card"
+        className="bg-surface min-h-12 rounded-lg border p-3 wrap-anywhere whitespace-pre-wrap"
+      >
         {brief}
       </p>
     </>

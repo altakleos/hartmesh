@@ -32,6 +32,7 @@ export function EarlierDraftRow({
       <Button
         type="button"
         variant="ghost"
+        data-theme-part="card"
         className="border-border text-muted-foreground h-auto min-h-11 w-full min-w-0 justify-start gap-2 rounded-lg border border-dashed px-3 py-2 text-left whitespace-normal"
         aria-label={copy.open}
         data-slot="artifact-preview-trigger"

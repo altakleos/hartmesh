@@ -40,7 +40,7 @@ export function ScheduledMessage({ origin }: { origin: ScheduledOrigin }) {
       aria-labelledby={label}
       className="w-full min-w-0 wrap-anywhere"
     >
-      <div className="bg-card rounded-xl border p-4">
+      <div data-theme-part="card" className="bg-card rounded-xl border p-4">
         <div className="flex items-start gap-2 font-semibold">
           <ClockIcon
             aria-hidden

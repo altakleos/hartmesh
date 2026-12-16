@@ -99,6 +99,7 @@ export function ConversationFileList({
         const name = getFileName(file);
         return (
           <li
+            data-theme-part="card"
             key={file}
             className="border-border flex items-stretch rounded-lg border"
           >
@@ -262,6 +263,7 @@ function ReportIndexRow({
   );
   return (
     <li
+      data-theme-part={report.view.revision ? undefined : "card"}
       className={cn(
         "rounded-lg",
         !report.view.revision && "border-border border",

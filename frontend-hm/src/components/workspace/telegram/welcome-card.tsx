@@ -53,6 +53,7 @@ export function TelegramWelcomeCard() {
 
   return (
     <section
+      data-theme-part="card"
       className="mt-4 w-full max-w-md rounded-lg border p-4 text-left"
       data-testid="telegram-welcome-card"
     >

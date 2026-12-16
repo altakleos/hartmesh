@@ -193,6 +193,7 @@ export function HandOverDialog({
                     {colleagues.map((colleague, index) => (
                       <li key={colleague.id}>
                         <button
+                          data-theme-part="card"
                           ref={index === 0 ? first : undefined}
                           type="button"
                           className="control-target hover:bg-muted flex w-full min-w-0 items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left"

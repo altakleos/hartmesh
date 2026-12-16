@@ -377,6 +377,7 @@ export function AssignmentResponseForm({
         <label className="font-semibold">
           {review ? copy.change : copy.why}
           <textarea
+            data-theme-part="field"
             ref={why}
             className={input}
             aria-invalid={!!invalid}
@@ -514,6 +515,7 @@ export function AssignmentResponseForm({
         <label className="block font-semibold">
           {info && (choices.length ? copy.extra : copy.answer)}
           <textarea
+            data-theme-part="field"
             aria-label={decision ? copy.words : undefined}
             placeholder={decision ? copy.write : undefined}
             ref={field}
@@ -540,6 +542,7 @@ export function AssignmentResponseForm({
         <label className="block font-semibold">
           {copy.note}
           <textarea
+            data-theme-part="field"
             className={input + " min-h-18"}
             rows={2}
             ref={noteField}

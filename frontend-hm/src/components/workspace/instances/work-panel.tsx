@@ -887,6 +887,7 @@ function AttemptRecovery({
             </p>
           )}
           <Link
+            data-theme-part="plain"
             className="control-target inline-flex items-center rounded-lg border px-3"
             href={synthURL(record.instance_id, { tab: "settings" })}
           >
@@ -897,6 +898,7 @@ function AttemptRecovery({
           <label>
             {pages.describe}
             <textarea
+              data-theme-part="field"
               className="mt-1 block min-h-16 w-full rounded-lg border p-2"
               rows={2}
               maxLength={4096}
@@ -999,6 +1001,7 @@ export function AssignmentForm({
   const [chosen, setChosen] = useState<api.WorkSource | null>(null);
   return (
     <form
+      data-theme-part="card"
       className="flex flex-col gap-3 rounded border p-3"
       onSubmit={(event) => {
         event.preventDefault();
@@ -1035,6 +1038,7 @@ export function AssignmentForm({
         <label>
           {copy.criteria}
           <textarea
+            data-theme-part="field"
             className="w-full rounded border p-2"
             required
             maxLength={4096}
@@ -1046,6 +1050,7 @@ export function AssignmentForm({
           <label>
             {copy.responsibility}
             <select
+              data-theme-part="field"
               value={responsibility}
               onChange={(event) => setResponsibility(event.target.value)}
             >
@@ -1063,6 +1068,7 @@ export function AssignmentForm({
             <label>
               {copy.priority}
               <select
+                data-theme-part="field"
                 value={priority}
                 onChange={(event) =>
                   setPriority(event.target.value as api.WorkPriority)
@@ -1668,7 +1674,10 @@ function WorkDetail({
           </>
         )}
       {reports && record.outcome && (
-        <section className="border-input bg-card space-y-2 rounded-xl border p-3">
+        <section
+          data-theme-part="card"
+          className="border-input bg-card space-y-2 rounded-xl border p-3"
+        >
           <h2 className="text-muted-foreground text-sm font-semibold">
             {pages.reports(instance.name)}
           </h2>
@@ -1688,7 +1697,10 @@ function WorkDetail({
           {record.review_state === "pending" && controls}
         </section>
       )}
-      <section className="border-border bg-card space-y-4 rounded-xl border p-4 [&_h3]:text-sm">
+      <section
+        data-theme-part="card"
+        className="border-border bg-card space-y-4 rounded-xl border p-4 [&_h3]:text-sm"
+      >
         <h2 className="font-semibold">{pages.brief}</h2>
         {assignmentTitle(record.objective) !== record.objective.trim() && (
           <div>
@@ -1786,6 +1798,7 @@ function WorkDetail({
         <>
           <p className="whitespace-pre-wrap">{record.outcome.statement}</p>
           <Sources
+            standalone
             sources={record.outcome.sources}
             instance={instance}
             reader={reader}

@@ -234,7 +234,11 @@ function ConnectionControls({
                       : person.email
                     : null;
               return (
-                <li key={row.id} className="space-y-1 rounded-lg border p-3">
+                <li
+                  data-theme-part="card"
+                  key={row.id}
+                  className="space-y-1 rounded-lg border p-3"
+                >
                   <div className="flex items-center justify-between gap-2">
                     {row.service_name ? (
                       <ServiceName

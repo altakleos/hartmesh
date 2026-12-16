@@ -105,6 +105,7 @@ export function ThreadRunInputs({
               <ul className="flex flex-wrap gap-1">
                 {input.files.map(({ filename }, index) => (
                   <li
+                    data-theme-part="chip"
                     key={`${index}:${filename}`}
                     className="flex max-w-full min-w-0 items-center gap-1 rounded border px-1 text-xs"
                     title={filename}

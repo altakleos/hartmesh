@@ -191,6 +191,7 @@ export function AssignmentPageForm({
           <label className="block space-y-1 font-medium">
             <span id={`${id}-objective-label`}>{copy.objective}</span>
             <textarea
+              data-theme-part="field"
               ref={objective}
               maxLength={4096}
               value={draft.objective}
@@ -216,6 +217,7 @@ export function AssignmentPageForm({
           <label className="block space-y-1 font-medium">
             <span id={`${id}-criteria-label`}>{copy.criteria}</span>
             <textarea
+              data-theme-part="field"
               ref={criteria}
               maxLength={4096}
               value={draft.criteria}
@@ -241,6 +243,7 @@ export function AssignmentPageForm({
             <label className="block space-y-1">
               {work.responsibility}
               <select
+                data-theme-part="field"
                 className="control-target border-input bg-card block w-full rounded-lg border px-3"
                 value={draft.responsibility}
                 onChange={(event) => edit("responsibility", event.target.value)}
@@ -281,6 +284,7 @@ export function AssignmentPageForm({
                       : work.unavailableSource;
                   return (
                     <li
+                      data-theme-part="card"
                       key={
                         source.kind === "space_file"
                           ? `${source.space_id}:${source.path}`
@@ -341,6 +345,7 @@ export function AssignmentPageForm({
               <label className="block space-y-1 font-medium">
                 {work.priority}
                 <select
+                  data-theme-part="field"
                   className="control-target border-input bg-card block w-full rounded-lg border px-3"
                   value={draft.priority}
                   onChange={(event) =>

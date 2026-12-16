@@ -228,6 +228,7 @@ function ReportCard({
             onClick={(event) => openPreviewFrom(filepath, event.currentTarget)}
           >
             <span
+              data-theme-part="tile"
               aria-hidden="true"
               className="bg-muted text-primary rounded-md p-2"
             >

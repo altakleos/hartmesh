@@ -64,6 +64,7 @@ export function WorkspaceHeader({
   const Title = (titleAsHeading ?? section === "synths") ? "h1" : "span";
   return (
     <header
+      data-theme-part="bar"
       className={cn(
         "top-0 right-0 left-0 z-20 flex shrink-0 items-center justify-between gap-2 border-b backdrop-blur-sm transition-[width,height] ease-out",
         title || backLink

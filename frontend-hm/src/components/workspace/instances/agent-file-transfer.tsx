@@ -26,7 +26,10 @@ export function AgentTransferRow({
   const copy = conversation ? t.inputBox.agentFile : t.agentInstances.files;
   const savedName = row.result?.path.split("/").at(-1);
   return (
-    <article className="space-y-2 rounded border p-3">
+    <article
+      data-theme-part={conversation ? "chip" : "card"}
+      className="space-y-2 rounded border p-3"
+    >
       <p className="font-medium">{row.file.name}</p>
       {row.status === "uploading" ? (
         <>

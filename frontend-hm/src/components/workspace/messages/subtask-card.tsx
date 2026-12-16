@@ -112,6 +112,7 @@ export function SubtaskCard({
   }, [task.status]);
   return (
     <ChainOfThought
+      data-theme-part="card"
       className={cn("relative w-full gap-2 rounded-lg border py-0", className)}
       open={!collapsed}
     >

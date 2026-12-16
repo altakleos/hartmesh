@@ -52,6 +52,13 @@ function Button({
   return (
     <Comp
       data-slot="button"
+      data-theme-part={
+        variant === "default"
+          ? "main"
+          : variant === "outline"
+            ? "plain"
+            : undefined
+      }
       {...(variant !== undefined && { "data-variant": variant })}
       {...(size !== undefined && { "data-size": size })}
       className={cn(buttonVariants({ variant, size, className }))}

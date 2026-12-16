@@ -194,7 +194,7 @@ function FilesColumns({
   file?: ReactNode;
 }) {
   return (
-    <div className="flex min-h-0 w-full flex-1">
+    <div className="lg:[&>:nth-child(2)]:bg-background flex min-h-0 w-full flex-1">
       <div
         className={cn(
           "mx-auto flex min-h-0 min-w-0 flex-1 flex-col",
@@ -240,7 +240,7 @@ function FileLoading() {
   return (
     <>
       <h1 className="sr-only">{t.files.pageTitle}</h1>
-      <p role="status" className="p-4">
+      <p role="status" className="lg:bg-background p-4 lg:flex-1">
         {t.common.loading}
       </p>
     </>

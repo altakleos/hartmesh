@@ -636,7 +636,10 @@ function LarkIntegrationCard() {
     <Card>
       <CardHeader>
         <div className="flex items-center gap-3">
-          <div className="bg-primary/10 text-primary rounded-lg p-2">
+          <div
+            data-theme-part="tile"
+            className="bg-primary/10 text-primary rounded-lg p-2"
+          >
             <PlugZapIcon className="size-5" />
           </div>
           <div>

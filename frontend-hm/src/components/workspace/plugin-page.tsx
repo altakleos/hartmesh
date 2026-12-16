@@ -29,8 +29,11 @@ export function PluginPage({
     ? pluginPageTitle(page.surface, locale)
     : t.extensions.pageUnavailable;
   return (
-    <div className="bg-background flex h-full min-h-0 flex-col">
-      <div className="text-muted-foreground flex h-14 shrink-0 items-center gap-3 border-b px-4 text-xs md:px-8">
+    <div className="flex h-full min-h-0 flex-col">
+      <div
+        data-theme-part="bar"
+        className="text-muted-foreground flex h-14 shrink-0 items-center gap-3 border-b px-4 text-xs md:px-8"
+      >
         <SidebarTrigger />
         <span>{t.breadcrumb.workspace}</span>
         <span>/</span>

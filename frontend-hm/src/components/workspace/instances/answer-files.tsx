@@ -179,6 +179,7 @@ export function AnswerFiles({
             if (source)
               return (
                 <li
+                  data-theme-part="chip"
                   key={item.id}
                   className="bg-muted flex w-fit max-w-full items-center gap-1 rounded-lg border pr-1 pl-2 text-sm"
                 >
@@ -200,6 +201,7 @@ export function AnswerFiles({
               <li
                 key={item.id}
                 tabIndex={-1}
+                data-theme-part={failed ? undefined : "chip"}
                 data-upload-error={failed || undefined}
                 className="data-[upload-error]:bg-destructive/10 flex w-full min-w-0 items-start gap-2 rounded-xl border p-2 text-sm wrap-anywhere"
               >

@@ -90,7 +90,10 @@ export function AssignmentHistory({
       )}
       {!history.isError && events.length === 0 && <p>{copy.historyEmpty}</p>}
       {events.length > 0 && (
-        <ol className="border-border divide-border divide-y rounded-lg border">
+        <ol
+          data-theme-part="card"
+          className="border-border divide-border divide-y rounded-lg border"
+        >
           {events.map((event) => {
             const detail =
               event.record.outcome?.statement ??

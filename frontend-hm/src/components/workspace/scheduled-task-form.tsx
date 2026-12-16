@@ -280,6 +280,7 @@ export function ScheduledTaskForm({
           <legend className="mb-2 font-semibold">{copy.where}</legend>
           {[false, true].map((reuse) => (
             <label
+              data-theme-part="card"
               key={String(reuse)}
               className="control-target has-checked:border-primary has-checked:bg-accent flex items-start gap-2 rounded-xl border p-3"
             >

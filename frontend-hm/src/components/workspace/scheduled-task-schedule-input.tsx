@@ -327,6 +327,7 @@ export function ScheduledTaskScheduleInput({
         <label className="grid min-w-0 gap-1 text-sm font-semibold">
           {copy.frequency}
           <select
+            data-theme-part="field"
             data-testid="schedule-preset"
             value={preset}
             className={selectClass}
@@ -349,6 +350,7 @@ export function ScheduledTaskScheduleInput({
               <button
                 type="button"
                 key={d}
+                data-theme-part="plain"
                 className="control-target aria-pressed:bg-accent aria-pressed:border-primary flex-1 rounded-lg border text-sm"
                 aria-label={weekday(i, "long")}
                 aria-pressed={days?.includes(d) ?? false}
@@ -387,6 +389,7 @@ export function ScheduledTaskScheduleInput({
             <label className="grid gap-1 text-sm font-semibold">
               {copy.monthDay}
               <select
+                data-theme-part="field"
                 className={selectClass}
                 value={month}
                 onChange={(e) => setMonth(Number(e.target.value))}
@@ -404,6 +407,7 @@ export function ScheduledTaskScheduleInput({
           <label className="grid gap-1 text-sm font-semibold">
             {copy.minutes}
             <select
+              data-theme-part="field"
               className={selectClass}
               value={minute}
               onChange={(e) => setMinute(Number(e.target.value))}

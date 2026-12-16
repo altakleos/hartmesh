@@ -6,6 +6,7 @@ function Card({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="card"
+      data-theme-part="card"
       className={cn(
         "bg-card text-card-foreground flex flex-col gap-6 rounded-[var(--card-radius)] border py-6 shadow-sm",
         className,

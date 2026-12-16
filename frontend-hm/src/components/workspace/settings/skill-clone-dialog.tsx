@@ -130,6 +130,7 @@ export function SkillCloneDialog({
         <label className="grid gap-2">
           {t.settings.skills.sourceLabel}
           <select
+            data-theme-part="field"
             className="border-input rounded-md border p-2"
             value={sourceId}
             disabled={clone.isPending || sources.isLoading}

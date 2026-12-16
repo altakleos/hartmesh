@@ -233,6 +233,7 @@ function MemoryContent({ instance, lifecyclePending = false }: Props) {
           <ul className="space-y-2">
             {data.facts.map((value) => (
               <li
+                data-theme-part="card"
                 key={value.id}
                 className="flex items-start justify-between gap-3 rounded border p-2"
               >

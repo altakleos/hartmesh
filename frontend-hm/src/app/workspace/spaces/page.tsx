@@ -129,6 +129,7 @@ export default function SpacesPage() {
                   {t.storageSpaces.title}
                 </label>
                 <select
+                  data-theme-part="field"
                   id={`${formId}-space`}
                   className="bg-background rounded border p-2"
                   value={id ?? ""}
@@ -234,6 +235,7 @@ export default function SpacesPage() {
               {t.storageSpaces.custody}
             </label>
             <select
+              data-theme-part="field"
               id={`${formId}-custody`}
               value={custody}
               onChange={(event) =>
@@ -421,7 +423,10 @@ function SpaceBrowser({
           <Button variant="outline" onClick={() => choose({ kind: "copy" })}>
             {t.storageSpaces.copy}
           </Button>
-          <label className="border-input cursor-pointer rounded border px-3 py-2 text-sm">
+          <label
+            data-theme-part="plain"
+            className="border-input cursor-pointer rounded border px-3 py-2 text-sm"
+          >
             {t.storageSpaces.upload}
             <input
               aria-label={t.storageSpaces.upload}
@@ -459,7 +464,7 @@ function SpaceBrowser({
       ) : (
         <>
           {files.data?.files.length === 0 && <p>{t.storageSpaces.empty}</p>}
-          <ul className="divide-y rounded border">
+          <ul data-theme-part="card" className="divide-y rounded border">
             {files.data?.files.map((file) => (
               <li
                 key={file.path}
@@ -583,6 +588,7 @@ function SpaceBrowser({
                 {t.storageSpaces.textContent}
               </label>
               <textarea
+                data-theme-part="field"
                 id={`${formId}-text`}
                 className="min-h-40 rounded border p-2 font-mono"
                 value={text}
@@ -597,6 +603,7 @@ function SpaceBrowser({
                 {t.storageSpaces.copySource}
               </label>
               <select
+                data-theme-part="field"
                 id={`${formId}-source`}
                 value={source}
                 onChange={(event) => setSource(event.target.value)}
@@ -764,6 +771,7 @@ function TextEditor({
           <>
             <label htmlFor={inputId}>{t.storageSpaces.textContent}</label>
             <textarea
+              data-theme-part="field"
               id={inputId}
               className="min-h-80 rounded border p-3 font-mono text-sm"
               value={text}

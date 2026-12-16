@@ -327,7 +327,10 @@ function ScopedSynthList() {
   }
 
   const companyLine = companyCounts && (
-    <p className="flex flex-wrap items-center gap-3 rounded-lg border p-3 text-sm">
+    <p
+      data-theme-part="card"
+      className="flex flex-wrap items-center gap-3 rounded-lg border p-3 text-sm"
+    >
       <span>
         {copy.companyLink(
           companyCounts.in_use,
@@ -845,6 +848,7 @@ function SynthCard({
   if (!selecting) {
     return (
       <Link
+        data-theme-part="card"
         href={synthURL(entry.id)}
         aria-label={entry.name}
         className={cn(
@@ -862,14 +866,17 @@ function SynthCard({
   }
   if (privateCard) {
     return (
-      <article className={cn(card, "bg-sunken")}>
+      <article data-theme-part="card" className={cn(card, "bg-sunken")}>
         <span className="w-6 shrink-0" aria-hidden />
         {content}
       </article>
     );
   }
   return (
-    <label className={cn(card, "hover:border-primary cursor-pointer")}>
+    <label
+      data-theme-part="card"
+      className={cn(card, "hover:border-primary cursor-pointer")}
+    >
       <input
         type="checkbox"
         className="self-center"

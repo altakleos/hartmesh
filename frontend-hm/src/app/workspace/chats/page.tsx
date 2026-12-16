@@ -237,7 +237,10 @@ function ChatList({
 
   return (
     <WorkspaceContainer className="h-full min-h-0">
-      <header className="flex min-h-14 shrink-0 items-center justify-between gap-2 border-b px-2 sm:px-4">
+      <header
+        data-theme-part="bar"
+        className="flex min-h-14 shrink-0 items-center justify-between gap-2 border-b px-2 sm:px-4"
+      >
         <div className="flex min-w-0 items-center gap-2">
           <SidebarTrigger />
           <h1 className="font-bold" tabIndex={-1} ref={heading}>

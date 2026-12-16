@@ -44,7 +44,10 @@ export function SharedConversationsShortcut({ count }: { count?: number }) {
 
 function ConversationMark() {
   return (
-    <span className="bg-accent text-primary grid size-9 shrink-0 place-items-center rounded-lg">
+    <span
+      data-theme-part="tile"
+      className="bg-accent text-primary grid size-9 shrink-0 place-items-center rounded-lg"
+    >
       <MessageSquareIcon aria-hidden className="size-4" />
     </span>
   );
