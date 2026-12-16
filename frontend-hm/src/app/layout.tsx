@@ -21,7 +21,6 @@ export default function RootLayout({
       suppressHydrationWarning
     >
       <head>
-        <link rel="stylesheet" href="/appearance.css" />
         <script
           dangerouslySetInnerHTML={{ __html: initialAppearanceScript() }}
         />

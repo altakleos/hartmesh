@@ -31,13 +31,10 @@ export function ThemeAccountSync({ owner }: { owner?: string }) {
     const refresh = () => {
       const ticket = ++serial;
       const version = ++catalogueVersion;
-      void loadCatalogue(signal)
-        .then((data) => {
-          if (data && !signal.aborted && version === catalogueVersion)
-            list(data);
-        })
-        .catch(() => undefined);
-      void (async () => {
+      const catalogue = loadCatalogue(signal).catch(() => undefined);
+      // Do not let the chooser snapshot a previous account while the
+      // signed-in selection is still arriving.
+      const selectionReady = (async () => {
         let selection: unknown = pendingTheme(owner);
         if (selection !== "" && !validId(selection)) {
           const response = await fetch(
@@ -59,6 +56,9 @@ export function ThemeAccountSync({ owner }: { owner?: string }) {
         if (missing) record = await loadRecord("default", signal);
         if (ticket === serial && !signal.aborted) restore(record, id, missing);
       })().catch(() => undefined);
+      void Promise.all([catalogue, selectionReady]).then(([data]) => {
+        if (data && !signal.aborted && version === catalogueVersion) list(data);
+      });
     };
     function external(event: StorageEvent) {
       if (event.key === null || event.key === "appearance-record") cancel();

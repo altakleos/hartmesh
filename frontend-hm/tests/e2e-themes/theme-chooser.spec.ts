@@ -187,6 +187,7 @@ test("Tab moves independently of the selected theme and Enter or Space applies i
   await page.keyboard.press("Enter");
   const chooser = page.getByRole("dialog", { name: "Choose a theme" });
   const paper = card(chooser, "Sample Plain");
+  await expect(paper).toHaveCSS("outline-offset", "2px");
   await expect(paper).toBeFocused();
   await page.keyboard.press(
     process.platform === "darwin" &&
@@ -195,6 +196,8 @@ test("Tab moves independently of the selected theme and Enter or Space applies i
       : "Tab",
   );
   await expect(card(chooser, "Sample Plain 1")).toBeFocused();
+  await expect(paper).toHaveCSS("outline-offset", "0px");
+  await expect(paper).toHaveCSS("outline-width", "2px");
   await expect(paper).toHaveAttribute("aria-pressed", "true");
   expect(writes).toEqual([]);
   await page.keyboard.press("Enter");

@@ -76,7 +76,10 @@ test("only well-formed example records can be restored before sign-in", () => {
   for (const item of examples) expect(validRecord(item)).toBe(true);
   const full = answers["/api/v1/themes/sample-full"]!;
   const face = Object.values(full.faces)[0]!;
+  let extra: unknown = null;
+  for (let i = 0; i < 30000; i++) extra = [extra];
   for (const change of [
+    { extra },
     { id: "other/page" },
     { category: "fonts" },
     { name: { en: 5, zh: "字" } },

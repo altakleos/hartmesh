@@ -123,6 +123,7 @@ export function ThemePreview({
 export function ThemeChooser({
   catalogue,
   missing,
+  desired,
   current,
   version,
   choose,
@@ -131,9 +132,10 @@ export function ThemeChooser({
 }: {
   catalogue: Catalogue;
   missing?: boolean;
+  desired?: string | null;
   current: AppearanceRecord | null;
   version: ThemeGround;
-  choose: (record: AppearanceRecord | null) => void;
+  choose: (record: AppearanceRecord | null, id?: string | null) => void;
   onClose: () => void;
   opener: RefObject<HTMLButtonElement | null>;
 }) {
@@ -141,6 +143,7 @@ export function ThemeChooser({
   const copy = t.settings.appearance;
   const lang = locale === "zh-CN" ? "zh" : "en";
   const [original] = useState(current);
+  const [originalId] = useState(desired);
   const [categoryId, setCategoryId] = useState(
     current?.category ?? catalogue.categories[0]!.id,
   );
@@ -294,11 +297,6 @@ export function ThemeChooser({
                     "hover:border-primary focus-visible:outline-primary",
                     active && "border-primary",
                   )}
-                  style={
-                    active
-                      ? { outline: "2px solid var(--action)", outlineOffset: 2 }
-                      : undefined
-                  }
                   onClick={(event) => {
                     event.currentTarget.focus({ preventScroll: true });
                     void apply(theme);
@@ -354,7 +352,7 @@ export function ThemeChooser({
               onClick={() => {
                 turn.current++;
                 fail("");
-                choose(original);
+                choose(original, originalId);
                 setCategoryId(
                   original?.category ?? catalogue.categories[0]!.id,
                 );

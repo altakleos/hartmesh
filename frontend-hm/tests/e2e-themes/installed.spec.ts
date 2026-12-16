@@ -113,6 +113,7 @@ for (const mode of ["light", "dark"] as const) {
       });
       await page.goto(path, { waitUntil: "commit" });
       const html = page.locator("html");
+      await expect(page.locator('link[href="/appearance.css"]')).toHaveCount(1);
       const expected = JSON.stringify([
         true,
         full.versions[mode]!.colours.action,
@@ -302,6 +303,7 @@ test("a first visit adopts the default once, handles unavailable reads and reche
   await page.goto("/workspace/chats/new");
   const composer = page.locator('[data-theme-part="composer"]').first();
   await expect(composer).toBeVisible();
+  await expect(page.locator('link[href="/appearance.css"]')).toHaveCount(0);
   const before = await composer.evaluate(async (el) => {
     await document.fonts.ready;
     const root = document.documentElement;
@@ -451,4 +453,133 @@ test("Chinese theme choices and failure announcements work with the keyboard", a
       "“示例夜色”是深色主题，没有浅色版本。要使用浅色，请选择其他主题。",
     ),
   ).toBeVisible();
+});
+
+test("Undo waits for the account choice even when the catalogue arrives first", async ({
+  page,
+}) => {
+  const { calls } = await setup(page);
+  await page.addInitScript(
+    ({ key, full }) =>
+      localStorage.setItem(key, JSON.stringify({ v: 1, record: full })),
+    { key, full },
+  );
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const updates: unknown[] = [];
+  await page.route("**/api/v1/auth/preferences", async (r) => {
+    if (r.request().method() === "PATCH") {
+      updates.push(r.request().postDataJSON());
+      return r.fulfill({ status: 204 });
+    }
+    await gate;
+    return r.fulfill({
+      json: { theme_id: "sample-night", first_reply_completed: true },
+    });
+  });
+  await page.goto(path);
+  await expect.poll(() => calls.includes(endpoint)).toBe(true);
+  const opener = page.getByRole("button", { name: "Choose a theme" });
+  await expect(page.getByRole("combobox", { name: "Language" })).toBeVisible();
+  await expect(opener).toHaveCount(0);
+  release();
+  await expect(page.getByText("Sample Night", { exact: true })).toBeVisible();
+  await pressControl(page, opener);
+  const dialog = page.getByRole("dialog", { name: "Choose a theme" });
+  await pressControl(page, dialog.getByRole("button", { name: "Sample Full" }));
+  await pressControl(page, dialog.getByRole("button", { name: "Undo" }));
+  await expect
+    .poll(() => updates)
+    .toEqual([{ theme_id: "sample-full" }, { theme_id: "sample-night" }]);
+  await expect(
+    dialog.getByRole("button", { name: /Sample Night/ }),
+  ).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a failed write does not replace a more recent save from another tab", async ({
+  page,
+}) => {
+  await setup(page);
+  const writes: unknown[] = [];
+  let choice: string | null = null;
+  await page.route("**/api/v1/auth/preferences", async (r) => {
+    if (r.request().method() === "PATCH") {
+      writes.push(r.request().postDataJSON());
+      return r.fulfill({ status: 503 });
+    }
+    return r.fulfill({
+      json: { theme_id: choice, first_reply_completed: true },
+    });
+  });
+  const second = await page.context().newPage();
+  const other = await setup(second);
+  await second.goto(path);
+  await expect(second.getByText("Sample Plain", { exact: true })).toBeVisible();
+  await page.goto(path);
+  await pressControl(
+    page,
+    page.getByRole("button", { name: "Choose a theme" }),
+  );
+  await pressControl(page, page.getByRole("button", { name: "Sample Full" }));
+  await expect.poll(() => writes.length).toBe(1);
+  await page.keyboard.press("Escape");
+  await expect(second.getByText("Sample Full", { exact: true })).toBeVisible();
+  await pressControl(
+    second,
+    second.getByRole("button", { name: "Choose a theme" }),
+  );
+  await pressControl(
+    second,
+    second.getByRole("button", { name: /Sample Night/ }),
+  );
+  await expect.poll(() => other.writes).toEqual(["sample-night"]);
+  choice = "sample-night";
+  await expect(page.getByText("Sample Night", { exact: true })).toBeVisible();
+  await expect
+    .poll(() =>
+      second.evaluate(() =>
+        localStorage.getItem("appearance-theme-pending:default"),
+      ),
+    )
+    .toBeNull();
+  const result = page.waitForResponse((r) =>
+    r.url().includes(endpoint + "/sample-"),
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  expect((await result).url()).toContain(endpoint + "/sample-night");
+  expect(writes).toEqual([{ theme_id: "sample-full" }]);
+});
+
+test("preview records are refreshed when the open catalogue changes", async ({
+  page,
+}) => {
+  const { calls, writes } = await setup(page);
+  await page.goto(path);
+  await pressControl(
+    page,
+    page.getByRole("button", { name: "Choose a theme" }),
+  );
+  await expect.poll(() => calls.includes(endpoint + "/sample-full")).toBe(true);
+  const updated = { ...full, name: { ...full.name, en: "Sample Full 2" } };
+  await page.route("**/api/v1/themes", (r) =>
+    r.fulfill({
+      json: JSON.parse(
+        JSON.stringify(answers[endpoint]).replace(
+          "Sample Full",
+          "Sample Full 2",
+        ),
+      ) as unknown,
+    }),
+  );
+  await page.route("**/api/v1/themes/sample-full", (r) =>
+    r.fulfill({ json: updated }),
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await pressControl(page, page.getByRole("button", { name: "Sample Full 2" }));
+  await expect.poll(() => writes).toEqual(["sample-full"]);
+  await expect(
+    page.getByRole("dialog", { name: "Choose a theme" }).getByRole("status"),
+  ).toContainText("Sample Full 2");
 });

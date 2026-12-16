@@ -23,7 +23,18 @@ export function validRecord(input: unknown): input is AppearanceRecord {
     typeof v === "string" && /^#[a-f0-9]{6}$/i.test(v);
   const palette = (v: object, keys: string) =>
     object(v) && keys.split(" ").every((k) => colour(v[k as keyof typeof v]));
-  if (!object(input)) return false;
+  // Bound nesting even in unrecognised fields. A valid record ends at
+  // the font-file properties. Comparing deep untrusted JSON can overflow.
+  function shallow(value: unknown, remaining: number): boolean {
+    return (
+      (!object(value) && !Array.isArray(value)) ||
+      (remaining > 0 &&
+        Object.values(value as object).every((v: unknown) =>
+          shallow(v, remaining - 1),
+        ))
+    );
+  }
+  if (!object(input) || !shallow(input, 5)) return false;
   const r = input as AppearanceRecord;
   const { layers: l, faces, type: t, versions } = r;
   if (

@@ -40,7 +40,12 @@ type NamedThemeState = {
   record: AppearanceRecord | null;
   catalogue: Catalogue | null;
   missing: boolean;
-  choose: (record: AppearanceRecord | null, owner?: string) => void;
+  desired: string | null;
+  choose: (
+    record: AppearanceRecord | null,
+    owner?: string,
+    id?: string | null,
+  ) => void;
   restore: (
     record: AppearanceRecord | null,
     id: string | null,
@@ -59,11 +64,13 @@ export function NamedThemeProvider({ children }: { children: ReactNode }) {
       JSON.stringify(previous) === JSON.stringify(data) ? previous : data,
     );
   }, []);
+  const [desired, setDesired] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
   const restore = useCallback(
     (value: AppearanceRecord | null, id: string | null, missing: boolean) => {
       const app = window.appearance;
       setRecord(app.show(value));
+      setDesired(id);
       setMissing(missing);
       rememberThemePreference(THEME_STORAGE_KEY, id);
       app.save(value);
@@ -75,13 +82,18 @@ export function NamedThemeProvider({ children }: { children: ReactNode }) {
     if (!app) return;
     app.show(app.current, undefined, signedIn);
     setCatalogue(null);
+    setDesired(null);
     setMissing(false);
   }, []);
   const choose = useCallback(
-    (value: AppearanceRecord | null, owner?: string) => {
-      restore(value, value?.id ?? null, false);
+    (
+      value: AppearanceRecord | null,
+      owner?: string,
+      id = value?.id ?? null,
+    ) => {
+      restore(value, id, !!id && value?.id !== id);
       if (owner) {
-        rememberPendingTheme(owner, value?.id ?? "");
+        rememberPendingTheme(owner, id ?? "");
         window.dispatchEvent(new Event(THEME_SELECTED));
       }
     },
@@ -100,9 +112,14 @@ export function NamedThemeProvider({ children }: { children: ReactNode }) {
   }, [forcedTheme, resolvedTheme]);
   useEffect(() => {
     function load(event: StorageEvent) {
+      if (event.key === null) pendingByOwner.clear();
+      else if (event.key.startsWith(pendingPrefix))
+        pendingByOwner.delete(event.key.slice(pendingPrefix.length));
       if (event.key !== null && event.key !== "appearance-record") return;
       const app = window.appearance;
-      setRecord(app.show(app.read()));
+      const record = app.show(app.read());
+      setRecord(record);
+      setDesired(record?.id ?? null);
       setMissing(false);
     }
     window.addEventListener("storage", load);
@@ -110,7 +127,16 @@ export function NamedThemeProvider({ children }: { children: ReactNode }) {
   }, []);
   return (
     <NamedThemeContext.Provider
-      value={{ record, catalogue, missing, restore, session, list, choose }}
+      value={{
+        record,
+        catalogue,
+        missing,
+        desired,
+        restore,
+        session,
+        list,
+        choose,
+      }}
     >
       {children}
     </NamedThemeContext.Provider>
@@ -120,8 +146,9 @@ export function NamedThemeProvider({ children }: { children: ReactNode }) {
 export const THEME_SELECTED = "appearance-theme-selected";
 const pendingByOwner = new Map<string, string>();
 
+const pendingPrefix = "appearance-theme-pending:";
 function pendingKey(owner: string) {
-  return "appearance-theme-pending:" + owner;
+  return pendingPrefix + owner;
 }
 
 export function pendingTheme(owner: string) {
@@ -129,9 +156,12 @@ export function pendingTheme(owner: string) {
 }
 
 export function rememberPendingTheme(owner: string, id: string | null) {
-  if (id === null) pendingByOwner.delete(owner);
-  else pendingByOwner.set(owner, id);
+  // Successful writes belong to shared storage. A retry in a second tab
+  // must see a newer selection or its acknowledgement.
   rememberThemePreference(pendingKey(owner), id);
+  if (id === null || readThemePreference(pendingKey(owner)) === id)
+    pendingByOwner.delete(owner);
+  else pendingByOwner.set(owner, id);
 }
 
 export function useNamedThemeState() {
@@ -154,6 +184,7 @@ export function useAppearance() {
     current,
     catalogue,
     missing: named?.missing,
+    desired: named?.desired,
     darkOnly,
     choice,
     setChoice: setTheme,

@@ -22,6 +22,7 @@ export function AppearanceSettingsPage() {
     setChoice,
     choose,
     missing,
+    desired,
     darkOnly,
   } = useAppearance();
   const [chooserOpen, setChooserOpen] = useState(false);
@@ -71,11 +72,13 @@ export function AppearanceSettingsPage() {
           {missing && <p role="status">{copy.notOffered}</p>}
           {chooserOpen && choose && (
             <ThemeChooser
+              key={JSON.stringify(catalogue)}
               catalogue={catalogue}
               missing={missing}
+              desired={desired}
               current={current ?? null}
               version={version}
-              choose={(record) => choose(record, user?.id)}
+              choose={(record, id) => choose(record, user?.id, id)}
               onClose={() => setChooserOpen(false)}
               opener={opener}
             />

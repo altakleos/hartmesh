@@ -63,8 +63,10 @@ export async function loadRecord(
     if (
       window.appearance.valid(record) &&
       (id === "default" || record.id === id)
-    )
+    ) {
+      await window.appearance.styles();
       return record;
+    }
   }
   throw Error("Theme unavailable");
 }

@@ -27,6 +27,24 @@ function start(paint: typeof paintTheme, valid: typeof validRecord) {
     }
     return null;
   }
+  // Keep unthemed routes free of the extra stylesheet. A saved appearance
+  // installs it from the head before first paint. Later reads wait for it.
+  let sheet: Promise<void> | undefined;
+  function styles() {
+    return (sheet ??= new Promise<void>((resolve) => {
+      const link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = "/appearance.css";
+      link.setAttribute("blocking", "render");
+      link.onload = () => resolve();
+      link.onerror = () => {
+        sheet = undefined;
+        link.remove();
+        resolve();
+      };
+      document.head.append(link);
+    }));
+  }
   let choice: string | null = null;
   try {
     choice = localStorage.getItem("theme");
@@ -42,6 +60,7 @@ function start(paint: typeof paintTheme, valid: typeof validRecord) {
   let record = read(),
     session = false;
   const root = document.documentElement;
+  if (record) void styles();
   paint(root, record, mode);
   function show(
     next: AppearanceRecord | null,
@@ -49,6 +68,7 @@ function start(paint: typeof paintTheme, valid: typeof validRecord) {
     authenticated = session,
   ) {
     if (version !== mode || JSON.stringify(record) !== JSON.stringify(next)) {
+      if (next) void styles();
       record = next;
       mode = version;
       paint(root, record, mode, authenticated);
@@ -64,6 +84,7 @@ function start(paint: typeof paintTheme, valid: typeof validRecord) {
   }
   return {
     valid,
+    styles,
     read,
     show,
     get current() {
