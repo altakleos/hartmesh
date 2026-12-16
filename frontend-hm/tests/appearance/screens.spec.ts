@@ -111,6 +111,7 @@ const scenes = [
   "appearance",
   "chooser",
   "shared",
+  "shared-file",
   "dialog",
   "login",
 ] as const;
@@ -251,11 +252,13 @@ async function prepare(page: Page, scene: Scene) {
         r.fulfill({ json: { files, count: 2, truncated: false } }),
       );
       return "/workspace/files";
-    case "shared": {
+    case "shared":
+    case "shared-file": {
       const id = "7".repeat(32);
+      const path = scene === "shared-file" ? "receipt.txt" : "receipt.pdf";
       const file = {
-        path: "receipt.pdf",
-        shared_path: "Conversations/Delivery/files/receipt.pdf",
+        path,
+        shared_path: "Conversations/Delivery/files/" + path,
         publication_id: "9".repeat(32),
         size: 300,
         sha256: "e".repeat(64),
@@ -294,7 +297,17 @@ async function prepare(page: Page, scene: Scene) {
           },
         }),
       );
-      return "/workspace/files/conversations/" + id;
+      await page.route(
+        "**/api/shared-conversations/" + id + "/members/*",
+        (r) =>
+          r.fulfill({
+            contentType: "text/plain",
+            body: "Delivery received on Friday.",
+          }),
+      );
+      const query =
+        scene === "shared-file" ? "?file=" + file.publication_id : "";
+      return "/workspace/files/conversations/" + id + query;
     }
     default:
       return base;
@@ -345,6 +358,27 @@ async function highlightParts(page: Page, scene: Scene) {
       page.locator('[data-theme-part="chip"]').first(),
     ).toBeVisible();
     await expect(page.locator(".theme-answer").first()).toBeVisible();
+  }
+  if (
+    (scene === "attention" || scene === "shared-file") &&
+    (page.viewportSize()?.width ?? 0) >= 1024
+  ) {
+    const detail = page.locator(
+      scene === "attention"
+        ? "[data-synth-detail-scroll]"
+        : 'section[aria-labelledby="workspace-file-name"]',
+    );
+    await expect(detail).toBeVisible();
+    expect(
+      await detail.evaluate((node) => {
+        const style = getComputedStyle(node);
+        return (
+          style.backgroundColor ===
+            getComputedStyle(document.body).backgroundColor &&
+          style.backgroundImage === "none"
+        );
+      }),
+    ).toBe(true);
   }
   const card = '[data-theme-part="card"]';
   await expect(
@@ -432,8 +466,14 @@ for (const mode of ["light", "dark"] as const)
               : /Options/;
         await pressControl(page, page.getByRole("button", { name }).first());
       }
-      if (process.env.APPEARANCE_PARTS) await highlightParts(page, scene);
+      if (scene === "shared-file") {
+        await expect(page.locator("#workspace-file-name")).toBeVisible();
+      }
       await settle(page);
+      if (process.env.APPEARANCE_PARTS) {
+        await highlightParts(page, scene);
+        await settle(page);
+      }
       const folder = join(info.project.name, mode);
       const path = join(folder, scene + ".png");
       await mkdir(join(output, folder), { recursive: true });
