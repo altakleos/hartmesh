@@ -87,6 +87,20 @@ afterEach(() => {
 });
 
 describe("ChannelsSettingsPage", () => {
+  it("marks the channel group as one card even with multiple accounts", () => {
+    state.providers = [{ provider: "example", enabled: true }];
+    state.connections = ["West", "East"].map((name) => ({
+      id: name,
+      provider: "example",
+      status: "connected",
+      workspace_name: name,
+    }));
+    renderPage();
+    const group = screen.getByRole("region", { name: "example" });
+    expect(group.getAttribute("data-theme-part")).toBe("card");
+    expect(group.querySelector('[data-theme-part="card"]')).toBeNull();
+  });
+
   it("shows the Telegram section and not the sentence that channels are off", () => {
     renderPage();
     screen.getByText("the Telegram section");
