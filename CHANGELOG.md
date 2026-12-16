@@ -7,9 +7,174 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.125] - 2026-12-16
+
+### Assignments and Attention
+
+- Open an assignment from Attention and return to the same place in the list. On wider screens the list stays beside the assignment.
+- Find unfinished assignments even after newer work has filled the first page. Browse finished assignments in order of completion.
+- Review what a synth needs, answer its questions, and choose whether to resume work. A saved answer can include a file from the synth’s library.
+- Attach files from your device to an answer. Check upload progress and retry a failed transfer without sending the same answer twice.
+- See when the synth adopted a different brief while reviewing whether an assignment still fits. Older changes without a recorded time show no date.
+
+### Schema changes
+
+Migration `0066_brief_changed_at` adds the nullable column `agent_instances.brief_changed_at` on SQLite and PostgreSQL since v2.2.0+hartmesh.124. Existing rows remain null on upgrade. A completed adoption of a different brief records the time in the same transaction. No manual backfill is needed.
+
+## [2.2.0+hartmesh.124] - 2026-12-15
+
+### Files and sharing
+
+- See which files in My files have a shared copy. Replace an older copy, stop sharing or delete the personal file after confirming the version you opened.
+- Find shared conversations separately from company files and see who published each item. Chats shows which conversations have a shared copy.
+- Read shared messages and open their files inside the workspace. Return to the same file row or continue in your own chat.
+- Attach a copy from My files in a chat or synth conversation. Browse a synth’s files and edit library text with a recovery option if the file has changed.
+
+### Scheduled tasks
+
+- Set a schedule in local time and preview upcoming runs. Recover a draft when editing a task.
+- See the task instructions and run time in a scheduled conversation. Find these conversations in Chats and pin the ones you want to keep in recent chats.
+
 ### Workspace
 
-- Appearance supports named palettes and an account preference. The shipped palette retains the current light and dark colours and leaves the chooser hidden.
+- Navigate workspace pages with a single main landmark and named schedule controls.
+- Distinguish labels from values in synth settings. The pause notice clears on resume.
+- Capitalize fallback names at the start of sentences while preserving the spelling of real names.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.123.
+
+## [2.2.0+hartmesh.123] - 2026-12-14
+
+### Workspace
+
+- Browse and search conversations from the Chats page, with separate title and message results when message search is enabled.
+- Use browser Back to close a full-window file preview and return to the same place in a conversation.
+- Browse active, paused and finished scheduled tasks. Open task details to see recent runs and their outcomes.
+
+### Telegram
+
+- Use role-appropriate wording in bot messages and show due dates, assignment dates and quiet hours in the reader’s time zone.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.122.
+
+## [2.2.0+hartmesh.122] - 2026-12-14
+
+### Workspace
+
+- Browse My files, Company shared, and Synths from the Files page. Open supported files inside the workspace and use Back to return to the same row.
+- Share or remove eligible copies from the file preview. Workspace dialogs close one at a time with browser Back.
+- Eligible people can open the first-synth offer after a finished ordinary chat reply. Dismissing the offer saves a preference that also appears in account exports.
+
+### Storage
+
+- File and conversation listings include shared-copy status. Sharing changed contents replaces the earlier copy from the same publisher and source.
+- Shared-copy attribution stays readable when an account is released. Personal file removal checks the selected revision, and callers can attach a fresh copy of a saved file to a conversation.
+- File operations report a full or unavailable store with the corresponding product message.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.121.
+
+## [2.2.0+hartmesh.121] - 2026-12-14
+
+### Workspace
+
+- Synth Settings groups its brief, memory, people, connections, and ownership actions. The settings sheet preserves focus after actions and returns to the synth.
+- Scheduled tasks can be opened directly and used to navigate to other workspace pages when the browser and server use different time zones.
+- Members see product-owned support and storage messages. Administrators can still see the configured service provider details.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.120.
+
+## [2.2.0+hartmesh.120] - 2026-12-13
+
+### Workspace
+
+- Browse your synths and those shared with you, with each synth's status and
+  sharing shown on its card.
+- Create a synth on its own page and continue a creation that did not finish.
+- Share a synth or add an eligible colleague from a conversation. Review the
+  people you have selected and retry a failed sharing change without choosing
+  them again.
+- See a synth's availability and start or reopen a conversation from its page.
+  Manage a synth's sharing in its Settings.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.119.
+
+## [2.2.0+hartmesh.119] - 2026-12-13
+
+### Workspace
+
+- Explain why a scheduled-task action was refused and keep unsaved edits in the form.
+- Open confirmation sheets on the action that helps the person continue.
+
+### Telegram
+
+- Send a quiet notice to the task owner when a scheduled task does not finish or is paused automatically. The notice tells the owner when the task was due in their time zone and links to the task.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.118.
+
+## [2.2.0+hartmesh.118] - 2026-12-13
+
+### Workspace
+
+- Offer Ask again on the newest reply. Earlier replies retain their available
+  copy and branch actions.
+- Explain when a new reply could not be started and return focus to the reply's
+  More button so the person can retry.
+
+### Assignments
+
+- Wait for a queued run to finish before starting the next follow-up.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.117.
+
+## [2.2.0+hartmesh.117] - 2026-12-13
+
+### Workspace
+
+- Keep scheduled-task notices visible when opening New chat or a conversation from the workspace.
+- Put the newest reply’s actions below its answer and returned files. Copy the whole reply and show the actions available for it.
+- Keep earlier message actions available on hover and keyboard focus on desktop, and remove hidden buttons from touch conversations.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.116.
+
+## [2.2.0+hartmesh.116] - 2026-12-13
+
+### Workspace
+
+- Keep the current message in view when opening a file beside a conversation.
+- Return keyboard focus to the message field after Stop, when the field is ready.
+- Keep setup guide actions reachable on short screens and give provider support links full-size press targets.
+- Keep feedback from a refused pin or submission beside the pressed control without reserving empty space.
+- Keep Send in view in New chat with a long draft and a scheduled-task notice.
+- Move focus to the replacement link after renewing a Telegram chat link. Keep focus on the renewal button if it fails.
+
+### Scheduled tasks
+
+- Keep unread notices visible when opening workspace pages. Fit notices inside the window and let readers scroll the last controls clear.
+- Keep the workspace menu in place while the Scheduled tasks list and detail scroll.
+- Focus the Scheduled tasks heading when a notice opens the list. Keep the notice visible if closing it fails.
+- Keep New chat starter cards and the message box in place when a notice appears or goes.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.115.
+
+## [2.2.0+hartmesh.115] - 2026-12-12
 
 ### Connections
 
@@ -18,6 +183,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Connections, switches, and saved setups for absent services are kept. Their connections read **Not available** until the service is restored in the pack and the Gateway is restarted.
 
 - Stored credentials are used only on their original service hosts. A changed host requires reconnecting or re-entering a client secret. The operator pack report lists the affected connections.
+
+### Workspace
+
+- Appearance supports named palettes and an account preference. The shipped palette retains the current light and dark colours and leaves the chooser hidden.
+- Settings groups Account, Appearance, Notifications, About, Telegram, and Memory. Account data downloads open in a sheet. Telegram setup guides people through linking their bot. Native Language and Category menus use the shared control height.
+- Sign-in explains connection problems and returns to the form when the server answers.
+- Keyboard focus follows an opened conversation file at the docked width. Recent chats show the synth and participant on their own line and report when loading fails.
+- Stop before the first reply and see the outcome in the conversation. A failed send retains the sent text and any newer typing. Refused conversation actions report the failure beside the control.
+
+### Scheduled tasks
+
+- Unread failures and product pauses are shown in one persistent workspace notice. A single notice opens its task. A combined notice marks the notices it represents as seen and opens the list. The menu shows a warning and the unread count.
+- Each person can have 20 enabled or running scheduled tasks by default. Existing tasks keep running if an installation reduces its limit. Configure the limit with `HARTMESH_ACTIVE_SCHEDULED_TASKS_PER_USER` in Compose or `scheduler.max_active_tasks_per_user` in the Gateway configuration. The supported range is 1 to 100.
+
+### Schema changes
+
+- Revision `0064_connection_issued_hosts` adds nullable `issued_hosts` JSON columns to `connection_clients` and `service_connections`. The Gateway records eligible existing credentials against their original service hosts. A new host requires reconnecting or entering the appropriate client secret again.
+- Revision `0065_scheduled_task_web_notices` adds nullable `web_notice` and `unrecorded_scheduled_failure` JSON columns to `scheduled_tasks`. Existing run history stays available and does not create unread notices. The new fields record failures that occur after the upgrade.
+
+### Configuration
+
+- Configuration version 71 adds the active scheduled-task limit. The Compose bundle applies its default when no override is set.
+
+## [2.2.0+hartmesh.114] - 2026-12-10
+
+### Connections
+
+- Operators can load a service catalogue from disk, check a candidate pack against stored connections, and review its revision and problems at startup. Installations without a pack continue to use the packaged catalogue.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.113.
 
 ## [2.2.0+hartmesh.113] - 2026-12-09
 
