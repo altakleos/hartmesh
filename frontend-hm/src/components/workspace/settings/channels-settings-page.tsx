@@ -133,6 +133,7 @@ function ChannelProviderItem({
           : t.channels.notConnected;
   return (
     <section
+      data-theme-part="card"
       aria-label={name}
       className="grid min-w-0 gap-3 rounded-lg border p-4 [overflow-wrap:anywhere]"
     >
