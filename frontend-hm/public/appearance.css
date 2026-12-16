@@ -89,6 +89,10 @@ html[data-paint-active]
 html[data-paint-active] code [style*="--sdm-c"] {
   color: var(--text);
 }
+/* Keep syntax accents close to the installed ink on a dark surface. */
+html.dark[data-paint-active]:not([data-paint-high]) code [style*="--shiki-dark:"] {
+  color: color-mix(in srgb, var(--text) 94%, var(--shiki-dark));
+}
 html[data-paint-active] [data-theme-part="title"] {
   border-radius: var(--part-title-radius);
 }

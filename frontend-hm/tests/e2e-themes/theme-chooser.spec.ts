@@ -2,7 +2,8 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { COLOURS } from "../../src/core/appearance/themes";
 import { mockLangGraphAPI, MOCK_THREAD_ID } from "../e2e/utils/mock-api";
-import catalogue from "../fixtures/theme-catalogue-data";
+import { pressControl } from "../e2e/utils/pressable-target";
+import { records, themeRoutes } from "../fixtures/theme-routes";
 
 const settingsPath = "/workspace/chats/new?settings=appearance";
 
@@ -26,6 +27,7 @@ async function mockPreferences(
       },
     ],
   });
+  await themeRoutes(page);
   const writes: unknown[] = [];
   await page.route("**/api/v1/auth/preferences", async (route) => {
     if (route.request().method() === "PATCH") {
@@ -46,7 +48,9 @@ async function mockPreferences(
 }
 
 function card(chooser: Locator, name: string) {
-  return chooser.getByRole("button", { name: new RegExp("^" + name) });
+  return chooser.getByRole("button", {
+    name: new RegExp("^" + name + "(?: The default| Dark only)?$"),
+  });
 }
 
 async function openAppearance(page: Page) {
@@ -58,7 +62,8 @@ async function openAppearance(page: Page) {
 
 async function openChooser(page: Page) {
   const opener = page.getByRole("button", { name: "Choose a theme" });
-  await opener.click();
+  await opener.evaluate((el) => el.scrollIntoView({ block: "nearest" }));
+  await pressControl(page, opener);
   const chooser = page.getByRole("dialog", { name: "Choose a theme" });
   await expect(chooser).toBeVisible();
   return {
@@ -97,36 +102,38 @@ test("opens on the selected card and applies another theme in place", async ({
   const updates = await mockPreferences(page);
   await openAppearance(page);
   const { chooser, selector } = await openChooser(page);
-  const paper = card(chooser, "Paper");
+  const paper = card(chooser, "Sample Plain");
   await expect(paper).toBeFocused();
   await expect(paper).toHaveAttribute("aria-pressed", "true");
   await expect(selector.locator("option")).toHaveText([
-    "Calm (13)",
-    "Ocean (13)",
+    "Everyday (13)",
+    "High contrast (13)",
     "Night (1)",
   ]);
-  await selector.focus();
-  await selector.selectOption("ocean");
+  await selector.evaluate((el) =>
+    (el as HTMLElement).focus({ preventScroll: true }),
+  );
+  await selector.selectOption("contrast");
   await expect(selector).toBeFocused();
   await expect(
     chooser
-      .getByRole("list", { name: "Themes in Ocean" })
+      .getByRole("list", { name: "Themes in High contrast" })
       .getByRole("listitem"),
   ).toHaveCount(13);
-  const glass = card(chooser, "Sea glass");
-  await glass.click();
+  const glass = card(chooser, "Sample Contrast");
+  await pressControl(page, glass);
   await expect(glass).toHaveAttribute("aria-pressed", "true");
   await expect(glass).toBeFocused();
   await expect(chooser.getByRole("status")).toHaveText(
-    "Now using Sea glass. Before: Paper.",
+    "Now using Sample Contrast. Before: Sample Plain.",
   );
   await expect
     .poll(() => documentColours(page))
     .toEqual(
-      catalogue.themes.find(({ id }) => id === "ocean-0")!.versions.light
+      records.find(({ id }) => id === "sample-contrast")!.versions.light!
         .colours,
     );
-  await expect.poll(() => updates).toEqual([{ theme_id: "ocean-0" }]);
+  await expect.poll(() => updates).toEqual([{ theme_id: "sample-contrast" }]);
 });
 
 test("Undo restores the opening category and theme, and every close keeps the selected theme", async ({
@@ -135,23 +142,35 @@ test("Undo restores the opening category and theme, and every close keeps the se
   await mockPreferences(page);
   await openAppearance(page);
   let { chooser, selector, opener } = await openChooser(page);
-  await selector.selectOption("ocean");
-  for (const name of ["Sea glass", "River sky", "Bright pool"])
-    await card(chooser, name).click();
-  await chooser.getByRole("button", { name: "Undo" }).click();
-  await expect(selector).toHaveValue("calm");
-  await expect(card(chooser, "Paper")).toBeFocused();
-  await expect(card(chooser, "Paper")).toHaveAttribute("aria-pressed", "true");
-  await expect(chooser.getByRole("status")).toHaveText("Using Paper.");
+  await selector.selectOption("contrast");
+  for (const name of [
+    "Sample Contrast",
+    "Sample Contrast 1",
+    "Sample Contrast 2",
+  ])
+    await pressControl(page, card(chooser, name));
+  await pressControl(page, chooser.getByRole("button", { name: "Undo" }));
+  await expect(selector).toHaveValue("everyday");
+  await expect(card(chooser, "Sample Plain")).toBeFocused();
+  await expect(card(chooser, "Sample Plain")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(chooser.getByRole("status")).toHaveText("Using Sample Plain.");
   for (const close of ["Done", "Close", "Escape", "Back"]) {
-    await card(chooser, "Birch ash").click();
+    await pressControl(page, card(chooser, "Sample Plain 1"));
     if (close === "Back") await page.goBack();
     else if (close === "Escape") await page.keyboard.press("Escape");
     else
-      await chooser.getByRole("button", { name: close, exact: true }).click();
+      await pressControl(
+        page,
+        chooser.getByRole("button", { name: close, exact: true }),
+      );
     await expect(chooser).toHaveCount(0);
     await expect(opener).toBeFocused();
-    await expect(page.getByText("Birch ash", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText("Sample Plain 1", { exact: true }),
+    ).toBeVisible();
     if (close !== "Back")
       ({ chooser, selector, opener } = await openChooser(page));
   }
@@ -162,23 +181,35 @@ test("Tab moves independently of the selected theme and Enter or Space applies i
 }) => {
   const writes = await mockPreferences(page);
   await openAppearance(page);
-  await page.getByRole("button", { name: "Choose a theme" }).focus();
+  await page
+    .getByRole("button", { name: "Choose a theme" })
+    .evaluate((el) => (el as HTMLElement).focus({ preventScroll: true }));
   await page.keyboard.press("Enter");
   const chooser = page.getByRole("dialog", { name: "Choose a theme" });
-  const paper = card(chooser, "Paper");
+  const paper = card(chooser, "Sample Plain");
   await expect(paper).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(card(chooser, "Birch ash")).toBeFocused();
+  await page.keyboard.press(
+    process.platform === "darwin" &&
+      test.info().project.name.startsWith("webkit")
+      ? "Alt+Tab"
+      : "Tab",
+  );
+  await expect(card(chooser, "Sample Plain 1")).toBeFocused();
   await expect(paper).toHaveAttribute("aria-pressed", "true");
   expect(writes).toEqual([]);
   await page.keyboard.press("Enter");
-  await expect(card(chooser, "Birch ash")).toHaveAttribute(
+  await expect(card(chooser, "Sample Plain 1")).toHaveAttribute(
     "aria-pressed",
     "true",
   );
-  await page.keyboard.press("Tab");
+  await page.keyboard.press(
+    process.platform === "darwin" &&
+      test.info().project.name.startsWith("webkit")
+      ? "Alt+Tab"
+      : "Tab",
+  );
   await page.keyboard.press("Space");
-  await expect(card(chooser, "Warm morning")).toHaveAttribute(
+  await expect(card(chooser, "Sample Plain 2")).toHaveAttribute(
     "aria-pressed",
     "true",
   );
@@ -195,7 +226,7 @@ for (const width of [320, 360, 375, 768, 1280, 640]) {
     for (const mode of ["Light", "Dark"]) {
       await page.getByRole("radio", { name: mode, exact: true }).check();
       const { chooser, selector } = await openChooser(page);
-      const list = chooser.getByRole("list", { name: "Themes in Calm" });
+      const list = chooser.getByRole("list", { name: "Themes in Everyday" });
       const bounds = await chooser.boundingBox();
       expect(Math.round(bounds!.height)).toBeLessThanOrEqual(height - 24);
       expect(bounds!.width).toBeLessThanOrEqual(width);
@@ -217,9 +248,10 @@ for (const width of [320, 360, 375, 768, 1280, 640]) {
       });
       expect(await selector.boundingBox()).toEqual(before);
       expect(
-        await card(chooser, "Soft winter sunlight").evaluate(
-          (node) => node.scrollWidth <= node.clientWidth + 1,
-        ),
+        await card(
+          chooser,
+          "Sample Plain with a long label that wraps onto the next line",
+        ).evaluate((node) => node.scrollWidth <= node.clientWidth + 1),
       ).toBe(true);
       for (const control of [
         selector,
@@ -237,27 +269,48 @@ for (const width of [320, 360, 375, 768, 1280, 640]) {
   });
 }
 
-test("a theme dark in both versions keeps its ground under Light", async ({
-  page,
-}) => {
-  await mockPreferences(page, { theme_id: "night-shift" });
+test("a dark-only theme keeps its ground under Light", async ({ page }) => {
+  const server = { theme_id: "sample-night" };
+  await mockPreferences(page, server);
+  await page.addInitScript(() => localStorage.setItem("theme", "light"));
   await openAppearance(page);
   await expect(
-    page.getByText("This theme looks the same in light and dark."),
+    page.getByText(
+      "Sample Night is a dark theme. It has no light version. To use Light, choose another theme.",
+    ),
   ).toBeVisible();
-  await page.getByRole("radio", { name: "Light", exact: true }).check();
   await expect(
     page.getByRole("radio", { name: "Light", exact: true }),
-  ).toBeChecked();
+  ).toHaveCount(0);
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
   await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
   const colours = await documentColours(page);
+  const { chooser, selector } = await openChooser(page);
+  await expect(chooser.getByText("Dark only")).toBeVisible();
+  await selector.selectOption("everyday");
+  await card(chooser, "Sample Plain").click();
+  await expect(card(chooser, "Sample Plain")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await chooser.getByRole("button", { name: "Done" }).click();
+  await expect(
+    page.getByRole("radio", { name: "Light", exact: true }),
+  ).toBeChecked();
   await page.getByRole("radio", { name: "Dark", exact: true }).check();
   await expect(
     page.getByRole("radio", { name: "Dark", exact: true }),
   ).toBeChecked();
+  const again = await openChooser(page);
+  await again.selector.selectOption("night");
+  await card(again.chooser, "Sample Night").click();
+  await expect(card(again.chooser, "Sample Night")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await again.chooser.getByRole("button", { name: "Done" }).click();
   expect(await documentColours(page)).toEqual(colours);
-  await page.getByRole("radio", { name: "Light", exact: true }).check();
+  await expect.poll(() => server.theme_id).toBe("sample-night");
   await page.route("**/api/features", (route) =>
     route.fulfill({
       json: {
@@ -331,13 +384,14 @@ test("a theme dark in both versions keeps its ground under Light", async ({
     .getByRole("button", { name: "Share", exact: true })
     .click();
   const toast = page.locator("[data-sonner-toast]").filter({
-    hasText: "Shared with everyone at the company, in Conversations.",
+    hasText:
+      "Shared with everyone at the company, in Company shared, under Shared conversations.",
   });
   await expect(toast).toBeVisible();
-  await expect(toast).toHaveCSS("background-color", "rgb(32, 31, 28)");
+  await expect(toast).toHaveCSS("background-color", "rgb(28, 32, 38)");
   await expect(toast.getByRole("button", { name: "Dismiss" })).toHaveCSS(
     "color",
-    "rgb(236, 234, 228)",
+    "rgb(237, 240, 244)",
   );
   await expect(page.locator("[data-sonner-toaster]")).toHaveAttribute(
     "data-sonner-theme",
@@ -350,7 +404,7 @@ test("remembers the first paint, reconciles the signed-in preference and falls b
   browser,
   baseURL,
 }) => {
-  const server = { theme_id: "ocean-0" };
+  const server = { theme_id: "sample-contrast" };
   await mockPreferences(page, server);
   await page.addInitScript(() => {
     document.addEventListener(
@@ -365,29 +419,33 @@ test("remembers the first paint, reconciles the signed-in preference and falls b
     );
   });
   await openAppearance(page);
-  await expect(page.getByText("Sea glass", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Sample Contrast", { exact: true }),
+  ).toBeVisible();
   const chunks = "**/_next/static/**/*.js";
   await page.route(chunks, (route) => route.abort());
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute(
     "data-first-action",
-    "#334173",
+    "#0b2f7a",
   );
   await page.unroute(chunks);
   const other = await browser.newPage({ baseURL });
   await mockPreferences(other, server);
   await openAppearance(other);
-  await expect(other.getByText("Sea glass", { exact: true })).toBeVisible();
+  await expect(
+    other.getByText("Sample Contrast", { exact: true }),
+  ).toBeVisible();
   server.theme_id = "missing-theme";
   await other.reload();
-  await expect(other.getByText("Paper", { exact: true })).toBeVisible();
+  await expect(other.getByText("Sample Plain", { exact: true })).toBeVisible();
   await expect
     .poll(() => other.evaluate(() => localStorage.getItem("appearance-theme")))
     .toBe("missing-theme");
   await other.reload();
   await expect
     .poll(() => documentColours(other))
-    .toEqual(catalogue.themes[0]!.versions.light.colours);
+    .toEqual(records[0]!.versions.light!.colours);
   await other.close();
 });
 
@@ -407,15 +465,15 @@ test("keeps an offline selection and sends it when the preferences route returns
   });
   await openAppearance(page);
   const { chooser } = await openChooser(page);
-  await card(chooser, "Birch ash").click();
-  await expect(card(chooser, "Birch ash")).toHaveAttribute(
+  await pressControl(page, card(chooser, "Sample Plain 1"));
+  await expect(card(chooser, "Sample Plain 1")).toHaveAttribute(
     "aria-pressed",
     "true",
   );
   expect(changes).toEqual([]);
   await page.reload();
-  await expect(page.getByText("Birch ash", { exact: true })).toBeVisible();
+  await expect(page.getByText("Sample Plain 1", { exact: true })).toBeVisible();
   available = true;
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
-  await expect.poll(() => changes).toEqual([{ theme_id: "calm-0" }]);
+  await expect.poll(() => changes).toEqual([{ theme_id: "sample-plain-1" }]);
 });

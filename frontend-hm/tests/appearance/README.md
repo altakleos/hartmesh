@@ -8,11 +8,10 @@ Start the local fixture in one shell.
 E2E_AUTH_GATEWAY_FIXTURE=1 E2E_PRODUCT_GATEWAY_PORT=4642 node tests/fixtures/product-gateway.mjs
 ```
 
-In another shell, build and serve the app. The optional path argument to the generator selects an example answers file. It adds four choices in this build only, so that the chooser can open.
+In another shell, build and serve the app. The chooser case serves the four example records over the theme routes. Other scenes use an empty list.
 
 ```sh
-node tests/appearance/catalogue.mjs
-export NEXT_DIST_DIR=.next-hartmesh-appearance NEXT_TSCONFIG_PATH=.hartmesh-test/appearance.json
+export NEXT_DIST_DIR=.next-hartmesh-appearance
 export SKIP_ENV_VALIDATION=1 DEER_FLOW_AUTH_DISABLED=0
 export DEER_FLOW_INTERNAL_GATEWAY_BASE_URL=http://127.0.0.1:4642
 export DEER_FLOW_TRUSTED_ORIGINS=http://127.0.0.1:4643
@@ -36,10 +35,8 @@ The last run checks for nested cards and gives each part a colour. Inspect the s
 Set `APPEARANCE_EXAMPLES=1` for an additional pass on each screen. It checks
 the example palettes against computed text and background colours, and compares
 control geometry with font metrics and answer wrapping held constant. The
-standalone cases in `paint.spec.ts` exercise the optional stylesheet, type
-loading, shapes, shadows, accessibility overrides and scrolling. The app does
-not request the sheet or a record. The harness injects the same self-contained
-function used in these checks and serves the sample font locally.
+standalone cases in `paint.spec.ts` exercise the appearance stylesheet, type
+loading, shapes, shadows, accessibility overrides and scrolling. The harness uses the same drawing function as the app and serves the sample font locally.
 
 The frame cases exercise the side panel in both layouts. They check hit
 testing, row contrast, and removal of artwork when the list grows.

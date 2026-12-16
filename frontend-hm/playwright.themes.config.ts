@@ -21,7 +21,6 @@ export default defineConfig({
     },
     {
       name: "webkit-desktop",
-      testMatch: /native-menus\.spec\.ts$/,
       use: { ...devices["Desktop Safari"] },
     },
   ],
@@ -32,7 +31,10 @@ export default defineConfig({
           {
             command: "node tests/fixtures/product-gateway.mjs",
             url: `${gateway}/api/v1/auth/product-identity`,
-            env: { E2E_PRODUCT_GATEWAY_PORT: gatewayPort },
+            env: {
+              E2E_AUTH_GATEWAY_FIXTURE: "1",
+              E2E_PRODUCT_GATEWAY_PORT: gatewayPort,
+            },
           },
           {
             command: `./node_modules/.bin/next build && ./node_modules/.bin/next start --hostname 127.0.0.1 --port ${port}`,
@@ -40,10 +42,10 @@ export default defineConfig({
             timeout: 150_000,
             env: {
               SKIP_ENV_VALIDATION: "1",
-              DEER_FLOW_AUTH_DISABLED: "1",
+              DEER_FLOW_AUTH_DISABLED: "0",
+              DEER_FLOW_TRUSTED_ORIGINS: baseURL,
               DEER_FLOW_INTERNAL_GATEWAY_BASE_URL: gateway,
               NEXT_DIST_DIR: ".next-hartmesh-themes-test",
-              NEXT_TSCONFIG_PATH: "tsconfig.themes-test.json",
             },
           },
         ],

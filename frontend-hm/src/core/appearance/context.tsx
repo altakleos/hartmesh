@@ -11,17 +11,13 @@ import {
   type ReactNode,
 } from "react";
 
-import { applyAppearance } from "./document";
+import type { Catalogue } from "./installed";
+import type { AppearanceRecord } from "./paint";
 import {
-  COLOURS,
-  findTheme,
   THEME_STORAGE_KEY,
-  themeCatalogue,
   type AppearanceChoice,
   type ThemeGround,
 } from "./themes";
-
-const enabled = themeCatalogue.themes.length > 1;
 
 export function readThemePreference(key: string) {
   try {
@@ -41,54 +37,81 @@ export function rememberThemePreference(key: string, value: string | null) {
 }
 
 type NamedThemeState = {
-  id: string | null;
-  choose: (id: string, owner?: string) => void;
-  restore: (id: string | null) => void;
+  record: AppearanceRecord | null;
+  catalogue: Catalogue | null;
+  missing: boolean;
+  choose: (record: AppearanceRecord | null, owner?: string) => void;
+  restore: (
+    record: AppearanceRecord | null,
+    id: string | null,
+    missing: boolean,
+  ) => void;
+  list: (catalogue: Catalogue | null) => void;
+  session: (signedIn: boolean) => void;
 };
-
 const NamedThemeContext = createContext<NamedThemeState | null>(null);
-
 export function NamedThemeProvider({ children }: { children: ReactNode }) {
   const { resolvedTheme, forcedTheme } = useTheme();
-  const [id, setId] = useState<string | null>(null);
-  const restore = useCallback((id: string | null) => {
-    rememberThemePreference(THEME_STORAGE_KEY, id);
-    setId(id);
+  const [record, setRecord] = useState<AppearanceRecord | null>(null);
+  const [catalogue, setCatalogue] = useState<Catalogue | null>(null);
+  const list = useCallback((data: Catalogue | null) => {
+    setCatalogue((previous) =>
+      JSON.stringify(previous) === JSON.stringify(data) ? previous : data,
+    );
+  }, []);
+  const [missing, setMissing] = useState(false);
+  const restore = useCallback(
+    (value: AppearanceRecord | null, id: string | null, missing: boolean) => {
+      const app = window.appearance;
+      setRecord(app.show(value));
+      setMissing(missing);
+      rememberThemePreference(THEME_STORAGE_KEY, id);
+      app.save(value);
+    },
+    [],
+  );
+  const session = useCallback((signedIn: boolean) => {
+    const app = window.appearance;
+    if (!app) return;
+    app.show(app.current, undefined, signedIn);
+    setCatalogue(null);
+    setMissing(false);
   }, []);
   const choose = useCallback(
-    (id: string, owner?: string) => {
-      restore(id);
+    (value: AppearanceRecord | null, owner?: string) => {
+      restore(value, value?.id ?? null, false);
       if (owner) {
-        rememberPendingTheme(owner, id);
+        rememberPendingTheme(owner, value?.id ?? "");
         window.dispatchEvent(new Event(THEME_SELECTED));
       }
     },
     [restore],
   );
-
+  useLayoutEffect(() => {
+    const app = window.appearance;
+    if (!app) return;
+    const mode = forcedTheme ?? resolvedTheme;
+    setRecord(
+      app.show(
+        app.current,
+        mode ? (mode === "dark" ? "dark" : "light") : undefined,
+      ),
+    );
+  }, [forcedTheme, resolvedTheme]);
   useEffect(() => {
-    function load() {
-      setId(readThemePreference(THEME_STORAGE_KEY));
+    function load(event: StorageEvent) {
+      if (event.key !== null && event.key !== "appearance-record") return;
+      const app = window.appearance;
+      setRecord(app.show(app.read()));
+      setMissing(false);
     }
-    load();
     window.addEventListener("storage", load);
     return () => window.removeEventListener("storage", load);
   }, []);
-
-  useLayoutEffect(() => {
-    if (!resolvedTheme) return;
-    const dark = (forcedTheme ?? resolvedTheme) === "dark";
-    applyAppearance(
-      document.documentElement,
-      COLOURS,
-      themeCatalogue,
-      id ?? readThemePreference(THEME_STORAGE_KEY),
-      dark ? "dark" : "light",
-    );
-  }, [id, resolvedTheme, forcedTheme]);
-
   return (
-    <NamedThemeContext.Provider value={{ id, restore, choose }}>
+    <NamedThemeContext.Provider
+      value={{ record, catalogue, missing, restore, session, list, choose }}
+    >
       {children}
     </NamedThemeContext.Provider>
   );
@@ -122,15 +145,20 @@ export function useAppearance() {
     theme === "dark" || theme === "system" ? theme : "light";
   const version: ThemeGround =
     (forcedTheme ?? resolvedTheme ?? choice) === "dark" ? "dark" : "light";
-  const current = findTheme(themeCatalogue, named?.id);
+  const current = named?.record;
+  const catalogue = named?.catalogue;
+  const darkOnly = !!current && !current.versions.light;
   return {
-    enabled,
+    enabled:
+      !!catalogue && catalogue.categories.flatMap((c) => c.themes).length > 1,
     current,
-    catalogue: themeCatalogue,
+    catalogue,
+    missing: named?.missing,
+    darkOnly,
     choice,
     setChoice: setTheme,
     version,
-    ground: enabled ? current.versions[version].ground : version,
+    ground: darkOnly ? ("dark" as const) : version,
     choose: named?.choose,
   };
 }

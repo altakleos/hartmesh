@@ -59,6 +59,7 @@ export function paintTheme(
   record: AppearanceRecord | null,
   mode: ThemeGround,
   signedIn = false,
+  fontsOnly = false,
 ) {
   const style = root.style;
   const fonts = root.ownerDocument.fonts;
@@ -69,147 +70,164 @@ export function paintTheme(
     );
   const set = (key: string, value: string | number) =>
     style.setProperty("--" + key, String(value));
-  for (const p of Array.from(style)) {
-    if (
-      p.startsWith("--paint-") ||
-      p.startsWith("--part-") ||
-      colours.includes(p.slice(2))
-    )
-      style.removeProperty(p);
-  }
-  for (const attr of root.getAttributeNames())
-    if (attr.startsWith("data-paint-")) root.removeAttribute(attr);
   const old = Array.from(fonts).filter((f) => f.family.startsWith(prefix));
   const keep = new Set<FontFace>();
-  const dark = mode === "dark" || (!!record && !record.versions.light);
-  root.classList.toggle("light", !dark);
-  root.classList.toggle("dark", dark);
-  style.colorScheme = dark ? "dark" : "light";
-  root.toggleAttribute("data-named-appearance", !!record);
-  if (!record) {
-    old.forEach((f) => fonts.delete(f));
-    return;
-  }
-  const v = dark ? record.versions.dark : record.versions.light!;
-  const l = record.layers;
-  const c = v.colours;
-  for (const key of colours) {
-    const value = c[key as keyof typeof c];
-    if (/^#[0-9a-f]{6}$/i.test(value)) set(key, value);
-  }
-  const flag = (name: string, on = true) => {
-    if (on) root.toggleAttribute("data-paint-" + name, true);
-  };
-  flag("active");
-  flag("glass-bar", l.cards === "glass" && !v.bar);
-  flag("bar", !!v.bar);
-  flag("glow", !!v.glow);
-  flag("clouds", !!v.clouds);
-  flag("pattern", !!v.pattern);
-  flag("picture", !!v.picture);
-  flag("repeat", v.outline?.covers === "all");
-  const bare = !!v.edge || l["bar-line"] === "none";
-  flag("bare", bare);
-  flag("double", !!v["double-line"] && !bare);
-  flag("edge", !!v.edge);
-  if (v.bar)
-    for (const key of ["ground", "raised", "text", "quiet", "line"] as const) {
-      const ink = v.bar[key];
-      if (/^#[0-9a-f]{6}$/i.test(ink)) set("paint-bar-" + key, ink);
+  if (!fontsOnly) {
+    for (const p of Array.from(style)) {
+      if (
+        p.startsWith("--paint-") ||
+        p.startsWith("--part-") ||
+        colours.includes(p.slice(2))
+      )
+        style.removeProperty(p);
     }
-  for (const key of ["wash", "double-line"] as const) {
-    const ink = v[key];
-    if (ink && /^#[0-9a-f]{6}$/i.test(ink)) set("paint-" + key, ink);
-  }
-  for (const key of ["pattern", "outline", "edge", "picture"] as const) {
-    const image = v[key];
-    if (!image) continue;
-    set(
-      "paint-" + key,
-      'url("data:image/svg+xml,' + encodeURIComponent(image.svg) + '")',
-    );
-    if ("width" in image) {
+    for (const attr of root.getAttributeNames())
+      if (attr.startsWith("data-paint-")) root.removeAttribute(attr);
+    const dark = mode === "dark" || (!!record && !record.versions.light);
+    root.classList.toggle("light", !dark);
+    root.classList.toggle("dark", dark);
+    style.colorScheme = dark ? "dark" : "light";
+    root.toggleAttribute("data-named-appearance", !!record);
+    if (!record) {
+      old.forEach((f) => fonts.delete(f));
+      return;
+    }
+    const v = dark ? record.versions.dark : record.versions.light!;
+    const l = record.layers;
+    const c = v.colours;
+    for (const key of colours) {
+      const value = c[key as keyof typeof c];
+      if (/^#[0-9a-f]{6}$/i.test(value)) set(key, value);
+    }
+    const flag = (name: string, on = true) => {
+      if (on) root.toggleAttribute("data-paint-" + name, true);
+    };
+    flag("active");
+    flag("glass-bar", l.cards === "glass" && !v.bar);
+    flag("bar", !!v.bar);
+    flag("glow", !!v.glow);
+    flag("clouds", !!v.clouds);
+    flag("pattern", !!v.pattern);
+    flag("picture", !!v.picture);
+    flag("repeat", v.outline?.covers === "all");
+    const bare = !!v.edge || l["bar-line"] === "none";
+    flag("bare", bare);
+    flag("double", !!v["double-line"] && !bare);
+    flag("edge", !!v.edge);
+    if (v.bar)
+      for (const key of [
+        "ground",
+        "raised",
+        "text",
+        "quiet",
+        "line",
+      ] as const) {
+        const ink = v.bar[key];
+        if (/^#[0-9a-f]{6}$/i.test(ink)) set("paint-bar-" + key, ink);
+      }
+    for (const key of ["wash", "double-line"] as const) {
+      const ink = v[key];
+      if (ink && /^#[0-9a-f]{6}$/i.test(ink)) set("paint-" + key, ink);
+    }
+    for (const key of ["pattern", "outline", "edge", "picture"] as const) {
+      const image = v[key];
+      if (!image) continue;
       set(
-        "paint-" + key + "-width",
-        image.width === "100%" ? "100%" : Number(image.width) + "px",
+        "paint-" + key,
+        'url("data:image/svg+xml,' + encodeURIComponent(image.svg) + '")',
       );
-      set("paint-" + key + "-height", Number(image.height) + "px");
+      if ("width" in image) {
+        set(
+          "paint-" + key + "-width",
+          image.width === "100%" ? "100%" : Number(image.width) + "px",
+        );
+        set("paint-" + key + "-height", Number(image.height) + "px");
+      }
     }
-  }
-  flag("high", l.contrast === "high");
-  flag("answer", l.answer === "card");
-  for (const kind of "fill shadow cushion lift hard raised double dash stitch glass rule inset bevel neon stack frame band gloss tab plate".split(
-    " ",
-  ))
-    flag("card-" + kind, kind === l.cards);
-  for (const kind of "solid gloss outline rule prompt glass note stamp neon bevel double tape ticket caption shade".split(
-    " ",
-  ))
-    flag("message-" + kind, kind === l.message);
+    flag("high", l.contrast === "high");
+    flag("answer", l.answer === "card");
+    for (const kind of "fill shadow cushion lift hard raised double dash stitch glass rule inset bevel neon stack frame band gloss tab plate".split(
+      " ",
+    ))
+      flag("card-" + kind, kind === l.cards);
+    for (const kind of "solid gloss outline rule prompt glass note stamp neon bevel double tape ticket caption shade".split(
+      " ",
+    ))
+      flag("message-" + kind, kind === l.message);
 
-  const [button, card, composer, sheet, message, tail, tile] =
-    l.shape === "round"
-      ? ([22, 20, 24, 24, 22, 8, 12] as const)
-      : l.shape === "crisp"
-        ? ([2, 3, 4, 4, 4, 0, 2] as const)
-        : ([8, 12, 18, 16, 16, 4, 8] as const);
-  const corners: Record<string, number[]> = {
-    square: [0],
-    big: [26],
-    drop: [20, 20, 20, 4],
-    petal: [22, 6, 22, 6],
-    leaf: [18, 6, 18, 6],
-    slant: [0, 14, 0, 14],
-    tabs: [14, 14, 0, 0],
-    arch: [22, 22, 4, 4],
-  };
-  for (const [name, radius] of Object.entries({
-    button,
-    field: Math.min(12, button),
-    title: Math.min(8, button),
-    card,
-    composer,
-    sheet,
-    message,
-    tail,
-    tile,
-  }))
-    set("part-" + name + "-radius", radius + "px");
-  if (l.corners && Object.hasOwn(corners, l.corners))
-    set("paint-corners", corners[l.corners]!.map((x) => x + "px").join(" "));
-  set("paint-width", Number(l["line-width"] ?? 1) + "px");
-  set(
-    "paint-line",
-    l["card-line"] === "action"
-      ? "var(--action)"
-      : l["card-line"] === "text"
-        ? "var(--text)"
-        : "var(--control)",
-  );
-  if (l.icons) {
-    const ends = l.icons.ends;
-    flag("icons");
-    set("paint-weight", Number(l.icons.weight));
+    const [button, card, composer, sheet, message, tail, tile] =
+      l.shape === "round"
+        ? ([22, 20, 24, 24, 22, 8, 12] as const)
+        : l.shape === "crisp"
+          ? ([2, 3, 4, 4, 4, 0, 2] as const)
+          : ([8, 12, 18, 16, 16, 4, 8] as const);
+    const corners: Record<string, number[]> = {
+      square: [0],
+      big: [26],
+      drop: [20, 20, 20, 4],
+      petal: [22, 6, 22, 6],
+      leaf: [18, 6, 18, 6],
+      slant: [0, 14, 0, 14],
+      tabs: [14, 14, 0, 0],
+      arch: [22, 22, 4, 4],
+    };
+    for (const [name, radius] of Object.entries({
+      button,
+      field: Math.min(12, button),
+      title: Math.min(8, button),
+      card,
+      composer,
+      sheet,
+      message,
+      tail,
+      tile,
+    }))
+      set("part-" + name + "-radius", radius + "px");
+    if (l.corners && Object.hasOwn(corners, l.corners))
+      set("paint-corners", corners[l.corners]!.map((x) => x + "px").join(" "));
+    set("paint-width", Number(l["line-width"] ?? 1) + "px");
     set(
-      "paint-cap",
-      ends === "square" ? "square" : ends === "butt" ? "butt" : "round",
+      "paint-line",
+      l["card-line"] === "action"
+        ? "var(--action)"
+        : l["card-line"] === "text"
+          ? "var(--text)"
+          : "var(--control)",
     );
-    set("paint-join", ends === "round" ? "round" : "miter");
-  }
-  const brightness = (hex: string) =>
-    [0.2126, 0.7152, 0.0722].reduce((sum, k, i) => {
-      const value = parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16) / 255;
-      return (
-        sum +
-        k *
-          (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+    if (l.icons) {
+      const ends = l.icons.ends;
+      flag("icons");
+      set("paint-weight", Number(l.icons.weight));
+      set(
+        "paint-cap",
+        ends === "square" ? "square" : ends === "butt" ? "butt" : "round",
       );
-    }, 0);
-  set(
-    "paint-gloss",
-    brightness(c["on-action"]) < brightness(c.action) ? "white" : "black",
-  );
+      set("paint-join", ends === "round" ? "round" : "miter");
+    }
+    const brightness = (hex: string) =>
+      [0.2126, 0.7152, 0.0722].reduce((sum, k, i) => {
+        const value = parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16) / 255;
+        return (
+          sum +
+          k *
+            (value <= 0.04045
+              ? value / 12.92
+              : ((value + 0.055) / 1.055) ** 2.4)
+        );
+      }, 0);
+    set(
+      "paint-gloss",
+      brightness(c["on-action"]) < brightness(c.action) ? "white" : "black",
+    );
 
+    const type = record.type;
+    set("paint-title-size", Number(type["title-size"] ?? 1));
+    set("paint-heading-weight", Number(type["heading-weight"] ?? 600));
+    set("paint-spacing", Number(type["heading-spacing"] ?? 0) + "em");
+    flag("upper", !!type["heading-capitals"]);
+    flag("labels", !!type["label-capitals"]);
+  }
+  if (!record) return;
   const type = record.type;
   const added = new Set<string>();
   const family = (id?: string) => {
@@ -252,11 +270,6 @@ export function paintTheme(
   set("paint-heading", heading);
   set("paint-names", type.names ? family(type.names) : text);
   set("paint-title", type.title ? family(type.title) : heading);
-  set("paint-title-size", Number(type["title-size"] ?? 1));
-  set("paint-heading-weight", Number(type["heading-weight"] ?? 600));
-  set("paint-spacing", Number(type["heading-spacing"] ?? 0) + "em");
-  flag("upper", !!type["heading-capitals"]);
-  flag("labels", !!type["label-capitals"]);
   old.forEach((f) => fonts.delete(f));
   keep.forEach((f) => fonts.add(f));
 }

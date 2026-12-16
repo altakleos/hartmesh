@@ -1,73 +1,97 @@
-import {
-  COLOURS,
-  THEME_STORAGE_KEY,
-  type ThemeCatalogue,
-  type ThemeGround,
-} from "./themes";
+import { paintTheme, type AppearanceRecord } from "./paint";
+import { validRecord } from "./record";
+import type { ThemeGround } from "./themes";
 
-// This function is also called by the inline script before hydration. Keep its
-// inputs explicit so the script needs no imported values.
-export function applyAppearance(
-  root: HTMLElement,
-  keys: readonly string[],
-  catalogue: ThemeCatalogue,
-  id: string | null,
-  choice: ThemeGround,
-) {
-  const theme =
-    catalogue.themes.find((item) => item.id === id) ??
-    catalogue.themes.find((item) => item.default);
-  if (!theme) return;
-  const palette = theme.versions[choice];
-  root.classList.toggle("dark", palette.ground === "dark");
-  root.classList.toggle("light", palette.ground === "light");
-  root.style.colorScheme = palette.ground;
-  root.toggleAttribute("data-named-appearance", !theme.default);
-  for (const key of keys) {
-    const property = "--" + key;
-    if (theme.default) root.style.removeProperty(property);
-    else
-      root.style.setProperty(
-        property,
-        palette.colours[key as keyof typeof palette.colours],
-      );
+declare global {
+  interface Window {
+    appearance: ReturnType<typeof start>;
   }
 }
 
-export function initialAppearanceScript(
-  catalogue: ThemeCatalogue,
-  storageKey: string,
-) {
-  const data = JSON.stringify([
-    COLOURS,
-    catalogue,
-    THEME_STORAGE_KEY,
-    storageKey,
-  ]).replaceAll("<", "\\u003c");
-  return `(${function (
-    apply: typeof applyAppearance,
-    args: [readonly string[], ThemeCatalogue, string, string],
-  ) {
-    const [keys, catalogue, themeKey, choiceKey] = args;
-    let id: string | null = null;
-    let choice: string | null = null;
+// Compiled on the server and used both before hydration and after sign-in.
+function start(paint: typeof paintTheme, valid: typeof validRecord) {
+  const key = "appearance-record";
+  function read(): AppearanceRecord | null {
     try {
-      id = localStorage.getItem(themeKey);
-      choice = localStorage.getItem(choiceKey);
+      const stored = localStorage.getItem(key);
+      if (stored === null) return null;
+      const copy = JSON.parse(stored) as { v: number; record: unknown };
+      if (copy.v === 1 && valid(copy.record)) return copy.record;
     } catch {
-      // The default remains available when storage is blocked.
+      /* Storage can be unavailable. */
     }
-    const isDark =
-      location.pathname === "/" ||
-      choice === "dark" ||
-      (choice === "system" &&
-        matchMedia("(prefers-color-scheme: dark)").matches);
-    apply(
-      document.documentElement,
-      keys,
-      catalogue,
-      id,
-      isDark ? "dark" : "light",
-    );
-  }.toString()})(${applyAppearance.toString()},${data})`;
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      /* No persistent copy. */
+    }
+    return null;
+  }
+  let choice: string | null = null;
+  try {
+    choice = localStorage.getItem("theme");
+  } catch {
+    /* Use the initial light appearance. */
+  }
+  let mode: ThemeGround =
+    location.pathname === "/" ||
+    choice === "dark" ||
+    (choice === "system" && matchMedia("(prefers-color-scheme: dark)").matches)
+      ? "dark"
+      : "light";
+  let record = read(),
+    session = false;
+  const root = document.documentElement;
+  paint(root, record, mode);
+  function show(
+    next: AppearanceRecord | null,
+    version = mode,
+    authenticated = session,
+  ) {
+    if (version !== mode || JSON.stringify(record) !== JSON.stringify(next)) {
+      record = next;
+      mode = version;
+      paint(root, record, mode, authenticated);
+    } else if (
+      session !== authenticated &&
+      record &&
+      Object.keys(record.faces).length
+    ) {
+      paint(root, record, mode, authenticated, true);
+    }
+    session = authenticated;
+    return record;
+  }
+  return {
+    valid,
+    read,
+    show,
+    get current() {
+      return record;
+    },
+    save(next: AppearanceRecord | null) {
+      try {
+        if (next)
+          localStorage.setItem(key, JSON.stringify({ v: 1, record: next }));
+        else localStorage.removeItem(key);
+      } catch {
+        try {
+          localStorage.removeItem(key);
+        } catch {
+          /* Keep using memory. */
+        }
+      }
+    },
+  };
+}
+export function initialAppearanceScript() {
+  return (
+    "window.appearance=(" +
+    start.toString() +
+    ")(" +
+    paintTheme.toString() +
+    "," +
+    validRecord.toString() +
+    ");"
+  );
 }

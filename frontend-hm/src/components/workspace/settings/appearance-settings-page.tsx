@@ -4,7 +4,6 @@ import { useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { useAppearance } from "@/core/appearance/context";
-import { COLOURS } from "@/core/appearance/themes";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
 import { isLocale } from "@/core/i18n/locale";
@@ -14,43 +13,50 @@ import { ThemeChooser, ThemePreview } from "./theme-chooser";
 export function AppearanceSettingsPage() {
   const { t, locale, changeLocale } = useI18n();
   const { user } = useAuth();
-  const { enabled, current, catalogue, choice, version, setChoice, choose } =
-    useAppearance();
+  const {
+    enabled,
+    current,
+    catalogue,
+    choice,
+    version,
+    setChoice,
+    choose,
+    missing,
+    darkOnly,
+  } = useAppearance();
   const [chooserOpen, setChooserOpen] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
-  const category = catalogue.categories.find(
-    ({ id }) => id === current.category,
-  )!;
-  const sameVersions =
-    current.versions.light.ground === current.versions.dark.ground &&
-    COLOURS.every(
-      (colour) =>
-        current.versions.light.colours[colour] ===
-        current.versions.dark.colours[colour],
-    );
+  const lang = locale === "zh-CN" ? "zh" : "en";
+  const category = catalogue?.categories.find(
+    ({ id }) => id === current?.category,
+  );
   const copy = t.settings.appearance;
   const modeGroup = useId();
   const language = useId();
 
   return (
     <section className="space-y-5">
-      {enabled && (
+      {enabled && catalogue && (
         <section className="space-y-2">
           <h3 className="text-sm font-semibold">{copy.namedTheme}</h3>
           <div
             data-theme-part="card"
             className="space-y-2 rounded-xl border p-2"
           >
-            <ThemePreview theme={current} version={version} large />
+            <ThemePreview
+              theme={current ?? undefined}
+              version={version}
+              large
+            />
             <div className="flex flex-wrap items-center justify-between gap-2 px-1">
               <div className="min-w-0">
                 <bdi className="block font-semibold [overflow-wrap:anywhere]">
-                  {current.name[locale]}
+                  {current?.name[lang] ?? copy.standard}
                 </bdi>
                 <p className="text-muted-foreground text-sm [overflow-wrap:anywhere]">
-                  {current.default
-                    ? copy.defaultCategory(category.name[locale])
-                    : category.name[locale]}
+                  {current?.id === catalogue.default && category
+                    ? copy.defaultCategory(category.name[lang])
+                    : category?.name[lang]}
                 </p>
               </div>
               <Button
@@ -62,49 +68,54 @@ export function AppearanceSettingsPage() {
               </Button>
             </div>
           </div>
+          {missing && <p role="status">{copy.notOffered}</p>}
           {chooserOpen && choose && (
             <ThemeChooser
               catalogue={catalogue}
-              current={current}
+              missing={missing}
+              current={current ?? null}
               version={version}
-              choose={(id) => choose(id, user?.id)}
+              choose={(record) => choose(record, user?.id)}
               onClose={() => setChooserOpen(false)}
               opener={opener}
             />
           )}
         </section>
       )}
-      <fieldset className="min-w-0">
-        <legend className="mb-1.5 text-sm font-semibold">
-          {copy.themeTitle}
-        </legend>
-        <div
-          data-theme-choices=""
-          data-theme-part="card"
-          className="rounded-xl border px-2 py-1"
-        >
-          {(["system", "light", "dark"] as const).map((mode) => (
-            <label
-              key={mode}
-              className="hover:bg-muted flex items-center gap-1 rounded-md text-sm font-medium"
-            >
-              <input
-                type="radio"
-                name={modeGroup}
-                value={mode}
-                checked={choice === mode}
-                onChange={() => setChoice(mode)}
-              />
-              {copy[mode]}
-            </label>
-          ))}
-        </div>
-        {enabled && sameVersions && (
-          <p className="text-muted-foreground mt-2 text-sm">
-            {copy.sameVersions}
-          </p>
-        )}
-      </fieldset>
+      {darkOnly && current ? (
+        enabled ? (
+          <p>{copy.darkExplanation(current.name[lang])}</p>
+        ) : (
+          <p>{copy.darkOnly}</p>
+        )
+      ) : (
+        <fieldset className="min-w-0">
+          <legend className="mb-1.5 text-sm font-semibold">
+            {copy.themeTitle}
+          </legend>
+          <div
+            data-theme-choices=""
+            data-theme-part="card"
+            className="rounded-xl border px-2 py-1"
+          >
+            {(["system", "light", "dark"] as const).map((mode) => (
+              <label
+                key={mode}
+                className="hover:bg-muted flex items-center gap-1 rounded-md text-sm font-medium"
+              >
+                <input
+                  type="radio"
+                  name={modeGroup}
+                  value={mode}
+                  checked={choice === mode}
+                  onChange={() => setChoice(mode)}
+                />
+                {copy[mode]}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
       <div className="space-y-1.5">
         <label htmlFor={language} className="block text-sm font-semibold">
           {copy.languageTitle}

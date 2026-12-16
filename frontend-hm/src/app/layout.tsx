@@ -4,6 +4,7 @@ import { type Metadata } from "next";
 
 import { NativeSelectionFocus } from "@/components/native-selection-focus";
 import { ThemeProvider } from "@/components/theme-provider";
+import { initialAppearanceScript } from "@/core/appearance/document";
 import { DEFAULT_LOCALE } from "@/core/i18n/locale";
 
 // Route layouts supply the validated identity. A static default here would
@@ -19,6 +20,12 @@ export default function RootLayout({
       suppressContentEditableWarning
       suppressHydrationWarning
     >
+      <head>
+        <link rel="stylesheet" href="/appearance.css" />
+        <script
+          dangerouslySetInnerHTML={{ __html: initialAppearanceScript() }}
+        />
+      </head>
       <body>
         <NativeSelectionFocus />
         <ThemeProvider

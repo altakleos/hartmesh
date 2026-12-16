@@ -3161,7 +3161,12 @@ export function createEnUS(product: string): Translations {
       appearance: {
         namedTheme: "Theme",
         chooseTheme: "Choose a theme",
-        sameVersions: "This theme looks the same in light and dark.",
+        darkOnly: "Dark only",
+        darkExplanation: (name: string) =>
+          `${name} is a dark theme. It has no light version. To use Light, choose another theme.`,
+        notOffered: "The theme you chose before is not offered any more.",
+        standard: "Standard appearance",
+        loadFailed: (name: string) => `${name} could not be loaded. Try again.`,
         syncHint:
           "Your theme is the same wherever you sign in. Light or dark, and the language, are kept in this browser.",
         category: "Category",

@@ -1,7 +1,11 @@
 import { expect, test, type Locator } from "@playwright/test";
 
 import { mockLangGraphAPI } from "../e2e/utils/mock-api";
-import { expectPressableTarget } from "../e2e/utils/pressable-target";
+import {
+  expectPressableTarget,
+  pressControl,
+} from "../e2e/utils/pressable-target";
+import { themeRoutes } from "../fixtures/theme-routes";
 
 async function expectNativeMenu(control: Locator, minimum: number) {
   const geometry = await control.evaluate((element) => {
@@ -45,21 +49,25 @@ for (const narrow of [false, true]) {
     const minimum = hasTouch ? 44 : 36;
     await page.setViewportSize(viewport);
     mockLangGraphAPI(page);
+    await themeRoutes(page);
     await page.goto("/workspace/chats/new?settings=appearance");
 
     const language = page.getByRole("combobox", { name: "Language" });
     await expect(language).toBeVisible();
     await expectNativeMenu(language, minimum);
 
-    await page.getByRole("button", { name: "Choose a theme" }).click();
+    await pressControl(
+      page,
+      page.getByRole("button", { name: "Choose a theme" }),
+    );
     const chooser = page.getByRole("dialog", { name: "Choose a theme" });
     const category = chooser.getByRole("combobox", { name: "Category" });
     await expect(category).toBeVisible();
     await expectNativeMenu(category, minimum);
-    await category.selectOption("ocean");
-    await expect(category).toHaveValue("ocean");
+    await category.selectOption("contrast");
+    await expect(category).toHaveValue("contrast");
     await expect(
-      chooser.getByRole("button", { name: /^Sea glass/ }),
+      chooser.getByRole("button", { name: "Sample Contrast", exact: true }),
     ).toBeVisible();
 
     await chooser.getByRole("button", { name: "Done" }).click();

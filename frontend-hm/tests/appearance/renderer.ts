@@ -7,7 +7,7 @@ import {
   type AppearanceRecord,
 } from "../../src/core/appearance/paint";
 
-const answers = JSON.parse(
+export const answers = JSON.parse(
   readFileSync("../backend/tests/fixtures/theme_responses.json", "utf8"),
 ) as Record<string, AppearanceRecord>;
 export const examples = Object.values(answers).filter((item) => item.layers);

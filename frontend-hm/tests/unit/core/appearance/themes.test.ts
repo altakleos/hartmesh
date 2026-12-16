@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 
 import { expect, test } from "@rstest/core";
 
+import type { AppearanceRecord } from "@/core/appearance/paint";
+import { validRecord } from "@/core/appearance/record";
 import {
   COLOURS,
   defaultTheme,
@@ -63,4 +65,49 @@ test("rejects missing colours, unknown categories, duplicated defaults and long 
     `Theme ${draft.id}, light: line must be a six-digit RGB colour`,
     `Expected one default theme, found 2: paper, ${draft.id}`,
   ]);
+});
+
+test("only well-formed example records can be restored before sign-in", () => {
+  const answers = JSON.parse(
+    readFileSync("../backend/tests/fixtures/theme_responses.json", "utf8"),
+  ) as Record<string, AppearanceRecord>;
+  const examples = Object.values(answers).filter((a) => a.layers);
+  expect(examples).toHaveLength(4);
+  for (const item of examples) expect(validRecord(item)).toBe(true);
+  const full = answers["/api/v1/themes/sample-full"]!;
+  const face = Object.values(full.faces)[0]!;
+  for (const change of [
+    { id: "other/page" },
+    { category: "fonts" },
+    { name: { en: 5, zh: "字" } },
+    { type: { "title-size": 1.21 } },
+    { type: { heading: "absent" } },
+    { layers: { ...full.layers, icons: { weight: 0, ends: "round" } } },
+    {
+      faces: {
+        ...full.faces,
+        [Object.keys(full.faces)[0]!]: {
+          ...face,
+          files: [{ ...face.files[0], font: "a".repeat(31) }],
+        },
+      },
+    },
+    {
+      versions: {
+        dark: {
+          ...full.versions.dark,
+          edge: { svg: "<svg/>", width: 15, height: 25 },
+        },
+      },
+    },
+    {
+      versions: {
+        dark: {
+          ...full.versions.dark,
+          bar: { ...full.versions.dark.bar, raised: "#fff" },
+        },
+      },
+    },
+  ])
+    expect(validRecord({ ...full, ...change })).toBe(false);
 });
