@@ -1,0 +1,213 @@
+import type { ThemeGround, ThemeVersion } from "./themes";
+
+type Face = {
+  like: "sans" | "mono" | "serif";
+  files: { font: string; weight: number; italic: boolean }[];
+};
+
+export type AppearanceRecord = {
+  id: string;
+  category: string;
+  name: { en: string; zh: string };
+  layers: {
+    shape: "crisp" | "soft" | "round";
+    cards: string;
+    corners?: string;
+    message: string;
+    "card-line"?: "control" | "action" | "text";
+    "line-width"?: 1 | 1.5 | 2;
+    icons?: { weight: number; ends: "butt" | "square" | "round" };
+    answer?: "plain" | "card";
+    contrast?: "high";
+  };
+  type: {
+    heading?: string;
+    names?: string;
+    text?: string;
+    title?: string;
+    "heading-weight"?: number;
+    "heading-spacing"?: number;
+    "title-size"?: number;
+    "heading-capitals"?: boolean;
+    "label-capitals"?: boolean;
+  };
+  faces: Record<string, Face>;
+  versions: {
+    dark: Pick<ThemeVersion, "colours">;
+    light?: Pick<ThemeVersion, "colours">;
+  };
+};
+
+// Also callable before hydration. All runtime constants belong inside this
+// function. Only the fixed switches below can select rules in appearance.css.
+export function paintTheme(
+  root: HTMLElement,
+  record: AppearanceRecord | null,
+  mode: ThemeGround,
+  signedIn = false,
+) {
+  const style = root.style;
+  const fonts = root.ownerDocument.fonts;
+  const prefix = "HMDisplay";
+  const colours =
+    "page surface sunken bubble text quiet-text placeholder line control action on-action action-soft ok ok-bg warn warn-bg bad bad-bg".split(
+      " ",
+    );
+  const set = (key: string, value: string | number) =>
+    style.setProperty("--" + key, String(value));
+  for (const p of Array.from(style)) {
+    if (
+      p.startsWith("--paint-") ||
+      p.startsWith("--part-") ||
+      colours.includes(p.slice(2))
+    )
+      style.removeProperty(p);
+  }
+  for (const attr of root.getAttributeNames())
+    if (attr.startsWith("data-paint-")) root.removeAttribute(attr);
+  const old = Array.from(fonts).filter((f) => f.family.startsWith(prefix));
+  const keep = new Set<FontFace>();
+  const dark = mode === "dark" || (!!record && !record.versions.light);
+  root.classList.toggle("light", !dark);
+  root.classList.toggle("dark", dark);
+  style.colorScheme = dark ? "dark" : "light";
+  root.toggleAttribute("data-named-appearance", !!record);
+  if (!record) {
+    old.forEach((f) => fonts.delete(f));
+    return;
+  }
+  const v = dark ? record.versions.dark : record.versions.light!;
+  const l = record.layers;
+  const c = v.colours;
+  for (const key of colours) {
+    const value = c[key as keyof typeof c];
+    if (/^#[0-9a-f]{6}$/i.test(value)) set(key, value);
+  }
+  const flag = (name: string, on = true) => {
+    if (on) root.toggleAttribute("data-paint-" + name, true);
+  };
+  flag("active");
+  flag("high", l.contrast === "high");
+  flag("answer", l.answer === "card");
+  for (const kind of "fill shadow cushion lift hard raised double dash stitch glass rule inset bevel neon stack frame band gloss tab plate".split(
+    " ",
+  ))
+    flag("card-" + kind, kind === l.cards);
+  for (const kind of "solid gloss outline rule prompt glass note stamp neon bevel double tape ticket caption shade".split(
+    " ",
+  ))
+    flag("message-" + kind, kind === l.message);
+
+  const [button, card, composer, sheet, message, tail, tile] =
+    l.shape === "round"
+      ? ([22, 20, 24, 24, 22, 8, 12] as const)
+      : l.shape === "crisp"
+        ? ([2, 3, 4, 4, 4, 0, 2] as const)
+        : ([8, 12, 18, 16, 16, 4, 8] as const);
+  const corners: Record<string, number[]> = {
+    square: [0],
+    big: [26],
+    drop: [20, 20, 20, 4],
+    petal: [22, 6, 22, 6],
+    leaf: [18, 6, 18, 6],
+    slant: [0, 14, 0, 14],
+    tabs: [14, 14, 0, 0],
+    arch: [22, 22, 4, 4],
+  };
+  for (const [name, radius] of Object.entries({
+    button,
+    field: Math.min(12, button),
+    title: Math.min(8, button),
+    card,
+    composer,
+    sheet,
+    message,
+    tail,
+    tile,
+  }))
+    set("part-" + name + "-radius", radius + "px");
+  if (l.corners && Object.hasOwn(corners, l.corners))
+    set("paint-corners", corners[l.corners]!.map((x) => x + "px").join(" "));
+  set("paint-width", Number(l["line-width"] ?? 1) + "px");
+  set(
+    "paint-line",
+    l["card-line"] === "action"
+      ? "var(--action)"
+      : l["card-line"] === "text"
+        ? "var(--text)"
+        : "var(--control)",
+  );
+  if (l.icons) {
+    const ends = l.icons.ends;
+    flag("icons");
+    set("paint-weight", Number(l.icons.weight));
+    set(
+      "paint-cap",
+      ends === "square" ? "square" : ends === "butt" ? "butt" : "round",
+    );
+    set("paint-join", ends === "round" ? "round" : "miter");
+  }
+  const brightness = (hex: string) =>
+    [0.2126, 0.7152, 0.0722].reduce((sum, k, i) => {
+      const value = parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16) / 255;
+      return (
+        sum +
+        k *
+          (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+      );
+    }, 0);
+  set(
+    "paint-gloss",
+    brightness(c["on-action"]) < brightness(c.action) ? "white" : "black",
+  );
+
+  const type = record.type;
+  const added = new Set<string>();
+  const family = (id?: string) => {
+    const face =
+      id && Object.hasOwn(record.faces, id) ? record.faces[id] : null;
+    if (!face) return "var(--font-sans)";
+    const fallback =
+      face.like === "mono"
+        ? "var(--font-mono, ui-monospace, monospace)"
+        : face.like === "serif"
+          ? 'ui-serif, Georgia, "Times New Roman", serif'
+          : "var(--font-sans)";
+    if (!signedIn) return fallback;
+    // Registering a URL does not fetch the font. The browser selects a file
+    // when text actually uses its family, weight and style.
+    const index = Object.keys(record.faces).indexOf(id!);
+    const name = prefix + index;
+    for (const file of face.files) {
+      const key = name + file.font + file.weight + file.italic;
+      if (added.has(key)) continue;
+      added.add(key);
+      if (!/^[0-9a-f]{32}$/.test(file.font)) continue;
+      const address = "/api/v1/themes/fonts/" + file.font + ".woff2";
+      const font = new FontFace(
+        name,
+        'url("' + address + '") format("woff2")',
+        {
+          display: "swap",
+          weight: String(Number(file.weight)),
+          style: file.italic ? "italic" : "normal",
+        },
+      );
+      keep.add(font);
+    }
+    return name + ", " + fallback;
+  };
+  const text = family(type.text);
+  const heading = type.heading ? family(type.heading) : text;
+  set("paint-text", text);
+  set("paint-heading", heading);
+  set("paint-names", type.names ? family(type.names) : text);
+  set("paint-title", type.title ? family(type.title) : heading);
+  set("paint-title-size", Number(type["title-size"] ?? 1));
+  set("paint-heading-weight", Number(type["heading-weight"] ?? 600));
+  set("paint-spacing", Number(type["heading-spacing"] ?? 0) + "em");
+  flag("upper", !!type["heading-capitals"]);
+  flag("labels", !!type["label-capitals"]);
+  old.forEach((f) => fonts.delete(f));
+  keep.forEach((f) => fonts.add(f));
+}
