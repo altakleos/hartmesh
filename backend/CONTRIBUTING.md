@@ -235,8 +235,8 @@ Include in your PR description:
 
 1. Submit PR with clear description
 2. Address review feedback
-3. Ensure CI passes
-4. Maintainer will merge when approved
+3. Record [human confirmation or independent AI panel approval](../CONTRIBUTING.md#ai-assistance-disclosure) for the current PR head.
+4. Follow the [required checks and merge queue procedure](../docs/plans/2026-12-12-pr-merge-time.md#submit-and-follow-a-change).
 
 ## Architecture Guidelines
 

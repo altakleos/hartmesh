@@ -66,14 +66,23 @@ Fixes #
 
 ## AI assistance
 
-<!-- DeerFlow is an AI project — most PRs here use AI coding tools, and that's
-     welcome. Disclosing it just helps reviewers calibrate how closely to read the
-     diff. Please fill all three; don't delete the section. -->
+<!-- Required on every PR. Include review tools. Keep private links and data out. -->
 
-**Tool(s) used:** <!-- e.g. Claude Code, Cursor, GitHub Copilot, Codex, Windsurf, or "none" -->
+**Tools used** <!-- Name the tools or write "none". -->
 
-**How you used it:** <!-- e.g. "generated the module from a spec", "autocomplete only",
-     "AI wrote tests, I wrote the impl". A prompt or conversation link is great too. -->
+**How they were used** <!-- Describe their roles in implementation, testing and review. -->
 
-- [ ] I've read and understand every line of this change and take responsibility for it — it's not unreviewed AI output.
+### Review confirmation
 
+<!-- Before enqueueing or merging, complete either option for the exact PR head.
+     Renew after a head change. See CONTRIBUTING.md → AI assistance disclosure. -->
+
+**Reviewed head** <!-- Full commit SHA -->
+
+- [ ] **Human confirmation.** I have read and understand every line of this change and take responsibility for it.
+- [ ] **Independent AI panel.** All independent reviewers approved this revision. Their assessments are recorded below.
+
+<!-- For the panel option, leave the human box unchecked. Use the best available
+     models for distinct perspectives. Collect separate assessments before discussion.
+     Explain model selection and list each model, scope and verdict.
+     Summarize material findings, resolutions and limitations. -->

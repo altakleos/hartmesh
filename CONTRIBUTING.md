@@ -336,18 +336,46 @@ rest of the PR is unaffected.
 
 ## AI assistance disclosure
 
-DeerFlow is an AI project and we welcome AI-assisted contributions. To help
-reviewers calibrate how closely to read a change, **every pull request must
-complete the "AI assistance" section of the
-[PR template](.github/pull_request_template.md)**:
+Every HartMesh pull request must complete the **AI assistance** section of
+the [PR template](.github/pull_request_template.md). Name the tools used and
+explain their roles, including review. Write `none` if you used no AI tools.
 
-- which tool(s) you used (or `none`),
-- how you used them, and
-- a confirmation that a human has read, understands, and takes responsibility
-  for the change.
+Before enqueueing or merging, record the full PR head SHA and complete **one**
+of the following review options for that revision.
 
-Please don't delete the section. PRs that ignore it may be asked to fill it in
-before review.
+- **Human confirmation.** A human confirms they have read and understand
+  every line of the change and take responsibility for it. Only that person
+  may give this confirmation.
+- **Independent AI panel.** A panel of independent AI reviewers approves the
+  change under the requirements below. This satisfies the review requirement
+  without a human attestation. Leave the human checkbox unchecked.
+
+### Independent AI panel
+
+1. **Choose the best available models.** Check the models available at review
+   time. Use the strongest model for each review task and high reasoning effort
+   where supported. Use different models when comparably capable options are
+   available. Assign distinct perspectives relevant to the change, such as
+   correctness, security, usability or failure recovery.
+2. **Keep judgments independent.** Use multiple reviewers who did not author
+   or implement the change. Give each a fresh session, the same base and head,
+   the full diff and the relevant requirements and test evidence. Collect each
+   assessment before sharing other reviewers’ conclusions. One agent adopting
+   several roles cannot form a panel. If only one model is available, use
+   separate reviewers with distinct perspectives and disclose the limitation.
+3. **Resolve findings.** Cover every changed line and the interactions between
+   components. Investigate disagreements, fix confirmed problems and retest.
+   Each reviewer must explicitly approve the final revision. A majority vote
+   cannot clear an unresolved objection.
+4. **Record the evidence.** In the PR, explain the model selection and list
+   each reviewer’s model, scope and verdict. Summarize material findings,
+   their resolution and any limits on verification. Keep private data and
+   session links out of this record.
+
+If the head changes, renew the chosen review for the new SHA before enqueueing,
+requeueing or merging. Hold the PR if neither option is complete. Both options
+preserve independent review before publication, repository permissions and all
+required CI and merge queue checks.
 
 ## Testing
 
