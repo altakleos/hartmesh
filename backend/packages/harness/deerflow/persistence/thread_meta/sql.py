@@ -15,7 +15,8 @@ from sqlalchemy.orm.attributes import flag_modified
 from deerflow.persistence.json_compat import json_match
 from deerflow.persistence.thread_meta.base import PROJECT_FILTER_UNSET, THREAD_ARCHIVED_METADATA_KEY, THREAD_PINNED_METADATA_KEY, THREAD_PROJECT_METADATA_KEY, InvalidMetadataFilterError, ThreadMetaStore, _ProjectFilterUnset
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
-from deerflow.runtime.user_context import AUTO, _AutoSentinel, resolve_user_id
+from deerflow.persistence.thread_meta.terminal import TerminalRoot, terminal_roots
+from deerflow.runtime.user_context import AUTO, DEFAULT_USER_ID, _AutoSentinel, resolve_user_id
 from deerflow.utils.time import coerce_iso
 
 logger = logging.getLogger(__name__)
@@ -377,6 +378,23 @@ class ThreadMetaRepository(ThreadMetaStore):
             if allowed is not None:
                 return allowed
         return await session.scalar(select(ThreadMetaRow.thread_id).where(ThreadMetaRow.thread_id == thread_id, await self._scope(resolved_user_id))) is not None
+
+    async def update_terminal_title(self, target: TerminalRoot, title: str) -> None:
+        """Recheck the original run's scope and identity under the metadata write lock."""
+        async with self._sf() as session:
+            sqlite = session.get_bind().dialect.name == "sqlite"
+            if sqlite:
+                await session.execute(text("BEGIN IMMEDIATE"))
+            row = await session.get(ThreadMetaRow, target.thread_id, with_for_update=True)
+            if row is None:
+                return
+            query = terminal_roots(sqlite=sqlite) + " AND t.thread_id = :thread_id"
+            current = (await session.execute(text(query), {"owner": DEFAULT_USER_ID, "thread_id": target.thread_id})).one_or_none()
+            if current is None or not target.same_conversation(TerminalRoot(*current)):
+                return
+            row.display_name = title
+            row.updated_at = datetime.now(UTC)
+            await session.commit()
 
     async def update_display_name(
         self,

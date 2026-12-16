@@ -113,3 +113,13 @@ def put_goal_write(saver: Any, thread_id: str) -> str:
     metadata = {**latest.metadata, "source": "update", "step": latest.metadata.get("step", 0) + 1}
     config = saver.put(latest.config, checkpoint, metadata, {})
     return config["configurable"]["checkpoint_id"]
+
+
+def prepare_terminal_tables(saver, *, postgres=False):
+    """Supply the ownership columns used for terminal discovery in an isolated saver."""
+    source = getattr(saver, "source_saver", saver)
+    with source._cursor() if postgres else source.cursor() as cursor:
+        date_type = "TIMESTAMPTZ" if postgres else "TEXT"
+        cursor.execute(f"""CREATE TABLE threads_meta (thread_id TEXT PRIMARY KEY, user_id TEXT,
+            assistant_id TEXT, incarnation TEXT, created_at {date_type}, project_id TEXT, metadata_json JSON)""")
+        cursor.execute("CREATE TABLE agent_conversations (thread_id TEXT PRIMARY KEY)")

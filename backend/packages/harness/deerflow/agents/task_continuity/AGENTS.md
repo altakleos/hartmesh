@@ -1,5 +1,9 @@
 # Task continuity
 
+Archive a batch only when there are source records. Compaction of messages
+with no usable text or tool calls must preserve the previous history and
+its retention budget. Preserve the exact whitespace of nonempty sources.
+
 When changing `task_note` capacity or batch receipts, follow the
 [continuity contract](../../../../../../docs/task-continuity.md) and run the real
 graph regressions in `backend/tests/test_task_note_capacity.py`; locking one

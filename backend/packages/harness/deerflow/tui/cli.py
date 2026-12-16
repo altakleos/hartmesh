@@ -12,10 +12,14 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
+
+from . import SessionOnlyHistory
+from .message_format import format_listing_text
 
 if TYPE_CHECKING:
     from deerflow.client import StreamEvent
@@ -52,7 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="deerflow",
         description="DeerFlow terminal workbench — a TUI over the embedded DeerFlow harness.",
-        epilog="Extension management: deerflow extensions --help",
+        epilog="List saved threads with 'deerflow threads list'. Manage extensions with 'deerflow extensions --help'.",
         add_help=True,
     )
     parser.add_argument("message", nargs="*", help="initial prompt for the TUI, or the message for --print, --json or --cli")
@@ -82,7 +86,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--cli", action="store_true", help="force headless/classic mode for one invocation")
     parser.add_argument("--continue", dest="continue_recent", action="store_true", help="resume the most recent thread")
-    parser.add_argument("--resume", dest="resume", metavar="THREAD", default=None, help="resume a thread by id or title")
+    parser.add_argument("--resume", dest="resume", metavar="THREAD", default=None, help="resume a thread by id or title (use --resume=THREAD for ids beginning with '-')")
     parser.add_argument(
         "--recursion-limit",
         type=_positive_int,
@@ -128,6 +132,8 @@ def plan_launch(
     args = parser.parse_args(_strip_chat(argv))
     positional = " ".join(args.message).strip() or None
     resume = args.resume
+    if resume is not None and not resume.strip():
+        parser.error("--resume requires a non-blank thread id or title")
     continue_recent = bool(args.continue_recent)
     headless_requested = args.print is not _UNSET or args.json is not _UNSET or args.cli
     if args.recursion_limit is not None and not headless_requested:
@@ -215,7 +221,9 @@ deerflow — DeerFlow terminal workbench
   deerflow --tui                force the terminal UI
   deerflow --tui-transparent    use the terminal's default background
   deerflow --continue           resume the most recent thread in the UI
-  deerflow --resume THREAD      resume a thread by id or title
+  deerflow --resume=THREAD      resume a thread by id or title
+  deerflow threads list         list saved threads for --resume
+  deerflow threads list --json  print the same list as one JSON document
   deerflow --print "question"   one-shot answer to stdout
   deerflow --json "question"    stream newline-delimited JSON events
   deerflow --recursion-limit N --print "question"
@@ -245,6 +253,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         from deerflow.extensions.cli import main as extensions_main
 
         return extensions_main(argv[1:])
+    if argv and argv[0] == "threads":
+        return _threads_main(argv[1:])
     plan = plan_launch(
         argv,
         stdin_isatty=sys.stdin.isatty(),
@@ -344,14 +354,30 @@ def _report_json_error(error_text: str) -> int:
     return 1
 
 
+def _headless_session(plan: LaunchPlan):
+    try:
+        session = _make_session()
+        thread_id = session.resolve_thread(plan)
+        if thread_id is not None and hasattr(session, "check_selected"):
+            session.check_selected(thread_id)
+        return session, thread_id
+    except SessionOnlyHistory:
+        raise
+    except Exception as exc:
+        if plan.thread_id is not None or plan.continue_recent:
+            from .saved_threads import UNAVAILABLE
+
+            raise ValueError(UNAVAILABLE) from exc
+        raise
+
+
 def _run_print(plan: LaunchPlan) -> int:
     message = _resolve_message(plan)
     if not message:
         print("No message provided.", file=sys.stderr)
         return 2
     try:
-        session = _make_session()
-        thread_id = session.resolve_thread(plan)
+        session, thread_id = _headless_session(plan)
         outcome = _RunOutcome()
         for event in session.client.stream(message, thread_id=thread_id, **_run_overrides(plan)):
             outcome.observe(event)
@@ -375,8 +401,7 @@ def _run_json(plan: LaunchPlan) -> int:
         print("No message provided.", file=sys.stderr)
         return 2
     try:
-        session = _make_session()
-        thread_id = session.resolve_thread(plan)
+        session, thread_id = _headless_session(plan)
         outcome = _RunOutcome()
         for event in session.client.stream(message, thread_id=thread_id, **_run_overrides(plan)):
             outcome.observe(event)
@@ -387,6 +412,54 @@ def _run_json(plan: LaunchPlan) -> int:
         return _report_json_error(_error_text(exc))
     if (error_text := outcome.error_text()) is not None:
         return _report_json_error(error_text)
+    return 0
+
+
+def _format_thread_list(threads: list[dict]) -> str:
+    """Keep the complete resume id on its own line in narrow terminals."""
+    if not threads:
+        return "No threads found."
+    rows = [(t["thread_id"], format_listing_text(t.get("updated_at"), "Unknown"), format_listing_text(t.get("title"), "(untitled)")) for t in threads]
+    id_width = max(len("THREAD ID"), *(len(row[0]) for row in rows))
+    updated_width = max(len("UPDATED"), *(len(row[1]) for row in rows))
+    if id_width + updated_width + 20 > shutil.get_terminal_size().columns:
+        return "\n\n".join(f"THREAD ID\n{tid}\nUPDATED\n{updated}\nTITLE\n{title}" for tid, updated, title in rows)
+    lines = [f"{'THREAD ID':<{id_width}}  {'UPDATED':<{updated_width}}  TITLE"]
+    lines.extend(f"{tid:<{id_width}}  {updated:<{updated_width}}  {title}" for tid, updated, title in rows)
+    return "\n".join(lines)
+
+
+def _threads_main(argv: Sequence[str]) -> int:
+    parser = argparse.ArgumentParser(prog="deerflow threads", description="List saved threads for --resume.")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    list_parser = subparsers.add_parser("list", help="List saved threads, newest activity first")
+    list_parser.add_argument("--json", action="store_true", help="emit one JSON document with a thread_list array")
+    list_parser.add_argument("--limit", type=_positive_int, default=20, metavar="N", help="maximum number of threads to list (default: 20)")
+    args = parser.parse_args(argv)
+
+    from deerflow.utils.thread_id import validate_thread_id
+
+    try:
+        document = _make_session().list_threads(limit=args.limit)
+        threads = document["thread_list"]
+        if not isinstance(threads, list):
+            raise ValueError("Invalid thread list")
+        public = []
+        for row in threads:
+            if any(row.get(key) is not None and not isinstance(row[key], str) for key in ("updated_at", "title")):
+                raise ValueError("Invalid saved conversation")
+            public.append({"thread_id": validate_thread_id(row["thread_id"]), "updated_at": row.get("updated_at"), "title": row.get("title")})
+        payload = json.dumps({"thread_list": public}) if args.json else _format_thread_list(public)
+        print(payload, flush=True)
+    except BrokenPipeError:
+        _silence_closed_stdout()
+        return 1
+    except SessionOnlyHistory as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except Exception:  # Keep backend diagnostics and arbitrary database contents off stdout/stderr.
+        print("Error: Could not list saved conversations. Check the local database and try again.", file=sys.stderr)
+        return 1
     return 0
 
 

@@ -9,7 +9,7 @@ Previous DeerFlow checkpoint `0f270dfc5b21a66f8489ceffd23da658195da226`
 Fixed DeerFlow target `9a6a6089b1b911595edbb06b3809a07440abde27`
 
 The inventory contains 213 commits in reverse topological order. The plan calls for
-81 direct adoptions, 89 adaptations and 43 deferrals. Only the progress
+80 direct adoptions, 90 adaptations and 43 deferrals. Only the progress
 entries identify integrated work.
 Carry the exact upstream reference frontend at each checkpoint and port selected
 client behavior separately. Preserve the published migration chain, local
@@ -31,13 +31,24 @@ release versions, deployment defaults and merge checks.
    the ancestry. A separate report remains writable with its original
    permissions. A link to any input must leave its contents intact.
 
-3. **AIO client lifetime and tool results.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-leases-dec16).
+3. **AIO client lifetime and tool results.** [Pull request and checks](https://github.com/altakleos/hartmesh/pull/822).
    Based on `9adc81fecd8dcbf335216305c65a4dc934e532ef`, after [#820](https://github.com/altakleos/hartmesh/pull/820).
    Rows 2 and 3 advance the checkpoint to `c3912a489f4e7ae069b34beb82fd9defb153a01d`
    and the reference frontend to tree `97efbd9952add6022ea816574117addfaeb6b814`.
    Desktop control remains deferred. Only the upstream reference client
    contains the corresponding catalog changes. Row 159 is an early port.
    Retest linked storage on publication and recovery when it enters the ancestry.
+
+4. **Find and resume saved conversations.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-threads-dec16).
+   Based on `423d100c0dbf1618b1e80eb246819cadc5bf7a7a`, after [#822](https://github.com/altakleos/hartmesh/pull/822).
+   Rows 4 and 5 advance the checkpoint to `21eb03f131c8e467d8072ce52b2fdf5503124570`.
+   The reference frontend stays at tree `97efbd9952add6022ea816574117addfaeb6b814`.
+   Rows 85 and 122 are early ports. Retest recent-title ordering and blank
+   input when their source commits arrive. A stale selection or an unverifiable
+   owner must prevent resume. A separate legacy checkpointer with persistent
+   storage keeps new terminal chats in session memory. A Gateway may own the
+   checkpoint through another database. Compaction with no usable source must preserve
+   the prior archive.
 
 ## Integration order and regression cases
 
@@ -98,8 +109,8 @@ revocation, cancellation and settlement before enabling them.
 | 1 | `83ed7ff98` | Adapt | Separate personal unlink from confirmed administrator shutdown. Match a live receipt to the exact attempt and workspace. Keep managed Telegram separate and restore local notification bindings after unlink. Retain the existing bot setup and code dialogs. |
 | 2 | `43486ed2d` | Defer | The optional Cua sidecar adds desktop control, observation storage and takeover. Revisit after per-owner authorization, approval, data retention and revocation are verified for both drivers. |
 | 3 | `c3912a489` | Adapt | Release tool-only AIO leases after output persistence and worker drain. Keep exact producing clients, managed paths and resident execution ownership. |
-| 4 | `aeb8e31f8` | Adapt | List recent saved threads and verify resume targets within the selected TUI backend and user scope. Retain Gateway routing for signed-in sessions. |
-| 5 | `21eb03f13` | Adopt | Keep previously archived source history when compaction captures no usable text. |
+| 4 | `aeb8e31f8` | Adapt | List local terminal history and verify the owner before resuming. The terminal is embedded. Keep signed-in conversations in the Web UI and omit the SDK lookup across all users. |
+| 5 | `21eb03f13` | Adapt | Keep prior history when a capture has no usable text. Check the actual saved slice after truncation so whitespace alone cannot evict a source. |
 | 6 | `1494b049a` | Adapt | Advance the retry generation atomically on failed-item reset. Append its nullable column after 0066_brief_changed_at and retain lease, usage and cancellation checks. |
 | 7 | `27693b167` | Defer | Website publication uses upstream environments, secrets and release ownership. Revisit only for an independently authorized site deployment. |
 | 8 | `f9de6243d` | Adopt | Allow a tokenized fallback for malformed FTS queries and surface index faults so a broken index cannot masquerade as no results. |

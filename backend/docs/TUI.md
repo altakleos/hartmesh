@@ -24,8 +24,11 @@ Launch modes:
 | `deerflow --tui-transparent` | Use the terminal's default background when launching the TUI |
 | `deerflow --cli` | Force headless/classic mode for one invocation |
 | `deerflow chat` | Same TUI conversation surface |
-| `deerflow --continue` | Resume the most recent thread |
-| `deerflow --resume THREAD` | Resume a thread by id |
+| `deerflow --continue` | Resume the most recently active local conversation |
+| `deerflow --resume=THREAD` | Resume by a non-blank id or exact recent title. The `=` form accepts ids beginning with `-`. |
+| `deerflow threads list` | List saved threads (id, updated time, title), newest activity first |
+| `deerflow threads list --json` | Print the same listing as one `thread_list` JSON document |
+| `deerflow threads list --limit 5` | List at most five threads |
 | `deerflow --print "question"` | Headless one-shot answer to stdout; on failure a concise stderr line and exit 1 |
 | `deerflow --json "question"` | Headless newline-delimited `StreamEvent`s; on failure one terminal `{"type": "error"}` record and exit 1 |
 | `deerflow --recursion-limit 250 --print "question"` | Set the headless agent-loop super-step limit |
@@ -38,6 +41,21 @@ a bare flag (`deerflow summarize this repo --print`) are the message, as with
 `--cli`. A message given on the command line wins over piped stdin. Words on
 both sides of the flag are rejected with exit 2, since their order cannot be
 recovered. `--print` and `--json` cannot be combined; pick one output mode.
+
+Use `deerflow threads list` to find a local conversation. It shows up to 20
+results by default, ordered by the last root checkpoint written. The displayed
+time is the timestamp on that checkpoint. Pass `--limit N` for a positive
+number of results or `--json` for one document with a `thread_list` array.
+Each result includes `thread_id`, `updated_at` and `title`. The leading word
+`threads` starts this command. Use `deerflow chat "threads list"` or
+`deerflow --print "threads list"` to send those words as a prompt.
+
+Copy the full id into `deerflow --resume=THREAD`. A saved id takes precedence
+over a matching title, even outside the 100 most recently active conversations
+searched by title. The picker and `--continue` use the same activity order.
+If the terminal cannot verify a saved conversation, it stops before sending
+the prompt. Check the list and try the full id. To start a new chat, omit
+`--resume` and `--continue`, or type `/new` in the terminal.
 
 If the program reading a `--print` pipe closes it before the answer is written,
 DeerFlow exits quietly with status `1`.
@@ -65,6 +83,29 @@ super-step budget, so it can include model and tool-execution steps rather than
 mapping one-to-one to conversational turns. The `max_recursion_limit` setting
 is a Gateway safety ceiling for client-supplied values; it is not the default
 for trusted embedded CLI runs.
+
+### Which conversations are available?
+
+The terminal runs locally and has no signed-in session. Use the Web UI for a
+signed-in account. SQLite and PostgreSQL discovery require the unified
+`database` configuration, a root checkpoint and a matching local terminal
+record for the built-in assistant under the `default` user. This includes older
+terminal records saved with `lead-agent`. Named agents, bound conversations,
+missing ownership records and standalone checkpoints from headless runs stay
+out of the list. Separate legacy `checkpointer` settings cannot establish this
+link. When upgrading, keep the original database and its metadata together.
+
+If you configure a separate `checkpointer` and either store is persistent,
+new terminal chats use a private memory saver. The terminal displays a
+session-only notice. It leaves the configured checkpoints alone, disables
+resume and skips the sidebar. To retain new conversations across restarts,
+configure storage under `database` without a separate `checkpointer` section.
+
+The `memory` backend remembers only conversations opened in this terminal
+session. With unified memory storage a valid unused id can start a chat if it has no
+existing local workspace. Choosing that id reserves it in the memory store
+before the first message. Persistent backends require an existing, verified
+record for resume.
 
 ## Surface
 
@@ -135,7 +176,9 @@ Press `Ctrl+C` again to quit at once; the unfinished step is then not saved.
 If a run cannot start, the TUI reports an error and returns to idle so you can retry.
 
 Use `/goal <condition>` to set the active thread goal, `/goal` to show it, and
-`/goal clear` to clear it. `/goal from-chat` is an IM entry point for now; the
+`/goal clear` to clear it. You can set the goal before sending a message and
+return to that conversation from `/threads` when saved history is available.
+`/goal from-chat` is an IM entry point for now; the
 TUI reports that it is not supported and points to `/goal <condition>`.
 
 ## Architecture
@@ -146,6 +189,7 @@ agent behavior.
 ```
 cli.py          launch-mode planning (pure) + headless print/json + entry point
 session.py      builds DeerFlowClient (+ checkpointer) and the persistence writer
+saved_threads.py verifies local ownership for discovery, resume and follow-up
 runtime.py      StreamEvent  ->  reducer actions  (pure translate + threaded driver)
 view_state.py   ViewState + reduce(state, action)  (pure, the testable heart)
 message_format  compact tool summaries / truncation (pure)
@@ -166,10 +210,15 @@ have no Textual dependency and are unit-tested directly with synthetic `StreamEv
 
 ## Web UI visibility (shared persistence)
 
-With SQLite or PostgreSQL, the Web UI lists conversations from `threads_meta`,
+With unified SQLite or PostgreSQL storage, the Web UI lists conversations from `threads_meta`,
 filtered by user. The TUI writes a row for the local `default` user on the first
-turn and syncs the generated title afterward. The write is best effort and can
-happen while the Gateway is stopped. The sidebar shows the thread when the
+message or goal and syncs the generated title afterward. The terminal checks
+the saved record again before sending a follow-up or changing a goal.
+It also verifies the original record when a delayed title is ready to save.
+If the initial metadata write fails and the id is still unused, the first turn
+can proceed. A checkpoint without a verified owner cannot be reused.
+A refused message stays in the composer unless you have started a new draft.
+The metadata write can happen while the Gateway is stopped. The sidebar shows the thread when the
 Gateway reads the same database for the `default` user. With the `memory`
 backend, the TUI still works and skips this metadata write.
 
@@ -181,7 +230,7 @@ directory. `make dev` starts the Gateway from `backend/`, so launch the TUI from
 `backend/` as well to use the same relative path. You can also configure an
 absolute `database.sqlite_dir` that both processes can access.
 
-All DB work runs on one long-lived background event loop, because a SQLAlchemy
+The metadata writer uses one long-lived background event loop because a SQLAlchemy
 async engine is bound to the loop that created it.
 
 ## Tests

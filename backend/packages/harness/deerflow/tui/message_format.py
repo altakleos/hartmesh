@@ -8,6 +8,7 @@ dependency.
 from __future__ import annotations
 
 import json
+import unicodedata
 from typing import Any
 
 # Friendly titles for built-in tools. Anything not listed falls back to a
@@ -48,6 +49,14 @@ _GENERIC_DETAIL_KEYS = ("path", "file_path", "command", "query", "url", "pattern
 
 DEFAULT_DETAIL_LIMIT = 80
 DEFAULT_RESULT_LIMIT = 160
+
+
+def format_listing_text(value: str | None, fallback: str) -> str:
+    # Saved titles may contain terminal escapes, direction overrides or line
+    # breaks. Keep JSON faithful to the original, text safe to print.
+    if not isinstance(value, str):
+        return fallback
+    return _one_line("".join(" " if unicodedata.category(c) in {"Cc", "Cf"} else c for c in value)) or fallback
 
 
 def truncate(text: str, limit: int) -> str:

@@ -303,3 +303,170 @@ def test_headless_recovered_run_is_not_a_failure(mode, run_headless):
     # A fallback earlier in the thread does not fail a run whose final answer succeeded.
     events = [_ai("m1", "oops", deerflow_error_fallback=True, error_reason="auth"), _ai("m2", "real answer")]
     assert run_headless([mode, "hello"], events) == 0
+
+
+# --------------------------------------------------------------------------- #
+# Thread discovery: `deerflow threads list` reuses the embedded client's
+# paginated thread listing, so a script can find an id for --resume.
+# --------------------------------------------------------------------------- #
+
+_THREADS = {
+    "thread_list": [
+        {"thread_id": "thread-aaaa", "updated_at": "2026-11-30T09:00:00Z", "title": "Bug triage"},
+        {"thread_id": "thread-bbbb", "updated_at": "2026-11-29T18:30:00Z", "title": None},
+    ]
+}
+
+
+class _ThreadListingSession:
+    latest = None
+
+    def __init__(self, document=None, error=None):
+        self.document = document
+        self.error = error
+        self.calls = []
+        type(self).latest = self
+
+    def list_threads(self, limit=20, *, sort_by="updated_at"):
+        self.calls.append((limit, sort_by))
+        if self.error is not None:
+            raise self.error
+        return self.document
+
+
+def test_main_threads_list_prints_ids_titles_and_update_times(monkeypatch, capsys):
+    session = _ThreadListingSession(_THREADS)
+    monkeypatch.setattr(cli, "_make_session", lambda: session)
+
+    rc = cli.main(["threads", "list"])
+
+    assert rc == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].split() == ["THREAD", "ID", "UPDATED", "TITLE"]
+    assert "thread-aaaa" in lines[1]
+    assert "2026-11-30T09:00:00Z" in lines[1]
+    assert "Bug triage" in lines[1]
+    assert "thread-bbbb" in lines[2]
+    assert "(untitled)" in lines[2]
+    assert session.calls == [(20, "updated_at")]
+
+
+def test_main_help_advertises_thread_listing(capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--help"])
+
+    assert exc.value.code == 0
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "deerflow threads list" in help_text
+    assert "--resume=THREAD" in help_text
+
+
+def test_main_threads_list_json_emits_one_thread_list_document(monkeypatch, capsys):
+    session = _ThreadListingSession(_THREADS)
+    monkeypatch.setattr(cli, "_make_session", lambda: session)
+
+    rc = cli.main(["threads", "list", "--json"])
+
+    assert rc == 0
+    assert json.loads(capsys.readouterr().out) == _THREADS
+    assert session.calls == [(20, "updated_at")]
+
+
+def test_main_threads_list_passes_the_limit(monkeypatch, capsys):
+    session = _ThreadListingSession(_THREADS)
+    monkeypatch.setattr(cli, "_make_session", lambda: session)
+
+    assert cli.main(["threads", "list", "--limit", "5"]) == 0
+
+    assert session.calls == [(5, "updated_at")]
+    assert "thread-aaaa" in capsys.readouterr().out
+
+
+def test_main_threads_list_reports_an_empty_list(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "_make_session", lambda: _ThreadListingSession({"thread_list": []}))
+
+    assert cli.main(["threads", "list"]) == 0
+
+    assert capsys.readouterr().out.strip() == "No threads found."
+
+
+def test_main_threads_list_reports_client_failure_without_traceback(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "_make_session", lambda: _ThreadListingSession(error=RuntimeError("checkpointer unavailable")))
+
+    rc = cli.main(["threads", "list"])
+
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert "checkpointer unavailable" not in captured.err
+    assert "try again" in captured.err.lower()
+    assert captured.out == ""
+    assert "Traceback" not in captured.err
+
+
+def test_main_threads_list_rejects_a_non_positive_limit(monkeypatch):
+    def fail_if_called():
+        raise AssertionError("session should not be created for invalid input")
+
+    monkeypatch.setattr(cli, "_make_session", fail_if_called)
+    with pytest.raises(SystemExit):
+        cli.main(["threads", "list", "--limit", "0"])
+
+
+def test_main_chat_subcommand_keeps_threads_words_as_a_message(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "_make_session", _FakeSession)
+
+    assert cli.main(["chat", "--print", "threads list"]) == 0
+
+    assert capsys.readouterr().out == "hi\n"
+
+
+class _BrokenFlushStdout:
+    def write(self, *_args, **_kwargs):
+        return 0
+
+    def flush(self):
+        raise BrokenPipeError
+
+    def fileno(self):
+        raise OSError
+
+
+def test_main_threads_list_flushes_inside_the_broken_pipe_boundary(monkeypatch):
+    monkeypatch.setattr(cli, "_make_session", lambda: _ThreadListingSession(_THREADS))
+    monkeypatch.setattr(cli.sys, "stdout", _BrokenFlushStdout())
+
+    assert cli.main(["threads", "list"]) == 1
+
+
+def test_main_threads_list_sizes_columns_to_include_headings(monkeypatch, capsys):
+    document = {"thread_list": [{"thread_id": "work", "updated_at": "2026-11-30T09:00:00Z", "title": "Short title"}]}
+    monkeypatch.setattr(cli, "_make_session", lambda: _ThreadListingSession(document))
+
+    assert cli.main(["threads", "list"]) == 0
+
+    header, row = capsys.readouterr().out.splitlines()
+    assert header.index("UPDATED") == row.index("2026-11-30T09:00:00Z")
+    assert header.index("TITLE") == row.index("Short title")
+
+
+@pytest.mark.parametrize("width", [40, 128])
+def test_thread_table_preserves_full_ids_and_flattens_terminal_controls(monkeypatch, capsys, width):
+    monkeypatch.setenv("COLUMNS", str(width))
+    thread_id = "-01234567-0123-0123-0123-01234567890"
+    title = "Weekly\nreview\x1b[2J\x07\r\tDone\u202e"
+    doc = {"thread_list": [{"thread_id": thread_id, "updated_at": "2026-11-30T09:00:00Z", "title": title}]}
+    monkeypatch.setattr(cli, "_make_session", lambda: _ThreadListingSession(doc))
+
+    assert cli.main(["threads", "list"]) == 0
+    text = capsys.readouterr().out
+    assert "Weekly review" in text and "Done" in text and thread_id in text
+    assert not any(ch in text for ch in "\x1b\x07\t\r\u202e")
+    assert all(len(line) <= width for line in text.splitlines())
+
+
+@pytest.mark.parametrize("doc", [None, {"thread_list": None}, {"thread_list": [{"thread_id": "../outside"}]}])
+def test_main_threads_list_rejects_malformed_replies(monkeypatch, capsys, doc):
+    monkeypatch.setattr(cli, "_make_session", lambda: _ThreadListingSession(doc))
+    assert cli.main(["threads", "list", "--json"]) == 1
+    output = capsys.readouterr()
+    assert not output.out and "try again" in output.err.lower()

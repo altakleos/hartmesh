@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
   "upstream_repository": "https://github.com/bytedance/deer-flow.git",
-  "upstream_commit": "c3912a489f4e7ae069b34beb82fd9defb153a01d",
+  "upstream_commit": "21eb03f131c8e467d8072ce52b2fdf5503124570",
   "frontend_tree": "97efbd9952add6022ea816574117addfaeb6b814"
 }

@@ -23,8 +23,10 @@ from textual.widgets.option_list import Option
 
 from deerflow.runtime.goal import parse_goal_command
 
+from . import SessionOnlyHistory
 from .command_registry import format_command_help
 from .input_history import InputHistory
+from .message_format import format_listing_text
 from .render import render_header, render_status, render_transcript
 from .runtime import stream_actions
 from .theme import SYMBOLS, THEME
@@ -247,8 +249,14 @@ class DeerFlowTUI(App):
         )
 
     def on_mount(self) -> None:
-        self._load_session_info()
+        try:
+            self._load_session_info()
+        except ValueError as exc:
+            self.exit(return_code=1, message=Text(f"Error: {exc}"))
+            return
         self._refresh_all()
+        if getattr(self.session, "isolated", False):
+            self._dispatch(SystemMessage("This chat is in memory for this session only. To save conversations, use unified database settings.", tone="info"))
         self.set_interval(0.1, self._tick_spinner)
         self.set_interval(0.06, self._flush_transcript)  # coalesce streaming re-renders
         self.query_one("#composer", ComposerInput).focus()
@@ -547,14 +555,18 @@ class DeerFlowTUI(App):
             return
         try:
             threads = self.session.recent_threads(limit=20)
+        except SessionOnlyHistory as exc:
+            self._dispatch(SystemMessage(str(exc), tone="error"))
+            return
         except Exception:  # noqa: BLE001
-            threads = []
+            self._dispatch(SystemMessage("Could not list saved conversations. Check the local database and try again.", tone="error"))
+            return
         options: list[tuple[str, str]] = []
         for thread in threads:
             tid = thread.get("thread_id")
             if not tid:
                 continue
-            title = thread.get("title") or "untitled"
+            title = format_listing_text(thread.get("title"), "untitled")
             options.append((tid, f"{title}   ·   {tid[:8]}"))
         if not options:
             self._dispatch(SystemMessage("No saved threads yet."))
@@ -562,6 +574,12 @@ class DeerFlowTUI(App):
 
         def on_choice(choice: str | None) -> None:
             if choice:
+                if not self._streaming and hasattr(self.session, "select_listed"):
+                    try:
+                        choice = self.session.select_listed(choice)
+                    except ValueError as exc:
+                        self._dispatch(SystemMessage(str(exc), tone="error"))
+                        return
                 self._switch_to_thread(choice)
 
         self.push_screen(SelectScreen("Resume thread", options), on_choice)
@@ -591,7 +609,34 @@ class DeerFlowTUI(App):
         self._dispatch(SystemMessage(f"Resumed thread {thread_id[:8]}."))
         self._refresh_header()
 
+    def _can_use_current(self) -> bool:
+        if self._conv_thread_id and hasattr(self.session, "check_selected"):
+            try:
+                self.session.check_selected(self._conv_thread_id)
+            except ValueError as exc:
+                self._dispatch(SystemMessage(str(exc), tone="error"))
+                return False
+        return True
+
+    def _prepare_thread(self, thread_id: str) -> bool:
+        """Return whether this turn is creating the first saved checkpoint."""
+        if hasattr(self.session, "check_selected") and self.session.check_selected(thread_id):
+            return False
+        writer = getattr(self.session, "writer", None)
+        if writer is not None:
+            incarnation = writer.ensure_created(thread_id, assistant_id="lead_agent", metadata={"source": "tui"})
+            if incarnation and hasattr(self.session, "remember_created"):
+                self.session.remember_created(thread_id, incarnation)
+                return True
+            if hasattr(self.session, "check_selected"):
+                # No acknowledgment may mean a duplicate, a lost result or
+                # an unavailable writer. Only a still-empty id can proceed.
+                self.session.check_selected(thread_id)
+        return False
+
     def _handle_goal(self, args: str) -> None:
+        if not self._can_use_current():
+            return
         command = parse_goal_command(args)
 
         if command.kind == "status":
@@ -630,7 +675,10 @@ class DeerFlowTUI(App):
             self._conv_thread_id = str(uuid.uuid4())
             self._refresh_header()
         try:
+            creating = self._prepare_thread(self._conv_thread_id)
             goal = self.session.client.set_goal(self._conv_thread_id, command.objective).get("goal")
+            if creating:
+                self.session.check_selected(self._conv_thread_id)
         except Exception:  # noqa: BLE001
             self._dispatch(SystemMessage("Could not set goal.", tone="error"))
             return
@@ -676,6 +724,8 @@ class DeerFlowTUI(App):
         self._dispatch(SystemMessage(f"cwd: {os.getcwd()}   model: {self._model or 'default'}"))
 
     def _show_uploads(self) -> None:
+        if not self._can_use_current():
+            return
         if not self._conv_thread_id:
             self._dispatch(SystemMessage("Start a thread before listing uploads."))
             return
@@ -700,6 +750,7 @@ class DeerFlowTUI(App):
         if self._quit_pending:
             self._dispatch(SystemMessage(_QUIT_PENDING_TEXT, tone="info"))
             return False
+        # Verify the target in the worker so a slow database cannot block typing.
         # An interrupted worker cannot be killed: it stops at its next stream
         # event, so a long tool call keeps running and then checkpoints. A new
         # run on the same thread would race it, and whichever checkpoint lands
@@ -745,6 +796,14 @@ class DeerFlowTUI(App):
         finally:
             run.stopped.set()
 
+    def _reject_before_send(self, run: _Run, text: str, message: str) -> None:
+        # Verification can fail after the composer was cleared. Keep any
+        # newer draft, and ignore a worker that no longer owns the UI.
+        if self._on_stream_action(run, SystemMessage(f"Message was not sent. {message}", tone="error")):
+            self._on_stream_action(run, RunEnded())
+            if not self.query_one("#composer", ComposerInput).value:
+                self._restore_draft(text)
+
     def _stream_run(self, text: str, run: _Run) -> None:
         if run.cancelled.is_set():
             return
@@ -753,15 +812,17 @@ class DeerFlowTUI(App):
         if self._model_override:
             kwargs["model_name"] = self._model_override
 
-        writer = getattr(self.session, "writer", None)
-        if writer is not None:
-            # Make this terminal session visible in the Web UI sidebar by writing a
-            # threads_meta row under the local default user (best-effort, no-op on
-            # memory backends). Done on this worker thread to keep the UI responsive.
-            writer.ensure_created(thread_id, assistant_id="lead_agent", metadata={"source": "tui"})
+        try:
+            creating = self._prepare_thread(thread_id)
+            target = self.session.title_target(thread_id) if hasattr(self.session, "title_target") else None
+        except ValueError as exc:
+            self.call_from_thread(self._reject_before_send, run, text, str(exc))
+            return
 
         latest_title: str | None = None
         for action in stream_actions(self.session.client, text, thread_id=thread_id, **kwargs):
+            if creating and isinstance(action, RunEnded):
+                self.session.check_selected(thread_id)
             if run.cancelled.is_set():
                 break
             if not self.call_from_thread(self._on_stream_action, run, action):
@@ -771,8 +832,12 @@ class DeerFlowTUI(App):
 
         # Only persist a title for a run that completed normally — an interrupted
         # run may only have emitted the title middleware's first, truncated guess.
+        writer = getattr(self.session, "writer", None)
         if writer is not None and latest_title and run.finished and not run.cancelled.is_set():
-            writer.set_title(thread_id, latest_title)
+            if target is not None:
+                writer.set_title(thread_id, latest_title, target=target)
+            else:
+                writer.set_title(thread_id, latest_title)
 
     def _on_stream_action(self, run: _Run, action) -> bool:
         # Cancellation and a new send can occur after the worker's check,
@@ -928,12 +993,18 @@ def run_tui(plan) -> int:
     """Construct the embedded session and run the app. Returns a process exit code."""
     from .session import open_session
 
-    session = open_session()
-    app = DeerFlowTUI(session, plan)
     try:
+        session = open_session()
+    except Exception:
+        import sys
+
+        print("Error: Could not open the local session. Check the configuration and try again.", file=sys.stderr)
+        return 1
+    try:
+        app = DeerFlowTUI(session, plan)
         app.run()
+        return app.return_code or 0
     finally:
         # Stop the background DB loop + dispose the engine so repeated run_tui
         # calls in one process don't leak loops / connection pools.
         session.close()
-    return 0
