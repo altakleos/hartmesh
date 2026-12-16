@@ -74,13 +74,16 @@ for (const surface of ["Work", "Attention"] as const) {
       : `/workspace/attention?request=${request.id}`;
     for (const [index, path] of [...paths, paths[0]!].entries()) {
       await page.goto(entry);
-      const name = inHome
-        ? path.split("/").at(-1)!
-        : `${path} · Current file contents are unchecked.`;
+      const name = path.split("/").at(-1)!;
       const link = page.getByRole("link", { name, exact: true });
       await expect(link).toBeVisible();
       await refreshAccount(page);
       await expect(link).toBeVisible();
+      if (!inHome) {
+        const href = new URL((await link.getAttribute("href"))!, page.url());
+        expect(href.pathname).toBe(`/api/spaces/${space}/content`);
+        expect(href.searchParams.get("path")).toBe(path);
+      }
       // Keep the displayed reference while withdrawing access on the third open.
       readable = index < paths.length;
       await link.click();

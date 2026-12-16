@@ -43,91 +43,53 @@ export interface Translations {
   auth: { noSeats: string };
   attention: {
     navCount: (pending: number) => string;
-    waitingOwner: (name: string) => string;
-    notice: (name?: string) => string;
-    noAssessment: (name: string) => string;
-    unconfirmed: string;
-    noPermission: string;
-    unavailableStill: (name?: string) => string;
-    loadError: string;
-    emptyPending: string;
     shared: (name: string) => string;
-    fileNotice: (name: string) => string;
-    savedAt: (time: string) => string;
-    readCurrent: string;
-    readStale: string;
-    sourceUnavailable: string;
-    closedReason: {
-      resolved: string;
-      superseded: string;
-      withdrawn: string;
-    };
-    event: {
-      create: string;
-      respond: string;
-      route: string;
-      withdraw: string;
-      assess: string;
-      decide: string;
-      accept: string;
-      edit: string;
-      cancel: string;
-      reopen: string;
-      changes_requested: string;
-      reconcile_mandate: string;
-      other: string;
-    };
-  } & Record<
-    | "accept"
-    | "ack"
-    | "activity"
-    | "all"
-    | "answered"
-    | "back"
-    | "cannot_provide"
-    | "choice"
-    | "choices"
-    | "closed"
-    | "create"
-    | "decide"
-    | "decision"
-    | "disposition"
-    | "empty"
-    | "expected"
-    | "file"
-    | "history"
-    | "information"
-    | "next"
-    | "note"
-    | "openWork"
-    | "outcome"
-    | "path"
-    | "pending"
-    | "purpose"
-    | "question"
-    | "read"
-    | "readNotice"
-    | "reason"
-    | "refresh"
-    | "requestLink"
-    | "reset"
-    | "responses"
-    | "retry"
-    | "review"
-    | "saved"
-    | "send"
-    | "sources"
-    | "space"
-    | "stale"
-    | "state"
-    | "supplied"
-    | "text"
-    | "title"
-    | "unavailable"
-    | "unchecked"
-    | "withdraw",
-    string
-  >;
+    working: (name: string) => string;
+    waiting: (name: string) => string;
+    title: string;
+    noPermission: string;
+    question: string;
+    reason: string;
+    expected: string;
+    information: string;
+    decision: string;
+    create: string;
+    purpose: string;
+    choices: string;
+    reset: string;
+    retry: string;
+    unconfirmed: string;
+    requestLink: string;
+    pending: string;
+    answered: string;
+    all: string;
+    review: string;
+    empty: string;
+    emptyPending: string;
+    emptyHelp: string;
+    answeredHelp: string;
+    emptyAnswered: string;
+    allHelp: string;
+    ownerless: string;
+    notResumed: string;
+    checked: string;
+    decided: string;
+    accepted: string;
+    replaced: string;
+    rejected: string;
+    withdrawn: string;
+    choose: string;
+    go: string;
+    loading: string;
+    older: string;
+    tryAgain: string;
+    loadError: string;
+    unavailableStill: string;
+    closedChecked: string;
+    closedDecided: string;
+    closedReplaced: string;
+    closedWithdrawn: string;
+  };
   assignmentCard: {
     title: (name: string) => string;
     audience: (name: string) => string;

@@ -144,7 +144,7 @@ test.describe("Workspace smoke", { tag: "@workspace-smoke" }, () => {
     await expectNoHorizontalOverflow(page);
   });
 
-  test("Attention opens a question and keeps Supply response reachable", async ({
+  test("Attention opens a question and keeps Save only reachable", async ({
     page,
   }) => {
     const state = await setupAgents(page);
@@ -154,20 +154,32 @@ test.describe("Workspace smoke", { tag: "@workspace-smoke" }, () => {
       instance_name: state.instance.name,
     });
     state.humanInputs = [row];
-    state.work = [assignment({ id: row.work_id })];
+    state.work = [
+      assignment({
+        id: row.work_id,
+        status: "blocked",
+        human_input_request_id: row.id,
+        blocker: {
+          id: row.basis_id,
+          revision: 1,
+          kind: "information",
+          question: row.question,
+        },
+      }),
+    ];
     await page.goto("/workspace/attention");
     await expect(
       page.getByRole("heading", { name: "Attention", exact: true }),
     ).toBeVisible();
-    await page.getByRole("button", { name: /Researcher.*Which guide/ }).click();
+    await page.getByRole("button", { name: /Which guide.*Researcher/ }).click();
     await expect(
-      page.getByRole("heading", { name: row.question, exact: true }),
+      page.getByText(row.question, { exact: true }).last(),
     ).toBeVisible();
     await page
-      .getByLabel("Response", { exact: true })
+      .getByLabel("Your answer", { exact: true })
       .fill("Use the installation guide.");
     await page
-      .getByRole("button", { name: "Supply response", exact: true })
+      .getByRole("button", { name: "Save only", exact: true })
       .click({ trial: true });
     await expectNoHorizontalOverflow(page);
   });

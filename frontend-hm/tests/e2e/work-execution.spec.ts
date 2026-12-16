@@ -8,7 +8,7 @@ import { synthDetail } from "../fixtures/synth";
 
 import { mockLangGraphAPI } from "./utils/mock-api";
 
-test("a human reply starts no run; Open the assignment selects the exact assignment for explicit Resume", async ({
+test("a human reply starts no run; Attention keeps the exact assignment for explicit Resume", async ({
   page,
 }) => {
   mockLangGraphAPI(page);
@@ -202,24 +202,20 @@ test("a human reply starts no run; Open the assignment selects the exact assignm
   });
   await page.goto(`/workspace/attention?request=${requestId}`);
   await expect(
-    page.getByRole("heading", { name: "Which guide should I review?" }),
+    page.getByRole("heading", { name: record.objective }),
   ).toBeVisible();
   await page
-    .getByLabel("Response", { exact: true })
+    .getByLabel("Your answer", { exact: true })
     .fill("Use the installation guide.");
-  await page
-    .getByRole("button", { name: "Supply response", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Save only", exact: true }).click();
   await expect(
     page.getByText("Use the installation guide.", { exact: true }),
   ).toBeVisible();
   expect(activations).toBe(0);
-  await page
-    .getByRole("link", { name: "Open the assignment", exact: true })
-    .click();
-  await expect(page).toHaveURL(
-    new RegExp(`instance=${instance}&tab=work&work=${work}`),
-  );
+  await expect(page).toHaveURL(new RegExp("attention\\?request=" + requestId));
+  await expect(
+    page.getByRole("heading", { name: record.objective }),
+  ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Resume", exact: true }),
   ).toBeVisible();

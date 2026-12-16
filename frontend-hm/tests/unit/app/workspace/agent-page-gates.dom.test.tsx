@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 const state = rs.hoisted(() => ({
@@ -25,7 +26,8 @@ rs.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 rs.mock("@/components/workspace/attention/inbox", () => ({
-  AttentionInbox: () => <p>Readable requests</p>,
+  LoadingAttention: () => <section aria-label="Loading Attention" />,
+  AttentionList: () => <p>Readable requests</p>,
 }));
 rs.mock("@/components/workspace/workspace-container", () => ({
   WorkspaceContainer: ({ children }: { children: React.ReactNode }) => (
@@ -57,7 +59,9 @@ function show() {
       <AgentsLayout>
         <p>Custom agents</p>
       </AgentsLayout>
-      <AttentionPage />
+      <QueryClientProvider client={new QueryClient()}>
+        <AttentionPage />
+      </QueryClientProvider>
     </I18nProvider>,
   );
 }
@@ -79,23 +83,29 @@ test.each(["unknown", "disabled", "loading"])(
     expect(screen.queryByText("Readable requests")).toBeNull();
   },
 );
-test("Attention shows loading without an unavailable sentence and offers Refresh after failed discovery", () => {
+test("Attention shows loading without an unavailable sentence and offers Try again after failed discovery", () => {
   state.agents.isLoading = true;
   const view = render(
     <I18nProvider initialLocale="en-US">
-      <AttentionPage />
+      <QueryClientProvider client={new QueryClient()}>
+        <AttentionPage />
+      </QueryClientProvider>
     </I18nProvider>,
   );
-  expect(screen.getByRole("status").textContent).toBe("Loading…");
+  expect(
+    screen.getByRole("region", { name: "Loading Attention" }),
+  ).toBeDefined();
   expect(screen.queryByText("Synths are not available right now.")).toBeNull();
   state.agents.isLoading = false;
   state.agents.known = false;
   view.rerender(
     <I18nProvider initialLocale="en-US">
-      <AttentionPage />
+      <QueryClientProvider client={new QueryClient()}>
+        <AttentionPage />
+      </QueryClientProvider>
     </I18nProvider>,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(state.refetch).toHaveBeenCalledTimes(1);
 });
 test("Attention distinguishes a missing read ceiling from deployment availability", () => {

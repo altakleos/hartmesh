@@ -229,6 +229,8 @@ test("an assignment whose synth asked a question names the question, and the que
   ).toHaveCount(0);
   await page.goto("/workspace/attention");
   await expect(
-    page.getByRole("button", { name: /Researcher.*Which reference/ }),
+    page.getByRole("button", {
+      name: /Question.*Which reference should I use\?.*Researcher/,
+    }),
   ).toBeVisible();
 });
