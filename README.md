@@ -275,7 +275,9 @@ synth's library, of its assignments or of the designated Company shared folder. 
 are copied to it when it is given from there.
 
 Open **Assignments** to see work waiting for a person, open assignments and
-finished ones. Choose **New assignment**, describe the work and how to check
+finished ones. Even an old assignment stays in view while it is unfinished.
+**Done** shows the five most recently finished assignments. Use **Show older**
+to see more. Choose **New assignment**, describe the work and how to check
 the result, then choose **Save assignment**. **Add a file** lets you pick a file
 from the synth's library. To change an assignment, open its page and choose
 **Edit…**, then **Save changes**. If the synth's brief has changed, the owner

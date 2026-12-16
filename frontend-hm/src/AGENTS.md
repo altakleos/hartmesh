@@ -242,6 +242,7 @@ conversation. Senders come from the Gateway's stamp (`senderOf`), so nobody edit
 another person's message. Branching, adding people and leaving follow the conversation's kind.
 A line about an added person is placed by time and is no message.
 
+Publish unfinished pages together and retain expanded Done rows on refresh.
 Work routes select list, detail, form or history. Anyone with access can delegate,
 start or resume. Only owners edit, answer and review exact statements. Owner or
 requester can stop. Keep existing file references, pick library files by name,

@@ -1,10 +1,6 @@
 "use client";
 
-import {
-  useInfiniteQuery,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Info, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -57,6 +53,7 @@ import { AssignmentResponseForm, writeDraft } from "./assignment-response-form";
 import { useSubmission } from "./assignment-submission";
 import { useRefusalReader } from "./refusal-reader";
 import { SourceField } from "./source-field";
+import { useAssignmentList } from "./use-assignment-list";
 import {
   activationBlock,
   WorkActivation,
@@ -136,8 +133,7 @@ function WorkControls({
   const inspect = canRead;
   const manage = inspect && canWrite && isOwner(instance);
   const collaborate = inspect && canWrite;
-  const [finishedCount, setFinishedCount] = useState(5);
-  const loadingOlder = useRef(false);
+
   const narrow = useIsMobile(1024);
   const container = useRef<HTMLElement>(null);
   const detailPane = useRef<HTMLDivElement>(null);
@@ -218,19 +214,7 @@ function WorkControls({
     instance.id,
     instance.access,
   ];
-  const records = useInfiniteQuery({
-    queryKey: [...key, "list"],
-    initialPageParam: 0,
-    queryFn: ({ pageParam, signal }) =>
-      api.listWork(instance.id, pageParam, signal),
-    getNextPageParam: (page, _pages, offset) =>
-      page.work.length === 50 ? offset + 50 : undefined,
-    enabled: inspect,
-    retry: false,
-    staleTime: 0,
-    gcTime: 0,
-    refetchInterval: 5000,
-  });
+  const records = useAssignmentList(key, instance.id, inspect);
   const detail = useQuery({
     queryKey: [...key, "record", selected],
     queryFn: ({ signal }) => api.getWork(instance.id, selected!, signal),
@@ -452,9 +436,7 @@ function WorkControls({
     }
   }
   const disabled = busy || pending !== null;
-  const capacity = records.isError
-    ? undefined
-    : records.data?.pages[0]?.work_capacity;
+  const capacity = records.isError ? undefined : records.data?.capacity;
   let creationRefusal: string | null = null;
   if (
     unavailable?.reason === "operator-hold" ||
@@ -467,21 +449,6 @@ function WorkControls({
       : pages.pausedReader(instance.name, reader.owner ?? t.people.unknown);
   } else if (lifecyclePending) {
     creationRefusal = t.agentInstances.pending(instance.name);
-  }
-  async function showOlder(hidden: number) {
-    if (loadingOlder.current) return;
-    const increment = finishedCount < 25 ? 5 : 20;
-    if (hidden) {
-      setFinishedCount((count) => count + Math.min(hidden, increment));
-      return;
-    }
-    loadingOlder.current = true;
-    try {
-      const result = await records.fetchNextPage();
-      if (!result.isError) setFinishedCount((count) => count + increment);
-    } finally {
-      loadingOlder.current = false;
-    }
   }
   if (!inspect) return null;
   return (
@@ -523,19 +490,19 @@ function WorkControls({
         <div className={cn(form && "hidden", pageKey && "max-lg:hidden")}>
           <AssignmentList
             reader={reader}
-            records={records.data?.pages.flatMap((page) => page.work) ?? []}
+            records={records.rows}
             loading={records.isPending}
-            failed={records.isError && !records.data}
+            failed={records.isError}
             retry={() => void records.refetch()}
             canCreate={collaborate}
             creationRefusal={creationRefusal}
             create={create}
             selected={selected}
             select={select}
-            finishedCount={finishedCount}
-            hasNextPage={records.hasNextPage}
-            loadingOlder={records.isFetchingNextPage}
-            showOlder={(hidden) => void showOlder(hidden)}
+            finishedCount={records.data?.total ?? 0}
+            olderFailed={!!records.data?.failed}
+            loadingOlder={records.loadingOlder}
+            showOlder={records.showOlder}
           />
         </div>
         <div ref={detailPane} className="min-w-0 space-y-3">

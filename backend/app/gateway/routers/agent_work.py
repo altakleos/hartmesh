@@ -1,6 +1,8 @@
 """Authenticated human Work management and explicit host run activation."""
 
-from fastapi import APIRouter, Query, Request
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException, Query, Request
 
 from app.gateway.authz import require_permission
 from app.gateway.routers.agent_instances import InstanceRoute, _service
@@ -65,13 +67,26 @@ async def _work_capacity(agents, actor):
 @router.get("/{instance_id}/work")
 @require_permission("agents", "read")
 @with_sources
-async def list_work(instance_id: str, request: Request, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=100000)):
+async def list_work(
+    instance_id: str, request: Request, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=100000), state: Literal["finished", "unfinished"] | None = None, cursor: str | None = Query(None, max_length=200)
+):
     agents = await _service(request)
     actor = await _actor(request)
-    records = await AgentWork(agents).list(actor=actor, instance_id=instance_id, limit=limit, offset=offset)
+    work = AgentWork(agents)
+    if state is None:
+        result = {"work": await work.list(actor=actor, instance_id=instance_id, limit=limit, offset=offset)}
+    else:
+        from deerflow.agent_instances.work_states import InvalidPosition
+
+        try:
+            result = await work.list_state(actor=actor, instance_id=instance_id, state=state, limit=limit, cursor=cursor)
+        except InvalidPosition as exc:
+            raise HTTPException(422, "Invalid position") from exc
+        if state == "finished":
+            return result
     state = await agents.execution_probe(instance_id) if agents.execution_probe is not None else None
     available = state is None or state.execution == "ready"
-    result = {"work": records, "availability": "explicit_activation" if available else "unavailable", "execution_available": available, "work_capacity": await _work_capacity(agents, actor)}
+    result |= {"availability": "explicit_activation" if available else "unavailable", "execution_available": available, "work_capacity": await _work_capacity(agents, actor)}
     if state is not None:
         result["execution_reason"] = state.reason
     return result
