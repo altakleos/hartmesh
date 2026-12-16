@@ -46,10 +46,11 @@ owner -- a due scheduled task, a channel message, an MCP task notification
 (``services._refuse_launch_for_refused_owner``). Sign-in is refused before
 an account is created or returned (``user_provisioning``). A run that a
 request authenticated just before the refusal committed was able to start is
-one the command's second look cancels (below). On top of the derived refusal
-the command ends
-the sessions (``token_version``) and revokes the personal access tokens of
-every account the identity covers, so ``enable`` cannot revive them.
+one the command's second look cancels (below). The refusal transaction
+also advances ``token_version`` for every covered account it sees. The
+follow-up pass ends any sessions discovered later and revokes personal
+access tokens. Re-enabling the identity retires any remaining personal
+channel codes and receipts before withdrawing the refusal.
 
 A connection that authenticated once never reads the refusal again: an SSE
 stream, a streaming download, the browser WebSocket. This command does not
@@ -441,6 +442,7 @@ class _Disabling:
     account: User | None
     clock: SurfaceClock
     recorded: bool = False
+    sessions_ended: frozenset[str] = frozenset()
     synths: dict[str, int] = field(default_factory=dict)
     committed: int = 0
     document: dict[str, Any] = field(default_factory=dict)
@@ -953,6 +955,7 @@ class AccountsCommand:
     async def _disable_refuse(self, state: _Disabling) -> None:
         change = await self._users.disable_identity(*state.identity)
         state.recorded = change.changed
+        state.sessions_ended = change.sessions_ended
         state.synths = {"ownerless": change.ownerless, "operations_abandoned": change.operations_abandoned}
         state.committed = state.clock.now_ms()
 
@@ -995,10 +998,9 @@ class AccountsCommand:
         clock.stopped("sign_in", ACTION_REFUSED_AT_NEXT_USE, len(accounts), at_ms=committed)
         if account is None:
             return
-        # The derived refusal already stops every session and token from the
-        # commit; ending the sessions and revoking the tokens is what keeps
-        # them dead after an enable.
-        ended = [await self._users.end_sessions(str(covered.id)) for covered in accounts]
+        # The refusal ended every session it saw. End those of any account
+        # discovered since then without rotating the other versions twice.
+        ended = [str(covered.id) in state.sessions_ended or await self._users.end_sessions(str(covered.id)) for covered in accounts]
         document["sessions_ended"] = any(ended)
         document["tokens_revoked"] = sum([await self._revoke_tokens(covered) for covered in accounts])
         document["schedules_held"] = await self._count_schedules(account)
@@ -1120,6 +1122,17 @@ class AccountsCommand:
         """
         issuer, subject = identity
         ids = [str(covered.id) for covered in accounts]
+        if self._channel_connections is not None and ids:
+            # Retire pending codes before listing bindings. A confirmation
+            # that already locked its code commits before this deletion
+            # finishes, so its new binding is included in the hold below.
+            try:
+                held.connect_codes += await self._channel_connections.delete_oauth_states_for_owners(ids)
+            except Exception as exc:  # noqa: BLE001 - counted as a binding not held; the next look tries again
+                logger.warning("Failed to forget a turned-off identity's connect codes: %s", exc)
+                held.failed["channel_bindings"].add(CONNECT_CODES_TARGET)
+            else:
+                held.failed["channel_bindings"].discard(CONNECT_CODES_TARGET)
         targets: list[tuple[str, str, str]] = []
         now = datetime.now(UTC)
         try:
@@ -1161,16 +1174,6 @@ class AccountsCommand:
                 # else turned it off meanwhile -- its owner's own pause, say --
                 # so it is theirs to turn on, not a restore's.
                 await self._users.discard_holds(issuer, subject, [(kind, target_id)])
-        if self._channel_connections is not None and ids:
-            # A connect code minted before the refusal would bind the person's
-            # chat account, or turn a held binding back on, once used.
-            try:
-                held.connect_codes += await self._channel_connections.delete_oauth_states_for_owners(ids)
-            except Exception as exc:  # noqa: BLE001 - counted as a binding not held; the next look tries again
-                logger.warning("Failed to forget a turned-off identity's connect codes: %s", exc)
-                held.failed["channel_bindings"].add(CONNECT_CODES_TARGET)
-            else:
-                held.failed["channel_bindings"].discard(CONNECT_CODES_TARGET)
         for surface in self._queued_work_surfaces():
             try:
                 ended, left = await self._end_queued_work(surface, ids, now=now) if ids else (0, 0)

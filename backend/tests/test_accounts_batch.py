@@ -355,23 +355,43 @@ async def test_an_empty_subject_is_refused_on_its_own(stores) -> None:
 
 
 @pytest.mark.anyio
-async def test_a_failure_while_disabling_one_identity_does_not_stop_the_others(stores, monkeypatch: pytest.MonkeyPatch) -> None:
-    broken = await stores.users.create_user(_account("sub-a"))
+@pytest.mark.parametrize("late", [False, True])
+async def test_a_failure_while_disabling_one_identity_does_not_stop_the_others(stores, monkeypatch: pytest.MonkeyPatch, late: bool) -> None:
+    broken = _account("sub-a")
     fine = await stores.users.create_user(_account("sub-b"))
-    end_sessions = stores.users.end_sessions
+    if late:
+        # An account found only after refusal still needs end_sessions.
+        disable_identity = stores.users.disable_identity
 
-    async def _end_sessions(user_id: str) -> bool:
+        async def _disable_identity(issuer, subject):
+            change = await disable_identity(issuer, subject)
+            if subject == "sub-a":
+                await stores.users.create_user(broken)
+            return change
+
+        monkeypatch.setattr(stores.users, "disable_identity", _disable_identity)
+        target, method = stores.users, "end_sessions"
+    else:
+        await stores.users.create_user(broken)
+        target, method = stores.tokens, "list_for_user"
+    reach = getattr(target, method)
+
+    async def _fail(user_id: str):
         if user_id == str(broken.id):
             raise RuntimeError("database unreachable")
-        return await end_sessions(user_id)
+        return await reach(user_id)
 
-    monkeypatch.setattr(stores.users, "end_sessions", _end_sessions)
+    monkeypatch.setattr(target, method, _fail)
 
     document = await _command(stores).run("disable", issuer=ISSUER, subjects=["sub-a", "sub-b"])
 
     failed = _entry(document, "sub-a")
     assert failed["verdict"] == "failed" and failed["error"] == "RuntimeError: database unreachable" and failed["returncode"] == 1
+    refused = await stores.users.get_user_by_id(str(broken.id))
+    assert refused.disabled_at is not None
+    assert refused.token_version == broken.token_version + (0 if late else 1)
     assert _entry(document, "sub-b")["verdict"] == "disabled"
+    assert _entry(document, "sub-b")["sessions_ended"] is True
     assert (await stores.users.get_user_by_id(str(fine.id))).token_version == fine.token_version + 1
     # Failed is not refused: a refusal comes back the same every time, a failure may be part-done and is re-run.
     assert document["returncode"] == 1 and document["totals"]["subjects_failed"] == ["sub-a"] and document["totals"]["subjects_refused"] == []

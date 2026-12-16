@@ -46,33 +46,27 @@ sequenceDiagram
     autonumber
     participant Browser as Browser (Settings)
     participant Gateway as Gateway<br/>/api/channels/...
-    participant Store as SQL store<br/>channel_oauth_states
-    participant Worker as Provider worker<br/>(Telegram/Slack/...)
-    participant Repo as ChannelConnection repo<br/>(upsert_connection)
+    participant Store as Connection repository
+    participant Worker as Provider worker
     participant Chat as IM chat
 
     Browser->>Gateway: POST /api/channels/{provider}/connect
-    Gateway->>Store: insert code (token_urlsafe(16), TTL=600s, single-use)
-    Gateway-->>Browser: code + (Telegram: deep-link URL)
+    Gateway->>Store: insert hashed code with a 600s TTL
+    Gateway-->>Browser: code, attempt ID, and Telegram deep link when applicable
 
     Chat->>Worker: /connect <code> (Telegram: /start <code>)
-    Worker->>Store: consume_oauth_state(code)
-    alt valid + unexpired
-        Store-->>Worker: ok (state consumed once)
-        Worker->>Repo: upsert_connection(provider, external_account_id, workspace_id, owner_user_id)
-        Repo-->>Worker: connection row (active)
-        Worker-->>Chat: "connected" reply in the code owner's web UI language
-    else invalid / expired / used
-        Store-->>Worker: reject
-        Worker-->>Chat: "invalid or expired" reply in channel_connections.notification_locale
-    end
-
-    Note over Repo: Partial unique index uq_channel_connection_active_identity<br/>revokes prior owner's active row for the same identity
+    Worker->>Store: confirm_binding(code, validated platform identity, message ID)
+    Note over Store: One commit for code, connection, ownership transfer, and receipt
+    Store-->>Worker: confirmed, already processed, or invalid
+    Worker-->>Chat: localized confirmation or error
 ```
 
 ## Single-active-owner Transfer
 
-The partial unique index is the source of truth — application code never has to "revoke the previous owner" explicitly because the upsert that re-uses an identity fails on conflict and the loser retries against the now-visible revoked state.
+The repository revokes the previous owner's connection and removes its
+credentials before publishing the new owner. The partial unique index enforces
+one active connection per external identity across replicas. When a competing
+insert wins, the repository rolls back and retries against the committed state.
 
 ```mermaid
 graph LR
@@ -316,7 +310,7 @@ sequenceDiagram
 - [AGENTS.md](../AGENTS.md) → "IM Channels System" — the index view in `backend/AGENTS.md` (configuration knobs, message flow, component list)
 - [GITHUB_AGENTS.md](GITHUB_AGENTS.md) — webhook-driven GitHub channel, agent bindings, fan-out, token lifecycle
 - `app/channels/manager.py` — dispatcher, `_channel_storage_user_id`, `_handle_chat`, `_handle_streaming_chat`
-- `deerflow.persistence.channel_connections` — SQL tables (`channel_connections`, `channel_oauth_states`, `channel_conversations`, `channel_credentials`) and `upsert_connection` / `consume_oauth_state` / `find_connection_by_external_identity`
+- `deerflow.persistence.channel_connections` — SQL tables (`channel_connections`, `channel_oauth_states`, `channel_conversations`, `channel_credentials`) and `confirm_binding` / `find_connection_by_external_identity`
 
 ---
 
@@ -425,7 +419,73 @@ aliases before reopening legacy routing.
 
 ## Connect Flow
 
-Every worker answers the bind message in the chat: `<Provider> connected to DeerFlow.` on success, otherwise that the code (Telegram: the link) is invalid or expired, or that the bind could not be completed from that message. Replies use the code owner's web UI language once the code is consumed, else `channel_connections.notification_locale` ([reply language](#goal-status-goal)).
+In **Settings → Channels**, **Connect another account** starts a new binding when
+another workspace is already connected. Each account or workspace has its own
+row. **Disconnect** revokes the selected connection for its owner,
+including when the owner is an administrator. **Turn off … for everyone** is a separate
+administrator action that stops the deployment's bot and revokes all its
+connections after confirmation. In auth-disabled local mode, a configured bot
+can run without any personal binding. Managed Telegram bots keep their own
+controls and binding codes.
+
+Upgrade all Gateways that serve writes together, then refresh Settings. Older
+Gateways can mistake an administrator's personal **Disconnect** for a shared
+shutdown. Updated Gateways reject that ambiguous request with `409`. API
+clients must [confirm shared shutdown explicitly](API.md#channel-connections).
+Updated Settings hides Telegram accounts until the Gateway identifies them as
+personal. When channel connections are disabled globally, individual provider
+flags cannot enable personal controls or start a bot through the catalog.
+
+See the account controls on [desktop](../../docs/guide/assets/channel-connections/desktop.png)
+and [phone](../../docs/guide/assets/channel-connections/phone.png), including
+the [administrator confirmation](../../docs/guide/assets/channel-connections/confirmation.png).
+
+When account names match, check the workspace or account ID before
+disconnecting. If the account list fails to load, Settings marks connections
+as unavailable and hides account actions until it can load the list again.
+A shared shutdown can finish after the browser stops waiting. Settings checks
+both lists again and never retries the shutdown automatically. If the result
+is uncertain, check the current accounts and provider before trying again.
+
+The connect response includes an opaque `attempt_id`. While the user confirms
+in the IM, the browser polls `GET /api/channels/{provider}/connect/{attempt_id}`
+for the connection produced by that attempt. An existing binding to another
+workspace does not complete the dialog. The one-time code is used only for
+the platform confirmation and stays out of polling URLs. During a rolling
+upgrade, a worker that predates binding receipts can still bind an account.
+The user can close the dialog or return to Settings to see the actual list.
+Each account can have five pending codes per provider. Use an existing code
+or wait for one to expire before requesting another.
+
+When the worker has a valid return address, it answers in the chat: `<Provider> connected to DeerFlow.` on success, otherwise that the code (Telegram: the link) is invalid or expired, or that the bind could not be completed from that message. Replies use the code owner's web UI language once the code is consumed, else `channel_connections.notification_locale` ([reply language](#goal-status-goal)).
+
+Each worker validates the message's platform identity before confirming
+the binding. A code cannot transfer another person's account after its
+owner's access has been disabled, even if cleanup is still in progress.
+Re-enabling an account or restoring its held connections does not restore
+its old codes. Request a new code after signing in again. A deployment
+that switches to single sign-on only rejects pending local-account codes.
+
+The database commits the code consumption, connection, any
+ownership transfer, and the browser receipt together. If the write rolls back,
+the previous binding stays active and the same confirmation can retry until
+the code expires.
+
+The bot sends its confirmation reply after commit. When a redelivery reaches
+the binding handler with the original platform message ID within the code's
+lifetime, the bot reports the request as already processed only while the same
+binding remains active. Unlinking, transferring or holding it retires its
+receipts, even after a restore or a new link to the same account. Removing a
+provider also invalidates unused codes for that provider. A redelivery cannot
+create or restore a connection.
+
+The Gateway rechecks account access and the provider version when issuing
+a code. If the account is disabled or the provider removed during issuance,
+start a new attempt after access is restored. With runtime settings and
+connections in one SQL database, disabling the provider, revoking bindings
+and retiring pending codes commit together. The single-process JSON fallback
+cannot commit a file change and a database write atomically. If interrupted,
+verify the provider and connections before configuring the bot again.
 
 Telegram:
 
@@ -874,10 +934,20 @@ not continued in any of them; each group starts a new one.
 
 ### WeChat private notifications
 
-Use the existing iLink QR/bot setup and bind in a private chat. Send one private
-message so the worker can securely save the current conversation context. New
-contexts live in encrypted connection credentials and survive restart; private
-context tokens are not exposed by the browser connection API. Old bindings do
+In auth-disabled local mode, unlinking your last WeChat account leaves the bot
+online. In **Settings → Channels**, choose **Reconnect for notifications** and
+send the new command in a private chat with the bot to restore delivery.
+
+Use the existing iLink QR/bot setup and send `/connect` in a private chat.
+The worker needs a bot token, the message's private context token and a usable
+credentials encryption key. It saves the encrypted notification context in
+the same transaction as the binding and receipt. If that fails, the previous
+owner keeps their binding and the code can be retried until it expires.
+Without a routing token the bot cannot reply. Send the command again in a
+fresh private message. An ordinary chat can continue if a context refresh fails.
+
+Encrypted contexts survive restart. The browser connection API never returns
+private context tokens. Old bindings do
 not automatically trust a token previously stored in public metadata, and a
 changed bot token needs a fresh private message. Missing context or a platform
 rejection fails visibly rather than being recorded as sent. A server-expired

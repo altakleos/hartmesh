@@ -2852,6 +2852,30 @@ export function createEnUS(product: string): Translations {
       unavailable: "Channel connections are unavailable right now.",
       unavailableShort: "Unavailable",
       setupTitle: (name: string) => `Connect ${name}`,
+      unlink: (name: string) => `Disconnect ${name}`,
+      restoreNotifications: "Reconnect for notifications",
+      connectAnother: "Connect another account",
+      askAdmin: "Ask an administrator to set up this channel.",
+      disable: (name: string) => `Turn off ${name} for everyone`,
+      settingsChanged:
+        "The channel settings changed. Reload Settings before requesting another code.",
+      checkValues:
+        "Could not set up this channel. Check the values and try again.",
+      codeLimit:
+        "Too many connection codes are still active. Use an existing code or wait for one to expire before trying again.",
+      credentialStorage:
+        "Could not confirm that the settings were saved. Ask support to check credential storage before trying again.",
+      workspaceId: (id: string) => `Workspace ID ${id}`,
+      accountId: (id: string) => `Account ID ${id}`,
+      connectionId: (id: string) => `Connection ID ${id}`,
+      disabling: (name: string) => `Turning off ${name} for everyone…`,
+      disableTitle: (name: string) => `Turn off ${name} for everyone?`,
+      disableImpact: (name: string) =>
+        `This removes the shared settings for ${name} and disconnects every account using this channel. Everyone will need to connect again after setup.`,
+      saved: "Channel settings saved.",
+      unconfirmed:
+        "Could not confirm the change. Check your connections before trying again.",
+      bindingTitle: (name: string) => `Connect your ${name} account`,
       setupEditTitle: (name: string) => `Modify ${name}`,
       setupDescription:
         "Enter the values needed by this server process. They are not written to config.yaml.",

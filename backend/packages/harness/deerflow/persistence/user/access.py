@@ -16,9 +16,12 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import DateTime, String, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
 
+from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.base import Base
+from deerflow.persistence.user.model import UserRow
 
 #: The roles an account holds, lowest first.
 ROLES = ("user", "admin")
@@ -76,6 +79,24 @@ class DisabledIdentityRow(Base):
     issuer: Mapped[str] = mapped_column(String(512), primary_key=True)
     subject: Mapped[str] = mapped_column(String(255), primary_key=True)
     disabled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+async def disabled_at(session: AsyncSession, row: UserRow) -> datetime | None:
+    """Whether the deployer turned this identity off: the one place the fact lives.
+
+    Local disablement matches its reserved issuer and immutable account ID,
+    independently of email or provider subject. A provider account
+    linked before the issuer was recorded (NULL, see 0039) matches on its
+    subject alone: fail closed, since the row will adopt the configured
+    issuer at its next sign-in and until then only the subject is known.
+    """
+    if local_account(row):
+        fact = await session.get(DisabledIdentityRow, (LOCAL_ACCOUNT_ISSUER, row.id))
+        return fact.disabled_at if fact is not None else None
+    stmt = select(DisabledIdentityRow.disabled_at).where(DisabledIdentityRow.subject == row.oauth_id, DisabledIdentityRow.issuer != LOCAL_ACCOUNT_ISSUER)
+    if row.oauth_issuer:
+        stmt = stmt.where(DisabledIdentityRow.issuer == issuer_key(row.oauth_issuer))
+    return await session.scalar(stmt.limit(1))
 
 
 class RoleLimitRow(Base):

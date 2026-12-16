@@ -6,6 +6,7 @@ import {
   type FormEvent,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -29,6 +30,7 @@ type ChannelRuntimeConfigDialogProps = {
   provider: ChannelProvider | null;
   open: boolean;
   submitting: boolean;
+  error?: string;
   onOpenChange: (open: boolean) => void;
   onSubmit: (
     provider: ChannelProvider,
@@ -48,10 +50,15 @@ export function ChannelRuntimeConfigDialog({
   provider,
   open,
   submitting,
+  error,
   onOpenChange,
   onSubmit,
 }: ChannelRuntimeConfigDialogProps) {
   const { t } = useI18n();
+  const alert = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (error) alert.current?.focus();
+  }, [error]);
   const [values, setValues] = useState<ChannelRuntimeConfigValues>({});
   const fields = useMemo(
     () => provider?.credential_fields ?? [],
@@ -136,6 +143,16 @@ export function ChannelRuntimeConfigDialog({
             })}
           </div>
 
+          {error && (
+            <p
+              role="alert"
+              ref={alert}
+              tabIndex={-1}
+              className="text-bad text-sm"
+            >
+              {error}
+            </p>
+          )}
           <DialogFooter>
             <Button
               type="button"

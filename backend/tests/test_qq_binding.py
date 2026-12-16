@@ -70,6 +70,8 @@ async def test_binding_transfer_rejects_queued_old_owner(repo, tmp_path, monkeyp
         assert queued.owner_user_id == "owner-a"
         assert await manager._get_bound_identity_rejection(queued) is None
 
+        await channel._handle_inbound(incoming("bind-a", "/connect code-a"))
+        assert channel.send.await_args.args[0].text == "QQ connection request was already processed."
         await bind(repo, channel, "owner-b", "code-b", "bind-b")
         assert await manager._get_bound_identity_rejection(queued) is not None
         await channel._handle_inbound(incoming("fresh-b"))
@@ -77,6 +79,9 @@ async def test_binding_transfer_rejects_queued_old_owner(repo, tmp_path, monkeyp
         assert fresh.owner_user_id == "owner-b"
         assert await manager._get_bound_identity_rejection(fresh) is None
 
+        # The original event's receipt expired with its owner's access.
+        await channel._handle_inbound(incoming("bind-a", "/connect code-a"))
+        assert channel.send.await_args.args[0].text == "QQ connection code is invalid or expired."
         # A used browser code cannot transfer the identity back.
         await channel._handle_inbound(incoming("replay-a", "/connect code-a"))
         await channel._handle_inbound(incoming("after-replay"))

@@ -1,44 +1,78 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 const state = rs.hoisted(() => ({
   known: true,
-  providers: [] as { provider: string; enabled: boolean }[],
+  enabled: true,
+  error: null as Error | null,
+  unlink: rs.fn(),
+  disable: rs.fn(),
+  connections: [] as {
+    id: string;
+    provider: string;
+    status: string;
+    workspace_name: string;
+  }[],
+  providers: [] as {
+    provider: string;
+    enabled: boolean;
+    configured?: boolean;
+    connectable?: boolean;
+    display_name?: string;
+  }[],
 }));
 
+rs.mock("@/core/auth/AuthProvider", () => ({
+  useAuth: () => ({ user: { system_role: "user" } }),
+}));
 rs.mock("@/core/features/hooks", () => ({
   useTelegram: () => ({ known: state.known }),
 }));
 rs.mock("@/core/channels/hooks", () => ({
   useChannelProviders: () => ({
-    enabled: true,
+    enabled: state.enabled,
     providers: state.providers,
     isLoading: false,
     error: null,
   }),
   useChannelConnections: () => ({
-    connections: [],
+    connections: state.connections,
     isLoading: false,
-    error: null,
+    error: state.error,
   }),
   useConfigureChannelProvider: () => ({ mutate: rs.fn(), isPending: false }),
-  useConnectChannelProvider: () => ({ mutate: rs.fn(), isPending: false }),
-  useDisconnectChannelConnection: () => ({ mutate: rs.fn(), isPending: false }),
-  useDisconnectChannelProvider: () => ({ mutate: rs.fn(), isPending: false }),
+  useConnectChannelProvider: () => ({
+    connect: rs.fn(),
+    isPending: () => false,
+  }),
+  useDisconnectChannelConnection: () => ({
+    mutate: state.unlink,
+    isPending: false,
+  }),
+  useDisconnectChannelProvider: () => ({
+    mutate: state.disable,
+    isPending: false,
+  }),
 }));
 rs.mock("@/components/workspace/telegram/bots-section", () => ({
   TelegramBotsSection: () => <div>the Telegram section</div>,
 }));
 
 import { ChannelsSettingsPage } from "@/components/workspace/settings/channels-settings-page";
+import { useSettingsChannels } from "@/components/workspace/settings/use-settings-channels";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
+
+function Page() {
+  const channels = useSettingsChannels(true);
+  return <ChannelsSettingsPage {...channels} />;
+}
 
 const page = () => (
   <I18nContext.Provider
     value={{ locale: "en-US", setLocale: () => undefined, t: enUS }}
   >
-    <ChannelsSettingsPage />
+    <Page />
   </I18nContext.Provider>
 );
 const renderPage = () => render(page());
@@ -46,7 +80,10 @@ const renderPage = () => render(page());
 afterEach(() => {
   cleanup();
   state.known = true;
+  state.enabled = true;
+  state.error = null;
   state.providers = [];
+  state.connections = [];
 });
 
 describe("ChannelsSettingsPage", () => {
@@ -73,4 +110,62 @@ describe("ChannelsSettingsPage", () => {
     screen.getByText(enUS.settings.channels.title);
     expect(screen.getByText("the Telegram section")).toBe(section);
   });
+});
+
+it("keeps personal unlink available for a provider missing from the catalog", () => {
+  state.connections = [
+    {
+      id: "current",
+      provider: "slack",
+      workspace_name: "North",
+      status: "connected",
+    },
+  ];
+  renderPage();
+  fireEvent.click(screen.getByRole("button", { name: /Disconnect.*North/ }));
+  expect(state.unlink.mock.calls[0]?.[0]).toBe("current");
+  expect(state.disable).not.toHaveBeenCalled();
+});
+
+it("does not infer a missing binding when personal accounts fail to load", () => {
+  state.error = new Error("unavailable");
+  state.providers = [
+    {
+      provider: "slack",
+      display_name: "Slack",
+      enabled: true,
+      configured: true,
+      connectable: true,
+    },
+  ];
+  renderPage();
+  screen.getByText(enUS.channels.unavailableShort);
+  expect(screen.queryByText(enUS.channels.notConnected)).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: enUS.channels.connect }),
+  ).toBeNull();
+});
+
+it("keeps managed Telegram alone when the catalog is globally disabled", () => {
+  state.enabled = false;
+  state.providers = [
+    {
+      provider: "slack",
+      enabled: true,
+      configured: true,
+      display_name: "Slack",
+    },
+  ];
+  state.connections = [
+    {
+      id: "stale",
+      provider: "slack",
+      status: "connected",
+      workspace_name: "North",
+    },
+  ];
+  renderPage();
+  screen.getByText("the Telegram section");
+  expect(screen.queryByText(enUS.settings.channels.title)).toBeNull();
+  expect(screen.queryByRole("region", { name: /slack/i })).toBeNull();
 });

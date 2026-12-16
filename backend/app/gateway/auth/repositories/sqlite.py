@@ -26,8 +26,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.base import UserNotFoundError, UserRepository
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
+from deerflow.persistence.channel_connections.sql import retire_personal_binding_attempts
 from deerflow.persistence.readers import reader_session
-from deerflow.persistence.user.access import LIMIT_ROLES, ROLES, DisabledIdentityRow, IdentityHoldRow, RoleLimitRow, identity_lock_key, issuer_key, limited_role, local_account
+from deerflow.persistence.user.access import LIMIT_ROLES, ROLES, DisabledIdentityRow, IdentityHoldRow, RoleLimitRow, disabled_at, identity_lock_key, issuer_key, limited_role, local_account
 from deerflow.persistence.user.directory import normalize_display_name
 from deerflow.persistence.user.model import OAUTH_IDENTITY_INDEX_NAME, UserRow
 
@@ -177,6 +178,7 @@ class IdentityChange:
     ownerless: int = 0
     operations_abandoned: int = 0
     owner_again: int = 0
+    sessions_ended: frozenset[str] = frozenset()
 
     def __bool__(self) -> bool:
         return self.changed
@@ -219,27 +221,10 @@ class SQLiteUserRepository(UserRepository):
             role_limit=role_limit,
         )
 
-    async def _disabled_at(self, session: AsyncSession, row: UserRow) -> datetime | None:
-        """Whether the deployer turned this identity off: the one place the fact lives.
-
-        Local disablement matches its reserved issuer and immutable account ID,
-        independently of email or provider subject. A provider account
-        linked before the issuer was recorded (NULL, see 0039) matches on its
-        subject alone: fail closed, since the row will adopt the configured
-        issuer at its next sign-in and until then only the subject is known.
-        """
-        if local_account(row):
-            fact = await session.get(DisabledIdentityRow, (LOCAL_ACCOUNT_ISSUER, row.id))
-            return fact.disabled_at if fact is not None else None
-        stmt = select(DisabledIdentityRow.disabled_at).where(DisabledIdentityRow.subject == row.oauth_id, DisabledIdentityRow.issuer != LOCAL_ACCOUNT_ISSUER)
-        if row.oauth_issuer:
-            stmt = stmt.where(DisabledIdentityRow.issuer == issuer_key(row.oauth_issuer))
-        return await session.scalar(stmt.limit(1))
-
     async def _role_limit(self, session: AsyncSession, row: UserRow) -> str | None:
         """The highest role the deployer lets this identity hold, or ``None``.
 
-        Matched as :meth:`_disabled_at` matches, and failing closed the same
+        Matched as ``disabled_at`` matches, and failing closed the same
         way on a row whose issuer was never recorded.
         """
         if not row.oauth_id or not row.oauth_provider:
@@ -255,7 +240,7 @@ class SQLiteUserRepository(UserRepository):
     async def _load(self, session: AsyncSession, row: UserRow | None) -> User | None:
         if row is None:
             return None
-        return self._row_to_user(row, await self._disabled_at(session, row), await self._role_limit(session, row))
+        return self._row_to_user(row, await disabled_at(session, row), await self._role_limit(session, row))
 
     @staticmethod
     def _user_to_row(user: User) -> UserRow:
@@ -421,6 +406,10 @@ class SQLiteUserRepository(UserRepository):
             await session.commit()
         return user
 
+    async def get_user_for_update(self, session: AsyncSession, user_id: str) -> User | None:
+        """Read current account access and hold the account through the caller's write."""
+        return await self._load(session, await session.get(UserRow, user_id, populate_existing=True, with_for_update=True))
+
     async def get_user_by_id(self, user_id: str, *, session: AsyncSession | None = None) -> User | None:
         if session is not None:
             if not session.in_transaction() or not session.is_active:
@@ -502,7 +491,9 @@ class SQLiteUserRepository(UserRepository):
             row.oauth_id = user.oauth_id
             row.oauth_issuer = user.oauth_issuer
             row.needs_setup = user.needs_setup
-            row.token_version = user.token_version
+            # A stale account edit must not revive sessions or connect requests
+            # invalidated since it read this row. Keep the caller's snapshot stale.
+            row.token_version = max(row.token_version, user.token_version)
             row.last_sign_in_at = user.last_sign_in_at
             # Carried like every other field, and for the same reason the
             # sign-in write clears it: an account that changes its address
@@ -820,9 +811,9 @@ class SQLiteUserRepository(UserRepository):
             return await session.scalar(stmt) is not None
 
     async def disable_identity(self, issuer: str, subject: str) -> IdentityChange:
-        """Record the refusal, and in the same transaction take the owner of each shared synth of every account it covers.
+        """Refuse the identity, end its sessions and remove its shared synth ownership atomically.
 
-        False when it was already recorded; a repeat finds nothing left to change.
+        A repeated refusal still ends every covered account's sessions.
         """
         # Read here only: the offline account commands import this module and need no synth until now.
         from deerflow.agent_instances import ownership
@@ -832,15 +823,21 @@ class SQLiteUserRepository(UserRepository):
             if session.get_bind().dialect.name == "sqlite":
                 await self.serialize_seats(session)
             await self._hold_identity(session, key, subject)
+            # An interrupted command may never reach the separate code sweeps.
+            # Invalidate even an in-flight issuance before an enable can follow.
+            covered = await self._covered_rows(session, key, subject, lock=True)
+            ids = [row.id for row in covered]
+            for row in covered:
+                row.token_version += 1
             now = datetime.now(UTC)
             recorded = await session.get(DisabledIdentityRow, (key, subject)) is None
             if recorded:
                 session.add(DisabledIdentityRow(issuer=key, subject=subject, disabled_at=now))
                 await session.flush()
             # A first sign-in that would add an account takes the identity's lock too.
-            lost = await ownership.accounts_turned_off(session, [row.id for row in await self._covered_rows(session, key, subject)], now=now)
+            lost = await ownership.accounts_turned_off(session, ids, now=now)
             await session.commit()
-            return IdentityChange(recorded, ownerless=lost.ownerless, operations_abandoned=lost.operations_abandoned)
+            return IdentityChange(recorded, ownerless=lost.ownerless, operations_abandoned=lost.operations_abandoned, sessions_ended=frozenset(ids))
 
     async def enable_identity(self, issuer: str, subject: str, *, account_id=None, discard_holds=False) -> IdentityChange:
         """Withdraw the refusal, and in the same transaction give the accounts that are on again the synths still waiting for them.
@@ -854,7 +851,15 @@ class SQLiteUserRepository(UserRepository):
             if session.get_bind().dialect.name == "sqlite":
                 await self.serialize_seats(session)
             await self._hold_identity(session, key, subject)
+            existing = await session.get(DisabledIdentityRow, (key, subject), with_for_update=True)
+            if existing is not None:
+                # Legacy codes and replay receipts carry no session version. Take
+                # their locks before the user rows, in the same order as confirmation.
+                owners = [row.id for row in await self._covered_rows(session, key, subject)]
+                await retire_personal_binding_attempts(session, owners)
             covered = await self._covered_rows(session, key, subject, lock=True)
+            if existing is not None and owners != [row.id for row in covered]:
+                raise UserNotFoundError("The accounts covered by this identity changed during enable")
             targets = [row for row in covered if account_id is None or row.id == account_id]
             if account_id is not None and not targets:
                 raise UserNotFoundError("The selected account no longer belongs to this identity")
@@ -865,14 +870,13 @@ class SQLiteUserRepository(UserRepository):
                     raise ReleasedAccount(row.id)
             if discard_holds:
                 await session.execute(delete(IdentityHoldRow).where(IdentityHoldRow.issuer == key, IdentityHoldRow.subject == subject))
-            existing = await session.get(DisabledIdentityRow, (key, subject), with_for_update=True)
             if existing is not None:
                 await session.delete(existing)
                 await session.flush()
             await ownership.hold_people(session, [row.id for row in covered])
             # Read under the keys: an account linked before its issuer was recorded
             # may still be off through another identity.
-            on = [row.id for row in covered if await self._disabled_at(session, row) is None]
+            on = [row.id for row in covered if await disabled_at(session, row) is None]
             owner_again = await ownership.accounts_turned_on(session, on, now=datetime.now(UTC))
             await session.commit()
             return IdentityChange(existing is not None, owner_again=owner_again)
@@ -880,7 +884,7 @@ class SQLiteUserRepository(UserRepository):
     async def list_refused_user_ids(self) -> set[str]:
         """Every account a recorded refusal covers, in one read.
 
-        The match :meth:`_disabled_at` makes for one account, made for all:
+        The match ``disabled_at`` makes for one account, made for all:
         subject, plus the issuer when one is recorded (a row whose issuer was
         never recorded matches on its subject alone, failing closed).
         """
@@ -966,7 +970,7 @@ class SQLiteUserRepository(UserRepository):
         """The rows :meth:`list_users_by_identity` returns, inside the caller's transaction."""
         stmt = self._identity_rows(issuer, subject).order_by(UserRow.id)
         if lock:
-            stmt = stmt.with_for_update()
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
         rows = (await session.execute(stmt)).scalars().all()
         if issuer_key(issuer) == LOCAL_ACCOUNT_ISSUER:
             return rows

@@ -1433,6 +1433,14 @@ def merge_run_context_overrides(config: dict[str, Any], context: Mapping[str, An
             runtime_context.setdefault("client", client_context)
 
 
+def is_default_agent_bootstrap(config: Mapping[str, Any]) -> bool:
+    """setup_agent reads the name only from runtime context, even if configurable enabled bootstrap."""
+    context = config.get("context")
+    sections = (config.get("configurable"), context)
+    bootstrap = any(isinstance(section, Mapping) and section.get("is_bootstrap") for section in sections)
+    return bootstrap and not (isinstance(context, Mapping) and context.get("agent_name"))
+
+
 async def resolve_trusted_internal_owner_for_attribution(request: Request, owner_user_id: str | None) -> Any | None:
     """Resolve the DeerFlow user used only for trusted internal attribution."""
 
@@ -3321,8 +3329,23 @@ async def _start_run(
         from app.gateway.customer_administration import resolve_customer_management_actor
 
         run_ctx = replace(run_ctx, customer_management_actor=await resolve_customer_management_actor(request, internal_owner_user=internal_owner_user))
-        if internal_owner_user is None and owner_user_id == AUTH_DISABLED_USER_ID and is_auth_disabled():
+        local_owner = internal_owner_user is None and owner_user_id == AUTH_DISABLED_USER_ID and is_auth_disabled()
+        if local_owner:
             internal_owner_user = get_auth_disabled_user()
+        if is_default_agent_bootstrap(config):
+            # With no runtime name setup_agent writes the shared SOUL.md.
+            # Keep the local-only fallback scoped to this admission check.
+            actor = run_ctx.customer_management_actor
+            if local_owner:
+                actor = await resolve_customer_management_actor(request, internal_owner_user=internal_owner_user)
+            elif is_internal_caller and internal_owner_user is not None:
+                from app.gateway.auth.mode import account_refusal, refusal_response
+
+                refusal = await run_file_io(account_refusal, internal_owner_user)
+                if refusal is not None:
+                    raise refusal_response(refusal, status_code=403)
+            if not actor.administrator:
+                raise HTTPException(status_code=403, detail="Only an administrator can set up the default agent. Include agent_name in the run context to set up your own agent.")
         inject_authenticated_user_context(
             config,
             request,

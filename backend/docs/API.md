@@ -438,6 +438,7 @@ the same `Idempotency-Key`, whether the run is on this worker or another.
 - `config.configurable` and `config.context` must be objects or `null`; any other value returns `422` (`invalid_run_config_section`)
 - An `assistant_id` that does not normalize to letters, digits and hyphens returns `422`, as does a non-string `agent_name` in `config.configurable`, `config.context` or `context`
 - A message in `input.messages` that cannot be parsed returns `400` naming its index
+- A bootstrap run (`is_bootstrap`) without an agent name in `context` or `config.context` can replace the shared default agent’s `SOUL.md`. It returns `403` unless the caller or the active owner of an internal request has administrator authority. Personal access tokens cannot grant it. A name in `config.configurable` alone does not reach `setup_agent`. An instance run always uses its adopted definition.
 - These checks run before a run is created
 
 When outputs changed during the run, `run.delivery` events retain the Slice 1
@@ -2129,11 +2130,31 @@ see `backend/docs/CONFIGURATION.md` for the events and the merge rule.
 { "provider": "wecom", "display_name": "WeCom", "connection_status": "connected", "proactive_notifications": true }
 ```
 
+### Channel connections
+
+**Personal connections.** `GET /api/channels/connections` returns the caller's
+own accounts with `personal_binding: true`. Managed Telegram bots have separate
+controls. Clients must ignore Telegram rows without this marker because older
+Gateways also listed managed bots. `DELETE /api/channels/connections/{connection_id}`
+revokes one personal connection, including for administrators.
+
+`POST /api/channels/{provider}/connect` can return `409` when the account
+or provider changes during issuance. Reload Settings and start a new attempt
+if access is still available. A `429` means the caller already has five
+pending codes for this provider. A code expires after ten minutes.
+
 **Runtime bot credentials.** `POST /api/channels/{provider}/runtime-config`
 (body `{"values": {...}}`, keyed by the provider's `credential_fields`) and
 `DELETE /api/channels/{provider}/runtime-config` are admin-only; they save or
 disconnect the deployment's bot for that provider and answer with its provider
-item. Password values come back masked (`********`); sending the mask back
+item. Before sending the DELETE, confirm the deployment-wide shutdown with the
+administrator and include exactly one header
+`X-HartMesh-Channel-Action: disable-for-everyone`. Missing, duplicate or
+unrecognized intent returns `409` for an administrator without changing the bot.
+Do not add the header automatically when retrying an old client's request.
+A non-administrator still receives `403`.
+
+Password values come back masked (`********`); sending the mask back
 keeps the stored value. A save whose channel fails to start on the serving
 instance, or a disconnect whose channel fails to stop there, answers `400` and
 stores nothing (under `channels.leader_lease` a non-holder stores the save and

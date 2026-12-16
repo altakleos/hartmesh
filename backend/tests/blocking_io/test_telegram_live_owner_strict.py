@@ -56,9 +56,7 @@ def cold_owner_config(tmp_path, monkeypatch):
     monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(extensions))
     for key, value in {"_app_config": None, "_app_config_path": None, "_app_config_mtime": None, "_app_config_signature": None, "_app_config_is_custom": False}.items():
         monkeypatch.setattr(app_config, key, value)
-    monkeypatch.setattr(authz, "_route_provider_cache", {})
-    monkeypatch.setattr(authz, "_route_provider_config_id", None)
-    monkeypatch.setattr(authz, "_route_provider_config_sig", None)
+    monkeypatch.setattr(authz, "_route_provider_entry", None)
     try:
         yield path
     finally:
@@ -78,7 +76,7 @@ async def test_live_owner_uses_cold_disk_config_and_original_provider_loop(db, m
     loop, thread = asyncio.get_running_loop(), threading.get_ident()
     checker = await owner.authority.prepare_live_owner(owner.id)
     assert checker.email == "ingress@example.com"
-    provider = authz._route_provider_cache["provider"]
+    provider = authz._route_provider_entry.provider
     assert provider.loop is loop and provider.thread == thread and provider.calls
     assert Path(sys.modules[provider.__class__.__module__].__file__).parent == cold_owner_config.parent
 

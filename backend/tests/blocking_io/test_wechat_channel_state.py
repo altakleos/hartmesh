@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import mimetypes
 import os
 import time
 from pathlib import Path
@@ -57,8 +58,10 @@ async def test_wechat_constructor_is_io_free_on_async_path(tmp_path: Path) -> No
     assert channel._bot_token == "from-config"
 
 
-async def test_wechat_inbound_file_staging_does_not_block_event_loop(tmp_path: Path) -> None:
-    """Staging a downloaded inbound image writes through ``asyncio.to_thread``."""
+@pytest.mark.parametrize("kind", ["image", "file"])
+async def test_wechat_inbound_file_staging_does_not_block_event_loop(tmp_path: Path, monkeypatch, kind: str) -> None:
+    """The first MIME lookup can read the system registry even for a local filename."""
+    monkeypatch.setattr(mimetypes, "_db", None)
     bus = MessageBus()
     published = []
 
@@ -86,8 +89,8 @@ async def test_wechat_inbound_file_staging_does_not_block_event_loop(tmp_path: P
             "context_token": "ctx-img",
             "item_list": [
                 {
-                    "type": 2,
-                    "image_item": {"aeskey": aes_key.hex(), "media": {"full_url": "https://cdn.weixin.qq.com/image.bin"}},
+                    "type": 2 if kind == "image" else 4,
+                    f"{kind}_item": {"aeskey": aes_key.hex(), "media": {"full_url": "https://cdn.weixin.qq.com/image.bin"}, "file_name": "report.pdf"},
                 }
             ],
         }
@@ -95,6 +98,7 @@ async def test_wechat_inbound_file_staging_does_not_block_event_loop(tmp_path: P
 
     assert len(published) == 1
     assert len(published[0].files) == 1
+    assert published[0].files[0]["mime_type"] == ("image/jpeg" if kind == "image" else "application/pdf")
     staged = Path(published[0].files[0]["path"])
     staged_exists = await asyncio.to_thread(staged.exists)
     assert staged_exists, "inbound image should be staged under the tmp state dir"

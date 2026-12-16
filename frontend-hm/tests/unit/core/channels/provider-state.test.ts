@@ -87,3 +87,12 @@ describe("providerCanEditRuntimeConfig", () => {
     ).toBe(false);
   });
 });
+
+it("never challenges a local provider or one reporting a readiness failure", () => {
+  expect(
+    providerCanConnect(makeProvider({ personal_binding_enabled: false })),
+  ).toBe(false);
+  expect(
+    providerCanConnect(makeProvider({ unavailable_reason: "offline" })),
+  ).toBe(false);
+});

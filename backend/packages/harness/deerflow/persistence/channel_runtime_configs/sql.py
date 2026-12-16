@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, sessionmaker
@@ -38,6 +38,17 @@ def _insert(session: Session):
     if name == "sqlite":
         return sqlite_insert
     raise ValueError(f"Unsupported channel runtime config database dialect: {name}")
+
+
+def lock_runtime_provider(session: Session, provider: str, *, shared: bool = False) -> None:
+    """Order issuance against runtime changes even for YAML-only providers without a row.
+
+    SQLite callers use the writer transaction. PostgreSQL issuers share the
+    lock across owners, while a runtime change must wait for them to commit.
+    """
+    if session.get_bind().dialect.name == "postgresql":
+        statement = "SELECT pg_advisory_xact_lock_shared(hashtextextended(:key, 0))" if shared else "SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"
+        session.execute(text(statement), {"key": f"deerflow.channel-runtime\n{provider}"})
 
 
 def _stored(row: ChannelRuntimeConfigRow) -> StoredChannelRuntimeConfig:
@@ -70,12 +81,24 @@ class SqlChannelRuntimeConfigRepository:
         with self._sf() as session:
             return int(session.scalar(select(func.count()).select_from(ChannelRuntimeConfigRow)) or 0)
 
-    def save(self, provider: str, *, config_ciphertext: str | None, disconnected: bool, now: float) -> int:
-        """Create or replace ``provider``'s row and return its new version (1 for a new row)."""
-        with self._sf() as session:
-            insert = _insert(session)
-            stmt = insert(ChannelRuntimeConfigRow).values(provider=provider, config_ciphertext=config_ciphertext, disconnected=disconnected, version=1, updated_at=now)
-            stmt = stmt.on_conflict_do_update(
+    def shares_database(self, session: Session) -> bool:
+        """A standalone SQLite store can live outside the application database."""
+        bind = self._sf.kw["bind"]
+        other = session.get_bind()
+        return bind.dialect.name == other.dialect.name and bind.url.database == other.url.database
+
+    @staticmethod
+    def version_in_session(session: Session, provider: str) -> int | None:
+        """Return the version without reading any credential data."""
+        return session.scalar(select(ChannelRuntimeConfigRow.version).where(ChannelRuntimeConfigRow.provider == provider))
+
+    @staticmethod
+    def save_in_session(session: Session, provider: str, *, config_ciphertext: str | None, disconnected: bool, now: float) -> None:
+        """Write a runtime change inside the caller's transaction."""
+        lock_runtime_provider(session, provider)
+        stmt = _insert(session)(ChannelRuntimeConfigRow).values(provider=provider, config_ciphertext=config_ciphertext, disconnected=disconnected, version=1, updated_at=now)
+        session.execute(
+            stmt.on_conflict_do_update(
                 index_elements=[ChannelRuntimeConfigRow.provider],
                 set_={
                     "config_ciphertext": config_ciphertext,
@@ -84,9 +107,14 @@ class SqlChannelRuntimeConfigRepository:
                     "updated_at": now,
                 },
             )
-            session.execute(stmt)
+        )
+
+    def save(self, provider: str, *, config_ciphertext: str | None, disconnected: bool, now: float) -> int:
+        """Create or replace ``provider``'s row and return its new version (1 for a new row)."""
+        with self._sf() as session:
+            self.save_in_session(session, provider, config_ciphertext=config_ciphertext, disconnected=disconnected, now=now)
             # Our own write, read inside the transaction that still holds it.
-            version = session.scalar(select(ChannelRuntimeConfigRow.version).where(ChannelRuntimeConfigRow.provider == provider))
+            version = self.version_in_session(session, provider)
             session.commit()
         return int(version)
 

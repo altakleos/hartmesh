@@ -2,6 +2,8 @@ import type { ChannelProvider } from "./types";
 
 export function providerCanConnect(provider: ChannelProvider): boolean {
   return (
+    provider.personal_binding_enabled !== false &&
+    !provider.unavailable_reason &&
     (provider.connectable ?? (provider.enabled && provider.configured)) &&
     provider.connection_status !== "connected"
   );

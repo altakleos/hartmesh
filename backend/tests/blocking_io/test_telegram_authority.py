@@ -46,9 +46,7 @@ def cold_authority(tmp_path, monkeypatch):
     monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(tmp_path / "extensions.json"))
     for name, value in {"_app_config": None, "_app_config_path": None, "_app_config_mtime": None, "_app_config_signature": None, "_app_config_is_custom": False}.items():
         monkeypatch.setattr(app_config, name, value)
-    monkeypatch.setattr(authz, "_route_provider_cache", {})
-    monkeypatch.setattr(authz, "_route_provider_config_id", None)
-    monkeypatch.setattr(authz, "_route_provider_config_sig", None)
+    monkeypatch.setattr(authz, "_route_provider_entry", None)
     human = SimpleNamespace(id="owner", system_role="user", disabled_at=None, released_at=None, oauth_provider=None, oauth_id=None)
     monkeypatch.setattr(authority, "get_local_provider", lambda: SimpleNamespace(get_user=AsyncMock(return_value=human)))
     return path
@@ -59,7 +57,7 @@ async def test_real_disk_config_and_cold_provider_use_original_loop(cold_authori
     loop, thread = asyncio.get_running_loop(), threading.get_ident()
     result = await authority.ceilings("owner")
     assert "threads:read" in result and "runs:create" not in result
-    provider = authz._route_provider_cache["provider"]
+    provider = authz._route_provider_entry.provider
     assert provider.loop is loop and provider.thread == thread
     assert provider.calls and all(request.principal.user_id == "owner" and request.principal.is_internal is False for request in provider.calls)
     # The second read still checks the real file signature, without a warm

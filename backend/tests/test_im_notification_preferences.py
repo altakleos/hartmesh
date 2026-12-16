@@ -356,7 +356,8 @@ async def test_public_wechat_connection_metadata_omits_legacy_context_token(repo
     row = {"id": "binding", "provider": "wechat", "status": "connected", "metadata": {"context_token": "private-routing-token", "chat_type": "p2p"}}
 
     class Connections:
-        async def list_connections(self, _):
+        async def list_connections(self, _, *, include_managed):
+            assert include_managed is False
             return [row]
 
     async def config(_):

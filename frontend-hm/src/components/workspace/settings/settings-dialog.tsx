@@ -29,13 +29,12 @@ import {
 } from "@/components/ui/dialog";
 import { DialogHistory } from "@/components/ui/dialog-history";
 import { useAuth } from "@/core/auth/AuthProvider";
-import { useChannelProviders } from "@/core/channels/hooks";
 import {
   useAgentInstances,
   useDeveloperSurfacesVisible,
   useWorkspacePresentation,
 } from "@/core/features";
-import { useCustomerAdministration, useTelegram } from "@/core/features/hooks";
+import { useCustomerAdministration } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 import { useNotification } from "@/core/notification/hooks";
 import { cn } from "@/lib/utils";
@@ -55,6 +54,7 @@ import {
   visibleSettingsSections,
   type SettingsSectionId,
 } from "./settings-sections";
+import { useSettingsChannels } from "./use-settings-channels";
 
 function SettingsPageLoading() {
   return (
@@ -186,17 +186,20 @@ export function SettingsDialog({
   const { localSkillManagement } = useCustomerAdministration();
   const { profile, isLoading: presentationLoading } =
     useWorkspacePresentation();
-  const telegram = useTelegram();
-  const { providers: channelProviders } = useChannelProviders();
+  const channels = useSettingsChannels(defaultSection === "channels");
   const agents = useAgentInstances();
   const notification = useNotification();
-  const values = useSettingsRowValues(notification);
+  const rowValues = useSettingsRowValues(notification);
   const copy = t.settings.navigation;
   const labels = t.settings.sections;
-  const channelLabel =
-    telegram.known && !channelProviders.some(({ enabled }) => enabled)
-      ? t.telegramBots.sectionLabel
-      : labels.channels;
+  const { telegramOnly } = channels;
+  const channelLabel = telegramOnly
+    ? t.telegramBots.sectionLabel
+    : labels.channels;
+  // A bot count or status says nothing about other personal channel bindings.
+  const values = telegramOnly
+    ? rowValues
+    : { ...rowValues, channels: undefined };
   const titleRef = useRef<HTMLHeadingElement>(null);
   const listRef = useRef<HTMLElement>(null);
   const contentRef = useRef<HTMLElement>(null);
@@ -445,7 +448,9 @@ export function SettingsDialog({
                         onClose={() => dialogProps.onOpenChange?.(false)}
                       />
                     )}
-                    {active === "channels" && <ChannelsSettingsPage />}
+                    {active === "channels" && (
+                      <ChannelsSettingsPage {...channels} />
+                    )}
                     {active === "integrations" && <IntegrationsSettingsPage />}
                     {active === "about" && <AboutSettingsPage />}
                     {active === "people" && administrator && (

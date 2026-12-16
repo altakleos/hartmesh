@@ -1,7 +1,6 @@
 "use client";
 
 import { CheckIcon, LoaderCircleIcon } from "lucide-react";
-import { useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -14,16 +13,7 @@ import {
 } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TelegramSidebarRow } from "@/components/workspace/telegram/sidebar-row";
-import {
-  useConfigureChannelProvider,
-  useChannelProviders,
-  useConnectChannelProvider,
-} from "@/core/channels/hooks";
-import {
-  closeConnectWindow,
-  openConnectUrl,
-  prepareConnectWindow,
-} from "@/core/channels/open-connect-url";
+import { useChannelProviders } from "@/core/channels/hooks";
 import {
   providerCanConnect,
   providerCanEditRuntimeConfig,
@@ -35,7 +25,7 @@ import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
 
 import { ChannelProviderIcon } from "./channel-provider-icon";
-import { ChannelRuntimeConfigDialog } from "./channel-runtime-config-dialog";
+import { useChannelConnectFlow } from "./use-channel-connect-flow";
 
 function getProviderUnavailableReason(
   provider: ChannelProvider,
@@ -58,43 +48,11 @@ export function WorkspaceChannelsList() {
   const isSidebarOpen = isMobile ? openMobile : open;
   const { t } = useI18n();
   const { enabled, providers, isLoading, error } = useChannelProviders();
-  const connectMutation = useConnectChannelProvider();
-  const configureMutation = useConfigureChannelProvider();
-  const [setupProvider, setSetupProvider] = useState<ChannelProvider | null>(
-    null,
-  );
+  const flow = useChannelConnectFlow();
   const visibleProviders = providers.filter((provider) => provider.enabled);
   const telegram = useTelegram();
   const telegramShown =
     telegram.known && telegram.enabled && telegram.bots === "ready";
-
-  const startConnect = (
-    provider: ChannelProvider,
-    preparedWindow?: Window | null,
-  ) => {
-    const connectWindow =
-      preparedWindow !== undefined
-        ? preparedWindow
-        : provider.auth_mode === "deep_link"
-          ? prepareConnectWindow()
-          : null;
-    void connectMutation
-      .mutateAsync(provider.provider)
-      .then((result) => {
-        if (result.url) {
-          openConnectUrl(result.url, connectWindow);
-          return;
-        }
-        closeConnectWindow(connectWindow);
-        toast.success(result.instruction);
-      })
-      .catch((error) => {
-        closeConnectWindow(connectWindow);
-        toast.error(
-          error instanceof Error ? error.message : t.channels.unavailable,
-        );
-      });
-  };
 
   if (!isSidebarOpen || !telegramShown) {
     return null;
@@ -120,21 +78,18 @@ export function WorkspaceChannelsList() {
       <SidebarMenu>
         <TelegramSidebarRow />
         {shownProviders.map((provider) => {
-          const canEditRuntimeConfig = providerCanEditRuntimeConfig(provider);
+          const canEditRuntimeConfig =
+            flow.isAdmin && providerCanEditRuntimeConfig(provider);
           const isConnected =
             !provider.unavailable_reason &&
             provider.connection_status === "connected";
-          const isPending =
-            (connectMutation.isPending &&
-              connectMutation.variables === provider.provider) ||
-            (configureMutation.isPending &&
-              configureMutation.variables?.provider === provider.provider);
+          const isPending = flow.isPending(provider.provider);
           const canConnect = providerCanConnect(provider);
           const unavailableReason = getProviderUnavailableReason(provider, t);
 
           return (
             <SidebarMenuItem key={provider.provider}>
-              <div className="hover:bg-sidebar-accent flex h-10 items-center gap-2 rounded-md px-2 transition-colors">
+              <div className="hover:bg-sidebar-accent flex min-h-11 items-center gap-2 rounded-md px-2 transition-colors">
                 <ChannelProviderIcon
                   provider={provider.provider}
                   className="size-5 shrink-0"
@@ -150,14 +105,14 @@ export function WorkspaceChannelsList() {
                     "h-8 w-24 px-2 text-xs",
                     isConnected && "gap-1",
                   )}
-                  disabled={isPending}
+                  disabled={flow.busy || (!canConnect && !canEditRuntimeConfig)}
                   title={unavailableReason}
-                  onClick={() => {
+                  onClick={(event) => {
                     if (
-                      providerNeedsRuntimeConfig(provider) ||
+                      (flow.isAdmin && providerNeedsRuntimeConfig(provider)) ||
                       (isConnected && canEditRuntimeConfig)
                     ) {
-                      setSetupProvider(provider);
+                      flow.openSetup(provider, event.currentTarget);
                       return;
                     }
 
@@ -166,7 +121,7 @@ export function WorkspaceChannelsList() {
                       return;
                     }
 
-                    startConnect(provider);
+                    void flow.startConnect(provider, event.currentTarget);
                   }}
                 >
                   {isPending ? (
@@ -183,37 +138,7 @@ export function WorkspaceChannelsList() {
           );
         })}
       </SidebarMenu>
-      <ChannelRuntimeConfigDialog
-        provider={setupProvider}
-        open={setupProvider !== null}
-        submitting={configureMutation.isPending}
-        onOpenChange={(open) => {
-          if (!open) {
-            setSetupProvider(null);
-          }
-        }}
-        onSubmit={(provider, values) => {
-          const connectWindow =
-            provider.auth_mode === "deep_link" ? prepareConnectWindow() : null;
-          void configureMutation
-            .mutateAsync({ provider: provider.provider, values })
-            .then((updated) => {
-              setSetupProvider(null);
-              if (providerCanConnect(updated)) {
-                startConnect(updated, connectWindow);
-                return;
-              }
-              closeConnectWindow(connectWindow);
-              toast.success(t.channels.connected);
-            })
-            .catch((error) => {
-              closeConnectWindow(connectWindow);
-              toast.error(
-                error instanceof Error ? error.message : t.channels.unavailable,
-              );
-            });
-        }}
-      />
+      {flow.dialogs}
     </SidebarGroup>
   );
 }
