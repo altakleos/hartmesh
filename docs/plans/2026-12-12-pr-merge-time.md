@@ -95,9 +95,11 @@ See [GitHub's merge queue semantics](https://docs.github.com/en/repositories/con
 
 ### Submit and follow a change
 
-1. Mark the PR ready, wait for **Queue gate** and finish review. For an
-   existing branch missing that context, merge the latest main into the branch
-   and push to start the current workflow.
+1. Mark the PR ready and wait for **Queue gate**. For an existing branch
+   missing that context, merge the latest main into the branch and push to
+   start the current workflow. Before enqueueing, verify that the PR records
+   [human confirmation or independent AI panel approval](../../CONTRIBUTING.md#ai-assistance-disclosure)
+   for the exact head you will submit.
 2. Select **Merge when ready**. Some GitHub CLI builds try to enable
    auto-merge, which is disabled here. To enqueue the exact reviewed commit
    directly, run this from the reviewed branch after admission.
@@ -113,7 +115,7 @@ See [GitHub's merge queue semantics](https://docs.github.com/en/repositories/con
 
 3. Follow the queue entry to its **Pull request checks** run. The event is
    `merge_group`. A failed candidate leaves the queue. Inspect that run,
-   resolve the failure and requeue the reviewed head.
+   resolve the failure and renew review for any changed head before requeueing.
 4. After merge, inspect **Main checks and backend regression** for that commit.
    Its evidence job links the integrated run when verification succeeds.
    An independent **Compose instances** run is expected.
