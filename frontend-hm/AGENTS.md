@@ -400,7 +400,6 @@ access. Open WorkPanel in place, keep the list mounted, and mark the addressed
 revision read once. Preserve draft revisions and retry identity. Saving an answer
 never runs work. Resume requires a separate command.
 
-
 Telegram screens: [the client guide](src/core/telegram-bots/AGENTS.md).
 
 Managed storage UX uses the existing account-and-role-scoped features query:
