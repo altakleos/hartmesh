@@ -21,7 +21,7 @@ export function useSettingsRowValues({
 > {
   const { t, locale } = useI18n();
   const { user } = useAuth();
-  const { choice, current, enabled: themesEnabled } = useAppearance();
+  const { choice, current, darkOnly, enabled: themesEnabled } = useAppearance();
   const [preferences] = useLocalSettings();
   const notificationFailed = useTestNotificationFailure();
   const telegram = useTelegram();
@@ -31,8 +31,9 @@ export function useSettingsRowValues({
   const seats = useSeats();
   const copy = t.settings.navigation;
   const language = locale === "zh-CN" ? "中文" : "English";
-  const appearance =
-    choice === "system"
+  const appearance = darkOnly
+    ? t.settings.appearance.dark
+    : choice === "system"
       ? copy.system
       : t.settings.appearance[choice === "dark" ? "dark" : "light"];
   const notification =
@@ -89,7 +90,7 @@ export function useSettingsRowValues({
   const facts = memory?.facts?.length ?? 0;
   return {
     account: user?.name?.trim() ? user.name : user?.email,
-    appearance: `${themesEnabled ? `${current.name[locale]}, ${appearance.toLocaleLowerCase(locale)}` : appearance} · ${language}`,
+    appearance: `${themesEnabled && current ? `${current.name[locale === "zh-CN" ? "zh" : "en"]}, ${appearance.toLocaleLowerCase(locale)}` : appearance} · ${language}`,
     notification,
     channels: telegramValue,
     memory:

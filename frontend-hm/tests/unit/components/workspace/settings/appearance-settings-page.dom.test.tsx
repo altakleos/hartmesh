@@ -2,10 +2,9 @@ import { afterEach, expect, rs, test } from "@rstest/core";
 import { cleanup, render, screen } from "@testing-library/react";
 
 import { AppearanceSettingsPage } from "@/components/workspace/settings/appearance-settings-page";
-import { defaultTheme, themeCatalogue } from "@/core/appearance/themes";
 import { I18nProvider } from "@/core/i18n/context";
 
-import testCatalogue from "../../../../fixtures/theme-catalogue-data";
+import { menu, records } from "../../../../fixtures/theme-routes";
 
 const mock = rs.hoisted(() => ({ multiple: false }));
 rs.mock("@/core/auth/AuthProvider", () => ({
@@ -13,10 +12,10 @@ rs.mock("@/core/auth/AuthProvider", () => ({
 }));
 rs.mock("@/core/appearance/context", () => ({
   useAppearance: () => {
-    const catalogue = mock.multiple ? testCatalogue : themeCatalogue;
+    const catalogue = mock.multiple ? menu : null;
     return {
-      enabled: catalogue.themes.length > 1,
-      current: defaultTheme(catalogue),
+      enabled: !!catalogue,
+      current: mock.multiple ? records[0] : null,
       catalogue,
       choice: "light",
       version: "light",
@@ -55,12 +54,12 @@ test("multiple themes show the current palette preview and its category", () => 
   const { container } = show();
   expect(screen.getByRole("heading", { name: "Theme" })).toBeDefined();
   expect(screen.getByRole("button", { name: "Choose a theme" })).toBeDefined();
-  expect(screen.getByText("Paper")).toBeDefined();
-  expect(screen.getByText("Calm · the default")).toBeDefined();
+  expect(screen.getByText("Sample Plain")).toBeDefined();
+  expect(screen.getByText("Everyday · the default")).toBeDefined();
   expect(
     container.querySelector<HTMLElement>('section [aria-hidden="true"]')?.style
       .backgroundColor,
-  ).toBe("#faf9f6");
+  ).toBe("#f7f8fa");
   expect(
     screen.getByText(/Your theme is the same wherever you sign in/),
   ).toBeDefined();

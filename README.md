@@ -55,8 +55,8 @@ from the same section. Installation operators can supply the
 [service catalogue](deploy/compose/README.md#connections-by-sign-in) from disk.
 Services use the pictures, setup instructions and help supplied by the installation’s service catalogue.
 
-Appearance keeps the light or dark choice and language in this browser. Named themes can follow an account across browsers when the catalogue offers more than one. The shipped palette is the current look.
-Operators can [check optional installation themes](deploy/compose/README.md) before an upgrade. Signed-in browsers can read the catalogue at `/api/v1/themes`. This API leaves the current appearance unchanged.
+Appearance keeps the light or dark choice and language in this browser. When the installation offers themes, everyone starts with its default. Choose a different theme in Settings → Appearance to use it on every device. Without themes the app keeps its usual look.
+Operators can [check optional installation themes](deploy/compose/README.md) before an upgrade. Signed-in browsers can read the catalogue at `/api/v1/themes`.
 
 Each workspace page has one main landmark. The workspace navigation landmark
 includes New chat, recent chats and the account menu.

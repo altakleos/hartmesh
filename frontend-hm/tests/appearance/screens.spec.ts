@@ -17,7 +17,7 @@ import {
   sampleCategories,
 } from "../fixtures/connection-catalogue";
 
-import { checkScreens, sample } from "./renderer";
+import { answers, checkScreens, sample } from "./renderer";
 const now = "2026-10-16T08:00:00Z";
 const base = "/workspace/chats/new";
 const chat = "/workspace/chats/" + MOCK_THREAD_ID;
@@ -453,6 +453,20 @@ for (const mode of ["light", "dark"] as const)
           json: { theme_id: null, first_reply_completed: scene !== "new" },
         }),
       );
+      await page.route("**/api/v1/themes**", (r) => {
+        const route = new URL(r.request().url()).pathname;
+        const root = "/api/v1/themes";
+        if (scene === "chooser") {
+          const data =
+            answers[
+              route === root + "/default" ? root + "/sample-plain" : route
+            ];
+          if (data) return r.fulfill({ json: data });
+        }
+        return route === root
+          ? r.fulfill({ json: { default: null, categories: [] } })
+          : r.fulfill({ status: 404 });
+      });
       await page.goto(address, { waitUntil: "load" });
       await page.addStyleTag({
         content:
@@ -467,6 +481,22 @@ for (const mode of ["light", "dark"] as const)
               : /Options/;
         await pressControl(page, page.getByRole("button", { name }).first());
       }
+      // A server shell can stay still while the client is loading. Wait for
+      // the actual content before measuring its settled position.
+      if (scene === "appearance")
+        await expect(
+          page.getByRole("combobox", { name: "Language" }),
+        ).toBeVisible();
+      if (scene === "connections")
+        await expect(
+          page.getByText("Sample Mail", { exact: true }).first(),
+        ).toBeVisible();
+      if (scene === "proposal")
+        await expect(
+          page.getByText(proposal.success_criteria, { exact: false }).first(),
+        ).toBeVisible();
+      if (scene === "table")
+        await expect(page.getByRole("cell", { name: "Pallets" })).toBeVisible();
       if (scene === "shared-file") {
         await expect(page.locator("#workspace-file-name")).toBeVisible();
       }

@@ -2907,7 +2907,12 @@ export function createZhCN(product: string): Translations {
       appearance: {
         namedTheme: "主题",
         chooseTheme: "选择主题",
-        sameVersions: "这个主题在浅色和深色下看起来相同。",
+        darkOnly: "仅深色",
+        darkExplanation: (name: string) =>
+          `“${name}”是深色主题，没有浅色版本。要使用浅色，请选择其他主题。`,
+        notOffered: "您之前选择的主题已不再提供。",
+        standard: "标准外观",
+        loadFailed: (name: string) => `无法加载“${name}”，请重试。`,
         syncHint:
           "无论在哪里登录，都会使用同一个主题。浅色或深色和语言设置保存在此浏览器中。",
         category: "类别",

@@ -2479,7 +2479,11 @@ export interface Translations {
     appearance: {
       namedTheme: string;
       chooseTheme: string;
-      sameVersions: string;
+      darkOnly: string;
+      darkExplanation: (name: string) => string;
+      notOffered: string;
+      standard: string;
+      loadFailed: (name: string) => string;
       syncHint: string;
       category: string;
       categoryCount: (category: string, count: number) => string;
