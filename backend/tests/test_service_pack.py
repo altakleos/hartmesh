@@ -27,7 +27,7 @@ def test_example_pack_and_digest(pack):
         "product pack: 1 file is not part of the pack",
         "product pack: clients/sample-board.json: guide: missing for a client set up by hand",
     )
-    files = sorted(path for path in pack.rglob("*") if path.suffix in {".json", ".png"})
+    files = sorted(path for path in pack.rglob("*") if path.relative_to(pack).parts[0] in {"pack.json", "services", "clients", "pictures"} and path.suffix in {".json", ".png"})
     digest = hashlib.sha256()
     for path in files:
         digest.update(path.relative_to(pack).as_posix().encode() + b"\x00")

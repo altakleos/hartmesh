@@ -1,0 +1,57 @@
+{
+  "name": {
+    "en": "Sample Contrast",
+    "zh": "示例高对比"
+  },
+  "contrast": "high",
+  "shape": "soft",
+  "cards": "raised",
+  "card-line": "text",
+  "line-width": 2,
+  "message": "outline",
+  "bar-line": "none",
+  "light": {
+    "colours": {
+      "page": "#ffffff",
+      "surface": "#ffffff",
+      "sunken": "#f4f4f4",
+      "bubble": "#ececec",
+      "text": "#000000",
+      "quiet-text": "#333333",
+      "placeholder": "#3d3d3d",
+      "line": "#cfd6df",
+      "control": "#4d4d4d",
+      "action": "#0b2f7a",
+      "on-action": "#ffffff",
+      "action-soft": "#e3ebf8",
+      "ok": "#0b4420",
+      "ok-bg": "#e3f3e8",
+      "warn": "#533500",
+      "warn-bg": "#fbefd5",
+      "bad": "#7a120e",
+      "bad-bg": "#fcebe9"
+    }
+  },
+  "dark": {
+    "colours": {
+      "page": "#000000",
+      "surface": "#000000",
+      "sunken": "#0c0c0c",
+      "bubble": "#1d1d1d",
+      "text": "#ffffff",
+      "quiet-text": "#d8d8d8",
+      "placeholder": "#cfcfcf",
+      "line": "#39414c",
+      "control": "#b0b0b0",
+      "action": "#bcd2ff",
+      "on-action": "#0f1a2e",
+      "action-soft": "#121a28",
+      "ok": "#a9e3ba",
+      "ok-bg": "#0c1a11",
+      "warn": "#f0d09a",
+      "warn-bg": "#1c1608",
+      "bad": "#ffc4bf",
+      "bad-bg": "#210f0e"
+    }
+  }
+}

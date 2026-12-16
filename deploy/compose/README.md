@@ -4953,19 +4953,60 @@ fictional services on `example.com`.
 | `services/<id>.json` | One service's connection settings and optional display information |
 | `clients/<key>.json` | Optional vendor label, setup guide and disconnect notes for a client registration |
 | `pictures/<name>.png` or `.jpg` | Optional picture used by a service |
+| `themes/themes.json` | Optional ordered categories and default theme |
+| `themes/<id>/theme.json` | English and Chinese names, drawing settings, dark palette and optional light palette |
+| `themes/<id>/*.svg` and `*.woff2` | Background artwork and typefaces referenced by that theme |
 
 The pack holds connection definitions. Store client IDs and secrets through
 the existing Connections setup or `cn set-client`. Use stable service IDs,
 client keys and key-field names when editing the catalogue.
 
+The Gateway runs as user 1000. Give that user read access to every file and
+search and read access to each directory. Before upgrading, use the backend
+image pinned by the **incoming** bundle to inspect the replacement offline.
+Set `IMAGE` to the complete image reference under `gateway.image` in its
+`compose.yaml`. From the operator directory, run the following command with
+the old pack in `product` and the candidate in `product.next`. Omit the
+`--previous` option and its argument for a first installation.
+
+```sh
+docker run --rm --network none --user 1000:1000 \
+  --mount "type=bind,src=$PWD,dst=/operator,readonly" \
+  --workdir /app/backend --entrypoint /app/backend/.venv/bin/python \
+  "$IMAGE" -B -m app.connections.pack_report /operator/product.next \
+  --previous /operator/product
+```
+
+This needs neither the Gateway nor its database. Read the output even on a
+successful exit. A bad theme does not fail the command. Each removed theme
+line identifies a choice that will disappear.
+
+The separate theme summary reports `none` when no theme folder exists and
+`unreadable` when the index cannot be used. Either leaves the built-in
+appearance available. A ready index prints the format, revision, digest,
+theme and category counts, omissions, font count, default and problem count.
+The digest covers the index and accepted files. A default needs both light
+and dark palettes. Keep theme IDs stable across revisions.
+
+Check the file and field on each diagnostic. A rejected theme does not affect
+its neighbours or services. A warning can also indicate an ignored setting,
+a simpler drawing, unused files or an unrecognized top-level folder. After
+200 theme diagnostics the report counts the rest. In `cn pack`, the
+`themes.not_offered` counts show up to 20 unavailable choices without
+identifying people. A candidate also lists lost options and how many people
+chose each. An unreadable index, omitted themes, an unavailable default or
+newly lost choices call for attention. Previously retired choices alone do
+not change the verdict.
+
 1. Place the replacement under `operator/product.next/`.
 2. Run `cn pack --candidate /srv/hartmesh/operator/product.next`. Review the
    diagnostics and any stored connections, switches or clients that the new
    catalogue would leave without a service. The check is read-only.
-3. From the operator directory, move `product` to `product.prev` if present
-   and move `product.next` to `product`.
+3. From the operator directory, rename the existing pack by its old revision
+   (for example, `product.fixture-1`). Stop if that destination exists and
+   choose a unique suffix before proceeding. Move `product.next` to `product`.
 4. Run `hm restart gateway` and check the startup log for the new revision
-   and digest. Keep `product.prev` until the new catalogue is verified.
+   and digest. Keep the revision directory until the new catalogue is verified.
 
 The configuration renderer's `--check` output shows the file diagnostics.
 `cn pack` also checks the database. `cn status` and `cn services` include the
@@ -4977,7 +5018,7 @@ unreadable pack also offers no services. **Add by address** remains available. A
 connection settings, or omit an invalid text or picture while keeping the
 service. Other services continue to work. Saved connections to a missing
 service stay in the database and work again when the entry returns. To roll
-back the files, restore `product.prev` and restart the Gateway.
+back the files, move the new directory aside, restore the saved revision as `product` and restart the Gateway.
 
 ### Setting a customer up
 

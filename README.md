@@ -56,6 +56,7 @@ from the same section. Installation operators can supply the
 Services use the pictures, setup instructions and help supplied by the installation’s service catalogue.
 
 Appearance keeps the light or dark choice and language in this browser. Named themes can follow an account across browsers when the catalogue offers more than one. The shipped palette is the current look.
+Operators can [check optional installation themes](deploy/compose/README.md) before an upgrade. Signed-in browsers can read the catalogue at `/api/v1/themes`. This API leaves the current appearance unchanged.
 
 Each workspace page has one main landmark. The workspace navigation landmark
 includes New chat, recent chats and the account menu.

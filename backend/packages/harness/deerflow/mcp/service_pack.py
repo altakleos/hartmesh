@@ -201,7 +201,9 @@ class _PackReader:
         data, _, _ = self.read(relative, 64 * 1024, "larger than 64 KiB")
         try:
             value = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=_invalid_constant)
-        except (UnicodeError, json.JSONDecodeError, RecursionError) as exc:
+        except _Problem:
+            raise
+        except (ValueError, RecursionError) as exc:
             raise _Problem("not valid JSON") from exc
         if not isinstance(value, dict):
             raise _Problem("not a JSON object")
@@ -524,7 +526,13 @@ class _PackReader:
             catalogue = ServiceCatalog([], (), verification=self.verification)
             catalogue.report = PackReport(str(self.root), "unreadable", problems=self.problem_lines())
             return catalogue
-        self.stray += sum(not path.name.startswith(".") and path.name not in _TOP_LEVEL for path in self.root.iterdir())
+        for path in self.root.iterdir():
+            if path.name.startswith(".") or path.name in _TOP_LEVEL or (path.name == "themes" and path.is_dir()):
+                continue
+            if _ID_PATTERN.fullmatch(path.name) and not path.is_symlink() and path.is_dir():
+                self.problem(path.name, "", "not a folder this release reads")
+            else:
+                self.stray += 1
         entries = self.read_entries()
         self.read_clients(entries)
         if self.stray:
@@ -541,7 +549,7 @@ class _PackReader:
 
     def problem_lines(self):
         order = {"": 0, "pack.json": 1, "services": 2, "clients": 3, "pictures": 4}
-        return tuple(text for _, text in sorted(self.problems, key=lambda entry: (order[entry[0].split("/", 1)[0]], entry[0])))
+        return tuple(text for _, text in sorted(self.problems, key=lambda entry: (order.get(entry[0].split("/", 1)[0], 0), entry[0])))
 
 
 class _LinkField:

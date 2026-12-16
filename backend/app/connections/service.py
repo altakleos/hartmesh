@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from sqlalchemy import create_engine, delete, event, func, or_, select, update
+from sqlalchemy import create_engine, delete, event, func, inspect, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import sessionmaker
@@ -24,9 +24,11 @@ from deerflow.config.extensions_config import ExtensionsConfig, read_raw_extensi
 from deerflow.mcp.service_catalog import ServiceEntry, configured_service_catalog
 from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, hosts_changed
 from deerflow.mcp.service_pack import pack_summary
+from deerflow.mcp.theme_pack import load_themes
 from deerflow.persistence.agents.sql import get_sync_sessionmaker
 from deerflow.persistence.json_compat import dumps_json_safe
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow
+from deerflow.persistence.user.model import UserPreferenceRow
 from deerflow.utils.time import coerce_iso
 
 logger = logging.getLogger("app.connections")
@@ -93,6 +95,7 @@ def _key_state(value):
 class ConnectionService:
     def __init__(self, store: ConnectionStore, *, verification: bool, return_address: str | None, secret: str, read_extensions: Callable, owned_engine=None, product_name=None):
         self.catalog = store.catalog
+        self.themes = load_themes(self.catalog.report.source)
         self.store = store
         store.return_address = return_address
         if product_name:
@@ -549,10 +552,21 @@ class ConnectionService:
                 moved.append({"service_id": entry.id, "connections": connections, "client": client})
         return moved
 
+    def _theme_counts(self):
+        if self.store.sessions is None:
+            return Counter()
+        with self.store.transaction() as session:
+            if not inspect(session.connection()).has_table(UserPreferenceRow.__tablename__):
+                return Counter()
+            values = session.scalars(select(UserPreferenceRow.value).where(UserPreferenceRow.key == "theme_id"))
+            return Counter(value for value in values if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", value))
+
     def pack(self, catalogue=None):
         if catalogue is None:
             catalogue = self.catalog
         report = catalogue.report
+        counts = self._theme_counts()
+        themes = self.themes.report(counts) if catalogue is self.catalog else load_themes(report.source).report(counts, self.themes)
         snap = self._snapshot(operator=True)
         orphans = self._pack_orphans(catalogue, snap)
         moved = self._pack_moved(catalogue, snap)
@@ -570,13 +584,17 @@ class ConnectionService:
             "orphans": orphans,
             "moved": moved,
             "name_taken": [{"service_id": entry.id, "by": name} for entry in sorted(catalogue.valid_entries(), key=lambda item: item.id) for name in (entry.id, "my_" + entry.id) if name in names],
-            "verdict": "attention" if report.left_out or moved or any(sum(row["connections"].values()) for row in orphans) else "clean",
+            "themes": themes,
+            "verdict": "attention" if themes["verdict"] == "attention" or report.left_out or moved or any(sum(row["connections"].values()) for row in orphans) else "clean",
         }
 
     def startup(self):
         logger.info("connections: %s", pack_summary(self.catalog))
         for problem in self.catalog.report.problems:
             logger.warning("connections: %s", problem)
+        logger.info("connections: %s", self.themes.summary())
+        for line in self.themes.problems:
+            logger.warning("connections: %s", line)
         bound_connections, bound_clients = self.store.bind_legacy_credentials()
         changed = self.store.sweep()
         if bound_connections or bound_clients:

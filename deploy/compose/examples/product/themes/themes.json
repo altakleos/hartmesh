@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "default": "sample-plain",
+  "categories": [
+    {
+      "id": "everyday",
+      "name": {
+        "en": "Everyday",
+        "zh": "日常"
+      },
+      "themes": [
+        "sample-plain",
+        "sample-full",
+        "sample-night"
+      ]
+    },
+    {
+      "id": "contrast",
+      "name": {
+        "en": "High contrast",
+        "zh": "高对比度"
+      },
+      "themes": [
+        "sample-contrast"
+      ]
+    }
+  ]
+}

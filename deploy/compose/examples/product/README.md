@@ -8,7 +8,7 @@ This example pack uses eight fictional services on `example.com`. Copy the direc
 cn pack --candidate /srv/hartmesh/operator/product.next
 ```
 
-The summary line, where `<digest>` is twelve characters that change with any byte of the pack's files:
+The summary line, where `<digest>` is twelve characters that change with any byte of the service files:
 
 ```
 product pack at /srv/hartmesh/operator/product.next: format 1, revision fixture-1, sha256 <digest>; 8 services: 1 offered, 7 awaiting test, 0 left out; 2 guides; 1 picture; 2 problems
@@ -30,6 +30,13 @@ With `HARTMESH_CONNECTION_VERIFY=on` on a verification installation, the same tw
 ```
 product pack at /srv/hartmesh/operator/product.next: format 1, revision fixture-1, sha256 <digest>; 8 services: 8 offered (7 untested, VERIFICATION MODE), 0 left out; 2 guides; 2 pictures; 2 problems
 ```
+
+## Theme examples
+
+`themes/` supplies four sample records, including a dark-only option,
+a high-contrast palette and a theme with a font and drawings. The theme
+summary for this directory ends in `4 themes in 2 categories, 0 left out; 1 font; default sample-plain; 0 problems`.
+Changing a theme leaves the service digest intact.
 
 ## What each file covers
 
