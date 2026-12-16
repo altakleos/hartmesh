@@ -481,6 +481,22 @@ for (const mode of ["light", "dark"] as const)
               : /Options/;
         await pressControl(page, page.getByRole("button", { name }).first());
       }
+      // A server shell can stay still while the client is loading. Wait for
+      // the actual content before measuring its settled position.
+      if (scene === "appearance")
+        await expect(
+          page.getByRole("combobox", { name: "Language" }),
+        ).toBeVisible();
+      if (scene === "connections")
+        await expect(
+          page.getByText("Sample Mail", { exact: true }).first(),
+        ).toBeVisible();
+      if (scene === "proposal")
+        await expect(
+          page.getByText(proposal.success_criteria, { exact: false }).first(),
+        ).toBeVisible();
+      if (scene === "table")
+        await expect(page.getByRole("cell", { name: "Pallets" })).toBeVisible();
       if (scene === "shared-file") {
         await expect(page.locator("#workspace-file-name")).toBeVisible();
       }
