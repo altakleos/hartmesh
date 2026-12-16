@@ -8,6 +8,7 @@ rs.mock("@/core/features", () => ({
     state.admin ? { administrator: true, providerLabel: "Sample Host" } : {},
   useStorage: () => ({ reason: null }),
 }));
+rs.mock("@/core/agent-instances/agent-files", { spy: true });
 rs.mock("@/core/attention/api", () => ({
   respond: rs.fn(),
   markRead: rs.fn(async () => undefined),
@@ -59,6 +60,7 @@ rs.mock("@/core/agent-instances/api", () => ({
 rs.mock("@/core/file-areas/workspace-folder", { spy: true });
 import { WorkPanel } from "@/components/workspace/instances/work-panel";
 import { readAssignmentView } from "@/core/agent-instances/addresses";
+import * as transfers from "@/core/agent-instances/agent-files";
 import * as api from "@/core/agent-instances/api";
 import { pausedRefusal } from "@/core/agent-instances/refusals";
 import type { SynthDetail } from "@/core/agent-instances/synths";
@@ -1219,9 +1221,11 @@ it("keeps text, focus and files across a replacement, clears the choice and send
     truncated: false,
   } as Awaited<ReturnType<typeof readAgentFolder>>);
   await press("Add a file");
+  await press("From Nova’s files");
   await press("manual.md");
   await screen.findByRole("button", { name: "Remove manual.md" });
   await press("Add a file");
+  await press("From Nova’s files");
   await screen.findByText(/Already added/);
   fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   await waitFor(() =>
@@ -1482,6 +1486,7 @@ it("sends changes to an older report without starting on a paused synth", async 
   await open();
   await press("Request changes");
   await screen.findByText("This sends your request and starts nothing.");
+  expect(screen.queryByRole("button", { name: "Add a file" })).toBeNull();
   const field = screen.getByLabelText("What should change?");
   fireEvent.change(field, { target: { value: "Count again" } });
   fireEvent.click(screen.getByRole("button", { name: "Request changes" }));
@@ -1575,3 +1580,96 @@ it.each([0, 4])(
     );
   },
 );
+
+it("keeps one source for a repeated library receipt and submits its saved path", async () => {
+  await answering();
+  const put = rs.mocked(transfers.putAgentFile).mockResolvedValue({
+    path: "delivery (2).txt",
+    size: 1,
+    sha256: "9".repeat(64),
+    deduplicated: true,
+  });
+  for (let i = 0; i < 2; i++) {
+    await press("Add a file");
+    await screen.findByRole("button", {
+      name: /From this (phone|computer) It is saved in this synth’s files, where everyone it is shared with can open it/,
+    });
+    fireEvent.change(document.querySelector("input[type=file]")!, {
+      target: { files: [new File(["x"], "delivery.txt")] },
+    });
+    await screen.findByText("Saved as delivery (2).txt");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  }
+  expect(
+    screen.getAllByRole("button", { name: "Remove delivery (2).txt" }),
+  ).toHaveLength(1);
+  expect(
+    screen.getByText("Saved as delivery (2).txt").getAttribute("role"),
+  ).toBe("status");
+  expect(put).toHaveBeenCalledTimes(2);
+  rs.mocked(attention.respond).mockRejectedValueOnce(
+    new api.InstanceApiError(403, "refused"),
+  );
+  await press("Save only");
+  await waitFor(() => expect(attention.respond).toHaveBeenCalledTimes(1));
+  expect(rs.mocked(attention.respond).mock.calls[0]![1].sources).toEqual([
+    {
+      kind: "space_file",
+      space_id: instance.home_id,
+      path: "library/delivery (2).txt",
+    },
+  ]);
+});
+it("announces a failed transfer without announcing every progress update", async () => {
+  await answering();
+  let reject!: (e: Error) => void;
+  rs.mocked(transfers.putAgentFile).mockImplementationOnce(
+    (_id, _path, _bytes, _operation, options) => {
+      options?.onProgress?.(47);
+      return new Promise((_, fail) => {
+        reject = fail;
+      });
+    },
+  );
+  await press("Add a file");
+  fireEvent.change(document.querySelector("input[type=file]")!, {
+    target: { files: [new File(["x"], "parcel.txt")] },
+  });
+  const progress = await screen.findByText("Uploading… 47%");
+  expect(progress.closest('[role="status"],[aria-live]')).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Remove parcel.txt" }),
+  ).toBeDefined();
+  act(() =>
+    reject(new api.InstanceApiError(503, "private", "file-write-failed")),
+  );
+  const message = await screen.findByText(
+    "parcel.txt could not be saved. Try again.",
+  );
+  expect(message.closest('[role="alert"]')).not.toBeNull();
+});
+it("keeps device files out of assignment creation, decisions and explanations", async () => {
+  const view = show();
+  await press("New assignment");
+  await press("Add a file");
+  await screen.findByRole("dialog", { name: "Nova’s files" });
+  expect(document.querySelector("input[type=file]")).toBeNull();
+  view.unmount();
+  current(record({}));
+  const edit = show();
+  await open();
+  await press("Edit…");
+  await press("Add a file");
+  await screen.findByRole("dialog", { name: "Nova’s files" });
+  expect(document.querySelector("input[type=file]")).toBeNull();
+  edit.unmount();
+  const decision = await answering({}, {}, "decision");
+  expect(screen.queryByRole("button", { name: "Add a file" })).toBeNull();
+  decision.unmount();
+  await answering();
+  await press("I can’t answer");
+  expect(
+    screen.getByRole("dialog").querySelector("input[type=file]"),
+  ).toBeNull();
+  expect(screen.queryByRole("button", { name: "Add a file" })).toBeNull();
+});

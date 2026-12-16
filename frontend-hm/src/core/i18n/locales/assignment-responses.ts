@@ -1,6 +1,18 @@
 import type { Locale } from "../locale";
 
 const en = {
+  back: "Back",
+  phone: "From this phone",
+  computer: "From this computer",
+  library: (name: string) => `From ${name}’s files`,
+  saveHere: "It is saved in this synth’s files",
+  saveShared:
+    "It is saved in this synth’s files, where everyone it is shared with can open it",
+  pausedFiles: (name: string, owner: boolean) =>
+    owner
+      ? `${name} is paused, so nobody can change its files. Resume it on the Settings tab.`
+      : `${name} is paused, so nobody can change its files.`,
+
   choose: "Choose one",
   answer: "Your answer",
   extra: "Add something (you can leave it empty)",
@@ -63,6 +75,18 @@ const en = {
   tooLong: "Keep the decision and note together within 4,096 characters.",
 };
 const zh: typeof en = {
+  back: "返回",
+  phone: "从这部手机",
+  computer: "从这台电脑",
+  library: (name: string) => `从${name}的文件中选择`,
+  saveHere: "文件将保存到此 Synth 的文件中",
+  saveShared:
+    "文件将保存到此 Synth 的文件中，所有可以使用该 Synth 的人都能打开它",
+  pausedFiles: (name: string, owner: boolean) =>
+    owner
+      ? `${name}已暂停，任何人都无法更改其文件。请在“设置”选项卡中恢复运行。`
+      : `${name}已暂停，任何人都无法更改其文件。`,
+
   choose: "请选择一项",
   answer: "您的回答",
   extra: "补充说明（可留空）",

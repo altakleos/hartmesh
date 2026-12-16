@@ -118,7 +118,7 @@ export async function prepareAttention(page: Page, count = 4) {
             id: "e".repeat(32),
             actor_id: "default",
             request_revision: 1,
-            sources: [],
+            sources: body.sources ?? [],
             created_at: row.updated_at,
           });
           row.state = "answered";

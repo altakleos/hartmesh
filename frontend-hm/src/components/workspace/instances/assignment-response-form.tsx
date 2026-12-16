@@ -1,6 +1,6 @@
 "use client";
-import { TriangleAlert, X } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { TriangleAlert } from "lucide-react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -15,18 +15,14 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
-import {
-  operationID,
-  type WorkCommand,
-  type WorkSource,
-} from "@/core/agent-instances/api";
+import { operationID, type WorkCommand } from "@/core/agent-instances/api";
 import type { InputRequest, InputResponse } from "@/core/attention/api";
 import { useI18n } from "@/core/i18n/hooks";
 import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
 import { assignmentResponses } from "@/core/i18n/locales/assignment-responses";
 import { useIsMobile } from "@/hooks/use-mobile";
 
-import { AssignmentFilePicker } from "./assignment-file-picker";
+import { AnswerFiles, useAnswerFiles } from "./answer-files";
 import type { Act, Submission, useSubmission } from "./assignment-submission";
 import {
   activationBlock,
@@ -94,7 +90,12 @@ export function AssignmentResponseForm({
     decision && !choices.length ? -1 : null,
   );
   const [note, setNote] = useState("");
-  const [files, setFiles] = useState<WorkSource[]>([]);
+  const files = useAnswerFiles(activation);
+  const [queued, setQueued] = useState<{
+    resume: boolean;
+    identity: string;
+    revision: number;
+  } | null>(null);
   const [ack, setAck] = useState<number>();
   const checked = ack === record.revision;
   const [open, setOpen] = useState(false);
@@ -109,10 +110,11 @@ export function AssignmentResponseForm({
   const why = useRef<HTMLTextAreaElement>(null);
   const noteField = useRef<HTMLTextAreaElement>(null);
   const { sending, retry, failure } = submission;
-  const locked = !!sending || !!retry || activation.disabled;
+  const locked = !!queued || !!sending || !!retry || activation.disabled;
   if (previous !== identity) {
     setPrevious(identity);
-    if (info && (text || choice !== null || files.length)) setChanged(true);
+    if (info && (text || choice !== null || files.attachments.length))
+      setChanged(true);
     setChoice(decision && !choices.length ? -1 : null);
   }
   useEffect(() => {
@@ -140,18 +142,23 @@ export function AssignmentResponseForm({
       writeDraft(draftKey);
       setText("");
       setChoice(null);
-      setFiles([]);
+      files.clear();
       setChanged(false);
     }
   }
-  function save(act: Act, resume = false) {
-    if (locked || refreshing) return;
+  function save(act: Act, resume = false, deferred = false) {
+    if ((locked && !deferred) || refreshing) return;
+    if (act === "answer" && files.pending) {
+      if (files.failed) files.focusFailure();
+      else setQueued({ resume, identity, revision: request!.request_revision });
+      return;
+    }
     const extra = reason.trim();
     const words = text.trim();
     const picked = choice !== null ? choices[choice] : undefined;
     const statement = choice === -1 ? words : picked;
     const full = [statement, note.trim()].filter(Boolean).join("\n\n");
-    if (act === "answer" && !words && !picked && !files.length)
+    if (act === "answer" && !words && !picked && !files.attachments.length)
       return missing(
         choices.length ? copy.emptyChoices : copy.empty,
         field.current,
@@ -187,7 +194,7 @@ export function AssignmentResponseForm({
                 disposition: "supplied",
                 text: words || undefined,
                 choice: picked,
-                sources: files,
+                sources: files.sources,
               }),
         },
       };
@@ -228,6 +235,28 @@ export function AssignmentResponseForm({
     }
     void submission.submit(action, clear);
   }
+  const finishUpload = useEffectEvent(() => {
+    if (!queued) return;
+    if (
+      queued.identity !== identity ||
+      queued.revision !== request?.request_revision ||
+      submission.stale
+    ) {
+      setQueued(null);
+      return;
+    }
+    if ((files.pending || refreshing) && !files.failed) return;
+    setQueued(null);
+    if (files.failed) {
+      files.focusFailure();
+      return;
+    }
+    if (!sending && !retry && !activation.disabled && !refreshing)
+      save("answer", queued.resume, true);
+  });
+  useEffect(() => {
+    if (queued) finishUpload();
+  });
   const error = invalid && (
     <p
       role="alert"
@@ -270,7 +299,9 @@ export function AssignmentResponseForm({
     </Button>
   );
   function button(act: Act, label: string, resume = false, secondary = false) {
-    const waiting = sending?.act === act && sending.resume === resume;
+    const waiting =
+      (sending?.act === act && sending.resume === resume) ||
+      (act === "answer" && queued?.resume === resume);
     return (
       <Button
         className="h-auto min-w-0 flex-auto px-2 font-semibold whitespace-normal md:flex-none md:px-4"
@@ -527,37 +558,12 @@ export function AssignmentResponseForm({
         </label>
       )}
       {!open && error}
-      {!!files.length && (
-        <ul aria-label={copy.files}>
-          {files.map((file, index) => {
-            const filename = file.path.split("/").at(-1)!;
-            return (
-              <li
-                key={file.path}
-                className="flex items-center justify-between gap-2"
-              >
-                {filename}
-                <Button
-                  disabled={locked}
-                  variant="ghost"
-                  aria-label={pages.removeFile(filename)}
-                  onClick={() => setFiles(files.filter((_, i) => i !== index))}
-                >
-                  <X aria-hidden />
-                </Button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {info && request && !locked && files.length < 16 && (
-        <AssignmentFilePicker
-          instance={instance}
-          selected={files}
-          add={(file) => {
-            setFiles([...files, file]);
-            setInvalid("");
-          }}
+      {info && request && (
+        <AnswerFiles
+          activation={activation}
+          files={files}
+          locked={locked}
+          added={() => setInvalid("")}
         />
       )}
       {restriction}
