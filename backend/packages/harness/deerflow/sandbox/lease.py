@@ -14,8 +14,9 @@ import logging
 import threading
 import uuid
 from collections.abc import Callable, Iterator, MutableMapping
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
@@ -45,6 +46,15 @@ SANDBOX_SERVER_OWNED_CONTEXT_KEYS = frozenset(
         SANDBOX_COMMAND_SCOPE_CONTEXT_KEY,
     }
 )
+
+
+# A release may wait on a serializer held by an acquisition that itself
+# needs a default worker. Keep that pool available even on a one-worker loop.
+_release_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="sandbox-release")
+
+
+async def _release_off_loop(release: Callable[..., None], *args: Any) -> None:
+    await asyncio.wrap_future(_release_pool.submit(copy_context().run, release, *args))
 
 
 async def _drain_task_after_cancellation[T](task: asyncio.Task[T]) -> T:
@@ -954,7 +964,7 @@ class SandboxLeaseManager:
 
     async def release_async(self, owner_id: str) -> None:
         """Release a lease without blocking the caller's event loop."""
-        release_task = asyncio.create_task(asyncio.to_thread(self.release, owner_id))
+        release_task = asyncio.create_task(_release_off_loop(self.release, owner_id))
         try:
             await asyncio.shield(release_task)
         except asyncio.CancelledError as cancellation:

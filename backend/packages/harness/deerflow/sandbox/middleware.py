@@ -40,7 +40,7 @@ from deerflow.sandbox.overwrite import unwrap_sandbox
 from deerflow.sandbox.prewarm import close_sandbox_prewarm, start_sandbox_prewarm
 from deerflow.sandbox.sandbox_provider import get_initialized_execution_provider
 from deerflow.sandbox.skill_view import DEFERRED_SKILL_VIEW_KEY, SHARED_THREAD_SKILL_VIEW_KEY, DeferredSkillView
-from deerflow.sandbox.tool_lease import ensure_agent_lease_owner, sandbox_tool_lease_scope, sandbox_tool_lease_scope_async
+from deerflow.sandbox.tool_lease import agent_lease_manager, ensure_agent_lease_owner, sandbox_tool_lease_scope, sandbox_tool_lease_scope_async
 from deerflow.utils.file_io import await_drained
 
 if TYPE_CHECKING:
@@ -349,7 +349,7 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
                 raise SandboxRuntimeError("Eager sandbox acquisition requires a mutable run context")
             sandbox_id = provider.acquire(thread_id, user_id=user_id)
         else:
-            sandbox_id = get_sandbox_lease_manager(provider).acquire(
+            sandbox_id = agent_lease_manager(provider, owner_id).acquire(
                 owner_id,
                 thread_id,
                 user_id=user_id,
@@ -370,7 +370,7 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
                 raise SandboxRuntimeError("Eager sandbox acquisition requires a mutable run context")
             sandbox_id = await provider.acquire_async(thread_id, user_id=user_id)
         else:
-            sandbox_id = await get_sandbox_lease_manager(provider).acquire_async(
+            sandbox_id = await agent_lease_manager(provider, owner_id).acquire_async(
                 owner_id,
                 thread_id,
                 user_id=user_id,
@@ -394,7 +394,7 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
         sandbox_id = sandbox.get("sandbox_id")
         if isinstance(sandbox_id, str):
             provider = get_sandbox_provider()
-            sandbox_id = get_sandbox_lease_manager(provider).reuse_or_acquire(
+            sandbox_id = agent_lease_manager(provider, owner_id).reuse_or_acquire(
                 owner_id,
                 sandbox_id,
                 thread_id=thread_id,
@@ -419,7 +419,7 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
         sandbox_id = sandbox.get("sandbox_id")
         if isinstance(sandbox_id, str):
             provider = get_sandbox_provider()
-            sandbox_id = await get_sandbox_lease_manager(provider).reuse_or_acquire_async(
+            sandbox_id = await agent_lease_manager(provider, owner_id).reuse_or_acquire_async(
                 owner_id,
                 sandbox_id,
                 thread_id=thread_id,

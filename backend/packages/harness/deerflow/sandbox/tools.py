@@ -74,7 +74,7 @@ from deerflow.sandbox.sandbox_provider import SandboxProvider, get_sandbox_provi
 from deerflow.sandbox.search import GrepMatch, normalize_sandbox_path
 from deerflow.sandbox.security import LOCAL_HOST_BASH_DISABLED_MESSAGE, is_host_bash_allowed
 from deerflow.sandbox.skill_view import DEFERRED_SKILL_VIEW_KEY, DeferredSkillView
-from deerflow.sandbox.tool_lease import record_tool_client, tool_admission, tool_lease_owner, tool_owns_binding
+from deerflow.sandbox.tool_lease import record_tool_client, tool_admission, tool_lease_owner, tool_owns_binding, tool_skill_view
 from deerflow.sandbox.tool_metadata import tag_sandbox_tool
 from deerflow.tools.presentation import with_presentation
 from deerflow.tools.types import Runtime
@@ -2352,7 +2352,7 @@ def _deferred_skill_view(runtime: Runtime) -> DeferredSkillView | None:
         return None
     if view.scope != _resolve_runtime_thread_id(runtime) or view.user_id != resolve_runtime_user_id(runtime) or view.owner_id != sandbox_lease_owner(runtime.context):
         raise SandboxRuntimeError("The isolated sandbox scope does not match the execution")
-    return view
+    return tool_skill_view(runtime, view)
 
 
 def _check_chat_tool_candidate(provider, token, sandbox):

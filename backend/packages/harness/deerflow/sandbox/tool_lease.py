@@ -19,7 +19,7 @@ from langgraph._internal._constants import CONFIG_KEY_CALL
 from langgraph.config import get_config
 
 from deerflow.sandbox.exceptions import SandboxRuntimeError
-from deerflow.sandbox.lease import SANDBOX_LEASE_OWNER_CONTEXT_KEY, SandboxLeaseManager, _abort_sandbox_commands, ensure_sandbox_lease_owner, get_sandbox_lease_manager, sandbox_lease_owner
+from deerflow.sandbox.lease import SANDBOX_LEASE_OWNER_CONTEXT_KEY, SandboxLeaseManager, _abort_sandbox_commands, _release_off_loop, ensure_sandbox_lease_owner, get_sandbox_lease_manager, sandbox_lease_owner
 from deerflow.sandbox.sandbox import SANDBOX_COMMAND_CALL
 from deerflow.sandbox.sandbox_provider import get_initialized_execution_provider
 from deerflow.sandbox.skill_view import DEFERRED_SKILL_VIEW_KEY, DeferredSkillView
@@ -28,6 +28,11 @@ from deerflow.utils.file_io import await_drained
 if TYPE_CHECKING:
     from deerflow.sandbox.sandbox import Sandbox
     from deerflow.sandbox.sandbox_provider import SandboxProvider
+
+
+# LangSmith finalizes a cancelled tool on the loop's default executor.
+# A still-running tool-end callback must not occupy its last worker.
+_callback_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="sandbox-callback")
 
 
 class _DirectOwnerId(str):
@@ -70,7 +75,7 @@ class _LeaseOwner:
 
     async def drop_async(self) -> None:
         if self._last_holder():
-            await await_drained(asyncio.to_thread(self._release))
+            await await_drained(_release_off_loop(self._release))
 
 
 _owner_lock = threading.Lock()
@@ -120,13 +125,31 @@ def ensure_agent_lease_owner(context: Any) -> str | None:
         return owner_id
 
 
+def agent_lease_manager(provider: SandboxProvider, owner_id: str) -> SandboxLeaseManager:
+    """Register the actual manager for eager acquisitions before the first tool."""
+    manager = get_sandbox_lease_manager(provider)
+    if isinstance(owner_id, _DirectOwnerId) and not owner_id.finished:
+        stack = _graph_stack(get_config())
+        with _owner_lock:
+            owner = _graph_owners.get(stack) if stack is not None else None
+            if owner is None or owner.owner_id != owner_id:
+                raise SandboxRuntimeError("A direct graph invocation needs its own mutable context")
+            owner.managers.add(manager)
+    return manager
+
+
 def _hold_owner(runtime: Any) -> _LeaseOwner | None:
     # Keep a separate hold per tool in case the stack starts unwinding
     # before the executor has drained.
     context = getattr(runtime, "context", None)
     stack = _graph_stack(getattr(runtime, "config", None) or {})
     if stack is None:
-        return None if sandbox_lease_owner(context) else _LeaseOwner()
+        existing = sandbox_lease_owner(context)
+        if isinstance(existing, _DirectOwnerId) and existing.finished:
+            # Standalone middleware may receive a completed graph's context.
+            # Keep the caller's snapshot intact and own this invocation locally.
+            return _LeaseOwner()
+        return None if existing else _LeaseOwner()
     with _owner_lock:
         existing = sandbox_lease_owner(context)
         owner = _graph_owners.get(stack)
@@ -161,6 +184,8 @@ class _ToolLease:
     lock: threading.Lock = field(default_factory=threading.Lock)
     clients: dict[tuple[int, str], Sandbox] = field(default_factory=dict)
     workers: set[Future[None]] = field(default_factory=set)
+    waiting: set[_ExecutorWorker] = field(default_factory=set)
+    skill_view: DeferredSkillView | None = None
     admissions: set[Future[None]] = field(default_factory=set)
     closed: bool = False
     borrower_id: str = field(default_factory=lambda: f"borrow:{uuid.uuid4()}")
@@ -176,7 +201,7 @@ class _ToolLease:
     async def drop_async(self) -> None:
         assert self.owner is not None
         if self.borrowed:
-            await await_drained(asyncio.to_thread(self.drop))
+            await await_drained(_release_off_loop(self.drop))
         else:
             await self.owner.drop_async()
 
@@ -238,9 +263,24 @@ def tool_admission(runtime: Any) -> Iterator[None]:
 def tool_lease_owner(runtime: Any, provider: SandboxProvider) -> str | None:
     owner = sandbox_lease_owner(runtime.context)
     lease = _lease.get()
-    if lease is not None and lease.owner is not None and lease.runtime is runtime and getattr(provider, "requires_instance_bound_leases", False) is True:
-        return lease.bind(provider)
+    if lease is not None and lease.owner is not None and lease.runtime is runtime:
+        # Graph-created IDs have no outer cleanup on model failure or stream
+        # close. A standalone invocation reusing a finished ID also needs its
+        # own cleanup. Both apply to local and remote providers alike.
+        if isinstance(owner, _DirectOwnerId) or getattr(provider, "requires_instance_bound_leases", False) is True:
+            return lease.bind(provider)
     return owner
+
+
+def tool_skill_view(runtime: Any, view: DeferredSkillView) -> DeferredSkillView:
+    """Use the standalone holder for a finished graph's isolated skill view."""
+    lease = _lease.get()
+    if lease is None or lease.runtime is not runtime or lease.owner is None or not isinstance(view.owner_id, _DirectOwnerId) or not view.owner_id.finished:
+        return view
+    with lease.lock:
+        if lease.skill_view is None:
+            lease.skill_view = view.for_owner(lease.owner.owner_id)
+        return lease.skill_view
 
 
 def tool_owns_binding(provider: SandboxProvider, owner_id: str | None) -> bool:
@@ -256,14 +296,24 @@ def tool_owns_binding(provider: SandboxProvider, owner_id: str | None) -> bool:
 def record_tool_client(runtime: Any, provider: SandboxProvider, sandbox: Sandbox) -> Sandbox:
     """Keep the admitted producer, even if its logical ID is later reused."""
     lease = _lease.get()
-    if lease is not None and lease.runtime is runtime and getattr(provider, "requires_instance_bound_leases", False) is True:
+    if lease is None or lease.runtime is not runtime:
+        return sandbox
+    exact = getattr(provider, "requires_instance_bound_leases", False) is True
+    # Every client this scope can release must drain its workers. Only
+    # instance-bound providers additionally pin a specific borrowed client.
+    if exact or (lease.owner is not None and tool_owns_binding(provider, lease.owner.owner_id)):
         with lease.lock:
             if lease.closed:
                 raise SandboxRuntimeError("Sandbox tool call has already finished")
-            if lease.owner is not None:
+            if exact and lease.owner is not None:
                 manager = get_sandbox_lease_manager(provider)
                 manager.borrow_for_tool(lease.owner.owner_id, lease.borrower_id, sandbox)
                 lease.borrowed.add(manager)
+            # A worker may be waiting for its first client on a queue.
+            # Enroll it before publishing that client to the tool.
+            for worker in lease.waiting:
+                worker.track()
+            lease.waiting.clear()
             lease.clients[id(provider), sandbox.id] = sandbox
     return sandbox
 
@@ -278,7 +328,7 @@ def sandbox_for_tool_result(runtime: Any, provider: SandboxProvider, sandbox_id:
     return None
 
 
-@dataclass(slots=True)
+@dataclass(slots=True, eq=False)
 class _ExecutorWorker:
     lease: _ToolLease
     terminal_callback: bool
@@ -294,20 +344,25 @@ class _ExecutorWorker:
         # A coroutine can hand a previously acquired client to a worker
         # without calling bind() again inside that thread.
         with self.lease.lock:
-            if self.lease.clients and not self.terminal_callback:
-                if self.lease.closed:
-                    raise SandboxRuntimeError("Sandbox tool call has already finished")
-                self.track()
+            if not self.terminal_callback:
+                if self.lease.clients:
+                    if self.lease.closed:
+                        raise SandboxRuntimeError("Sandbox tool call has already finished")
+                    self.track()
+                else:
+                    self.lease.waiting.add(self)
         previous = getattr(_running_worker, "current", None)
         _running_worker.current = self
         try:
             return function(*args)
         finally:
             _running_worker.current = previous
+            with self.lease.lock:
+                self.lease.waiting.discard(self)
+                if self.finished is not None:
+                    self.lease.workers.discard(self.finished)
             if self.finished is not None:
                 self.finished.set_result(None)
-                with self.lease.lock:
-                    self.lease.workers.discard(self.finished)
 
 
 # LangChain itself copies ContextVars inside the submitted callable. Use a
@@ -351,7 +406,10 @@ class _ExecutorSubmissions:
         # Bare run_in_executor does not propagate the submitting context.
         # Keep the original authorization, lease and command scope in this
         # task's thread work even when the tool supplies no context wrapper.
-        return self.submit(executor, _ExecutorWorker(lease, _in_terminal_callback()).run, copy_context().run, func, *args)
+        terminal = _in_terminal_callback()
+        if terminal and executor is None:
+            executor = _callback_pool
+        return self.submit(executor, _ExecutorWorker(lease, terminal).run, copy_context().run, func, *args)
 
 
 @contextmanager

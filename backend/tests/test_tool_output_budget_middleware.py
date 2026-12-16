@@ -1992,6 +1992,95 @@ class TestToolOutputBlobRestore:
             assert restored.read_bytes() == data
 
     @_needs_symlinks
+    @pytest.mark.parametrize("dir_fd", [True, False], ids=["dir-fd", "path-fallback"])
+    @pytest.mark.parametrize("store", ["disabled", "fails", "returns-other-bytes"])
+    def test_failed_restore_removes_only_a_planted_final_link(self, monkeypatch, tmp_path, dir_fd, store):
+        from deerflow.agents.middlewares import tool_output_budget_middleware as mod
+
+        if not dir_fd:
+            monkeypatch.setattr(mod, "_STORAGE_DIR_FD", False)
+        target = tmp_path / "host-copy"
+        target.write_bytes(b"private")
+        storage = tmp_path / ".tool-results"
+        storage.mkdir()
+        planted = storage / "remote_executor-tc-1.txt"
+        planted.symlink_to(target)
+        request, _ = self._request(tmp_path, b"expected")
+
+        class SharedStore:
+            def get_bytes(self, requested: BlobRef) -> bytes:
+                if store == "fails":
+                    raise BlobReadError("unavailable")
+                return b"other bytes"
+
+        monkeypatch.setattr(mod, "get_blob_store_if_enabled", lambda: None if store == "disabled" else SharedStore())
+        ToolOutputBudgetMiddleware().wrap_model_call(request, lambda prepared: [])
+        assert target.read_bytes() == b"private"
+        assert not os.path.lexists(planted)
+
+    @_needs_symlinks
+    @pytest.mark.parametrize("dir_fd", [True, False], ids=["dir-fd", "path-fallback"])
+    @pytest.mark.parametrize("linked", [True, False], ids=["link", "wrong-output"])
+    def test_failed_recovery_preserves_concurrent_publication(self, monkeypatch, tmp_path, dir_fd, linked):
+        from deerflow.agents.middlewares import tool_output_budget_middleware as mod
+
+        if not dir_fd:
+            monkeypatch.setattr(mod, "_STORAGE_DIR_FD", False)
+        storage = tmp_path / ".tool-results"
+        storage.mkdir()
+        data = "verified content"
+        tool = dict(tool_name="remote_executor", tool_call_id="tc-1", content=data)
+        name = mod._build_externalized_filename(**tool)
+        output = storage / name
+        target = tmp_path / "host-copy"
+        target.write_bytes(b"private")
+        if linked:
+            output.symlink_to(target)
+        else:
+            output.write_bytes(b"other content")
+        path = f"/mnt/user-data/outputs/.tool-results/{name}"
+        request, _ = self._request(tmp_path, data.encode(), virtual_path=path)
+
+        class SlowStore:
+            def get_bytes(self, requested: BlobRef) -> bytes:
+                assert mod._externalize(**tool, outputs_path=str(tmp_path), storage_subdir=storage.name) == path
+                raise BlobReadError("unavailable")
+
+        monkeypatch.setattr(mod, "get_blob_store_if_enabled", lambda: SlowStore())
+        ToolOutputBudgetMiddleware().wrap_model_call(request, lambda prepared: [])
+        assert target.read_bytes() == b"private"
+        assert not output.is_symlink()
+        assert output.read_bytes() == data.encode()
+
+    @_needs_symlinks
+    @pytest.mark.parametrize("succeeds", [False, True])
+    def test_fallback_rechecks_directory_before_recovery_or_link_cleanup(self, monkeypatch, tmp_path, succeeds):
+        from deerflow.agents.middlewares import tool_output_budget_middleware as mod
+
+        monkeypatch.setattr(mod, "_STORAGE_DIR_FD", False)
+        data = b"restored output"
+        storage = tmp_path / "outputs" / ".tool-results"
+        storage.mkdir(parents=True)
+        target = tmp_path / "host-dir"
+        target.mkdir()
+        victim = target / "remote_executor-tc-1.txt"
+        victim.write_bytes(b"host file")
+        (storage / victim.name).symlink_to(victim)
+        request, _ = self._request(tmp_path / "outputs", data)
+
+        class SwappingStore:
+            def get_bytes(self, requested: BlobRef) -> bytes:
+                _swap_storage_dir_for_link(storage, target)
+                if not succeeds:
+                    raise BlobReadError("unavailable")
+                return data
+
+        monkeypatch.setattr(mod, "get_blob_store_if_enabled", lambda: SwappingStore())
+        ToolOutputBudgetMiddleware().wrap_model_call(request, lambda prepared: [])
+        assert victim.read_bytes() == b"host file"
+        assert list(target.iterdir()) == [victim]
+
+    @_needs_symlinks
     @pytest.mark.parametrize("store", ["fails", "returns-other-bytes", "succeeds"])
     def test_restore_stays_in_the_inspected_directory(self, monkeypatch, tmp_path, store):
         """A link swapped in while the blob is read redirects neither cleanup nor the write."""
@@ -2165,7 +2254,8 @@ class TestToolOutputBlobRestore:
 
         assert destination.read_bytes() == data
 
-    def test_wrong_size_local_file_skips_read_before_restore(self, monkeypatch, tmp_path):
+    @pytest.mark.parametrize("available", [False, True])
+    def test_wrong_size_local_file_skips_read_before_restore(self, monkeypatch, tmp_path, available):
         from deerflow.agents.middlewares import tool_output_budget_middleware as mod
 
         data = b"restored shared output"
@@ -2173,23 +2263,23 @@ class TestToolOutputBlobRestore:
         destination = tmp_path / ".tool-results" / "remote_executor-tc-1.txt"
         destination.parent.mkdir()
         destination.write_bytes(b"wrong size")
-        builtin_open = open
 
-        def fail_if_stale_file_is_read(file, mode="r", *args, **kwargs):
-            if os.fspath(file) == os.fspath(destination) and mode == "rb":
-                raise AssertionError("wrong-size local file should not be read")
-            return builtin_open(file, mode, *args, **kwargs)
+        def fail_if_stale_file_is_read(self, name):
+            raise AssertionError("wrong-size local file should not be opened")
 
         class SharedStore:
             def get_bytes(self, requested: BlobRef) -> bytes:
                 return data
 
-        monkeypatch.setattr(mod, "open", fail_if_stale_file_is_read, raising=False)
-        monkeypatch.setattr(mod, "get_blob_store_if_enabled", lambda: SharedStore())
+        monkeypatch.setattr(mod._StorageDir, "open_read", fail_if_stale_file_is_read)
+        monkeypatch.setattr(mod, "get_blob_store_if_enabled", lambda: SharedStore() if available else None)
 
         ToolOutputBudgetMiddleware().wrap_model_call(request, lambda prepared: [])
 
-        assert destination.read_bytes() == data
+        if available:
+            assert destination.read_bytes() == data
+        else:
+            assert not destination.exists()
 
     def test_invalid_storage_segment_is_ignored_before_opening_the_directory(self, monkeypatch, tmp_path):
         from deerflow.agents.middlewares import tool_output_budget_middleware as mod

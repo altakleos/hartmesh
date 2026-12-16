@@ -251,6 +251,21 @@ async def test_lazy_aio_projects_before_first_tool_and_reuses_filtered_mounts(la
     assert not (skill_mounts["/mnt/skills/integrations"][0] / "test-provider/integration-allowed").exists()
 
 
+def _install_local_provider(monkeypatch):
+    from deerflow.config import get_app_config
+    from deerflow.config.app_config import AppConfig
+    from deerflow.sandbox.local.local_sandbox_provider import LocalSandboxProvider
+
+    app_config = AppConfig(sandbox=SandboxConfig(use="deerflow.sandbox.local:LocalSandboxProvider", allow_host_bash=False), skills=get_app_config().skills)
+    app_config.authorization.enabled = False
+    monkeypatch.setattr("deerflow.config.get_app_config", lambda: app_config)
+    monkeypatch.setattr("deerflow.config.app_config.get_app_config", lambda: app_config)
+    monkeypatch.setattr("deerflow.sandbox.security.get_app_config", lambda: app_config)
+    provider = LocalSandboxProvider()
+    set_sandbox_provider(provider)
+    return provider
+
+
 def _agent_calling_tool(tool, *, num_calls=1, lazy_init=True, runtime_middlewares=None, following_tools=(), **tool_args):
     class Model(FakeMessagesListChatModel):
         def bind_tools(self, tools, **kwargs):
@@ -407,9 +422,9 @@ async def test_ownerless_budgeted_output_is_readable_in_unmounted_aio(lazy_aio_e
 @pytest.mark.anyio
 @pytest.mark.parametrize("use_async", [False, True], ids=["sync", "async"])
 @pytest.mark.parametrize("ending", ["model-error", "stream-close"])
-@pytest.mark.parametrize("context_type", [None, dict, UserDict])
-async def test_graph_releases_after_terminal_model_or_stream_exit(lazy_aio_env, use_async, ending, context_type):
-    env = lazy_aio_env
+@pytest.mark.parametrize("context_type,local", [(None, False), (dict, False), (UserDict, False), (dict, True), (UserDict, True)])
+async def test_graph_releases_after_terminal_model_or_stream_exit(lazy_aio_env, monkeypatch, use_async, ending, context_type, local):
+    provider = _install_local_provider(monkeypatch) if local else lazy_aio_env.provider
     clients = []
 
     def sandbox_id(runtime: ToolRuntime) -> str:
@@ -423,7 +438,7 @@ async def test_graph_releases_after_terminal_model_or_stream_exit(lazy_aio_env, 
 
         def _generate(self, messages, *args, **kwargs):
             if ending == "model-error" and isinstance(messages[-1], ToolMessage):
-                assert env.provider.get(clients[0].id) is clients[0]
+                assert provider.get(clients[0].id) is clients[0]
                 raise RuntimeError("model failed after tool")
             return super()._generate(messages, *args, **kwargs)
 
@@ -443,7 +458,7 @@ async def test_graph_releases_after_terminal_model_or_stream_exit(lazy_aio_env, 
         try:
             async for update in stream:
                 if "tools" in update:
-                    assert env.provider.get(clients[0].id) is clients[0]
+                    assert provider.get(clients[0].id) is clients[0]
                     break
         finally:
             await stream.aclose()
@@ -452,14 +467,23 @@ async def test_graph_releases_after_terminal_model_or_stream_exit(lazy_aio_env, 
         try:
             for update in stream:
                 if "tools" in update:
-                    assert env.provider.get(clients[0].id) is clients[0]
+                    assert provider.get(clients[0].id) is clients[0]
                     break
         finally:
             stream.close()
-    assert len(clients) == 1 and clients[0].id in env.provider._warm_pool
+    assert len(clients) == 1
+    if not local:
+        assert clients[0].id in provider._warm_pool
     if context is not None:
         owner = sandbox_lease_owner(context)
-        assert owner and get_sandbox_lease_manager(env.provider).binding_for(owner) is None
+        assert owner and get_sandbox_lease_manager(provider).binding_for(owner) is None
+        if local:
+            manager = get_sandbox_lease_manager(provider)
+            assert not manager._bindings_by_owner
+            retry = _agent_calling_tool(StructuredTool.from_function(sandbox_id, description="Read the sandbox ID."))
+            await retry.ainvoke(state, config=config, context=context)
+            assert len(clients) == 2
+            assert not manager._bindings_by_owner
 
 
 def test_nested_ownerless_graph_releases_its_own_client(lazy_aio_env):
@@ -539,7 +563,7 @@ async def test_overlapping_ownerless_graphs_keep_the_shared_client_until_the_las
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("worker", ["sync-tool", "custom-ainvoke", "offload", "executor", "late-acquire", "native-async", "persist", "offload-write", "nested-offload", "graph"])
+@pytest.mark.parametrize("worker", ["sync-tool", "custom-ainvoke", "offload", "executor", "late-acquire", "native-async", "persist", "offload-write", "nested-offload", "worker-first", "local-write", "graph"])
 async def test_ownerless_tool_cancellation_drains_admitted_workers(lazy_aio_env, monkeypatch, worker):
 
     from deerflow.agents.middlewares.tool_output_budget_middleware import ToolOutputBudgetMiddleware
@@ -550,7 +574,18 @@ async def test_ownerless_tool_cancellation_drains_admitted_workers(lazy_aio_env,
     monkeypatch.setitem(provider._config, "thread_data_mounts", False)
     middleware = SandboxMiddleware()
     budget = ToolOutputBudgetMiddleware(ToolOutputConfig(externalize_min_chars=50))
-    runtime = _tool_runtime({}, None)
+    context = None
+    if worker == "local-write":
+        provider = _install_local_provider(monkeypatch)
+        context = {"thread_id": "ownerless-tool", "user_id": "alice"}
+
+        def first(runtime: ToolRuntime) -> str:
+            return ensure_sandbox_initialized(runtime).id
+
+        graph = _agent_calling_tool(StructuredTool.from_function(first, description="Get a sandbox."))
+        await graph.ainvoke({"messages": [HumanMessage(content="Use the sandbox.")]}, context=context)
+        assert not get_sandbox_lease_manager(provider)._bindings_by_owner
+    runtime = _tool_runtime({}, context)
     runtime.config["configurable"]["thread_id"] = "ownerless-tool"
     request = SimpleNamespace(runtime=runtime, tool_call={"name": "run", "id": "call"})
     started, finish = asyncio.Event(), threading.Event()
@@ -597,7 +632,26 @@ async def test_ownerless_tool_cancellation_drains_admitted_workers(lazy_aio_env,
     tool = tool_type.from_function(run, description="Hold the client while the worker runs.")
 
     async def handler(_request):
-        if worker in ("persist", "native-async", "offload-write", "nested-offload"):
+        if worker == "worker-first":
+            import queue
+
+            ready = asyncio.Event()
+            handoff = queue.Queue()
+
+            def write():
+                loop.call_soon_threadsafe(ready.set)
+                handoff.get(timeout=10).write_file("/tmp/report", "content")
+
+            writer = loop.run_in_executor(None, write)
+            await asyncio.wait_for(ready.wait(), 5)
+            client = await ensure_sandbox_initialized_async(runtime)
+            clients.append(client)
+            monkeypatch.setattr(client, "write_file", lambda *args: block())
+            monkeypatch.setattr(client, "abort_running_commands", abort)
+            call_ids.append(current_sandbox_command_call())
+            handoff.put(client)
+            return await writer
+        if worker in ("persist", "native-async", "offload-write", "nested-offload", "local-write"):
             if worker == "nested-offload":
                 from langchain_core.runnables import RunnableLambda
 
@@ -610,7 +664,7 @@ async def test_ownerless_tool_cancellation_drains_admitted_workers(lazy_aio_env,
                 await asyncio.Event().wait()
             monkeypatch.setattr(client, "execute_command", lambda *args: "OK")
             monkeypatch.setattr(client, "write_file", lambda *args: block())
-            if worker in ("offload-write", "nested-offload"):
+            if worker in ("offload-write", "nested-offload", "local-write"):
                 monkeypatch.setattr(client, "abort_running_commands", abort)
                 call_ids.append(current_sandbox_command_call())
                 await asyncio.to_thread(client.write_file, "/tmp/report", "content")
@@ -644,6 +698,8 @@ async def test_ownerless_tool_cancellation_drains_admitted_workers(lazy_aio_env,
         if worker not in ("native-async", "late-acquire"):
             assert not call.done()
             assert provider.get(clients[0].id) is clients[0]
+            if worker == "local-write":
+                assert get_sandbox_lease_manager(provider)._bindings_by_owner
         if worker == "late-acquire":
             with pytest.raises(asyncio.CancelledError):
                 await asyncio.wait_for(asyncio.shield(call), 3)
@@ -653,6 +709,8 @@ async def test_ownerless_tool_cancellation_drains_admitted_workers(lazy_aio_env,
         if worker == "late-acquire":
             await asyncio.wait_for(late_rejection.wait(), timeout=10)
             assert not lazy_aio_env.backend.created
+        elif worker == "local-write":
+            assert not get_sandbox_lease_manager(provider)._bindings_by_owner
         else:
             assert clients[0].id in provider._warm_pool
         other.cancel()
@@ -937,11 +995,12 @@ async def test_failed_storage_check_leaves_sibling_tool_client_active(lazy_aio_e
 @pytest.mark.anyio
 @pytest.mark.parametrize("use_async", [False, True], ids=["sync", "async"])
 @pytest.mark.parametrize("managed", [False, True], ids=["direct", "caller-owned"])
-async def test_model_error_after_eager_acquisition_respects_the_outer_owner(lazy_aio_env, use_async, managed):
+@pytest.mark.parametrize("local", [False, True])
+async def test_model_error_after_eager_acquisition_respects_the_outer_owner(lazy_aio_env, monkeypatch, use_async, managed, local):
     from deerflow.sandbox.lease import ensure_sandbox_lease_owner
 
     context = {"thread_id": "eager"}
-    provider = lazy_aio_env.provider
+    provider = _install_local_provider(monkeypatch) if local else lazy_aio_env.provider
     manager = get_sandbox_lease_manager(provider)
     caller = ensure_sandbox_lease_owner(context) if managed else None
     owners = []
@@ -969,7 +1028,8 @@ async def test_model_error_after_eager_acquisition_respects_the_outer_owner(lazy
     else:
         assert sandbox_lease_owner(context) == owner
     assert manager.binding_for(owner) is None
-    assert context["sandbox_id"] in provider._warm_pool
+    if not local:
+        assert context["sandbox_id"] in provider._warm_pool
 
 
 @pytest.mark.anyio
@@ -1051,11 +1111,17 @@ async def test_direct_graph_context_reuse_after_a_completed_run(lazy_aio_env):
 @pytest.mark.anyio
 @pytest.mark.parametrize("inline", [True, False])
 @pytest.mark.parametrize("failed", [False, True])
-async def test_offloaded_terminal_callback_does_not_hold_the_tool_lease(lazy_aio_env, inline, failed):
+@pytest.mark.parametrize("saturated", [False, True])
+async def test_offloaded_terminal_callback_does_not_hold_the_tool_lease(lazy_aio_env, monkeypatch, inline, failed, saturated):
     from langchain_core.callbacks import AsyncCallbackHandler
     from langchain_core.tools import BaseTool
 
     loop = asyncio.get_running_loop()
+    pool = None
+    if saturated:
+        pool = ThreadPoolExecutor(max_workers=1)
+        original = loop.run_in_executor
+        monkeypatch.setattr(loop, "run_in_executor", lambda executor, func, *args: original(executor or pool, func, *args))
     entered, finish = asyncio.Event(), threading.Event()
     clients = []
 
@@ -1100,6 +1166,8 @@ async def test_offloaded_terminal_callback_does_not_hold_the_tool_lease(lazy_aio
         finish.set()
         run.cancel()
         await asyncio.gather(run, return_exceptions=True)
+        if pool is not None:
+            pool.shutdown(wait=False)
 
 
 @pytest.mark.anyio
@@ -1412,3 +1480,104 @@ async def test_copied_resume_contexts_do_not_share_manager_ownership(lazy_aio_en
         finish.set()
         await active
     assert clients[0].id in provider._warm_pool
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("isolated", [False, True])
+@pytest.mark.parametrize("use_async", [False, True])
+@pytest.mark.parametrize("local", [False, True])
+async def test_standalone_tool_after_direct_graph_owns_a_new_lease(lazy_aio_env, monkeypatch, use_async, isolated, local):
+    provider = _install_local_provider(monkeypatch) if local else lazy_aio_env.provider
+    manager = get_sandbox_lease_manager(provider)
+    middleware = SandboxMiddleware(lazy_init=True, available_skills={"public-allowed"} if isolated else None, isolate_skill_files=isolated)
+    context = {"thread_id": "done", "user_id": "alice"}
+    config = {"configurable": {"thread_id": "done"}}
+    clients = []
+
+    def use(runtime: ToolRuntime) -> str:
+        clients.append(ensure_sandbox_initialized(runtime))
+        return clients[-1].id
+
+    tool = StructuredTool.from_function(use, description="Use the sandbox.")
+    graph = _agent_calling_tool(tool, runtime_middlewares=[middleware])
+    await graph.ainvoke({"messages": [HumanMessage(content="Read.")]}, config=config, context=context)
+    owner = sandbox_lease_owner(context)
+    assert owner and manager.binding_for(owner) is None
+    runtime = _tool_runtime({}, context)
+    runtime.config = config
+    request = SimpleNamespace(runtime=runtime, tool_call={"name": "use", "id": "call"})
+
+    def sync_handler(_request):
+        return ToolMessage(use(runtime), name="use", tool_call_id="call")
+
+    async def async_handler(_request):
+        clients.append(await ensure_sandbox_initialized_async(runtime))
+        return ToolMessage(clients[-1].id, name="use", tool_call_id="call")
+
+    for invocation in (1, 2):
+        if use_async:
+            await middleware.awrap_tool_call(request, async_handler)
+        else:
+            await asyncio.to_thread(middleware.wrap_tool_call, request, sync_handler)
+        assert len(clients) == invocation + 1
+        assert sandbox_lease_owner(context) == owner
+        assert manager.binding_for(owner) is None
+        assert not manager._bindings_by_owner
+        if not local:
+            assert clients[-1].id in provider._warm_pool
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("after_agent", [False, True])
+async def test_tool_release_does_not_starve_same_thread_admission(lazy_aio_env, monkeypatch, after_agent):
+    """The next admission may need the last worker while it holds the serializer."""
+    from deerflow.sandbox.tool_lease import sandbox_tool_lease_scope_async
+
+    loop = asyncio.get_running_loop()
+    manager = get_sandbox_lease_manager(lazy_aio_env.provider)
+    pool = ThreadPoolExecutor(max_workers=1)
+    submit = loop.run_in_executor
+    monkeypatch.setattr(loop, "run_in_executor", lambda executor, fn, *args: submit(executor or pool, fn, *args))
+    admitted, finish, releasing = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    release = type(manager).release
+
+    def observe(self, owner_id):
+        if self is manager:
+            loop.call_soon_threadsafe(releasing.set)
+        release(self, owner_id)
+
+    monkeypatch.setattr(type(manager), "release", observe)
+
+    async def first_tool():
+        if after_agent:
+            context = UserDict({"thread_id": "shared-thread", "sandbox_lease_owner_id": "owner"})
+            runtime = _tool_runtime({}, context)
+            runtime.config["configurable"]["thread_id"] = "shared-thread"
+            await ensure_sandbox_initialized_async(runtime)
+            admitted.set()
+            await finish.wait()
+            await SandboxMiddleware(lazy_init=True).aafter_agent(runtime.state, runtime)
+            return
+
+        runtime = _tool_runtime({}, None)
+        runtime.config["configurable"]["thread_id"] = "shared-thread"
+        async with sandbox_tool_lease_scope_async(runtime):
+            await ensure_sandbox_initialized_async(runtime)
+            admitted.set()
+            await finish.wait()
+
+    first = asyncio.create_task(first_tool())
+    try:
+        await asyncio.wait_for(admitted.wait(), 5)
+        with manager._metadata_lock:
+            key = next(iter(manager._bindings_by_owner.values())).thread_key
+        async with manager._serializer.hold_async(key):
+            finish.set()
+            await asyncio.wait_for(releasing.wait(), 5)
+            # AIO acquisition offloads work under this same lock. Bound the
+            # wait here so a regression also releases the serializer.
+            await asyncio.wait_for(asyncio.to_thread(lambda: None), 2)
+    finally:
+        finish.set()
+        await asyncio.wait_for(first, 5)
+        pool.shutdown(wait=False)

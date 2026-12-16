@@ -319,7 +319,15 @@ class _StorageDir:
 
     def entry(self, name: str) -> str:
         """Name *name* relative to the descriptor, or by full path without one."""
-        return name if self.fd is not None else os.path.join(self.path, name)
+        if self.fd is not None:
+            return name
+        # A blob read may have yielded to a writer that swapped the directory.
+        # Without dir_fd recheck both levels before each path-based operation.
+        _refuse_link(os.path.dirname(self.path))
+        _refuse_link(self.path)
+        if self._identity is None or not os.path.samestat(self._identity, os.stat(self.path, follow_symlinks=False)):
+            raise OSError(errno.EIO, "Tool output directory changed", self.path)
+        return os.path.join(self.path, name)
 
     def at(self) -> dict[str, int]:
         return {} if self.fd is None else {"dir_fd": self.fd}
@@ -341,7 +349,7 @@ class _StorageDir:
         the opened descriptor so the check and the read see the same entry.
         """
         if self.fd is None:
-            filepath = os.path.join(self.path, name)
+            filepath = self.entry(name)
             _refuse_link(filepath)
             fd = os.open(filepath, _STORAGE_FILE_READ_FLAGS)
         else:
@@ -1163,10 +1171,16 @@ def _write_restored_output(filepath: str, data: bytes, *, storage: _StorageDir |
             owned.close()
 
 
-def _discard_mismatched_output(storage: _StorageDir, filename: str) -> None:
+def _discard_mismatched_output(storage: _StorageDir, filename: str, observed: os.stat_result) -> None:
     """Do not leave known-wrong bytes behind a trusted read_file reference."""
     try:
-        storage.unlink(filename)
+        # A blob fetch can take seconds. A writer can replace the file in
+        # that time even when the directory itself stays unchanged.
+        current = os.stat(storage.entry(filename), follow_symlinks=False, **storage.at())
+        if not os.path.samestat(observed, current) or observed.st_mode != current.st_mode:
+            return
+        if observed.st_size == current.st_size and observed.st_ctime_ns == current.st_ctime_ns and observed.st_mtime_ns == current.st_mtime_ns:
+            storage.unlink(filename)
     except FileNotFoundError:
         pass
     except OSError:
@@ -1220,19 +1234,22 @@ def _restore_tool_output_blobs(messages: list[Any], *, outputs_path: str) -> Non
             continue
 
         try:
-            local_mismatch = False
+            mismatch = None
             if storage is not None:
                 try:
-                    with storage.open_read(filename) as handle:
-                        if os.fstat(handle.fileno()).st_size != ref.size or not ref.matches(handle.read(ref.size + 1)):
-                            local_mismatch = True
-                        else:
-                            continue
+                    # Capture the leaf without following it, including entries
+                    # which cannot be opened safely (a link or a named pipe).
+                    entry = os.stat(storage.entry(filename), follow_symlinks=False, **storage.at())
+                    if not stat.S_ISREG(entry.st_mode) or entry.st_size != ref.size:
+                        mismatch = entry
+                    else:
+                        with storage.open_read(filename) as handle:
+                            opened = os.fstat(handle.fileno())
+                            if opened.st_size == ref.size and ref.matches(handle.read(ref.size + 1)):
+                                continue
+                            mismatch = opened
                 except FileNotFoundError:
                     pass
-                except _NotRegularFile:
-                    # A planted pipe or device is replaced like wrong bytes.
-                    local_mismatch = True
                 except OSError:
                     logger.warning("Failed to inspect local externalized tool output", exc_info=True)
 
@@ -1240,8 +1257,8 @@ def _restore_tool_output_blobs(messages: list[Any], *, outputs_path: str) -> Non
                 blob_store = get_blob_store_if_enabled()
                 store_resolved = True
             if blob_store is None:
-                if storage is not None and local_mismatch:
-                    _discard_mismatched_output(storage, filename)
+                if storage is not None and mismatch is not None:
+                    _discard_mismatched_output(storage, filename, mismatch)
                 continue
             try:
                 data = blob_store.get_bytes(ref)
@@ -1251,16 +1268,16 @@ def _restore_tool_output_blobs(messages: list[Any], *, outputs_path: str) -> Non
                     ref.sha256[:12],
                     exc_info=True,
                 )
-                if storage is not None and local_mismatch:
-                    _discard_mismatched_output(storage, filename)
+                if storage is not None and mismatch is not None:
+                    _discard_mismatched_output(storage, filename, mismatch)
                 continue
             if not ref.matches(data):
                 logger.warning("Blob backend returned mismatched tool output %s", ref.sha256[:12])
-                if storage is not None and local_mismatch:
-                    _discard_mismatched_output(storage, filename)
+                if storage is not None and mismatch is not None:
+                    _discard_mismatched_output(storage, filename, mismatch)
                 continue
-            if not _write_restored_output(filepath, data, storage=storage) and storage is not None and local_mismatch:
-                _discard_mismatched_output(storage, filename)
+            if not _write_restored_output(filepath, data, storage=storage) and storage is not None and mismatch is not None:
+                _discard_mismatched_output(storage, filename, mismatch)
         finally:
             if storage is not None:
                 storage.close()

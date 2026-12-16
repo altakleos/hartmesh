@@ -56,18 +56,22 @@ stream close and errors. Standalone middleware calls release on return. On a
 LangGraph upgrade, check the dispatcher and Pregel loop exit stack against
 `tests/test_lazy_aio_skill_projection.py`. The stack and each active call hold
 one reference so cleanup can run in either order. When middleware creates
-the owner for a direct graph with a mutable context, graph exit also covers
-errors before the first tool. When resuming at the tools node skips agent
-setup, the first tool registers cleanup on the new graph. An owner supplied by the caller retains its
-outer cleanup boundary. A failed tool lookup leaves the graph's shared
-binding in place until the last holder finishes. Each admitted tool also
-borrows its exact client. Reacquiring a sealed client can drop that tool's
+the owner for a direct graph with a mutable context, graph exit covers
+both local and remote leases, including errors before the first tool.
+When resuming at the tools node skips agent
+setup, the first tool registers cleanup on the new graph. A standalone call
+that reuses a completed graph context gets its own lease and isolated skill
+view. An owner supplied by the caller retains its outer cleanup boundary.
+A failed tool lookup leaves the graph's shared binding in place until the
+last holder finishes. Each admitted AIO tool also borrows its exact client.
+Reacquiring a sealed client can drop that tool's
 borrow while sibling calls still prevent teardown.
 
 Cancellation signals only this call's commands. A cancelled executor await
 can leave a running worker behind. The scope observes thread submissions on
 the current event loop and propagates each submitting tool's context into
-thread workers. Once a tool has a client, assume that workers can use it
+thread workers. Workers already waiting when the first client arrives join
+the lease before the tool receives that client. Workers can use it
 across middleware, custom tools, child tasks and nested runnables. Only
 LangChain's tool-end and tool-error callbacks can offload telemetry without
 implicitly borrowing that client. The observer checks the dispatch coroutine
@@ -76,7 +80,10 @@ acquisition in a worker always counts. Retest both inline and concurrent
 callbacks when upgrading LangChain. The scope drains admissions and
 workers before release and rejects late acquisitions. Abort runs
 in the AnyIO thread pool so a busy default executor cannot queue it behind
-the work being stopped.
+the work being stopped. Release uses a separate pool so an acquisition that
+holds the same lock can still use the loop's default executor. Terminal
+callbacks that request the default executor also run in a separate pool,
+leaving capacity for cancellation and tracing cleanup.
 
 ## Sandbox-owned storage directory
 
@@ -92,9 +99,16 @@ Before returning a path, publication reopens both levels and checks the
 directory identity and file type. A detected change keeps the result inline.
 Recovery opens existing files with `O_NONBLOCK` and reads only regular files.
 A restore replaces a final symlink or named pipe without reading through it.
+If verified bytes are unavailable, recovery tries to unlink the mismatched
+entry, including a final symlink, without touching its target. Recovery
+rechecks the file identity, type and timestamps after blob access so that
+a replacement published during that access survives a failed restore.
+The final metadata check and unlink are separate system calls. A writer
+can still race that last check.
 
 Windows lacks `dir_fd` support. Path checks reject links and junctions before
-each directory is used, leaving a race if a path changes after the check.
+each directory is used. Rechecking the directory identity after a blob read
+detects a replacement. A race remains if a path changes after the check.
 
 ## Structured tool results
 
