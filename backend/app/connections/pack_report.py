@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 from deerflow.mcp.service_catalog import ServiceEntry, load_service_pack
 from deerflow.mcp.service_pack import pack_summary
+from deerflow.mcp.theme_pack import load_themes
 
 _ADDRESSES = ("mcp_url", "authorization_endpoint", "token_endpoint", "registration_endpoint", "revocation_endpoint")
 _TESTED = (
@@ -83,6 +84,14 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--notes requires --previous")
     catalogue = load_service_pack(args.directory)
     print(pack_summary(catalogue))
+    themes = load_themes(args.directory)
+    print(themes.summary())
+    for line in themes.problems:
+        print(line)
+    if args.previous and args.previous.is_dir():
+        previous = load_themes(args.previous)
+        for theme in sorted(previous.records.keys() - themes.records.keys()):
+            print(f"removed theme: {theme}")
     if catalogue.report.state != "ready":
         return 1
     entries = catalogue.valid_entries()

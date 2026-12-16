@@ -1,0 +1,383 @@
+{
+ "/api/v1/themes": {
+  "default": "sample-plain",
+  "categories": [
+   {
+    "id": "everyday",
+    "name": {
+     "en": "Everyday",
+     "zh": "日常"
+    },
+    "themes": [
+     {
+      "id": "sample-plain",
+      "name": {
+       "en": "Sample Plain",
+       "zh": "示例素色"
+      },
+      "versions": [
+       "light",
+       "dark"
+      ]
+     },
+     {
+      "id": "sample-full",
+      "name": {
+       "en": "Sample Full",
+       "zh": "示例全套"
+      },
+      "versions": [
+       "light",
+       "dark"
+      ]
+     },
+     {
+      "id": "sample-night",
+      "name": {
+       "en": "Sample Night",
+       "zh": "示例夜色"
+      },
+      "versions": [
+       "dark"
+      ]
+     }
+    ]
+   },
+   {
+    "id": "contrast",
+    "name": {
+     "en": "High contrast",
+     "zh": "高对比度"
+    },
+    "themes": [
+     {
+      "id": "sample-contrast",
+      "name": {
+       "en": "Sample Contrast",
+       "zh": "示例高对比"
+      },
+      "versions": [
+       "light",
+       "dark"
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "/api/v1/themes/sample-plain": {
+  "id": "sample-plain",
+  "category": "everyday",
+  "name": {
+   "en": "Sample Plain",
+   "zh": "示例素色"
+  },
+  "layers": {
+   "shape": "soft",
+   "cards": "outline",
+   "message": "tint"
+  },
+  "faces": {},
+  "type": {},
+  "versions": {
+   "light": {
+    "colours": {
+     "page": "#f7f8fa",
+     "surface": "#ffffff",
+     "sunken": "#eceff3",
+     "bubble": "#e2e7ee",
+     "text": "#171b21",
+     "quiet-text": "#4c5560",
+     "placeholder": "#5a6370",
+     "line": "#cfd6df",
+     "control": "#75808e",
+     "action": "#1f4fa3",
+     "on-action": "#ffffff",
+     "action-soft": "#e3ebf8",
+     "ok": "#17602f",
+     "ok-bg": "#e3f3e8",
+     "warn": "#744a00",
+     "warn-bg": "#fbefd5",
+     "bad": "#9c211c",
+     "bad-bg": "#fcebe9"
+    }
+   },
+   "dark": {
+    "colours": {
+     "page": "#14171c",
+     "surface": "#1c2026",
+     "sunken": "#0e1013",
+     "bubble": "#2a3038",
+     "text": "#edf0f4",
+     "quiet-text": "#b7bfca",
+     "placeholder": "#a5aebb",
+     "line": "#39414c",
+     "control": "#76818f",
+     "action": "#9dbcf5",
+     "on-action": "#0f1a2e",
+     "action-soft": "#222d40",
+     "ok": "#8fd3a3",
+     "ok-bg": "#16291c",
+     "warn": "#e2bd7f",
+     "warn-bg": "#2d230f",
+     "bad": "#f3aaa3",
+     "bad-bg": "#331b19"
+    }
+   }
+  }
+ },
+ "/api/v1/themes/sample-full": {
+  "id": "sample-full",
+  "category": "everyday",
+  "name": {
+   "en": "Sample Full",
+   "zh": "示例全套"
+  },
+  "layers": {
+   "shape": "round",
+   "corners": "leaf",
+   "cards": "shadow",
+   "card-line": "action",
+   "message": "solid",
+   "answer": "card",
+   "line-width": 1.5,
+   "icons": {
+    "weight": 2.2,
+    "ends": "square"
+   }
+  },
+  "faces": {
+   "squares": {
+    "like": "mono",
+    "files": [
+     {
+      "font": "e6cac0ffac37eb9d0abf4721a5d45dbc",
+      "weight": 400,
+      "italic": false
+     }
+    ]
+   }
+  },
+  "type": {
+   "heading": "squares",
+   "heading-weight": 400,
+   "heading-spacing": 0.02,
+   "heading-capitals": true,
+   "names": "squares",
+   "title": "product",
+   "title-size": 0.9,
+   "label-capitals": true
+  },
+  "versions": {
+   "light": {
+    "colours": {
+     "page": "#f7f8fa",
+     "surface": "#ffffff",
+     "sunken": "#eceff3",
+     "bubble": "#e2e7ee",
+     "text": "#171b21",
+     "quiet-text": "#4c5560",
+     "placeholder": "#5a6370",
+     "line": "#cfd6df",
+     "control": "#75808e",
+     "action": "#1f4fa3",
+     "on-action": "#ffffff",
+     "action-soft": "#e3ebf8",
+     "ok": "#17602f",
+     "ok-bg": "#e3f3e8",
+     "warn": "#744a00",
+     "warn-bg": "#fbefd5",
+     "bad": "#9c211c",
+     "bad-bg": "#fcebe9"
+    },
+    "bar": {
+     "ground": "#24406f",
+     "text": "#ffffff",
+     "quiet": "#d3ddee",
+     "raised": "#36527f",
+     "line": "#4c6690"
+    },
+    "double-line": "#c9a24a",
+    "wash": "#eef2f8",
+    "clouds": true,
+    "glow": true,
+    "pattern": {
+     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\"><circle cx=\"12\" cy=\"12\" r=\"1.5\" fill=\"#eef1f5\"/></svg>",
+     "width": 24.0,
+     "height": 24.0
+    },
+    "outline": {
+     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"32\" height=\"12\" viewBox=\"0 0 32 12\" fill=\"none\"><path d=\"M0 12l8-10 8 10z\" fill=\"#36527f\"/><path d=\"M16 12l8-7 8 7z\" fill=\"#1a315a\"/></svg>",
+     "width": 32.0,
+     "height": 12.0,
+     "covers": "all"
+    },
+    "edge": {
+     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"8\" viewBox=\"0 0 20 8\" fill=\"none\"><path d=\"M0 0h20v2l-10 6L0 2z\" fill=\"#24406f\"/><path d=\"M0 2l10 5 10-5\" fill=\"none\" stroke=\"#c9a24a\"/></svg>",
+     "width": 20.0,
+     "height": 8.0
+    },
+    "picture": {
+     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 360 120\" fill=\"none\"><path d=\"M0 120V92q60-34 120-8t120 4 120-12v44z\" fill=\"#2f4b7a\"/><path d=\"M0 120v-12q90-22 180-4t180-6v22z\" fill=\"#2a4675\" stroke=\"#36527f\" stroke-width=\"1.5\"/><circle cx=\"292\" cy=\"34\" r=\"14\" fill=\"#36527f\"/></svg>"
+    }
+   },
+   "dark": {
+    "colours": {
+     "page": "#14171c",
+     "surface": "#1c2026",
+     "sunken": "#0e1013",
+     "bubble": "#2a3038",
+     "text": "#edf0f4",
+     "quiet-text": "#b7bfca",
+     "placeholder": "#a5aebb",
+     "line": "#39414c",
+     "control": "#76818f",
+     "action": "#9dbcf5",
+     "on-action": "#0f1a2e",
+     "action-soft": "#222d40",
+     "ok": "#8fd3a3",
+     "ok-bg": "#16291c",
+     "warn": "#e2bd7f",
+     "warn-bg": "#2d230f",
+     "bad": "#f3aaa3",
+     "bad-bg": "#331b19"
+    },
+    "bar": {
+     "ground": "#101d33",
+     "text": "#e6edf9",
+     "quiet": "#aebbd2",
+     "raised": "#1f2c44",
+     "line": "#33425c"
+    },
+    "double-line": "#8a7236",
+    "wash": "#181c24",
+    "clouds": true,
+    "glow": true,
+    "pattern": {
+     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\"><circle cx=\"12\" cy=\"12\" r=\"1.5\" fill=\"#1b1f26\"/></svg>",
+     "width": 24.0,
+     "height": 24.0
+    },
+    "outline": {
+     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"32\" height=\"12\" viewBox=\"0 0 32 12\" fill=\"none\"><path d=\"M0 12l8-10 8 10z\" fill=\"#1f2c44\"/><path d=\"M16 12l8-7 8 7z\" fill=\"#0a1424\"/></svg>",
+     "width": 32.0,
+     "height": 12.0,
+     "covers": "all"
+    },
+    "edge": {
+     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"8\" viewBox=\"0 0 20 8\" fill=\"none\"><path d=\"M0 0h20v2l-10 6L0 2z\" fill=\"#101d33\"/><path d=\"M0 2l10 5 10-5\" fill=\"none\" stroke=\"#8a7236\"/></svg>",
+     "width": 20.0,
+     "height": 8.0
+    },
+    "picture": {
+     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 360 120\" fill=\"none\"><path d=\"M0 120V92q60-34 120-8t120 4 120-12v44z\" fill=\"#1b2840\"/><path d=\"M0 120v-12q90-22 180-4t180-6v22z\" fill=\"#15223a\" stroke=\"#25334d\" stroke-width=\"1.5\"/><circle cx=\"292\" cy=\"34\" r=\"14\" fill=\"#25334d\"/><circle cx=\"300\" cy=\"29\" r=\"13\" fill=\"#101d33\"/></svg>"
+    }
+   }
+  }
+ },
+ "/api/v1/themes/sample-night": {
+  "id": "sample-night",
+  "category": "everyday",
+  "name": {
+   "en": "Sample Night",
+   "zh": "示例夜色"
+  },
+  "layers": {
+   "shape": "crisp",
+   "cards": "neon",
+   "message": "neon"
+  },
+  "faces": {},
+  "type": {},
+  "versions": {
+   "dark": {
+    "colours": {
+     "page": "#14171c",
+     "surface": "#1c2026",
+     "sunken": "#0e1013",
+     "bubble": "#2a3038",
+     "text": "#edf0f4",
+     "quiet-text": "#b7bfca",
+     "placeholder": "#a5aebb",
+     "line": "#39414c",
+     "control": "#76818f",
+     "action": "#9dbcf5",
+     "on-action": "#0f1a2e",
+     "action-soft": "#222d40",
+     "ok": "#8fd3a3",
+     "ok-bg": "#16291c",
+     "warn": "#e2bd7f",
+     "warn-bg": "#2d230f",
+     "bad": "#f3aaa3",
+     "bad-bg": "#331b19"
+    },
+    "glow": true
+   }
+  }
+ },
+ "/api/v1/themes/sample-contrast": {
+  "id": "sample-contrast",
+  "category": "contrast",
+  "name": {
+   "en": "Sample Contrast",
+   "zh": "示例高对比"
+  },
+  "layers": {
+   "shape": "soft",
+   "cards": "raised",
+   "card-line": "text",
+   "message": "outline",
+   "bar-line": "none",
+   "contrast": "high",
+   "line-width": 2
+  },
+  "faces": {},
+  "type": {},
+  "versions": {
+   "light": {
+    "colours": {
+     "page": "#ffffff",
+     "surface": "#ffffff",
+     "sunken": "#f4f4f4",
+     "bubble": "#ececec",
+     "text": "#000000",
+     "quiet-text": "#333333",
+     "placeholder": "#3d3d3d",
+     "line": "#cfd6df",
+     "control": "#4d4d4d",
+     "action": "#0b2f7a",
+     "on-action": "#ffffff",
+     "action-soft": "#e3ebf8",
+     "ok": "#0b4420",
+     "ok-bg": "#e3f3e8",
+     "warn": "#533500",
+     "warn-bg": "#fbefd5",
+     "bad": "#7a120e",
+     "bad-bg": "#fcebe9"
+    }
+   },
+   "dark": {
+    "colours": {
+     "page": "#000000",
+     "surface": "#000000",
+     "sunken": "#0c0c0c",
+     "bubble": "#1d1d1d",
+     "text": "#ffffff",
+     "quiet-text": "#d8d8d8",
+     "placeholder": "#cfcfcf",
+     "line": "#39414c",
+     "control": "#b0b0b0",
+     "action": "#bcd2ff",
+     "on-action": "#0f1a2e",
+     "action-soft": "#121a28",
+     "ok": "#a9e3ba",
+     "ok-bg": "#0c1a11",
+     "warn": "#f0d09a",
+     "warn-bg": "#1c1608",
+     "bad": "#ffc4bf",
+     "bad-bg": "#210f0e"
+    }
+   }
+  }
+ }
+}

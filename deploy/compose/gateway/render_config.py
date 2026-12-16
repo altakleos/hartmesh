@@ -1155,13 +1155,14 @@ def bundle_report(document: Mapping[str, Any]) -> tuple[str, tuple[str, ...]]:
     return summary, bundle.problems
 
 
-def pack_report(document: Mapping[str, Any]) -> tuple[str, tuple[str, ...]]:
+def pack_report(document: Mapping[str, Any]) -> tuple[str, str, tuple[str, ...]]:
     section = document.get("product_pack")
     path = section.get("path") if isinstance(section, Mapping) else None
     verification = document.get("connection_sign_in", {}).get("verification", False)
     catalogue = import_module("deerflow.mcp.service_catalog").load_service_pack(path, verification=verification)
     summary = import_module("deerflow.mcp.service_pack").pack_summary(catalogue)
-    return summary, catalogue.report.problems
+    themes = import_module("deerflow.mcp.theme_pack").load_themes(path)
+    return summary, themes.summary(), (*catalogue.report.problems, *themes.problems)
 
 
 def render_text(template_text: str, fragments: tuple[Fragment, ...], environ: Mapping[str, str]) -> tuple[str, tuple[Fragment, ...]]:
@@ -1196,7 +1197,7 @@ def main(argv: list[str] | None = None) -> int:
     bundle_line, bundle_problems = bundle_report(document)
     for problem in bundle_problems:
         print(f"render_config: warning: tenant bundle: {problem}", file=sys.stderr)
-    pack_line, pack_problems = pack_report(document)
+    pack_line, theme_line, pack_problems = pack_report(document)
     for problem in pack_problems:
         print(f"render_config: warning: {problem}", file=sys.stderr)
     removed = removed_keys_warning(os.environ)
@@ -1217,6 +1218,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     if args.check:
         print(f"render_config: {args.template} renders ({summary})")
+        print(theme_line)
         return 0
     args.output.parent.mkdir(parents=True, exist_ok=True)
     handle = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=args.output.parent, prefix=".config.yaml.", delete=False)
@@ -1225,6 +1227,7 @@ def main(argv: list[str] | None = None) -> int:
     os.chmod(handle.name, 0o640)
     os.replace(handle.name, args.output)
     print(f"render_config: wrote {args.output} ({summary})")
+    print(theme_line)
     return 0
 
 

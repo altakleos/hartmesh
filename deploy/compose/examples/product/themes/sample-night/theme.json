@@ -1,0 +1,32 @@
+{
+  "name": {
+    "en": "Sample Night",
+    "zh": "示例夜色"
+  },
+  "shape": "crisp",
+  "cards": "neon",
+  "message": "neon",
+  "dark": {
+    "colours": {
+      "page": "#14171c",
+      "surface": "#1c2026",
+      "sunken": "#0e1013",
+      "bubble": "#2a3038",
+      "text": "#edf0f4",
+      "quiet-text": "#b7bfca",
+      "placeholder": "#a5aebb",
+      "line": "#39414c",
+      "control": "#76818f",
+      "action": "#9dbcf5",
+      "on-action": "#0f1a2e",
+      "action-soft": "#222d40",
+      "ok": "#8fd3a3",
+      "ok-bg": "#16291c",
+      "warn": "#e2bd7f",
+      "warn-bg": "#2d230f",
+      "bad": "#f3aaa3",
+      "bad-bg": "#331b19"
+    },
+    "glow": true
+  }
+}
