@@ -17,7 +17,7 @@ import {
   sampleCategories,
 } from "../fixtures/connection-catalogue";
 
-import { checkScreens } from "./renderer";
+import { checkScreens, sample } from "./renderer";
 const now = "2026-10-16T08:00:00Z";
 const base = "/workspace/chats/new";
 const chat = "/workspace/chats/" + MOCK_THREAD_ID;
@@ -493,3 +493,91 @@ for (const mode of ["light", "dark"] as const)
         ).toBeTruthy();
     });
   }
+
+for (const mode of ["light", "dark"] as const) {
+  test(
+    mode + " side panel on the active conversation",
+    async ({ page, baseURL }) => {
+      if (!baseURL) throw Error("Set PLAYWRIGHT_BASE_URL.");
+      await page.context().addCookies([
+        {
+          name: "access_token",
+          value: "blocking-screen-session",
+          url: baseURL,
+        },
+      ]);
+      await page.clock.setFixedTime(new Date(now));
+      await page.emulateMedia({ colorScheme: mode });
+      const address = await prepare(page, "files");
+      await page.goto(address);
+      await page.addStyleTag({
+        content:
+          "*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}",
+      });
+      await settle(page);
+      if (page.viewportSize()!.width < 768)
+        await pressControl(
+          page,
+          page.locator('[data-sidebar="trigger"]').first(),
+        );
+      const side = page.locator('[data-theme-part="side"]');
+      const recent = side
+        .locator("[data-sidebar=content] a[aria-current=page]")
+        .first();
+      await expect(recent).toBeVisible();
+      await settle(page);
+      const point = await recent.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        const x = box.left + box.width / 2,
+          y = box.top + box.height / 2;
+        return {
+          x,
+          y,
+          hit: el.contains(document.elementFromPoint(x, y)),
+          target: document.elementFromPoint(x, y)?.outerHTML.slice(0, 140),
+        };
+      });
+      expect(point.hit, JSON.stringify(point)).toBe(true);
+      await page.mouse.move(point.x, point.y);
+      expect(await checkScreens(page, mode, false)).toEqual([]);
+      await page.evaluate(
+        ({ sample, mode }) =>
+          window.paint(document.documentElement, sample, mode),
+        { sample, mode },
+      );
+      await settle(page);
+      const art = side.locator("[data-sidebar=art]");
+      const state = await art.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        const above = el.previousElementSibling!.getBoundingClientRect();
+        const below = document
+          .querySelector('[data-sidebar="footer"]')!
+          .getBoundingClientRect();
+        return {
+          visible: getComputedStyle(el, "::after").content !== "none",
+          fits: box.top >= above.bottom - 1 && box.bottom <= below.top + 1,
+        };
+      });
+      expect(state).toEqual({ visible: true, fits: true });
+      const chooser = await recent.evaluate((el) => {
+        const style = getComputedStyle(el);
+        const ref = document.createElement("span");
+        el.append(ref);
+        ref.style.color = "var(--paint-bar-raised)";
+        const raised = getComputedStyle(ref).color;
+        ref.remove();
+        return { bg: style.backgroundColor, raised };
+      });
+      expect(chooser.bg).toBe(chooser.raised);
+      await recent.evaluate((el) => {
+        const list = el.parentElement!.parentElement!;
+        for (let i = 0; i < 24; i++)
+          list.append(el.parentElement!.cloneNode(true));
+      });
+      await settle(page);
+      expect(
+        await art.evaluate((el) => getComputedStyle(el, "::after").content),
+      ).toBe("none");
+    },
+  );
+}

@@ -40,3 +40,8 @@ standalone cases in `paint.spec.ts` exercise the optional stylesheet, type
 loading, shapes, shadows, accessibility overrides and scrolling. The app does
 not request the sheet or a record. The harness injects the same self-contained
 function used in these checks and serves the sample font locally.
+
+The frame cases exercise the side panel in both layouts. They check hit
+testing, row contrast, and removal of artwork when the list grows.
+`surfaces.spec.ts` also tests fractional zoom, image encoding, media overrides
+and the height boundary with a controlled list.

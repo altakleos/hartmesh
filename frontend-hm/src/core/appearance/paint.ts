@@ -5,6 +5,19 @@ type Face = {
   files: { font: string; weight: number; italic: boolean }[];
 };
 
+type ImageTile = { svg: string; width: number | "100%"; height: number };
+type Surface = Pick<ThemeVersion, "colours"> & {
+  bar?: Record<"ground" | "raised" | "text" | "quiet" | "line", string>;
+  "double-line"?: string;
+  wash?: string;
+  clouds?: boolean;
+  glow?: boolean;
+  pattern?: ImageTile;
+  outline?: ImageTile & { covers: "foot" | "all" };
+  edge?: ImageTile;
+  picture?: { svg: string };
+};
+
 export type AppearanceRecord = {
   id: string;
   category: string;
@@ -12,6 +25,7 @@ export type AppearanceRecord = {
   layers: {
     shape: "crisp" | "soft" | "round";
     cards: string;
+    "bar-line"?: "none" | "plain";
     corners?: string;
     message: string;
     "card-line"?: "control" | "action" | "text";
@@ -33,8 +47,8 @@ export type AppearanceRecord = {
   };
   faces: Record<string, Face>;
   versions: {
-    dark: Pick<ThemeVersion, "colours">;
-    light?: Pick<ThemeVersion, "colours">;
+    dark: Surface;
+    light?: Surface;
   };
 };
 
@@ -87,7 +101,41 @@ export function paintTheme(
     if (on) root.toggleAttribute("data-paint-" + name, true);
   };
   flag("active");
-  flag("glass-bar", l.cards === "glass" && !("bar" in v));
+  flag("glass-bar", l.cards === "glass" && !v.bar);
+  flag("bar", !!v.bar);
+  flag("glow", !!v.glow);
+  flag("clouds", !!v.clouds);
+  flag("pattern", !!v.pattern);
+  flag("picture", !!v.picture);
+  flag("repeat", v.outline?.covers === "all");
+  const bare = !!v.edge || l["bar-line"] === "none";
+  flag("bare", bare);
+  flag("double", !!v["double-line"] && !bare);
+  flag("edge", !!v.edge);
+  if (v.bar)
+    for (const key of ["ground", "raised", "text", "quiet", "line"] as const) {
+      const ink = v.bar[key];
+      if (/^#[0-9a-f]{6}$/i.test(ink)) set("paint-bar-" + key, ink);
+    }
+  for (const key of ["wash", "double-line"] as const) {
+    const ink = v[key];
+    if (ink && /^#[0-9a-f]{6}$/i.test(ink)) set("paint-" + key, ink);
+  }
+  for (const key of ["pattern", "outline", "edge", "picture"] as const) {
+    const image = v[key];
+    if (!image) continue;
+    set(
+      "paint-" + key,
+      'url("data:image/svg+xml,' + encodeURIComponent(image.svg) + '")',
+    );
+    if ("width" in image) {
+      set(
+        "paint-" + key + "-width",
+        image.width === "100%" ? "100%" : Number(image.width) + "px",
+      );
+      set("paint-" + key + "-height", Number(image.height) + "px");
+    }
+  }
   flag("high", l.contrast === "high");
   flag("answer", l.answer === "card");
   for (const kind of "fill shadow cushion lift hard raised double dash stitch glass rule inset bevel neon stack frame band gloss tab plate".split(
