@@ -64,7 +64,16 @@ test("synth identity and people appear in Recent chats, the header, Assignments 
   await expect(
     page.getByRole("heading", { name: "Attention", exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("AI", { exact: true }).first()).toBeVisible();
+  const question = page.getByRole("button", {
+    name: /Question.*Which guide.*Researcher/,
+  });
+  await expect(question).toBeVisible();
+  await expect(question).toHaveAttribute("aria-current", "true");
+  await expect(question.getByText("AI", { exact: true })).toHaveCount(0);
+  await expect(question.getByRole("img", avatar)).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Your answer" })).toHaveCount(
+    0,
+  );
   await expect(
     page.getByRole("button", { name: "Supply response", exact: true }),
   ).toHaveCount(0);
