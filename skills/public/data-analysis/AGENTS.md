@@ -56,6 +56,16 @@ filenames. Keep real DuckDB regressions for CSV/JSON/Markdown, empty results,
 existing and missing parent directories, and the cache-hit CLI path in
 `tests/skills/test_data_analysis_export_paths.py`.
 
+Check every input before loading and after preparing output directories.
+Format before opening the destination. Open without truncation, compare the
+opened file to the original and current input identities, then truncate and
+write through that same descriptor. Preserve existing permissions and link
+targets for separate reports. New files use ordinary workspace creation
+permissions, including the process umask and directory default ACL.
+Spill reports over 1 MiB to the writable report directory or workspace
+storage before considering the system temp directory. Sandbox temporary
+storage can consume the memory needed to finish a large export.
+
 Markdown exports use the same cell escaping for headers and values. Escape
 backslashes before pipes and normalize CRLF, CR, and LF to inline `<br>` breaks;
 raw newlines must not split one query-result row across Markdown table rows.
