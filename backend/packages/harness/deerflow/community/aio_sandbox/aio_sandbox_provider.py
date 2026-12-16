@@ -4064,9 +4064,9 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         backend = getattr(self, "_backend", None)
         return isinstance(backend, LocalContainerBackend) and getattr(backend, "_runtime", None) == "docker"
 
-    @property
-    def requires_instance_bound_leases(self) -> bool:
-        return self._local_docker_recovery()
+    # All backends can reuse a logical ID when replacing a parked client.
+    # Bind and release by client identity even without local Docker recovery.
+    requires_instance_bound_leases = True
 
     def _local_recovery_required(self, client) -> bool:
         return self._local_docker_recovery() and getattr(client, "runtime_recovery_required", False) is True

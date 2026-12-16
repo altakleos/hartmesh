@@ -24,12 +24,20 @@ release versions, deployment defaults and merge checks.
    Includes early ports of rows 44, 63, 69, 125 and 202. Retest each when
    its source commit enters the ancestry. No later row is complete by implication.
 
-2. **Protect analysis inputs.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-outputs-dec16).
+2. **Protect analysis inputs.** [Pull request and checks](https://github.com/altakleos/hartmesh/pull/820).
    Based on `e1a80bce333f56e2217994965952ce3f73097e75`, after [#813](https://github.com/altakleos/hartmesh/pull/813).
    This early port of row 11 keeps the checkpoint at
    `83ed7ff98ca5428e23bc0a9a151e832b9f281bee`. Retest when row 11 enters
    the ancestry. A separate report remains writable with its original
    permissions. A link to any input must leave its contents intact.
+
+3. **AIO client lifetime and tool results.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-leases-dec16).
+   Based on `9adc81fecd8dcbf335216305c65a4dc934e532ef`, after [#820](https://github.com/altakleos/hartmesh/pull/820).
+   Rows 2 and 3 advance the checkpoint to `c3912a489f4e7ae069b34beb82fd9defb153a01d`
+   and the reference frontend to tree `97efbd9952add6022ea816574117addfaeb6b814`.
+   Desktop control remains deferred. Only the upstream reference client
+   contains the corresponding catalog changes. Row 159 is an early port.
+   Retest linked storage on publication and recovery when it enters the ancestry.
 
 ## Integration order and regression cases
 

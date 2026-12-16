@@ -13,17 +13,20 @@ import asyncio
 import logging
 import threading
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, MutableMapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
+
+import anyio
 
 from deerflow.sandbox.acquire_serialization import AcquireSerializer
 from deerflow.sandbox.exceptions import SandboxNotFoundError
 from deerflow.sandbox.sandbox import SANDBOX_COMMAND_CALL
 
 if TYPE_CHECKING:
+    from deerflow.sandbox.sandbox import Sandbox
     from deerflow.sandbox.sandbox_provider import SandboxProvider
 
 logger = logging.getLogger(__name__)
@@ -140,7 +143,9 @@ async def _abort_sandbox_commands(sandbox: object, call_id: str) -> None:
     if not callable(abort):
         return
     try:
-        await _drain_task_after_cancellation(asyncio.create_task(asyncio.to_thread(abort, call_id)))
+        # The event loop's default pool may be occupied by the very
+        # commands being stopped. AnyIO runs this on its own worker pool.
+        await _drain_task_after_cancellation(asyncio.create_task(anyio.to_thread.run_sync(abort, call_id)))
     except Exception:
         logger.warning(
             "Failed to abort sandbox commands for a cancelled call; its command may run to its own timeout",
@@ -270,6 +275,7 @@ class SandboxLeaseManager:
         owner_id: str,
         *,
         request_release: bool = True,
+        current_client: object | None = None,
     ) -> tuple[_LeaseBinding | None, bool]:
         binding = self._bindings_by_owner.pop(owner_id, None)
         if binding is None:
@@ -291,6 +297,11 @@ class SandboxLeaseManager:
                 self._release_pending_by_sandbox.discard(release_key)
             return binding, False
         self._owners_by_sandbox.pop(binding.sandbox_id, None)
+        # A stale borrower can finish after the replacement's own last
+        # holder. Honor only that client's independently requested release.
+        if not request_release and current_client is not None and (binding.sandbox_id, current_client) in self._release_pending_by_sandbox:
+            binding = replace(binding, client=current_client)
+            release_key = (binding.sandbox_id, current_client)
         retired = {key for key in self._release_pending_by_sandbox if key[0] == binding.sandbox_id and key[1] is not binding.client}
         self._release_pending_by_sandbox.difference_update(retired)
         release_provider = release_key in self._release_pending_by_sandbox
@@ -307,12 +318,12 @@ class SandboxLeaseManager:
         client: object | None = None,
     ) -> tuple[_LeaseBinding | None, bool]:
         self._require_provider_admission()
-        if self._uses_exact_clients() and (client is None or self._cleanup_client(sandbox_id) is not client):
-            raise SandboxClientUnavailableError(sandbox_id)
         if sandbox_id in self._cleanup_reservations:
             raise RuntimeError("Sandbox cleanup is in progress; acquire a fresh client")
         if sandbox_id in self._teardowns_by_sandbox:
             raise SandboxClientTeardownInProgressError(sandbox_id)
+        if self._uses_exact_clients() and (client is None or self._cleanup_client(sandbox_id) is not client):
+            raise SandboxClientUnavailableError(sandbox_id)
         self._check_storage_candidate(storage_candidate)
         existing = self._bindings_by_owner.get(owner_id)
         if existing is not None and existing.thread_key != key:
@@ -549,7 +560,7 @@ class SandboxLeaseManager:
             return None, False
         with self._metadata_lock:
             if self._bindings_by_owner.get(owner_id) is existing:
-                return self._remove_binding_locked(owner_id, request_release=False)
+                return self._remove_binding_locked(owner_id, request_release=False, current_client=available)
         return None, False
 
     async def _active_owner_binding_async(self, owner_id, key, *, release_on_last, allow_unscoped_borrow=False):
@@ -936,7 +947,7 @@ class SandboxLeaseManager:
                 # Scope cleanup still uses the client: keep the holder until
                 # it drains, then atomically decide whether parking is pending.
                 with self._metadata_lock:
-                    binding, release_provider = self._remove_binding_locked(owner_id, request_release=current_client)
+                    binding, release_provider = self._remove_binding_locked(owner_id, request_release=current_client, current_client=sandbox)
                 if release_provider:
                     assert binding is not None
                     self._release_if_idle(binding.sandbox_id, binding.client)
@@ -958,6 +969,35 @@ class SandboxLeaseManager:
                 )
                 raise cancellation
             raise cancellation
+
+    def borrow_for_tool(self, owner_id: str, borrower_id: str, client: Sandbox) -> None:
+        """Pin a validated graph client for one tool, without granting access."""
+        with self._metadata_lock:
+            binding = self._bindings_by_owner.get(owner_id)
+            if binding is None or binding.sandbox_id != client.id or binding.client is not client:
+                raise SandboxClientUnavailableError(client.id)
+            prior = self._bindings_by_owner.get(borrower_id)
+            if prior is not None and prior.client is not client:
+                raise SandboxClientUnavailableError(client.id)
+            self._bindings_by_owner[borrower_id] = replace(binding, release_on_last=False)
+            self._owners_by_sandbox[client.id].add(borrower_id)
+
+    def surrender_stale_tool_borrow(self, owner_id: str, borrower_id: str) -> None:
+        """Allow a tool to reacquire its own sealed client, keeping siblings fenced."""
+        with self._metadata_lock:
+            borrowed = self._bindings_by_owner.get(borrower_id)
+        if borrowed is None or self._provider.get(borrowed.sandbox_id) is borrowed.client:
+            return
+        with self._metadata_lock:
+            parent = self._bindings_by_owner.get(owner_id)
+            if self._bindings_by_owner.get(borrower_id) is not borrowed:
+                return
+            if parent is None or parent.client is not borrowed.client:
+                # A sibling can already have dropped the graph's stale
+                # binding. Leave any pending provider I/O for normal release.
+                if any(key[0] == borrowed.sandbox_id for key in self._release_pending_by_sandbox):
+                    return
+            self._remove_binding_locked(borrower_id, request_release=False)
 
     def get_bound_client(self, owner_id: str, sandbox_id: str):
         """Look up only the published client held by this execution."""
@@ -1093,7 +1133,7 @@ def sandbox_prewarm_cleanup_registered(context: Any) -> bool:
 
 def ensure_sandbox_lease_owner(context: Any) -> str | None:
     """Create one ephemeral owner id in a mutable runtime context."""
-    if not isinstance(context, dict):
+    if not isinstance(context, MutableMapping):
         return None
     existing = context.get(SANDBOX_LEASE_OWNER_CONTEXT_KEY)
     if isinstance(existing, str) and existing:
@@ -1105,7 +1145,7 @@ def ensure_sandbox_lease_owner(context: Any) -> str | None:
 
 def sandbox_lease_owner(context: Any) -> str | None:
     """Read an execution owner without creating one for direct tool callers."""
-    if not isinstance(context, dict):
+    if not isinstance(context, MutableMapping):
         return None
     owner_id = context.get(SANDBOX_LEASE_OWNER_CONTEXT_KEY)
     return owner_id if isinstance(owner_id, str) and owner_id else None
@@ -1113,7 +1153,7 @@ def sandbox_lease_owner(context: Any) -> str | None:
 
 def sandbox_command_scope(context: Any) -> str | None:
     """Read the optional shell-session scope carried by subagent execution."""
-    if not isinstance(context, dict):
+    if not isinstance(context, MutableMapping):
         return None
     scope_id = context.get(SANDBOX_COMMAND_SCOPE_CONTEXT_KEY)
     return scope_id if isinstance(scope_id, str) and scope_id else None
@@ -1122,7 +1162,7 @@ def sandbox_command_scope(context: Any) -> str | None:
 def _sandbox_execution_lease(context: Any) -> tuple[str, str] | None:
     """Return a bound execution lease without initializing a provider."""
     owner_id = sandbox_lease_owner(context)
-    if owner_id is None or not isinstance(context, dict):
+    if owner_id is None or not isinstance(context, MutableMapping):
         return None
     sandbox_id = context.get("sandbox_id")
     if not isinstance(sandbox_id, str) or not sandbox_id:

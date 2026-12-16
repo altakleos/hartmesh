@@ -43,6 +43,10 @@ class DeferredSkillView:
         self._sync_lock = threading.Lock()
         self._async_lock: asyncio.Lock | None = None
 
+    def for_owner(self, owner_id: str) -> DeferredSkillView:
+        """Resume the same skill scope without sharing its client or locks."""
+        return DeferredSkillView(self.scope, self.user_id, owner_id, self._prepare)
+
     def _get_async_lock(self) -> asyncio.Lock:
         if self._async_lock is None:
             self._async_lock = asyncio.Lock()

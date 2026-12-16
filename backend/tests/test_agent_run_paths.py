@@ -461,3 +461,15 @@ async def test_preparation_makes_the_runs_folder_and_checks_it_by_its_real_path(
     layout = commands[0]
     assert layout.startswith(f"mkdir -p {HOME}/two {HOME}/two/in {HOME}/two/out && cd {HOME}/two && ")
     assert f'test "$(pwd -P)" = {HOME}/two' in layout and "/mnt/user-data" not in "".join(commands)
+
+
+def test_budget_restore_cannot_treat_a_resident_output_path_as_host_storage(tmp_path, monkeypatch):
+    from deerflow.agents.middlewares import tool_output_budget_middleware as budget
+
+    runtime = _runtime(_execution("one"), Client(), thread_data={"outputs_path": str(tmp_path)})
+    message = ToolMessage("preview", tool_call_id="call", additional_kwargs={budget.TOOL_OUTPUT_BLOB_KEY: {}})
+    request = SimpleNamespace(runtime=runtime, state=runtime.state, messages=[message])
+    restored = []
+    monkeypatch.setattr(budget, "_restore_tool_output_blobs", lambda _, *, outputs_path: restored.append(outputs_path))
+    budget.ToolOutputBudgetMiddleware().wrap_model_call(request, lambda prepared: [])
+    assert restored == []

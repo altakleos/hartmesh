@@ -100,6 +100,30 @@ Managed async AIO runs can opt into bounded sandbox prewarming to overlap startu
 with the first model call. Direct SDK graphs keep lazy acquisition. It defaults off; see the guide and
 [sandbox benchmarks](../../backend/scripts/benchmark/sandbox/README.md) before enabling it on a shared host.
 
+Give concurrent direct graphs separate mutable contexts. A completed graph
+keeps the owner ID available for inspection. Reusing the context for another
+invocation gives it a fresh owner. A caller that supplies its own owner
+remains responsible for cleanup on failure.
+
+Eager AIO acquisition requires a mutable context with a thread ID. With
+lazy acquisition, a direct graph can run with an absent or read-only context.
+The first AIO tool then acquires a client for that invocation. A later tool in the same graph can read a file
+that exists only in the sandbox. Oversized results for an unmounted sandbox
+stay with the client that produced them. When another tool needs to save a
+result, it acquires a client for the authorized user and thread. Restoring
+a checkpoint ID by itself grants no access to an active client.
+
+A tool holds its client through output processing. Cancellation signals
+that call’s commands and waits for workers using the client to finish.
+When the graph finishes or its stream closes, the last holder returns the
+client to the warm pool. A replacement with the same ID keeps its own lease.
+
+For host-backed tool results, keep the output directory and its tool storage
+subdirectory free of symbolic links. The Gateway skips linked directories
+during recovery and uses the limited inline result when a write is refused.
+On POSIX it holds directory handles during publication and recovery. On
+Windows, a path can still change between a link check and a file operation.
+
 Remote directory listings report traversal failures (for example, unreadable
 directories) as incomplete results, even when no entries were returned. A
 missing start path is reported separately as “Directory not found.”

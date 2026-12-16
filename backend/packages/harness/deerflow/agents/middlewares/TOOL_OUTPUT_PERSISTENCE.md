@@ -41,6 +41,61 @@ path: a concurrent publisher may already have replaced it and durably
 checkpointed that content. Remove published files only as part of inactive
 thread-data maintenance.
 
+## Client ownership
+
+The sandbox and output middleware share one scope for each tool invocation.
+The scope remembers the actual producing AIO client. A later non-sandbox tool
+with only a checkpoint ID must use the authorized user and thread acquisition
+path before writing an oversized result to an unmounted remote sandbox. Failed
+writes leave the inline fallback. Resident output paths come from the current
+execution. They have no host copy for publication or blob recovery.
+
+An execution owner keeps its existing lease. Otherwise `sandbox/tool_lease.py`
+holds the client through output validation and the end of the graph, including
+stream close and errors. Standalone middleware calls release on return. On a
+LangGraph upgrade, check the dispatcher and Pregel loop exit stack against
+`tests/test_lazy_aio_skill_projection.py`. The stack and each active call hold
+one reference so cleanup can run in either order. When middleware creates
+the owner for a direct graph with a mutable context, graph exit also covers
+errors before the first tool. When resuming at the tools node skips agent
+setup, the first tool registers cleanup on the new graph. An owner supplied by the caller retains its
+outer cleanup boundary. A failed tool lookup leaves the graph's shared
+binding in place until the last holder finishes. Each admitted tool also
+borrows its exact client. Reacquiring a sealed client can drop that tool's
+borrow while sibling calls still prevent teardown.
+
+Cancellation signals only this call's commands. A cancelled executor await
+can leave a running worker behind. The scope observes thread submissions on
+the current event loop and propagates each submitting tool's context into
+thread workers. Once a tool has a client, assume that workers can use it
+across middleware, custom tools, child tasks and nested runnables. Only
+LangChain's tool-end and tool-error callbacks can offload telemetry without
+implicitly borrowing that client. The observer checks the dispatch coroutine
+and event name. If the hook is absent, wait for the worker. An explicit
+acquisition in a worker always counts. Retest both inline and concurrent
+callbacks when upgrading LangChain. The scope drains admissions and
+workers before release and rejects late acquisitions. Abort runs
+in the AnyIO thread pool so a busy default executor cannot queue it behind
+the work being stopped.
+
+## Sandbox-owned storage directory
+
+A mounted sandbox can replace `outputs` or `outputs/<storage_subdir>` with a
+symlink. On POSIX, `_StorageDir` opens both levels with `O_NOFOLLOW` and
+names files relative to that descriptor. Search-only handles (`O_PATH` on
+Linux and `O_SEARCH` on macOS) allow publication with directory mode `0300`.
+
+Publication falls back inline if a directory is linked. Recovery skips that
+directory. One handle covers inspection, restored writes and mismatch cleanup,
+so replacing the directory during a blob read cannot redirect a later step.
+Before returning a path, publication reopens both levels and checks the
+directory identity and file type. A detected change keeps the result inline.
+Recovery opens existing files with `O_NONBLOCK` and reads only regular files.
+A restore replaces a final symlink or named pipe without reading through it.
+
+Windows lacks `dir_fd` support. Path checks reject links and junctions before
+each directory is used, leaving a race if a path changes after the check.
+
 ## Structured tool results
 
 `type=json` payloads count toward the configured text budget, including results

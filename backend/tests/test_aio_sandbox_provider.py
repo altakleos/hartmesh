@@ -647,6 +647,7 @@ def test_cached_sandbox_is_replaced_when_expected_identity_changes(
     provider, sandbox, aio_mod = _make_provider_with_active_sandbox(tmp_path, "stale-root-id")
     provider._config["skills_container_path"] = "/custom-skills"
     provider._thread_sandboxes = {("alice", "thread-shared"): "stale-root-id"}
+    provider._active_sandbox_identity["stale-root-id"] = ("alice", "thread-shared")
     monkeypatch.setattr(
         provider,
         "_sandbox_id_for_thread",
@@ -1992,6 +1993,27 @@ def test_local_docker_recovery_never_destroys_an_unverified_incarnation(tmp_path
         provider._ownership.close()
 
 
+def test_stale_holder_does_not_discard_a_replacements_own_release(tmp_path, monkeypatch):
+    provider, _, aio_mod = _make_provider_with_active_sandbox(tmp_path, "shared")
+    provider._active_sandbox_identity["shared"] = ("alice", "thread")
+    provider._thread_sandboxes[("alice", "thread")] = "shared"
+    manager = aio_mod.get_sandbox_lease_manager(provider)
+    release = MagicMock()
+    monkeypatch.setattr(provider, "_release_for_lease", release)
+    try:
+        manager.retain("old", "shared", thread_id="thread", user_id="alice")
+        replacement = provider._sandboxes["shared"] = MagicMock()
+        manager.retain("current", "shared", thread_id="thread", user_id="alice")
+        manager.release("current")
+        release.assert_not_called()
+        manager.release("old")
+        release.assert_called_once_with("shared", replacement)
+        replacement.release_command_scope.assert_called_once_with("current")
+    finally:
+        provider.reset()
+        provider._ownership.close()
+
+
 def test_stale_local_docker_lease_cleanup_never_touches_same_id_replacement(tmp_path, monkeypatch):
     sandbox_id = "sandbox-replaced"
     provider, old_client, aio_mod = _make_provider_with_active_sandbox(tmp_path, sandbox_id)
@@ -2815,7 +2837,7 @@ def test_uncertain_runtime_preserves_live_holders_until_final_release(failure_re
     provider, sandbox, _, info = failure_recovery_lifecycle
     manager = get_sandbox_lease_manager(provider)
     manager.retain("parent", info.sandbox_id, thread_id="thread-failure-recovery", user_id="alice")
-    manager.retain("fork", info.sandbox_id, thread_id="fork-thread", user_id="alice", release_on_last=False)
+    assert manager.reuse_or_acquire("fork", info.sandbox_id, thread_id="fork-thread", user_id="alice", release_on_last=False, allow_unscoped_borrow=True) == info.sandbox_id
     sandbox._default_shell_corrupted = True
     try:
         provider.release(info.sandbox_id)
@@ -2989,6 +3011,8 @@ def test_reused_active_sandbox_requires_matching_releases(tmp_path):
     from deerflow.sandbox.lease import SandboxLeaseManager
 
     provider, sandbox, _ = _make_provider_with_active_sandbox(tmp_path, "sandbox-lease")
+    provider._active_sandbox_identity["sandbox-lease"] = ("owner-upload", "thread-lease")
+    provider._thread_sandboxes[("owner-upload", "thread-lease")] = "sandbox-lease"
     manager = SandboxLeaseManager(provider)
     try:
         for owner in ("active-run", "temporary-upload"):
@@ -3523,6 +3547,8 @@ def test_shutdown_retry_still_closes_unfinished_executions(tmp_path):
     info.container_id = "generation-one"
     running = _observe_destroy_target(provider, info)
     manager = get_sandbox_lease_manager(provider)
+    provider._active_sandbox_identity[info.sandbox_id] = ("alice", "thread")
+    provider._thread_sandboxes[("alice", "thread")] = info.sandbox_id
     manager.retain("unfinished-run", info.sandbox_id, thread_id="thread", user_id="alice")
 
     def stop(target):
