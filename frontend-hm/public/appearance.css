@@ -717,6 +717,10 @@ html[data-paint-active]
     --line: var(--paint-bar-line);
     --page: var(--paint-bar-ground);
     --surface: var(--paint-bar-raised);
+    --secondary: var(--surface);
+    --secondary-foreground: var(--text);
+    --destructive: var(--text);
+    --paint-soft: var(--surface);
     --sunken: var(--paint-bar-raised);
     --action: var(--paint-bar-text);
     --action-soft: var(--paint-bar-raised);

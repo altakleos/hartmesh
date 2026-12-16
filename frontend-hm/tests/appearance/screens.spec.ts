@@ -581,3 +581,76 @@ for (const mode of ["light", "dark"] as const) {
     },
   );
 }
+
+test("bar colours include alerts, connection actions and glass controls", async ({
+  page,
+  baseURL,
+}) => {
+  if (!baseURL) throw Error("Set PLAYWRIGHT_BASE_URL.");
+  await page
+    .context()
+    .addCookies([
+      { name: "access_token", value: "blocking-screen-session", url: baseURL },
+    ]);
+  await page.clock.setFixedTime(new Date(now));
+  mockLangGraphAPI(page, {
+    features: { telegram: { enabled: true, bots: "ready", reason: null } },
+  });
+  await page.route("**/api/scheduled-tasks/notices", (r) =>
+    r.fulfill({
+      json: [
+        {
+          id: "bbbbb11111aaaaa22222ccccc33333de",
+          task_id: "daily",
+          title: "Daily summary",
+          timezone: "UTC",
+          failures: 3,
+          last_failure_at: now,
+        },
+      ],
+    }),
+  );
+  await page.goto("/workspace/chats");
+  await page.addStyleTag({
+    content:
+      "*,*::before,*::after{transition:none!important;animation:none!important}",
+  });
+  await settle(page);
+  const mobile = page.viewportSize()!.width < 768;
+  if (mobile)
+    await pressControl(page, page.locator('[data-sidebar="trigger"]').first());
+  const side = page.locator('[data-theme-part="side"]');
+  await expect(
+    side.locator('a[href="/workspace/scheduled-tasks"] .text-destructive'),
+  ).toHaveText("1");
+  await expect(
+    side.getByRole("button", { name: "Connect", exact: true }),
+  ).toBeVisible();
+  await settle(page);
+  for (const mode of ["light", "dark"] as const) {
+    expect(await checkScreens(page, mode, false)).toEqual([]);
+    if (!mobile) {
+      const control = page.locator(
+        '[data-theme-part="bar"] [data-theme-part="plain"]',
+      );
+      await expect(control).toBeVisible();
+      const matches = await control.evaluate(
+        (el, { sample, mode }) => {
+          sample.layers.cards = "glass";
+          window.paint(document.documentElement, sample, mode);
+          const ref = document.createElement("span");
+          el.append(ref);
+          ref.style.backgroundColor = "var(--paint-bar-raised)";
+          const ok =
+            getComputedStyle(el).backgroundColor ===
+            getComputedStyle(ref).backgroundColor;
+          ref.remove();
+          window.paint(document.documentElement, null, mode);
+          return ok;
+        },
+        { sample, mode },
+      );
+      expect(matches).toBe(true);
+    }
+  }
+});
