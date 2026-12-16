@@ -132,8 +132,15 @@ def test_tui_resume_literal_ref_validated() -> None:
     it satisfies the canonical contract."""
     from deerflow.tui.session import Session
 
-    session = Session.__new__(Session)
-    session.client = type("StubClient", (), {"list_threads": lambda self, limit: {"thread_list": []}})()
+    class LocalClient:
+        def list_threads(self, *, limit, sort_by):
+            return {"thread_list": []}
+
+        def allow_new_literal(self, thread_id):
+            assert thread_id == "valid-id_1"
+            return True
+
+    session = Session(client=LocalClient())
 
     assert session.resolve_ref("valid-id_1") == "valid-id_1"
     with pytest.raises(ValueError, match="not a valid thread id"):

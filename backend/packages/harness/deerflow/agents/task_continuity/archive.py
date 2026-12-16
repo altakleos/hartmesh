@@ -69,11 +69,12 @@ def records(messages, cap: int = 16000) -> list[dict]:
         calls = getattr(message, "tool_calls", None)
         if calls:
             text += "\nTool calls: " + json.dumps([{k: c.get(k) for k in ("name", "args", "id")} for c in calls], ensure_ascii=False, default=str)
-        if not text:
+        saved_text = text[:cap]
+        if not saved_text.strip():
             continue
         source = {"role": message.type, "message_id": message.id, "name": message.name, "text": text}
         source_id = "r" + digest(source)[:32]
-        result.append({**source, "id": source_id, "text": text[:cap], "truncated": len(text) > cap})
+        result.append({**source, "id": source_id, "text": saved_text, "truncated": len(text) > cap})
     return result
 
 
@@ -145,8 +146,11 @@ def capture(state: dict, runtime, messages, config) -> dict:
     history = normalize_task_history(state.get("task_history"))
     try:
         path, owner = scope(runtime)
-        old = reachable(state, owner)
         sources = records(messages, config.max_record_chars)
+        if not sources:
+            # An empty capture has nothing to retain and must not displace sources.
+            return history
+        old = reachable(state, owner)
         omitted = max(0, len(sources) - config.max_records_per_batch)
         sources = sources[-config.max_records_per_batch :]
         batch = digest([owner, sources])

@@ -2666,16 +2666,35 @@ class TestThreadQueries:
         with pytest.raises(ValueError, match="sort_by"):
             client.list_threads(sort_by="title")
 
-    def test_tui_session_resolves_past_a_busy_thread(self, client, saver):
+    @pytest.mark.no_auto_user
+    def test_tui_session_resolves_past_a_busy_thread(self, client, saver, monkeypatch, tmp_path):
+        from _thread_checkpoint_helpers import prepare_terminal_tables
+
+        from deerflow.config.paths import Paths
         from deerflow.tui.cli import LaunchPlan
         from deerflow.tui.session import Session
 
+        monkeypatch.setattr("deerflow.config.paths.get_paths", lambda: Paths(base_dir=tmp_path))
         client._checkpointer = saver
+        client._app_config.checkpointer = None
+        client._app_config.database.backend = "sqlite" if saver.kind == "cached-sqlite" else saver.kind
+        session = Session(client=client)
+        ids = ("t-old", "t-branch", "t-busy")
+        if saver.kind == "memory":
+            for tid in ids:
+                assert session.resolve_ref(tid) == tid
+        else:
+            postgres = saver.kind == "postgres"
+            prepare_terminal_tables(saver, postgres=postgres)
+            source = getattr(saver, "source_saver", saver)
+            with source._cursor() if postgres else source.cursor() as cursor:
+                param = "%s" if postgres else "?"
+                for tid in ids:
+                    cursor.execute(f"""INSERT INTO threads_meta VALUES ({param}, 'default', 'lead_agent', 'first', '2023-01-01', NULL, '{{"source": "tui"}}')""", (tid,))
         put_thread(saver, "t-old", ["2023-01-01T10:00:00Z"], title="Old chat")
         put_thread(saver, "t-branch", ["2023-01-01T11:00:00Z"], title="My branch", first_step=0, first_source="branch")
         put_thread(saver, "t-busy", [f"2023-01-02T10:{minute:02d}:00Z" for minute in range(120)], title="Busy chat")
         put_goal_write(saver, "t-old")
-        session = Session(client=client)
 
         # --resume <title> finds threads whose checkpoints fall outside the newest 100,
         # including a branch that never had an input checkpoint.

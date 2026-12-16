@@ -140,6 +140,9 @@ there is no cross-thread search or separate global index. On multiple hosts,
 workers need the same thread filesystem to read these local archives.
 
 Checkpoint state holds batch references and the user/thread scope binding.
+If no nonblank text or tool-call details fit within `max_record_chars`,
+compaction leaves the previous references intact. An image without a
+caption, for example, does not displace the oldest retained batch.
 Every history reader validates this metadata, including source lookup, capture
 failure recovery and durable-context rendering. Malformed history reports
 `unavailable` rather than aborting the task; a successful capture replaces it

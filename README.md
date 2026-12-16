@@ -4260,6 +4260,8 @@ the excerpt falls back to the source opening with
 Use `history_read` to verify the original source;
 historical user messages do not grant current authorization. See
 [task continuity](docs/task-continuity.md).
+When compaction finds no usable text or tool calls, the previous archive
+remains available for history searches.
 
 Automatic and manual compaction exclude old todo reminder messages from both the
 summary input and retained context. The current todo list stays in thread state.
@@ -5848,8 +5850,10 @@ uv pip install 'deerflow-harness[tui]'        # optional 'textual' dependency
 
 deerflow                                      # launch the terminal UI (TTY required)
 deerflow --tui-transparent                    # use the terminal's default background
-deerflow --continue                           # resume the most recent thread
-deerflow --resume THREAD                      # resume a thread by id
+deerflow threads list                         # list recent local conversations
+deerflow threads list --json --limit 5        # show up to five as one JSON document
+deerflow --continue                           # resume the most recently active conversation
+deerflow --resume=THREAD                      # resume by full id or exact recent title
 deerflow --print "summarize this repo"        # headless one-shot answer to stdout
 deerflow --json  "hello"                       # headless newline-delimited StreamEvents; failure -> one {"type": "error"} record, exit 1
 deerflow --recursion-limit 250 --print "task" # override the headless agent-loop limit
@@ -5857,7 +5861,16 @@ deerflow --recursion-limit 250 --print "task" # override the headless agent-loop
 
 Headless `--print` and `--json` exit with status `1` when the run fails, including provider errors returned as fallback messages. `--print` still writes the fallback text to stdout; `--json` appends a terminal error record.
 
-A keyboard-driven chat surface with a streaming transcript (Markdown-rendered answers), compact tool-activity cards, a `/` slash-command palette, display-only `/clear`, `/goal` goal management, `/model` and `/threads` pickers, input history, PageUp/PageDown transcript navigation, and `Esc` / `Ctrl+C` interrupt. The composer preserves line breaks and indentation in pasted code, stack traces, and multi-paragraph prompts; `Enter` sends the complete document. Transcript refreshes preserve your reading position after you scroll upward and resume following new output when you return to the bottom. `/clear` removes rows from the current terminal display without deleting the thread or its persisted conversation; `/new` and `/clear` ask you to wait during an active run instead of resetting in-flight display state. Sessions opened in the TUI also appear in the Web UI sidebar — it writes the shared thread store under the local default user, so terminal and web stay in sync **without running the Gateway**.
+A keyboard-driven chat surface with a streaming transcript (Markdown-rendered answers), compact tool-activity cards, a `/` slash-command palette, display-only `/clear`, `/goal` goal management, `/model` and `/threads` pickers, input history, PageUp/PageDown transcript navigation, and `Esc` / `Ctrl+C` interrupt. The composer preserves line breaks and indentation in pasted code, stack traces, and multi-paragraph prompts; `Enter` sends the complete document. Transcript refreshes preserve your reading position after you scroll upward and resume following new output when you return to the bottom. `/clear` removes rows from the current terminal display without deleting the thread or its persisted conversation; `/new` and `/clear` ask you to wait during an active run instead of resetting in-flight display state.
+
+The terminal runs locally. Use the Web UI for signed-in conversations.
+With unified SQLite or PostgreSQL storage, the terminal saves a record under
+the local `default` user on the first message or goal. It verifies that record
+before resuming a conversation. An unavailable conversation leaves the
+prompt unsent. The memory backend keeps history only in the current session.
+With a separate legacy `checkpointer` and either store persistent, the terminal
+keeps new chats in private memory and disables resume. See the
+[terminal storage guide](backend/docs/TUI.md#which-conversations-are-available).
 
 TUI slash commands accept Unicode whitespace before their arguments, including
 spaces, tabs, line breaks, and nonbreaking spaces. A separator closes the slash

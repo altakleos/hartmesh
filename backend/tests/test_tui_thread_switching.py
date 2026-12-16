@@ -23,6 +23,10 @@ class _ControlledClient:
     def list_skills(self, **kwargs):
         return {"skills": []}
 
+    def allow_new_literal(self, thread_id):
+        # This client owns a private in-memory namespace.
+        return True
+
     def list_threads(self, **kwargs):
         return {"thread_list": [{"thread_id": "thread-b", "title": "Other thread"}, {"thread_id": "thread-a", "title": "Original thread"}]}
 

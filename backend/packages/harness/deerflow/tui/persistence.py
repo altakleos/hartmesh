@@ -22,6 +22,7 @@ import threading
 from collections.abc import Awaitable
 from typing import Any
 
+from deerflow.persistence.thread_meta.terminal import TerminalRoot
 from deerflow.runtime.user_context import DEFAULT_USER_ID
 
 
@@ -69,29 +70,38 @@ class ThreadMetaWriter:
     def enabled(self) -> bool:
         return self._store is not None
 
-    def ensure_created(self, thread_id: str, *, assistant_id: str | None = None, metadata: dict | None = None) -> None:
+    def ensure_created(self, thread_id: str, *, assistant_id: str | None = None, metadata: dict | None = None) -> str | None:
+        """Return the incarnation from our insert, never from a later lookup."""
         if not self._store or not thread_id:
-            return
+            return None
         try:
-            self._loop.run(self._ensure_created(thread_id, assistant_id, metadata))
+            return self._loop.run(self._ensure_created(thread_id, assistant_id, metadata))
         except Exception:  # noqa: BLE001 - best-effort
-            pass
+            return None
 
-    async def _ensure_created(self, thread_id: str, assistant_id: str | None, metadata: dict | None) -> None:
+    async def _ensure_created(self, thread_id: str, assistant_id: str | None, metadata: dict | None) -> str | None:
         existing = await self._store.get(thread_id, user_id=self.user_id)
-        if existing is None:
-            await self._store.create(
-                thread_id,
-                assistant_id=assistant_id,
-                user_id=self.user_id,
-                metadata=metadata or {"source": "tui"},
-            )
+        if existing is not None:
+            return None
+        row = await self._store.create(
+            thread_id,
+            assistant_id=assistant_id,
+            user_id=self.user_id,
+            metadata=metadata or {"source": "tui"},
+        )
+        return row["incarnation"]
 
-    def set_title(self, thread_id: str, title: str) -> None:
+    def set_title(self, thread_id: str, title: str, *, target: TerminalRoot | None = None) -> None:
         if not self._store or not thread_id or not title:
             return
         try:
-            self._loop.run(self._store.update_display_name(thread_id, title, user_id=self.user_id))
+            from deerflow.persistence.thread_meta import ThreadMetaRepository
+
+            if isinstance(self._store, ThreadMetaRepository):
+                if target is not None and target.thread_id == thread_id:
+                    self._loop.run(self._store.update_terminal_title(target, title))
+            else:
+                self._loop.run(self._store.update_display_name(thread_id, title, user_id=self.user_id))
         except Exception:  # noqa: BLE001 - best-effort
             pass
 

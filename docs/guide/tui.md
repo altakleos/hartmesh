@@ -21,19 +21,38 @@ uv pip install 'deerflow-harness[tui]'        # optional 'textual' dependency
 
 deerflow                                      # launch the terminal UI (TTY required)
 deerflow --tui-transparent                    # use the terminal's default background
-deerflow --continue                           # resume the most recent thread
-deerflow --resume THREAD                      # resume a thread by id
+deerflow threads list                         # show recent local conversations
+deerflow threads list --limit 5 --json        # print up to five as JSON
+deerflow --continue                           # resume the most recently active one
+deerflow --resume=THREAD                      # resume by id or exact recent title
 deerflow --print "summarize this repo"        # headless one-shot answer to stdout
 deerflow --json  "hello"                       # headless newline-delimited StreamEvents; failure -> one {"type": "error"} record, exit 1
 deerflow --recursion-limit 250 --print "task" # override the headless agent-loop limit
 ```
+
+The terminal runs locally. For signed-in conversations, use the Web UI.
+The list shows up to 20 local conversations by default. An exact saved ID
+takes priority over a title. Title lookup covers the 100 most recently
+active conversations.
+
+With unified SQLite or PostgreSQL storage, the terminal saves a record for the local
+`default` user on the first message or goal. That record and the root
+checkpoint must be in the same database. If the terminal cannot verify
+ownership, it leaves the prompt unsent. Only unified memory storage
+allows starting a new ID through `--resume`.
+
+A separate legacy `checkpointer` with either store on disk or in PostgreSQL
+keeps new terminal chats in memory for this session only. Saved conversations
+are unavailable in that configuration. To save chats, use the `database`
+section without a separate `checkpointer` setting.
+
 
 Headless `--print` and `--json` exit with status `1` when the run fails, including provider errors returned as fallback messages. `--print` still writes the fallback text to stdout; `--json` appends a terminal error record.
 
 A keyboard-driven chat surface with a streaming transcript (Markdown-rendered answers), compact tool-activity cards, a `/` slash-command palette, display-only `/clear`, `/goal` goal management, `/model` and `/threads` pickers, input history, PageUp/PageDown transcript navigation, and `Esc` / `Ctrl+C` interrupt. The composer preserves line breaks and indentation in pasted code, stack traces, and multi-paragraph prompts; `Enter` sends the complete document. Transcript refreshes preserve your reading position after you scroll upward and resume following new output when you return to the bottom. `/clear` removes rows from the current terminal display without deleting the thread or its persisted conversation; `/new` and `/clear` ask you to wait during an active run instead of resetting in-flight display state.
 
 TUI conversations can appear in the Web UI sidebar when the Gateway uses the
-same SQLite or PostgreSQL database and the Web UI is using the local `default`
+same unified SQLite or PostgreSQL database and the Web UI is using the local `default`
 user. For a local `make dev` Gateway with a relative SQLite path, launch the TUI
 from `backend/` so both processes find the same database. See
 [Web UI visibility](../../backend/docs/TUI.md#web-ui-visibility-shared-persistence).

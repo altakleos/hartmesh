@@ -8,6 +8,10 @@ class _Client:
     def __init__(self, threads):
         self._threads = threads
 
+    def allow_new_literal(self, thread_id):
+        # This client owns a private in-memory namespace.
+        return True
+
     def list_threads(self, limit=10, *, sort_by="created_at"):
         return {"thread_list": self._threads}
 
@@ -57,3 +61,33 @@ def test_close_stops_the_background_loop():
     session.close()
     assert session._loop is None
     session.close()  # idempotent
+
+
+class _CollisionClient(_Client):
+    def has_thread(self, thread_id):
+        return thread_id == "thread-target"
+
+
+def test_resolve_ref_prefers_an_exact_id_over_a_newer_title_collision():
+    session = Session(client=_CollisionClient([{"thread_id": "thread-newer", "title": "thread-target"}]))
+
+    assert session.resolve_ref("thread-target") == "thread-target"
+
+
+class _ActivityOrderedClient:
+    def list_threads(self, limit=10, *, sort_by="created_at"):
+        if sort_by == "updated_at":
+            return {"thread_list": [{"thread_id": "thread-old-created", "title": "Old chat"}]}
+        return {"thread_list": [{"thread_id": "thread-newer", "title": "Newer chat"}]}
+
+
+def test_resolve_ref_searches_titles_in_recent_activity_order():
+    session = Session(client=_ActivityOrderedClient())
+
+    assert session.resolve_ref("Old chat") == "thread-old-created"
+
+
+def test_recent_threads_uses_recent_activity_order():
+    session = Session(client=_ActivityOrderedClient())
+
+    assert session.recent_threads(limit=1) == [{"thread_id": "thread-old-created", "title": "Old chat"}]
