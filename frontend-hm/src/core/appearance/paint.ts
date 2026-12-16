@@ -87,6 +87,7 @@ export function paintTheme(
     if (on) root.toggleAttribute("data-paint-" + name, true);
   };
   flag("active");
+  flag("glass-bar", l.cards === "glass" && !("bar" in v));
   flag("high", l.contrast === "high");
   flag("answer", l.answer === "card");
   for (const kind of "fill shadow cushion lift hard raised double dash stitch glass rule inset bevel neon stack frame band gloss tab plate".split(

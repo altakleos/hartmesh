@@ -131,7 +131,11 @@ async function fixture(page: Page) {
   <style>html{--font-sans:sans-serif;--font-mono:monospace}button{margin:8px} .theme-message{overflow:hidden}</style>
   <button data-theme-part="card">Example</button>
   <div class="theme-message" tabindex="0"><a href="#">Message</a></div>
-  <div class="theme-answer">Answer</div>
+  <div class="theme-answer"><h2>Customer iD</h2></div>
+  <div data-theme-part="bar"></div>
+  <fieldset aria-invalid="true"><label data-theme-part="card">Pick one</label></fieldset>
+  <button data-theme-part="plain" aria-pressed="true">Monday</button>
+  <button data-theme-part="card" aria-current="true">Today</button>
   ${controls.map((name) => `<button data-theme-part="${name}">${name}</button>`).join("")}
   <div data-theme-part="composer"><div data-slot="input-group"></div></div>
   <div data-theme-settings><button data-theme-part="card" aria-pressed="true">Current</button></div>
@@ -186,7 +190,7 @@ for (const mode of ["light", "dark"] as const) {
             window.paint(root, { ...sample, layers }, mode);
             const el = find(kind);
             const actual = getComputedStyle(el);
-            const edge = getComputedStyle(el, "::before");
+            const edge = getComputedStyle(el, isCard ? "::after" : "::before");
             const color =
               d.ink ??
               (!isCard && d.edge === undefined
@@ -307,7 +311,7 @@ for (const mode of ["light", "dark"] as const) {
           ref.style.border = width + "px solid var(--" + ink + ")";
           verify(
             ink,
-            getComputedStyle(find(card), "::before").borderTop,
+            getComputedStyle(find(card), "::after").borderTop,
             expected.borderTop,
           );
           const icon = getComputedStyle(find(".lucide"));
@@ -330,12 +334,40 @@ for (const mode of ["light", "dark"] as const) {
           getComputedStyle(find(".theme-answer")).padding,
           "10px 12px 1px",
         );
+        verify(
+          "heading",
+          getComputedStyle(find("h1")).textTransform,
+          "uppercase",
+        );
+        verify(
+          "author content",
+          getComputedStyle(find("h2")).textTransform,
+          "none",
+        );
+        for (const el of document.querySelectorAll(
+          "[aria-pressed=true],[aria-current=true]",
+        )) {
+          verify(
+            "selection",
+            getComputedStyle(el, "::after").outline,
+            expected.outline,
+          );
+        }
+        ref.style.border = "2px solid var(--bad)";
+        verify(
+          "error",
+          getComputedStyle(find("fieldset label"), "::after").borderTop,
+          expected.borderTop,
+        );
         root.style.setProperty("--message-glow", "0 0 6px red");
         window.paint(
           root,
           { ...sample, layers: { ...base, cards: "hard", message: "neon" } },
           mode,
         );
+        const glow = document.createElement("style");
+        glow.textContent = '[data-theme-part="send"] {box-shadow:0 0 10px red}';
+        document.head.append(glow);
         verify(
           "neon",
           String(getComputedStyle(find(message)).boxShadow.includes("14px")),
@@ -353,7 +385,7 @@ for (const mode of ["light", "dark"] as const) {
         window.paint(root, null, mode);
         verify(
           "reset",
-          getComputedStyle(find(card), "::before").content,
+          getComputedStyle(find(card), "::after").content,
           "none",
         );
         return errors;
@@ -374,13 +406,17 @@ test("accessibility media keep boundaries without decoration", async ({
         document.documentElement,
         {
           ...sample,
+          versions: {
+            dark: sample.versions.dark,
+            light: { colours: sample.versions.light!.colours },
+          },
           layers: { ...sample.layers, cards: "glass", message: "glass" },
         },
         "light",
       ),
     sample,
   );
-  for (const part of [card, message])
+  for (const part of [card, message, '[data-theme-part="bar"]'])
     await expect(page.locator(part).first()).toHaveCSS(
       "backdrop-filter",
       /blur/,
@@ -390,7 +426,7 @@ test("accessibility media keep boundaries without decoration", async ({
     await session.send("Emulation.setEmulatedMedia", {
       features: [{ name: "prefers-reduced-transparency", value: "reduce" }],
     });
-    for (const part of [card, message])
+    for (const part of [card, message, '[data-theme-part="bar"]'])
       await expect(page.locator(part).first()).toHaveCSS(
         "backdrop-filter",
         "none",
@@ -424,7 +460,10 @@ test("accessibility media keep boundaries without decoration", async ({
           for (const selector of [card, message]) {
             const el = document.querySelector(selector)!;
             const style = getComputedStyle(el);
-            const edge = getComputedStyle(el, "::before");
+            const edge = getComputedStyle(
+              el,
+              selector === card ? "::after" : "::before",
+            );
             if (
               style.boxShadow !== "none" ||
               style.backdropFilter !== "none" ||
@@ -526,7 +565,7 @@ test("scrolls a long list with every card treatment", async ({ page }) => {
       }
       const results: Record<
         string,
-        { frames: number; ms: number; end: number }
+        { frames: number; ms: number; end: number; pageMs: number }
       > = {};
       for (const cards of ["baseline", ...kinds]) {
         window.paint(
@@ -539,6 +578,18 @@ test("scrolls a long list with every card treatment", async ({ page }) => {
         list.scrollTop = 0;
         const next = () =>
           new Promise<number>((resolve) => requestAnimationFrame(resolve));
+        // Start once the newly selected style has painted.
+        for (let i = 0; i < 15; i++) await next();
+        // Measure an ordinary page scroll separately from traversing the
+        // entire list at over two rows per frame.
+        const pageStart = await next();
+        for (let i = 1; i <= 40; i++) {
+          list.scrollTop = Math.ceil((i * list.clientHeight) / 40);
+          await next();
+        }
+        const pageMs = Math.round((await next()) - pageStart);
+        list.scrollTop = 0;
+        for (let i = 0; i < 15; i++) await next();
         const start = await next();
         const end = list.scrollHeight - list.clientHeight;
         let frames = 0;
@@ -550,6 +601,7 @@ test("scrolls a long list with every card treatment", async ({ page }) => {
           frames,
           ms: Math.round((await next()) - start),
           end: list.scrollTop,
+          pageMs,
         };
       }
       return results;

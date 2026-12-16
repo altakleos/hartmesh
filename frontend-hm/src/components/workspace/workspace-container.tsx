@@ -78,7 +78,10 @@ export function WorkspaceHeader({
         <SidebarTrigger />
         {backLink ??
           (title ? (
-            <Title className="min-w-0 truncate text-sm font-medium">
+            <Title
+              data-theme-heading=""
+              className="min-w-0 truncate text-sm font-medium"
+            >
               {title}
             </Title>
           ) : (

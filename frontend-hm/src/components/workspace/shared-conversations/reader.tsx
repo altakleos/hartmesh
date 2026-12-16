@@ -735,7 +735,10 @@ function ActiveSnapshot({
             <ol className="divide-y border-y">
               {row.messages.map((m, i) => (
                 <li key={i} className="min-w-0 space-y-2 py-4">
-                  <h2 className="text-muted-foreground text-xs font-semibold">
+                  <h2
+                    data-theme-name=""
+                    className="text-muted-foreground text-xs font-semibold"
+                  >
                     {m.type === "human"
                       ? viewer.author
                       : (row.with?.name ?? w.product)}
