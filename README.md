@@ -290,7 +290,9 @@ On the assignment page, owners can answer questions with a choice, text or a
 file from the synth, record a decision, and review a report. **Save only** leaves
 the work waiting. **Save and resume** starts a separate run after the answer is
 confirmed. Decisions and requests for changes offer the same choice when work
-can start. Everyone with access can read saved answers. Only unsent answer text
+can start. Everyone with access can read saved answers. The assignment identifies
+who answered or decided even after an ownership change. Once work resumes, the
+list shows the running attempt and its start time. Only unsent answer text
 is kept in the current browser tab, separately for each account and assignment.
 If a refresh fails, the page keeps your work and offers **Try again**. You can
 keep typing. If the synth replaces a question, review it before saving your draft.

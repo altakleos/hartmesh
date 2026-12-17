@@ -221,7 +221,7 @@ export function AssignmentList({
                                     {copy.workingSince(
                                       new Date(row.date).toLocaleTimeString(
                                         locale,
-                                        { hour: "2-digit", minute: "2-digit" },
+                                        { timeStyle: "short" },
                                       ),
                                     )}
                                   </time>

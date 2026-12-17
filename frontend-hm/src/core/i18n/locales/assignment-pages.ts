@@ -22,6 +22,10 @@ const assignmentPagesEnglish = {
     `Your answer is saved. ${name} has not picked this up yet.`,
   answeredBy: (owner: string, name: string) =>
     `${owner} answered. ${name} has not picked this up yet.`,
+  stoppedOn: (person: string, time: string, date: string) =>
+    `Stopped by ${person} at ${time} on ${date}. Press Resume to continue.`,
+  decidedBy: (actor: string, decision: string, name: string) =>
+    `${actor} decided: “${decision}”. ${name} has not continued yet.`,
   decided: (decision: string, name: string) =>
     `You decided: “${decision}”. ${name} has not continued yet.`,
   changes: (text: string, name: string) =>
@@ -233,6 +237,10 @@ const assignmentPagesChinese: typeof assignmentPagesEnglish = {
     `已记录。问题仍然开放。若要让 ${name} 在没有答案的情况下继续，请编辑任务，然后按“恢复”。`,
   answered: (name) => `您的回答已保存。${name} 尚未读取。`,
   answeredBy: (owner, name) => `${owner} 已回答。${name} 尚未读取。`,
+  stoppedOn: (person, time, date) =>
+    `${person}于${date}${time}停止了工作。点击恢复以继续。`,
+  decidedBy: (actor, decision, name) =>
+    `${actor} 已决定：“${decision}”。${name} 尚未继续。`,
   decided: (decision, name) => `您已决定：“${decision}”。${name} 尚未继续。`,
   changes: (text, name) => `要求修改：“${text}”。${name} 尚未开始修改。`,
   edited: (person, date, name) =>

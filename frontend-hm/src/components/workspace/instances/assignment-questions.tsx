@@ -19,6 +19,7 @@ import {
 import { readAccessible } from "@/core/attention/read";
 import { useI18n } from "@/core/i18n/hooks";
 import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
+import { assignmentResponses } from "@/core/i18n/locales/assignment-responses";
 
 import { WorkSources } from "./work-sources";
 
@@ -154,12 +155,14 @@ export function AssignmentQuestionsHistory({
   instance,
   reader,
   work,
+  revision,
   decisions,
   queryKey,
 }: {
   instance: SynthDetail;
   reader: RefusalReader;
   work: string;
+  revision: number;
   decisions: WorkEvent[];
   queryKey: unknown[];
 }) {
@@ -167,7 +170,7 @@ export function AssignmentQuestionsHistory({
   const copy = assignmentPagesTranslations(locale);
   const heading = useId();
   const history = useQuery({
-    queryKey: [...queryKey, "assignment-questions", work],
+    queryKey: [...queryKey, "assignment-questions", work, revision],
     queryFn: ({ signal }) => closedQuestions(work, signal),
     retry: false,
   });
@@ -190,6 +193,7 @@ export function AssignmentQuestionsHistory({
         <ClosedQuestion
           decision={decisions.find(
             (e) =>
+              request.purpose === "decision" &&
               e.action === "decide" &&
               e.record.blocker?.id === request.basis_id,
           )}
@@ -254,7 +258,13 @@ function ClosedQuestion({
       )}
       {responses.data?.map((reply) => (
         <div key={reply.id} className="space-y-1">
-          <p className="whitespace-pre-wrap">{reply.text ?? reply.choice}</p>
+          {reply.disposition === "cannot_provide" && (
+            <p className="font-semibold">{assignmentResponses(locale).cant}</p>
+          )}
+          {reply.choice && (
+            <p className="whitespace-pre-wrap">{reply.choice}</p>
+          )}
+          {reply.text && <p className="whitespace-pre-wrap">{reply.text}</p>}
           <p className="text-muted-foreground">
             <ActorName id={reply.actor_id} instance={instance} />
           </p>
@@ -265,7 +275,14 @@ function ClosedQuestion({
           />
         </div>
       ))}
-      {decision?.note && <p className="whitespace-pre-wrap">{decision.note}</p>}
+      {decision?.note && (
+        <div className="space-y-1">
+          <p className="whitespace-pre-wrap">{decision.note}</p>
+          <p className="text-muted-foreground">
+            <ActorName id={decision.actor_id} instance={instance} />
+          </p>
+        </div>
+      )}
     </article>
   );
 }

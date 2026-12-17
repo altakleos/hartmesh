@@ -34,6 +34,11 @@ export function useSubmission(
   const [failure, setFailure] = useState("");
   const [stale, setStale] = useState(false);
   const [legacyAnswered, setLegacyAnswered] = useState<string>();
+  const [changeRequest, setChangeRequest] = useState<{
+    work: string;
+    revision: number;
+    note: string;
+  }>();
   const [combined, setCombined] = useState<Act>();
   const [target, focus] = useState("");
   const previous = useRef(request);
@@ -95,6 +100,12 @@ export function useSubmission(
         if (signal.aborted) return;
         saved = true;
         clear();
+        if (action.act === "changes" && action.command.note)
+          setChangeRequest({
+            work: current.id,
+            revision: current.revision,
+            note: action.command.note,
+          });
         if (action.act === "answer") setLegacyAnswered(record.blocker?.id);
       }
       if (signal.aborted) return;
@@ -105,7 +116,7 @@ export function useSubmission(
       }
       if (signal.aborted) return;
       void client.invalidateQueries({ queryKey: ["attention"] });
-      await client.invalidateQueries({ queryKey });
+      void client.invalidateQueries({ queryKey });
       focus("[data-assignment-status]");
     } catch (error) {
       if (signal.aborted) return;
@@ -179,6 +190,12 @@ export function useSubmission(
     retry,
     submit,
     combined,
+    changeNote:
+      changeRequest?.work === record.id &&
+      changeRequest.revision === record.revision
+        ? changeRequest.note
+        : undefined,
+    answeredHere: !!request && savedHere.current === request.id,
     legacyAnswered,
     failure,
     stale: stale ? pages.stale : null,

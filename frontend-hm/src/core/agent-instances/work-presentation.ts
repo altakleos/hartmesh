@@ -113,9 +113,7 @@ function assignmentListState(
     };
   if (record.status === "completed")
     return { state: "done", date: record.review?.accepted_at ?? settled };
-  if (record.status === "blocked" && record.question?.answered_at)
-    return { state: "answered", date: record.question.answered_at };
-  if (record.status === "blocked")
+  if (record.status === "blocked" && !record.question?.answered_at)
     return {
       state:
         (record.question?.purpose ?? record.blocker?.kind) === "decision"
@@ -130,6 +128,8 @@ function assignmentListState(
       date:
         runState === "working" ? (record.attempt?.started_at ?? null) : null,
     };
+  if (record.status === "blocked" && record.question?.answered_at)
+    return { state: "answered", date: record.question.answered_at };
   if (record.needs_mandate_reconciliation)
     return { state: "briefChanged", date: null };
   if (record.last_action) {

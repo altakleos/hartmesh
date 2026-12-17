@@ -30,7 +30,7 @@ export interface WorkActivationProps {
   reader: RefusalReader;
   record: WorkRecord;
   allowed: boolean;
-  hasStatus?: boolean;
+  statusAction?: "resume" | "activate";
   reasonOnly?: boolean;
   reasonFirst?: boolean;
   pending: boolean;
@@ -160,7 +160,7 @@ export function WorkActivation({
   reader,
   record,
   allowed,
-  hasStatus,
+  statusAction,
   reasonOnly,
   reasonFirst,
   pending,
@@ -287,18 +287,18 @@ export function WorkActivation({
   return (
     <div
       className={
-        record.attempt || hasStatus
+        record.attempt || statusAction
           ? "space-y-2"
           : "bg-accent relative space-y-3 rounded-xl p-4 pl-11"
       }
     >
-      {!hasStatus && !record.attempt && (
+      {!statusAction && !record.attempt && (
         <Info
           aria-hidden
           className="text-primary absolute top-4 left-4 size-5"
         />
       )}
-      {!hasStatus && !record.attempt && <p>{pages.notStarted(name)}</p>}
+      {!statusAction && !record.attempt && <p>{pages.notStarted(name)}</p>}
       {reasonFirst && explanation}
       <Button
         className="w-full aria-disabled:opacity-50"
@@ -312,7 +312,9 @@ export function WorkActivation({
           activate();
         }}
       >
-        {record.attempt || hasStatus ? copy.resume : copy.activate}
+        {record.attempt || statusAction === "resume"
+          ? copy.resume
+          : copy.activate}
       </Button>
       {!reasonFirst && explanation}
       {!blocked && free && <p role="status">{copy.workLimit.free(name)}</p>}

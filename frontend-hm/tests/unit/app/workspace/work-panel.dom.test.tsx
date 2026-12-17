@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { useLayoutEffect, useState } from "react";
 
 rs.mock("next/navigation", () => ({ useRouter: () => ({ replace: rs.fn() }) }));
@@ -24,8 +30,8 @@ rs.mock("@/core/attention/api", () => ({
     sources: [],
     revision: 1,
   })),
-  getResponses: async () => ({ responses: [], has_more: false }),
-  listInput: async () => ({ requests: [], has_more: false }),
+  getResponses: rs.fn(async () => ({ responses: [], has_more: false })),
+  listInput: rs.fn(async () => ({ requests: [], has_more: false })),
 }));
 rs.mock("@/core/file-areas/browser-protocol", { spy: true });
 const state = rs.hoisted(() => ({ user: "alice", admin: false }));
@@ -159,6 +165,16 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue({ files: [], count: 0, truncated: false });
   state.user = "alice";
+  rs.mocked(attention.getResponses)
+    .mockReset()
+    .mockResolvedValue({ responses: [], has_more: false });
+  rs.mocked(attention.listInput)
+    .mockReset()
+    .mockResolvedValue({
+      requests: [],
+      has_more: false,
+      counts: { pending: 0, answered: 0 },
+    });
   state.admin = false;
   rs.mocked(api.listWork).mockReset().mockResolvedValue({ work: [] });
   rs.mocked(api.getWork)
@@ -1842,3 +1858,224 @@ it.each(["poll", "older"])(
     expect(screen.queryByText("Item 19")).toBeNull();
   },
 );
+
+function entry(
+  value: api.WorkRecord,
+  action: string,
+  overrides: Partial<api.WorkEvent> = {},
+): api.WorkEvent {
+  return {
+    id: "event",
+    action,
+    actor_kind: "human",
+    actor_id: "alice",
+    created_at: value.created_at,
+    record: value,
+    revision: value.revision,
+    assignment_revision: value.assignment_revision,
+    note: null,
+    ...overrides,
+  };
+}
+it("waits for evidence before reporting that a run returned nothing", async () => {
+  const value = record({ attempt: attempt({ status: "succeeded" }) });
+  current(value);
+  let finish!: (events: api.WorkEvent[]) => void;
+  rs.mocked(api.workHistory).mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = (events) => resolve({ events });
+      }),
+  );
+  show();
+  await open();
+  await screen.findByText(/Not running\. Nova/);
+  expect(screen.queryByText(/stopped without reporting/)).toBeNull();
+  finish([
+    entry(value, "attempt_settled", {
+      report: { attempt_id: value.attempt!.id, status: "succeeded" },
+    }),
+  ]);
+  await screen.findByText(/Nova stopped without reporting/);
+});
+it("distinguishes a candidate that never reached review", async () => {
+  const value = record({
+    attempt: attempt({
+      status: "succeeded",
+      candidate: {
+        id: "candidate",
+        evidence_revision: 1,
+        statement: "Check the register.",
+        sources: [],
+      },
+    }),
+  });
+  current(value);
+  rs.mocked(api.workHistory).mockResolvedValue({
+    events: [
+      entry(value, "attempt_settled", {
+        report: { attempt_id: value.attempt!.id, status: "succeeded" },
+      }),
+    ],
+  });
+  show();
+  await open();
+  await screen.findByText(/not submitted for review/);
+  await screen.findByText("Check the register.");
+});
+it("keeps the matching list's start refusal when the detail lacks it", async () => {
+  const value = record({
+    attempt: attempt({ status: "failed", thread_id: "queue", run_id: "one" }),
+  });
+  current(value);
+  rs.mocked(api.listWork).mockResolvedValue({
+    work: [{ ...value, attempt: { ...value.attempt!, did_not_start: true } }],
+  });
+  show();
+  await open();
+  await screen.findByText(
+    "Too much is running at once, so Nova could not start. Press Resume again in a minute.",
+  );
+});
+it("uses Work on this when an unstarted assignment reopens", async () => {
+  const value = record();
+  current(value);
+  rs.mocked(api.workHistory).mockResolvedValue({
+    events: [entry(value, "reopen")],
+  });
+  show();
+  await open();
+  await screen.findByText(/Reopened by Kim, .*Work on this/);
+  await screen.findByRole("button", { name: "Work on this" });
+});
+it.each(["alice", "bob"])(
+  "attributes decisions to the recorded actor %s",
+  async (actor) => {
+    const value = record({
+      blocker: {
+        id: "choice",
+        kind: "decision",
+        question: "How many?",
+        revision: 1,
+        resolution: { actor_id: actor, statement: "Two" },
+      },
+    });
+    current(value);
+    show();
+    await open();
+    await screen.findByText(
+      actor === "alice" ? /You decided: “Two”/ : /Kim decided: “Two”/,
+    );
+  },
+);
+it.each(["alice", "bob"])(
+  "attributes answers to the recorded actor %s",
+  async (actor) => {
+    const q = question();
+    current(record({ status: "blocked", human_input_request_id: q.id }));
+    rs.mocked(attention.getInput).mockResolvedValue({
+      ...q,
+      state: "answered",
+    });
+    rs.mocked(attention.getResponses).mockResolvedValue({
+      responses: [
+        {
+          id: "reply",
+          actor_id: actor,
+          request_revision: 1,
+          disposition: "supplied",
+          text: "First",
+          sources: [],
+          created_at: q.updated_at,
+        },
+      ],
+      has_more: false,
+    });
+    show();
+    await open();
+    await screen.findByText(
+      actor === "alice" ? /Your answer is saved\. Nova/ : /Kim answered\. Nova/,
+    );
+  },
+);
+it("refreshes closed questions and shows the disposition, choice, note and decision author", async () => {
+  const value = record();
+  current(value);
+  const q = { ...question(undefined, "decision"), state: "closed" as const };
+  const r = { ...question(), id: "second", state: "closed" as const };
+  const next = {
+    ...value,
+    revision: 2,
+    blocker: {
+      kind: "decision" as const,
+      id: q.basis_id,
+      revision: 1,
+      question: q.question,
+    },
+  };
+  rs.mocked(api.workHistory).mockResolvedValue({
+    events: [
+      entry(next, "decide", {
+        note: "Pick the first edition.",
+        actor_id: "bob",
+      }),
+    ],
+  });
+  const view = show();
+  await open();
+  await waitFor(() => expect(attention.listInput).toHaveBeenCalled());
+  rs.mocked(attention.listInput).mockResolvedValue({
+    requests: [q, r],
+    has_more: false,
+    counts: { pending: 0, answered: 0 },
+  });
+  const reply = {
+    actor_id: "bob",
+    created_at: q.updated_at,
+    request_revision: 1,
+    sources: [],
+  };
+  rs.mocked(attention.getResponses).mockImplementation(async (id) => ({
+    responses:
+      id === q.id
+        ? []
+        : [
+            { ...reply, id: "one", disposition: "cannot_provide" },
+            {
+              ...reply,
+              id: "two",
+              disposition: "supplied",
+              choice: "Main branch",
+              text: "Open on Saturdays.",
+            },
+          ],
+    has_more: false,
+  }));
+  current(next);
+  await act(() => view.client.invalidateQueries({ queryKey: ["agent-work"] }));
+  await screen.findByText("Main branch");
+  await screen.findByText("Open on Saturdays.");
+  await screen.findByText("I can’t answer");
+  const history = await screen.findByRole("region", {
+    name: "Questions and answers",
+  });
+  const decision = await within(history).findByText("Pick the first edition.");
+  expect(decision.closest("article")?.textContent).toContain("Kim");
+});
+
+it("uses the same local time for the running row and page", async () => {
+  const start = new Date(2026, 2, 16, 9, 14).toISOString();
+  current(
+    record({
+      attempt: attempt({
+        status: "running",
+        started_at: start,
+        requester_id: "alice",
+      }),
+    }),
+  );
+  show();
+  await screen.findByText("Working since 9:14 AM");
+  await open();
+  await screen.findByText(/Started at 9:14 AM/);
+});
