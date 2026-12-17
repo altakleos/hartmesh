@@ -699,6 +699,7 @@ function WorkControls({
                     }
                     actionError={error}
                     record={detail.data}
+                    row={records.rows.find((r) => r.id === selected)}
                     instance={instance}
                     lifecyclePending={lifecyclePending}
                     unavailable={unavailable}
@@ -1192,6 +1193,7 @@ function WorkDetail({
   recovery,
   actionError,
   record: liveRecord,
+  row,
   instance,
   lifecyclePending,
   unavailable,
@@ -1212,6 +1214,7 @@ function WorkDetail({
 }: {
   linkSynth: boolean;
   startFailure?: Refusal;
+  row?: api.WorkRecord;
   recovery: React.ReactNode;
   actionError: string | null;
   record: api.WorkRecord;
@@ -1253,6 +1256,7 @@ function WorkDetail({
     queryKey: [...queryKey, "recent-events", record.id, record.revision],
     queryFn: ({ signal }) => api.workHistory(instance.id, record.id, 0, signal),
     retry: false,
+    refetchInterval: (query) => (query.state.status === "error" ? 3000 : false),
   });
   const events = recent.data?.events ?? [];
   const cancelled = events.find((event) => event.action === "cancel");
@@ -1346,6 +1350,7 @@ function WorkDetail({
       record.creator_id,
       record.review?.actor_id ?? "",
       cancelled?.actor_id ?? "",
+      record.blocker?.resolution?.actor_id ?? "",
       last?.actor_id ?? "",
       ...(responses.data ?? []).map((r) => r.actor_id),
     ],
@@ -1410,14 +1415,49 @@ function WorkDetail({
     }
     if (answeredLegacy) return pages.answered(instance.name);
     if (cannot && reader.isOwner) return pages.cantAnswer(instance.name);
-    if (request?.state === "answered")
-      return reader.isOwner
-        ? pages.answered(instance.name)
-        : pages.answeredBy(
-            answer ? person(answer.actor_id) : reader.owner,
-            instance.name,
-          );
+    if (request?.state === "answered") {
+      if (answer && answer.disposition !== "cannot_provide")
+        return answer.actor_id === user?.id
+          ? pages.answered(instance.name)
+          : pages.answeredBy(person(answer.actor_id), instance.name);
+      if (submission.answeredHere) return pages.answered(instance.name);
+      return pages.notRunning(instance.name);
+    }
     if (record.human_input_request_id) return null;
+    if (submission.changeNote)
+      return pages.changes(submission.changeNote, instance.name);
+    // A resolution stays on the assignment across later attempts. The list
+    // omits last_action after activation, whereas detail never supplies it.
+    const recentAction = events.find(
+      (e) =>
+        e.action === "decide" ||
+        e.action === "activate" ||
+        e.action === "attempt_settled",
+    );
+    const matchingList =
+      row?.revision === record.revision &&
+      row.attempt?.id === record.attempt?.id &&
+      row.attempt?.did_not_start !== undefined;
+    const resumed = recentAction
+      ? recentAction.action !== "decide"
+      : matchingList
+        ? row.last_action !== "decide"
+        : record.attempt &&
+          (record.attempt.status !== "succeeded" || !!record.attempt.candidate);
+    const resolution = resumed ? undefined : record.blocker?.resolution;
+    const decision =
+      resolution ??
+      (last?.action === "decide" && last.note
+        ? { actor_id: last.actor_id, statement: last.note }
+        : null);
+    if (decision) {
+      const text = decision.statement.split("\n\n")[0]!;
+      if (decision.actor_id === user?.id)
+        return pages.decided(text, instance.name);
+      return reader.isOwner
+        ? pages.decidedBy(person(decision.actor_id), text, instance.name)
+        : pages.notRunning(instance.name);
+    }
     if (last?.action === "reopen")
       return pages.reopened(
         person(last.actor_id),
@@ -1429,16 +1469,27 @@ function WorkDetail({
       return pages.edited(person(last.actor_id), dateOf(last), instance.name);
     if (last?.action === "changes_requested" && last.note)
       return pages.changes(last.note, instance.name);
-    if (last?.action === "decide" && last.note && reader.isOwner)
-      return pages.decided(last.note.split("\n\n")[0]!, instance.name);
-    if (
-      record.attempt?.status === "succeeded" &&
-      !record.outcome &&
-      last?.action === "reconcile_mandate"
-    )
-      return pages.notRunning(instance.name);
     return null;
   }
+  // The run retains its report even after review. Check the snapshot taken
+  // when this exact run ended, before any later review or edit.
+  const attempt = record.attempt;
+  const settlement = attempt?.candidate
+    ? events.find(
+        (event) =>
+          event.action === "attempt_settled" &&
+          event.report?.attempt_id === attempt.id,
+      )
+    : last;
+  const uncertainEnding =
+    attempt?.status === "succeeded" &&
+    !attempt.contained &&
+    !record.outcome &&
+    ((!!record.blocker && !record.blocker.resolution) ||
+      settlement?.action !== "attempt_settled" ||
+      settlement.report?.attempt_id !== attempt.id ||
+      !!settlement.record.outcome ||
+      (!!settlement.record.blocker && !settlement.record.blocker.resolution));
   const line = statusLine();
   const canContinue =
     canActivate &&
@@ -1650,16 +1701,30 @@ function WorkDetail({
                 unavailable={unavailable}
                 capacity={capacity}
                 activate={() => activate(record)}
-                hasStatus
+                statusAction={
+                  last?.action === "reopen" && !record.attempt
+                    ? "activate"
+                    : "resume"
+                }
                 reasonFirst={!!startFailure}
               />
             </div>
           ) : !active && !!record.human_input_request_id ? null : (
             <WorkAttemptBox
+              uncertainEnding={uncertainEnding}
               readAnswer={request?.state === "answered"}
               instance={instance}
               reader={reader}
-              record={record}
+              record={
+                record.attempt &&
+                row?.attempt?.id === record.attempt.id &&
+                row.attempt.did_not_start
+                  ? {
+                      ...record,
+                      attempt: { ...record.attempt, did_not_start: true },
+                    }
+                  : record
+              }
               manager={manager}
               collaborate={collaborate}
               canStop={canStop}
@@ -1839,6 +1904,7 @@ function WorkDetail({
       )}
       <AssignmentQuestionsHistory
         decisions={events}
+        revision={record.revision}
         instance={instance}
         reader={reader}
         work={record.id}

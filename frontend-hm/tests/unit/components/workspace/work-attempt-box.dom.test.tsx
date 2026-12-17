@@ -309,7 +309,12 @@ test("a cancelled assignment names the earliest stop in the current history brac
     ],
   });
   show(props);
-  await screen.findByText(/Stopped by Jordan at/);
+  const stopped = await screen.findByText(/Stopped by Jordan at/);
+  const when = new Date("2026-10-16T07:57:00Z");
+  if (when.toDateString() !== new Date().toDateString())
+    expect(stopped.textContent).toContain(
+      when.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
+    );
   expect(screen.queryByText(/withdrew the assignment/)).toBeNull();
 });
 test("a retired conflict read cannot issue a follow-up Stop or update its old view", async () => {

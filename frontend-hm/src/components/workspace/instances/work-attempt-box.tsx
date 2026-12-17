@@ -51,6 +51,7 @@ export interface WorkAttemptBoxProps {
   changed: () => void;
   activation?: React.ReactNode;
   readAnswer?: boolean;
+  uncertainEnding?: boolean;
 }
 export function WorkAttemptBox(props: WorkAttemptBoxProps) {
   const { user } = useAuth();
@@ -156,6 +157,7 @@ function AttemptBox({
   changed,
   activation,
   readAnswer,
+  uncertainEnding,
 }: WorkAttemptBoxProps) {
   const { user } = useAuth();
   const { t, locale } = useI18n();
@@ -197,6 +199,7 @@ function AttemptBox({
       !!attempt.run_id &&
       hasCeiling(user?.permissions, "runs:read"),
     retry: false,
+    refetchInterval: (query) => (query.state.status === "error" ? 3000 : false),
     gcTime: 0,
     staleTime: 0,
     refetchOnWindowFocus: false,
@@ -206,16 +209,18 @@ function AttemptBox({
     queryFn: ({ signal }) => workHistory(instance.id, record.id, 0, signal),
     enabled: attempt?.status === "cancelled",
     retry: false,
+    refetchInterval: (query) => (query.state.status === "error" ? 3000 : false),
     gcTime: 0,
     staleTime: 0,
     refetchOnWindowFocus: false,
   });
   const cause = workStopCause(attempt?.id ?? "", history.data?.events ?? []);
   const actor = usePersonName("actor" in cause ? cause.actor : "", true);
-  const label = workAttemptLabel(
-    record,
-    ended.isError ? null : ended.data?.stop_reason,
-  );
+  const reason =
+    ended.data?.stop_reason ?? (attempt?.did_not_start ? "busy" : null);
+  const label = uncertainEnding
+    ? "succeeded"
+    : workAttemptLabel(record, reason);
   async function stop(value: WorkRecord, command?: WorkStopCommand) {
     if (busyRef.current || disabled || accepted) return;
     busyRef.current = true;
@@ -281,22 +286,26 @@ function AttemptBox({
   let ending: React.ReactNode = null;
   if (!attempt.contained && label === "cancelled") {
     if (cause.kind === "cancel") ending = copy.stoppedByWithdraw(actor ?? "…");
-    else if (canResume)
+    else if (canResume && cause.kind === "stop") {
+      const at = new Date(cause.at);
+      const time = at.toLocaleTimeString(locale, { timeStyle: "short" });
       ending =
-        cause.kind === "stop"
-          ? copy.stopped(
+        at.toDateString() === new Date().toDateString()
+          ? copy.stopped(actor ?? "…", time)
+          : pages.stoppedOn(
               actor ?? "…",
-              new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(
-                new Date(cause.at),
-              ),
-            )
-          : cause.kind === "edit"
-            ? copy.stoppedByEdit(actor ?? "…")
-            : cause.kind === "service"
-              ? copy.stoppedByService(name)
-              : copy.stoppedPlain;
+              time,
+              at.toLocaleDateString(locale, { month: "short", day: "numeric" }),
+            );
+    } else if (canResume) {
+      ending =
+        cause.kind === "edit"
+          ? copy.stoppedByEdit(actor ?? "…")
+          : cause.kind === "service"
+            ? copy.stoppedByService(name)
+            : copy.stoppedPlain;
+    }
   } else if (!attempt.contained && attempt.status === "failed" && canResume) {
-    const reason = ended.isError ? null : ended.data?.stop_reason;
     const action = copy.resume;
     switch (reason) {
       case "busy":
@@ -385,6 +394,7 @@ function AttemptBox({
       {stopping && <p role="status">{copy.stopPending(name)}</p>}
       {label === "uncertain" && <p>{pages.uncertain(name)}</p>}
       {ending && <div>{ending}</div>}
+      {uncertainEnding && <p>{pages.notRunning(name)}</p>}
       {label === "noResult" &&
         record.status === "open" &&
         !record.human_input_request_id && (
@@ -393,7 +403,7 @@ function AttemptBox({
       {filesFirst && files}
       {activation}
       {!filesFirst && files}
-      {label === "noResult" &&
+      {(label === "noResult" || uncertainEnding) &&
       !record.human_input_request_id &&
       attempt.conversation_readable &&
       attempt.thread_id ? (
@@ -407,18 +417,21 @@ function AttemptBox({
       ) : attempt.conversation_readable === false ? (
         <p>{t.synths.work.privateAttempt}</p>
       ) : null}
-      {attempt.candidate && !attempt.contained && !record.outcome && (
-        <div>
-          <p>{copy.candidate}</p>
-          <p>{attempt.candidate.statement}</p>
-          <WorkSources
-            standalone
-            sources={attempt.candidate.sources}
-            instance={instance}
-            reader={reader}
-          />
-        </div>
-      )}
+      {attempt.candidate &&
+        !uncertainEnding &&
+        !attempt.contained &&
+        !record.outcome && (
+          <div>
+            <p>{copy.candidate}</p>
+            <p>{attempt.candidate.statement}</p>
+            <WorkSources
+              standalone
+              sources={attempt.candidate.sources}
+              instance={instance}
+              reader={reader}
+            />
+          </div>
+        )}
       {stopAllowed && startingOrRunning && !stopping && (
         <Button
           className="w-full"

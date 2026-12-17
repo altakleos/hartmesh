@@ -1395,3 +1395,219 @@ test("long assignment groups fit narrow and wide screens in both themes @phone",
     }
   }
 });
+
+const settledAttempt = {
+  ...workRecord().attempt!,
+  status: "succeeded",
+  settled_at: "2026-02-15T21:05:00Z",
+} as const;
+const statusBlock = (page: Page) => page.locator("[data-assignment-status]");
+
+for (const purpose of ["decision", "information"] as const) {
+  test(`assignment state for a colleague after a saved ${purpose} @phone`, async ({
+    page,
+  }) => {
+    const { item, synth, question, responses, visit } = await waitingAssignment(
+      page,
+      purpose,
+    );
+    Object.assign(synth, { access: "shared", owner_id: "other" });
+    Object.assign(item, { attempt: settledAttempt });
+    if (purpose === "decision") {
+      question.state = "closed";
+      Object.assign(item, {
+        status: "open",
+        human_input_request_id: null,
+        blocker: {
+          ...item.blocker,
+          resolution: { actor_id: "other", statement: "South" },
+        },
+      });
+    } else {
+      question.state = "answered";
+      responses.push({
+        id: "answer",
+        actor_id: "other",
+        text: "South",
+        sources: [],
+        created_at: question.updated_at,
+      });
+    }
+    await visit();
+    await expect(statusBlock(page)).toContainText(
+      /Not running\.|answered\. Inventory clerk|decided: /,
+    );
+    await expect(statusBlock(page)).not.toContainText(
+      "stopped without reporting",
+    );
+  });
+  for (const fail of [false, true])
+    test(`assignment state for a saved ${purpose} with history ${fail ? "unavailable" : "delayed"} @phone`, async ({
+      page,
+    }) => {
+      const { item, visit } = await waitingAssignment(page, purpose);
+      Object.assign(item, { attempt: settledAttempt });
+      let release!: () => void;
+      const hold = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let reads = 0;
+      let submit = false;
+      await page.route("**/work/*/history?**", async (r) => {
+        if (!submit) return r.fallback();
+        reads++;
+        if (fail) return r.fulfill({ status: 503, json: {} });
+        await hold;
+        await r.fallback();
+      });
+      if (purpose === "decision")
+        await page.route("**/work/*/commands", async (r) => {
+          const body = r.request().postDataJSON() as { note: string };
+          Object.assign(item, {
+            blocker: {
+              ...item.blocker,
+              resolution: { actor_id: "default", statement: body.note },
+            },
+          });
+          await r.fallback();
+        });
+      try {
+        await visit();
+        await enter(page, page.getByRole("radio", { name: "South" }), "Space");
+        submit = true;
+        const before = reads;
+        await page.evaluate(() => {
+          const record = () => {
+            const text =
+              document.querySelector("[data-assignment-status]")?.textContent ??
+              "";
+            if (text.includes("stopped without reporting"))
+              document.body.dataset.wrongEnding = "true";
+          };
+          new MutationObserver(record).observe(document.body, {
+            subtree: true,
+            childList: true,
+            characterData: true,
+          });
+          record();
+        });
+        await enter(
+          page,
+          actButton(page, purpose === "decision" ? "Decide only" : "Save only"),
+        );
+        await expect.poll(() => reads).toBeGreaterThan(before);
+        await expect(statusBlock(page)).toContainText(
+          purpose === "decision"
+            ? "You decided: “South”. Inventory clerk has not continued yet."
+            : "Your answer is saved. Inventory clerk has not picked this up yet.",
+        );
+        if (!fail)
+          await page.evaluate(
+            () =>
+              new Promise<void>((resolve) => {
+                const start = performance.now();
+                const observe = () => {
+                  if (performance.now() - start >= 3000) resolve();
+                  else requestAnimationFrame(observe);
+                };
+                observe();
+              }),
+          );
+        await expect(page.locator("body")).not.toHaveAttribute(
+          "data-wrong-ending",
+          "true",
+        );
+      } finally {
+        release();
+      }
+    });
+}
+for (const action of ["changes_requested", "reopen"] as const)
+  for (const fail of [false, true]) {
+    test(`assignment state after ${action} with ${fail ? "unavailable history" : "a later edit"} @phone`, async ({
+      page,
+    }) => {
+      const { item, events, visit, question } = await waitingAssignment(
+        page,
+        "review",
+      );
+      const result = item.outcome;
+      question.state = "closed";
+      Object.assign(item, {
+        status: "open",
+        attempt: { ...settledAttempt, candidate: result },
+        human_input_request_id: null,
+        review_state: "none",
+        outcome: null,
+      });
+      if (fail)
+        await page.route("**/work/*/history?**", (r) =>
+          r.fulfill({ status: 503, json: {} }),
+        );
+      else
+        events.push({ action: "edit", record: item }, { action, record: item });
+      await visit();
+      await expect(statusBlock(page)).toContainText(
+        "Not running. Inventory clerk continues when someone presses Resume.",
+      );
+      await expect(statusBlock(page)).not.toContainText(
+        "not submitted for review",
+      );
+    });
+  }
+test("assignment state after resuming an answered question leads the open list @phone", async ({
+  page,
+}) => {
+  const { records } = await prepareAssignments(page);
+  Object.assign(records[1]!, {
+    attempt: { ...workRecord().attempt, started_at: "2026-02-15T20:35:00Z" },
+  });
+  Object.assign(records[3]!, {
+    status: "blocked",
+    question: {
+      purpose: "information",
+      asked_at: "2026-02-15T20:30:00Z",
+      answered_at: "2026-02-15T21:00:00Z",
+    },
+    attempt: { ...workRecord().attempt, started_at: "2026-02-15T21:05:00Z" },
+  });
+  await page.goto(assignmentList);
+  await expect(page.locator("[data-assignment-row]").first()).toContainText(
+    /Review parcel 4.*Working since/,
+  );
+});
+for (const fail of [false, true])
+  test(`assignment state immediately after sending changes with ${fail ? "failed" : "held"} history @phone`, async ({
+    page,
+  }) => {
+    const { item, visit } = await waitingAssignment(page, "review");
+    Object.assign(item, {
+      attempt: { ...settledAttempt, candidate: item.outcome },
+    });
+    await visit();
+    await enter(page, actButton(page, "Request changes"));
+    await page.keyboard.type("Add sample sizes");
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reads = 0;
+    await page.route("**/work/*/history?**", async (r) => {
+      reads++;
+      if (fail) return r.fulfill({ status: 503, json: {} });
+      await hold;
+      await r.fallback();
+    });
+    try {
+      await enter(page, actButton(page, "Send only"));
+      await expect.poll(() => reads).toBeGreaterThan(0);
+      await expect(statusBlock(page)).toContainText(
+        "Changes requested: “Add sample sizes”. Inventory clerk has not started on them.",
+      );
+      await expect(statusBlock(page)).not.toContainText(
+        "not submitted for review",
+      );
+    } finally {
+      release();
+    }
+  });
