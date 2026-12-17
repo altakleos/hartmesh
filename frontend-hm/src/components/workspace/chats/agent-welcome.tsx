@@ -89,9 +89,9 @@ export function AgentWelcome({
     <section className="mx-auto flex w-full max-w-2xl flex-col gap-3 overflow-y-auto px-4 pt-4 pb-6 md:px-6 md:pt-5">
       <div className="flex items-center gap-3">
         <AgentAvatar instance={binding} />
-        <h1 className="text-xl font-semibold wrap-anywhere">
+        <h2 className="text-xl font-semibold wrap-anywhere">
           {first ? copy.title(binding.name) : binding.name}
-        </h1>
+        </h2>
       </div>
       {first && (
         <>
