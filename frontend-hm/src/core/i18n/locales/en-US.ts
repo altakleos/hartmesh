@@ -115,6 +115,8 @@ export const workspaceFilesEnUS = {
   folderGone: "This folder is no longer here.",
   folderGoneHint:
     "It may have been emptied: a folder is shown only while it holds a file.",
+  updateFailed: "The list could not be updated just now.",
+  factsFailed: "The file details could not be loaded.",
   fileGone: "This file is no longer here.",
   closeFile: "Close this file",
   personalFileAudience: "Only you can open this file.",
@@ -165,7 +167,8 @@ export const workspaceFilesEnUS = {
     `Shared by ${person} ${day === "Today" || day === "Yesterday" ? day.toLowerCase() : `on ${day}`}.`,
   today: "Today",
   yesterday: "Yesterday",
-  changed: (day: string, time: string) => `Changed ${day}, ${time}`,
+  changed: (day: string, time: string) =>
+    `Changed ${sentenceDay(day)}, ${time}`,
   smallSize,
   shareDetail:
     "Everyone at the company can open a copy, including through synths. You can undo it.",
@@ -174,9 +177,9 @@ export const workspaceFilesEnUS = {
   sharedRow: "Shared with everyone",
   earlierSharedRow: "An earlier version is shared with everyone",
   sharedSince: (day: string) =>
-    `Shared with everyone at the company since ${day}.`,
+    `Shared with everyone at the company since ${sentenceDay(day)}.`,
   sharedSinceToday: "Shared with everyone at the company since today.",
-  shareDay: (day: string) => `Shared since ${day}`,
+  shareDay: (day: string) => `Shared since ${sentenceDay(day)}`,
   openCompanyCopy: "Open it in Company shared",
   earlierShare: "An earlier version of this file is shared with everyone,",
   changedAfterShare: (day: string) =>
@@ -224,3 +227,7 @@ export const workspaceFilesEnUS = {
     other: "File",
   },
 };
+
+function sentenceDay(day: string) {
+  return day === "Today" || day === "Yesterday" ? day.toLowerCase() : day;
+}

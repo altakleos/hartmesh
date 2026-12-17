@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ComponentProps } from "react";
+import { toast } from "sonner";
 
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
@@ -64,6 +65,19 @@ export function NativeDownloadLink({
               if (!observed.aborted && !signal.aborted)
                 setFallback(fallbackKey);
             },
+            onRejected:
+              typeof props.download === "string"
+                ? () => {
+                    if (!observed.aborted && !signal.aborted)
+                      lifetime.toasts.add(
+                        toast.error(
+                          copy.t.report.downloadFailed(
+                            props.download as string,
+                          ),
+                        ),
+                      );
+                  }
+                : undefined,
             onRefusal: (body) => {
               if (observed.aborted || signal.aborted) return;
               const refusal = readStorageRefusal(body);

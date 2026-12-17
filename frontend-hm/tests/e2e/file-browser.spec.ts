@@ -214,6 +214,15 @@ test("saved classic URLs use the browser and unavailable destructive actions sen
   page,
 }) => {
   await setup(page, ["report.pdf"]);
+  await page.route("**/api/file-browser/v1/personal/selection?**", (route) =>
+    route.fulfill({
+      json: {
+        ...makeFile("report.pdf"),
+        kind: "file",
+        revision: "e".repeat(64),
+      },
+    }),
+  );
   const writes: string[] = [];
   page.on("request", (r) => {
     if (r.method() === "DELETE") writes.push(r.url());
@@ -339,17 +348,41 @@ test("Shared confirmation sends the observed revision and disables removal after
   expect(deletes).toEqual([]);
 });
 
+async function mockPublication(
+  page: Page,
+  entry: Awaited<ReturnType<typeof managedShared>> & { revision: string },
+  removals: unknown[],
+) {
+  let published = false;
+  await page.route("**/api/file-browser/v1/personal/selection?**", (r) =>
+    r.fulfill({
+      json: {
+        ...makeFile("report.txt"),
+        kind: "file",
+        revision: "a".repeat(64),
+        shared:
+          published && !removals.length
+            ? { ...entry, current: true }
+            : undefined,
+      },
+    }),
+  );
+  await page.route("**/api/shared/publish", (route) => {
+    published = true;
+    return route.fulfill({ status: 201, json: entry });
+  });
+}
+
 test("Undo uses the original confirmed created copy and its actual destination", async ({
   page,
 }) => {
   const entry = await managedShared(page);
   const revision = "2".repeat(64),
     posts: unknown[] = [];
-  await page.route("**/api/shared/publish", (route) =>
-    route.fulfill({
-      status: 201,
-      json: { ...entry, path: "Filed/report.txt", revision },
-    }),
+  await mockPublication(
+    page,
+    { ...entry, path: "Filed/report.txt", revision },
+    posts,
   );
   await page.route("**/api/file-browser/v1/shared/remove", (route) => {
     posts.push(route.request().postDataJSON());
@@ -386,9 +419,7 @@ for (const width of [360, 1280]) {
         const entry = await managedShared(page);
         const revision = "3".repeat(64),
           removals: unknown[] = [];
-        await page.route("**/api/shared/publish", (route) =>
-          route.fulfill({ status: 201, json: { ...entry, revision } }),
-        );
+        await mockPublication(page, { ...entry, revision }, removals);
         await page.route("**/api/file-browser/v1/shared/remove", (route) => {
           removals.push(route.request().postDataJSON());
           return route.fulfill({ status: 204 });

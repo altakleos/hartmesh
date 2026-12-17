@@ -50,22 +50,25 @@ import {
 const MAX_SOURCE_BYTES = 1024 * 1024;
 const PdfPreview = lazy(() => import("./workspace-pdf-preview"));
 
-async function readSource(url: string, signal: AbortSignal): Promise<string> {
+async function readSource(url: string, signal: AbortSignal, full: boolean) {
   const response = await fetch(url, { signal });
   if (!response.ok) throw new Error("File preview unavailable");
   const reader = response.body?.getReader();
-  if (!reader) return "";
+  if (!reader) return { source: "", partial: false };
   const decoder = new TextDecoder();
   let result = "";
-  let remaining = MAX_SOURCE_BYTES;
+  let remaining = full ? Infinity : MAX_SOURCE_BYTES;
   try {
-    while (remaining > 0) {
+    while (remaining >= 0) {
       const { done, value } = await reader.read();
       if (done) break;
       result += decoder.decode(value.subarray(0, remaining), { stream: true });
       remaining -= value.byteLength;
     }
-    return result + decoder.decode();
+    return {
+      source: result + (remaining < 0 ? "" : decoder.decode()),
+      partial: remaining < 0,
+    };
   } finally {
     await reader.cancel().catch(() => undefined);
   }
@@ -142,6 +145,9 @@ export function WorkspaceFileDetail({
   const url =
     contentURL ??
     fileURL(file.path) + (previewVersion ? `?preview=${previewVersion}` : "");
+  const [full, setFull] = useState(false);
+  const [mediaFailure, setMediaFailure] = useState<string>();
+  const failMedia = () => setMediaFailure(url);
   const text = useQuery({
     queryKey: [
       "workspace-file-preview",
@@ -152,13 +158,28 @@ export function WorkspaceFileDetail({
       file.modified,
       file.size,
       previewVersion,
+      full,
     ],
-    queryFn: ({ signal }) => readSource(url, signal),
+    queryFn: ({ signal }) => readSource(url, signal, full),
     enabled: canReadSource && !!user,
     gcTime: 0,
     retry: false,
     refetchOnWindowFocus: false,
   });
+  const retryPreview = (
+    <div role="alert" className="bg-bad-bg space-y-2 rounded-lg p-4">
+      <p>{t.artifactPreview.previewFailed}</p>
+      <Button
+        variant="outline"
+        onClick={() => {
+          if (canReadSource) void text.refetch();
+          else setMediaFailure(undefined);
+        }}
+      >
+        {copy.tryAgain}
+      </Button>
+    </div>
+  );
   const changed = new Date(file.modified * 1000);
   const day = Number.isFinite(changed.getTime())
     ? displayFileDay(changed, locale, copy)
@@ -263,40 +284,57 @@ export function WorkspaceFileDetail({
         )}
         {notice}
         <div aria-label={words.contents} role="region" className="min-w-0">
+          {canReadSource && text.data?.partial && (
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <p>
+                {t.artifactPreview.limited(
+                  displayFileSize(MAX_SOURCE_BYTES, locale, copy.smallSize),
+                  file.size > MAX_SOURCE_BYTES
+                    ? displayFileSize(file.size, locale, copy.smallSize)
+                    : undefined,
+                )}
+              </p>
+              <Button variant="outline" onClick={() => setFull(true)}>
+                {t.artifactPreview.loadFullFile}
+              </Button>
+            </div>
+          )}
           {canReadSource ? (
             text.isPending ? (
-              <p role="status">{t.common.loading}</p>
+              <p role="status">
+                {full ? t.artifactPreview.loadingFullFile : t.common.loading}
+              </p>
             ) : text.isError ? (
-              <div role="alert" className="bg-bad-bg space-y-2 rounded-lg p-4">
-                <p>{t.artifactPreview.previewFailed}</p>
-                <Button variant="outline" onClick={() => void text.refetch()}>
-                  {copy.tryAgain}
-                </Button>
-              </div>
+              retryPreview
             ) : markdown && !source ? (
               <ArtifactFilePreview
-                content={text.data}
+                content={text.data.source}
+                lowerHeadings
                 language="markdown"
                 scrollKey={file.path}
                 inPanel
               />
             ) : (
               <pre className="bg-surface min-w-0 rounded-xl border p-4 font-mono text-sm break-words whitespace-pre-wrap">
-                {text.data}
+                {text.data.source}
               </pre>
             )
+          ) : mediaFailure === url ? (
+            retryPreview
           ) : kind === "picture" ? (
             <img
+              onError={failMedia}
               src={url}
               alt={file.name}
               className="block max-w-full rounded-xl border"
             />
           ) : kind === "pdf" ? (
             <Suspense fallback={<p role="status">{t.common.loading}</p>}>
-              <PdfPreview key={url} url={url} />
+              <PdfPreview key={url} url={url} onFailure={failMedia} />
             </Suspense>
           ) : kind === "audio" ? (
             <audio
+              onError={failMedia}
               src={url}
               controls
               preload="metadata"
@@ -305,6 +343,7 @@ export function WorkspaceFileDetail({
             />
           ) : kind === "video" ? (
             <video
+              onError={failMedia}
               src={url}
               controls
               preload="metadata"
@@ -401,7 +440,7 @@ export function WorkspaceFileDetail({
                       disabled={text.data === undefined || working}
                       onClick={() => {
                         if (text.data !== undefined)
-                          void writeTextToClipboard(text.data);
+                          void writeTextToClipboard(text.data.source);
                         closeMenu();
                       }}
                     >

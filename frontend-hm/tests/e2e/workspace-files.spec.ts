@@ -533,6 +533,19 @@ test(
     const entry = await managedWorkspace(page);
     const publications: unknown[] = [],
       removals: unknown[] = [];
+    await page.route("**/api/file-browser/v1/personal/selection?**", (r) =>
+      r.fulfill({
+        json: {
+          ...file(testFile),
+          kind: "file",
+          revision: "a".repeat(64),
+          shared:
+            publications.length > removals.length
+              ? { ...entry, current: true }
+              : undefined,
+        },
+      }),
+    );
     await page.route("**/api/shared/publish", (route) => {
       publications.push(route.request().postDataJSON());
       return route.fulfill({ status: 201, json: entry });
@@ -585,6 +598,16 @@ test(
   async ({ page }) => {
     const entry = await managedWorkspace(page);
     let attempts = 0;
+    await page.route("**/api/file-browser/v1/personal/selection?**", (r) =>
+      r.fulfill({
+        json: {
+          ...file(testFile),
+          kind: "file",
+          revision: "a".repeat(64),
+          shared: attempts > 0 ? { ...entry, current: true } : undefined,
+        },
+      }),
+    );
     await page.route("**/api/shared/publish", (route) => {
       attempts += 1;
       return route.fulfill({ status: 201, json: { ...entry, revision: null } });
@@ -620,6 +643,11 @@ test(
   async ({ page }) => {
     await managedWorkspace(page);
     let attempts = 0;
+    await page.route("**/api/file-browser/v1/personal/selection?**", (r) =>
+      r.fulfill({
+        json: { ...file(testFile), kind: "file", revision: "a".repeat(64) },
+      }),
+    );
     await page.route("**/api/shared/publish", (route) => {
       attempts += 1;
       return route.fulfill({
@@ -654,10 +682,22 @@ test(
           exact: true,
         }),
     ).toBeVisible();
+    await expect(menu.getByRole("alert")).toBeFocused();
     await pressControl(page, retry);
     await expect(menu.getByRole("alert")).toContainText(/full/i);
+    await expect(menu.getByRole("alert")).toBeFocused();
     await expect(retry).toHaveCount(0);
     await expect(menu).not.toContainText("Private server diagnostic");
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await pressControl(
+      page,
+      page.getByRole("button", { name: "More", exact: true }),
+    );
+    await expect(
+      menu.getByRole("button", { name: /^Share with everyone/ }),
+    ).toBeEnabled();
+    await expect(menu.getByRole("alert")).toHaveCount(0);
     expect(attempts).toBe(2);
   },
 );
@@ -806,17 +846,23 @@ test(
     await expect(
       preview.getByText("Budget overview", { exact: true }),
     ).toBeVisible();
-    await expect(preview.getByText("Page 1 of 2")).toBeVisible();
-    const next = preview.getByRole("button", {
-      name: "Next page",
-      exact: true,
-    });
+    await expect(preview.getByText("Page 1 of 2")).toHaveCount(2);
+    await expect(preview.getByText("Page 1 of 2").first()).toBeVisible();
+    await expect(preview.getByText("Page 1 of 2").last()).toBeVisible();
+    const next = preview
+      .getByRole("button", {
+        name: "Next page",
+        exact: true,
+      })
+      .first();
     await next.evaluate((button) => button.focus({ preventScroll: true }));
     await page.keyboard.press("Enter");
     await expect(
       preview.getByText("Review schedule", { exact: true }),
     ).toBeVisible();
-    await expect(preview.getByText("Page 2 of 2")).toBeVisible();
+    await expect(preview.getByText("Page 2 of 2")).toHaveCount(2);
+    await expect(preview.getByText("Page 2 of 2").first()).toBeVisible();
+    await expect(preview.getByText("Page 2 of 2").last()).toBeVisible();
     expect(
       await canvas.evaluate((element: HTMLCanvasElement) => element.width),
     ).toBeGreaterThan(0);

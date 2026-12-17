@@ -289,6 +289,7 @@ export function WorkspaceFilesList({
     "newest",
   );
 
+  const input = useRef<HTMLInputElement>(null);
   const moreFocus = useRef<string | null>(null);
   const closedFile = useRef<string | null>(null);
   const beforeFileScroll = useRef<number | null>(null);
@@ -450,17 +451,6 @@ export function WorkspaceFilesList({
             </Link>
           </Button>
         </section>
-      ) : failure ? (
-        <StatusBlock
-          kind="failed"
-          role="alert"
-          title={failure}
-          action={
-            <Button variant="outline" onClick={retry}>
-              {copy.tryAgain}
-            </Button>
-          }
-        />
       ) : (
         <>
           {!companion?.hideTools && (
@@ -477,6 +467,7 @@ export function WorkspaceFilesList({
                   aria-hidden
                 />
                 <Input
+                  ref={input}
                   type="search"
                   className="control-target min-w-0 pl-9 text-base"
                   aria-label={copy.searchPlace(title)}
@@ -504,23 +495,19 @@ export function WorkspaceFilesList({
             </div>
           )}
           {companion?.content}
-          {loading ? (
-            <div
-              role="status"
-              aria-label={t.common.loading}
-              className="divide-y border-t"
-            >
-              {Array.from({ length: 6 }, (_, index) => (
-                <div
-                  key={index}
-                  className="flex min-h-15 items-center gap-3 py-2"
-                  aria-hidden
-                >
-                  <span className="bg-muted size-9 rounded-lg" />
-                  <span className="bg-muted h-4 w-3/5 rounded-sm" />
-                </div>
-              ))}
-            </div>
+          {failure ? (
+            <StatusBlock
+              kind="failed"
+              role="alert"
+              title={failure}
+              action={
+                <Button variant="outline" onClick={retry}>
+                  {copy.tryAgain}
+                </Button>
+              }
+            />
+          ) : loading ? (
+            <FileRowsLoading />
           ) : (
             <>
               {limit !== null && (
@@ -544,7 +531,10 @@ export function WorkspaceFilesList({
                           <p>{copy.noMatch(view.query.trim())}</p>
                           <Button
                             variant="outline"
-                            onClick={() => changeQuery("")}
+                            onClick={() => {
+                              changeQuery("");
+                              input.current?.focus({ preventScroll: true });
+                            }}
                           >
                             {copy.clearSearch}
                           </Button>
@@ -740,6 +730,28 @@ export function WorkspaceFilesList({
           )}
         </>
       )}
+    </div>
+  );
+}
+
+export function FileRowsLoading() {
+  const { t } = useI18n();
+  return (
+    <div
+      role="status"
+      aria-label={t.common.loading}
+      className="divide-y border-t"
+    >
+      {Array.from({ length: 6 }, (_, index) => (
+        <div
+          key={index}
+          className="flex min-h-15 items-center gap-3 py-2"
+          aria-hidden
+        >
+          <span className="bg-muted size-9 rounded-lg" />
+          <span className="bg-muted h-4 w-3/5 rounded-sm" />
+        </div>
+      ))}
     </div>
   );
 }

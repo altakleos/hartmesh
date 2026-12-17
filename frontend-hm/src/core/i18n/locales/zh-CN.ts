@@ -1348,7 +1348,7 @@ export function createZhCN(product: string): Translations {
       unshowableSlides: "此演示文稿无法在这里显示。",
       downloadSlides: "请下载后使用演示文稿程序打开。",
       unshowableFile: "此文件无法在这里显示。",
-      downloadFile: "请下载后使用兼容的程序打开。",
+      downloadFile: "请下载后在此设备上打开。",
     },
     artifactPreview: {
       limited: (previewSize, totalSize) =>
@@ -1690,19 +1690,19 @@ export function createZhCN(product: string): Translations {
       retryEarlierMessages: "重试",
       reloadConversation: "重新加载对话",
       filesFull: (support, canDelete) =>
-        `您的文件存储已满，无法开始新对话。请删除${canDelete ? "“我的文件”中的文件或" : ""}旧对话，然后重新开始对话。如果仍然不够，请联系${support}增加存储。`,
+        `你的文件存储已满，无法开始新对话。请删除${canDelete ? "“我的文件”中的文件或" : ""}旧对话，然后重新开始对话。如果仍然不够，请联系${support}增加存储。`,
       filesPreparing: (support) =>
-        `您的文件正在准备中。目前对话可以继续，但无法使用这些文件。如果超过一小时仍未完成，请联系${support}。`,
+        `你的文件正在准备中。目前对话可以继续，但无法使用这些文件。如果超过一小时仍未完成，请联系${support}。`,
       filesNoSeat: (administrator, provider) =>
         administrator
-          ? `您的账号无法使用文件：这里的账号数超过了席位数。请联系 ${provider} 增加席位。`
-          : "您的账号无法使用文件，因此对话可以继续，但无法使用文件。请联系管理员。",
+          ? `你的账号无法使用文件：这里的账号数超过了席位数。请联系 ${provider} 增加席位。`
+          : "你的账号无法使用文件，因此对话可以继续，但无法使用文件。请联系管理员。",
       filesFault: (support) =>
         `存储出现故障，文件暂时不可用，对话可以继续，但无法使用文件。请联系 ${support} 修复。`,
       filesUnavailable:
         "文件暂时不可用。修复前，对话可以继续，但无法使用文件。",
       myFilesUnchecked:
-        "您的文件未通过安全检查，因此对话可以继续，但无法使用这些文件。其中的所有内容都已保留。",
+        "你的文件未通过安全检查，因此对话可以继续，但无法使用这些文件。其中的所有内容都已保留。",
     },
     auth: { noSeats: "这里没有空闲席位可供新账号使用。请联系管理员。" },
 
@@ -1737,8 +1737,8 @@ export function createZhCN(product: string): Translations {
     files: {
       smallSize,
       saveFull: (support, canDelete) =>
-        `您的文件存储已满，无法保存到“我的文件”。请删除${canDelete ? "“我的文件”中的文件或" : ""}旧对话，然后重试。如果仍然不够，请联系${support}增加存储。`,
-      busy: "您的文件正在更改中。请稍后重试。",
+        `你的文件存储已满，无法保存到“我的文件”。请删除${canDelete ? "“我的文件”中的文件或" : ""}旧对话，然后重试。如果仍然不够，请联系${support}增加存储。`,
+      busy: "你的文件正在更改中。请稍后重试。",
       title: "我的文件",
       filterLabel: "查找已加载的文件",
       filterPlaceholder: "名称或文件夹",
@@ -1766,7 +1766,7 @@ export function createZhCN(product: string): Translations {
       deleteAction: "删除…",
       deleteConfirm: "此文件将从“我的文件”中删除，且无法恢复。",
       deleteSharedCopyStays:
-        "已与所有人共享的副本会保留在“公司共享”中，直到您在那里移除它。",
+        "已与所有人共享的副本会保留在“公司共享”中，直到你在那里移除它。",
       deleteChanged: "此文件在打开后已更改，因此未删除。",
       openAgain: "重新打开",
       deleting: "删除中…",
@@ -1790,7 +1790,7 @@ export function createZhCN(product: string): Translations {
 
     shared: {
       full: (support) =>
-        `公司共享已满，无法共享此文件。请移除您共享且不再需要的文件，或联系${support}增加存储。`,
+        `公司共享已满，无法共享此文件。请移除你共享且不再需要的文件，或联系${support}增加存储。`,
       busy: "公司共享正在更改中。请稍后重试。",
       unchecked: "公司共享未通过安全检查，无法打开。其中的所有内容都已保留。",
       title: "公司共享",
@@ -4056,6 +4056,8 @@ export const workspaceFilesZhCN: typeof workspaceFilesEnUS = {
   tryAgain: "重试",
   folderGone: "此文件夹已不在这里。",
   folderGoneHint: "它可能已被清空。只有包含文件的文件夹才会显示。",
+  updateFailed: "暂时无法更新列表。",
+  factsFailed: "无法加载文件详情。",
   fileGone: "此文件已不在这里。",
   closeFile: "关闭此文件",
   personalFileAudience: "只有你可以打开此文件。",

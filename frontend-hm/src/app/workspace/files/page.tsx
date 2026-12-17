@@ -25,6 +25,7 @@ import { WorkspaceFileDetail } from "@/components/workspace/file-browser/workspa
 import {
   displayFileDay,
   FilesTabs,
+  FileRowsLoading,
   WorkspaceFilesList,
   workspaceFileHref,
   type FilesPlace,
@@ -63,7 +64,12 @@ import {
   type StorageRefusal,
 } from "@/core/file-areas/storage-state";
 import { FolderRouteMissing } from "@/core/file-areas/workspace-folder";
-import { MY_FILES_QUERY_KEY, useMyFiles } from "@/core/files";
+import {
+  MY_FILES_QUERY_KEY,
+  MyFilesRequestError,
+  useMyFiles,
+  usePersonalFileSelection,
+} from "@/core/files";
 import { useI18n } from "@/core/i18n/hooks";
 import { workspaceFilesTranslations } from "@/core/i18n/locales/workspace-files";
 import {
@@ -240,9 +246,9 @@ function FileLoading() {
   return (
     <>
       <h1 className="sr-only">{t.files.pageTitle}</h1>
-      <p role="status" className="lg:bg-background p-4 lg:flex-1">
-        {t.common.loading}
-      </p>
+      <div className="lg:bg-background min-h-0 flex-1 overflow-hidden p-4">
+        <FileRowsLoading />
+      </div>
     </>
   );
 }
@@ -532,15 +538,47 @@ function MyFiles({
       : folder && data?.truncated && rows.length === 0
         ? browserWords.folderScanLimit
         : undefined;
+  const protocol = useBrowserProtocol();
+  const blocked = !!notice || readDenied(error);
+  const listed = rows.find(
+    (row) => row.kind === "file" && row.path === filePath,
+  );
+  const selectable =
+    (admitted || !!data) &&
+    !!filePath &&
+    !blocked &&
+    listed?.accessible !== false &&
+    protocol.supports("personal", "select");
+  const selection = usePersonalFileSelection(selectable ? filePath : undefined);
+  // The folder and the selected file have different lifetimes. A filtered
+  // list, including a partial one, cannot establish that a file disappeared.
+  const retained = useRef<BrowserRow | undefined>(undefined);
+  const deniedSelection = readDenied(selection.error);
+  const gone =
+    selection.error instanceof MyFilesRequestError &&
+    selection.error.status === 404;
   const file =
-    !error && !notice
-      ? rows.find(
-          (row) =>
-            row.kind === "file" &&
-            row.path === filePath &&
-            row.accessible !== false,
-        )
-      : undefined;
+    blocked || deniedSelection || gone || listed?.accessible === false
+      ? undefined
+      : (listed ??
+        selection.data ??
+        (retained.current?.path === filePath ? retained.current : undefined));
+  useEffect(() => {
+    retained.current = file;
+  }, [file]);
+  const updateFailed = !!error && !blocked && !!file;
+  const updateNotice = updateFailed && (
+    <StatusBlock
+      kind="failed"
+      role="alert"
+      title={copy.updateFailed}
+      action={
+        <Button variant="outline" onClick={() => void refetch()}>
+          {copy.tryAgain}
+        </Button>
+      }
+    />
+  );
   const loading = isPending || (!data && directFolder && admitted);
   const scope = JSON.stringify([
     user?.id,
@@ -554,6 +592,7 @@ function MyFiles({
       hasFile={hasFile}
       list={
         <div ref={list} className="flex min-h-0 flex-1 flex-col">
+          {updateNotice}
           <WorkspaceFilesList
             place="personal"
             folder={folder}
@@ -571,7 +610,7 @@ function MyFiles({
                   !data.truncated &&
                   !rows.some((row) => row.path.startsWith(folder + "/")))
             }
-            failure={listFailure}
+            failure={updateFailed ? undefined : listFailure}
             notice={notice && <FilesStateNotice refusal={notice} />}
             searchMode={directFolder ? searching : undefined}
             setSearchMode={directFolder ? setSearching : undefined}
@@ -583,20 +622,53 @@ function MyFiles({
         </div>
       }
       file={
-        file ? (
+        notice ? (
+          <div className="min-w-0 flex-1 space-y-3 overflow-y-auto p-4 lg:hidden">
+            <FilesStateNotice refusal={notice} />
+            <Button variant="outline" onClick={() => void refetch()}>
+              {copy.tryAgain}
+            </Button>
+          </div>
+        ) : gone ? (
+          <FileGone place="personal" close={closeFile} />
+        ) : file ? (
           <WorkspacePersonalFileDetail
             key={file.path}
             file={file}
+            selection={selection}
+            updateNotice={
+              updateFailed && <div className="lg:hidden">{updateNotice}</div>
+            }
             folder={folder}
             close={closeFile}
             onDeleted={onDeleted}
             onGlobalFailure={onGlobalFailure}
             pluginQuery={pluginQuery}
           />
-        ) : loading ? (
+        ) : !blocked && (selectable ? selection.isPending : loading) ? (
           <FileLoading />
         ) : (
-          <FileGone place="personal" close={closeFile} />
+          <div className="min-w-0 flex-1 p-4">
+            <StatusBlock
+              kind="failed"
+              role="alert"
+              title={
+                deniedSelection || readDenied(error)
+                  ? browserWords.denied
+                  : copy.factsFailed
+              }
+              action={
+                <Button
+                  variant="outline"
+                  onClick={() =>
+                    void (selectable ? selection.refetch() : refetch())
+                  }
+                >
+                  {copy.tryAgain}
+                </Button>
+              }
+            />
+          </div>
         )
       }
     />

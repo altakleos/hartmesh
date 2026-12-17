@@ -51,7 +51,13 @@ async function readPdf(url: string, signal: AbortSignal) {
   }
 }
 
-export default function WorkspacePdfPreview({ url }: { url: string }) {
+export default function WorkspacePdfPreview({
+  url,
+  onFailure,
+}: {
+  url: string;
+  onFailure: () => void;
+}) {
   const { t, locale } = useI18n();
   const copy = workspaceFilesTranslations(locale);
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
@@ -139,18 +145,43 @@ export default function WorkspacePdfPreview({ url }: { url: string }) {
     };
   }, [pdf, page]);
 
-  if (failed) {
-    return (
-      <div className="border-control rounded-xl border border-dashed p-4">
-        <p className="font-semibold">{t.returnedFile.unshowableFile}</p>
-        <p>{t.returnedFile.downloadFile}</p>
-      </div>
-    );
-  }
-
+  useEffect(() => {
+    if (failed) onFailure();
+  }, [failed, onFailure]);
+  if (failed) return null;
   const pageLabel = pdf ? copy.pdfPage(page, pdf.numPages) : null;
+  const controls = pdf && pdf.numPages > 1 && (
+    <div className="flex flex-wrap items-center justify-center gap-2 border-t px-2 py-1 text-sm">
+      <Button
+        size="icon"
+        variant="ghost"
+        aria-label={copy.previousPdfPage}
+        disabled={page === 1}
+        onClick={() => {
+          setAccessibleText("");
+          setPage(page - 1);
+        }}
+      >
+        <ChevronLeftIcon aria-hidden />
+      </Button>
+      <span aria-live="polite">{pageLabel}</span>
+      <Button
+        size="icon"
+        variant="ghost"
+        aria-label={copy.nextPdfPage}
+        disabled={page === pdf.numPages}
+        onClick={() => {
+          setAccessibleText("");
+          setPage(page + 1);
+        }}
+      >
+        <ChevronRightIcon aria-hidden />
+      </Button>
+    </div>
+  );
   return (
     <div className="bg-surface overflow-hidden rounded-xl border">
+      {controls}
       {paintedPage !== page && (
         <p className="p-4" role="status">
           {t.common.loading}
@@ -160,35 +191,7 @@ export default function WorkspacePdfPreview({ url }: { url: string }) {
       {paintedPage === page && accessibleText && (
         <p className="sr-only">{accessibleText}</p>
       )}
-      {pdf && pdf.numPages > 1 && (
-        <div className="flex flex-wrap items-center justify-center gap-2 border-t px-2 py-1 text-sm">
-          <Button
-            size="icon"
-            variant="ghost"
-            aria-label={copy.previousPdfPage}
-            disabled={page === 1}
-            onClick={() => {
-              setAccessibleText("");
-              setPage(page - 1);
-            }}
-          >
-            <ChevronLeftIcon aria-hidden />
-          </Button>
-          <span aria-live="polite">{pageLabel}</span>
-          <Button
-            size="icon"
-            variant="ghost"
-            aria-label={copy.nextPdfPage}
-            disabled={page === pdf.numPages}
-            onClick={() => {
-              setAccessibleText("");
-              setPage(page + 1);
-            }}
-          >
-            <ChevronRightIcon aria-hidden />
-          </Button>
-        </div>
-      )}
+      {controls}
     </div>
   );
 }

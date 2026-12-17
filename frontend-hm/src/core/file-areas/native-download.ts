@@ -6,12 +6,14 @@ export function observeNativeDownload({
   signal,
   onRefusal,
   onInconclusive,
+  onRejected,
   timeoutMs = 30_000,
 }: {
   url: string;
   signal: AbortSignal;
   onRefusal: (envelope: unknown) => void;
   onInconclusive: () => void;
+  onRejected?: () => void;
   timeoutMs?: number;
 }): boolean {
   const destination = new URL(url, window.location.href);
@@ -84,7 +86,7 @@ export function observeNativeDownload({
             : code === "storage-unavailable"
               ? 503
               : null;
-      if (status === null) {
+      if (status === null && !onRejected) {
         inconclusive();
         return;
       }
@@ -93,7 +95,8 @@ export function observeNativeDownload({
       signal.removeEventListener("abort", retired);
       // The JSON reason is a presentation hint, never authorization or proof
       // of a successful read. Browsers do not expose iframe HTTP status here.
-      onRefusal({ status, detail });
+      if (status === null) onRejected?.();
+      else onRefusal({ status, detail });
     } catch {
       inconclusive();
     }

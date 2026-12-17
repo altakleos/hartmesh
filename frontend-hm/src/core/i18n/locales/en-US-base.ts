@@ -1438,7 +1438,7 @@ export function createEnUS(product: string): Translations {
       unshowableSlides: "This presentation cannot be shown here.",
       downloadSlides: "Download it to open it in your presentation program.",
       unshowableFile: "This file cannot be shown here.",
-      downloadFile: "Download it to open it in a compatible program.",
+      downloadFile: "Download it to open it on this device.",
     },
     artifactPreview: {
       limited: (previewSize, totalSize) =>
