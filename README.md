@@ -2421,6 +2421,10 @@ and refresh Settings before managing channels. See the
 
 ##### Telegram bots
 
+Settings keeps the Telegram label and bot status while it checks for other
+channels. If that check fails and another account is connected, open
+**Channels** and choose **Try again** to refresh the list.
+
 Closing a completed Telegram setup focuses **Open in Telegram** on the bot card
 when it has replaced the setup button. Renewing an expired link focuses
 **Open the chat** in setup or on the bot’s card. If renewal fails on the card,

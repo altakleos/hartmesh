@@ -2623,6 +2623,7 @@ export function createZhCN(product: string): Translations {
       unconfigured: "未配置",
       unavailable: "当前无法使用渠道连接。",
       unavailableShort: "不可用",
+      tryAgain: "再试一次",
       setupTitle: (name: string) => `连接 ${name}`,
       unlink: (name: string) => `断开 ${name} 的连接`,
       restoreNotifications: "重新连接以接收通知",

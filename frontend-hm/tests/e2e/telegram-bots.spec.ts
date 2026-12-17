@@ -9,6 +9,7 @@ import type {
 import { synthDetail } from "../fixtures/synth";
 
 import { mockLangGraphAPI, type MockThread } from "./utils/mock-api";
+import { expectPressableTarget, pressControl } from "./utils/pressable-target";
 
 const strings = enUS.telegramBots;
 const READY = { enabled: true, bots: "ready", reason: null };
@@ -1694,5 +1695,184 @@ test.describe("Telegram synth bots", () => {
     expect(
       state.calls.filter((call) => call.path.endsWith("/seen")),
     ).toHaveLength(1);
+  });
+});
+
+test.describe("channel labels @phone", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route(/\/api\/agent-instances(?:\?.*)?$/, (route) =>
+      route.fulfill({
+        json: {
+          instances: [],
+          unfinished: [],
+          loaded_at: "2026-01-01T12:00:00Z",
+        },
+      }),
+    );
+  });
+  const start = "/workspace/chats/new?settings=list";
+  const row = (page: Page, name: string) =>
+    page
+      .getByRole("navigation", { name: "Sections of Settings" })
+      .getByRole("button", { name, exact: true });
+  async function onlyTelegram(page: Page) {
+    const dialog = page.getByRole("dialog").first();
+    await expect(
+      dialog.getByRole("heading", { name: "Telegram", exact: true }).first(),
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("heading", { name: "Channels", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      dialog.getByText(enUS.settings.channels.description),
+    ).toHaveCount(0);
+    await expect(dialog.getByText(enUS.channels.unavailable)).toHaveCount(0);
+  }
+  for (const ready of [true, false]) {
+    for (const slow of [true, false]) {
+      test(`Telegram ${ready ? "connected" : "not set up"} when the list is ${slow ? "slow" : "unavailable"}`, async ({
+        page,
+      }) => {
+        await mockTelegram(
+          page,
+          ready
+            ? { bots: [bot()] }
+            : {
+                telegram: {
+                  enabled: false,
+                  bots: "unavailable",
+                  reason: "off",
+                },
+              },
+        );
+        let release!: () => void;
+        const pending = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        await page.route("**/api/channels/providers", async (route) => {
+          if (!slow) return route.fulfill({ status: 503, json: {} });
+          await pending;
+          return route.fulfill({ json: { enabled: true, providers: [] } });
+        });
+        const read = page.waitForRequest("**/api/channels/providers");
+        const accounts = page.waitForResponse("**/api/channels/connections");
+        await page.goto(start);
+        await read;
+        if (!slow) await accounts;
+        const telegram = row(page, "Telegram");
+        await expect(telegram).toContainText(
+          ready ? "1 bot connected" : "Not set up for your company",
+        );
+        await expectPressableTarget(telegram, 36);
+        await pressControl(page, telegram);
+        await expect(
+          ready ? section(page) : page.getByText(strings.unavailable.notSetUp),
+        ).toBeVisible();
+        await onlyTelegram(page);
+        release();
+        await accounts;
+        await onlyTelegram(page);
+      });
+    }
+  }
+  test("personal Telegram bindings remain manageable apart from managed bots", async ({
+    page,
+  }) => {
+    await mockTelegram(page, {
+      telegram: { enabled: false, bots: "unavailable", reason: "off" },
+    });
+    await page.route("**/api/channels/providers", (route) =>
+      route.fulfill({
+        json: {
+          enabled: true,
+          providers: [
+            {
+              provider: "telegram",
+              enabled: true,
+              configured: true,
+              display_name: "Telegram",
+              auth_mode: "deep_link",
+              connection_status: "connected",
+            },
+          ],
+        },
+      }),
+    );
+    await page.route("**/api/channels/connections", (route) =>
+      route.fulfill({
+        json: {
+          connections: [true, false].map((personal) => ({
+            id: personal ? "personal" : "managed",
+            provider: "telegram",
+            personal_binding: personal,
+            status: "connected",
+            workspace_name: personal ? "River" : "Harbor",
+          })),
+        },
+      }),
+    );
+    await page.goto(start);
+    await expectPressableTarget(row(page, "Telegram"), 36);
+    await pressControl(page, row(page, "Telegram"));
+    await expect(
+      page.getByRole("button", { name: /Disconnect.*River/ }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /Disconnect.*Harbor/ }),
+    ).toHaveCount(0);
+    await onlyTelegram(page);
+  });
+  test("a known Slack account keeps Channels available for another attempt", async ({
+    page,
+  }) => {
+    await mockTelegram(page, { bots: [bot()] });
+    let recover = false;
+    await page.route("**/api/channels/providers", (route) =>
+      recover
+        ? route.fulfill({ json: { enabled: true, providers: [] } })
+        : route.fulfill({ status: 503, json: {} }),
+    );
+    await page.route("**/api/channels/connections", (route) =>
+      route.fulfill({
+        json: {
+          connections: [
+            {
+              id: "saved",
+              provider: "slack",
+              status: "connected",
+              workspace_name: "Central",
+            },
+          ],
+        },
+      }),
+    );
+    await page.goto(start);
+    const channels = row(page, "Channels");
+    await expect(channels).toBeVisible({ timeout: 20000 });
+    await pressControl(page, channels);
+    const error = page.getByText(enUS.channels.unavailable, { exact: true });
+    await expect(error).toBeVisible({ timeout: 20000 });
+    const again = error
+      .locator("..")
+      .getByRole("button", { name: "Try again", exact: true });
+    await expectPressableTarget(
+      again,
+      (await page.evaluate(() => matchMedia("(pointer: coarse)").matches))
+        ? 44
+        : 36,
+    );
+    recover = true;
+    const retried = page.waitForResponse("**/api/channels/providers");
+    await pressControl(page, again);
+    expect((await retried).ok()).toBe(true);
+    await expect(error).toHaveCount(0);
+    await expect(
+      (page.viewportSize()?.width ?? 0) >= 768
+        ? channels
+        : page.getByRole("heading", { name: "Channels", exact: true }).first(),
+    ).toBeFocused();
+    await expect(
+      page.getByRole("button", { name: /Disconnect.*Central/ }),
+    ).toBeVisible();
   });
 });

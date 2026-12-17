@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { mockLangGraphAPI } from "./utils/mock-api";
+import { expectPressableTarget, pressControl } from "./utils/pressable-target";
 
 const channelProviders = [
   ["buzz", "Buzz", "binding_code"],
@@ -999,4 +1000,104 @@ test("@phone same-name accounts identify which workspace will be disconnected", 
     1,
   );
   expect(removed).toEqual(["account-1"]);
+});
+test("channel labels @phone a failed list refresh preserves the open shutdown result", async ({
+  page,
+}) => {
+  mockLangGraphAPI(page, {
+    features: {
+      telegram: { enabled: false, bots: "unavailable", reason: "off" },
+    },
+  });
+  const provider = defaultProviders().find(
+    (item) => item.provider === "slack",
+  )!;
+  let changed = false;
+  await page.route("**/api/channels/providers", (route) =>
+    changed
+      ? route.fulfill({ status: 503, json: {} })
+      : route.fulfill({ json: { enabled: true, providers: [provider] } }),
+  );
+  await page.route("**/api/channels/slack/runtime-config", (route) => {
+    changed = true;
+    return route.abort();
+  });
+  await page.goto("/workspace/chats/new?settings=channels");
+  const name = "Turn off Slack for everyone";
+  const button = page.getByRole("button", { name, exact: true });
+  await expectPressableTarget(button, 36);
+  await pressControl(page, button);
+  const confirm = page.getByRole("dialog", { name: name + "?" });
+  await pressControl(page, confirm.getByRole("button", { name }));
+  await expect(confirm.getByRole("alert")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(confirm).toBeHidden();
+  await expect(
+    page.getByRole("heading", { name: "Channels", exact: true }),
+  ).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Slack" })).toHaveCount(0);
+  await expect(
+    (page.viewportSize()?.width ?? 0) >= 768
+      ? page
+          .getByRole("navigation", { name: "Sections of Settings" })
+          .getByRole("button", { name: "Telegram" })
+      : page.getByRole("heading", { name: "Telegram", exact: true }).first(),
+  ).toBeFocused();
+});
+
+test("channel labels @phone closing an expired code returns to Settings after a failed refresh", async ({
+  page,
+}) => {
+  mockLangGraphAPI(page, {
+    features: {
+      telegram: { enabled: false, bots: "unavailable", reason: "off" },
+    },
+  });
+  const provider = defaultProviders().find(
+    (item) => item.provider === "slack",
+  )!;
+  let expired = false;
+  await page.route("**/api/channels/providers", (route) =>
+    expired
+      ? route.fulfill({ status: 503, json: {} })
+      : route.fulfill({
+          json: {
+            enabled: true,
+            providers: [{ ...provider, connection_status: "not_connected" }],
+          },
+        }),
+  );
+  await page.route("**/api/channels/slack/connect", (route) => {
+    expired = true;
+    return route.fulfill({
+      json: {
+        provider: "slack",
+        mode: "binding_code",
+        instruction: "Use this temporary code",
+        expires_in: 1,
+      },
+    });
+  });
+  await page.goto("/workspace/chats/new?settings=channels");
+  const card = page.getByRole("region", { name: "Slack" });
+  const button = card.getByRole("button", { name: "Connect", exact: true });
+  await expectPressableTarget(button, 36);
+  await pressControl(page, button);
+  const dialog = page.getByRole("dialog", {
+    name: "Connect your Slack account",
+  });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("Could not confirm", { timeout: 15000 });
+  await expect(page.locator('section[aria-label="Slack"]')).toBeHidden({
+    timeout: 15000,
+  });
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(
+    (page.viewportSize()?.width ?? 0) >= 768
+      ? page
+          .getByRole("navigation", { name: "Sections of Settings" })
+          .getByRole("button", { name: "Telegram" })
+      : page.getByRole("heading", { name: "Telegram", exact: true }).first(),
+  ).toBeFocused();
 });

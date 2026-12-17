@@ -8,6 +8,7 @@ import { useTelegram } from "@/core/features/hooks";
 export type Group = {
   provider?: ChannelProvider;
   connections: ChannelConnection[];
+  hidden?: boolean;
   bindingStatus?: "connected" | "revoked";
 };
 
@@ -44,16 +45,42 @@ export function useSettingsChannels(onPage: boolean) {
     : [];
   // Outside the page, read accounts only if an orphan binding could
   // change the Telegram label. A disabled catalog also disables unlink.
-  const readAccounts = onPage
-    ? catalog.enabled || !!catalog.error
-    : telegramKnown && catalog.enabled && !catalog.error && !providers.length;
+  const hasOtherProvider = providers.some(
+    (item) => !catalog.error && item.provider !== "telegram",
+  );
+  const readAccounts =
+    (catalog.enabled || !!catalog.error) &&
+    (onPage || (telegramKnown && !hasOtherProvider));
   const accounts = useChannelConnections(readAccounts);
   const groups = channelGroups(
     providers,
-    readAccounts && !accounts.error ? accounts.connections : [],
+    // A retry can clear a catalog error before the new answer arrives.
+    // Keep known accounts visible through that wait, but never when disabled.
+    (readAccounts || catalog.isLoading) && !accounts.error
+      ? accounts.connections
+      : [],
   );
   const loading = catalog.isLoading || (readAccounts && accounts.isLoading);
   const error = catalog.error ?? (readAccounts ? accounts.error : null);
-  const telegramOnly = telegramKnown && !loading && !error && !groups.size;
-  return { telegramKnown, telegramOnly, groups, loading, error };
+  // Keep the component owning an open confirmation through a failed refresh.
+  // A cached provider alone cannot establish that a channel is still available.
+  if (catalog.error) {
+    for (const group of groups.values())
+      group.hidden = !group.connections.length;
+  }
+  const telegramOnly =
+    telegramKnown &&
+    !Array.from(groups).some(
+      ([id, group]) => !group.hidden && id !== "telegram",
+    );
+  const retryProviders =
+    catalog.error && !telegramOnly ? catalog.refetch : undefined;
+  return {
+    telegramKnown,
+    telegramOnly,
+    groups,
+    loading,
+    error,
+    retryProviders,
+  };
 }

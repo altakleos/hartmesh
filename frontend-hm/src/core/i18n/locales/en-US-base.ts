@@ -2865,6 +2865,7 @@ export function createEnUS(product: string): Translations {
       unconfigured: "Not configured",
       unavailable: "Channel connections are unavailable right now.",
       unavailableShort: "Unavailable",
+      tryAgain: "Try again",
       setupTitle: (name: string) => `Connect ${name}`,
       unlink: (name: string) => `Disconnect ${name}`,
       restoreNotifications: "Reconnect for notifications",
