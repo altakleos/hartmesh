@@ -2845,10 +2845,69 @@ class TestResolveOutputStorage:
 class TestWrapToolCallSandboxIntegration:
     """End-to-end via wrap_tool_call for the non-mounted path (issue #3416)."""
 
+    @pytest.mark.parametrize("configured", [False, True])
+    @pytest.mark.parametrize("use_async", [False, True], ids=["sync", "async"])
+    @pytest.mark.asyncio
+    async def test_missing_configuration_only_allows_a_standalone_host(self, monkeypatch, tmp_path, configured, use_async):
+        from deerflow.config import app_config
+        from deerflow.sandbox import sandbox_provider
+
+        def missing():
+            raise FileNotFoundError("configuration unavailable")
+
+        loaded = SimpleNamespace(sandbox=SimpleNamespace(thread_data_mounts=False), authorization=SimpleNamespace(enabled=True))
+        monkeypatch.setattr(app_config, "_app_config", loaded if configured else None)
+        monkeypatch.setattr(sandbox_provider, "_default_sandbox_provider", None)
+        monkeypatch.setattr(sandbox_provider, "get_app_config", missing)
+        request = _make_request(tool_name="search", outputs_path=str(tmp_path))
+        middleware = ToolOutputBudgetMiddleware(ToolOutputConfig(externalize_min_chars=100, fallback_max_chars=200))
+        message = _tm("x" * 1000, name="search")
+
+        async def handler(_):
+            return message
+
+        result = await middleware.awrap_tool_call(request, handler) if use_async else middleware.wrap_tool_call(request, lambda _: message)
+        assert ("/mnt/user-data/outputs/" in result.content) == (not configured)
+        assert (tmp_path / ".tool-results").exists() == (not configured)
+        if configured:
+            assert len(result.content) <= 200
+
+    @pytest.mark.parametrize("mounts,provisioner,host", [(True, True, True), (True, False, True), (None, False, True), (False, False, False), (None, True, False)])
+    def test_cold_aio_search_needs_no_startup_for_mounts_or_denial(self, monkeypatch, tmp_path, mounts, provisioner, host):
+        from deerflow.community.aio_sandbox import AioSandboxProvider
+        from deerflow.config.sandbox_config import SandboxConfig
+        from deerflow.sandbox import sandbox_provider, tools
+        from deerflow.sandbox.exceptions import SandboxAuthorizationError
+
+        sandbox = SandboxConfig(use="deerflow.community.aio_sandbox:AioSandboxProvider", thread_data_mounts=mounts, provisioner_url="https://provisioner.invalid" if provisioner else "")
+        monkeypatch.setattr(sandbox_provider, "get_app_config", lambda: SimpleNamespace(sandbox=sandbox))
+        monkeypatch.setattr(sandbox_provider, "_default_sandbox_provider", None)
+        monkeypatch.setattr(AioSandboxProvider, "__init__", lambda self: pytest.fail("unexpected AIO startup"))
+        checks = []
+
+        def deny(**kwargs):
+            checks.append(True)
+            raise SandboxAuthorizationError()
+
+        monkeypatch.setattr(tools, "authorize_sandbox_execution", deny)
+        request = _make_request(tool_name="search", outputs_path=str(tmp_path))
+        config = ToolOutputConfig(externalize_min_chars=100, fallback_max_chars=200)
+        payload = "x" * 1000
+        result = ToolOutputBudgetMiddleware(config).wrap_tool_call(request, lambda _: _tm(payload, name="search"))
+        assert checks == ([] if host else [True])
+        assert ("/mnt/user-data/outputs/" in result.content) == host
+        if host:
+            (saved,) = (tmp_path / ".tool-results").iterdir()
+            assert saved.read_text() == payload
+        else:
+            assert not (tmp_path / ".tool-results").exists()
+            assert len(result.content) <= config.fallback_max_chars
+
     @pytest.mark.asyncio
     @pytest.mark.parametrize("use_async", [False, True], ids=["sync", "async"])
     @pytest.mark.parametrize("case", ["denied", "truncate-only", "small"])
-    async def test_checkpointed_remote_search_checks_access_only_for_persistence(self, monkeypatch, tmp_path, use_async, case):
+    @pytest.mark.parametrize("checkpointed", [False, True], ids=["fresh", "checkpointed"])
+    async def test_remote_search_checks_access_only_for_persistence(self, monkeypatch, tmp_path, use_async, case, checkpointed):
         import threading
 
         from deerflow.agents.middlewares import tool_output_budget_middleware as mod
@@ -2876,11 +2935,14 @@ class TestWrapToolCallSandboxIntegration:
             raise SandboxAuthorizationError()
 
         monkeypatch.setattr(mod, "get_sandbox_provider", get_provider)
+        monkeypatch.setattr(mod, "lazy_output_requires_sandbox", lambda: not get_provider().uses_thread_data_mounts)
         monkeypatch.setattr(tools, "authorize_sandbox_execution", deny)
         monkeypatch.setattr(tools, "authorize_sandbox_execution_async", deny_async)
         request = _make_request(tool_name="search", outputs_path=str(tmp_path))
         request.runtime.context = None
-        request.runtime.state["sandbox"] = {"sandbox_id": "foreign"}
+        request.runtime.config = {"configurable": {"thread_id": "search-thread"}}
+        if checkpointed:
+            request.runtime.state["sandbox"] = {"sandbox_id": "foreign"}
         threshold = 0 if case == "truncate-only" else 100
         config = ToolOutputConfig(tool_overrides={"search": threshold}, fallback_max_chars=200)
         middleware = ToolOutputBudgetMiddleware(config)
@@ -2898,6 +2960,8 @@ class TestWrapToolCallSandboxIntegration:
         assert len(visible) <= config.fallback_max_chars
         if case == "small":
             assert visible == payload and not lookup_threads
+        elif case == "truncate-only" and not checkpointed:
+            assert not lookup_threads
         elif use_async:
             assert lookup_threads and caller not in lookup_threads
 

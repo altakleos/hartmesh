@@ -44,11 +44,27 @@ thread-data maintenance.
 ## Client ownership
 
 The sandbox and output middleware share one scope for each tool invocation.
-The scope remembers the actual producing AIO client. A later non-sandbox tool
-with only a checkpoint ID must use the authorized user and thread acquisition
-path before writing an oversized result to an unmounted remote sandbox. Failed
-writes leave the inline fallback. Resident output paths come from the current
-execution. They have no host copy for publication or blob recovery.
+The scope remembers the actual producing AIO client. When thread data is
+unmounted, an oversized search result needs the authorized user and thread
+acquisition path even on the first tool call or with only a checkpoint ID.
+The budget middleware publishes a new sandbox ID through the graph reducer
+so a later `read_file` can open the result. A checkpoint with a missing,
+empty or null ID accepts its first binding. Concurrent initializers must agree on
+the same ID. Small and truncation-only results do not start a sandbox.
+
+A running provider determines mount visibility.
+On a cold start the configured mount override wins, with local AIO mounted
+and provisioner AIO unmounted by default. Host publication needs no provider
+startup. Unmounted AIO starts only after authorization. For a first async
+output, a worker handles startup and the main loop can finish registering
+the installed provider's shutdown handlers after the worker drains.
+Ordinary async tools keep their loop-bound constructors. Denied access and
+failed writes keep the inline fallback without a host reference. A standalone
+host can operate without a configuration file. If a previously loaded
+configuration disappears, keep the result inline.
+
+Resident output paths come from the current execution. They have no host
+copy for publication or blob recovery.
 
 An execution owner keeps its existing lease. Otherwise `sandbox/tool_lease.py`
 holds the client through output validation and the end of the graph, including

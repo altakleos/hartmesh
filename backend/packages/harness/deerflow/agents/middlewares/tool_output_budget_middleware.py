@@ -57,7 +57,7 @@ from deerflow.constants import DEFAULT_SKILLS_CONTAINER_PATH, WRITE_ELISION_PLAC
 from deerflow.knowledge.sources import budget_dependent_result, has_result_layout, prune_sources
 from deerflow.sandbox.lease import run_sync_lifecycle_operation
 from deerflow.sandbox.overwrite import unwrap_sandbox
-from deerflow.sandbox.sandbox_provider import get_sandbox_provider
+from deerflow.sandbox.sandbox_provider import get_sandbox_provider, lazy_output_requires_sandbox
 from deerflow.sandbox.tool_lease import sandbox_for_tool_result, sandbox_tool_lease_scope, sandbox_tool_lease_scope_async
 from deerflow.storage import BlobRef, BlobStoreError, get_blob_store_if_enabled
 
@@ -682,6 +682,18 @@ class _OutputStorage(NamedTuple):
     outputs_path: str | None = None
     sandbox: Sandbox | None = None
     acquire_remote: bool = False
+    first_acquisition: bool = False
+
+    def with_sandbox_update(self, result: ToolMessage | Command, sandbox: Sandbox | None) -> ToolMessage | Command:
+        # The inner sandbox middleware has already returned. Publish the ID
+        # through the graph reducer, preserving any explicit tool update.
+        if not self.first_acquisition or sandbox is None:
+            return result
+        if isinstance(result, Command) and isinstance(result.update, dict) and "sandbox" in result.update:
+            return result
+        from deerflow.sandbox.middleware import SandboxMiddleware
+
+        return SandboxMiddleware.attach_sandbox_update(result, sandbox.id)
 
 
 def _resolve_output_storage(request: ToolCallRequest, result: ToolMessage | Command, config: ToolOutputConfig) -> _OutputStorage:
@@ -690,9 +702,17 @@ def _resolve_output_storage(request: ToolCallRequest, result: ToolMessage | Comm
     state = getattr(runtime, "state", None)
     sandbox_state, _ = unwrap_sandbox(state.get("sandbox") if isinstance(state, dict) else None)
     sandbox_id = sandbox_state.get("sandbox_id") if isinstance(sandbox_state, dict) else None
-    if not sandbox_id:
-        return _OutputStorage(outputs_path=_resolve_outputs_path(request))
     try:
+        if not sandbox_id:
+            # A search can be the first tool of a lazy chat. Only a real
+            # externalization needs to know where read_file will look.
+            if not _needs_budget(result, config, externalize_only=True) or _resolve_sandbox_outputs_dir(request) is not None:
+                return _OutputStorage()
+            if not lazy_output_requires_sandbox():
+                return _OutputStorage(outputs_path=_resolve_outputs_path(request))
+            if not _resolve_thread_id(request):
+                return _OutputStorage()
+            return _OutputStorage(acquire_remote=True, first_acquisition=True)
         provider = get_sandbox_provider()
         if getattr(provider, "uses_thread_data_mounts", False):
             return _OutputStorage(outputs_path=_resolve_outputs_path(request))
@@ -1448,7 +1468,7 @@ class ToolOutputBudgetMiddleware(AgentMiddleware[AgentState]):
                     except Exception:
                         logger.warning("Remote sandbox unavailable for tool-output externalization", exc_info=True)
                 result = _patch_result(
-                    result,
+                    storage.with_sandbox_update(result, sandbox),
                     self._config,
                     storage.outputs_path,
                     sandbox,
@@ -1472,12 +1492,12 @@ class ToolOutputBudgetMiddleware(AgentMiddleware[AgentState]):
                     from deerflow.sandbox.tools import ensure_sandbox_initialized_async
 
                     try:
-                        sandbox = await ensure_sandbox_initialized_async(request.runtime)
+                        sandbox = await ensure_sandbox_initialized_async(request.runtime, lazy_output=storage.first_acquisition)
                     except Exception:
                         logger.warning("Remote sandbox unavailable for tool-output externalization", exc_info=True)
                 result = await run_sync_lifecycle_operation(
                     _patch_result,
-                    result,
+                    storage.with_sandbox_update(result, sandbox),
                     self._config,
                     storage.outputs_path,
                     sandbox,

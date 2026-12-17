@@ -463,6 +463,20 @@ async def test_preparation_makes_the_runs_folder_and_checks_it_by_its_real_path(
     assert f'test "$(pwd -P)" = {HOME}/two' in layout and "/mnt/user-data" not in "".join(commands)
 
 
+def test_resident_search_without_a_sandbox_id_never_borrows_the_requesters_provider(tmp_path, monkeypatch):
+    from deerflow.agents.middlewares import tool_output_budget_middleware as budget
+
+    runtime = _runtime(_execution("one"), Client(), thread_data={"outputs_path": str(tmp_path)})
+    del runtime.state["sandbox"]
+    request = SimpleNamespace(runtime=runtime, tool_call={"name": "search", "id": "call", "args": {}})
+    monkeypatch.setattr(budget, "lazy_output_requires_sandbox", lambda: pytest.fail("requester storage lookup"))
+    config = budget.ToolOutputConfig(externalize_min_chars=100, fallback_max_chars=200)
+    message = ToolMessage("x" * 5000, tool_call_id="call", name="search")
+    result = budget.ToolOutputBudgetMiddleware(config).wrap_tool_call(request, lambda _: message)
+    assert len(result.content) <= 200 and "/mnt/user-data/" not in result.content
+    assert not (tmp_path / ".tool-results").exists()
+
+
 def test_budget_restore_cannot_treat_a_resident_output_path_as_host_storage(tmp_path, monkeypatch):
     from deerflow.agents.middlewares import tool_output_budget_middleware as budget
 

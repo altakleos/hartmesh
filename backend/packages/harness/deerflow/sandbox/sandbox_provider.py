@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import signal
 import threading
 from abc import ABC, abstractmethod
@@ -309,6 +310,70 @@ def get_sandbox_provider(**kwargs) -> SandboxProvider:
             raise AgentDenied("Instance storage is not admitted; requester sandbox fallback is forbidden")
         return environment.provider
     return get_baseline_sandbox_provider(**kwargs)
+
+
+def lazy_output_requires_sandbox() -> bool:
+    """Choose first-result storage without starting a provider before authorization."""
+    from deerflow.agent_instances.contract import AgentDenied
+    from deerflow.agent_instances.runtime import current_environment
+
+    if current_environment() is not None:
+        raise AgentDenied("Resident storage requires the run's own sandbox")
+    provider = get_initialized_sandbox_provider()
+    if provider is not None:
+        return getattr(provider, "requires_instance_bound_leases", False) is True and not provider.uses_thread_data_mounts
+    try:
+        config = get_app_config()
+    except FileNotFoundError:
+        from deerflow.config.app_config import peek_loaded_app_config
+
+        # A standalone host may never have had a config. Losing a loaded
+        # config cannot grant a host path in place of remote storage.
+        if peek_loaded_app_config() is not None:
+            raise
+        return False
+    cls = resolve_class(config.sandbox.use, SandboxProvider)
+    if getattr(cls, "requires_instance_bound_leases", False) is not True:
+        return False
+    # Mirror AIO's backend selection before construction. The operator's
+    # mount override wins for both local containers and remote provisioners.
+    mounted = getattr(config.sandbox, "thread_data_mounts", None)
+    return not mounted if mounted is not None else bool(getattr(config.sandbox, "provisioner_url", None))
+
+
+async def get_lazy_output_provider_async() -> SandboxProvider:
+    """Start authorized unmounted AIO off-loop, then honor main-thread cleanup."""
+    provider = None
+
+    def resolve() -> SandboxProvider:
+        nonlocal provider
+        provider = get_sandbox_provider()
+        return provider
+
+    def finish_registration() -> None:
+        # Only the installed winner can own signals. Its own registration
+        # respects the host's shutdown policy.
+        if provider is None or threading.current_thread() is not threading.main_thread():
+            return
+        if provider is get_initialized_sandbox_provider() and provider._signal_handlers_deferred:
+            # Consume the deferred attempt before registration. If the OS
+            # accepts only some handlers, retrying could make a handler its
+            # own predecessor when it forwards the signal.
+            provider._signal_handlers_deferred = False
+            provider._register_signal_handlers()
+
+    try:
+        installed = await run_sync_lifecycle_operation(resolve)
+    except asyncio.CancelledError:
+        # The worker drained. Cleanup failure must never turn cancellation
+        # into an ordinary inline tool result.
+        try:
+            finish_registration()
+        except Exception:
+            logging.getLogger(__name__).warning("Signal registration failed after cancelled output startup", exc_info=True)
+        raise
+    finish_registration()
+    return installed
 
 
 def get_baseline_sandbox_provider(**kwargs) -> SandboxProvider:

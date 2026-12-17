@@ -55,6 +55,15 @@ class TestMergeSandbox:
         new = {}
         assert merge_sandbox(existing, new) == existing
 
+    @pytest.mark.parametrize("unbound", [{}, {"sandbox_id": None}, {"sandbox_id": ""}])
+    def test_first_parallel_tools_can_bind_an_uninitialized_sandbox(self, unbound):
+        bound = {"sandbox_id": "sandbox-1"}
+        first = merge_sandbox(unbound, bound)
+        assert first == bound
+        assert merge_sandbox(first, bound) == bound
+        with pytest.raises(ValueError, match="Conflicting sandbox state updates"):
+            merge_sandbox(first, {"sandbox_id": "sandbox-2"})
+
     def test_conflicting_sandbox_ids_raise(self):
         existing = {"sandbox_id": "sandbox-1"}
         new = {"sandbox_id": "sandbox-2"}
