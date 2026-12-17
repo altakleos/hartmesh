@@ -287,3 +287,23 @@ test("schedule editor returns focus to the status after Resume @phone", async ({
   await expect(status).toBeFocused();
   await expect(status).toBeInViewport();
 });
+
+test("schedule editor returns from the city sheet to the keyboard opener @workspace-smoke", async ({
+  page,
+}) => {
+  const { button } = await open(page);
+  const opener = button("Change the time zone");
+  await opener.scrollIntoViewIfNeeded();
+  await key(page, opener);
+  await page.getByLabel("Find a city").fill("den");
+  await key(page, button("Denver"));
+  await expect(page.getByTestId("schedule-timezone")).toHaveText(
+    "Times are in Denver time.",
+  );
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.evaluate(async () => {
+    for (let frame = 0; frame < 15; frame++)
+      await new Promise(requestAnimationFrame);
+  });
+  await expect(opener).toBeFocused();
+});

@@ -366,7 +366,7 @@ export function utcToZonedLocalInput(iso: string, timezone: string): string {
 
 // Wall times can be absent or occur twice. A fixed schedule uses the
 // first occurrence only, whereas an hourly one can use either occurrence.
-export function cronInstants(wall: number, zone: string, hourly: boolean) {
+export function cronInstants(wall: number, zone: string, skipGap = false) {
   const day = 86_400_000;
   const before = tzOffsetMs(zone, new Date(wall - day));
   const after = tzOffsetMs(zone, new Date(wall + day));
@@ -374,7 +374,7 @@ export function cronInstants(wall: number, zone: string, hourly: boolean) {
   const matches = [wall - before, wall - after].filter(
     (instant) => instant + tzOffsetMs(zone, new Date(instant)) === wall,
   );
-  if (matches.length) return hourly ? matches : matches.slice(0, 1);
+  if (matches.length || skipGap) return matches;
   // The clock skipped this time. Find the first minute after the gap.
   let lo = (wall - after) / 60_000;
   let hi = (wall - before) / 60_000;
@@ -384,6 +384,36 @@ export function cronInstants(wall: number, zone: string, hourly: boolean) {
     else hi = mid;
   }
   return [hi * 60_000];
+}
+
+// An hourly schedule skips missing minutes. Across a change of offset the
+// next matching time on the new clock can precede the old clock's candidate.
+export function nextHourly(minute: number, zone: string, now: Date) {
+  const hour = 3_600_000;
+  const after = now.getTime();
+  const nextWall = (offset: number) => {
+    const local = after + offset;
+    const candidate = Math.floor(local / hour) * hour + minute * 60_000;
+    return candidate > local ? candidate : candidate + hour;
+  };
+  const offset = tzOffsetMs(zone, now);
+  let wall = nextWall(offset);
+  for (let i = 0; i <= 24; i++, wall += hour) {
+    const candidate = cronInstants(wall, zone, true).find(
+      (value) => value > after,
+    );
+    if (candidate === undefined) continue;
+    const changed = tzOffsetMs(zone, new Date(candidate));
+    if (changed !== offset) {
+      const other = cronInstants(nextWall(changed), zone).find(
+        (value) => value > after,
+      );
+      if (other !== undefined && other < candidate)
+        return new Date(other).toISOString();
+    }
+    return new Date(candidate).toISOString();
+  }
+  return null;
 }
 
 function tzOffsetMs(timezone: string, date: Date): number {

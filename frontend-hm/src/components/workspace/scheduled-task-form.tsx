@@ -96,6 +96,7 @@ export function ScheduledTaskForm({
   const [target, setTarget] = useState(task?.thread_id ?? conversation ?? "");
   const [chosen, setChosen] = useState<string>();
   const [picker, setPicker] = useState(false);
+  const conversationButton = useRef<HTMLButtonElement>(null);
   const [dirty, setDirty] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<Error>();
@@ -313,6 +314,7 @@ export function ScheduledTaskForm({
                 <Button
                   type="button"
                   variant="outline"
+                  ref={conversationButton}
                   aria-invalid={invalidTarget}
                   aria-describedby={
                     invalidTarget ? "conversation-error" : undefined
@@ -335,6 +337,7 @@ export function ScheduledTaskForm({
               {picker && (
                 <TaskPicker
                   kind="chat"
+                  returnFocus={conversationButton}
                   selected={target}
                   choose={(id, name) => {
                     setTarget(id);

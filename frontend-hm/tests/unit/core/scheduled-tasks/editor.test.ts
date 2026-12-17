@@ -47,3 +47,16 @@ test.each([
     ).toBe(expected);
   },
 );
+
+test.each([
+  ["America/Chicago", "2027-03-14T07:50:00Z", 30, "2027-03-14T08:30:00.000Z"],
+  ["Pacific/Chatham", "2027-04-03T13:15:00Z", 45, "2027-04-03T14:00:00.000Z"],
+  ["Antarctica/Troll", "2027-10-30T23:20:00Z", 0, "2027-10-31T00:00:00.000Z"],
+] as const)(
+  "hourly minute stays on the task's clock in %s",
+  (zone, start, minute, expected) => {
+    expect(nextOccurrence("hourly", { minute }, zone, new Date(start))).toBe(
+      expected,
+    );
+  },
+);

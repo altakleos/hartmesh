@@ -132,6 +132,7 @@ export function ScheduledTaskScheduleInput({
   const overview = scheduledTaskOverviewTranslations(locale);
   const [device, setDevice] = useState("");
   const [zone, setZone] = useState(initial.timezone);
+  const zoneButton = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   useEffect(() => {
     const local = detectBrowserTimezone();
@@ -249,8 +250,7 @@ export function ScheduledTaskScheduleInput({
     validZone &&
     preset !== "custom" &&
     preset !== "interval" &&
-    expression &&
-    clock
+    expression
       ? nextOccurrence(preset, parts, zone)
       : null;
   const dateError =
@@ -528,6 +528,7 @@ export function ScheduledTaskScheduleInput({
           variant="link"
           className="px-0"
           aria-invalid={!!zone && !validZone}
+          ref={zoneButton}
           onClick={() => setOpen(true)}
         >
           {copy.changeZone}
@@ -536,6 +537,7 @@ export function ScheduledTaskScheduleInput({
       {open && (
         <TaskPicker
           kind="zone"
+          returnFocus={zoneButton}
           device={device}
           options={TIMEZONE_OPTIONS}
           selected={zone}

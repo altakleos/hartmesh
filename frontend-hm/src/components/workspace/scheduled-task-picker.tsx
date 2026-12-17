@@ -68,6 +68,7 @@ function useConversations(enabled: boolean) {
 }
 
 type PickerProps = {
+  returnFocus: React.RefObject<HTMLButtonElement | null>;
   selected: string;
   close: () => void;
   choose: (id: string, name: string) => void;
@@ -103,6 +104,7 @@ export function TaskPicker(props: PickerProps) {
       }}
     >
       <DialogContent
+        returnFocus={props.returnFocus}
         className={
           chat
             ? "grid min-h-0 grid-rows-[auto_auto_minmax(0,1fr)_auto] gap-3"
