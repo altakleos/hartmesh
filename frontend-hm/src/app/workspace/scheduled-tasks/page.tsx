@@ -237,7 +237,7 @@ export default function ScheduledTasksPage() {
       ? { ...selected, ...currentOutcome.optimistic }
       : selected;
   const runs = useScheduledTaskRuns(task?.id);
-  const history = runs.data ?? [];
+  const history = runs.isRefetchError ? [] : (runs.data ?? []);
   const target = newForm ? formSource : task;
   const destinationId =
     target?.context_mode === "reuse_thread" ? target.thread_id : null;

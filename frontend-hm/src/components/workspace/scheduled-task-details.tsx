@@ -219,13 +219,18 @@ export function ScheduledTaskDetails({
     t.pages.appName,
     provider,
   );
+  const hasRun =
+    task.last_run_at != null ||
+    task.run_count > 0 ||
+    task.latest_scheduled_run != null ||
+    history.length > 0;
   const lastResult = failed
     ? [copy.lastFailed(resultTime), message.sentence, message.next]
         .filter(Boolean)
         .join(" ")
     : latest
       ? copy.lastDone(resultTime)
-      : !task.last_run_at && !task.run_count
+      : !hasRun
         ? copy.hasNotRun
         : null;
   const executing = history.find(
@@ -517,7 +522,7 @@ export function ScheduledTaskDetails({
               </Button>
             </div>
           ) : (
-            !history.length && (
+            !hasRun && (
               <p className="text-muted-foreground text-sm">{copy.hasNotRun}</p>
             )
           )}

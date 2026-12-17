@@ -332,6 +332,9 @@ test("task outcomes include the latest scheduled failure in a conversation @phon
     .first();
   await expect(block).toContainText(/Last time: .*it did not finish/);
   await expect(block).toContainText("still working after 10 minutes");
+  await expect(page.getByTestId("scheduled-task-runs")).not.toContainText(
+    "It has not run yet.",
+  );
 });
 
 for (const narrowed of [false, true]) {

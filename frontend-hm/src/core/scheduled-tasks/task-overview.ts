@@ -28,11 +28,13 @@ export function taskResults(task: ScheduledTask, history: ScheduledTaskRun[]) {
         ? (matching.started_at ?? matching.scheduled_for)
         : scheduledAt
       : null;
+  const started = task.last_run_at;
   const finishedAt =
     latest?.finished_at ?? latest?.started_at ?? latest?.scheduled_for;
   if (
     latest &&
     finishedAt &&
+    (!started || Date.parse(finishedAt) >= Date.parse(started)) &&
     (!scheduledAt || Date.parse(finishedAt) >= Date.parse(scheduledAt))
   ) {
     return {
@@ -46,7 +48,6 @@ export function taskResults(task: ScheduledTask, history: ScheduledTaskRun[]) {
     };
   }
   // Do not attach the scheduled verdict to a more recent manual start.
-  const started = task.last_run_at;
   if (
     !scheduled ||
     !scheduledAt ||
@@ -60,7 +61,10 @@ export function taskResults(task: ScheduledTask, history: ScheduledTaskRun[]) {
       status: scheduled.status,
       trigger: "scheduled",
       error: scheduled.error,
-      time: started ?? scheduledAt,
+      // A failed queue entry may never have launched. last_run_at can
+      // still be the time of an earlier successful attempt.
+      time:
+        scheduled.status === "success" ? (started ?? scheduledAt) : scheduledAt,
     },
   };
 }

@@ -215,6 +215,27 @@ describe("task results across independent refreshes", () => {
       ),
     ).toEqual({ failureTime: previous, latest: null });
   });
+  it("keeps a queue timeout separate from the last launch", () => {
+    const failure = { ...summary, finished_at: next };
+    expect(
+      taskResults(
+        { ...task, last_run_at: previous, latest_scheduled_run: failure },
+        [],
+      ).latest?.time,
+    ).toBe(next);
+  });
+  it("does not use stale history after a later start", () => {
+    expect(
+      taskResults(
+        {
+          ...task,
+          last_run_at: next,
+          latest_scheduled_run: { ...summary, status: "success", error: null },
+        },
+        [row],
+      ).latest,
+    ).toBeNull();
+  });
   it("prefers a newer scheduled failure that has no history row", () => {
     const failure = { ...summary, finished_at: next };
     const result = taskResults(
