@@ -11,10 +11,16 @@ import {
 import { useAuth } from "@/core/auth/AuthProvider";
 
 type Depth = { titles: number; messages: number };
+type Measurements = {
+  readSizes: RefObject<(() => number[]) | null>;
+  initialSizes?: number[];
+};
 type Progress = { loaded: Depth; goal?: Depth };
 export const ChatListNavigation = createContext<{
   remember: (target: string) => void;
   progress?: RefObject<Progress>;
+  titles?: Measurements;
+  messages?: Measurements;
 }>({ remember: () => undefined });
 
 // Search data is deliberately discarded on leaving the page. Replay only
@@ -29,7 +35,8 @@ export function useSearchDepth(
     fetchNextPage: () => Promise<unknown>;
   },
 ) {
-  const { progress } = useContext(ChatListNavigation);
+  const navigation = useContext(ChatListNavigation);
+  const { progress } = navigation;
   const count = search.data?.pages.length ?? 0;
   const { hasNextPage, isError, isFetching, fetchNextPage } = search;
   useLayoutEffect(() => {
@@ -60,6 +67,7 @@ export function useSearchDepth(
     section,
     fetchNextPage,
   ]);
+  return navigation[section];
 }
 
 type Place = {
@@ -69,6 +77,8 @@ type Place = {
   target: string;
   sizes?: number[];
   depth: Depth;
+  titles?: number[];
+  messages?: number[];
 };
 
 export function useChatListNavigation() {
@@ -76,7 +86,10 @@ export function useChatListNavigation() {
   const scope = JSON.stringify([user?.id, user?.system_role]);
   const [search, setSearch] = useState("");
   const readSizes = useRef<(() => number[]) | null>(null);
-  const [initialSizes, setInitialSizes] = useState<number[]>();
+  const titles = useRef<(() => number[]) | null>(null);
+  const messages = useRef<(() => number[]) | null>(null);
+  const [initial, setInitial] = useState<Place>();
+  const sameQuery = initial?.search.trim() === search.trim();
   const progress = useRef<Progress>({ loaded: { titles: 0, messages: 0 } });
   const scrollArea = useRef<HTMLDivElement>(null);
   const viewport = () =>
@@ -92,6 +105,8 @@ export function useChatListNavigation() {
       target,
       depth: { ...progress.current.loaded },
       sizes: readSizes.current?.(),
+      titles: titles.current?.(),
+      messages: messages.current?.(),
     };
     window.history.replaceState(
       { ...window.history.state, chatListPlace: place },
@@ -111,7 +126,7 @@ export function useChatListNavigation() {
     const state = progress.current;
     state.goal = { ...saved.depth };
     setSearch(saved.search);
-    setInitialSizes(saved.sizes);
+    setInitial(saved);
     // Results arrive asynchronously and the virtual list mounts just the rows
     // around the viewport. Move the viewport before looking for the opener.
     const observer = new MutationObserver(restore);
@@ -167,9 +182,20 @@ export function useChatListNavigation() {
   return {
     search,
     setSearch,
-    navigation: { remember, progress },
+    navigation: {
+      remember,
+      progress,
+      titles: {
+        readSizes: titles,
+        initialSizes: sameQuery ? initial?.titles : undefined,
+      },
+      messages: {
+        readSizes: messages,
+        initialSizes: sameQuery ? initial?.messages : undefined,
+      },
+    },
     scrollArea,
     readSizes,
-    initialSizes,
+    initialSizes: sameQuery ? initial?.sizes : undefined,
   };
 }

@@ -209,7 +209,7 @@ export function ConversationMessageResults({
     getNextPageParam: (page, _pages, _previous, used) =>
       page.cursor && !used.includes(page.cursor) ? page.cursor : undefined,
   });
-  useSearchDepth("messages", search);
+  const measurements = useSearchDepth("messages", search);
   const pages = search.data?.pages;
   const last = pages?.at(-1);
   const unavailable =
@@ -287,6 +287,7 @@ export function ConversationMessageResults({
       ) : (
         <>
           <VirtualThreadList
+            {...measurements}
             estimateSize={100}
             items={Array.from(hits.values())}
             itemKey={messageKey}

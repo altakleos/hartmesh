@@ -374,6 +374,70 @@ test.describe("Chat list continuity @workspace-smoke", () => {
         .toBeLessThan(2);
     });
   }
+  test("Back restores wrapped search rows after five pages", async ({
+    page,
+  }) => {
+    const wrapped = rows
+      .slice(0, 100)
+      .map((row) => ({
+        ...row,
+        title:
+          row.title + " followed by a collection and an installation".repeat(3),
+      }));
+    mockLangGraphAPI(page, { threads: wrapped });
+    await page.route("**/api/search", (route) => {
+      const from = Number(route.request().postDataJSON().cursor ?? 0);
+      return route.fulfill({
+        json: {
+          items: wrapped
+            .slice(from, from + 20)
+            .map((row) => ({ ...row, type: "thread", agent_name: null })),
+          cursor: from < 80 ? String(from + 20) : null,
+        },
+      });
+    });
+    await page.goto("/workspace/chats");
+    const main = page.getByRole("main");
+    const viewport = main.locator('[data-slot="scroll-area-viewport"]');
+    await expect(
+      main.getByText(wrapped[0]!.title, { exact: true }),
+    ).toBeVisible();
+    await main.getByRole("searchbox").fill("Delivery");
+    await expect(main.locator("[data-chat-list-row]")).toHaveCount(20);
+    const more = main.getByRole("button", { name: "More results" });
+    for (let i = 0; i < 4; i++) {
+      await more.scrollIntoViewIfNeeded();
+      const response = page.waitForResponse((res) =>
+        res.url().endsWith("/api/search"),
+      );
+      await pressControl(page, more);
+      await response;
+    }
+    await expect(more).toHaveCount(0);
+    await viewport.evaluate((e) => {
+      e.scrollTop = e.scrollHeight - 1750;
+    });
+    const top = await settledTop(viewport);
+    const target = await main
+      .locator("[data-chat-row-link]")
+      .evaluateAll((links) =>
+        links
+          .find((link) => {
+            const box = link.getBoundingClientRect();
+            return box.top > 120 && box.bottom < innerHeight - 10;
+          })
+          ?.getAttribute("href"),
+      );
+    expect(target).toBeTruthy();
+    const opened = main.locator('a[href="' + target + '"]');
+    await pressControl(page, opened);
+    await expect(page).toHaveURL(/chats\/order-/);
+    await page.goBack();
+    await expect(opened).toBeFocused();
+    expect(Math.abs((await settledTop(viewport)) - top)).toBeLessThan(2);
+    await expect(opened).toBeInViewport();
+    await expect(opened).toBeFocused();
+  });
   for (const older of [false, true]) {
     test(`retry the ${older ? "next" : "first"} page after a failed read`, async ({
       page,

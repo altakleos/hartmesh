@@ -85,7 +85,7 @@ export function ConversationTitleResults({
     getNextPageParam: (last, _pages, _previous, used) =>
       last.cursor && !used.includes(last.cursor) ? last.cursor : undefined,
   });
-  useSearchDepth("titles", search);
+  const measurements = useSearchDepth("titles", search);
   const pageUnavailable =
     search.isFetchNextPageError &&
     ((search.error instanceof SearchReadError && search.error.status >= 500) ||
@@ -114,6 +114,7 @@ export function ConversationTitleResults({
   return (
     <>
       <VirtualThreadList
+        {...measurements}
         estimateSize={62}
         listLabel={t.pages.chats}
         items={hits}
