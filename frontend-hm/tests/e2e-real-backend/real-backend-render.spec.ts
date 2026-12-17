@@ -127,9 +127,16 @@ test.describe("real backend render (replay, no API key)", () => {
       "fixture should contain a suggestions turn (re-record; the record spec waits for /suggestions)",
     ).not.toBe("");
     const chat = page.locator("#chat");
-    await expect(chat.getByText(EXPECTED_TITLE)).toBeVisible({
+    const title = chat.getByRole("button", {
+      name: EXPECTED_TITLE,
+      exact: true,
+    });
+    await expect(title.getByText(EXPECTED_TITLE, { exact: true })).toBeVisible({
       timeout: 60_000,
     });
+    await expect(chat.getByRole("heading", { level: 1 })).toHaveText(
+      EXPECTED_TITLE,
+    );
     await expect(chat.getByText(EXPECTED_SUGGESTION)).toBeVisible({
       timeout: 30_000,
     });
