@@ -16,7 +16,7 @@ from app.gateway.channel_execution_reads import OrdinaryMemoryThreads
 from app.gateway.routers import thread_runs
 from deerflow.config.app_config import AppConfig, reset_app_config, set_app_config
 from deerflow.persistence.thread_meta.memory import MemoryThreadMetaStore
-from deerflow.runtime import DisconnectMode, RunRecord, RunStatus
+from deerflow.runtime import DisconnectMode, RunRecord, RunStatus, ThreadOperationKind
 from deerflow.runtime.events.store.memory import MemoryRunEventStore
 from deerflow.runtime.runs.manager import RunManager
 from deerflow.runtime.runs.store.memory import MemoryRunStore
@@ -116,6 +116,26 @@ async def test_strict_exact_cached_positive_acknowledges_completed_scoped_lookup
     assert response.status_code == 200
     assert response.headers.get(RESPONSE_HEADER) == "1"
     assert response.json()["run_id"] == record.run_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cached_here", [True, False], ids=["cached", "hydrated"])
+@pytest.mark.parametrize("suffix", ["", "/messages"], ids=["details", "messages"])
+async def test_strict_reads_do_not_acknowledge_a_checkpoint_reservation(environment, cached_here, suffix):
+    writer = environment.app.state.run_manager
+    async with writer.reserve_thread_operation(THREAD, kind=ThreadOperationKind.checkpoint_write, user_id=OWNER) as operation:
+        reader = writer if cached_here else RunManager(store=environment.store)
+        environment.app.state.run_manager = reader
+        try:
+            record = await reader.get(operation.run_id, user_id=OWNER, require_store=True)
+            assert record.store_only is not cached_here
+            response = await environment.client.get(f"/api/threads/{THREAD}/runs/{operation.run_id}{suffix}", headers={REQUEST_HEADER: "1"})
+            assert response.status_code == 404, response.text
+            assert RESPONSE_HEADER not in response.headers
+        finally:
+            environment.app.state.run_manager = writer
+            if reader is not writer:
+                await reader.shutdown()
 
 
 @pytest.mark.asyncio

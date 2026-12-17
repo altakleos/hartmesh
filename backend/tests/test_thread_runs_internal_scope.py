@@ -441,6 +441,8 @@ def test_null_owner_thread_meta_keeps_owner_isolation_for_internal_callers() -> 
 
 def test_established_ownership_still_reads_thread_runs_unfiltered(mixed_owner_store: MemoryRunStore) -> None:
     """Established meta ownership keeps the #5437 unfiltered-read behavior."""
+    from deerflow.runtime import MemoryStreamBridge
+
     thread_store = MemoryThreadMetaStore(InMemoryStore())
     asyncio.run(thread_store.create(THREAD_ID, assistant_id=None, user_id=OWNER_RAW))
     run_store = _RecordingRunStore()
@@ -454,14 +456,20 @@ def test_established_ownership_still_reads_thread_runs_unfiltered(mixed_owner_st
         thread_store=thread_store,
     )
 
+    client.app.state.stream_bridge = MemoryStreamBridge()
     with client:
         response = client.get(
             f"/api/threads/{THREAD_ID}/runs",
             headers={INTERNAL_OWNER_USER_ID_HEADER_NAME: OWNER_RAW},
         )
+        recovery = client.get(
+            f"/api/threads/{THREAD_ID}/runs/run-legacy-default/join",
+            headers={INTERNAL_OWNER_USER_ID_HEADER_NAME: OWNER_RAW, "Last-Event-ID": "1-0"},
+        )
 
     assert response.status_code == 200
     assert {row["run_id"] for row in response.json()} == {RUN_OWNER, "run-legacy-default"}
+    assert recovery.status_code == 200 and recovery.text.startswith("event: gap\n")
 
 
 def test_ownerless_internal_caller_default_filter_on_missing_meta() -> None:

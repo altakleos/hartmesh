@@ -1,11 +1,20 @@
 import asyncio
+import json
+from contextlib import aclosing
+from types import SimpleNamespace
+from uuid import uuid4
 
 import httpx
 import pytest
+from _router_auth_helpers import make_authed_test_app
 from fastapi import FastAPI, Request
 from langgraph_sdk.sse import SSEDecoder, aiter_lines_raw
 from starlette.responses import StreamingResponse
 
+from app.gateway.auth.models import User
+from app.gateway.routers import thread_runs
+from deerflow.runtime import RunManager, RunStatus
+from deerflow.runtime.runs.store.memory import MemoryRunStore
 from deerflow.runtime.stream_bridge import END_SENTINEL, MemoryStreamBridge, StreamEvent, StreamGap
 
 
@@ -63,6 +72,130 @@ async def test_reconnect_reports_gap_when_a_successor_was_evicted():
 
 
 @pytest.mark.asyncio
+async def test_reconnect_after_cleanup_reports_gap_without_recreating_stream():
+    bridge = MemoryStreamBridge()
+    run_id = "retired-reconnect"
+    await bridge.publish(run_id, "messages", {"index": 0})
+    initial = bridge.subscribe(run_id)
+    try:
+        cursor = await anext(initial)
+    finally:
+        await initial.aclose()
+    await bridge.cleanup(run_id)
+
+    reconnect = bridge.subscribe(run_id, last_event_id=cursor.id)
+    try:
+        assert await asyncio.wait_for(anext(reconnect), timeout=1) == StreamGap(cursor.id, None, None)
+        with pytest.raises(StopAsyncIteration):
+            await anext(reconnect)
+        assert not await bridge.stream_exists(run_id)
+
+        await bridge.publish(run_id, "messages", {"index": 1})
+        await bridge.publish_end(run_id)
+        replay = [entry async for entry in bridge.subscribe(run_id)]
+        assert replay[0].data == {"index": 1}
+        assert replay[1:] == [END_SENTINEL]
+    finally:
+        await reconnect.aclose()
+        await bridge.close()
+
+
+def _observer_app(manager, bridge, user):
+    app = make_authed_test_app(user_factory=lambda: user, bind_current_user=True, signed_in=True)
+    app.include_router(thread_runs.router)
+    app.state.run_manager = manager
+    app.state.stream_bridge = bridge
+    return app
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [RunStatus.success, RunStatus.error, RunStatus.timeout, RunStatus.interrupted])
+async def test_observer_recovers_after_both_memory_stream_and_local_run_are_evicted(status, monkeypatch):
+    owner = User(id=uuid4(), email="owner@example.com", password_hash="x", system_role="user")
+    manager = RunManager(store=MemoryRunStore())
+    bridge = MemoryStreamBridge()
+    app = _observer_app(manager, bridge, owner)
+    try:
+        record = await manager.create("finished", user_id=str(owner.id))
+        await bridge.publish(record.run_id, "messages", "first")
+        async with aclosing(bridge.subscribe(record.run_id)) as entries:
+            cursor = (await anext(entries)).id
+        await bridge.publish(record.run_id, "messages", "second")
+        await manager.set_status(record.run_id, status)
+        await bridge.publish_end(record.run_id)
+        await bridge.cleanup(record.run_id)
+        await manager.cleanup(record.run_id, delay=0)
+        restored = await manager.get(record.run_id)
+        assert restored.store_only and restored.status == status
+
+        def no_subscription(*args, **kwargs):
+            pytest.fail("A store-only run cannot subscribe to a process-local stream")
+
+        monkeypatch.setattr(bridge, "subscribe", no_subscription)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            for method, endpoint in (("GET", "join"), ("GET", "stream"), ("POST", "stream")):
+                path = f"/api/threads/finished/runs/{record.run_id}/{endpoint}"
+                response = await client.request(method, path, headers={"Last-Event-ID": cursor})
+                assert response.status_code == 200
+                assert response.headers["content-type"].startswith("text/event-stream")
+                assert response.headers["cache-control"] == "no-cache, no-transform"
+                event, data, *tail = response.text.split("\n")
+                assert event == "event: gap" and tail == ["", ""]
+                assert json.loads(data.removeprefix("data: ")) == {
+                    "code": "stream_replay_gap",
+                    "run_id": record.run_id,
+                    "requested_event_id": cursor,
+                    "earliest_available_event_id": None,
+                    "latest_available_event_id": None,
+                    "recovery": "reload_durable_state",
+                }
+                for headers in ({}, {"Last-Event-ID": "bad-id"}):
+                    response = await client.request(method, path, headers=headers)
+                    assert response.status_code == 200
+                    assert response.text == "event: end\ndata: null\n\n"
+        assert not await bridge.stream_exists(record.run_id)
+    finally:
+        await bridge.close()
+        await manager.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method, endpoint", [("GET", "join"), ("GET", "stream"), ("POST", "stream")])
+async def test_memory_recovery_requires_access_and_a_retired_terminal_run(method, endpoint):
+    owner = User(id=uuid4(), email="owner@example.com", password_hash="x", system_role="user")
+    store = MemoryRunStore()
+    manager = RunManager(store=store)
+    bridge = MemoryStreamBridge()
+    app = _observer_app(manager, bridge, owner)
+    path = f"/api/threads/finished/runs/run/{endpoint}"
+    try:
+        async with asyncio.timeout(2), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", headers={"Last-Event-ID": "1-0"}) as client:
+            for status in ("pending", "running"):
+                await store.put("run", thread_id="finished", user_id=str(owner.id), status=status)
+                assert (await client.request(method, path)).status_code == 409
+            await store.put("run", thread_id="finished", user_id=str(owner.id), status="success", operation_kind="checkpoint_write")
+            assert (await client.request(method, path)).status_code == 409
+            await store.put("run", thread_id="finished", user_id="another-owner", status="success")
+            assert (await client.request(method, path)).status_code == 404
+            await store.put("run", thread_id="finished", user_id=str(owner.id), status="success")
+            assert (await client.request(method, path.replace("finished", "different"))).status_code == 404
+            app.state.thread_store.check_access.return_value = False
+            assert (await client.request(method, path)).status_code == 404
+            app.state.thread_store.check_access.return_value = True
+            if method == "POST":
+                for action in ("interrupt", "rollback"):
+                    assert (await client.post(path, params={"action": action})).status_code == 409
+            await bridge.publish("run", "messages", "unowned")
+            await bridge.publish_end("run")
+            assert (await client.request(method, path)).status_code == 409
+            app.state.stream_bridge = SimpleNamespace(supports_cross_process=False)
+            assert (await client.request(method, path)).status_code == 409
+    finally:
+        await bridge.close()
+        await manager.shutdown()
+
+
+@pytest.mark.asyncio
 async def test_foreign_cursor_with_same_evicted_sequence_still_reports_gap():
     bridge = MemoryStreamBridge(queue_maxsize=1)
     run_id = "foreign-reconnect"
@@ -90,7 +223,6 @@ async def test_gateway_sse_reconnect_preserves_complete_retained_output():
     from langchain_core.messages import AIMessageChunk
 
     from app.gateway.services import sse_consumer
-    from deerflow.runtime import RunManager, RunStatus
     from deerflow.runtime.serialization import serialize
 
     bridge = MemoryStreamBridge(queue_maxsize=2)

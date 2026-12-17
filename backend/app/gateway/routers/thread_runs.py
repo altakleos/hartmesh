@@ -74,6 +74,7 @@ from app.gateway.run_models import RunCreateRequest
 from app.gateway.services import (
     abuild_checkpoint_state_accessor,
     build_thread_checkpoint_state_accessor,
+    retired_memory_stream_frame,
     serialize_wait_run_status,
     sse_consumer,
     start_run,
@@ -86,7 +87,7 @@ from deerflow.agents.human_input import read_human_input_response
 from deerflow.agents.middlewares.dynamic_context_middleware import strip_injected_user_message_id_suffix
 from deerflow.authz.sandbox_authz import safe_app_config_async
 from deerflow.config.paths import get_paths, make_safe_user_id
-from deerflow.runtime import CancelOutcome, ConflictError, RunRecord, RunStatus, ThreadOperationKind, serialize_channel_values_for_api
+from deerflow.runtime import CancelOutcome, ConflictError, RunManager, RunRecord, RunStatus, StreamBridge, ThreadOperationKind, serialize_channel_values_for_api
 from deerflow.runtime.goal import is_active_goal
 from deerflow.runtime.runs.store.base import format_run_cursor_created_at, normalize_run_created_at_iso
 from deerflow.runtime.secret_context import redact_config_secrets, redact_metadata_secrets
@@ -1218,12 +1219,13 @@ async def stream_run(
     """
     bridge = get_stream_bridge(request)
     run_mgr = get_run_manager(request)
-    record = await start_run(
+    started = await start_run_reporting_reuse(
         body,
         thread_id,
         request,
         idempotency_key=_scope_http_run_idempotency_key(request, thread_id, idempotency_key, channel_execution=body.channel_execution is not None),
     )
+    record = started.record
 
     # Same shape join already rejects: a reused store-only handle on a
     # process-local bridge has no owner stream. Subscribing would create an
@@ -1242,7 +1244,8 @@ async def stream_run(
             record,
             request,
             run_mgr,
-            emit_gap_on_missing_stream=record.idempotency_reused,
+            apply_on_disconnect=started.created,
+            emit_gap_on_missing_stream=started.reused,
         ),
         media_type="text/event-stream",
         # LangGraph Platform includes run metadata in Content-Location.
@@ -1534,6 +1537,19 @@ async def lookup_run_by_idempotency_key(thread_id: ThreadId, request: Request, i
             return result
 
 
+async def _scoped_run_record(request: Request, run_mgr: RunManager, thread_id: str, run_id: str) -> RunRecord:
+    """Use the same run identity for metadata, stream observation and cancellation."""
+    await _require_run_visible_to_scope(run_id, thread_id, request)
+    scope = await _run_scope_user_id(request, thread_id)
+    record = await run_mgr.get(run_id, user_id=scope)
+    # RunManager filters store reads only. A local cache hit needs the same owner check.
+    if record is None or record.thread_id != thread_id or (scope is not None and record.user_id != scope):
+        raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
+    if record.operation_kind != ThreadOperationKind.run:
+        raise HTTPException(status_code=409, detail=f"Operation {run_id} is not a run")
+    return record
+
+
 @router.get("/{thread_id}/runs/{run_id}", response_model=RunResponse)
 @require_permission("runs", "read", owner_check=True)
 async def get_run(thread_id: ThreadId, run_id: str, request: Request) -> RunResponse | Response:
@@ -1554,10 +1570,9 @@ async def get_run(thread_id: ThreadId, run_id: str, request: Request) -> RunResp
                 raise
             except Exception:
                 raise channel_lookup_unavailable() from None
-    run_mgr = get_run_manager(request)
-    user_id = await _run_scope_user_id(request, thread_id)
-    record = await run_mgr.get(run_id, user_id=user_id)
-    if record is None or record.thread_id != thread_id:
+    record = await _scoped_run_record(request, get_run_manager(request), thread_id, run_id)
+    # Shared access can be revoked while the run store is reading.
+    if getattr(request.state, "agent_conversation_thread_id", None) == thread_id and not await require_conversation(request, thread_id):
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
     return _record_to_response(record)
 
@@ -1582,11 +1597,8 @@ async def cancel_run(
     durably notifies the owner when its lease is live, or takes over and
     terminalizes the run when that lease has expired.
     """
-    await _require_run_visible_to_scope(run_id, thread_id, request)
     run_mgr = get_run_manager(request)
-    record = await run_mgr.get(run_id)
-    if record is None or record.thread_id != thread_id:
-        raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
+    record = await _scoped_run_record(request, run_mgr, thread_id, run_id)
 
     from app.gateway.agent_conversations import require_run_cancellation
 
@@ -1628,18 +1640,28 @@ async def cancel_run(
     raise HTTPException(status_code=409, detail=_cancel_conflict_detail(run_id, record))
 
 
+async def _store_only_observer_response(request: Request, bridge: StreamBridge, record: RunRecord) -> StreamingResponse:
+    """Recover a retired memory stream without opening a process-local subscription."""
+    frame = await retired_memory_stream_frame(bridge, record, request.headers.get("Last-Event-ID"))
+    if frame is None:
+        raise HTTPException(status_code=409, detail=f"Run {record.run_id} is not active on this worker and cannot be streamed")
+
+    # Keep the response under the same per-chunk conversation access check as a live join.
+    async def recovery():
+        yield frame
+
+    return StreamingResponse(recovery(), media_type="text/event-stream", headers=sse_response_headers())
+
+
 @router.get("/{thread_id}/runs/{run_id}/join")
 @require_permission("runs", "read", owner_check=True)
 async def join_run(thread_id: ThreadId, run_id: str, request: Request) -> StreamingResponse:
     """Join an existing run's SSE stream."""
-    await _require_run_visible_to_scope(run_id, thread_id, request)
     run_mgr = get_run_manager(request)
-    record = await run_mgr.get(run_id)
-    if record is None or record.thread_id != thread_id:
-        raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
+    record = await _scoped_run_record(request, run_mgr, thread_id, run_id)
     bridge = get_stream_bridge(request)
     if record.store_only and not bridge.supports_cross_process:
-        raise HTTPException(status_code=409, detail=f"Run {run_id} is not active on this worker and cannot be streamed")
+        return await _store_only_observer_response(request, bridge, record)
 
     return StreamingResponse(
         # Joins are read-only observation: the creator's cancel-on-disconnect
@@ -1681,14 +1703,11 @@ async def _stream_existing_run(
     """
     require_cancel_permission_when_action(request, action)
 
-    await _require_run_visible_to_scope(run_id, thread_id, request)
     run_mgr = get_run_manager(request)
-    record = await run_mgr.get(run_id)
-    if record is None or record.thread_id != thread_id:
-        raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
+    record = await _scoped_run_record(request, run_mgr, thread_id, run_id)
     bridge = get_stream_bridge(request)
     if record.store_only and action is None and not bridge.supports_cross_process:
-        raise HTTPException(status_code=409, detail=f"Run {run_id} is not active on this worker and cannot be streamed")
+        return await _store_only_observer_response(request, bridge, record)
 
     # Cancel if an action was requested (stop-button / interrupt flow)
     if action is not None:

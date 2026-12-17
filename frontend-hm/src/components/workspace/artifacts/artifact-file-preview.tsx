@@ -5,7 +5,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
-  appendHtmlPreviewBaseHref,
+  prepareHtmlPreviewBase,
+  wrapHtmlSectionPreview,
+} from "@/core/artifacts/html-base";
+import {
   appendHtmlPreviewScrollRestoration,
   createHtmlPreviewScrollKey,
   HTML_PREVIEW_SCROLL_MESSAGE_SOURCE,
@@ -18,7 +21,7 @@ import {
   SafeStreamdown,
   toStreamdownComponents,
 } from "@/core/streamdown/components";
-import { getFileExtensionDisplayName } from "@/core/utils/files";
+import { getFileExtensionDisplayName, getFileName } from "@/core/utils/files";
 
 import { ArtifactLink } from "../citations/artifact-link";
 import { CitationSourcesPanel } from "../citations/citation-sources-panel";
@@ -149,7 +152,10 @@ export function ArtifactFilePreview({
     () => createHtmlPreviewScrollKey(scrollKey),
     [scrollKey],
   );
-  const [htmlPreviewUrl, setHtmlPreviewUrl] = useState<string>();
+  const [htmlPreview, setHtmlPreview] = useState<{
+    url: string;
+    localFragments: boolean;
+  }>();
   const citationSources = useMemo(
     () =>
       language === "markdown" ? extractCitationSources(content ?? "") : [],
@@ -166,7 +172,10 @@ export function ArtifactFilePreview({
     }
 
     const handleMessage = (event: MessageEvent) => {
-      if (event.source !== iframeRef.current?.contentWindow) {
+      const outer = iframeRef.current?.contentWindow;
+      if (!outer || (htmlPreview?.localFragments && !outer.length)) return;
+      const report = htmlPreview?.localFragments ? outer[0] : outer;
+      if (!report || event.source !== report) {
         return;
       }
       if (!isArtifactScrollMessage(event.data, scrollMessageKey)) {
@@ -182,7 +191,7 @@ export function ArtifactFilePreview({
         return;
       }
 
-      iframeRef.current?.contentWindow?.postMessage(
+      report.postMessage(
         {
           source: HTML_PREVIEW_SCROLL_MESSAGE_SOURCE,
           key: scrollMessageKey,
@@ -197,23 +206,28 @@ export function ArtifactFilePreview({
     return () => {
       window.removeEventListener("message", handleMessage);
     };
-  }, [language, scrollMessageKey]);
+  }, [language, scrollMessageKey, htmlPreview?.localFragments]);
 
   useEffect(() => {
     if (language !== "html") {
-      setHtmlPreviewUrl(undefined);
+      setHtmlPreview(undefined);
       return;
     }
 
+    const preview = prepareHtmlPreviewBase(content ?? "", url);
     const previewContent = appendHtmlPreviewScrollRestoration(
-      appendHtmlPreviewBaseHref(content ?? "", url),
+      preview.content,
       scrollKey,
+      preview.localFragments,
     );
-    const blob = new Blob([previewContent], {
+    const source = preview.localFragments
+      ? wrapHtmlSectionPreview(previewContent, getFileName(scrollKey))
+      : previewContent;
+    const blob = new Blob([source], {
       type: "text/html;charset=utf-8",
     });
     const objectUrl = URL.createObjectURL(blob);
-    setHtmlPreviewUrl(objectUrl);
+    setHtmlPreview({ url: objectUrl, localFragments: preview.localFragments });
 
     return () => {
       URL.revokeObjectURL(objectUrl);
@@ -272,7 +286,7 @@ export function ArtifactFilePreview({
         // opaque origin prevents access to parent.document and cookies,
         // and postMessage(..., "*") works fine from it.
         sandbox="allow-scripts allow-forms"
-        src={htmlPreviewUrl}
+        src={htmlPreview?.url}
       />
     );
   }

@@ -164,41 +164,6 @@ export function getArtifactViewState({
   };
 }
 
-export function appendHtmlPreviewBaseHref(
-  content: string,
-  url?: string,
-  currentHref = globalThis.location?.href ?? "http://localhost/",
-) {
-  if (!url || /<base\s/i.exec(content)) {
-    return content;
-  }
-
-  const baseHref = htmlBaseHref(url, currentHref);
-  const baseElement = `<base href="${escapeHtmlAttribute(baseHref)}">`;
-  // "(?:\s[^>]*)?" keeps the tag-name boundary so `<header>` (a common
-  // leading tag in agent-generated fragments) is not mistaken for `<head>`;
-  // mirrors appendHtmlPreviewScrollRestoration below.
-  if (/<head(?:\s[^>]*)?>/i.test(content)) {
-    return content.replace(
-      /<head(?:\s[^>]*)?>/i,
-      (headTag) => `${headTag}${baseElement}`,
-    );
-  }
-  return `${baseElement}${content}`;
-}
-
-function htmlBaseHref(url: string, currentHref: string) {
-  const baseUrl = new URL(url, currentHref);
-  baseUrl.pathname = baseUrl.pathname.replace(/\/[^/]*$/, "/");
-  baseUrl.search = "";
-  baseUrl.hash = "";
-  return baseUrl.toString();
-}
-
-function escapeHtmlAttribute(value: string) {
-  return value.replaceAll("&", "&amp;").replaceAll('"', "&quot;");
-}
-
 export const HTML_PREVIEW_SCROLL_MESSAGE_SOURCE =
   "deerflow-artifact-preview-scroll";
 
@@ -218,13 +183,16 @@ function escapeJavaScriptString(value: string) {
     .replace(/\u2029/g, "\\u2029");
 }
 
-function htmlScrollRestorationScript(messageKey: string) {
+function htmlScrollRestorationScript(
+  messageKey: string,
+  localFragments: boolean,
+) {
   return `<script data-deerflow-artifact-scroll-restoration>
 (() => {
   const source = ${escapeJavaScriptString(HTML_PREVIEW_SCROLL_MESSAGE_SOURCE)};
   const key = ${escapeJavaScriptString(messageKey)};
   const post = (type, payload = {}) => {
-    window.parent.postMessage({ source, key, type, ...payload }, "*");
+    window.parent${localFragments ? ".parent" : ""}.postMessage({ source, key, type, ...payload }, "*");
   };
   const save = () => {
     post("save", {
@@ -264,13 +232,18 @@ function htmlScrollRestorationScript(messageKey: string) {
 export function appendHtmlPreviewScrollRestoration(
   content: string,
   scrollKey = "default",
+  localFragments = false,
 ) {
   if (content.includes("data-deerflow-artifact-scroll-restoration")) {
     return content;
   }
   const script = htmlScrollRestorationScript(
     createHtmlPreviewScrollKey(scrollKey),
+    localFragments,
   );
+  // Native section links work without a script. Leave the optional scroll
+  // helper after the report's own policy, even for a fragment without a head.
+  if (localFragments) return content + script;
   if (/<head(?:\s[^>]*)?>/i.test(content)) {
     return content.replace(
       /<head(?:\s[^>]*)?>/i,

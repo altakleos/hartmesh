@@ -23,7 +23,6 @@ from app.gateway.services import (
     abuild_checkpoint_state_accessor,
     serialize_wait_run_status,
     sse_consumer,
-    start_run,
     start_run_reporting_reuse,
     wait_for_run_completion,
 )
@@ -54,10 +53,11 @@ async def stateless_stream(body: RunCreateRequest, request: Request) -> Streamin
     await admit_run(request, thread_id)
     bridge = get_stream_bridge(request)
     run_mgr = get_run_manager(request)
-    record = await start_run(body, thread_id, request)
+    started = await start_run_reporting_reuse(body, thread_id, request)
+    record = started.record
 
     return StreamingResponse(
-        sse_consumer(bridge, record, request, run_mgr),
+        sse_consumer(bridge, record, request, run_mgr, apply_on_disconnect=started.created),
         media_type="text/event-stream",
         headers=sse_response_headers(content_location=f"/api/threads/{thread_id}/runs/{record.run_id}"),
     )

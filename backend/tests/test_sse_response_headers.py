@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 from _router_auth_helpers import make_authed_test_app
 from fastapi.testclient import TestClient
+from support.run_start import reporting_reuse
 
 from app.gateway.routers import runs, thread_runs
 from app.gateway.sse_headers import SSE_CACHE_CONTROL, sse_response_headers
@@ -47,7 +48,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> tuple[TestClient, str]:
 
     for module in (thread_runs, runs):
         monkeypatch.setattr(module, "sse_consumer", _one_frame)
-        monkeypatch.setattr(module, "start_run", _start_run)
+        monkeypatch.setattr(module, "start_run_reporting_reuse", reporting_reuse(_start_run))
 
     app = make_authed_test_app()
     app.include_router(thread_runs.router)

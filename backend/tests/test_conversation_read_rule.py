@@ -423,11 +423,64 @@ async def test_the_person_in_it_finds_it_in_every_one_of_those_places(instances,
 
 
 @pytest.mark.asyncio
+async def test_membership_revoked_during_run_lookup_blocks_details(instances, monkeypatch):
+    case = await people_case(instances, monkeypatch)
+    chat, run_id = await told(case, monkeypatch)
+    await case.add(BOB, chat, CAROL)
+    manager = case.app.state.run_manager
+    read = manager.get
+
+    async def revoke_during_read(*args, **kwargs):
+        result = await read(*args, **kwargs)
+        await join(case.sf, {"thread_id": chat}, CAROL, left=True)
+        return result
+
+    try:
+        async with case.client(CAROL) as client:
+            path = f"/api/threads/{chat}/runs/{run_id}"
+            assert (await client.get(path)).status_code == 200
+            monkeypatch.setattr(manager, "get", revoke_during_read)
+            response = await client.get(path)
+            assert response.status_code == 404
+            assert "agent_instance_id" not in response.text
+    finally:
+        await manager.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_conversation_participant_may_recover_another_participants_stream_until_revoked(instances, monkeypatch):
+    from deerflow.runtime import MemoryStreamBridge
+
+    case = await people_case(instances, monkeypatch)
+    chat, run_id = await told(case, monkeypatch)
+    await case.add(BOB, chat, CAROL)
+    bridge = case.app.state.stream_bridge = MemoryStreamBridge()
+    path = f"/api/threads/{chat}/runs/{run_id}/join"
+    try:
+        async with case.client(CAROL) as client:
+            recovered = await client.get(path, headers={"Last-Event-ID": "1-0"})
+            assert recovered.status_code == 200 and recovered.text.startswith("event: gap\n")
+
+            async def revoke_after_scope_check(_run_id):
+                await join(case.sf, {"thread_id": chat}, CAROL, left=True)
+                return False
+
+            monkeypatch.setattr(bridge, "stream_exists", revoke_after_scope_check)
+            revoked = await client.get(path, headers={"Last-Event-ID": "1-0"})
+            assert revoked.status_code == 200 and not revoked.content
+            assert (await client.get(path)).status_code == 404
+    finally:
+        await bridge.close()
+        await case.app.state.run_manager.shutdown()
+
+
+@pytest.mark.asyncio
 async def test_a_person_taken_out_of_it_reads_no_further_chunk_of_a_stream(instances, monkeypatch):
     """Also of a run whose thread only the request's body names."""
     import asyncio
 
     from starlette.responses import StreamingResponse
+    from support.run_start import reporting_reuse
 
     from app.gateway.routers import runs
 
@@ -445,7 +498,7 @@ async def test_a_person_taken_out_of_it_reads_no_further_chunk_of_a_stream(insta
     async def started(*_args, **_options):
         return SimpleNamespace(run_id="r")
 
-    monkeypatch.setattr(runs, "start_run", started)
+    monkeypatch.setattr(runs, "start_run_reporting_reuse", reporting_reuse(started))
     monkeypatch.setattr(runs, "sse_consumer", frames)
     monkeypatch.setattr(runs, "get_stream_bridge", lambda request: None)
 
