@@ -335,7 +335,7 @@ export function AssignmentResponseForm({
               : decision
                 ? first.current
                 : field.current
-          )?.focus({ preventScroll: true });
+          )?.focus();
           retryRead();
         }}
       >

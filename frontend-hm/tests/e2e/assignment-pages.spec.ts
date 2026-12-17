@@ -2072,3 +2072,26 @@ test("assignment controls line up with the tabs and keep recovery in the status 
     Object.assign(first, { attempt: workRecord().attempt });
   }
 });
+
+test("assignment controls reveal the focused choice after retrying a failed read @phone", async ({
+  page,
+}) => {
+  const { visit, question } = await waitingAssignment(page, "decision");
+  question.choices = Array.from({ length: 14 }, (_, i) => "Store " + (i + 1));
+  let refused = true;
+  await page.route("**/api/human-input/*/responses**", (r) =>
+    refused ? r.fulfill({ status: 503, json: {} }) : r.fallback(),
+  );
+  await visit();
+  const retry = actButton(page, "Try again");
+  await expect(retry).toBeVisible();
+  await retry.evaluate((el) =>
+    el.scrollIntoView({ block: "center", behavior: "instant" }),
+  );
+  refused = false;
+  await enter(page, retry);
+  await expect(retry).toHaveCount(0);
+  const radio = page.getByRole("radio", { name: "Store 1", exact: true });
+  await expect(radio).toBeFocused();
+  await expect(radio).toBeInViewport({ ratio: 1 });
+});
