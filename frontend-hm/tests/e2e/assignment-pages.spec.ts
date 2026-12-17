@@ -1943,3 +1943,155 @@ test("assignment recovery never offers a withdrawal retry on a new draft @phone"
   await enter(page, create);
   await expect(field).toHaveValue("Check the new inventory");
 });
+
+for (const typed of [true, false])
+  test(`assignment controls remove an upload while saving ${typed ? "with text" : "without text"} @phone`, async ({
+    page,
+  }) => {
+    const { visit, responses, calls } = await waitingAssignment(
+      page,
+      "information",
+    );
+    let release!: () => void;
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    await page.route("**/home/operations/content**", async (r) => {
+      await held;
+      await r.abort();
+    });
+    try {
+      await visit();
+      const field = page.getByRole("textbox", { name: /Add something/ });
+      if (typed) await field.fill("Send the stock list");
+      await enter(page, actButton(page, "Add a file"));
+      const chooser = page.waitForEvent("filechooser");
+      await enter(
+        page,
+        page.getByRole("button", { name: /From this (phone|computer)/ }),
+      );
+      await (
+        await chooser
+      ).setFiles({
+        name: "obsolete.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("test"),
+      });
+      const remove = actButton(page, "Remove obsolete.txt");
+      await expect(remove).toBeVisible();
+      await enter(page, actButton(page, "Save and resume"));
+      await expect(page.getByText(/Uploading… \d+%/)).toBeVisible();
+      await expect(actButton(page, "Saving…")).toBeDisabled();
+      await expect(actButton(page, "Try again")).toHaveCount(0);
+      await expect(remove).toBeEnabled();
+      await enter(page, remove);
+      if (!typed) {
+        await expect(field).toBeFocused();
+        await expect(
+          page.getByText("Type an answer, choose one or add a file."),
+        ).toBeVisible();
+        expect(calls).toEqual([]);
+        return;
+      }
+      await expect.poll(() => calls).toEqual(["answer", "start"]);
+      expect(responses[0]?.sources).toEqual([]);
+    } finally {
+      release();
+    }
+  });
+
+test("assignment controls line up with the tabs and keep recovery in the status block @phone", async ({
+  page,
+}) => {
+  const { records } = await prepareAssignments(page);
+  const first = records[0]!;
+  Object.assign(first, { attempt: workRecord().attempt });
+  const url = assignmentList + "&work=" + first.id;
+  for (const width of [360, 1280]) {
+    await page.setViewportSize({ width, height: width === 360 ? 640 : 800 });
+    await page.goto(url);
+    const actions = [
+      "The assignment’s conversation",
+      "History",
+      "Edit…",
+      "Withdraw…",
+    ];
+    await expect(actButton(page, "Withdraw…")).toBeVisible();
+    const measures = await page.evaluate(async (actions) => {
+      function read() {
+        const elements = Array.from(document.querySelectorAll("a,button"));
+        return actions.map((label) => {
+          const element = elements.find((el) =>
+            el.textContent?.trim().startsWith(label),
+          )!;
+          const walker = document.createTreeWalker(
+            element,
+            NodeFilter.SHOW_TEXT,
+          );
+          const range = document.createRange();
+          range.selectNodeContents(walker.nextNode()!);
+          const rect = element.getBoundingClientRect();
+          return [range.getBoundingClientRect().x, rect.x, rect.width];
+        });
+      }
+      let value = read(),
+        frames = 0;
+      while (frames < 15) {
+        await new Promise(requestAnimationFrame);
+        const next = read();
+        frames =
+          JSON.stringify(next) === JSON.stringify(value) ? frames + 1 : 0;
+        value = next;
+      }
+      return value;
+    }, actions);
+    for (const m of measures) expect(m).toEqual(measures[0]);
+    if (width === 1280) {
+      const tabs = page
+        .getByRole("link", { name: "Conversations" })
+        .or(page.getByRole("tab", { name: "Conversations" }))
+        .first();
+      const left = (await tabs.boundingBox())!.x;
+      expect((await actButton(page, "New assignment").boundingBox())!.x).toBe(
+        left,
+      );
+      expect(
+        (await page.locator("[data-assignment-row]").first().boundingBox())!.x,
+      ).toBe(left);
+    }
+    Object.assign(first, {
+      attempt: { ...workRecord().attempt, status: "uncertain" },
+      updated_at: "2025-01-01T00:00:00Z",
+    });
+    await page.reload();
+    await expect(
+      page
+        .locator("[data-assignment-status] > :first-child")
+        .getByRole("button", { name: "Close this by hand" }),
+    ).toBeVisible();
+    Object.assign(first, { attempt: workRecord().attempt });
+  }
+});
+
+test("assignment controls reveal the focused choice after retrying a failed read @phone", async ({
+  page,
+}) => {
+  const { visit, question } = await waitingAssignment(page, "decision");
+  question.choices = Array.from({ length: 14 }, (_, i) => "Store " + (i + 1));
+  let refused = true;
+  await page.route("**/api/human-input/*/responses**", (r) =>
+    refused ? r.fulfill({ status: 503, json: {} }) : r.fallback(),
+  );
+  await visit();
+  const retry = actButton(page, "Try again");
+  await expect(retry).toBeVisible();
+  await retry.evaluate((el) =>
+    el.scrollIntoView({ block: "center", behavior: "instant" }),
+  );
+  refused = false;
+  await enter(page, retry);
+  await expect(retry).toHaveCount(0);
+  const radio = page.getByRole("radio", { name: "Store 1", exact: true });
+  await expect(radio).toBeFocused();
+  await expect(radio).toBeInViewport({ ratio: 1 });
+});

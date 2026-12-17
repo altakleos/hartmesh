@@ -1485,6 +1485,8 @@ function WorkDetail({
   function statusLine() {
     if (!editable || active) return null;
     if (reader.owner === null) return pages.ownerless(instance.name);
+    if (submission.missedStart && !startFailure)
+      return labels.notStarted(instance.name);
     if (startFailure && submission.combined) {
       if (submission.combined === "answer") return labels.saved(instance.name);
       if (submission.combined === "decide" && last?.note)
@@ -1574,12 +1576,19 @@ function WorkDetail({
     reader.owner !== null &&
     (!record.human_input_request_id || request?.state === "answered");
   const ready = !record.human_input_request_id || request?.state === "pending";
+  const retryRead = responses.isError
+    ? () => void responses.refetch()
+    : undefined;
+  const showForm = manager && ready && !answeredLegacy;
   const controls = (
     <>
-      {responses.isError && (
-        <Button variant="outline" onClick={() => void responses.refetch()}>
-          {pages.questionsLoadFailed} {pages.retry}
-        </Button>
+      {retryRead && !showForm && (
+        <div className="space-y-1">
+          <p role="alert">{pages.questionsLoadFailed}</p>
+          <Button variant="outline" onClick={retryRead}>
+            {pages.retry}
+          </Button>
+        </div>
       )}
       {responses.data?.map((r) => (
         <div key={r.id} className="space-y-1 border-t pt-2">
@@ -1599,12 +1608,13 @@ function WorkDetail({
           <Sources instance={instance} reader={reader} sources={r.sources} />
         </div>
       ))}
-      {manager && ready && !answeredLegacy && (
+      {showForm && (
         <AssignmentResponseForm
           key={request?.purpose ?? legacy?.kind ?? "review"}
           request={request}
           responses={responses.data ?? []}
           submission={submission}
+          retryRead={retryRead}
           refreshing={
             waitingForReplacement ||
             question.isPlaceholderData ||
@@ -1722,9 +1732,11 @@ function WorkDetail({
           (editable || active) &&
           (line && instance.status === "active" ? (
             <div
-              className={`relative space-y-3 rounded-xl p-4 pl-11 ${reader.owner === null || startFailure ? "bg-amber-500/10" : cannot ? "bg-accent" : "bg-emerald-500/10"}`}
+              className={`relative space-y-3 rounded-xl p-4 pl-11 ${reader.owner === null || startFailure || submission.missedStart ? "bg-amber-500/10" : cannot ? "bg-accent" : "bg-emerald-500/10"}`}
             >
-              {reader.owner === null || startFailure ? (
+              {reader.owner === null ||
+              startFailure ||
+              submission.missedStart ? (
                 <TriangleAlert
                   aria-hidden
                   className="absolute top-4 left-4 size-5 text-amber-800 dark:text-amber-300"
@@ -1754,6 +1766,7 @@ function WorkDetail({
                   <WorkActivationRefusal
                     instance={instance}
                     reader={reader}
+                    onlyKnown
                     refusal={startFailure}
                     action={copy.resume}
                     capacity={capacity}
@@ -1789,6 +1802,7 @@ function WorkDetail({
             </div>
           ) : !active && !!record.human_input_request_id ? null : (
             <WorkAttemptBox
+              recovery={recovery}
               uncertainEnding={uncertainEnding}
               readAnswer={request?.state === "answered"}
               instance={instance}
@@ -1826,7 +1840,6 @@ function WorkDetail({
             />
           ))
         )}
-        {recovery}
       </div>
       {(!!legacy || !!record.human_input_request_id) &&
         request?.purpose !== "review" &&
@@ -1998,38 +2011,40 @@ function WorkDetail({
           empty={t.storageSpaces.empty}
         />
       </section>
-      {record.attempt?.conversation_readable && record.attempt.thread_id && (
-        <Link
-          className="control-target flex flex-col justify-center border-t py-3"
-          href={pathOfThread({ thread_id: record.attempt.thread_id })}
-        >
-          <span>{pages.conversation}</span>
-          <span className="text-muted-foreground text-sm">
-            {pages.readOnly}
-          </span>
-        </Link>
-      )}
-      <Button variant="ghost" onClick={history} className="justify-start">
-        {copy.history}
-      </Button>
-      {manager && editable && (!active || canStop) && (
-        <Button
-          variant="ghost"
-          className="justify-start"
-          disabled={disabled}
-          onClick={edit}
-        >
-          {pages.actionEdit}
+      <div className="bg-card divide-y rounded-xl border [&>a]:px-4 [&>button]:h-auto [&>button]:w-full [&>button]:rounded-none [&>button]:px-4 [&>button]:py-3 [&>button]:text-left [&>button]:whitespace-normal">
+        {record.attempt?.conversation_readable && record.attempt.thread_id && (
+          <Link
+            className="control-target flex flex-col justify-center py-3"
+            href={pathOfThread({ thread_id: record.attempt.thread_id })}
+          >
+            <span>{pages.conversation}</span>
+            <span className="text-muted-foreground text-sm">
+              {pages.readOnly}
+            </span>
+          </Link>
+        )}
+        <Button variant="ghost" onClick={history} className="justify-start">
+          {copy.history}
         </Button>
-      )}
-      {manager &&
-        (!active || canStop) &&
-        (editable || record.status === "submitted") &&
-        actionButton("cancel")}
-      {manager &&
-        !active &&
-        (record.status === "completed" || record.status === "cancelled") &&
-        actionButton("reopen")}
+        {manager && editable && (!active || canStop) && (
+          <Button
+            variant="ghost"
+            className="justify-start"
+            disabled={disabled}
+            onClick={edit}
+          >
+            {pages.actionEdit}
+          </Button>
+        )}
+        {manager &&
+          (!active || canStop) &&
+          (editable || record.status === "submitted") &&
+          actionButton("cancel")}
+        {manager &&
+          !active &&
+          (record.status === "completed" || record.status === "cancelled") &&
+          actionButton("reopen")}
+      </div>
     </article>
   );
 }

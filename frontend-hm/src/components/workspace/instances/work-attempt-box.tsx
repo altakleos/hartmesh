@@ -50,6 +50,7 @@ export interface WorkAttemptBoxProps {
   queryKey: unknown[];
   changed: () => void;
   activation?: React.ReactNode;
+  recovery?: React.ReactNode;
   readAnswer?: boolean;
   uncertainEnding?: boolean;
 }
@@ -156,6 +157,7 @@ function AttemptBox({
   queryKey,
   changed,
   activation,
+  recovery,
   readAnswer,
   uncertainEnding,
 }: WorkAttemptBoxProps) {
@@ -393,6 +395,7 @@ function AttemptBox({
       )}
       {stopping && <p role="status">{copy.stopPending(name)}</p>}
       {label === "uncertain" && <p>{pages.uncertain(name)}</p>}
+      {recovery}
       {ending && <div>{ending}</div>}
       {uncertainEnding && <p>{pages.notRunning(name)}</p>}
       {label === "noResult" &&

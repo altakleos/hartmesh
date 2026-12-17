@@ -64,12 +64,14 @@ export function WorkActivationRefusal({
   instance,
   reader,
   refusal,
+  onlyKnown,
   action,
   capacity,
 }: {
   instance: SynthDetail;
   reader: RefusalReader;
   refusal: Refusal;
+  onlyKnown?: boolean;
   action: string;
   capacity?: WorkCapacity;
 }) {
@@ -79,7 +81,8 @@ export function WorkActivationRefusal({
   const copy = t.agentWork;
   const name = instance.name;
   let sentence: React.ReactNode =
-    synthRefusal(t, refusal.reason, reader) ?? t.agentInstances.operationError;
+    synthRefusal(t, refusal.reason, reader) ??
+    (onlyKnown ? null : t.agentInstances.operationError);
   switch (refusal.reason) {
     case "busy":
       sentence = copy.attempt.busy(name, action);
@@ -134,7 +137,7 @@ export function WorkActivationRefusal({
       );
     }
   }
-  return <div role="alert">{sentence}</div>;
+  return sentence ? <div role="alert">{sentence}</div> : null;
 }
 export function activationBlock({
   pending,
