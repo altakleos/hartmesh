@@ -26,6 +26,7 @@ export function VirtualThreadList<T extends { thread_id: string }>({
   estimateSize,
   readSizes,
   initialSizes,
+  initialOffset,
   gap = 0,
   itemKey,
   items,
@@ -37,6 +38,7 @@ export function VirtualThreadList<T extends { thread_id: string }>({
   estimateSize: number;
   readSizes?: RefObject<(() => number[]) | null>;
   initialSizes?: number[];
+  initialOffset?: number;
   gap?: number;
   itemKey?: (item: T) => string;
   items: readonly T[];
@@ -79,6 +81,7 @@ export function VirtualThreadList<T extends { thread_id: string }>({
     return () => observer.disconnect();
   }, [getScrollElement, items.length, precedingSection]);
   const virtualizer = useVirtualizer({
+    initialOffset: initialOffset ?? 0,
     count: items.length,
     estimateSize: (index) => initialSizes?.[index] ?? estimateSize,
     getItemKey: (index) => {

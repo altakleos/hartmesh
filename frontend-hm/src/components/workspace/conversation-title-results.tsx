@@ -85,7 +85,7 @@ export function ConversationTitleResults({
     getNextPageParam: (last, _pages, _previous, used) =>
       last.cursor && !used.includes(last.cursor) ? last.cursor : undefined,
   });
-  const measurements = useSearchDepth("titles", search);
+  const { measurements, replaying } = useSearchDepth("titles", search);
   const pageUnavailable =
     search.isFetchNextPageError &&
     ((search.error instanceof SearchReadError && search.error.status >= 500) ||
@@ -103,7 +103,7 @@ export function ConversationTitleResults({
       </div>
     );
   }
-  if (!ready || search.isPending) return <ChatListLoading />;
+  if (!ready || search.isPending || replaying) return <ChatListLoading />;
   const hits = [
     ...new Map(
       (search.data?.pages ?? []).flatMap((page) =>

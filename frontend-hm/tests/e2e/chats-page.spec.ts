@@ -377,13 +377,11 @@ test.describe("Chat list continuity @workspace-smoke", () => {
   test("Back restores wrapped search rows after five pages", async ({
     page,
   }) => {
-    const wrapped = rows
-      .slice(0, 100)
-      .map((row) => ({
-        ...row,
-        title:
-          row.title + " followed by a collection and an installation".repeat(3),
-      }));
+    const wrapped = rows.slice(0, 100).map((row) => ({
+      ...row,
+      title:
+        row.title + " followed by a collection and an installation".repeat(3),
+    }));
     mockLangGraphAPI(page, { threads: wrapped });
     await page.route("**/api/search", (route) => {
       const from = Number(route.request().postDataJSON().cursor ?? 0);
@@ -406,7 +404,21 @@ test.describe("Chat list continuity @workspace-smoke", () => {
     await expect(main.locator("[data-chat-list-row]")).toHaveCount(20);
     const more = main.getByRole("button", { name: "More results" });
     for (let i = 0; i < 4; i++) {
-      await more.scrollIntoViewIfNeeded();
+      await expect(more).toBeEnabled();
+      await expect
+        .poll(async () => {
+          await viewport.evaluate((e) => {
+            e.scrollTop = e.scrollHeight;
+          });
+          await settledTop(viewport);
+          return more.evaluate((button) => {
+            const r = button.getBoundingClientRect();
+            return button.contains(
+              document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2),
+            );
+          });
+        })
+        .toBe(true);
       const response = page.waitForResponse((res) =>
         res.url().endsWith("/api/search"),
       );

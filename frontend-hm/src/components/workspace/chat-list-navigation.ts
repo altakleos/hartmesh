@@ -12,6 +12,7 @@ import { useAuth } from "@/core/auth/AuthProvider";
 
 type Depth = { titles: number; messages: number };
 type Measurements = {
+  initialOffset?: number;
   readSizes: RefObject<(() => number[]) | null>;
   initialSizes?: number[];
 };
@@ -19,6 +20,7 @@ type Progress = { loaded: Depth; goal?: Depth };
 export const ChatListNavigation = createContext<{
   remember: (target: string) => void;
   progress?: RefObject<Progress>;
+  replay?: Depth;
   titles?: Measurements;
   messages?: Measurements;
 }>({ remember: () => undefined });
@@ -67,7 +69,14 @@ export function useSearchDepth(
     section,
     fetchNextPage,
   ]);
-  return navigation[section];
+  // Mount the virtualizer at its saved position only when the original
+  // pages are back. Measuring the first rows while replaying a later page
+  // changes the height estimates above the position we want to restore.
+  return {
+    measurements: navigation[section],
+    replaying:
+      !isError && hasNextPage && count < (navigation.replay?.[section] ?? 0),
+  };
 }
 
 type Place = {
@@ -88,6 +97,7 @@ export function useChatListNavigation() {
   const readSizes = useRef<(() => number[]) | null>(null);
   const titles = useRef<(() => number[]) | null>(null);
   const messages = useRef<(() => number[]) | null>(null);
+  const [replay, setReplay] = useState<Depth>();
   const [initial, setInitial] = useState<Place>();
   const sameQuery = initial?.search.trim() === search.trim();
   const progress = useRef<Progress>({ loaded: { titles: 0, messages: 0 } });
@@ -125,6 +135,7 @@ export function useChatListNavigation() {
       return;
     const state = progress.current;
     state.goal = { ...saved.depth };
+    setReplay(saved.depth);
     setSearch(saved.search);
     setInitial(saved);
     // Results arrive asynchronously and the virtual list mounts just the rows
@@ -133,6 +144,7 @@ export function useChatListNavigation() {
     let frame: number;
     function stop() {
       state.goal = undefined;
+      setReplay(undefined);
       cancelAnimationFrame(frame);
       observer.disconnect();
       window.removeEventListener("pointerdown", stop, true);
@@ -185,12 +197,15 @@ export function useChatListNavigation() {
     navigation: {
       remember,
       progress,
+      replay,
       titles: {
         readSizes: titles,
+        initialOffset: sameQuery && initial?.titles?.length ? initial.top : 0,
         initialSizes: sameQuery ? initial?.titles : undefined,
       },
       messages: {
         readSizes: messages,
+        initialOffset: sameQuery && initial?.messages?.length ? initial.top : 0,
         initialSizes: sameQuery ? initial?.messages : undefined,
       },
     },
