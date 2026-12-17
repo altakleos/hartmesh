@@ -47,7 +47,7 @@ In a saved HTML report, relative links and resources resolve against the file's
 address and its first base address. An empty or malformed base falls back to
 the saved file. A base that sets only a link target keeps that target.
 
-If the base address is empty, links to sections in the same file still work
+With no base tag or an empty base URL, links within the report still work
 when the report disables scripts. For example, **See monthly totals** in
 [this phone preview](assets/file-previews/phone.png) jumps to the detailed
 figures in the same report. HartMesh uses a nested sandboxed document for

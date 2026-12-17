@@ -4959,7 +4959,9 @@ CSV and TSV artifacts open as tables in the artifact panel and in a separate win
 HTML previews resolve relative links and resources from the saved report’s
 directory. A report can set its own base URL. An empty or malformed base
 falls back to the saved file. Base examples in comments or scripts have
-no effect.
+no effect. With no base tag or an empty base URL, contents links jump to
+sections in the preview. On a phone, Back normally closes the file after
+those jumps. If the report blocks scripts, Back may retrace the jumps first.
 
 HartMesh displays the report in a sandboxed frame. The surrounding page
 does not fetch and embed protected resources for the report. Images,

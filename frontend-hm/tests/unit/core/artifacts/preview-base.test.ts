@@ -155,3 +155,25 @@ test("preserves the report when its saved address cannot resolve paths", () => {
   expect(prepareHtmlPreviewBase(source, "http://[").content).toBe(source);
   expect(prepareHtmlPreviewBase(source, "data:,report").content).toBe(source);
 });
+
+test("uses the directory for resources and the document for sections when adding a base", () => {
+  const policy =
+    '<meta http-equiv="Content-Security-Policy" content="base-uri https:">';
+  const extra =
+    '<img src="trend.svg"><a download href="#details">Save</a><a href="other.html#details">Open</a>';
+  const page = prepareHtmlPreviewBase(
+    policy + extra + '<a href="#daily&amp;weekly">Details</a>',
+    report,
+  );
+  expect(page).toEqual({
+    content:
+      policy +
+      '<base href="' +
+      directory +
+      '">' +
+      extra +
+      '<a href="about:srcdoc#daily&amp;weekly">Details</a>',
+    localFragments: true,
+  });
+  expect(prepareHtmlPreviewBase(extra, report).localFragments).toBe(false);
+});
