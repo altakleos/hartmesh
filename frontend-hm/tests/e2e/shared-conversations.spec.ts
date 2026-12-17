@@ -2003,13 +2003,14 @@ for (const interrupted of [false, true])
     await expect.poll(offset).toBe(before);
   });
 
-for (const replace of [false, true])
+for (const replace of [false, true, "partial"] as const)
   test(`stopping clears the sharing confirmation and its undo action (replacement ${replace}) @phone`, async ({
     page,
   }) => {
     await setup(page);
     let live = false;
     const newer = "4".repeat(32);
+    const intermediate = "5".repeat(32);
     let id = publication;
     await page.route("**/api/shared-conversations/mine?thread_id=*", (r) =>
       r.fulfill({
@@ -2039,7 +2040,7 @@ for (const replace of [false, true])
           replaces:
             live && replace
               ? {
-                  publication_id: publication,
+                  publication_id: id,
                   published_at: summary.published_at,
                 }
               : undefined,
@@ -2048,7 +2049,8 @@ for (const replace of [false, true])
       }),
     );
     await page.route("**/api/shared-conversations", (r) => {
-      if (live) id = newer;
+      if (live)
+        id = replace === "partial" && id === publication ? intermediate : newer;
       live = true;
       return r.fulfill({
         status: 201,
@@ -2056,6 +2058,7 @@ for (const replace of [false, true])
           publication_id: id,
           already_shared: false,
           created_publication_ids: [id],
+          earlier_copy_kept: id === intermediate,
           replaced_publication_id: id === newer ? publication : undefined,
           undo_receipt: id === newer ? null : "e".repeat(64),
         },
@@ -2090,6 +2093,29 @@ for (const replace of [false, true])
     await expect(
       page.getByRole("link", { name: "Open the copy" }),
     ).toBeVisible();
+    const earlier = page.getByText(
+      "Shared again. The earlier copy could not be removed and is still in Company shared.",
+    );
+    if (replace === "partial") {
+      await openConversationMenu(page);
+      await pressControl(
+        page,
+        page.getByRole("button", {
+          name: /Share the conversation as it is now/,
+        }),
+      );
+      await pressControl(
+        page,
+        dialog.getByRole("button", { name: "Share", exact: true }),
+      );
+      await expect(earlier).toBeVisible();
+      await expect(
+        page.getByRole("link", { name: "Open the copy" }),
+      ).toHaveAttribute(
+        "href",
+        "/workspace/files/conversations/" + intermediate,
+      );
+    }
     if (replace) {
       await openConversationMenu(page);
       await pressControl(
@@ -2106,6 +2132,7 @@ for (const replace of [false, true])
         page.getByRole("link", { name: "Open the copy" }),
       ).toHaveAttribute("href", "/workspace/files/conversations/" + newer);
       await expect(undo).toHaveCount(0);
+      await expect(earlier).toHaveCount(0);
     }
     await openConversationMenu(page);
     await pressControl(

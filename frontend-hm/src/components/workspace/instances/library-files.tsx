@@ -23,6 +23,7 @@ import {
   DialogFooter,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { closeWorkspaceDialogThen } from "@/components/ui/dialog-history";
 import { Input } from "@/components/ui/input";
 import { useBrowserCopy } from "@/components/workspace/file-browser/copy";
 import { BrowserLocations } from "@/components/workspace/file-browser/locations";
@@ -549,8 +550,7 @@ export function LibraryFiles({
                 !hasCeiling(user?.permissions, "threads:write")
               }
               onClick={() => {
-                done();
-                setCopying(file);
+                closeWorkspaceDialogThen(done, () => setCopying(file));
               }}
             >
               <MessageSquare aria-hidden />
@@ -573,9 +573,10 @@ export function LibraryFiles({
             <Button
               variant="outline"
               onClick={() => {
-                done();
-                returnToMenu.current = null;
-                setEditor(file);
+                closeWorkspaceDialogThen(done, () => {
+                  returnToMenu.current = null;
+                  setEditor(file);
+                });
               }}
             >
               <Pencil aria-hidden />
@@ -588,9 +589,10 @@ export function LibraryFiles({
               variant="outline"
               onClick={() => {
                 setName(file.name);
-                done();
-                setError(undefined);
-                setChange({ file, action: "rename" });
+                closeWorkspaceDialogThen(done, () => {
+                  setError(undefined);
+                  setChange({ file, action: "rename" });
+                });
               }}
             >
               <FilePenLine aria-hidden />
@@ -600,9 +602,10 @@ export function LibraryFiles({
               variant="outline"
               onClick={() => {
                 setName("");
-                done();
-                setError(undefined);
-                setChange({ file, action: "move" });
+                closeWorkspaceDialogThen(done, () => {
+                  setError(undefined);
+                  setChange({ file, action: "move" });
+                });
               }}
             >
               <FolderInput aria-hidden />
@@ -617,9 +620,10 @@ export function LibraryFiles({
               className="text-destructive mt-2 border-t"
               disabled={!mayRemove(file)}
               onClick={() => {
-                done();
-                setError(undefined);
-                setChange({ file, action: "remove" });
+                closeWorkspaceDialogThen(done, () => {
+                  setError(undefined);
+                  setChange({ file, action: "remove" });
+                });
               }}
             >
               <Trash2 aria-hidden />
