@@ -9,7 +9,7 @@ Previous DeerFlow checkpoint `0f270dfc5b21a66f8489ceffd23da658195da226`
 Fixed DeerFlow target `9a6a6089b1b911595edbb06b3809a07440abde27`
 
 The inventory contains 213 commits in reverse topological order. The plan calls for
-80 direct adoptions, 90 adaptations and 43 deferrals. Only the progress
+79 direct adoptions, 91 adaptations and 43 deferrals. Only the progress
 entries identify integrated work.
 Carry the exact upstream reference frontend at each checkpoint and port selected
 client behavior separately. Preserve the published migration chain, local
@@ -39,7 +39,7 @@ release versions, deployment defaults and merge checks.
    contains the corresponding catalog changes. Row 159 is an early port.
    Retest linked storage on publication and recovery when it enters the ancestry.
 
-4. **Find and resume saved conversations.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-threads-dec16).
+4. **Find and resume saved conversations.** [Pull request and checks](https://github.com/altakleos/hartmesh/pull/824).
    Based on `423d100c0dbf1618b1e80eb246819cadc5bf7a7a`, after [#822](https://github.com/altakleos/hartmesh/pull/822).
    Rows 4 and 5 advance the checkpoint to `21eb03f131c8e467d8072ce52b2fdf5503124570`.
    The reference frontend stays at tree `97efbd9952add6022ea816574117addfaeb6b814`.
@@ -49,6 +49,16 @@ release versions, deployment defaults and merge checks.
    storage keeps new terminal chats in session memory. A Gateway may own the
    checkpoint through another database. Compaction with no usable source must preserve
    the prior archive.
+
+5. **Recover failed batch items and memory searches.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-retries-dec16).
+   Based on `b6b0e69879070de4961154dd71c3429535c371e7`, after [#824](https://github.com/altakleos/hartmesh/pull/824).
+   Rows 6 through 8 advance the checkpoint to `f9de6243d1b2088cc8c7f105a702c6e12cab607f`.
+   The reference frontend stays at tree `97efbd9952add6022ea816574117addfaeb6b814`.
+   Row 7 remains deferred. The website deployment and trigger stay absent.
+   Row 8 preserves the scope of a search when an index is unavailable.
+   Early ports cover SQLite writer reservation from row 25 and propagation
+   of failed prerequisites from row 201. Retest upgrades, concurrent retries
+   and paused dependency chains when each source change arrives.
 
 ## Integration order and regression cases
 
@@ -113,7 +123,7 @@ revocation, cancellation and settlement before enabling them.
 | 5 | `21eb03f13` | Adapt | Keep prior history when a capture has no usable text. Check the actual saved slice after truncation so whitespace alone cannot evict a source. |
 | 6 | `1494b049a` | Adapt | Advance the retry generation atomically on failed-item reset. Append its nullable column after 0066_brief_changed_at and retain lease, usage and cancellation checks. |
 | 7 | `27693b167` | Defer | Website publication uses upstream environments, secrets and release ownership. Revisit only for an independently authorized site deployment. |
-| 8 | `f9de6243d` | Adopt | Allow a tokenized fallback for malformed FTS queries and surface index faults so a broken index cannot masquerade as no results. |
+| 8 | `f9de6243d` | Adapt | Retry malformed FTS queries as tokens. On index failure, search the same user, agent and category in saved facts. Keep search terms and identifiers out of diagnostics. |
 | 9 | `76fe45720` | Adapt | Resolve relative or invalid report bases in the sandboxed preview and handle target-only bases. Keep existing content restrictions and omit upstream authenticated asset inlining. |
 | 10 | `3d02b936e` | Adopt | Emit a replay gap on a valid cursor after in-memory cleanup without recreating the stream. |
 | 11 | `f064b3f42` | Adapt | Reject input aliases, including changes during formatting or opening. Check the opened report before truncation to preserve access rules on shared storage. |

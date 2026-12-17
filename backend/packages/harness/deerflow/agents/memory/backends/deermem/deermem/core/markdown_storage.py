@@ -59,7 +59,7 @@ class MarkdownMemoryStorage(FileMemoryStorage):
             # summary unreadable, so it must not trigger the quarantine path.
             raw = path.read_text(encoding="utf-8-sig")
         except UnicodeError as exc:
-            logger.warning("Cannot decode memory summary %s as UTF-8: %s", path, exc)
+            logger.warning("Cannot decode memory summary as UTF-8 (%s)", type(exc).__name__)
             # Invalid text has the same quarantine contract as an unparseable
             # summary below: preserve its bytes before allowing a rebuild.
             self._quarantine_unreadable(path)
@@ -88,10 +88,7 @@ class MarkdownMemoryStorage(FileMemoryStorage):
         if parsed is not None:
             return parsed
 
-        logger.warning(
-            "Memory summary %s is unreadable (neither valid JSON nor a Markdown summary with a usable ```memory-json block); quarantining the file so its content stays recoverable instead of being silently overwritten by the next save.",
-            path,
-        )
+        logger.warning("Memory summary lacks valid JSON or a usable memory-json block. Quarantining the file for recovery.")
         self._quarantine_unreadable(path)
         return None
 
@@ -108,7 +105,7 @@ class MarkdownMemoryStorage(FileMemoryStorage):
         target = path.with_name(f"{path.name}.corrupt-{stamp}")
         try:
             path.replace(target)
-            logger.warning("Quarantined unreadable memory summary as %s", target)
+            logger.warning("Quarantined unreadable memory summary")
         except OSError as exc:
             # Quarantine is best-effort: keep the tolerant-read guarantee.
-            logger.error("Could not quarantine unreadable memory summary %s: %s", path, exc)
+            logger.error("Could not quarantine unreadable memory summary (%s)", type(exc).__name__)

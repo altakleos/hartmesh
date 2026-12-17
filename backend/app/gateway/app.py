@@ -452,11 +452,11 @@ async def _warm_memory_retrieval(manager) -> None:
     try:
         rebuilt = await asyncio.to_thread(manager.warm_retrieval)
         if rebuilt:
-            logger.info("Memory retrieval index rebuilt successfully")
+            logger.info("Memory retrieval warm-up finished")
         else:
             logger.warning("Memory retrieval index rebuild failed; scoped searches will retry lazily")
-    except Exception:
-        logger.warning("Memory retrieval index rebuild skipped", exc_info=True)
+    except Exception as exc:
+        logger.warning("Memory retrieval index rebuild skipped (%s)", type(exc).__name__)
 
 
 async def _shutdown_memory_backend(*, retrieval_warm_finished: bool, instance_memory=None) -> None:
@@ -465,9 +465,14 @@ async def _shutdown_memory_backend(*, retrieval_warm_finished: bool, instance_me
     Backend ``close()`` overrides must be quick or internally bounded: unlike
     ``shutdown_flush``, close has no host timeout and is drained even on cancellation.
     """
-    manager = None
     try:
         app_cfg: AppConfig = await asyncio.to_thread(get_app_config)
+    except Exception as exc:
+        logger.error("Failed to flush memory queue on shutdown due to unreadable or invalid shutdown configuration (%s)", type(exc).__name__)
+        return
+
+    manager = None
+    try:
         import time
 
         flush_deadline = time.monotonic() + app_cfg.memory.shutdown_flush_timeout_seconds
@@ -488,15 +493,15 @@ async def _shutdown_memory_backend(*, retrieval_warm_finished: bool, instance_me
                     "Memory queue flush did not finish within %.1fs; remaining updates may be lost",
                     flush_timeout,
                 )
-    except Exception:
-        logger.exception("Failed to flush memory queue on shutdown")
+    except Exception as exc:
+        logger.error("Failed to flush memory queue on shutdown (%s)", type(exc).__name__)
     finally:
         close = getattr(manager, "close", None)
         if callable(close) and retrieval_warm_finished:
             try:
                 await asyncio.to_thread(close)
-            except Exception:
-                logger.exception("Failed to close memory backend on shutdown")
+            except Exception as exc:
+                logger.error("Failed to close memory backend on shutdown (%s)", type(exc).__name__)
 
 
 async def _run_startup_trash_sweep(app: FastAPI, startup_config) -> None:
@@ -937,8 +942,8 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 )
         else:
             logger.info("Memory is disabled; skipping retrieval index rebuild")
-    except Exception:
-        logger.warning("Memory retrieval index rebuild skipped", exc_info=True)
+    except Exception as exc:
+        logger.warning("Memory retrieval index rebuild skipped (%s)", type(exc).__name__)
 
     # Pre-warm tiktoken encoding cache so the first memory-injection request
     # never blocks on the BPE data download (which hits an OpenAI/Azure URL
@@ -965,8 +970,8 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             logger.warning("tiktoken encoding cache warm-up failed; token counting will use character-based fallback until tiktoken loads successfully")
     except TimeoutError:
         logger.warning("tiktoken encoding cache warm-up timed out; token counting will use character-based fallback until tiktoken loads successfully")
-    except Exception:
-        logger.warning("tiktoken warm-up skipped", exc_info=True)
+    except Exception as exc:
+        logger.warning("tiktoken warm-up skipped (%s)", type(exc).__name__)
 
     try:
         removed_upload_staging_files = await asyncio.to_thread(cleanup_stale_upload_staging_files)

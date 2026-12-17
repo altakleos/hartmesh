@@ -536,7 +536,8 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
             .exists()
         )
 
-    async def _fail_blocked_dependencies(self, session, batch, *, now, scope_predicate=None):
+    async def _fail_blocked_dependencies(self, session, batch, *, now, scope_predicate=None) -> bool:
+        """Return whether any descendant changed. The caller derives the final batch status."""
         if scope_predicate is None:
             scope_predicate = ordinary_batch(session)
         prerequisite = aliased(SubagentBatchItemRow)
@@ -547,11 +548,14 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                 prerequisite.batch_id == batch.id,
                 or_(prerequisite.status.in_(("failed", "cancelled")), (prerequisite.status == "succeeded") & prerequisite.stop_reason.is_not(None)),
             )
-            .cte("blocked_batch_dependencies", recursive=True)
+            # Keep WITH inside the IN subquery. SQLite's legacy driver starts
+            # a transaction for a leading UPDATE but autocommits WITH ... UPDATE
+            # when propagation is the first write of a retry or claim.
+            .cte("blocked_batch_dependencies", recursive=True, nesting=True)
         )
         blocked = blocked.union(select(SubagentBatchDependencyRow.item_id).join(blocked, SubagentBatchDependencyRow.prerequisite_id == blocked.c.item_id))
         if (await session.execute(select(blocked.c.item_id).limit(1))).first() is None:
-            return
+            return False
         changed = await session.execute(
             update(SubagentBatchItemRow)
             .where(
@@ -564,8 +568,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
             .returning(SubagentBatchItemRow.id)
             .execution_options(synchronize_session=False)
         )
-        if changed.first() is not None:
-            await self._refresh_batch_status(session, batch, now=now)
+        return changed.first() is not None
 
     async def claim_continuations(self, *, now: datetime, lease_owner: str, lease_seconds: int, limit: int = 8, exclude_batch_ids: tuple[str, ...] = ()) -> list[dict]:
         """Claim one follow-up after terminal results commit; retries retain the batch ID."""
@@ -778,15 +781,16 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                         await session.refresh(item)
                         terminalized_expired |= terminal
 
-                if terminalized_expired:
+                # Expired attempts can exhaust their budget even during a pause.
+                blocked = await self._fail_blocked_dependencies(session, batch, now=now)
+                if terminalized_expired or blocked:
+                    await session.refresh(batch)
                     await self._refresh_batch_status(session, batch, now=now)
 
                 # Pausing blocks new work, not recovery of an abandoned attempt.
                 # Retryable items remain queued until an explicit resume.
                 if batch.status == "paused":
                     continue
-
-                await self._fail_blocked_dependencies(session, batch, now=now)
 
                 counts = await self._counts(session, batch.id)
                 live = counts["queued"] + counts["leased"] + counts["running"]
@@ -996,6 +1000,10 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
                 # A SQLite parent read has no row lock: preserve a concurrent
                 # pause before deriving the batch projection under our write lock.
                 await session.refresh(batch)
+                # A capped completion can retain useful output but cannot
+                # satisfy a dependency. Paused batches may see no later poll.
+                if values["status"] in ("failed", "cancelled") or (values["status"] == "succeeded" and stop_reason is not None):
+                    await self._fail_blocked_dependencies(session, batch, now=completed_at)
                 await self._refresh_batch_status(session, batch, now=completed_at)
             await session.commit()
             return True
@@ -1020,16 +1028,25 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
             await session.commit()
             return True
 
-    async def _refresh_batch_status(self, session: AsyncSession, batch: SubagentBatchRow, *, now: datetime) -> None:
+    async def _refresh_batch_status(self, session: AsyncSession, batch: SubagentBatchRow, *, now: datetime, resuming: bool = False) -> None:
         counts = await self._counts(session, batch.id)
         terminal = sum(counts[state] for state in ITEM_TERMINAL_STATUSES)
+        batch.updated_at = now
         if terminal >= batch.total_items:
+            # Settling a waiting dependency must not launch a follow-up or
+            # unpause a later retry. An independent item can finish last.
+            if batch.status == "paused" and not resuming and counts["failed"]:
+                item = SubagentBatchItemRow
+                blocked = select(item.id).where(item.batch_id == batch.id, item.status == "failed", ~self._dependencies_ready())
+                if await session.scalar(blocked.exists().select()):
+                    return
             if batch.status != "cancelled":
                 batch.status = "failed" if counts["failed"] > 0 and counts["succeeded"] == 0 else "completed"
             batch.completed_at = now
+        elif resuming:
+            batch.status = "queued"
         elif batch.status not in ("paused", "cancelled"):
             batch.status = "running"
-        batch.updated_at = now
 
     async def pause_batch(self, batch_id: str, *, user_id: str) -> dict[str, Any] | None:
         return await self._set_control(batch_id, user_id=user_id, action="pause")
@@ -1043,7 +1060,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
     async def _set_control(self, batch_id: str, *, user_id: str, action: str, reason: str = "Cancelled by user", teardown: bool = False, only_open: bool = False) -> dict[str, Any] | None:
         now = datetime.now(UTC)
         async with self._sf() as session:
-            if only_open and session.get_bind().dialect.name == "sqlite":
+            if (only_open or action in ("pause", "resume")) and session.get_bind().dialect.name == "sqlite":
                 await session.execute(text("BEGIN IMMEDIATE"))
             batch = await session.get(SubagentBatchRow, batch_id, with_for_update=True)
             if batch is None or batch.user_id != user_id:
@@ -1073,7 +1090,7 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
             if action == "pause" and batch.status in ("queued", "running"):
                 batch.status = "paused"
             elif action == "resume" and batch.status == "paused":
-                batch.status = "queued"
+                await self._refresh_batch_status(session, batch, now=now, resuming=True)
             elif action == "cancel" and batch.status not in BATCH_TERMINAL_STATUSES:
                 batch.status = "cancelled"
                 batch.completed_at = now
@@ -1109,24 +1126,45 @@ class SubagentBatchRepository(BoundBatchDispatch, BoundBatchItems):
             item = await session.get(SubagentBatchItemRow, item_id, with_for_update=True)
             if item is None or item.batch_id != batch_id or item.status != "failed":
                 return None
-            item.status = "pending"
-            item.attempt = 0
-            item.error = None
-            item.result = None
-            item.result_artifact = None
-            item.result_preview = None
-            item.result_truncated = False
-            item.acceptance_verdict = None
-            item.completed_at = None
-            item.cancel_requested_at = None
-            item.updated_at = now
-            # SQLite ignores FOR UPDATE: flush first so this transaction holds the
-            # write lock, then re-read the batch a cancel may have committed since.
-            await session.flush()
+            # Older workers could leave waiting descendants behind, especially
+            # during a pause. Record their failure while the prerequisite is
+            # still failed. A lost retry rolls back these writes as well.
+            await self._fail_blocked_dependencies(session, batch, now=now)
+            # SQLite ignores FOR UPDATE. Advance the generation with the reset
+            # so a stale read stays stale even if the next attempt fails again.
+            generation = item.retry_generation
+            changed = await session.execute(
+                update(SubagentBatchItemRow)
+                .where(
+                    SubagentBatchItemRow.id == item_id,
+                    SubagentBatchItemRow.batch_id == batch_id,
+                    SubagentBatchItemRow.status == "failed",
+                    SubagentBatchItemRow.retry_generation == generation,
+                    SubagentBatchItemRow.cancel_requested_at.is_(None),
+                    SubagentBatchItemRow.lease_owner.is_(None),
+                    SubagentBatchItemRow.lease_expires_at.is_(None),
+                )
+                .values(
+                    status="pending",
+                    attempt=0,
+                    retry_generation=(generation or 0) + 1,
+                    error=None,
+                    result=None,
+                    result_artifact=None,
+                    result_preview=None,
+                    result_truncated=False,
+                    acceptance_verdict=None,
+                    completed_at=None,
+                    updated_at=now,
+                )
+                .execution_options(synchronize_session=False)
+            )
+            if changed.rowcount != 1:
+                return None
+            await session.refresh(item)
+            # The write lock now protects the parent authority and cancellation checks.
             await session.refresh(batch)
-            # Cancellation is final; reopening the batch would run work the user
-            # stopped. Returning without commit discards the item reset.
-            if batch.status == "cancelled" or not is_ordinary_batch_spec(batch.execution_spec):
+            if batch.user_id != user_id or batch.status == "cancelled" or not is_ordinary_batch_spec(batch.execution_spec):
                 return None
             if batch.continuation_status in ("pending", "dispatching"):
                 batch.continuation_status = "pending"

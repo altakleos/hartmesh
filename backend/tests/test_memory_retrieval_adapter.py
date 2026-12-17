@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -423,6 +424,62 @@ def test_engine_selects_composite_top_k_before_truncating(top_k: int, reversal: 
         engine.close()
 
 
+class _FailingConnection:
+    """Stand-in for the engine's sqlite3 connection that fails every statement."""
+
+    def __init__(self, error: sqlite3.Error) -> None:
+        self._error = error
+
+    def execute(self, *_args: object, **_kwargs: object) -> None:
+        raise self._error
+
+    def close(self) -> None:
+        pass
+
+
+@pytest.mark.parametrize("message", ["database is locked", "disk I/O error"])
+def test_search_propagates_index_errors_instead_of_returning_empty(
+    tmp_path: Path,
+    message: str,
+) -> None:
+    engine = FTS5Retrieval(tmp_path / "facts.sqlite3")
+    original_connection = engine._conn
+    engine._conn = _FailingConnection(sqlite3.OperationalError(message))  # type: ignore[assignment]
+    try:
+        with pytest.raises(sqlite3.OperationalError, match=message):
+            engine.search("alpha", scope_user='"alice"', scope_agent='"agent-a"')
+    finally:
+        engine._conn = original_connection
+        engine.close()
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "alpha AND",
+        "NEAR(beta, bad_distance) OR alpha",
+        '"":beta OR alpha',
+        '"querycolumn\nname":beta OR alpha',
+        "(" * 500 + "beta" + ")" * 500 + " OR alpha",
+        "beta NOT " * 500 + "beta OR alpha",
+    ],
+    ids=["incomplete", "invalid-near-distance", "empty-field", "multiline-field", "deep-nesting", "deep-expression"],
+)
+def test_malformed_advanced_query_falls_back_to_tokenized_search(tmp_path: Path, query: str, caplog: pytest.LogCaptureFixture) -> None:
+    engine = FTS5Retrieval(tmp_path / "facts.sqlite3")
+    try:
+        engine.index_fact("alpha", "alpha", scope_user='"alice"', scope_agent='"agent-a"')
+
+        with caplog.at_level("DEBUG", logger=FTS5Retrieval.__module__):
+            results = engine.search(query, scope_user='"alice"', scope_agent='"agent-a"')
+
+        assert [item["id"] for item in results] == ["alpha"]
+        assert "bad_distance" not in caplog.text
+        assert "querycolumn" not in caplog.text
+    finally:
+        engine.close()
+
+
 @pytest.mark.parametrize("category", [None, "preference"])
 @pytest.mark.parametrize("top_k", [1, 5])
 def test_adapter_composite_ranking_preserves_category_and_limit(category: str | None, top_k: int) -> None:
@@ -490,5 +547,216 @@ def test_deermem_default_tool_limit_keeps_best_composite_fact(tmp_path: Path) ->
         # count must not decide whether the highest-scoring fact is reachable.
         for top_k in (10, 12):
             assert [fact["id"] for fact in manager.search("Python", top_k=top_k, user_id="alice")] == [fact["id"] for fact in complete[:top_k]]
+    finally:
+        manager.close()
+
+
+def test_search_surfaces_a_stale_index_schema(tmp_path: Path) -> None:
+    """``no such column`` on an index column is schema drift, not a bad query."""
+    engine = FTS5Retrieval(tmp_path / "facts.sqlite3")
+    original_connection = engine._conn
+    engine._conn = _FailingConnection(sqlite3.OperationalError("no such column: scope_user"))  # type: ignore[assignment]
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="schema is stale"):
+            engine.search("alpha", scope_user='"alice"', scope_agent='"agent-a"')
+    finally:
+        engine._conn = original_connection
+        engine.close()
+
+
+@pytest.mark.parametrize("query", ["alpha", "alpha OR beta", "(_)"])
+def test_search_surfaces_a_missing_fts5_virtual_table(tmp_path: Path, query: str) -> None:
+    """A plain table can have all visible columns but lack the hidden MATCH column."""
+    engine = FTS5Retrieval(tmp_path / "facts.sqlite3")
+    try:
+        engine._conn.execute("CREATE TABLE ordinary AS SELECT * FROM memory_fts")
+        engine._conn.execute("DROP TABLE memory_fts")
+        engine._conn.execute("ALTER TABLE ordinary RENAME TO memory_fts")
+        with pytest.raises(sqlite3.OperationalError, match="no such column: memory_fts"):
+            engine.search(query, scope_user='"alice"', scope_agent='"agent-a"')
+    finally:
+        engine.close()
+
+
+def test_search_surfaces_drift_of_each_index_column(tmp_path: Path) -> None:
+    """Exercise every projected column against an actual incomplete FTS5 schema."""
+    engine = FTS5Retrieval(tmp_path / "facts.sqlite3")
+    try:
+        columns = [row[1] for row in engine._conn.execute("PRAGMA table_info(memory_fts)")]
+        assert columns
+        for missing in columns:
+            remaining = ", ".join(name for name in columns if name != missing)
+            engine._conn.execute("DROP TABLE memory_fts")
+            engine._conn.execute(f"CREATE VIRTUAL TABLE memory_fts USING fts5({remaining})")
+            with pytest.raises(sqlite3.OperationalError, match=f"no such column: {missing}"):
+                engine.search("alpha", scope_user='"alice"', scope_agent='"agent-a"')
+    finally:
+        engine.close()
+
+
+def test_search_propagates_a_corrupt_index(tmp_path: Path) -> None:
+    """A corrupt index raises the broader ``DatabaseError``, not its subtype.
+
+    ``file is not a database`` (SQLITE_NOTADB) is a ``DatabaseError`` but not
+    an ``OperationalError``, so a consumer catching only the documented
+    subtype would miss corruption and stop before the canonical-memory
+    fallback. The regression damages the real index file and lets the
+    production SELECT surface SQLite's own diagnostic: the engine is closed
+    first so the WAL sidecar is checkpointed away, and the fresh connection
+    is lazy, reading the corrupted header only when the search executes.
+    """
+    db_path = tmp_path / "facts.sqlite3"
+    engine = FTS5Retrieval(db_path)
+    engine.close()
+    try:
+        db_path.write_bytes(b"this file is not a sqlite database\n" * 64)
+        engine._conn = sqlite3.connect(db_path)  # type: ignore[assignment]
+
+        with pytest.raises(sqlite3.DatabaseError, match="file is not a database") as excinfo:
+            engine.search("alpha", scope_user='"alice"', scope_agent='"agent-a"')
+
+        assert not isinstance(excinfo.value, sqlite3.OperationalError)
+    finally:
+        engine.close()
+
+
+@pytest.mark.parametrize("column", ["城市", "123abc"])
+def test_unknown_non_ascii_or_digit_column_still_downgrades_to_the_tokenized_retry(tmp_path: Path, column: str) -> None:
+    """A query column that no index schema can contain is a query error, not drift.
+
+    The reported name is not restricted to ASCII identifiers, so a query such as
+    ``城市:上海 OR 天气`` must still fall back to the tokenized OR query and find
+    the stored fact. Classifying it as schema drift raises instead, the advanced
+    retry is skipped, and the caller's substring fallback searches the entire
+    expression as a literal.
+    """
+    engine = FTS5Retrieval(tmp_path / "facts.sqlite3")
+    try:
+        engine.index_fact("zh-weather", "上海天气不错", scope_user='"alice"', scope_agent='"agent-a"')
+
+        results = engine.search(f"{column}:上海 OR 天气", scope_user='"alice"', scope_agent='"agent-a"')
+
+        assert [item["id"] for item in results] == ["zh-weather"]
+    finally:
+        engine.close()
+
+
+def test_dotted_query_field_falls_back_to_tokenized_search(tmp_path: Path) -> None:
+    """``"notes.category":x`` is a query field, not proof that the index drifted.
+
+    SQLite reports the unknown quoted field with the schema column name after
+    the dot, so classifying it as drift skips the tokenized retry and loses the
+    match.
+    """
+    engine = FTS5Retrieval(tmp_path / "facts.sqlite3")
+    try:
+        engine.index_fact("zh-weather", "上海天气不错", scope_user='"alice"', scope_agent='"agent-a"')
+
+        results = engine.search('"notes.category":上海 OR 天气', scope_user='"alice"', scope_agent='"agent-a"')
+
+        assert [item["id"] for item in results] == ["zh-weather"]
+    finally:
+        engine.close()
+
+
+class _RecordingConnection:
+    """Delegates to a real connection and records the MATCH expressions."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+        self.queries: list[str] = []
+
+    def execute(self, sql: str, params: tuple[object, ...] = ()) -> sqlite3.Cursor:
+        if params:
+            self.queries.append(str(params[0]))
+        return self._connection.execute(sql, params)
+
+    def close(self) -> None:
+        pass
+
+
+def test_schema_drift_still_raises_after_the_tokenized_retry(tmp_path: Path) -> None:
+    """A column the index genuinely lacks fails the retry too, so drift surfaces.
+
+    Uses a real older FTS5 schema (no ``scope_user``), so the message the caller
+    sees carries SQLite's own diagnostic; the delegating connection records the
+    attempted MATCH expressions to show both forms ran.
+    """
+    engine = FTS5Retrieval(tmp_path / "facts.sqlite3")
+    original_connection = engine._conn
+    try:
+        engine._conn.execute("DROP TABLE memory_fts")
+        engine._conn.execute(
+            """
+            CREATE VIRTUAL TABLE memory_fts USING fts5(
+                doc_id UNINDEXED,
+                content,
+                raw_content UNINDEXED,
+                category UNINDEXED,
+                scope_agent UNINDEXED,
+                created_at UNINDEXED,
+                confidence UNINDEXED,
+                source UNINDEXED,
+                fact_json UNINDEXED,
+                tokenize='unicode61'
+            )
+            """
+        )
+        recording = _RecordingConnection(engine._conn)
+        engine._conn = recording  # type: ignore[assignment]
+
+        with pytest.raises(sqlite3.OperationalError, match="no such column: scope_user") as excinfo:
+            engine.search('"alpha" OR beta', scope_user='"alice"', scope_agent='"agent-a"')
+
+        assert "schema is stale" in str(excinfo.value)
+        assert recording.queries[0] == '"alpha" OR beta'
+        assert len(recording.queries) == 2
+        assert recording.queries[1] != recording.queries[0]
+        assert '"beta"' in recording.queries[1]
+    finally:
+        engine._conn = original_connection
+        engine.close()
+
+
+def test_fts5_search_falls_back_to_substring_when_the_index_raises(tmp_path: Path) -> None:
+    """An index error must degrade to canonical Markdown facts, not to ``[]``."""
+    manager = DeerMem(backend_config={"storage_path": str(tmp_path), "token_counting": "char"})
+    try:
+        _, fact_id = manager.create_fact("recoverable substring memory", user_id="alice")
+        manager._storage.search_facts = MagicMock(side_effect=sqlite3.OperationalError("database is locked"))  # type: ignore[method-assign]
+
+        results = manager.search("recoverable", user_id="alice")
+
+        assert [fact["id"] for fact in results] == [fact_id]
+    finally:
+        manager.close()
+
+
+def test_retry_diagnostics_keep_query_and_scope_out_of_logs(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    engine = FTS5Retrieval(tmp_path / "facts.sqlite3")
+    try:
+        engine.index_fact("test-doc", "querytoken", scope_user='"scopeowner"', scope_agent='"agentname"')
+        with caplog.at_level("DEBUG", logger=FTS5Retrieval.__module__):
+            engine.search('"querytoken" OR', scope_user='"scopeowner"', scope_agent='"agentname"')
+            engine.search("querytoken", scope_user='"scopeowner"', scope_agent='"agentname"')
+        assert "matched=1 retained=1" in caplog.text
+        for value in ("querytoken", "scopeowner", "agentname", "test-doc"):
+            assert value not in caplog.text
+    finally:
+        engine.close()
+
+
+def test_index_failure_fallback_limits_matches_to_owner_agent_and_category(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    manager = DeerMem(backend_config={"storage_path": str(tmp_path), "token_counting": "char"})
+    try:
+        _, visible = manager.create_fact("querytoken allowed", user_id="alice", agent_name="alpha")
+        manager.create_fact("querytoken another user", user_id="bob", agent_name="alpha")
+        manager.create_fact("querytoken another agent", user_id="alice", agent_name="beta")
+        manager.create_fact("querytoken another category", category="preference", user_id="alice", agent_name="alpha")
+        manager._storage.search_facts = MagicMock(side_effect=sqlite3.OperationalError("index unavailable for querytoken"))  # type: ignore[method-assign]
+        results = manager.search("querytoken", user_id="alice", agent_name="alpha", category="context")
+        assert [fact["id"] for fact in results] == [visible]
+        assert "OperationalError" in caplog.text
+        assert "querytoken" not in caplog.text
     finally:
         manager.close()

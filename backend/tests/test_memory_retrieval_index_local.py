@@ -529,8 +529,13 @@ def test_manifest_read_failure_during_the_freshness_compare_serves_the_local_ind
             assert _ids(pod_a.search_facts("alpha", scopes=[SCOPE])) == ["one"]
 
         assert rebuild.call_count == 0
-        warnings = [record for record in caplog.records if record.levelno == logging.WARNING and "agent-a" in record.getMessage()]
+        warnings = [record for record in caplog.records if record.levelno == logging.WARNING and "freshness check skipped" in record.getMessage()]
         assert warnings, "the skipped compare must be visible to operators"
+        assert "serving the local index" in warnings[0].getMessage()
+        assert type(failure).__name__ in warnings[0].getMessage()
+        assert all(record.exc_info is None for record in warnings)
+        for value in (*key, "alpha", str(storage_root), str(failure)):
+            assert value not in caplog.text
         assert pod_a._retrieval_synced_signatures[key] == synced_before
         assert key not in pod_a._retrieval_dirty_scopes
 

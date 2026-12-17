@@ -258,6 +258,10 @@ to `--user-id` (default `default`); `threads/` go to their `threads_meta` owner.
 `retrieval_adapter` owns indexing and retrieval.
 DeerMem selects persistent SQLite FTS5 by default.
 An empty value selects the substring fallback.
+A malformed advanced MATCH query may retry as tokens. Raise SQLite index
+failures to the caller so it can search the canonical facts for the same
+user, agent and category. Log the strategy, counts or exception class only.
+Parser and adapter exceptions can contain private search terms.
 
 FTS5 scores all SQL-filtered matches before selecting composite `top_k`.
 Do not pre-limit by BM25 alone. A streaming heap bounds retained Python

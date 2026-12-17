@@ -68,8 +68,8 @@ best-effort; multi-instance deployments should use Postgres.
   (``migrations/env.py``) so any writer waits up to 30s for the file lock
   instead of failing fast. This is best-effort, not a true mutex: under
   pathological overlap a process can still see ``database is locked`` after
-  30s. The fallback line of defence -- idempotent revisions -- guarantees
-  correctness anyway.
+  30s. For versioned upgrades below head, Alembic takes the writer on its
+  own connection before reading the revision and keeps it through stamping.
 
 * **Idempotent revisions -- retry fallback.** Column revisions use the helpers
   in ``migrations/_helpers.py`` so repeated post-baseline changes, manual
@@ -693,6 +693,8 @@ async def bootstrap_schema(engine: AsyncEngine, *, backend: str, postgres_schema
                 async with engine.connect() as conn:
                     await conn.run_sync(_validate_forward_schema)
             if database_revision in known_revisions:
+                if backend == "sqlite" and database_revision != head:
+                    cfg.attributes["sqlite_upgrade_from"] = database_revision
                 logger.info(
                     "bootstrap: branch=versioned revision=%s -> upgrade head (%s)",
                     database_revision,

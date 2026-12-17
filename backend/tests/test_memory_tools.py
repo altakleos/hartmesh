@@ -182,13 +182,16 @@ class TestMemorySearchTool:
         assert mgr.calls[0][0] == "search"
         assert mgr.calls[0][5] == "preference"  # category kwarg
 
-    def test_runtime_error_returns_error_json(self, monkeypatch):
+    def test_runtime_error_returns_error_json(self, monkeypatch, caplog):
         """Should return error JSON when search raises."""
         _install_manager(monkeypatch, _MockManager(raise_on_search=RuntimeError("boom")))
 
         result_json = memory_search_tool.func(SimpleNamespace(context={}), "anything")
         result = json.loads(result_json)
         assert result["error"] == "boom"
+        assert "memory_search_tool failed" in caplog.text and "RuntimeError" in caplog.text
+        assert "boom" not in caplog.text
+        assert all(record.exc_info is None for record in caplog.records if record.name == "deerflow.agents.memory.tools")
 
 
 class TestMemoryAddTool:

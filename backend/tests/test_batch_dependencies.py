@@ -1,5 +1,6 @@
 """Native batch dependencies use committed outcomes without occupying worker slots."""
 
+import asyncio
 import os
 import re
 from datetime import UTC, datetime, timedelta
@@ -7,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import event, select
+from sqlalchemy import event, select, update
 from sqlalchemy.schema import DropSchema
 
 from deerflow.config.database_config import DatabaseConfig
@@ -118,6 +119,131 @@ async def test_failed_prerequisite_blocks_descendants_but_keeps_independent_work
     assert batch["counts"]["succeeded"] == 1
     rows = await repo.list_items("batch", user_id="owner")
     assert all(item["attempt"] == 0 for item in rows if item["item_key"] in {"d", "e"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["final", "paused-expiry", "legacy-paused"])
+async def test_manual_retry_before_next_poll_keeps_descendants_failed(repo, failure):
+    await create(
+        repo,
+        [
+            {"key": "a", "prompt": "Read A"},
+            {"key": "b", "prompt": "Use A", "depends_on": ["a"]},
+            {"key": "c", "prompt": "Use B", "depends_on": ["b"]},
+            {"key": "d", "prompt": "Independent work"},
+        ],
+        max_live_items=1,
+    )
+    now = datetime.now(UTC)
+    (item,) = await claim(repo, now=now)
+    if failure != "final":
+        await repo.pause_batch("batch", user_id="owner")
+    if failure == "paused-expiry":
+        assert await claim(repo, now=now + timedelta(seconds=121)) == []
+    elif failure == "legacy-paused":
+        # Simulate an old Gateway that paused after A failed, before its next poll.
+        async with repo._sf.begin() as session:
+            await session.execute(update(SubagentBatchItemRow).where(SubagentBatchItemRow.id == item["id"]).values(status="failed", lease_owner=None, lease_expires_at=None, completed_at=now))
+    else:
+        assert await finish(repo, item, succeeded=False)
+    rows = await repo.list_items("batch", user_id="owner")
+    expected = "pending" if failure == "legacy-paused" else "failed"
+    assert [row["status"] for row in rows] == ["failed", expected, expected, "pending"]
+
+    assert await repo.retry_item("batch", item["id"], user_id="owner")
+    if failure != "final":
+        assert (await repo.get_batch("batch", user_id="owner"))["status"] == "paused"
+        assert await claim(repo) == []
+        await repo.resume_batch("batch", user_id="owner")
+    for key in ("a", "d"):
+        (claimed,) = await claim(repo)
+        assert claimed["item_key"] == key
+        assert await finish(repo, claimed)
+    assert await claim(repo) == []
+    rows = await repo.list_items("batch", user_id="owner")
+    assert [(row["status"], row["attempt"]) for row in rows] == [("succeeded", 1), ("failed", 0), ("failed", 0), ("succeeded", 1)]
+    # The owner can retry each blocked item in order.
+    for dependent in rows[1:3]:
+        assert await repo.retry_item("batch", dependent["id"], user_id="owner")
+        (claimed,) = await claim(repo)
+        assert claimed["id"] == dependent["id"]
+        assert await finish(repo, claimed)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["expired", "final", "sibling-last"])
+@pytest.mark.parametrize("retry", [False, True])
+async def test_failing_last_waiting_dependent_does_not_release_pause(repo, failure, retry):
+    items = [{"key": "a", "prompt": "A"}, {"key": "b", "prompt": "Use A", "depends_on": ["a"]}]
+    if failure == "sibling-last":
+        items.append({"key": "c", "prompt": "Independent work"})
+    await create(repo, items, continuation={"prompt": "Compare the results"})
+    now = datetime.now(UTC)
+    running = {row["item_key"]: row for row in await claim(repo, now=now)}
+    await repo.pause_batch("batch", user_id="owner")
+    if failure == "expired":
+        assert await claim(repo, now=now + timedelta(seconds=121)) == []
+    else:
+        assert await finish(repo, running["a"], succeeded=False)
+        if failure == "sibling-last":
+            assert await finish(repo, running["c"])
+
+    rows = await repo.list_items("batch", user_id="owner")
+    assert [row["status"] for row in rows[:2]] == ["failed", "failed"]
+    follow_up = dict(now=now + timedelta(seconds=122), lease_owner="lead", lease_seconds=120)
+    if retry:
+        assert await repo.retry_item("batch", running["a"]["id"], user_id="owner")
+        assert await claim(repo) == []
+    assert await repo.claim_continuations(**follow_up) == []
+    batch = await repo.get_batch("batch", user_id="owner")
+    assert batch["status"] == "paused" and batch["completed_at"] is None
+
+    resumed = await repo.resume_batch("batch", user_id="owner")
+    if retry:
+        assert resumed["status"] == "queued"
+        assert await repo.claim_continuations(**follow_up) == []
+        (retried,) = await claim(repo)
+        assert retried["item_key"] == "a"
+        assert await finish(repo, retried)
+    else:
+        assert resumed["status"] == ("completed" if failure == "sibling-last" else "failed")
+        assert resumed["completed_at"] is not None
+    assert await claim(repo) == []
+    (continuation,) = await repo.claim_continuations(**follow_up)
+    assert continuation["status"] == ("completed" if retry or failure == "sibling-last" else "failed")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["retry", "claim", "finalize"])
+async def test_cancelled_dependency_propagation_rolls_back_with_its_caller(repo, monkeypatch, operation):
+    await create(repo, [{"key": "a", "prompt": "Read A"}, {"key": "b", "prompt": "Use A", "depends_on": ["a"]}])
+    (item,) = await claim(repo)
+    if operation != "finalize":
+        # Legacy workers could leave B pending when A failed. Propagating
+        # that failure is then the first write by the next worker or retry.
+        async with repo._sf.begin() as session:
+            await session.execute(update(SubagentBatchItemRow).where(SubagentBatchItemRow.id == item["id"]).values(status="failed", lease_owner=None, lease_expires_at=None, completed_at=datetime.now(UTC)))
+    if operation == "retry":
+        await repo.pause_batch("batch", user_id="owner")
+    before = await repo.list_items("batch", user_id="owner")
+    batch = await repo.get_batch("batch", user_id="owner")
+    propagate = repo._fail_blocked_dependencies
+
+    async def interrupt(session, parent, **kwargs):
+        assert await propagate(session, parent, **kwargs)
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(repo, "_fail_blocked_dependencies", interrupt)
+    with pytest.raises(asyncio.CancelledError):
+        if operation == "retry":
+            await repo.retry_item("batch", item["id"], user_id="owner")
+        elif operation == "claim":
+            await claim(repo)
+        else:
+            await finish(repo, item, succeeded=False)
+
+    assert await repo.list_items("batch", user_id="owner") == before
+    assert await repo.get_batch("batch", user_id="owner") == batch
 
 
 @pytest.mark.asyncio
@@ -257,6 +383,21 @@ async def test_batch_cancel_rolls_back_after_item_update(repo):
     assert persisted.lease_owner == "worker"
     assert persisted.lease_expires_at is not None
     assert persisted.lease_expires_at.replace(tzinfo=UTC) == now + timedelta(seconds=120)
+
+
+@pytest.mark.asyncio
+async def test_paused_terminal_cap_fails_its_dependent_without_another_poll(repo):
+    await create(repo, [{"key": "a", "prompt": "A"}, {"key": "b", "prompt": "Use A", "depends_on": ["a"]}], max_attempts=3)
+    (item,) = await claim(repo)
+    await repo.pause_batch("batch", user_id="owner")
+    # The executor can complete with usable partial output and a guardrail stop.
+    assert await finish(repo, item, stop_reason="turn_capped")
+    parent, child = await repo.list_items("batch", user_id="owner")
+    assert (parent["status"], parent["stop_reason"]) == ("succeeded", "turn_capped")
+    assert (child["status"], child["attempt"]) == ("failed", 0)
+    assert (await repo.get_batch("batch", user_id="owner"))["status"] == "paused"
+    await repo.resume_batch("batch", user_id="owner")
+    assert (await repo.get_batch("batch", user_id="owner"))["status"] == "completed"
 
 
 @pytest.mark.asyncio

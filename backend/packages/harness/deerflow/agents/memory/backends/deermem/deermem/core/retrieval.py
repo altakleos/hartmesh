@@ -119,6 +119,20 @@ def _quote_fallback_token(token: str) -> str:
     return f'"{escaped}"'
 
 
+# SQLite reports a malformed FTS5 MATCH expression as ``OperationalError``
+# (SQLITE_ERROR), the same exception type it uses for environment failures such
+# as "database is locked" or "disk I/O error". The exception type therefore
+# cannot decide whether a tokenized retry is safe; only the parser messages can.
+_QUERY_SYNTAX_ERROR_PREFIXES = (
+    "fts5: syntax error",
+    "fts5: parser stack overflow",
+    "fts5 expression tree is too large",
+    "expected integer, got",  # Invalid NEAR distance.
+    "unterminated string",
+    "unknown special query",
+)
+
+
 def _build_fallback_query(query: str) -> str:
     """Convert natural-language query to FTS5 OR query (fallback strategy)."""
     tokens = [token for token in _tokenize(query) if any(char.isalnum() for char in token)]
@@ -140,6 +154,7 @@ class FTS5Retrieval:
       2. Natural language -> jieba tokenize + OR join
       3. Syntax error -> fall back to tokenized OR query
       4. Still fails -> return empty
+      5. Index errors (locked, I/O, unusable) -> propagate, never empty
 
     Ranking:
       BM25 score × time_decay + confidence × 0.2
@@ -365,63 +380,56 @@ class FTS5Retrieval:
 
         Returns list of fact dicts (id, content, category, confidence,
         createdAt, source, score, bm25_score) sorted by relevance.
+
+        An empty list means no match, or an empty/invalid request; an index
+        failure raises instead of returning an empty result.
+
+        Raises:
+            sqlite3.DatabaseError: the index is unavailable (locked, corrupt,
+                or schema drift); a locked or drifted index raises the
+                ``sqlite3.OperationalError`` subtype, corruption raises the
+                broader base class.
         """
         import time
 
         _t0 = time.perf_counter()
         if not query or not query.strip() or top_k <= 0:
-            logger.debug("FTS5Retrieval.search: skipped (empty/invalid) query=%r top_k=%d", query, top_k)
+            logger.debug("FTS5Retrieval.search: skipped empty or invalid request")
             return []
 
         query = query.strip()
 
-        # Determine query strategy
-        if _is_advanced_query(query):
-            fts5_query = query
-            strategy = "advanced"
-        else:
-            fts5_query = _build_fallback_query(query)
-            strategy = "tokenized"
-        logger.debug(
-            "FTS5Retrieval.search: query=%r strategy=%r fts5_query=%r scope_user=%r scope_agent=%r category=%r top_k=%d",
-            query,
-            strategy,
-            fts5_query,
-            scope_user,
-            scope_agent,
-            category,
-            top_k,
-        )
-
-        # Try search
-        results = self._execute_search(fts5_query, scope_user, scope_agent, category, top_k)
-        if results is not None:
+        advanced = _is_advanced_query(query)
+        fts5_query = query if advanced else _build_fallback_query(query)
+        while fts5_query:
+            try:
+                results = self._execute_search(fts5_query, scope_user, scope_agent, category, top_k)
+            except sqlite3.OperationalError as exc:
+                # An advanced field filter may name any string, including an
+                # empty or multiline name. Quoted fallback tokens cannot select
+                # columns, so a missing column there always means schema drift,
+                # including a missing hidden FTS5 MATCH column.
+                message = str(exc).lower()
+                missing_column = message.startswith("no such column:")
+                if not missing_column and not message.startswith(_QUERY_SYNTAX_ERROR_PREFIXES):
+                    raise
+                if advanced:
+                    fallback = _build_fallback_query(query)
+                    if fallback and fallback != fts5_query:
+                        logger.debug("FTS5Retrieval.search: retrying as tokens")
+                        advanced = False
+                        fts5_query = fallback
+                        continue
+                if missing_column:
+                    raise sqlite3.OperationalError(f"FTS5 retrieval index schema is stale. Rebuild the index. {exc}") from exc
+                return []
             logger.debug(
                 "FTS5Retrieval.search: strategy=%r returned %d results in %.1fms",
-                strategy,
+                "advanced" if advanced else "tokenized",
                 len(results),
                 (time.perf_counter() - _t0) * 1000,
             )
             return results
-
-        # Fallback: advanced syntax error -> tokenized OR
-        if strategy == "advanced":
-            fallback = _build_fallback_query(query)
-            if fallback and fallback != fts5_query:
-                logger.debug("FTS5Retrieval.search: advanced syntax failed, retrying with tokenized fts5_query=%r", fallback)
-                results = self._execute_search(fallback, scope_user, scope_agent, category, top_k)
-                if results is not None:
-                    logger.debug(
-                        "FTS5Retrieval.search: tokenized fallback returned %d results in %.1fms",
-                        len(results),
-                        (time.perf_counter() - _t0) * 1000,
-                    )
-                    return results
-
-        logger.debug(
-            "FTS5Retrieval.search: returning [] (no path produced results) in %.1fms",
-            (time.perf_counter() - _t0) * 1000,
-        )
         return []
 
     def _execute_search(
@@ -431,11 +439,8 @@ class FTS5Retrieval:
         scope_agent: str | None,
         category: str | None,
         top_k: int,
-    ) -> list[dict[str, Any]] | None:
-        """Execute FTS5 query. Return None on syntax error."""
-        if not fts5_query:
-            return []
-
+    ) -> list[dict[str, Any]]:
+        """Execute one MATCH expression. The caller handles all SQLite errors."""
         conditions = ["memory_fts MATCH ?"]
         params: list[Any] = [fts5_query]
 
@@ -445,7 +450,7 @@ class FTS5Retrieval:
         if scope_agent:
             conditions.append("scope_agent = ?")
             params.append(scope_agent)
-        if category:
+        if category is not None:
             conditions.append("category = ?")
             params.append(category)
 
@@ -471,16 +476,12 @@ class FTS5Retrieval:
                 yield score, row
 
         with self._lock:
-            try:
-                # Hold the shared connection lock through cursor iteration and
-                # composite scoring of every match. The heap bounds retained
-                # rows, while lock time grows with the match count.
-                with closing(self._conn.execute(sql, params)) as cursor:
-                    cursor.row_factory = sqlite3.Row
-                    rows = heapq.nlargest(top_k, score_matches(cursor), key=lambda item: item[0])
-            except sqlite3.OperationalError as e:
-                logger.debug("FTS5 query syntax error: %s (query: %s)", e, fts5_query)
-                return None
+            # Hold the shared connection lock through cursor iteration and
+            # composite scoring of every match. The heap bounds retained
+            # rows, while lock time grows with the match count.
+            with closing(self._conn.execute(sql, params)) as cursor:
+                cursor.row_factory = sqlite3.Row
+                rows = heapq.nlargest(top_k, score_matches(cursor), key=lambda item: item[0])
 
         results: list[dict[str, Any]] = []
         for score, row in rows:
@@ -505,7 +506,7 @@ class FTS5Retrieval:
                     if isinstance(decoded, dict):
                         fact = decoded
                 except (TypeError, ValueError):
-                    logger.debug("FTS5 fact metadata was not valid JSON for doc_id=%r", doc_id)
+                    logger.debug("FTS5 fact metadata was not valid JSON")
             fact.setdefault("id", doc_id)
             fact.setdefault("content", raw_content if raw_content is not None else indexed_content)
             fact.setdefault("category", cat)
@@ -516,16 +517,7 @@ class FTS5Retrieval:
             fact["bm25_score"] = -bm25_score
             results.append(fact)
 
-        logger.debug(
-            "FTS5 composite top-k: fts5_query=%r scope_user=%r scope_agent=%r category=%r matched=%d retained=%d bm25=%s",
-            fts5_query,
-            scope_user,
-            scope_agent,
-            category,
-            matched_count,
-            len(rows),
-            [(r["id"], r["bm25_score"]) for r in results[:10]],
-        )
+        logger.debug("FTS5 composite top-k: matched=%d retained=%d", matched_count, len(rows))
 
         return results
 
@@ -670,6 +662,18 @@ class FTS5RetrievalAdapter:
         mode: str,
         filters: dict[str, Any] | None,
     ) -> list[dict[str, Any]]:
+        """Search the derived index for facts visible in ``scopes``.
+
+        Returns ``[]`` only for a genuine miss or an empty/invalid request.
+
+        Raises:
+            sqlite3.DatabaseError: the index cannot answer (locked, corrupt,
+                or schema drift); a locked or drifted index raises the
+                ``sqlite3.OperationalError`` subtype, corruption raises the
+                broader base class. Callers must not present that as
+                "no memory"; DeerMem logs it and falls back to canonical
+                Markdown facts.
+        """
         if not query.strip() or top_k <= 0:
             return []
         if mode not in {"hybrid", "fts5", "lexical"}:
@@ -732,12 +736,16 @@ def create_fts5_retrieval(config: Any) -> FTS5RetrievalAdapter | None:
     ``retrieval_index_path`` when the operator keeps it off a shared volume.
     Corruption recovery below deletes only that index's own files.
     """
-    index_dir = retrieval_index_directory(getattr(config, "storage_path", ""), getattr(config, "retrieval_index_path", ""))
-    if index_dir is None:
-        db_path: str | Path = ":memory:"
-    else:
-        index_dir.mkdir(parents=True, exist_ok=True)
-        db_path = index_dir / "memory-fts5.sqlite3"
+    mode = "relevance ranking" if getattr(config, "retrieval_relevance_enabled", False) else "substring retrieval"
+    try:
+        index_dir = retrieval_index_directory(getattr(config, "storage_path", ""), getattr(config, "retrieval_index_path", ""))
+        if index_dir is not None:
+            index_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        logger.warning("Cannot prepare the SQLite FTS5 index directory (%s). DeerMem will use %s", type(exc).__name__, mode)
+        return None
+
+    db_path: str | Path = ":memory:" if index_dir is None else index_dir / "memory-fts5.sqlite3"
     try:
         return FTS5RetrievalAdapter(db_path)
     except sqlite3.DatabaseError as exc:
@@ -745,17 +753,18 @@ def create_fts5_retrieval(config: Any) -> FTS5RetrievalAdapter | None:
         # of corruption. Extended SQLite codes retain the primary low byte.
         error_code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
         if db_path == ":memory:" or error_code not in {sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB}:
-            logger.warning("SQLite FTS5 is unavailable; DeerMem will use substring retrieval: %s", exc)
+            logger.warning("SQLite FTS5 is unavailable (%s). DeerMem will use %s", type(exc).__name__, mode)
             return None
 
-        logger.warning("Derived memory retrieval index is invalid; recreating it: %s", exc)
+        logger.warning("Derived memory retrieval index is invalid (%s), recreating it", type(exc).__name__)
         try:
             for path in (Path(db_path), Path(f"{db_path}-wal"), Path(f"{db_path}-shm")):
                 path.unlink(missing_ok=True)
             return FTS5RetrievalAdapter(db_path)
         except (OSError, sqlite3.DatabaseError) as retry_exc:
             logger.warning(
-                "SQLite FTS5 index recreation failed; DeerMem will use substring retrieval: %s",
-                retry_exc,
+                "SQLite FTS5 index recreation failed (%s). DeerMem will use %s",
+                type(retry_exc).__name__,
+                mode,
             )
             return None

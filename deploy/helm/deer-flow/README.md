@@ -16,6 +16,15 @@ Kubernetes resources. No existing repo files are modified.
   published chart" below) or built locally (see step 1).
 - An Ingress controller (e.g. ingress-nginx) if you enable `ingress`.
 
+### Upgrading across batch retry migration 0067
+
+Schedule a maintenance window. The default rolling update can overlap
+Gateway versions, allowing an older worker to release a paused follow-up.
+Stop submissions and retries, drain active work and stop all Gateway replicas
+and SDK writers before switching versions. Back up the database and verify
+the first upgraded Gateway before restoring service. Follow the
+[batch worker upgrade and rollback procedure](../../../docs/guide/subagents.md#upgrading-batch-workers).
+
 ## Install the published chart (GHCR)
 
 The chart and all three images are published to GHCR on every `v*` release tag

@@ -424,10 +424,10 @@ class DeerMem(MemoryManager):
                     agent_name=resolved_agent_name,
                     user_id=user_id,
                 )
-            except Exception:
+            except Exception as exc:
                 # Usage is an eviction hint, never canonical memory. A sidecar
                 # write failure must not make memory_search lose its results.
-                logger.warning("Failed to record memory-search access heat", exc_info=True)
+                logger.warning("Failed to record memory-search access heat (%s)", type(exc).__name__)
         return results
 
     def _fts5_search(
@@ -451,13 +451,14 @@ class DeerMem(MemoryManager):
                     scopes=scopes,
                     top_k=top_k,
                     mode="hybrid",
-                    filters={"category": category} if category else None,
+                    filters={"category": category} if category is not None else None,
                 )
                 if callable(search_facts)
                 else []
             )
-        except Exception:
-            logger.exception("Memory retrieval adapter failed; using substring fallback")
+        except Exception as exc:
+            # SQLite parser and adapter errors can quote the search text.
+            logger.warning("Memory retrieval adapter failed (%s), using substring fallback", type(exc).__name__)
             indexed = []
         if indexed:
             return [_compat_document({"facts": [result.get("fact", result)]})["facts"][0] for result in indexed]
@@ -535,8 +536,8 @@ class DeerMem(MemoryManager):
                     continue
                 try:
                     result = rebuild([scope])
-                except Exception:
-                    logger.exception("Failed to lazily rebuild memory retrieval index for scope %r", key)
+                except Exception as exc:
+                    logger.error("Failed to lazily rebuild memory retrieval index (%s)", type(exc).__name__)
                     continue
                 if result.get("supported") and not result.get("fatal"):
                     self._retrieval_warmed_scopes.add(key)
@@ -653,6 +654,9 @@ class DeerMem(MemoryManager):
             return True
         try:
             result = rebuild()
+            if result.get("supported") is False:
+                mode = "relevance ranking" if self._config.retrieval_relevance_enabled else "substring search"
+                logger.info("Memory retrieval is using %s without an index", mode)
             index_ok = not bool(result.get("fatal"))
             failed = int(result.get("failed") or 0)
             if failed and index_ok:
@@ -665,8 +669,8 @@ class DeerMem(MemoryManager):
                     self._retrieval_fully_warmed = True
                     self._retrieval_warmed_scopes.clear()
             return index_ok
-        except Exception:
-            logger.exception("Failed to rebuild memory retrieval index during warm-up")
+        except Exception as exc:
+            logger.error("Failed to rebuild memory retrieval index during warm-up (%s)", type(exc).__name__)
             return False
 
     def reload_memory(

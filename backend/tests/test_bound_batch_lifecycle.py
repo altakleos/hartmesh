@@ -15,7 +15,7 @@ from deerflow.persistence.models.run_event import RunEventRow
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.run.sql import RunRepository
 from deerflow.persistence.subagent_batches.bound import advance_thread_generation
-from deerflow.persistence.subagent_batches.model import SubagentBatchRow
+from deerflow.persistence.subagent_batches.model import SubagentBatchItemRow, SubagentBatchRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.runtime.runs.manager import ConflictError
@@ -139,6 +139,21 @@ async def test_terminal_source_without_success_cancels_checks_together(repo):
     assert not await claim(repo)
     row = await repo.get_batch("batch", user_id="owner")
     assert row["continuation_status"] == row["status"] == "cancelled" and row["counts"]["cancelled"] == 2
+
+
+async def test_only_admitted_run_can_settle_waiting_dependencies_during_claim(repo):
+    await start(repo)
+    (first,) = await items(repo, "first-run")
+    async with repo._sf.begin() as session:
+        await session.execute(update(SubagentBatchItemRow).where(SubagentBatchItemRow.id == first["id"]).values(status="failed", completed_at=datetime.now(UTC), lease_owner=None, lease_expires_at=None))
+
+    assert not await repo.claim_items(now=datetime.now(UTC), lease_owner="ordinary", lease_seconds=120, limit=1)
+    assert not await items(repo, "other-run")
+    assert (await repo.get_batch("batch", user_id="owner"))["counts"]["pending"] == 1
+    assert not await items(repo, "first-run")
+    batch = await repo.get_batch("batch", user_id="owner")
+    assert batch["status"] == "failed" and batch["counts"]["failed"] == 2
+    assert await repo.begin_bound_final("batch", **CTX, run_id="first-run", now=datetime.now(UTC))
 
 
 async def test_replacement_rejects_old_run_keeps_results_and_never_repeats_final(repo):

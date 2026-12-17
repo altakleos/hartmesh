@@ -36,3 +36,15 @@ from changed work. Reauthorize a managed replay against its original owner,
 thread, incarnation and execution grant. Ordinary workers account for tokens on
 each item attempt at its recorded model and time. Managed conversation helpers
 already report usage through the owning run journal.
+
+Ordinary manual retries compare the failed item's private `retry_generation`
+and advance it with the reset. Never infer identity from attempts or timestamps.
+Only a winning reset may invalidate an unadmitted continuation. Recheck the
+parent under the write lock and preserve any pause. Fail waiting descendants
+before committing a final failure or resetting a legacy failed prerequisite.
+Nest the recursive query inside the UPDATE so SQLite opens a transaction
+even when propagation is the first write. Cancellation rolls it back too.
+The caller refreshes the batch after dependency propagation. Preserve a
+pause while a failed item has an unmet prerequisite, even if an independent
+item finishes last. Resume must settle a fully terminal batch before a
+follow-up can start. Bound jobs must supply the verified parent predicate.

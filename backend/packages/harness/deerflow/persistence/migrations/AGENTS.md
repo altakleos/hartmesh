@@ -1,4 +1,9 @@
-Head `0062_user_display_name` adds a nullable `users.display_name` without a
+`0067_batch_item_retry_generation` follows `0066_brief_changed_at`. A nullable
+BIGINT tracks explicit item retries. Drain old writers before upgrading.
+Downgrade refuses paused dependency failures, then drops the column natively
+to preserve edges.
+
+`0062_user_display_name` adds a nullable `users.display_name` without a
 backfill. Downgrade drops the column directly to preserve referencing rows.
 
 `0061_synth_connection_grants` adds an empty personal grant table with cascading
@@ -12,9 +17,8 @@ requires restoring its pre-upgrade snapshot.
 Revision `0059_synths` follows `0058_agent_proposals`. It rewrites agent rows
 and schema in one transaction: on SQLite with foreign keys off, the writer taken
 first, frozen-shape rebuilds and `foreign_key_check` before and after. An
-unexpected shape is refused before any change; entering the revision again is a
-no-op, but a SQLite process that raced the first still fails on Alembic's version
-row and starts on restart. Downgrade refuses while `agent_instances` holds a row.
+unexpected shape aborts before any change. Reapplying is a no-op.
+Downgrade refuses while `agent_instances` holds a row.
 PostgreSQL takes all locks at once or none. Rebuild referenced tables this way.
 
 Revision `0058_agent_proposals` follows `0057_run_cancel_actor_kind`.
@@ -186,7 +190,16 @@ the extra nullable columns and their data remain intact. A regression exercises
 that procedure from the original schema and verifies repository reads/inserts
 and preservation of incarnation data.
 
-**Concurrency safety**: Postgres serialises concurrent Gateway instances with a session-level advisory lock, acquired by polling `pg_try_advisory_lock` so the app engine's `command_timeout` never cuts the wait short. SQLite uses a per-engine `asyncio.Lock` for same-process startup and is best-effort across processes via SQLite's file-level write lock + `PRAGMA busy_timeout`; multi-instance deployments should use Postgres. Column revisions in `versions/` additionally use idempotent helpers (`_helpers.py::safe_add_column`, `safe_drop_column`) so repeated post-baseline changes and retries are no-ops when the change is already present.
+**Concurrency safety**
+
+Postgres polls `pg_try_advisory_lock` to avoid
+`command_timeout` while waiting for the session lock. SQLite uses a per-engine
+`asyncio.Lock` and `busy_timeout`. When upgrading a versioned SQLite database
+below head, Alembic reserves its own writer with `BEGIN IMMEDIATE` before
+reading the revision and holds it through stamping. For upgrades crossing
+0059, suspend enabled foreign keys on that connection before reserving it.
+Compare violations under the lock before migration and after stamping.
+Use Postgres for multiple instances.
 
 **Authoring a new revision**:
 ```bash

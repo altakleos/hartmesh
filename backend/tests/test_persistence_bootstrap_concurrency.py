@@ -8,8 +8,8 @@ We model concurrency at the *async-task* level here (multiple coroutines
 inside one process). SQLite is single-node by deployment, so within-process
 serialisation -- which is what the per-engine ``_SQLITE_LOCKS`` entry
 provides -- is the realistic boundary. Cross-process serialisation falls
-through to SQLite's own write lock + ``PRAGMA busy_timeout`` plus the
-idempotent revision helpers.
+through to SQLite's own write lock + ``PRAGMA busy_timeout``. A separate
+connection simulates a peer committing a versioned upgrade.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
+from alembic import command
 from sqlalchemy.ext.asyncio import create_async_engine
 
 import deerflow.persistence.models  # noqa: F401
@@ -45,6 +46,42 @@ async def _alembic_version(engine) -> str | None:
 async def _runs_columns(engine) -> set[str]:
     async with engine.connect() as conn:
         return await conn.run_sync(lambda c: {col["name"] for col in sa.inspect(c).get_columns("runs")})
+
+
+async def test_versioned_sqlite_upgrade_reads_the_stamp_after_a_peer_commits(tmp_path: Path) -> None:
+    engine = create_async_engine(_url(tmp_path))
+    writer_started = threading.Event()
+
+    def observe_writer(_conn, _cursor, statement, _params, _ctx, _many):
+        if statement.startswith(("ALTER TABLE", "BEGIN IMMEDIATE")):
+            writer_started.set()
+
+    try:
+        await bootstrap_schema(engine, backend="sqlite")
+        config = bootstrap_mod._get_alembic_config(engine)
+        await asyncio.to_thread(command.downgrade, config, "0065_scheduled_task_web_notices")
+        # A peer opens the downgraded file with a fresh SQLite schema cache.
+        await engine.dispose()
+        async with engine.begin() as peer:
+            await peer.exec_driver_sql("BEGIN IMMEDIATE")
+            await peer.exec_driver_sql("ALTER TABLE agent_instances ADD COLUMN brief_changed_at DATETIME")
+            await peer.exec_driver_sql("UPDATE alembic_version SET version_num = '0066_brief_changed_at'")
+            # Alembic runs on its own connection. Hold the peer's DDL and stamp
+            # until Alembic tries to take the writer, as another process could.
+            sa.event.listen(sa.engine.Engine, "before_cursor_execute", observe_writer)
+            try:
+                upgrade = asyncio.create_task(bootstrap_schema(engine, backend="sqlite"))
+                observed = await asyncio.to_thread(writer_started.wait, 10)
+            finally:
+                sa.event.remove(sa.engine.Engine, "before_cursor_execute", observe_writer)
+        await upgrade
+        assert observed
+        assert await _alembic_version(engine) == HEAD
+        async with engine.connect() as connection:
+            columns = await connection.run_sync(lambda sync: sa.inspect(sync).get_columns("subagent_batch_items"))
+            assert "retry_generation" in {column["name"] for column in columns}
+    finally:
+        await engine.dispose()
 
 
 async def test_two_concurrent_bootstrap_callers_converge(tmp_path: Path) -> None:
