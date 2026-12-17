@@ -15,6 +15,8 @@ import remarkMath from "remark-math";
 import type { StreamdownProps } from "streamdown";
 import { visit } from "unist-util-visit";
 
+import { MessageHeading } from "./message-heading";
+
 const katexOptions = {
   output: "html",
   throwOnError: false,
@@ -275,4 +277,7 @@ export const streamdownPluginsWithoutRawHtml = {
 
 // Plugins for reasoning/thinking content — derived from streamdownPlugins but without rehypeRaw,
 // to prevent LLM-hallucinated HTML tags (e.g. <simd>) from being rendered as DOM elements.
-export const reasoningPlugins = streamdownPluginsWithoutRawHtml;
+export const reasoningPlugins = {
+  ...streamdownPluginsWithoutRawHtml,
+  components: { h1: MessageHeading },
+};

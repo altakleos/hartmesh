@@ -78,7 +78,7 @@ async function serveFiles(page: Page, ext = "txt", size = 1000) {
       json:
         state.facts === 200
           ? { ...item, revision: "a".repeat(64) }
-          : { detail: "Unavailable" },
+          : { detail: "Resource or file is unavailable" },
     }),
   );
   await page.route("**/api/files/" + name + "*", (r) => {
@@ -167,6 +167,30 @@ test.describe("Personal files", { tag: "@workspace-smoke" }, () => {
     await expect(page.getByText("This file is no longer here.")).toHaveCount(0);
     await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
     state.own = "ready";
+    await pressControl(page, page.getByRole("button", { name: "Try again" }));
+    await expect(page.getByText("Sample responses")).toBeVisible();
+  });
+  test("an unrecognized selection 404 leaves the file available to retry", async ({
+    page,
+  }) => {
+    const { state, open } = await serveFiles(page);
+    state.limited = true;
+    await open();
+    await page.route(
+      "**/api/file-browser/v1/personal/selection?**",
+      (r) =>
+        r.fulfill({
+          status: 404,
+          contentType: "text/html",
+          body: "<h1>Unknown route</h1>",
+        }),
+      { times: 1 },
+    );
+    await page.reload();
+    await expect(
+      page.getByText("The file details could not be loaded."),
+    ).toBeVisible();
+    await expect(page.getByText("This file is no longer here.")).toHaveCount(0);
     await pressControl(page, page.getByRole("button", { name: "Try again" }));
     await expect(page.getByText("Sample responses")).toBeVisible();
   });
