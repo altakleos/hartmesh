@@ -1910,3 +1910,36 @@ for (const outage of [true, false])
     expect(expired).toBe(1);
     expect(renewed).toBe(true);
   });
+test("assignment recovery never offers a withdrawal retry on a new draft @phone", async ({
+  page,
+}) => {
+  const { records } = await prepareAssignments(page);
+  const commands: unknown[] = [];
+  await page.route("**/work/*/commands", async (r) => {
+    commands.push(r.request().postDataJSON());
+    if (commands.length === 1) return r.abort();
+    await r.fulfill({ json: { ...records[0], status: "cancelled" } });
+  });
+  await page.goto(assignmentList);
+  const create = actButton(page, "New assignment");
+  await enter(page, create);
+  const field = page.getByLabel("What should be done?");
+  await field.fill("Check the new inventory");
+  await page.goBack();
+  await enter(page, page.locator("[data-assignment-row]").first());
+  await enter(page, actButton(page, "Withdraw…"));
+  await enter(page, actButton(page, "Withdraw"));
+  const retry = actButton(page, "Retry same request");
+  await expect(retry).toBeEnabled();
+  await page.goBack();
+  await expect(page.locator("[data-assignment-row]").first()).toBeVisible();
+  await expect(create).toHaveCount(0);
+  await expect(field).toHaveCount(0);
+  expect(commands).toHaveLength(1);
+  await enter(page, retry);
+  await expect.poll(() => commands.length).toBe(2);
+  expect(commands[1]).toEqual(commands[0]);
+  await page.goto(assignmentList);
+  await enter(page, create);
+  await expect(field).toHaveValue("Check the new inventory");
+});

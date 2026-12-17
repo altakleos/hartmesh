@@ -151,9 +151,19 @@ function WorkControls({
   const detailPane = useRef<HTMLDivElement>(null);
   const listPosition = useRef<{ id?: string; top: number } | null>(null);
   const focusedView = useRef<string | null>(null);
-  const creating = view === "new";
+  const [pending, setPending] = useState<Pending | null>(null);
+  // Back and Forward can revisit a form while a different action is unconfirmed.
+  // Only the form that issued a submission may offer that submission again.
+  const canOpenNew = !pending || pending.kind === "delegate";
+  const creating = view === "new" && canOpenNew;
   const [newFormParent, setNewFormParent] = useState<string | null>(null);
-  const editing = view === "edit" && manage;
+  const editing =
+    view === "edit" &&
+    manage &&
+    (!pending ||
+      (pending.kind === "command" &&
+        pending.body.action === "edit" &&
+        pending.work === initialWork));
   const selected =
     initialWork && /^[0-9a-f]{32}$/.test(initialWork) ? initialWork : null;
 
@@ -212,7 +222,6 @@ function WorkControls({
     statement: string;
     source: string;
   }>();
-  const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -585,7 +594,7 @@ function WorkControls({
               loading={records.isPending}
               failed={!records.data}
               retry={() => void records.refetch()}
-              canCreate={collaborate}
+              canCreate={collaborate && canOpenNew}
               creationRefusal={creationRefusal}
               create={() => create()}
               selected={selected}
