@@ -5,10 +5,12 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import select, update
+from support.subagent_batches import RetrySession
 from test_batch_dependencies import create, finish
 from test_batch_dependencies import repo as _repo_fixture
 
 from deerflow.persistence.extension_leases.model import ExtensionExecutionLeaseRow
+from deerflow.persistence.subagent_batches import SubagentBatchRepository
 from deerflow.persistence.subagent_batches.model import SubagentBatchItemRow, SubagentBatchRow
 from deerflow.subagents.batch_runtime import BATCH_CONTINUATION_NAMESPACE
 
@@ -77,6 +79,39 @@ async def test_held_worker_and_controls_cannot_change_a_scoped_batch(repo):
     assert await snapshot(repo, "changed") == before
     assert await repo.cancel_batch("changed", user_id="owner", teardown=True)
     assert (await repo.get_batch("changed", user_id="owner"))["status"] == "cancelled"
+
+
+@pytest.mark.parametrize("repo", ["sqlite"], indirect=True)
+@pytest.mark.parametrize(
+    "parent,item_change",
+    [
+        ({"execution_spec": {"scope": KNOWN}}, None),
+        ({"execution_spec": {"scope": None}}, None),
+        ({"user_id": "different"}, None),
+        (None, {"cancel_requested_at": NOW}),
+        (None, {"lease_owner": "other", "lease_expires_at": NOW + timedelta(minutes=2)}),
+    ],
+    ids=["managed", "unknown", "owner", "cancellation", "lease"],
+)
+async def test_retry_loses_authority_after_item_read(repo, parent, item_change):
+    await create(repo, [{"key": "a", "prompt": "Read A"}], continuation={"prompt": "Summarize"})
+    (item,) = await repo.claim_items(now=NOW, lease_owner="worker", lease_seconds=60, limit=1)
+    assert await finish(repo, item, succeeded=False)
+    assert await repo.claim_continuations(now=NOW, lease_owner="follow-up", lease_seconds=60)
+    before = None
+
+    async def transfer():
+        nonlocal before
+        if parent:
+            await change(repo, "batch", **parent)
+        else:
+            async with repo._sf.begin() as session:
+                await session.execute(update(SubagentBatchItemRow).where(SubagentBatchItemRow.id == item["id"]).values(**item_change))
+        before = await snapshot(repo, "batch")
+
+    racing = SubagentBatchRepository(lambda: RetrySession(repo._sf(), after_read=transfer))
+    assert await racing.retry_item("batch", item["id"], user_id="owner") is None
+    assert before is not None and await snapshot(repo, "batch") == before
 
 
 async def test_unavailable_scope_settlement_is_atomic_idempotent_and_rechecks_each_candidate(repo):

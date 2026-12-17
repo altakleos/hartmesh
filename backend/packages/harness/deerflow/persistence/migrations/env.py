@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import Counter
 from logging.config import fileConfig
 
 from alembic import context
@@ -80,6 +81,26 @@ def do_run_migrations(connection):
         context.run_migrations()
 
 
+def _sqlite_upgrade(connection, observed_revision):
+    # Only the dedicated migration connection may suspend enforcement. SQLite
+    # ignores that switch inside a transaction, and 0059 rebuilds referenced
+    # tables. The preliminary version only informs connection setup. Alembic
+    # reads the committed stamp again under the writer before choosing steps.
+    rebuild = connection.exec_driver_sql("PRAGMA foreign_keys").scalar() and any(step.revision == "0059_synths" for step in context.script.iterate_revisions("head", observed_revision))
+    if rebuild:
+        connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+    connection.exec_driver_sql("BEGIN IMMEDIATE")
+
+    def violations():
+        # Like 0059, tolerate existing damage and rowid changes during copies.
+        return Counter((child, parent) for child, _row, parent, _key in connection.exec_driver_sql("PRAGMA foreign_key_check"))
+
+    before = violations() if rebuild else None
+    do_run_migrations(connection)
+    if before is not None and violations() - before:
+        raise RuntimeError("SQLite upgrade left new dangling references")
+
+
 async def run_migrations_online() -> None:
     url = config.get_main_option("sqlalchemy.url")
     # When a custom Postgres schema is configured, pin the alembic-spawned
@@ -125,7 +146,11 @@ async def run_migrations_online() -> None:
 
     try:
         async with connectable.connect() as connection:
-            await connection.run_sync(do_run_migrations)
+            if observed_revision := config.attributes.get("sqlite_upgrade_from"):
+                async with connection.begin():
+                    await connection.run_sync(_sqlite_upgrade, observed_revision)
+            else:
+                await connection.run_sync(do_run_migrations)
     finally:
         # A refused strict-policy downgrade must not retain an idle client
         # after the migration worker's event loop exits.

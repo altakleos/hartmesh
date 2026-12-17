@@ -19,7 +19,7 @@ from pydantic import PrivateAttr
 # ABC contract -- the ONE allowed `from deerflow` import in this backend folder.
 from deerflow.agents.memory.manager import MemoryManager, MemoryManagerError, MemoryReadError
 
-from .client import Mem0APIError, Mem0Client
+from .client import Mem0APIError, Mem0Client, Mem0ResponseError
 from .config import Mem0Config
 from .message_filtering import extract_message_text, filter_messages_for_memory
 
@@ -52,14 +52,14 @@ def _build_filters(
     return {"AND": parts}
 
 
-def _record_error(record: dict[str, Any], message: str) -> Mem0APIError:
-    """Identify a bad record without echoing field values or arbitrary IDs."""
-    record_id = record.get("id")
-    # IDs arrive from the remote service too. Keep diagnostics bounded and
-    # single-line; do not stringify containers or truncate into a different ID.
-    if not isinstance(record_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", record_id) is None:
-        record_id = "<unavailable>"
-    return Mem0APIError(f"{message} (record id={record_id})")
+class _InvalidRecord(Mem0ResponseError):
+    """Keep a bounded record reference separate from arbitrary backend errors."""
+
+    def __init__(self, record: dict[str, Any], message: str) -> None:
+        record_id = record.get("id")
+        # Never stringify containers or truncate into a different ID.
+        self.record_id = record_id if type(record_id) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", record_id) else "<unavailable>"
+        super().__init__(f"{message} (record id={self.record_id})")
 
 
 def _deduplicate_context_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -73,7 +73,7 @@ def _deduplicate_context_records(records: list[dict[str, Any]]) -> list[dict[str
                 continue
             seen.add(record_id)
         except TypeError:
-            raise _record_error(record, "mem0 memory field id must be a scalar") from None
+            raise _InvalidRecord(record, "mem0 memory field id must be a scalar") from None
         unique.append(record)
     return unique
 
@@ -86,21 +86,21 @@ def _to_fact(record: dict[str, Any]) -> dict[str, Any]:
     if categories is None:
         categories = []
     if not isinstance(categories, list) or any(not isinstance(category, str) for category in categories):
-        raise _record_error(record, "mem0 memory field categories must be a list of strings")
+        raise _InvalidRecord(record, "mem0 memory field categories must be a list of strings")
     metadata = record.get("metadata")
     if metadata is None:
         metadata = {}
     if not isinstance(metadata, dict):
-        raise _record_error(record, "mem0 memory field metadata must be an object")
+        raise _InvalidRecord(record, "mem0 memory field metadata must be an object")
     score = record.get("score")
     try:
         confidence = float(0.0 if score is None or score == "" else score)
     except (TypeError, ValueError, OverflowError):
         # Remote field values can contain private data; do not echo the value
         # or retain the conversion exception in the user-visible error chain.
-        raise _record_error(record, "mem0 memory field score must be a finite number") from None
+        raise _InvalidRecord(record, "mem0 memory field score must be a finite number") from None
     if not isfinite(confidence):
-        raise _record_error(record, "mem0 memory field score must be a finite number")
+        raise _InvalidRecord(record, "mem0 memory field score must be a finite number")
     return {
         "id": str(record.get("id", "")),
         "content": str(record.get("memory", "")),
@@ -167,8 +167,11 @@ class Mem0Manager(MemoryManager):
             return fn()
         except Mem0APIError as e:
             if self._config.read_policy == "fail_open":
-                logger.warning("mem0 read failed (%s); continuing without memory", e)
+                diagnostic = e if isinstance(e, Mem0ResponseError) else type(e).__name__
+                logger.warning("mem0 read failed (%s); continuing without memory", diagnostic)
                 return fallback
+            if isinstance(e, _InvalidRecord):
+                logger.error("mem0 read failed (record id=%s)", e.record_id)
             raise MemoryReadError(f"mem0 read failed: {e}") from e
 
     def _write_or_drop(self, fn: Any) -> None:

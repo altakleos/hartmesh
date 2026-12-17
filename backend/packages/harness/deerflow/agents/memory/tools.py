@@ -91,7 +91,7 @@ def memory_search_tool(
         )
         return json.dumps({"results": results, "count": len(results)}, ensure_ascii=False)
     except Exception as exc:
-        logger.exception("memory_search_tool failed")
+        logger.error("memory_search_tool failed (%s)", type(exc).__name__)
         return json.dumps({"error": str(exc)})
 
 

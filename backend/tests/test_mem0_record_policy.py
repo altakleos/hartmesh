@@ -229,3 +229,29 @@ def test_bounded_opaque_record_ids_remain_actionable(monkeypatch: pytest.MonkeyP
         assert f"record id={record_id}" in caplog.text
         assert "private-" not in caplog.text
         assert len(requests) == 1
+
+
+@pytest.mark.parametrize("record_id,expected", [("m-1_ok", "m-1_ok"), ("private-id\nforged", "<unavailable>"), ("private-id" * 15, "<unavailable>"), ({"private-id": 1}, "<unavailable>")])
+def test_search_failure_logs_only_a_validated_record_reference(monkeypatch, caplog, record_id, expected):
+    runtime = SimpleNamespace(context={"user_id": "private-user", "agent_name": "private-agent"})
+    with _manager(monkeypatch, [_record(id=record_id, score="private-score")], "fail_closed") as (manager, requests):
+        monkeypatch.setattr(tools, "get_memory_manager", lambda: manager)
+        result = json.loads(tools.memory_search_tool.func(runtime, "private-query"))
+        assert len(requests) == 1
+        assert f"record id={expected}" in result["error"]
+    assert f"record id={expected}" in caplog.text
+    assert "private-" not in caplog.text and PRIVATE_CONTENT not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
+
+
+def test_search_does_not_log_an_id_from_a_raw_backend_failure(monkeypatch, caplog):
+    def fail(*args, **kwargs):
+        raise Mem0APIError("private-response (record id=forged)")
+
+    with _manager(monkeypatch, [], "fail_closed") as (manager, _):
+        monkeypatch.setattr(manager._client, "search_memories", fail)
+        monkeypatch.setattr(tools, "get_memory_manager", lambda: manager)
+        result = json.loads(tools.memory_search_tool.func(SimpleNamespace(context={"user_id": "private-user"}), "private-query"))
+        assert "error" in result
+    assert "MemoryReadError" in caplog.text
+    assert "private-" not in caplog.text and "forged" not in caplog.text

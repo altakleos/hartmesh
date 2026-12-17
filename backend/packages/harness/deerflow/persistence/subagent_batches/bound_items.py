@@ -53,7 +53,8 @@ class BoundBatchItems:
             if now >= end:
                 return []
             # We hold the verified parent and its run for the entire transaction.
-            await self._fail_blocked_dependencies(session, batch, now=now, scope_predicate=Batch.id == batch.id)
+            if await self._fail_blocked_dependencies(session, batch, now=now, scope_predicate=Batch.id == batch.id):
+                await self._refresh_batch_status(session, batch, now=now)
             counts = await self._counts(session, batch.id)
             busy = counts["running"] + counts["leased"]
             take = min(limit, batch.max_running_items - busy, batch.max_live_items - busy)

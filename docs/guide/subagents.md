@@ -412,9 +412,18 @@ Snapshots preserve whole excerpts, not freshly fetched provider content. They in
 
 Explicitly enabled nested `task` delegation propagates omitted opaque source IDs in its captured artifact. Each outer report filters and deduplicates those IDs, and independently captured evidence can restore an omitted source. The durable snapshot publishes only the final count. Legacy task artifacts without omission IDs cannot reconstruct earlier forwarding losses; unknown prose citations are not treated as captured evidence.
 
-If an item's final lease expires after exhausting the retry budget, the batch reaches a terminal state once all items are terminal: `failed` when none succeeded, or `completed` when at least one succeeded. The item remains `failed` in both cases so partial results stay visible.
+If an item's final lease expires after exhausting the retry budget, the item remains `failed` so partial results stay visible. Once all items are terminal, the batch normally ends as `failed` when none succeeded or `completed` when at least one succeeded.
 
 Paused batches also reconcile expired attempts after a worker exits. Retryable items remain queued without starting new work until you explicitly resume the batch; exhausted attempts become failed and can be retried individually.
+
+If two retry requests read the same failed attempt, only one can restart it.
+The other returns HTTP 409 even if the new attempt has already failed again.
+The retry endpoint has no client idempotency key. Check the latest result
+before resending a request because a new request can retry a later failure.
+Retrying a failed prerequisite leaves blocked dependents failed. Retry each
+one you still want to run in dependency order. When a failed prerequisite
+blocks work in a paused batch, the batch stays paused even if every item
+is now terminal. Resume to run any retries or allow a requested follow-up.
 
 Direct `create_deerflow_agent(...)` integrations can own the same boundary explicitly instead of relying on Gateway startup. Construct one `SubagentRuntime` and share it across every graph in that application; its `max_running`, ordinary per-run total, bound `task` tool, and optional durable-batch tools then use the same caller-owned snapshot and execution controller. A runtime with a batch repository owns a worker and must be started before graph construction and stopped during application shutdown:
 
@@ -449,6 +458,32 @@ When Gateway workers share file storage, concurrent managed-subagent creates for
 Native workers support per-subagent `thinking_enabled` and `reasoning_effort` through YAML configuration and the managed-subagent API. Unconfigured workers keep the existing thinking-off request; the selected model's required-thinking policy, supported effort values and aliases still apply. These settings do not inherit the lead agent's thinking preferences.
 
 For example, independent read-only research can run concurrently when the wall-clock savings outweigh duplicated discovery and synthesis cost, while a repository refactor with shared files and sequential test feedback remains with the lead agent. When `max_concurrent_subagents` is `1`, parallel and multi-batch routing guidance is disabled; delegation remains available only for material specialist or context-isolation benefit.
+
+### Upgrading batch workers
+
+Use a maintenance window when crossing `0067_batch_item_retry_generation`.
+An older worker can release a paused follow-up when a sibling finishes.
+An older retry handler can also bypass the new generation check.
+
+1. Stop submissions and control requests, including retries. Drain active
+   work and stop every Gateway and SDK writer using the database. Verify
+   that no old workers remain, including workers polling for follow-ups.
+2. Back up the database. Start one upgraded Gateway and verify the migration
+   succeeded. Check that paused batches remain paused.
+3. Start the remaining writers on the same version before restoring traffic.
+   The default Helm rolling update allows overlap, so drain the old replicas
+   separately before starting the upgrade.
+
+For rollback, drain all writers again. Returning to `0066_brief_changed_at`
+removes retry counters and keeps dependency links. Migration 0067 refuses
+rollback if a paused batch has a failed item with an unmet prerequisite.
+An older Gateway could leave the batch queued forever on resume. Keep the
+current version until the owner chooses to resume or cancel. Let any requested
+work finish and drain all writers again before retrying the downgrade.
+
+On SQLite with foreign keys enabled, the older downgrade from 0066 to
+0065 can delete synth connection grants when it rebuilds the instance
+table. To return to 0065, restore a verified backup from that version.
 
 ## Tool restrictions
 

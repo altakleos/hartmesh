@@ -80,13 +80,24 @@ class MemoryFactRevisionConflict(MemoryRevisionConflict):
 
 
 class RetrievalPort(Protocol):
-    """Storage-facing adapter implemented by the independent retrieval module."""
+    """Storage-facing adapter implemented by the independent retrieval module.
+
+    Return ``[]`` for an empty or invalid request or a genuine miss.
+    When the derived index cannot answer -- locked, corrupt, or its
+    schema drifted from this adapter -- raise ``sqlite3.DatabaseError`` so
+    the caller can log the outage and fall back to canonical Markdown facts.
+    Locked or drifted indexes raise the ``sqlite3.OperationalError`` subtype;
+    a corrupt file ("file is not a database") raises the broader base class.
+    An index failure must never be reported as "no matching memory".
+    """
 
     def upsert(self, fact: dict[str, Any], *, scope: dict[str, str | None], path: str) -> None: ...
 
     def remove(self, fact_id: str, *, scope: dict[str, str | None]) -> None: ...
 
-    def search(self, query: str, *, scopes: list[dict[str, str | None]], top_k: int, mode: str, filters: dict[str, Any] | None) -> list[dict[str, Any]]: ...
+    def search(self, query: str, *, scopes: list[dict[str, str | None]], top_k: int, mode: str, filters: dict[str, Any] | None) -> list[dict[str, Any]]:
+        """Return matches, or raise ``sqlite3.DatabaseError`` if the index is unavailable."""
+        ...
 
     def clear(self, *, scopes: list[dict[str, str | None]] | None = None) -> None: ...
 
@@ -546,8 +557,8 @@ def _process_file_lock(lock_path: Path, timeout_seconds: float) -> Iterator[None
                     import fcntl
 
                     fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-            except OSError:
-                logger.warning("Failed to release memory scope lock %s", lock_path)
+            except OSError as exc:
+                logger.warning("Failed to release memory scope lock (%s)", type(exc).__name__)
         if handle is not None:
             handle.close()
 
@@ -680,11 +691,11 @@ class FileMemoryStorage(MemoryStorage):
             return expected_type()
         try:
             value = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            logger.warning("Ignoring malformed DeerMem sidecar %s", path, exc_info=True)
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.warning("Ignoring malformed DeerMem sidecar (%s)", type(exc).__name__)
             return expected_type()
         if not isinstance(value, expected_type):
-            logger.warning("Ignoring DeerMem sidecar with invalid root type: %s", path)
+            logger.warning("Ignoring DeerMem sidecar with invalid root type")
             return expected_type()
         return value
 
@@ -1070,9 +1081,9 @@ class FileMemoryStorage(MemoryStorage):
                     self._retrieval.upsert(copy.deepcopy(value), scope=scope, path=fact_path or "")
                 else:
                     self._retrieval.remove(str(value), scope=scope)
-            except Exception:
+            except Exception as exc:
                 failed = True
-                logger.exception("Retrieval notification failed for %s", value)
+                logger.error("Retrieval notification failed (%s). Marking the index for refresh", type(exc).__name__)
         # Decided under _cache_lock together with the generation reads, so a
         # rebuild publishing concurrently is either seen here or sees the result.
         with self._cache_lock:
@@ -2103,8 +2114,8 @@ class FileMemoryStorage(MemoryStorage):
                     # fail a search the index can answer. Serve it as is and keep the
                     # recorded signature so the next search compares again; a dirty
                     # mark would send the rebuild into the same failing read.
-                    logger.warning("Memory retrieval freshness check skipped for user %r agent %r; serving the local index: %s", user_id, agent_name, exc)
-                    logger.debug("Memory retrieval freshness check failure", exc_info=exc)
+                    logger.warning("Memory retrieval freshness check skipped (%s), serving the local index", type(exc).__name__)
+                    logger.debug("Memory retrieval will retry the freshness check on the next search")
                     continue
                 if synced[key] != live_signature:
                     dirty.add(key)
@@ -2190,8 +2201,8 @@ class FileMemoryStorage(MemoryStorage):
                     if manifest_path is not None:
                         synced_signatures.setdefault(self._cache_key(expected_agent, user_id=original_user), manifest_signatures[manifest_path])
                     records.append((fact, _scope_dict(original_user, expected_agent), str(path)))
-                except Exception:
-                    logger.exception("Failed to rebuild retrieval index for %s", path)
+                except Exception as exc:
+                    logger.error("Skipping unreadable fact during retrieval index rebuild (%s)", type(exc).__name__)
                     failed += 1
         else:
             for scope in scopes:
@@ -2206,8 +2217,8 @@ class FileMemoryStorage(MemoryStorage):
                 for fact in self.load(**kwargs).get("facts", []):
                     try:
                         records.append((fact, _scope_dict(kwargs.get("user_id"), agent_name), str(fact_file_path(memory_path, fact["id"], agent_name=agent_name))))
-                    except Exception:
-                        logger.exception("Failed to rebuild retrieval index for fact %s", fact.get("id"))
+                    except Exception as exc:
+                        logger.error("Skipping invalid fact during scoped retrieval index rebuild (%s)", type(exc).__name__)
                         failed += 1
 
         requested_keys = None if scopes is None else {self._cache_key(self._scope_kwargs(scope).get("agent_name"), user_id=self._scope_kwargs(scope).get("user_id")) for scope in scopes}
@@ -2262,8 +2273,8 @@ class FileMemoryStorage(MemoryStorage):
                     bulk_rebuild(records, scopes=scopes)
                     indexed = len(records)
                     mark_synced()
-                except Exception:
-                    logger.exception("Failed to atomically rebuild retrieval index")
+                except Exception as exc:
+                    logger.error("Failed to atomically rebuild retrieval index (%s)", type(exc).__name__)
                     failed += len(records) or 1
                     forget_synced()
                     return {"supported": True, "indexed": indexed, "failed": failed, "fatal": True}
@@ -2275,8 +2286,8 @@ class FileMemoryStorage(MemoryStorage):
                     try:
                         self.notify_fact_upsert(fact, path=path)
                         indexed += 1
-                    except Exception:
-                        logger.exception("Failed to rebuild retrieval index for fact %s", fact.get("id"))
+                    except Exception as exc:
+                        logger.error("Failed to index a fact during retrieval rebuild (%s)", type(exc).__name__)
                         failed += 1
                 if failed == 0:
                     mark_synced()

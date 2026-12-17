@@ -17,17 +17,21 @@ class Mem0APIError(RuntimeError):
     """Any mem0 transport, HTTP, or response-format failure."""
 
 
-class Mem0AuthError(Mem0APIError):
+class Mem0ResponseError(Mem0APIError):
+    """A locally constructed diagnostic without response bodies or transport details."""
+
+
+class Mem0AuthError(Mem0ResponseError):
     """401 -- missing or invalid API key."""
 
 
 def _memory_results(payload: dict[str, Any], *, context: str) -> list[dict[str, Any]]:
     results = payload.get("results", [])
     if not isinstance(results, list):
-        raise Mem0APIError(f"mem0 {context} response results must be a list of objects; got {type(results).__name__}")
+        raise Mem0ResponseError(f"mem0 {context} response results must be a list of objects; got {type(results).__name__}")
     for index, record in enumerate(results):
         if not isinstance(record, dict):
-            raise Mem0APIError(f"mem0 {context} response results[{index}] must be an object; got {type(record).__name__}")
+            raise Mem0ResponseError(f"mem0 {context} response results[{index}] must be an object; got {type(record).__name__}")
     return results
 
 
@@ -61,15 +65,15 @@ class Mem0Client:
         if resp.status_code == 401:
             raise Mem0AuthError("mem0 authentication failed (check the API key)")
         if resp.status_code >= 400:
-            raise Mem0APIError(f"mem0 {context} -> {resp.status_code}: {resp.text[:200]}")
+            raise Mem0ResponseError(f"mem0 {context} -> {resp.status_code}")
         if not resp.content:
             return {}
         try:
             payload = resp.json()
         except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as e:
-            raise Mem0APIError(f"mem0 {context} returned malformed JSON: {e}") from e
+            raise Mem0ResponseError(f"mem0 {context} returned malformed JSON: {e}") from e
         if not isinstance(payload, dict):
-            raise Mem0APIError(f"mem0 {context} returned a non-object JSON payload")
+            raise Mem0ResponseError(f"mem0 {context} returned a non-object JSON payload")
         return payload
 
     def add_memories(

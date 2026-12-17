@@ -312,6 +312,7 @@ async def _run_lifespan_with_memory_flush(
     enabled: bool,
     flush_return: bool | Exception,
     shutdown_events: list[str] | None = None,
+    manager_error: Exception | None = None,
 ) -> MagicMock:
     """Drive lifespan with a spied memory manager.shutdown_flush.
 
@@ -367,7 +368,7 @@ async def _run_lifespan_with_memory_flush(
         patch("app.gateway.app.auth.close_oidc_service", close_oidc_service),
         patch("app.channels.service.start_channel_service", side_effect=fake_start),
         patch("app.channels.service.stop_channel_service", stop_channel_service),
-        patch("deerflow.agents.memory.get_memory_manager", return_value=manager),
+        patch("deerflow.agents.memory.get_memory_manager", return_value=manager, side_effect=manager_error),
         patch("deerflow.extensions.notify.suspend_extension_system_observations", suspend_system_observations),
     ):
         async with lifespan(app):
@@ -419,11 +420,63 @@ def test_lifespan_skips_memory_flush_when_disabled() -> None:
     manager.shutdown_flush.assert_not_called()
 
 
-def test_lifespan_closes_memory_manager_when_flush_raises() -> None:
+def test_lifespan_closes_memory_manager_when_flush_raises(caplog) -> None:
     """Derived retrieval resources are released even when queue drain fails."""
     manager = asyncio.run(_run_lifespan_with_memory_flush(enabled=True, flush_return=RuntimeError("flush failed")))
     manager.shutdown_flush.assert_called_once_with(5.0)
     manager.close.assert_called_once_with()
+    assert "Failed to flush memory queue" in caplog.text and "RuntimeError" in caplog.text
+    assert "flush failed" not in caplog.text
+
+
+def test_lifespan_omits_adapter_creation_details_across_memory_hooks(caplog) -> None:
+    error = PermissionError("fixture-adapter-path")
+    manager = asyncio.run(_run_lifespan_with_memory_flush(enabled=True, flush_return=True, manager_error=error))
+    manager.shutdown_flush.assert_not_called()
+    for event, level in (
+        ("retrieval index rebuild skipped", logging.WARNING),
+        ("tiktoken warm-up skipped", logging.WARNING),
+        ("Failed to flush memory queue", logging.ERROR),
+    ):
+        assert any(r.levelno == level and event in r.message and "PermissionError" in r.message and r.exc_info is None for r in caplog.records)
+    assert str(error) not in caplog.text
+
+
+def test_background_retrieval_failure_omits_exception_detail(caplog) -> None:
+    from app.gateway.app import _warm_memory_retrieval
+
+    manager = MagicMock()
+    manager.warm_retrieval.side_effect = RuntimeError("fixture-retrieval-detail")
+    asyncio.run(_warm_memory_retrieval(manager))
+    assert any(r.levelno == logging.WARNING and "retrieval index rebuild skipped" in r.message and "RuntimeError" in r.message and r.exc_info is None for r in caplog.records)
+    assert "fixture-retrieval-detail" not in caplog.text
+
+
+@pytest.mark.parametrize("relevance", [False, True])
+def test_background_retrieval_without_an_index_reports_the_search_mode(tmp_path, caplog, relevance) -> None:
+    from app.gateway.app import _warm_memory_retrieval
+    from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
+
+    manager = DeerMem(backend_config={"storage_path": str(tmp_path), "retrieval_adapter": "", "token_counting": "char", "retrieval_relevance_enabled": relevance})
+    try:
+        with caplog.at_level(logging.INFO):
+            asyncio.run(_warm_memory_retrieval(manager))
+        assert ("relevance ranking" if relevance else "substring search") in caplog.text
+        assert "index rebuilt" not in caplog.text
+    finally:
+        manager.close()
+
+
+def test_memory_close_failure_omits_adapter_details(caplog) -> None:
+    from app.gateway.app import _shutdown_memory_backend
+
+    manager = MagicMock()
+    manager.close.side_effect = OSError("fixture-index-path")
+    memory = SimpleNamespace(enabled=True, shutdown_flush_timeout_seconds=5.0)
+    with patch("app.gateway.app.get_app_config", return_value=SimpleNamespace(memory=memory)), patch("deerflow.agents.memory.get_memory_manager", return_value=manager):
+        asyncio.run(_shutdown_memory_backend(retrieval_warm_finished=True))
+    assert any(r.levelno == logging.ERROR and "close memory backend" in r.message and "OSError" in r.message and r.exc_info is None for r in caplog.records)
+    assert "fixture-index-path" not in caplog.text
 
 
 # ── startup warm-up log accuracy ────────────────────────────────────────────

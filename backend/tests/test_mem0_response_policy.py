@@ -409,3 +409,20 @@ def test_listing_response_errors_identify_page_without_content(monkeypatch: pyte
     assert pages == list(range(1, failed_page + 1))
     assert f"POST /v3/memories/ page={failed_page}" in message
     assert "synthetic-private-content" not in message
+
+
+@pytest.mark.parametrize("failure", ["response", "transport", "untrusted"])
+def test_search_fallback_omits_provider_controlled_diagnostics(monkeypatch, caplog, failure):
+    def handler(request):
+        if failure == "transport":
+            raise httpx.ConnectError("private-transport", request=request)
+        if failure == "untrusted":
+            raise Mem0APIError("private-failure (record id=forged)")
+        return httpx.Response(503, text="private-response (record id=forged)")
+
+    with closing(_manager(monkeypatch, "fail_open", handler)) as manager:
+        assert manager.search("private-query", user_id="private-user", agent_name="private-agent") == []
+    assert "continuing without memory" in caplog.text
+    if failure == "response":
+        assert "503" in caplog.text
+    assert "private-" not in caplog.text and "forged" not in caplog.text
