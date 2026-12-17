@@ -12,10 +12,7 @@ import {
   LoadingAttention,
   closedLabel,
 } from "@/components/workspace/attention/inbox";
-import {
-  AssignmentRefresh,
-  unavailable as accessLost,
-} from "@/components/workspace/instances/assignment-refresh";
+import { AssignmentRefresh } from "@/components/workspace/instances/assignment-refresh";
 import { WorkPanel } from "@/components/workspace/instances/work-panel";
 import {
   WorkspaceBody,
@@ -27,6 +24,7 @@ import { agentBlock, hasCeiling } from "@/core/agent-instances/presentation";
 import { getSynth, getSynthDefinition } from "@/core/agent-instances/synths";
 import type { WorkPolicy } from "@/core/agents/types";
 import { getInput, listInput } from "@/core/attention/api";
+import { readAccessible } from "@/core/attention/read";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useAgentInstances, useDocumentTitle } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
@@ -50,10 +48,14 @@ function useDestination(
     queryKey: ["attention-entry", ...person, request, work],
     enabled: enabled && !!(request ?? work),
     staleTime: Infinity,
-    queryFn: async ({ signal }) =>
-      request
-        ? getInput(request, signal)
-        : ((await listInput("all", 0, work, signal)).requests[0] ?? null),
+    queryFn: ({ signal }) =>
+      readAccessible(
+        request
+          ? getInput(request, signal)
+          : listInput("all", 0, work, signal).then(
+              (result) => result.requests[0] ?? null,
+            ),
+      ),
   });
   const row = entry.data;
   const id = row?.instance_id;
@@ -62,7 +64,7 @@ function useDestination(
     ...read,
     queryKey: key,
     enabled: !!id,
-    queryFn: ({ signal }) => getSynth(id!, signal),
+    queryFn: ({ signal }) => readAccessible(getSynth(id!, signal)),
     refetchInterval: 30000,
   });
   const detail = useQuery({
@@ -76,7 +78,7 @@ function useDestination(
       row?.work_id,
     ],
     enabled: !!synth.data,
-    queryFn: ({ signal }) => getWork(id!, row!.work_id, signal),
+    queryFn: ({ signal }) => readAccessible(getWork(id!, row!.work_id, signal)),
   });
   const definition = useQuery({
     ...read,
@@ -93,7 +95,7 @@ function useDestination(
   });
   const reads = [entry, synth, detail];
   const failure = reads.find((q) => q.isLoadingError);
-  const missing = row === null || reads.some((q) => accessLost(q.error));
+  const missing = reads.some((q) => q.data === null);
   return {
     row,
     missing,

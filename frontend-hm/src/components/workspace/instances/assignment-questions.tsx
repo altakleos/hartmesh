@@ -16,6 +16,7 @@ import {
   type InputRequest,
   type InputResponse,
 } from "@/core/attention/api";
+import { readAccessible } from "@/core/attention/read";
 import { useI18n } from "@/core/i18n/hooks";
 import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
 
@@ -27,7 +28,7 @@ export function useAssignmentQuestion(
 ) {
   return useQuery({
     queryKey: [...queryKey, "assignment-question", requestId],
-    queryFn: ({ signal }) => getInput(requestId!, signal),
+    queryFn: ({ signal }) => readAccessible(getInput(requestId!, signal)),
     enabled: !!requestId,
     placeholderData: (previous) => (requestId ? previous : undefined),
     retry: false,
@@ -73,7 +74,7 @@ export function AssignmentQuestion({
         </h3>
       ) : query.isPending ? (
         <p role="status">{t.common.loading}</p>
-      ) : query.isError && !request ? (
+      ) : (query.isError || query.data === null) && !request ? (
         <div className="space-y-2">
           <p role="alert">{copy.questionLoadFailed}</p>
           <Button variant="outline" onClick={() => void query.refetch()}>

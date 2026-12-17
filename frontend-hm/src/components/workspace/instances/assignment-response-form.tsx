@@ -169,7 +169,8 @@ export function AssignmentResponseForm({
       if (active) return;
       if (choice === null) return missing(copy.chooseDecision, first.current);
       if (!statement) return missing(copy.write, field.current);
-      if (tooLong || full.length > 4096)
+      if (textOverflow) return missing(copy.tooLong, field.current);
+      if (note.length > 4096 || full.length > 4096)
         return missing(copy.tooLong, noteField.current);
     }
     if (act === "accept" && !checked)
@@ -260,9 +261,8 @@ export function AssignmentResponseForm({
   useEffect(() => {
     if (queued) finishUpload();
   });
-  const tooLong =
-    ((info || choice === -1) && text.length > 4096) ||
-    (decision && note.length > 4096);
+  const textOverflow = (info || choice === -1) && text.length > 4096;
+  const tooLong = textOverflow || (decision && note.length > 4096);
   const error = (invalid || (!open && tooLong)) && (
     <p
       role="alert"
@@ -487,7 +487,10 @@ export function AssignmentResponseForm({
       {label}
     </label>
   );
-  const bad = (!!invalid || tooLong) && !open;
+  const bad =
+    !open && (textOverflow || (!!invalid && invalid !== copy.tooLong));
+  const badNote =
+    note.length > 4096 || (!textOverflow && invalid === copy.tooLong);
   return (
     <div className="space-y-3">
       {(decision || choices.length > 0) && (
@@ -531,9 +534,7 @@ export function AssignmentResponseForm({
             className={input}
             disabled={locked}
             value={text}
-            aria-invalid={
-              bad && (info || text.length > 4096 || invalid !== copy.tooLong)
-            }
+            aria-invalid={bad}
             aria-describedby={bad ? id + "error" : undefined}
             onChange={(e) => {
               setText(e.target.value);
@@ -557,10 +558,8 @@ export function AssignmentResponseForm({
             rows={2}
             ref={noteField}
             disabled={locked}
-            aria-invalid={invalid === copy.tooLong || note.length > 4096}
-            aria-describedby={
-              invalid === copy.tooLong ? id + "error" : undefined
-            }
+            aria-invalid={badNote}
+            aria-describedby={badNote ? id + "error" : undefined}
             value={note}
             onChange={(e) => {
               setNote(e.target.value);

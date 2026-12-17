@@ -12,10 +12,7 @@ import {
   AgentHeader,
   AgentAvailabilityNotice,
 } from "@/components/workspace/instances/agent-header";
-import {
-  AssignmentRefresh,
-  unavailable as accessLost,
-} from "@/components/workspace/instances/assignment-refresh";
+import { AssignmentRefresh } from "@/components/workspace/instances/assignment-refresh";
 import { useDefinition } from "@/components/workspace/instances/brief-settings";
 import { ConversationsTab } from "@/components/workspace/instances/conversations-tab";
 import { DeletedAgentNavigation } from "@/components/workspace/instances/delete-agent-dialog";
@@ -52,6 +49,7 @@ import {
   type SynthDetail,
 } from "@/core/agent-instances/synths";
 import type { WorkPolicy } from "@/core/agents/types";
+import { readAccessible } from "@/core/attention/read";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useAgentInstances, useDocumentTitle } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
@@ -233,16 +231,15 @@ function InstanceDetail({ id }: { id: string }) {
   ];
   const detail = useQuery({
     queryKey: [...key, "detail"],
-    queryFn: ({ signal }) => getSynth(id, signal),
+    queryFn: ({ signal }) => readAccessible(getSynth(id, signal)),
     refetchInterval: 10_000,
     refetchIntervalInBackground: false,
     retry: false,
     staleTime: 0,
   });
   const current =
-    (!detail.isError || (tab === "work" && !accessLost(detail.error))) &&
-    detail.data?.status !== "deleted"
-      ? detail.data
+    (!detail.isError || tab === "work") && detail.data?.status !== "deleted"
+      ? (detail.data ?? undefined)
       : undefined;
   const name = current?.name;
   useDocumentTitle(name ?? t.synths.list.title, t.pages.appName);

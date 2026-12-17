@@ -49,7 +49,9 @@ export function useSubmission(
       savedHere.current !== request.id
     ) {
       setStale(true);
-      focus("[data-stale-assignment]");
+      // Move focus only when removing the form left it stranded.
+      if (document.activeElement === document.body)
+        focus("[data-stale-assignment]");
     }
   }, [request, reader.isOwner]);
   useLayoutEffect(() => {

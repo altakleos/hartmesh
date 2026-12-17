@@ -6,10 +6,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  AssignmentRefresh,
-  unavailable as accessLost,
-} from "@/components/workspace/instances/assignment-refresh";
+import { AssignmentRefresh } from "@/components/workspace/instances/assignment-refresh";
 import { usePersonName } from "@/components/workspace/person-name";
 import { getWork } from "@/core/agent-instances/api";
 import { getSynth } from "@/core/agent-instances/synths";
@@ -144,7 +141,7 @@ export function AttentionList({ selected, open }: ListProps) {
     }
   }, [loading, view, query.isError]);
   if (loading) return <LoadingAttention />;
-  if (!query.data || accessLost(query.error))
+  if (!query.data)
     return (
       <AttentionFailure
         retry={() => {
@@ -268,8 +265,7 @@ function Rows(
     }
   }, [data]);
   if (query.isPending) return <p role="status">{c.loading}</p>;
-  if (!data || accessLost(query.error))
-    return <AttentionFailure retry={() => void query.refetch()} />;
+  if (!data) return <AttentionFailure retry={() => void query.refetch()} />;
   const seen = new Set(props.seen);
   return (
     <div ref={group} className="space-y-2">

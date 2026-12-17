@@ -7,6 +7,7 @@ import {
   type WorkRecord,
   type WorkCapacity,
 } from "@/core/agent-instances/api";
+import { readAccessible } from "@/core/attention/read";
 
 interface List {
   active: WorkRecord[];
@@ -52,7 +53,7 @@ export function useAssignmentList(
   const queryKey = [...key, "list"];
   const lock = useRef(false);
   const [loadingOlder, setLoading] = useState(false);
-  const query = useQuery<List>({
+  const query = useQuery<List | null>({
     queryKey,
     enabled,
     retry: false,
@@ -62,10 +63,15 @@ export function useAssignmentList(
     queryFn: async ({ signal }) => {
       // Publish both groups together, even when a scan needs several pages.
       const [pending, finished] = await Promise.allSettled([
-        unfinished(instance, signal),
-        listWork(instance, first, signal),
+        readAccessible(unfinished(instance, signal)),
+        readAccessible(listWork(instance, first, signal)),
       ]);
       if (pending.status === "rejected") throw pending.reason;
+      if (
+        !pending.value ||
+        (finished.status === "fulfilled" && !finished.value)
+      )
+        return null;
       const page = pending.value;
       const active = unique(page.work);
       const old = client.getQueryData<List>(queryKey);

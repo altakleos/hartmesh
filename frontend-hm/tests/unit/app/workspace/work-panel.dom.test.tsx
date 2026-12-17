@@ -1759,3 +1759,62 @@ it("does not truncate or send an oversized answer", async () => {
   await press("Save only");
   await waitFor(() => expect(attention.respond).toHaveBeenCalledTimes(1));
 });
+
+it.each([403, 404])(
+  "does not restore revoked answers after a %s followed by a network error",
+  async (status) => {
+    const view = await answering();
+    const reload = () =>
+      act(() => view.client.invalidateQueries({ queryKey: ["agent-work"] }));
+    rs.mocked(api.getWork).mockRejectedValueOnce(
+      new api.InstanceApiError(status, "gone"),
+    );
+    await reload();
+    await screen.findByText("This assignment is not available to you.");
+    rs.mocked(api.getWork).mockRejectedValueOnce(
+      new api.InstanceApiError(503, "down"),
+    );
+    await reload();
+    expect(screen.queryByText("Which manual?")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit…" })).toBeNull();
+    await reload();
+    await screen.findByText("Which manual?");
+  },
+);
+
+it("does not interrupt a reader elsewhere on the page when an answer arrives", async () => {
+  const view = await answering();
+  const history = screen.getByRole("button", { name: "History" });
+  history.focus();
+  rs.mocked(attention.getInput).mockResolvedValue({
+    ...question(),
+    state: "answered",
+  });
+  await act(() => view.client.invalidateQueries({ queryKey: ["agent-work"] }));
+  await screen.findByText("This assignment changed while you were reading it.");
+  expect(document.activeElement).toBe(history);
+});
+
+it.each(["decision", "note"])(
+  "associates the size error with the oversized %s",
+  async (which) => {
+    await answering({}, {}, "decision");
+    fireEvent.click(screen.getByRole("radio", { name: "Something else" }));
+    const decision = screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Your decision, in your words",
+    });
+    const note = screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: /A note with/,
+    });
+    const [long, short]: [HTMLTextAreaElement, HTMLTextAreaElement] =
+      which === "decision" ? [decision, note] : [note, decision];
+    fireEvent.change(short, { target: { value: "East" } });
+    fireEvent.change(long, { target: { value: "w".repeat(4872) } });
+    const error = await screen.findByText(/4,096 characters/);
+    expect(long.getAttribute("aria-describedby")).toBe(error.id);
+    expect(short.getAttribute("aria-invalid")).toBe("false");
+    await press("Decide only");
+    expect(document.activeElement).toBe(long);
+    expect(api.commandWork).not.toHaveBeenCalled();
+  },
+);

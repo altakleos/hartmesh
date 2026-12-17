@@ -8,10 +8,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  AssignmentRefresh,
-  unavailable as accessLost,
-} from "@/components/workspace/instances/assignment-refresh";
+import { AssignmentRefresh } from "@/components/workspace/instances/assignment-refresh";
 import {
   usePersonName,
   usePersonNames,
@@ -32,6 +29,7 @@ import { isOwner, type SynthDetail } from "@/core/agent-instances/synths";
 import { assignmentTitle } from "@/core/agent-instances/work-presentation";
 import type { WorkPolicy } from "@/core/agents/types";
 import { markRead, type InputRequest } from "@/core/attention/api";
+import { readAccessible } from "@/core/attention/read";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useBranding } from "@/core/features";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
@@ -225,7 +223,8 @@ function WorkControls({
   const records = useAssignmentList(key, instance.id, inspect);
   const detail = useQuery({
     queryKey: [...key, "record", selected],
-    queryFn: ({ signal }) => api.getWork(instance.id, selected!, signal),
+    queryFn: ({ signal }) =>
+      readAccessible(api.getWork(instance.id, selected!, signal)),
     enabled: inspect && !!selected,
     retry: false,
     staleTime: 0,
@@ -254,7 +253,7 @@ function WorkControls({
       void markRead(question.id, question.revision).catch(() => undefined);
     }
   }, [selected, detail.data, id, question, target]);
-  const editingRecord = editing ? detail.data : undefined;
+  const editingRecord = editing ? (detail.data ?? undefined) : undefined;
   const closing =
     view === "close" &&
     manage &&
@@ -276,10 +275,7 @@ function WorkControls({
         : editingRecord
           ? `edit:${selected}`
           : (selected ?? (initialWork ? "missing" : null));
-  const detailUnavailable =
-    pageKey === "missing" ||
-    (detail.error instanceof api.InstanceApiError &&
-      [403, 404].includes(detail.error.status));
+  const detailUnavailable = pageKey === "missing" || detail.data === null;
   const DetailHeading = narrow ? "h1" : "h2";
   const detailTitle = closing
     ? pages.closeManually
@@ -494,7 +490,7 @@ function WorkControls({
         <AssignmentRefresh retry={() => void detail.refetch()} />
       ) : records.isError &&
         !detailUnavailable &&
-        (selected || (records.data && !accessLost(records.error))) ? (
+        (selected || records.data) ? (
         <AssignmentRefresh retry={() => void records.refetch()} />
       ) : null}
       {error && !form && <p role="alert">{error}</p>}
@@ -533,7 +529,7 @@ function WorkControls({
               reader={reader}
               records={records.rows}
               loading={records.isPending}
-              failed={records.isLoadingError || accessLost(records.error)}
+              failed={!records.data}
               retry={() => void records.refetch()}
               canCreate={collaborate}
               creationRefusal={creationRefusal}
@@ -1250,7 +1246,7 @@ function WorkDetail({
   // Keep its exact form available until the caller can confirm the receipt.
   const [held, hold] = useState<{
     record: api.WorkRecord;
-    request: ReturnType<typeof useAssignmentQuestion>["data"];
+    request: InputRequest | undefined;
   }>();
   const record = held?.record ?? liveRecord;
   const recent = useQuery({
@@ -1281,15 +1277,16 @@ function WorkDetail({
   const waitingForReplacement =
     !!record.human_input_request_id &&
     !!pendingQuestion &&
-    !accessLost(question.error) &&
+    incoming !== null &&
     (incoming?.state === "closed" || !incoming || question.isPlaceholderData);
-  const request = held
-    ? held.request
-    : accessLost(question.error)
+  const request =
+    incoming === null
       ? undefined
-      : waitingForReplacement
-        ? pendingQuestion
-        : incoming;
+      : held
+        ? held.request
+        : waitingForReplacement
+          ? pendingQuestion
+          : incoming;
   useLayoutEffect(() => {
     if (!held && !waitingForReplacement)
       setPendingQuestion(request?.state === "pending" ? request : undefined);
