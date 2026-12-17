@@ -406,7 +406,7 @@ def test_folder_limit_keeps_directories_then_numeric_names(tmp_path):
         assert [item.name for item in result.files] == names[:500]
         (folder / "zipped").mkdir()
         (folder / "zipped" / "data.txt").touch()
-        (folder / "PART-40.txt").touch()
+        (folder / "PART-040.txt").touch()
         mixed = read_folder(None, "records", 500)
         assert mixed.folders == ["records/zipped"]
-        assert [item.name for item in mixed.files] == names[:39] + ["PART-40.txt"] + names[39:498]
+        assert [item.name for item in mixed.files] == names[:39] + ["PART-040.txt"] + names[39:498]
