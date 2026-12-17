@@ -12,6 +12,7 @@ import { isNoticeButton } from "./notice-button";
 
 function Dialog({
   historyEntry,
+  lockBack,
   standaloneHistory,
   open,
   defaultOpen,
@@ -19,6 +20,7 @@ function Dialog({
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Root> & {
   historyEntry?: boolean;
+  lockBack?: boolean;
   standaloneHistory?: boolean;
 }) {
   const visibility = useDialogOpen({
@@ -26,6 +28,7 @@ function Dialog({
     defaultOpen,
     onOpenChange,
     historyEntry,
+    lockBack,
     standaloneHistory,
   });
   return <DialogPrimitive.Root data-slot="dialog" {...props} {...visibility} />;

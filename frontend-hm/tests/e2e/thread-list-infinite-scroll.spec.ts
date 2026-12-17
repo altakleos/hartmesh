@@ -133,7 +133,7 @@ test.describe("Thread list infinite scroll (issue #3482)", () => {
     });
   }
 
-  test("message search opens the selected read-only window and navigates to its conversation", async ({
+  test("message search opens the selected read-only window and navigates to its conversation @workspace-smoke", async ({
     page,
   }) => {
     mockLangGraphAPI(page, { threads: THREADS });
@@ -165,6 +165,7 @@ test.describe("Thread list infinite scroll (issue #3482)", () => {
                       { text: "Tell the " },
                       { text: "Henderson", matched: true },
                       { text: " team first." },
+                      { text: "a".repeat(92) },
                     ],
                   },
                 ]
@@ -212,6 +213,12 @@ test.describe("Thread list infinite scroll (issue #3482)", () => {
       .getByRole("region", { name: "Messages" })
       .getByRole("button", { name: /Tell the Henderson team first/ });
     await expect(hit.locator("mark")).toHaveText("Henderson");
+    await expect(page.getByText(/No chat matches/)).toHaveCount(0);
+    expect(
+      await hit.evaluate(
+        (e) => e.getBoundingClientRect().right <= window.innerWidth,
+      ),
+    ).toBe(true);
     expect(contextReads).toBe(0);
     await hit.click();
     const dialog = page.getByRole("dialog", { name: "Message context" });
@@ -234,6 +241,8 @@ test.describe("Thread list infinite scroll (issue #3482)", () => {
     await open.click();
     await expect(page).toHaveURL(`/workspace/chats/${thread.thread_id}`);
     expect(contextReads).toBe(2);
+    await page.goBack();
+    await expect(hit).toBeFocused();
   });
 
   test("paging titles keeps the first virtualized message at the Messages heading", async ({

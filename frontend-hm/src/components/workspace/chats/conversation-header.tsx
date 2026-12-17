@@ -277,6 +277,7 @@ export function ConversationHeader({
 
   return (
     <>
+      {!isNew && <h1 className="sr-only">{title}</h1>}
       <ChatHeaderFrame isMock={isMock}>
         <div className="min-w-0 flex-1">
           {isNew ? (

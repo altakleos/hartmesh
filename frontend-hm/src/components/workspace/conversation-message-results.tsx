@@ -7,6 +7,8 @@ import {
   type InfiniteData,
 } from "@tanstack/react-query";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useContext } from "react";
 import {
   useCallback,
   useEffect,
@@ -26,6 +28,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { closeWorkspaceDialogThen } from "@/components/ui/dialog-history";
 import { VirtualThreadList } from "@/components/workspace/thread-list-virtualizer";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
@@ -39,6 +42,8 @@ import {
 } from "@/core/threads/conversation-search";
 import { pathOfThread } from "@/core/threads/utils";
 import { formatTimeAgo } from "@/core/utils/datetime";
+
+import { ChatListNavigation } from "./chat-list-navigation";
 
 const POLL_MS = 2000;
 const POLL_WINDOW_MS = 30_000;
@@ -57,7 +62,12 @@ function SpeakerTime({ role, at }: { role: MessageHit["role"]; at: string }) {
   );
 }
 
-function MessageWindow({ hit }: { hit: MessageHit }) {
+function MessageWindow({ hit, close }: { hit: MessageHit; close: () => void }) {
+  const router = useRouter();
+  const remember = useContext(ChatListNavigation);
+  const href = pathOfThread(hit.thread_id, {
+    agent_name: hit.agent_name ?? undefined,
+  });
   const { t } = useI18n();
   const { user } = useAuth();
   const target = useRef<HTMLLIElement>(null);
@@ -115,15 +125,20 @@ function MessageWindow({ hit }: { hit: MessageHit }) {
                 className="aria-current:border-primary border-l-2 border-transparent px-3 py-1"
               >
                 <SpeakerTime role={m.role} at={m.created_at} />
-                <p className="break-words whitespace-pre-wrap">{m.text}</p>
+                <p className="wrap-anywhere whitespace-pre-wrap">{m.text}</p>
               </li>
             ))}
           </ol>
           <Button asChild className="self-start">
             <Link
-              href={pathOfThread(hit.thread_id, {
-                agent_name: hit.agent_name ?? undefined,
-              })}
+              href={href}
+              onNavigate={(event) => {
+                event.preventDefault();
+                closeWorkspaceDialogThen(close, () => {
+                  remember(messageKey(hit));
+                  router.push(href);
+                });
+              }}
             >
               {t.chats.openConversation}
             </Link>
@@ -141,18 +156,19 @@ function MessageRow({ hit }: { hit: MessageHit }) {
       <DialogTrigger asChild>
         <button
           type="button"
+          data-list-target={messageKey(hit)}
           className="hover:bg-muted focus-visible:ring-ring flex w-full flex-col gap-1 border-b p-4 text-start focus-visible:ring-2"
         >
-          <span className="font-medium">{hit.title}</span>
+          <span className="font-medium wrap-anywhere">{hit.title}</span>
           <SpeakerTime role={hit.role} at={hit.updated_at} />
-          <span className="break-words whitespace-pre-wrap">
+          <span className="wrap-anywhere whitespace-pre-wrap">
             {hit.snippet.map((part, i) =>
               part.matched ? <mark key={i}>{part.text}</mark> : part.text,
             )}
           </span>
         </button>
       </DialogTrigger>
-      {open && <MessageWindow hit={hit} />}
+      {open && <MessageWindow hit={hit} close={() => setOpen(false)} />}
     </Dialog>
   );
 }
@@ -160,10 +176,12 @@ function MessageRow({ hit }: { hit: MessageHit }) {
 export function ConversationMessageResults({
   query,
   onUnavailable,
+  onEmpty,
   precedingSection,
 }: {
   query: string;
   onUnavailable: () => void;
+  onEmpty: (empty: boolean) => void;
   precedingSection: RefObject<HTMLElement | null>;
 }) {
   const { t } = useI18n();
@@ -236,6 +254,15 @@ export function ConversationMessageResults({
     setTimedOut(false);
     refreshFirst();
   }
+  const empty =
+    search.isSuccess &&
+    !indexing &&
+    !unavailable &&
+    !search.hasNextPage &&
+    pages?.every((page) => page.items.length === 0) === true;
+  useEffect(() => {
+    onEmpty(empty);
+  }, [empty, onEmpty]);
   if (unavailable) return null;
   const hits = new Map<string, MessageHit>();
   for (const page of pages ?? [])
@@ -248,7 +275,7 @@ export function ConversationMessageResults({
     status = t.chats.noMatchingMessages;
   return (
     <section aria-label={t.chats.messages}>
-      <h2 className="px-4 pt-4 font-medium">{t.chats.messages}</h2>
+      <h2 className="px-4 pt-4 text-sm font-medium">{t.chats.messages}</h2>
       {search.isError ? (
         <div role="status" className="space-y-2 p-4">
           <p>{t.chats.messagesUnavailable}</p>

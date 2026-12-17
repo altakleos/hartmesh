@@ -214,3 +214,223 @@ test("Clearing a search with no matches restores the chat list @workspace-smoke"
     main.getByRole("link", { name: new RegExp(first) }),
   ).toBeVisible();
 });
+
+test.describe("Chat list continuity @workspace-smoke", () => {
+  for (const deleting of [true, false]) {
+    test(`a pending ${deleting ? "deletion" : "rename"} cannot be dismissed`, async ({
+      page,
+    }) => {
+      mockLangGraphAPI(page, { threads: [thread("planning", first)] });
+      let resume!: () => void;
+      const held = new Promise<void>((resolve) => {
+        resume = resolve;
+      });
+      await page.route("**/threads/planning", async (route) => {
+        if (route.request().method() === (deleting ? "DELETE" : "PATCH"))
+          await held;
+        await route.fallback();
+      });
+      await page.goto("/workspace/chats");
+      const main = page.getByRole("main");
+      await main.getByRole("button", { name: "More for " + first }).click();
+      const sheet = page.getByRole("dialog");
+      await sheet
+        .getByRole("button", { name: deleting ? "Delete…" : "Rename" })
+        .click();
+      if (!deleting) await sheet.getByRole("textbox").fill(second);
+      const sent = page.waitForRequest(
+        (request) =>
+          request.method() === (deleting ? "DELETE" : "PATCH") &&
+          request.url().endsWith("/threads/planning"),
+      );
+      await sheet
+        .getByRole("button", {
+          name: deleting ? "Delete" : "Save",
+          exact: true,
+        })
+        .click();
+      await sent;
+      try {
+        const pending = sheet.getByRole("button", {
+          name: deleting ? "Deleting…" : "Saving…",
+        });
+        await expect(pending).toBeDisabled();
+        await expect(
+          sheet.getByRole("button", { name: "Cancel" }),
+        ).toBeDisabled();
+        await page.keyboard.press("Escape");
+        await expect(sheet).toBeVisible();
+        await page.goBack();
+        await expect(sheet).toBeVisible();
+        await page.goBack();
+        await expect(sheet).toBeVisible();
+        await expect(pending).toBeDisabled();
+      } finally {
+        resume();
+      }
+      await expect(sheet).toHaveCount(0);
+      if (!deleting)
+        await expect(
+          main.getByRole("button", { name: "More for " + second }),
+        ).toBeFocused();
+      await expect(main.getByText(first)).toHaveCount(0);
+    });
+  }
+  const rows = Array.from({ length: 300 }, (_, index) =>
+    thread("order-" + index, "Delivery plan " + index, index),
+  );
+  for (const searching of [false, true]) {
+    test(`Back restores ${searching ? "search results" : "a deep scroll position"} and focus`, async ({
+      page,
+    }) => {
+      mockLangGraphAPI(page, { threads: rows });
+      await page.route("**/api/search", (route) =>
+        route.fulfill({
+          json: {
+            items: rows
+              .slice(0, 20)
+              .map((row) => ({ ...row, type: "thread", agent_name: null })),
+            cursor: null,
+          },
+        }),
+      );
+      await page.goto("/workspace/chats");
+      const main = page.getByRole("main");
+      const viewport = main.locator('[data-slot="scroll-area-viewport"]');
+      const field = main.getByRole("searchbox");
+      await expect(
+        main.getByText(rows[0]!.title, { exact: true }),
+      ).toBeVisible();
+      if (searching) {
+        await field.fill("Delivery");
+        await expect(main.locator("[data-chat-list-row]")).toHaveCount(20);
+      } else {
+        for (let i = 1; i <= 5; i++) {
+          await page
+            .getByTestId("chats-page-sentinel")
+            .scrollIntoViewIfNeeded();
+          await expect
+            .poll(() => viewport.evaluate((e) => e.scrollHeight))
+            .toBeGreaterThan(2800 * (i + 1));
+        }
+        await viewport.evaluate((e) => {
+          e.scrollTop = 18000;
+        });
+      }
+      const item = main.locator(
+        `a[href="/workspace/chats/order-${searching ? 2 : 290}"]`,
+      );
+      await item.scrollIntoViewIfNeeded();
+      await expect(item).toBeInViewport();
+      const top = await viewport.evaluate((e) => e.scrollTop);
+      await item.click();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText([
+        searching ? "Delivery plan 2" : "Delivery plan 290",
+      ]);
+      await page.goBack();
+      await expect(field).toHaveValue(searching ? "Delivery" : "");
+      if (searching)
+        await expect(main.locator("[data-chat-list-row]")).toHaveCount(20);
+      await expect(item).toBeFocused();
+      await expect
+        .poll(async () =>
+          Math.abs((await viewport.evaluate((e) => e.scrollTop)) - top),
+        )
+        .toBeLessThan(2);
+    });
+  }
+  for (const older of [false, true]) {
+    test(`retry the ${older ? "next" : "first"} page after a failed read`, async ({
+      page,
+    }) => {
+      mockLangGraphAPI(page, { threads: rows });
+      let failed = true;
+      await page.route("**/api/langgraph/threads/search", (route) => {
+        if (failed && Boolean(route.request().postDataJSON().offset) === older)
+          return route.fulfill({ status: 500, json: {} });
+        return route.fallback();
+      });
+      await page.goto("/workspace/chats");
+      const main = page.getByRole("main");
+      if (older)
+        await page.getByTestId("chats-page-sentinel").scrollIntoViewIfNeeded();
+      await expect(main.getByText("Chats could not be loaded.")).toBeVisible({
+        timeout: 12000,
+      });
+      failed = false;
+      await main.getByRole("button", { name: "Try again" }).click();
+      await expect(
+        main.getByText(rows[older ? 50 : 0]!.title, { exact: true }),
+      ).toBeVisible();
+    });
+  }
+  test("long search words wrap on the page", async ({ page }) => {
+    mockLangGraphAPI(page, { threads: [thread("item", first)] });
+    await page.route("**/api/search", (route) =>
+      route.fulfill({ json: { items: [], cursor: null } }),
+    );
+    await page.goto("/workspace/chats");
+    const main = page.getByRole("main");
+    await expect(main.getByText(first)).toBeVisible();
+    await main.getByRole("searchbox").fill("a".repeat(92));
+    await expect(main.getByText(/No chat matches/)).toBeVisible();
+    expect(
+      await main
+        .locator('[data-slot="scroll-area-viewport"]')
+        .evaluate((e) => e.scrollWidth <= e.clientWidth),
+    ).toBe(true);
+  });
+  test("both delete questions describe tasks that use the conversation", async ({
+    page,
+  }) => {
+    mockLangGraphAPI(page, {
+      threads: [thread("planning", first), thread("warehouse", second, 5)],
+    });
+    await page.route("**/api/scheduled-tasks", (route) =>
+      route.fulfill({
+        json: [
+          {
+            context_mode: "reuse_thread",
+            thread_id: "planning",
+            status: "active",
+          },
+        ],
+      }),
+    );
+    const warning =
+      "A scheduled task answers in this chat. When the chat is deleted, the task cannot run until you edit it and choose where it answers.";
+    await page.goto("/workspace/chats");
+    for (const title of [second, first]) {
+      await page
+        .getByRole("main")
+        .getByRole("button", { name: "More for " + title })
+        .click();
+      const sheet = page.getByRole("dialog");
+      await sheet.getByRole("button", { name: "Delete…" }).click();
+      await expect(sheet.getByText("Delete this chat?")).toBeVisible();
+      await expect(sheet.getByText(warning)).toHaveCount(
+        title === first ? 1 : 0,
+      );
+      await page.keyboard.press("Escape");
+      await expect(sheet).toHaveCount(0);
+    }
+    await page.route("**/api/langgraph/threads/planning", (route) =>
+      route.fulfill({
+        json: {
+          thread_id: "planning",
+          owner_user_id: "default",
+          agent_instance: null,
+          metadata: {},
+          values: { title: first },
+          status: "idle",
+        },
+      }),
+    );
+    await page.goto("/workspace/chats/planning");
+    await page
+      .getByRole("button", { name: "More for this conversation" })
+      .click();
+    await page.getByRole("button", { name: "Delete conversation…" }).click();
+    await expect(page.getByRole("alertdialog")).toContainText(warning);
+  });
+});

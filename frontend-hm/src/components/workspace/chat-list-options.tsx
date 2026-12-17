@@ -59,11 +59,13 @@ export function ChatListOptions({
   opener,
   close,
   focusAfterDelete,
+  taskCount = 0,
 }: {
   entry: ChatListEntry;
   opener: RefObject<HTMLButtonElement | null>;
   close: () => void;
   focusAfterDelete: () => void;
+  taskCount?: number;
 }) {
   const { t } = useI18n();
   const client = useQueryClient();
@@ -99,7 +101,7 @@ export function ChatListOptions({
       renameCachedChatSearch(client, entry.id, value);
       close();
     } catch {
-      if (lifetime.active) setError(t.common.renameFailed);
+      if (lifetime.active) setError(t.chats.renameChatFailed);
     }
   }
 
@@ -119,11 +121,19 @@ export function ChatListOptions({
   return (
     <Dialog
       open
+      lockBack={pending}
       onOpenChange={(open) => {
-        if (!open) close();
+        if (!open && !pending) close();
       }}
     >
       <DialogContent
+        showCloseButton={!pending}
+        onEscapeKeyDown={(event) => {
+          if (pending) event.preventDefault();
+        }}
+        onInteractOutside={(event) => {
+          if (pending) event.preventDefault();
+        }}
         aria-describedby={step === "delete" ? description : undefined}
         returnFocus={opener}
         onCloseAutoFocus={(event) => {
@@ -173,6 +183,7 @@ export function ChatListOptions({
               <Input
                 ref={field}
                 value={name}
+                readOnly={pending}
                 aria-invalid={Boolean(error)}
                 maxLength={256}
                 onChange={(event) => {
@@ -187,11 +198,16 @@ export function ChatListOptions({
               </p>
             )}
             <DialogFooter className="grid grid-cols-2 border-t pt-3 md:flex">
-              <Button type="button" variant="outline" onClick={close}>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={pending}
+                onClick={close}
+              >
                 {t.common.cancel}
               </Button>
               <Button type="submit" disabled={pending}>
-                {t.common.save}
+                {pending ? t.chats.savingName : t.common.save}
               </Button>
             </DialogFooter>
           </form>
@@ -203,6 +219,7 @@ export function ChatListOptions({
                   {entry.title}
                 </p>
                 <p>{t.chats.deleteChatHint}</p>
+                {taskCount > 0 && <p>{t.chats.taskWarning(taskCount)}</p>}
                 {entry.hasSharedCopy && <p>{t.chats.sharedCopyStays}</p>}
               </div>
             </DialogDescription>
@@ -212,7 +229,12 @@ export function ChatListOptions({
               </p>
             )}
             <DialogFooter className="grid grid-cols-2 border-t pt-3 md:flex">
-              <Button ref={cancel} variant="outline" onClick={close}>
+              <Button
+                ref={cancel}
+                variant="outline"
+                disabled={pending}
+                onClick={close}
+              >
                 {t.common.cancel}
               </Button>
               <Button
@@ -220,7 +242,7 @@ export function ChatListOptions({
                 disabled={pending}
                 onClick={() => void deleteChat()}
               >
-                {t.common.delete}
+                {pending ? t.chats.deleting : t.common.delete}
               </Button>
             </DialogFooter>
           </>

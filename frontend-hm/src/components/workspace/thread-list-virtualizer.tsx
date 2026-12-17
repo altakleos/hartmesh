@@ -3,6 +3,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   useCallback,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
@@ -23,6 +24,8 @@ export function calculateScrollMargin(
 
 export function VirtualThreadList<T extends { thread_id: string }>({
   estimateSize,
+  readSizes,
+  initialSizes,
   gap = 0,
   itemKey,
   items,
@@ -32,6 +35,8 @@ export function VirtualThreadList<T extends { thread_id: string }>({
   scrollParentSelector,
 }: {
   estimateSize: number;
+  readSizes?: RefObject<(() => number[]) | null>;
+  initialSizes?: number[];
   gap?: number;
   itemKey?: (item: T) => string;
   items: readonly T[];
@@ -75,7 +80,7 @@ export function VirtualThreadList<T extends { thread_id: string }>({
   }, [getScrollElement, items.length, precedingSection]);
   const virtualizer = useVirtualizer({
     count: items.length,
-    estimateSize: () => estimateSize,
+    estimateSize: (index) => initialSizes?.[index] ?? estimateSize,
     getItemKey: (index) => {
       const item = items[index];
       return item ? (itemKey?.(item) ?? item.thread_id) : index;
@@ -84,6 +89,12 @@ export function VirtualThreadList<T extends { thread_id: string }>({
     overscan: 8,
     scrollMargin,
   });
+
+  useImperativeHandle(
+    readSizes,
+    () => () => virtualizer.measurementsCache.map((item) => item.size),
+    [virtualizer],
+  );
 
   if (items.length < VIRTUALIZATION_THRESHOLD) {
     return (
