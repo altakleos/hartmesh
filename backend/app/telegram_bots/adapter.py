@@ -1406,11 +1406,12 @@ class TelegramBotChannel(TelegramChannel):
         from app.telegram_bots.errors import STORAGE_REFERENCE_WORDS
 
         administrator = await is_administrator(link.owner_user_id)
-        branding = (features or {}).get("branding")
-        provider = branding.get("provider") if type(branding) is dict else None
         values = {"file": file["filename"], "product": self._services.product_name, "reader_is_administrator": administrator}
-        if type(provider) is dict and type(provider.get("display_name")) is str:
-            values["provider"] = provider["display_name"]
+        if administrator:
+            # The feature read authenticates the service, not the binding owner.
+            from app.telegram_bots.support import support_name
+
+            values["provider"] = await await_drained(asyncio.to_thread(support_name))
         storage = (features or {}).get("storage_spaces")
         reason = storage.get("reason") if type(storage) is dict else None
         if type(reason) is str and reason in STORAGE_REFERENCE_WORDS:

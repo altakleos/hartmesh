@@ -1,14 +1,15 @@
 import type { Translations } from "@/core/i18n/locales";
 
-import type { ProductIdentity } from "./identity";
-
 export function ProviderSupportLink({
   provider,
   copy,
 }: {
-  provider: NonNullable<ProductIdentity["provider"]>;
+  provider: { name: string; support_url: string | null };
   copy: Translations["blocking"];
 }) {
+  const text = <bdi>{copy.supportLine(provider.name)}</bdi>;
+  if (!provider.support_url)
+    return <span className="text-sm wrap-anywhere">{text}</span>;
   return (
     <a
       href={provider.support_url}
@@ -18,16 +19,7 @@ export function ProviderSupportLink({
       aria-label={copy.supportName(provider.name)}
       className="focus-visible:outline-ring inline-flex min-h-11 w-fit max-w-full items-center gap-2 rounded bg-white p-2 text-sm text-black underline focus-visible:outline-2 focus-visible:outline-offset-2"
     >
-      <img
-        src={provider.logo}
-        alt=""
-        width={24}
-        height={24}
-        className="size-6 shrink-0 object-contain"
-      />
-      <span className="min-w-0 wrap-anywhere">
-        <bdi>{copy.supportLine(provider.name)}</bdi>
-      </span>
+      {text}
     </a>
   );
 }

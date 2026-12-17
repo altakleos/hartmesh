@@ -541,8 +541,8 @@ Sharing an updated conversation replaces your earlier copy once the new one
 is ready. If report download availability cannot be
 checked, the card offers **Retry check**; it checks the files again without
 regenerating them.
-Operators can add a **Contact support** link to the workspace's **Settings and
-more** menu through the tenant bundle's optional `provider.json`. Customer
+Operators can set an administrator support link with the tenant bundle's
+optional `provider.json`. Customer
 branding and provider support remain separate; see the
 [tenant bundle configuration](deploy/compose/README.md#tenant-bundle).
 
@@ -6124,16 +6124,17 @@ The owner can abandon an obsolete pending lifecycle operation once the host conf
 
 ### Runtime product and provider identity
 
-A read-only Gateway payload can supply public product/provider names, PNG marks,
+A read-only Gateway payload can supply product and provider names, PNG marks,
 a browser icon and support link to the same application build. See the
 [runtime contract](docs/RUNTIME_PRODUCT_IDENTITY.md) for schema, ownership, legacy
 compatibility, restart behavior and explicit unavailable states. Tenant material
 remains authenticated.
 
 The sidebar shows only the product’s branding. Its logo stays at the top.
-The default **Settings and more → About** panel includes provider support.
-When public product identity is configured, the support link also appears on
-sign-in, setup, and blocking workspace or page errors.
+Only administrators receive provider details and custom About text from
+the Gateway’s feature endpoint. Sign-in and setup show the product alone.
+Once a workspace has read the support address, administrators can also use
+it during connection problems and page errors.
 Operators can [replace the About content](docs/RUNTIME_PRODUCT_IDENTITY.md#operator-authored-about)
 with their own Markdown.
 The browser tab uses the product name. Authenticated workspace content reads the

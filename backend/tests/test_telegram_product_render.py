@@ -129,3 +129,31 @@ def test_delivery_failure_catalog_keeps_exact_sentences_and_renderer_only_adds_l
     assert catalog("en")["delivery.failed"] == english
     assert render("delivery.failed", "en").replace("\n", " ") == english
     assert render("delivery.failed", "zh-CN").replace("\n", "") == catalog("zh-CN")["delivery.failed"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("administrator", [True, False])
+@pytest.mark.parametrize("mounted", [True, False])
+async def test_bot_provider_follows_the_owner_after_a_redacted_feature_read(monkeypatch, tmp_path, administrator, mounted):
+    import json
+
+    from app.telegram_bots.adapter import TelegramBotChannel
+    from app.telegram_bots.publication import fixed_source
+
+    name = "Support Desk"
+    cfg = SimpleNamespace(tenant_bundle=SimpleNamespace(path=str(tmp_path)))
+    if not mounted:
+        (tmp_path / "provider.json").write_text(json.dumps({"display_name": name, "support_url": "https://help.example.test"}), encoding="utf-8")
+    monkeypatch.setattr("deerflow.config.product_identity.identity_for", lambda config: {"provider": {"name": name} if mounted else None})
+    monkeypatch.setattr("deerflow.config.app_config.get_app_config", lambda: cfg)
+    reader = AsyncMock(return_value=SimpleNamespace(system_role="admin" if administrator else "user"))
+    monkeypatch.setattr(authority, "get_local_provider", lambda: SimpleNamespace(get_user=reader))
+    link = SimpleNamespace(owner_user_id="owner", agent_kind="instance")
+    channel = SimpleNamespace(_services=SimpleNamespace(product_name="Example"))
+    values = await TelegramBotChannel._file_values(channel, link, {"filename": "data.txt"}, features={"branding": {"provider": {"display_name": None, "support_url": None}}})
+    host = SimpleNamespace(_app_config=cfg, authority=SimpleNamespace(instance_view=AsyncMock(return_value=SimpleNamespace(name="Planning"))))
+    source = await fixed_source(host, link, "unavailable.off")
+    for text in [render_plain("file.own_full", "en", **values), render_plain(source["key"], "en", **source["values"])]:
+        assert (name in text) is administrator
+        assert ("ask an administrator" in text.lower()) is not administrator
+    assert [call.args for call in reader.await_args_list] == [("owner",), ("owner",)]

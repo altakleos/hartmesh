@@ -24,6 +24,8 @@ def attempt_html(key, values, locale):
         lines = [render(title, locale, **values), render("interrupted.reason." + (reason if reason in CONTAINED_REASONS else "unknown"), locale, **values)]
         if reason in CONTAINED_REASONS - NOT_STARTED - {"storage-recovery", "host-replaced"}:
             lines.append(render("attempt.work_kept", locale))
+        if reason == "operator" and values.get("reader_is_administrator") is not True:
+            lines.append(render("unavailable.ask_admin", locale))
         return "\n".join(lines)
     if key == "attempt.failed":
         reason = values.get("reason")

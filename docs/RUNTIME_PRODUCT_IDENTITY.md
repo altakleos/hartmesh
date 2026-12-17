@@ -70,7 +70,7 @@ schema/public declaration) are fixed by this payload. There are no mutable
 identity defaults within a configured profile. `ui.product_name` and the Compose
 `HARTMESH_PRODUCT_NAME` legacy input must be absent or agree with its product
 name; conflicting values reject. A tenant `provider.json` is unauthorized in
-configured mode, even if it repeats the public provider: migrate that information
+configured mode, even if it repeats the provider: migrate that information
 to this payload and remove that legacy file. Tenant company data cannot override
 product or provider slots. Credentials and operating settings are outside the
 schema and cannot be overlaid through it.
@@ -99,7 +99,11 @@ that process's snapshot. Ownership checks still reject conflicting legacy input.
 
 - `schema_version: 1`, `mode: "configured" | "default"`, `name` (legacy alias);
 - `product: {name, logo, browser_icon}`;
-- `provider: {name, logo, support_url}` for configured mode, otherwise `null`.
+- `provider: null` in both modes.
+
+Only administrators receive the provider’s display name and optional support
+URL in `GET /api/features`. The public response carries no provider mark.
+The internal snapshot and offline export still include the full identity.
 
 Assets in this response are sanitized `data:image/png;base64,...` strings. Default
 mode has null product assets and uses the shipped icon. Filesystem paths and raw
@@ -113,7 +117,8 @@ only after the web client knows the signed-in person is an administrator.
 Unknown addresses, the loading page and the cold outage page carry no service
 support control.
 The support link is available to a verified administrator after a page render
-error or during a confirmed connection outage in an already open workspace.
+error or during a confirmed connection outage if the workspace has already
+read the support address for that administrator.
 The authenticated sidebar shows the product mark and name. The default
 **Settings and more → About** panel identifies the product and gives the
 **HartMesh component version**. Administrators can also reach provider support
@@ -156,8 +161,8 @@ ui:
 
 Omit the field or set it to `null` to keep the built-in panel. An empty string
 makes the panel blank. Markdown is limited to 16,384 characters. It is
-rendered without raw HTML or environment-variable expansion. Signed-in
-users receive the content through private feature discovery. About content
+rendered without raw HTML or environment-variable expansion. Only administrators
+receive the content through feature discovery. About content
 is separate from the public product identity and the tenant bundle.
 
 ## Verification

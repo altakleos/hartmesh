@@ -299,10 +299,9 @@ async def fixed_source(host, link, key):
     elif key == "refused.interrupted":
         values = {"name": (await host.prepare_ingress_values(link))["name"]}
     if link.agent_kind == "instance" and values:
-        from deerflow.config.product_identity import identity_for
+        from app.telegram_bots.support import support_name
 
-        identity = await await_drained(asyncio.to_thread(identity_for, getattr(host, "_app_config", None)))
-        values["provider"] = (identity.get("provider") or {}).get("name")
+        values["provider"] = await await_drained(asyncio.to_thread(support_name, getattr(host, "_app_config", None)))
     return {"key": key, "values": values}
 
 

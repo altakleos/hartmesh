@@ -122,6 +122,7 @@ async def test_operator_interruption_visibility_at_telegram_transport(work_deliv
     expected = "was closed for maintenance by Harbor Support." if administrator else "was closed for maintenance."
     assert expected in calls[0].parameters["text"]
     assert ("Harbor Support" in calls[0].parameters["text"]) is administrator
+    assert ("Ask an administrator." in calls[0].parameters["text"]) is not administrator
 
 
 @pytest.mark.asyncio

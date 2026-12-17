@@ -27,14 +27,6 @@ const reader = rs.hoisted(() => ({ role: "member" }));
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({ user: { system_role: reader.role } }),
 }));
-rs.mock("@/core/product/context", () => ({
-  useProductIdentity: () => ({
-    provider: {
-      name: "Depot Tools",
-      support_url: "https://support.example.test/",
-    },
-  }),
-}));
 rs.mock("@/core/threads/hooks", () => ({
   useThreadMetadata: () => ({ data: null }),
 }));
@@ -80,6 +72,14 @@ rs.mock("@/core/features", () => ({
   useDeveloperSurfacesVisible: () => false,
   useDocumentTitle: () => undefined,
   useFeatures: () => ({ data: 20 }),
+  useBranding: () => ({
+    administrator: reader.role === "admin",
+    providerName: reader.role === "admin" ? "Depot Tools" : null,
+    profile:
+      reader.role === "admin"
+        ? { name: "Depot Tools", support_url: "https://support.example.test/" }
+        : null,
+  }),
 }));
 rs.mock("@/components/workspace/workspace-container", () => ({
   WorkspaceContainer: ({ children }: { children: React.ReactNode }) => (

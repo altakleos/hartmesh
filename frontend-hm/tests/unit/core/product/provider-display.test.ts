@@ -4,23 +4,11 @@ import { createEnUS } from "@/core/i18n/locales/en-US";
 import type { Translations } from "@/core/i18n/locales/types";
 import { createZhCN } from "@/core/i18n/locales/zh-CN";
 import { sentenceSubject } from "@/core/i18n/sentence-subject";
-import {
-  DEFAULT_IDENTITY,
-  type ProductIdentity,
-} from "@/core/product/identity";
 import { providerForReader } from "@/core/product/provider-display";
 
 const product = "Juniper Desk";
 const provider = "Cedar Service";
 const supportURL = "https://help.example.test/";
-const logo = "data:image/png;base64,AAAA";
-const identity: ProductIdentity = {
-  schema_version: 1,
-  mode: "configured",
-  name: product,
-  product: { name: product, logo, browser_icon: logo },
-  provider: { name: provider, support_url: supportURL, logo },
-};
 const unshown = {
   administrator: false,
   providerName: null,
@@ -33,11 +21,9 @@ describe("the provider details allowed by the session role", () => {
   test.each(["user", undefined])(
     "withholds every display value for %s",
     (role) => {
+      expect(providerForReader(role, "your service provider")).toEqual(unshown);
       expect(
-        providerForReader(role, identity, "your service provider"),
-      ).toEqual(unshown);
-      expect(
-        providerForReader(role, DEFAULT_IDENTITY, "your service provider", {
+        providerForReader(role, "your service provider", {
           providerName: provider,
           supportURL,
         }),
@@ -45,24 +31,24 @@ describe("the provider details allowed by the session role", () => {
     },
   );
 
-  test("an administrator gets the verified name, link and mark before older branding", () => {
+  test("an administrator gets the name and link from feature discovery without an image", () => {
     expect(
-      providerForReader("admin", identity, "your service provider", {
-        providerName: "Older Name",
-        supportURL: "https://old.example.test/",
+      providerForReader("admin", "your service provider", {
+        providerName: provider,
+        supportURL,
       }),
     ).toEqual({
       administrator: true,
       providerName: provider,
       providerLabel: provider,
       supportURL,
-      profile: identity.provider,
+      profile: { name: provider, support_url: supportURL },
     });
   });
 
   test("an administrator gets the localized fallback without a link if there is no name", () => {
     expect(
-      providerForReader("admin", DEFAULT_IDENTITY, "your service provider", {
+      providerForReader("admin", "your service provider", {
         providerName: null,
         supportURL,
       }),
@@ -101,8 +87,8 @@ function staticEntries(value: object, root = ""): Array<[string, string]> {
 function assertMemberCopy(t: Translations) {
   const { providerLabel } = providerForReader(
     "user",
-    identity,
     t.agentInstances.providerFallback,
+    { providerName: provider, supportURL },
   );
   const name = "Maple";
   const host = "files.example.test";
@@ -222,7 +208,6 @@ test.each([
     const t = createEnUS(product);
     const details = providerForReader(
       "admin",
-      DEFAULT_IDENTITY,
       t.agentInstances.providerFallback,
       { providerName: name, supportURL: null },
     );

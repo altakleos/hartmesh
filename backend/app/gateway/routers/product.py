@@ -1,4 +1,4 @@
-"""Public deployment product/provider identity and the legacy name-only reader.
+"""Public deployment product identity and the legacy name-only reader.
 
 Only explicitly approved shared fields and sanitized raster assets are public.
 Tenant branding and configuration remain behind their existing authentication.
@@ -31,10 +31,10 @@ def get_product(config: AppConfig = Depends(get_config)) -> ProductResponse:
         raise HTTPException(503, "Service identity unavailable") from None
 
 
-@router.get("/product-identity", summary="Public product and provider identity")
+@router.get("/product-identity", summary="Public product identity")
 def get_product_identity(response: Response, config: AppConfig = Depends(get_config)) -> dict:
     response.headers["Cache-Control"] = "no-store"
     try:
-        return identity_for(config)
+        return {**identity_for(config), "provider": None}
     except ValueError:
         raise HTTPException(503, "Service identity unavailable", headers={"Cache-Control": "no-store"}) from None

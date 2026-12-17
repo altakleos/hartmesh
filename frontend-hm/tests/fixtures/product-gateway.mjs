@@ -22,11 +22,7 @@ const identity = configured
       mode: "configured",
       name: productName,
       product: { name: productName, logo, browser_icon: logo },
-      provider: {
-        name: "Example Provider",
-        logo,
-        support_url: "https://support.example.test/",
-      },
+      provider: null,
     }
   : {
       schema_version: 1,

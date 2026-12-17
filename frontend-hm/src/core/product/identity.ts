@@ -44,7 +44,10 @@ const identity = z.discriminatedUnion("mode", [
       mode: z.literal("configured"),
       name,
       product: z.object({ name, logo: png, browser_icon: png }).strict(),
-      provider: z.object({ name, logo: png, support_url: support }).strict(),
+      provider: z
+        .object({ name, logo: png, support_url: support })
+        .strict()
+        .nullable(),
     })
     .strict(),
   z
