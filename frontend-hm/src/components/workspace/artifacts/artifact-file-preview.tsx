@@ -21,6 +21,7 @@ import {
   SafeStreamdown,
   toStreamdownComponents,
 } from "@/core/streamdown/components";
+import { MessageHeading } from "@/core/streamdown/message-heading";
 import { getFileExtensionDisplayName, getFileName } from "@/core/utils/files";
 import { cn } from "@/lib/utils";
 
@@ -126,6 +127,7 @@ export function ArtifactFilePreview({
   svgImageUrl,
   inPanel = false,
   lowerHeadings = false,
+  inConversation = false,
   content,
   language,
   scrollKey,
@@ -136,6 +138,7 @@ export function ArtifactFilePreview({
   svgImageUrl?: string;
   inPanel?: boolean;
   lowerHeadings?: boolean;
+  inConversation?: boolean;
   language: string;
   scrollKey: string;
   url?: string;
@@ -282,6 +285,7 @@ export function ArtifactFilePreview({
               h4: "h5",
               h5: "h6",
             }),
+            ...(inConversation ? { h1: MessageHeading } : {}),
           })}
         >
           {content ?? ""}

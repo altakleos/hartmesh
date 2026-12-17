@@ -855,6 +855,7 @@ function OrdinaryFileDetail({
           (language === "markdown" || language === "html") && (
             <ArtifactFilePreview
               inPanel
+              inConversation
               content={editorContent}
               language={language}
               scrollKey={filepathFromProps}
