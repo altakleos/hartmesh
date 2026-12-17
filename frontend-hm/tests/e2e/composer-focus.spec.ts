@@ -534,7 +534,13 @@ test(
         mimeType: "text/plain",
         buffer: Buffer.from("Check the delivery window"),
       });
-    const file = page.getByText("delivery-note.txt", { exact: true });
+    // The visual filename is a pointer-transparent overlay over the original chip.
+    const file = page
+      .locator("[data-device-attachment]")
+      .getByText("delivery-note.txt", { exact: true });
+    await expect(
+      page.getByTitle("delivery-note.txt", { exact: true }),
+    ).toBeVisible();
     if (!hasTouch) await expect(file).toHaveCSS("cursor", "text");
     await expectOwnHitArea(file);
     await file.click();

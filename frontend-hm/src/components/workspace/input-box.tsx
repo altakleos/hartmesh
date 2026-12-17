@@ -3194,7 +3194,6 @@ export function InputBox({
             )?.focus();
           }}
         >
-          <VoiceInputStatus phase={recordingPhase} onCancel={abortRecording} />
           {references.references.map((reference) => {
             const title =
               reference.title ?? t.inputBox.conversationReference.untitled;
@@ -3314,6 +3313,18 @@ export function InputBox({
               )
             }
           </PromptInputAttachments>
+          {sidecar && sidecar.conversationQuotes.length > 0 && (
+            <div className="contents" data-composer-chip>
+              <ReferenceAttachmentSummary
+                references={sidecar.conversationQuotes}
+                testId="conversation-quote-attachment"
+                onClear={() => sidecar.clearConversationQuotes()}
+              />
+            </div>
+          )}
+        </PromptInputHeader>
+        <PromptInputHeader className="flex-wrap px-3 pt-3 pb-0 empty:hidden">
+          <VoiceInputStatus phase={recordingPhase} onCancel={abortRecording} />
           {steering &&
             (attachmentParts.length > 0 || restoredFileCount > 0) && (
               <p className="text-muted-foreground w-full text-xs" role="status">
@@ -3337,15 +3348,6 @@ export function InputBox({
               >
                 <XIcon className="size-3" />
               </button>
-            </div>
-          )}
-          {sidecar && sidecar.conversationQuotes.length > 0 && (
-            <div className="contents" data-composer-chip>
-              <ReferenceAttachmentSummary
-                references={sidecar.conversationQuotes}
-                testId="conversation-quote-attachment"
-                onClear={() => sidecar.clearConversationQuotes()}
-              />
             </div>
           )}
         </PromptInputHeader>

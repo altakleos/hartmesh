@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 
 import {
   agent,
@@ -219,6 +219,34 @@ test("switching docked files and closing consumes just one file step @file-dock"
   await close.evaluate((el) => el.focus({ preventScroll: true }));
   await page.keyboard.press("Enter");
   await expect(close).toHaveCount(0);
+  await expect(page).toHaveURL(library);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/workspace\/synths$/);
+});
+
+test("closing after cancelling Rename consumes the whole file step @phone @file-dock", async ({
+  page,
+}) => {
+  const narrow = page.viewportSize()!.width < 1024;
+  const state = await setupAgents(page);
+  state.files.push(storedFile("Restocking.txt"));
+  await page.goto("/workspace/synths");
+  await page.goto(library);
+  const enter = async (target: Locator) => {
+    await expect(target).toBeVisible();
+    await target.evaluate((el) => el.focus({ preventScroll: true }));
+    await page.keyboard.press("Enter");
+  };
+  await enter(page.getByRole("link", { name: "Restocking.txt", exact: true }));
+  await enter(page.locator("[data-file-more]"));
+  await enter(page.getByRole("button", { name: /^Rename/ }));
+  await enter(page.getByRole("button", { name: "Cancel", exact: true }));
+  await expect(
+    page.getByRole("button", { name: "Cancel", exact: true }),
+  ).toHaveCount(0);
+  await enter(
+    page.getByRole("button", { name: narrow ? /^‹/ : "Close this file" }),
+  );
   await expect(page).toHaveURL(library);
   await page.goBack();
   await expect(page).toHaveURL(/\/workspace\/synths$/);

@@ -318,6 +318,17 @@ test("ten saved attachments keep the bar and Send visible and distinguish versio
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.route("**/api/input-polish", () => undefined);
+  const field = page.locator('textarea[name="message"]');
+  await field.fill("Check these totals.");
+  await press(page.getByTestId("composer-options"));
+  await press(page.getByTestId("polish-input-button"));
+  const cancel = page.getByTestId("cancel-polish-input-button");
+  await expect(cancel).toBeInViewport({ ratio: 1 });
+  await press(cancel);
+  await expect(field).toBeEnabled();
+  await expect(field).toHaveValue("Check these totals.");
+  await expect(send).toBeInViewport({ ratio: 1 });
   for (const file of files) {
     const remove = button("Remove " + file.name);
     await remove.evaluate((el) => {
