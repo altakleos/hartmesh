@@ -32,7 +32,16 @@ export async function fetchTaskDestination(
 }
 
 export async function fetchScheduledTasks(): Promise<ScheduledTask[]> {
-  const response = await fetch(scheduledTasksUrl(""));
+  return readScheduledTasks();
+}
+
+export async function readScheduledTasks(
+  signal?: AbortSignal,
+): Promise<ScheduledTask[]> {
+  const response = await fetch(
+    scheduledTasksUrl(""),
+    signal ? { signal } : undefined,
+  );
   if (!response.ok) {
     await throwGatewayApiError(
       response,

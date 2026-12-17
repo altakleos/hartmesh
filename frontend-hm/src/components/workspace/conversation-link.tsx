@@ -1,13 +1,15 @@
 "use client";
 
-import { ClockIcon, EllipsisIcon } from "lucide-react";
+import { ClockIcon, EllipsisIcon, Pin } from "lucide-react";
 import Link from "next/link";
-import type { ComponentProps } from "react";
+import { useContext, type ComponentProps } from "react";
 
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/core/i18n/hooks";
 import type { ChannelThreadSource } from "@/core/threads/utils";
 import { cn } from "@/lib/utils";
+
+import { ChatListNavigation } from "./chat-list-navigation";
 
 export type ChatListEntry = {
   id: string;
@@ -17,6 +19,7 @@ export type ChatListEntry = {
   source: ChannelThreadSource | null;
   hasSharedCopy?: boolean;
   taskNote?: string;
+  pinned?: boolean;
 };
 
 export type OpenChatOptions = (
@@ -53,6 +56,7 @@ export function ConversationLink({
   layout?: ComponentProps<"li">;
   onOptions?: OpenChatOptions;
 }) {
+  const { remember } = useContext(ChatListNavigation);
   const { t, locale } = useI18n();
   const day = entry.updatedAt
     ? dayOf(entry.updatedAt, locale, t.chats.today, t.chats.yesterday)
@@ -75,8 +79,19 @@ export function ConversationLink({
         prefetch={false}
         className="control-target hover:bg-muted/45 min-w-0 flex-1 rounded-sm px-1 py-2.5"
         data-chat-row-link
+        data-list-target={entry.id}
+        onNavigate={() => remember(entry.id)}
       >
         <span className="block leading-5 font-bold wrap-anywhere">
+          {entry.pinned && (
+            <>
+              <Pin
+                aria-hidden
+                className="text-muted-foreground mr-1 inline-block size-3.5"
+              />
+              <span className="sr-only">{t.chats.pinnedChat} </span>
+            </>
+          )}
           {entry.title}
         </span>
         {details && (
@@ -126,7 +141,7 @@ export function ChatListNoMatch({
   const { t } = useI18n();
   return (
     <div role="status" className="space-y-3 pt-7 pb-5">
-      <p>{t.chats.noMatchingTitle(query)}</p>
+      <p className="wrap-anywhere">{t.chats.noMatchingTitle(query)}</p>
       <Button variant="outline" onClick={clear}>
         {t.chats.clearSearch}
       </Button>

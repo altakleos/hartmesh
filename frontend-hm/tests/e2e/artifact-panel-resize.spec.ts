@@ -425,6 +425,12 @@ test("long Markdown filenames stay clear of controls when a returned file docks 
     exact: true,
   });
   await expect(heading).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText([
+    "AI 新闻简报",
+  ]);
+  await expect(
+    panel.getByRole("heading", { level: 2, name: "AI 新闻简报", exact: true }),
+  ).toBeVisible();
   await expect.poll(() => panelWidth(panel)).toBeCloseTo(440, 0);
   await expectFilenameClearOfControls(panel, filename);
 

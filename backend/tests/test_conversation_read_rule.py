@@ -703,10 +703,12 @@ async def test_anyone_in_it_renames_it_and_the_screens_rename_is_the_only_state_
         assert refused.status_code == 409 and refused.json()["reason"] == "synth-paused"
         assert (await client.patch(f"/api/threads/{chat}", json={"title": "x" * 257})).status_code == 422
         accessor.aupdate.assert_not_awaited()
+        last_activity = (await case.threads.get(chat, user_id="bob"))["updated_at"]
         renamed = await client.patch(f"/api/threads/{chat}", json={"title": "Pay", "metadata": {"topic": "payroll", "deerflow_pinned": True}})
         assert renamed.status_code == 200, renamed.text
         accessor.aupdate.assert_awaited_once()
     record = await case.threads.get(chat, user_id="bob")
+    assert record["updated_at"] == last_activity
     assert record["display_name"] == "Pay" and record["metadata"]["topic"] == "payroll"
     assert not record["metadata"].get("deerflow_pinned")
     assert (await case.threads.get(chat, user_id="carol"))["metadata"]["deerflow_pinned"]

@@ -2530,6 +2530,16 @@ export function createZhCN(product: string): Translations {
       missingChatName: "请为聊天命名。",
       deleteChatAction: "删除…",
       deleteChatTitle: "删除此聊天？",
+      renameChatFailed: "无法重命名此对话。请重试。",
+      savingName: "正在保存…",
+      pinnedChat: "已置顶",
+      taskCheckFailed: "无法检查定时任务。请关闭此提示后重试。",
+      taskWarning: (count) =>
+        count === 1
+          ? "有一个定时任务在此对话中回复。删除对话后，你需要编辑该任务并选择回复位置，任务才能继续执行。"
+          : "有 " +
+            count +
+            " 个定时任务在此对话中回复。删除对话后，你需要编辑这些任务并选择回复位置，它们才能继续执行。",
       deleteChatHint:
         "此聊天及其文件将被删除，无法恢复。你保存到“我的文件”的文件会保留。",
       sharedWithEveryone: "已与所有人分享",

@@ -25,6 +25,7 @@ import { takeWorkspaceDialogDepth } from "@/components/ui/dialog-history";
 import { resetThreadChatAfterDelete } from "@/components/workspace/chats/use-thread-chat";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
+import { useChatDestinations } from "@/core/scheduled-tasks/chat-destinations";
 import { useDeleteThread } from "@/core/threads/hooks";
 import type { AgentThread } from "@/core/threads/types";
 import { pathOfThread, titleOfThread } from "@/core/threads/utils";
@@ -70,6 +71,8 @@ export function ThreadDeleteDialogProvider({
   const lifetime = useFileActionLifetime();
   const { mutateAsync: deleteThread, isPending } = useDeleteThread();
   const [target, setTarget] = useState<DeleteTarget | null>(null);
+  const tasks = useChatDestinations(!!target);
+  const taskCount = target ? tasks.counts.get(target.id) : undefined;
   const [error, setError] = useState<string | null>(null);
   const [focusRoute, setFocusRoute] = useState<string | null>(null);
   const inFlight = useRef(false);
@@ -143,7 +146,8 @@ export function ThreadDeleteDialogProvider({
   );
 
   const confirm = useCallback(async () => {
-    if (!target || inFlight.current || !lifetime.active) return;
+    if (!target || tasks.checking || inFlight.current || !lifetime.active)
+      return;
     inFlight.current = true;
     setError(null);
     try {
@@ -200,6 +204,7 @@ export function ThreadDeleteDialogProvider({
     t.chats.deleteFailed,
     t.chatHeader.deleted,
     target,
+    tasks.checking,
   ]);
 
   return (
@@ -239,6 +244,16 @@ export function ThreadDeleteDialogProvider({
                 (target.hasSideChat
                   ? t.chats.deleteConfirm(target.title)
                   : t.chatHeader.deleteConfirm(target.title))}
+              {tasks.failed && (
+                <span role="alert" className="mt-2 block">
+                  {t.chats.taskCheckFailed}
+                </span>
+              )}
+              {taskCount && (
+                <span className="mt-2 block">
+                  {t.chats.taskWarning(taskCount)}
+                </span>
+              )}
             </DialogDescription>
           </DialogHeader>
           {error && (
@@ -260,7 +275,7 @@ export function ThreadDeleteDialogProvider({
             <Button
               variant="destructive"
               data-testid="thread-delete-confirm-button"
-              disabled={isPending}
+              disabled={isPending || tasks.checking}
               onClick={() => void confirm()}
             >
               {isPending ? t.chats.deleting : t.common.delete}

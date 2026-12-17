@@ -25,6 +25,7 @@ import {
   type StreamdownComponentOverrides,
   toStreamdownComponents,
 } from "@/core/streamdown/components";
+import { MessageHeading } from "@/core/streamdown/message-heading";
 import { cn } from "@/lib/utils";
 
 import { createMarkdownLinkComponent } from "./markdown-link";
@@ -240,6 +241,7 @@ export function MarkdownContent({
   const components = useMemo(() => {
     const baseComponents = {
       a: createMarkdownLinkComponent(),
+      h1: MessageHeading,
       ...(replyTables && { table: ReplyTable }),
       ...componentsFromProps,
     };

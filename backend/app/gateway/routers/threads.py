@@ -2309,7 +2309,7 @@ async def _write_thread_state(thread_id: str, body: ThreadStateUpdateRequest, re
             )
             snapshot = await accessor.aget(updated_config)
             if rename is not None:
-                await thread_store.update_metadata(thread_id, rename.metadata, display_name=values["title"], remove_metadata_keys=(_BRANCH_TITLE_SEQUENCE_METADATA_KEY,))
+                await thread_store.update_metadata(thread_id, rename.metadata, touch=False, display_name=values["title"], remove_metadata_keys=(_BRANCH_TITLE_SEQUENCE_METADATA_KEY,))
     except ConflictError:
         raise HTTPException(status_code=409, detail="Thread has a run in flight. Update state after the run finishes.") from None
     except _CHECKPOINT_MODE_ERRORS as exc:

@@ -2769,6 +2769,16 @@ export function createEnUS(product: string): Translations {
       missingChatName: "Give the chat a name.",
       deleteChatAction: "Delete…",
       deleteChatTitle: "Delete this chat?",
+      renameChatFailed: "The chat could not be renamed. Try again.",
+      savingName: "Saving…",
+      pinnedChat: "Pinned",
+      taskCheckFailed:
+        "Scheduled tasks could not be checked. Close this question and try again.",
+      taskWarning: (count) =>
+        count === 1
+          ? "A scheduled task answers in this chat. When the chat is deleted, the task cannot run until you edit it and choose where it answers."
+          : count +
+            " scheduled tasks answer in this chat. When the chat is deleted, they cannot run until you edit them and choose where they answer.",
       deleteChatHint:
         "The chat and its files are deleted and cannot be brought back. Files you saved to My files stay.",
       sharedWithEveryone: "Shared with everyone",

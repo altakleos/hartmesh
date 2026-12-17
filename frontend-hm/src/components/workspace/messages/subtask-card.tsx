@@ -28,6 +28,7 @@ import {
   SafeStreamdown,
   toStreamdownComponents,
 } from "@/core/streamdown/components";
+import { MessageHeading } from "@/core/streamdown/message-heading";
 import { fetchSubtaskSteps } from "@/core/tasks/api";
 import { useSubtask, useUpdateSubtask } from "@/core/tasks/context";
 import {
@@ -209,7 +210,10 @@ export function SubtaskCard({
                 <SafeStreamdown
                   {...streamdownPluginsWithoutRawHtml}
                   animated={streamdownWordAnimation}
-                  components={toStreamdownComponents({ a: CitationLink })}
+                  components={toStreamdownComponents({
+                    a: CitationLink,
+                    h1: MessageHeading,
+                  })}
                   isAnimating={isLoading}
                 >
                   {task.prompt}
