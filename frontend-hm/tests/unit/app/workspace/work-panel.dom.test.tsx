@@ -2176,3 +2176,111 @@ it("finds a decision beyond the first page of events", async () => {
   await within(history).findByText("Use green instead.");
   expect(history.textContent).toContain("Kim");
 });
+it("joins multiple new pages of finished assignments to the prior rows in order", async () => {
+  const rows = stateRows();
+  rs.mocked(api.listWork).mockImplementation(async (_, q) =>
+    stateAnswer(rows, q),
+  );
+  const view = show();
+  await screen.findByText("Item 19");
+  for (const row of rows.slice(2, 10)) row.status = "completed";
+  await act(() => view.client.invalidateQueries());
+  const done = screen.getByRole("heading", {
+    name: /^Done/,
+  }).nextElementSibling!;
+  await waitFor(() =>
+    expect(
+      Array.from(
+        done.querySelectorAll("li"),
+        (el) => /Item \d+/.exec(el.textContent)?.[0],
+      ),
+    ).toEqual(
+      [2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 18, 19].map((n) => "Item " + n),
+    ),
+  );
+});
+it.each(["pending", "answered", "none"] as const)(
+  "warns about closing a question on confirmation when its state is %s",
+  async (state) => {
+    const q = question();
+    if (state !== "none")
+      rs.mocked(attention.getInput).mockResolvedValue({ ...q, state });
+    current(
+      record({
+        needs_mandate_reconciliation: true,
+        status: state === "none" ? "open" : "blocked",
+        human_input_request_id: state === "none" ? null : q.id,
+      }),
+    );
+    show();
+    await open();
+    await press("Confirm it still fits");
+    const dialog = await screen.findByRole("dialog");
+    const warning =
+      "Confirming closes the open question, and Nova will not read the answers to it. If they still matter, put them in the assignment first.";
+    if (state === "none") expect(dialog.textContent).not.toContain(warning);
+    else expect(dialog.textContent).toContain(warning);
+  },
+);
+
+it.each(["empty", "interrupted"])(
+  "recovers all completions after an %s read",
+  async (mode) => {
+    const rows = stateRows().slice(0, mode === "empty" ? 15 : 75);
+    let fail = false;
+    let release: (() => void) | undefined;
+    const retry = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let interrupted = false;
+    rs.mocked(api.listWork).mockImplementation(async (_, q) => {
+      if (fail && q.state === "finished" && q.cursor) {
+        fail = false;
+        interrupted = true;
+        throw new Error("offline");
+      }
+      if (interrupted && q.state === "finished") await retry;
+      return stateAnswer(rows, q);
+    });
+    const view = show();
+    await screen.findByText("Item 0");
+    if (mode === "interrupted") {
+      await press("Show older (55 more)");
+      await screen.findByText("Item 24");
+      fail = true;
+    }
+    for (const row of rows.slice(2, 10)) row.status = "completed";
+    await act(() => view.client.invalidateQueries());
+    if (mode === "interrupted") {
+      await screen.findByText("The assignments could not be loaded.");
+      const button = await screen.findByRole("button", { name: "Try again" });
+      await press("Try again");
+      try {
+        await waitFor(() =>
+          expect(button.getAttribute("aria-busy")).toBe("true"),
+        );
+      } finally {
+        release?.();
+      }
+      const older = await screen.findByRole("button", {
+        name: "Show older (50 more)",
+      });
+      await waitFor(() => expect(document.activeElement === older).toBe(true));
+    }
+    const done = (
+      await screen.findByRole("heading", {
+        name: /^Done/,
+      })
+    ).nextElementSibling!;
+    const previous =
+      mode === "empty" ? [] : Array.from({ length: 10 }, (_, i) => i + 15);
+    await waitFor(() =>
+      expect(
+        Array.from(
+          done.querySelectorAll("li"),
+          (el) => /Item \d+/.exec(el.textContent)?.[0],
+        ),
+      ).toEqual([2, 3, 4, 5, 6, 7, 8, 9, ...previous].map((n) => "Item " + n)),
+    );
+  },
+);

@@ -294,6 +294,10 @@ can start. Everyone with access can read saved answers. The assignment identifie
 who answered or decided even after an ownership change. Once work resumes, the
 list shows the running attempt and its start time. Only unsent answer text
 is kept in the current browser tab, separately for each account and assignment.
+New assignment text also survives browser Back in the same tab for that account
+and synth. Saving or explicitly discarding it clears the draft. A progress update
+during an edit may require a second save. The assignment version stays pinned
+so a concurrent rewrite cannot be overwritten.
 If a refresh fails, the page keeps your work and offers **Try again**. You can
 keep typing. If the synth replaces a question, review it before saving your draft.
 

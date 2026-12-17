@@ -45,7 +45,10 @@ import { AreaFiles } from "./area-files";
 import { AssignmentAction } from "./assignment-action";
 import { AssignmentHistory } from "./assignment-history";
 import { AssignmentList } from "./assignment-list";
-import { AssignmentPageForm } from "./assignment-page-form";
+import {
+  AssignmentPageForm,
+  storeAssignmentText,
+} from "./assignment-page-form";
 import {
   AssignmentQuestion,
   AssignmentQuestionsHistory,
@@ -80,7 +83,11 @@ interface Props {
   lifecycleOperations?: api.LifecycleOperation[];
 }
 type Pending =
-  | { kind: "delegate"; body: api.WorkAssignment & { operation_id: string } }
+  | {
+      kind: "delegate";
+      draftKey?: string;
+      body: api.WorkAssignment & { operation_id: string };
+    }
   | { kind: "command"; work: string; body: api.WorkCommand }
   | {
       kind: "activate";
@@ -144,9 +151,19 @@ function WorkControls({
   const detailPane = useRef<HTMLDivElement>(null);
   const listPosition = useRef<{ id?: string; top: number } | null>(null);
   const focusedView = useRef<string | null>(null);
-  const creating = view === "new";
+  const [pending, setPending] = useState<Pending | null>(null);
+  // Back and Forward can revisit a form while a different action is unconfirmed.
+  // Only the form that issued a submission may offer that submission again.
+  const canOpenNew = !pending || pending.kind === "delegate";
+  const creating = view === "new" && canOpenNew;
   const [newFormParent, setNewFormParent] = useState<string | null>(null);
-  const editing = view === "edit" && manage;
+  const editing =
+    view === "edit" &&
+    manage &&
+    (!pending ||
+      (pending.kind === "command" &&
+        pending.body.action === "edit" &&
+        pending.work === initialWork));
   const selected =
     initialWork && /^[0-9a-f]{32}$/.test(initialWork) ? initialWork : null;
 
@@ -176,7 +193,11 @@ function WorkControls({
     }
   }
 
-  function create() {
+  function create(statement?: string) {
+    if (pending?.kind !== "delegate")
+      setSuggested(
+        statement && selected ? { statement, source: selected } : undefined,
+      );
     if (!selected)
       listPosition.current = { top: scrollContainer()?.scrollTop ?? 0 };
     const parent = selected
@@ -195,13 +216,34 @@ function WorkControls({
     else router.replace(href, { scroll: false });
     setPending(null);
     setError(null);
-    setSuggested("");
+    setSuggested(undefined);
   }
-  const [suggested, setSuggested] = useState("");
-  const [pending, setPending] = useState<Pending | null>(null);
+  const [suggested, setSuggested] = useState<{
+    statement: string;
+    source: string;
+  }>();
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const [editRetry, setEditRetry] = useState<{
+    work: string;
+    revision: number;
+  }>();
+  const createKey = user?.id
+    ? JSON.stringify([
+        "new-assignment",
+        user.id,
+        instance.id,
+        suggested?.source,
+      ])
+    : undefined;
+  const refusal = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (error && refusal.current) {
+      refusal.current.focus();
+      refusal.current.scrollIntoView?.({ block: "center" });
+    }
+  }, [error]);
   const [activationFailure, setActivationFailure] = useState<{
     work: string;
     combined?: boolean;
@@ -372,6 +414,7 @@ function WorkControls({
       if (signal.aborted || !account.active) return;
       setPending(null);
       const edited = intent.kind === "command" && intent.body.action === "edit";
+      if (intent.kind === "delegate") storeAssignmentText(intent.draftKey);
       if (intent.kind === "delegate" || edited) {
         setSaved({
           id: result.id,
@@ -391,7 +434,7 @@ function WorkControls({
           setSaved({ id: result.id, message: pages.confirmed });
         select(result.id, closing);
       }
-      setSuggested("");
+      setSuggested(undefined);
       setFormVersion((value) => value + 1);
       void client.invalidateQueries({ queryKey: ["attention"] });
       await client.invalidateQueries({ queryKey: key });
@@ -414,6 +457,20 @@ function WorkControls({
         setPending(null);
         setError(pages.stale);
         await client.invalidateQueries({ queryKey: key });
+        if (
+          !signal.aborted &&
+          account.active &&
+          intent.kind === "command" &&
+          intent.body.action === "edit"
+        ) {
+          const latest = client.getQueryData<api.WorkRecord | null>([
+            ...key,
+            "record",
+            intent.work,
+          ]);
+          if (latest)
+            setEditRetry({ work: intent.work, revision: latest.revision });
+        }
         return;
       }
       if (definite) {
@@ -456,7 +513,9 @@ function WorkControls({
                     ? (failure.extra.path.split("/").at(-1) ?? "")
                     : "",
               }) ?? t.agentInstances.operationError)
-            : copy.unconfirmed,
+            : intent.kind === "command"
+              ? pages.commandUnconfirmed
+              : copy.unconfirmed,
         );
       if (definite) await client.invalidateQueries({ queryKey: key });
     } finally {
@@ -493,7 +552,11 @@ function WorkControls({
         (selected || records.data) ? (
         <AssignmentRefresh retry={() => void records.refetch()} />
       ) : null}
-      {error && !form && <p role="alert">{error}</p>}
+      {error && !form && (
+        <p data-assignment-refusal ref={refusal} tabIndex={-1} role="alert">
+          {error}
+        </p>
+      )}
       {selected === activationFailure?.work &&
         !activationFailure.combined &&
         !detailUnavailable &&
@@ -531,9 +594,9 @@ function WorkControls({
               loading={records.isPending}
               failed={!records.data}
               retry={() => void records.refetch()}
-              canCreate={collaborate}
+              canCreate={collaborate && canOpenNew}
               creationRefusal={creationRefusal}
-              create={create}
+              create={() => create()}
               selected={selected}
               select={select}
               finishedCount={records.data?.total ?? 0}
@@ -588,11 +651,23 @@ function WorkControls({
               </p>
               <AssignmentPageForm
                 key={editingRecord?.id ?? formVersion}
+                draftKey={
+                  editingRecord
+                    ? undefined
+                    : pending?.kind === "delegate"
+                      ? pending.draftKey
+                      : createKey
+                }
+                resuming={
+                  creating && pending?.kind === "delegate"
+                    ? pending.body
+                    : undefined
+                }
                 instance={instance}
                 policy={policy}
                 manager={manage}
                 record={editingRecord}
-                suggested={editingRecord ? undefined : suggested}
+                suggested={editingRecord ? undefined : suggested?.statement}
                 saving={busy}
                 retry={pending ? () => void execute(pending) : undefined}
                 error={error}
@@ -609,13 +684,17 @@ function WorkControls({
                         ...assignment,
                         action: "edit",
                         operation_id: api.operationID(),
-                        expected_revision: basis.revision,
+                        expected_revision:
+                          error === pages.stale && editRetry?.work === basis.id
+                            ? editRetry.revision
+                            : basis.revision,
                         expected_assignment_revision: basis.assignment_revision,
                       },
                     });
                   } else {
                     void execute({
                       kind: "delegate",
+                      draftKey: createKey,
                       body: { ...assignment, operation_id: api.operationID() },
                     });
                   }
@@ -756,9 +835,8 @@ function WorkControls({
                       })
                     }
                     suggest={(statement) => {
-                      setSuggested(statement);
                       setFormVersion((value) => value + 1);
-                      create();
+                      create(statement);
                     }}
                     queryKey={key}
                     submit={(body) =>

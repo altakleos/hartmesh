@@ -1611,3 +1611,335 @@ for (const fail of [false, true])
       release();
     }
   });
+
+const changedAssignment = "This assignment changed while you were reading it.";
+for (const update of ["progress", "question", "assignment"] as const)
+  test(`assignment recovery after a concurrent ${update} update @phone`, async ({
+    page,
+  }) => {
+    const { records } = await prepareAssignments(page);
+    const item = records[0]!;
+    Object.assign(item, { attempt: workRecord().attempt });
+    const original = { ...item };
+    const requests: {
+      expected_revision: number;
+      expected_assignment_revision: number;
+      success_criteria: string;
+    }[] = [];
+    await page.route("**/work/*/commands", (route) => {
+      const body = route.request().postDataJSON() as (typeof requests)[number];
+      requests.push(body);
+      if (requests.length === 1) {
+        item.revision++;
+        if (update === "assignment") {
+          item.objective = "Replacement";
+          item.assignment_revision++;
+        } else if (update === "question")
+          Object.assign(item, {
+            status: "blocked",
+            human_input_request_id: "d".repeat(32),
+          });
+        else item.progress = "First shelf checked";
+      }
+      if (
+        body.expected_revision !== item.revision ||
+        body.expected_assignment_revision !== item.assignment_revision
+      )
+        return route.fulfill({
+          status: 409,
+          json: { reason: "work-changed", detail: "Changed" },
+        });
+      Object.assign(item, {
+        attempt: null,
+        success_criteria: body.success_criteria,
+        human_input_request_id: null,
+        status: "open",
+        revision: item.revision + 1,
+      });
+      return route.fulfill({ json: item });
+    });
+    await page.goto(assignmentList + "&work=" + item.id);
+    await enter(page, actButton(page, "Edit…"));
+    const field = page.getByLabel("How will you know it is done?");
+    await field.fill("Every parcel checked");
+    const save = actButton(page, "Save changes");
+    await save.evaluate((el) =>
+      el.scrollIntoView({ block: "center", behavior: "instant" }),
+    );
+    await touch(page, save);
+    const refused = page
+      .getByRole("alert")
+      .filter({ hasText: changedAssignment });
+    await expect(refused).toBeVisible();
+    if (update === "question") {
+      const warning = page.getByText(
+        "Saving closes the open question. If the answer still matters, give it first.",
+      );
+      await expect(warning).toBeVisible();
+      await expect(warning).toBeInViewport({ ratio: 1 });
+      await expect(refused).toBeFocused();
+    }
+    await expect(field).toHaveValue("Every parcel checked");
+    await expect(save).toBeEnabled();
+    expect(requests).toHaveLength(1);
+    await enter(page, save);
+    await expect.poll(() => requests.length).toBe(2);
+    expect(requests[1]).toMatchObject({
+      expected_revision: original.revision + 1,
+      expected_assignment_revision: original.assignment_revision,
+      success_criteria: "Every parcel checked",
+    });
+    if (update === "assignment") {
+      await expect(refused).toBeVisible();
+      await expect(field).toHaveValue("Every parcel checked");
+      expect(item.objective).toBe("Replacement");
+    } else await expect(page.getByText("Changes saved.")).toBeVisible();
+  });
+test("assignment recovery after browser Back ends on explicit discard or save @phone", async ({
+  page,
+}) => {
+  await prepareAssignments(page);
+  await page.goto(assignmentList);
+  const create = actButton(page, "New assignment");
+  const what = page.getByLabel("What should be done?");
+  const done = page.getByLabel("How will you know it is done?");
+  await enter(page, create);
+  await what.fill("Read the stock list");
+  await done.fill("Sign the last page");
+  await page.goBack();
+  await enter(page, create);
+  await expect(what).toHaveValue("Read the stock list");
+  await expect(done).toHaveValue("Sign the last page");
+  await expect(page.getByText("Your text from before is back.")).toBeVisible();
+  await enter(page, actButton(page, "Cancel"));
+  await enter(page, actButton(page, "Leave"));
+  await enter(page, create);
+  await expect(what).toHaveValue("");
+  await expect(done).toHaveValue("");
+  await what.fill("Compare the labels");
+  await done.fill("No repeated labels");
+  await enter(page, actButton(page, "Save assignment"));
+  await expect(
+    page.getByRole("heading", { name: "Compare the labels" }),
+  ).toBeVisible();
+  await page.goto(assignmentList + "&assignment=new");
+  await expect(what).toHaveValue("");
+  await expect(done).toHaveValue("");
+});
+test("assignment recovery retries only the draft shown after Back @phone", async ({
+  page,
+}) => {
+  const { records, saved } = await prepareAssignments(page);
+  const item = records[0]!;
+  Object.assign(item, { suggestion: { statement: "Check deliveries" } });
+  const what = page.getByLabel("What should be done?");
+  const done = page.getByLabel("How will you know it is done?");
+  await page.goto(assignmentList);
+  await enter(page, actButton(page, "New assignment"));
+  await what.fill("Read the stock list");
+  await page.goBack();
+  await enter(page, page.locator("[data-assignment-row]").first());
+  await enter(page, actButton(page, "New assignment from this"));
+  await what.fill("Read the delivery log");
+  await done.fill("All deliveries checked");
+  await page.route(
+    "**/work",
+    (route) =>
+      route.request().method() === "POST" ? route.abort() : route.fallback(),
+    { times: 1 },
+  );
+  await enter(page, actButton(page, "Save assignment"));
+  await expect(actButton(page, "Try again")).toBeEnabled();
+  await page.goBack();
+  await page.goBack();
+  await enter(page, actButton(page, "New assignment"));
+  await expect(what).toHaveValue("Read the delivery log");
+  await expect(done).toHaveValue("All deliveries checked");
+  await enter(page, actButton(page, "Try again"));
+  await expect(
+    page.getByRole("heading", { name: "Read the delivery log" }),
+  ).toBeVisible();
+  expect(saved).toMatchObject([
+    {
+      objective: "Read the delivery log",
+      success_criteria: "All deliveries checked",
+    },
+  ]);
+  await page.goto(assignmentList + "&assignment=new");
+  await expect(what).toHaveValue("Read the stock list");
+  await page.goto(assignmentList + "&work=" + item.id);
+  await enter(page, actButton(page, "New assignment from this"));
+  await expect(what).toHaveValue("Check deliveries");
+  await expect(done).toHaveValue("");
+});
+test("assignment recovery keeps the typing focus if a question arrives later @phone", async ({
+  page,
+}) => {
+  const { records } = await prepareAssignments(page);
+  const item = records[0]!;
+  await page.route("**/work/*/commands", (r) =>
+    r.fulfill({ status: 409, json: { reason: "work-changed" } }),
+  );
+  await page.goto(assignmentList + "&work=" + item.id);
+  await enter(page, actButton(page, "Edit…"));
+  const field = page.getByLabel("How will you know it is done?");
+  await field.fill("Count deliveries");
+  await enter(page, actButton(page, "Save changes"));
+  await expect(
+    page.getByRole("alert").filter({ hasText: changedAssignment }),
+  ).toBeFocused();
+  await expect(field).toBeEnabled();
+  await field.fill("Count deliveries twice");
+  Object.assign(item, {
+    revision: item.revision + 1,
+    status: "blocked",
+    human_input_request_id: "d".repeat(32),
+  });
+  await expect(
+    page.getByText("Saving closes the open question.", { exact: false }),
+  ).toBeVisible({ timeout: 10000 });
+  await expect(field).toBeFocused();
+});
+for (const lost of [false, true])
+  test(`assignment recovery focuses the ${lost ? "unconfirmed" : "refused"} withdrawal @phone`, async ({
+    page,
+  }) => {
+    const { records } = await prepareAssignments(page);
+    const item = records[0]!;
+    item.success_criteria = "Match each delivery to its order. ".repeat(65);
+    await page.route("**/work/*/commands", (route) =>
+      lost
+        ? route.abort()
+        : route.fulfill({ status: 409, json: { reason: "work-changed" } }),
+    );
+    await page.goto(assignmentList + "&work=" + item.id);
+    const button = actButton(page, "Withdraw…");
+    await button.evaluate((el) =>
+      el.scrollIntoView({ block: "center", behavior: "instant" }),
+    );
+    await enter(page, button);
+    await enter(page, actButton(page, "Withdraw"));
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    const message = page.getByText(
+      lost
+        ? "It is not confirmed that this was saved. Try again; it will not be saved twice."
+        : changedAssignment,
+      { exact: true },
+    );
+    await expect(message).toBeFocused();
+    await expect(message).toBeInViewport({ ratio: 1 });
+    await message.evaluate(async (el) => {
+      let prev = el.getBoundingClientRect().top,
+        frames = 0;
+      while (frames < 15) {
+        await new Promise(requestAnimationFrame);
+        const y = el.getBoundingClientRect().top;
+        frames = y === prev ? frames + 1 : 0;
+        prev = y;
+      }
+    });
+    await expect(message).toBeFocused();
+    await expect(message).toBeInViewport({ ratio: 1 });
+    if (!lost) {
+      await button.evaluate((el) =>
+        el.scrollIntoView({ block: "center", behavior: "instant" }),
+      );
+      await enter(page, button);
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(button).toBeFocused();
+    }
+  });
+test("assignment recovery keeps a suggestion separate from a general draft @phone", async ({
+  page,
+}) => {
+  const { records } = await prepareAssignments(page);
+  const item = records[0]!;
+  Object.assign(item, { suggestion: { statement: "Review delivery times" } });
+  const what = page.getByLabel("What should be done?");
+  await page.goto(assignmentList + "&assignment=new");
+  await what.fill("Read the stock list");
+  await page.goto(assignmentList + "&work=" + item.id);
+  await enter(page, actButton(page, "New assignment from this"));
+  await expect(what).toHaveValue("Review delivery times");
+  await what.fill("Read the delivery log");
+  await page.goBack();
+  await page.goto(assignmentList);
+  await enter(page, actButton(page, "New assignment"));
+  await expect(what).toHaveValue("Read the stock list");
+  await page.goto(assignmentList + "&work=" + item.id);
+  await enter(page, actButton(page, "New assignment from this"));
+  await expect(what).toHaveValue("Read the delivery log");
+});
+for (const outage of [true, false])
+  test(`assignment recovery from an expired page position ${outage ? "and outage" : "after restart"} @phone`, async ({
+    page,
+  }) => {
+    const { release } = await prepareLongList(page);
+    release();
+    const more = page.getByRole("button", { name: /Show older/ });
+    await enter(page, more);
+    await expect(more).toHaveAccessibleName("Show older (50 more)");
+    let expired = 0,
+      renewed = false,
+      failed = false;
+    await page.route("**/api/agent-instances/*/work?*", async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      if (params.get("state") !== "finished") return route.fallback();
+      if (params.get("cursor") === "10" && !renewed) {
+        expired++;
+        return route.fulfill({
+          status: 422,
+          json: { detail: "Invalid position" },
+        });
+      }
+      if (expired && !params.get("cursor") && outage && !failed) {
+        failed = true;
+        return route.fulfill({ status: 503, json: {} });
+      }
+      if (expired && params.get("cursor") !== "10") renewed = true;
+      return route.fallback();
+    });
+    await enter(page, more);
+    if (outage) {
+      await expect(page.getByText("Parcel 24", { exact: true })).toBeVisible();
+      await enter(page, actButton(page, "Try again"));
+    }
+    await expect(more).toHaveAccessibleName("Show older (45 more)");
+    await expect(page.getByText("Parcel 29", { exact: true })).toBeVisible();
+    expect(expired).toBe(1);
+    expect(renewed).toBe(true);
+  });
+test("assignment recovery never offers a withdrawal retry on a new draft @phone", async ({
+  page,
+}) => {
+  const { records } = await prepareAssignments(page);
+  const commands: unknown[] = [];
+  await page.route("**/work/*/commands", async (r) => {
+    commands.push(r.request().postDataJSON());
+    if (commands.length === 1) return r.abort();
+    await r.fulfill({ json: { ...records[0], status: "cancelled" } });
+  });
+  await page.goto(assignmentList);
+  const create = actButton(page, "New assignment");
+  await enter(page, create);
+  const field = page.getByLabel("What should be done?");
+  await field.fill("Check the new inventory");
+  await page.goBack();
+  await enter(page, page.locator("[data-assignment-row]").first());
+  await enter(page, actButton(page, "Withdraw…"));
+  await enter(page, actButton(page, "Withdraw"));
+  const retry = actButton(page, "Retry same request");
+  await expect(retry).toBeEnabled();
+  await page.goBack();
+  await expect(page.locator("[data-assignment-row]").first()).toBeVisible();
+  await expect(create).toHaveCount(0);
+  await expect(field).toHaveCount(0);
+  expect(commands).toHaveLength(1);
+  await enter(page, retry);
+  await expect.poll(() => commands.length).toBe(2);
+  expect(commands[1]).toEqual(commands[0]);
+  await page.goto(assignmentList);
+  await enter(page, create);
+  await expect(field).toHaveValue("Check the new inventory");
+});
