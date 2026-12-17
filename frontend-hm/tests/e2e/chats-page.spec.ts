@@ -503,6 +503,7 @@ test.describe("Chat list continuity @workspace-smoke", () => {
             {
               type: "ai",
               id: "a",
+              additional_kwargs: { reasoning_content: "# Checking totals" },
               content: "# Quarterly summary\n\nShipments increased.",
             },
           ],
@@ -516,6 +517,17 @@ test.describe("Chat list continuity @workspace-smoke", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText([first]);
     await expect(
       page.getByRole("heading", { level: 2, name: "Quarterly summary" }),
+    ).toBeVisible();
+    await pressControl(
+      page,
+      page.getByRole("button", { name: "Reasoning", exact: true }),
+    );
+    await expect(
+      page.getByText("Checking totals", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText([first]);
+    await expect(
+      page.getByRole("heading", { level: 2, name: "Checking totals" }),
     ).toBeVisible();
   });
 
