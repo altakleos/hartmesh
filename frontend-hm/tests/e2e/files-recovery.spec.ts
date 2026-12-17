@@ -23,13 +23,13 @@ function silence() {
   return wav;
 }
 
-async function serveFiles(page: Page, ext = "txt") {
+async function serveFiles(page: Page, ext = "txt", size = 1000) {
   const name = "Survey." + ext;
   const item = {
     path: name,
     name,
     kind: "file",
-    size: 1000,
+    size,
     modified: 1741000000,
     virtual_path: "/mnt/user-data/files/" + name,
     url: "/api/files/" + name,
@@ -165,6 +165,10 @@ test.describe("Personal files", { tag: "@workspace-smoke" }, () => {
         .locator("visible=true"),
     ).toBeVisible();
     await expect(page.getByText("This file is no longer here.")).toHaveCount(0);
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    state.own = "ready";
+    await pressControl(page, page.getByRole("button", { name: "Try again" }));
+    await expect(page.getByText("Sample responses")).toBeVisible();
   });
   test("a capped folder can open a later file until its selection returns 404", async ({
     page,
@@ -304,3 +308,133 @@ test("typing a search keeps the open PDF page @file-dock", async ({ page }) => {
     preview.getByText("Review schedule", { exact: true }),
   ).toBeVisible();
 });
+
+test("a failed search keeps the selected file's sharing status @file-dock", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const { open } = await serveFiles(page);
+  await page.route("**/api/file-browser/v1/personal/selection?**", (r) =>
+    r.fulfill({
+      json: {
+        path: "Survey.txt",
+        name: "Survey.txt",
+        kind: "file",
+        modified: 1741000000,
+        size: 1000,
+        revision: "a".repeat(64),
+        shared: {
+          current: true,
+          path: "Survey.txt",
+          publication_id: "e".repeat(32),
+          published_at: "2025-02-20T09:30:00Z",
+          can_remove: true,
+          revision: "d".repeat(64),
+        },
+      },
+    }),
+  );
+  await page.route("**/api/files", (r) =>
+    r.fulfill({ status: 502, json: { detail: "offline" } }),
+  );
+  await open();
+  const status = page.getByText(/^Shared with everyone at the company since/);
+  await expect(status).toBeVisible();
+  const search = page.getByRole("searchbox");
+  await pressControl(page, search);
+  await page.keyboard.type("truck");
+  await expect(
+    page
+      .getByText("The list could not be updated just now.")
+      .locator("visible=true"),
+  ).toBeVisible({ timeout: 16000 });
+  await expect(search).toHaveValue("truck");
+  await expect(search).toBeFocused();
+  await expect(status).toBeVisible();
+  await expect(
+    page.getByText(/No file here matches|0 files found/),
+  ).toHaveCount(0);
+  await pressControl(
+    page,
+    page.getByRole("button", { name: "More", exact: true }),
+  );
+  await expect(
+    page.getByRole("button", { name: /^Stop sharing/ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /^Share with everyone/ }),
+  ).toHaveCount(0);
+});
+
+test(
+  "copy uses all rows after loading a long table",
+  { tag: "@workspace-smoke" },
+  async ({ page }) => {
+    const data = "west,2025,80,39\n".repeat(100000) + "end,2026,2,70";
+    const { open, preview } = await serveFiles(page, "csv", data.length);
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: {
+          writeText: async (value: string) => {
+            (window as unknown as { clipboardText: string }).clipboardText =
+              value;
+          },
+        },
+      });
+    });
+    await page.route("**/api/files/Survey.csv*", (r) =>
+      r.fulfill({ contentType: "text/csv", body: data }),
+    );
+    await open();
+    await expect(page.getByText(/Showing the first/)).toBeVisible();
+    await expect(preview.locator("pre")).not.toContainText("end,2026");
+    await pressControl(
+      page,
+      page.getByRole("button", { name: "Load full file" }),
+    );
+    await expect(preview.locator("pre")).toContainText("end,2026");
+    await pressControl(
+      page,
+      page.getByRole("button", { name: "More", exact: true }),
+    );
+    await pressControl(
+      page,
+      page.getByRole("button", { name: "Copy the text" }),
+    );
+    expect(
+      await page.evaluate(
+        (text) =>
+          (window as unknown as { clipboardText: string }).clipboardText ===
+          text,
+        data,
+      ),
+    ).toBe(true);
+  },
+);
+
+test(
+  "Markdown keeps a single page heading and usable table controls",
+  { tag: "@workspace-smoke" },
+  async ({ page, hasTouch }) => {
+    const { open, preview } = await serveFiles(page, "md");
+    await page.route("**/api/files/Survey.md*", (r) =>
+      r.fulfill({
+        contentType: "text/markdown",
+        body: "# Details\n\n|Region|Results|\n|---|---|\n|Central|38|\n",
+      }),
+    );
+    await open();
+    await expect(
+      preview.getByRole("heading", { level: 2, name: "Details" }),
+    ).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+    for (const title of ["Copy table", "Download table", "View fullscreen"]) {
+      const control = preview.locator('button[title="' + title + '"]');
+      await expect(control).toBeAttached();
+      const size = await control.boundingBox();
+      expect(Math.min(size!.width, size!.height)).toBeGreaterThanOrEqual(
+        hasTouch ? 44 : 36,
+      );
+    }
+  },
+);

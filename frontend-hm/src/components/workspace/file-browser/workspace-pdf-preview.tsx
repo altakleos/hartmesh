@@ -150,38 +150,40 @@ export default function WorkspacePdfPreview({
   }, [failed, onFailure]);
   if (failed) return null;
   const pageLabel = pdf ? copy.pdfPage(page, pdf.numPages) : null;
-  const controls = pdf && pdf.numPages > 1 && (
-    <div className="flex flex-wrap items-center justify-center gap-2 border-t px-2 py-1 text-sm">
-      <Button
-        size="icon"
-        variant="ghost"
-        aria-label={copy.previousPdfPage}
-        disabled={page === 1}
-        onClick={() => {
-          setAccessibleText("");
-          setPage(page - 1);
-        }}
-      >
-        <ChevronLeftIcon aria-hidden />
-      </Button>
-      <span aria-live="polite">{pageLabel}</span>
-      <Button
-        size="icon"
-        variant="ghost"
-        aria-label={copy.nextPdfPage}
-        disabled={page === pdf.numPages}
-        onClick={() => {
-          setAccessibleText("");
-          setPage(page + 1);
-        }}
-      >
-        <ChevronRightIcon aria-hidden />
-      </Button>
-    </div>
-  );
+  const controls = (announce = false) =>
+    pdf &&
+    pdf.numPages > 1 && (
+      <div className="flex flex-wrap items-center justify-center gap-2 border-t px-2 py-1 text-sm">
+        <Button
+          size="icon"
+          variant="ghost"
+          aria-label={copy.previousPdfPage}
+          disabled={page === 1}
+          onClick={() => {
+            setAccessibleText("");
+            setPage(page - 1);
+          }}
+        >
+          <ChevronLeftIcon aria-hidden />
+        </Button>
+        <span aria-live={announce ? "polite" : undefined}>{pageLabel}</span>
+        <Button
+          size="icon"
+          variant="ghost"
+          aria-label={copy.nextPdfPage}
+          disabled={page === pdf.numPages}
+          onClick={() => {
+            setAccessibleText("");
+            setPage(page + 1);
+          }}
+        >
+          <ChevronRightIcon aria-hidden />
+        </Button>
+      </div>
+    );
   return (
     <div className="bg-surface overflow-hidden rounded-xl border">
-      {controls}
+      {controls(true)}
       {paintedPage !== page && (
         <p className="p-4" role="status">
           {t.common.loading}
@@ -191,7 +193,7 @@ export default function WorkspacePdfPreview({
       {paintedPage === page && accessibleText && (
         <p className="sr-only">{accessibleText}</p>
       )}
-      {controls}
+      {controls()}
     </div>
   );
 }

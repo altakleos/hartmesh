@@ -241,6 +241,19 @@ function FileGone({ place, close }: { place: FileArea; close: () => void }) {
   );
 }
 
+function FileStateHeading() {
+  const { t } = useI18n();
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    heading.current?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <h1 ref={heading} tabIndex={-1} className="sr-only">
+      {t.files.pageTitle}
+    </h1>
+  );
+}
+
 function FileLoading() {
   const { t } = useI18n();
   return (
@@ -446,7 +459,17 @@ export default function FilesPage() {
             }
             file={
               folder === null ? (
-                <FileGone place={place} close={closeFile} />
+                place === "personal" ? (
+                  <div className="min-w-0 flex-1 space-y-3 p-4">
+                    <FileStateHeading />
+                    <p role="alert">{copy.factsFailed}</p>
+                    <Button variant="outline" onClick={closeFile}>
+                      {copy.personal}
+                    </Button>
+                  </div>
+                ) : (
+                  <FileGone place={place} close={closeFile} />
+                )
               ) : (
                 <FileLoading />
               )
@@ -543,26 +566,40 @@ function MyFiles({
   const listed = rows.find(
     (row) => row.kind === "file" && row.path === filePath,
   );
+  // List failures cannot retire an independently authorized selection.
+  // Explicit refusals and changes of identity, folder or path still do.
+  const retained = useRef<BrowserRow | undefined>(undefined);
+  const previous =
+    retained.current?.path === filePath ? retained.current : undefined;
   const selectable =
-    (admitted || !!data) &&
+    (admitted || !!data || !!previous) &&
     !!filePath &&
     !blocked &&
     listed?.accessible !== false &&
     protocol.supports("personal", "select");
   const selection = usePersonalFileSelection(selectable ? filePath : undefined);
-  // The folder and the selected file have different lifetimes. A filtered
-  // list, including a partial one, cannot establish that a file disappeared.
-  const retained = useRef<BrowserRow | undefined>(undefined);
+  const selectionNotice = readStorageRefusal(selection.error);
+  useBusyRetry(selection.error, selection.refetch);
+  useStorageRecovery(selection.error, storage, "files", selection.refetch);
+  const restriction = notice ?? selectionNotice;
+  function retryList() {
+    if (restriction) void refreshProtocol();
+    if (selectionNotice) void selection.refetch();
+    void refetch();
+  }
   const deniedSelection = readDenied(selection.error);
   const gone =
     selection.error instanceof MyFilesRequestError &&
-    selection.error.status === 404;
+    selection.error.status === 404 &&
+    selection.error.message !== "Not Found";
   const file =
-    blocked || deniedSelection || gone || listed?.accessible === false
+    blocked ||
+    selectionNotice ||
+    deniedSelection ||
+    gone ||
+    listed?.accessible === false
       ? undefined
-      : (listed ??
-        selection.data ??
-        (retained.current?.path === filePath ? retained.current : undefined));
+      : (listed ?? selection.data ?? previous);
   useEffect(() => {
     retained.current = file;
   }, [file]);
@@ -592,7 +629,7 @@ function MyFiles({
       hasFile={hasFile}
       list={
         <div ref={list} className="flex min-h-0 flex-1 flex-col">
-          {updateNotice}
+          {data && updateNotice}
           <WorkspaceFilesList
             place="personal"
             folder={folder}
@@ -610,11 +647,17 @@ function MyFiles({
                   !data.truncated &&
                   !rows.some((row) => row.path.startsWith(folder + "/")))
             }
-            failure={updateFailed ? undefined : listFailure}
+            failure={
+              updateFailed
+                ? data
+                  ? undefined
+                  : copy.updateFailed
+                : listFailure
+            }
             notice={notice && <FilesStateNotice refusal={notice} />}
             searchMode={directFolder ? searching : undefined}
             setSearchMode={directFolder ? setSearching : undefined}
-            retry={() => void refetch()}
+            retry={retryList}
             openFile={openFile}
             focusAfterRemove={focusAfterDelete}
             onRemovalFocus={() => setFocusAfterDelete(undefined)}
@@ -622,13 +665,21 @@ function MyFiles({
         </div>
       }
       file={
-        notice ? (
-          <div className="min-w-0 flex-1 space-y-3 overflow-y-auto p-4 lg:hidden">
-            <FilesStateNotice refusal={notice} />
-            <Button variant="outline" onClick={() => void refetch()}>
-              {copy.tryAgain}
-            </Button>
-          </div>
+        restriction ? (
+          <>
+            <FileStateHeading />
+            <div
+              className={cn(
+                "min-w-0 flex-1 space-y-3 overflow-y-auto p-4",
+                notice && "lg:hidden",
+              )}
+            >
+              <FilesStateNotice refusal={restriction} />
+              <Button variant="outline" onClick={retryList}>
+                {copy.tryAgain}
+              </Button>
+            </div>
+          </>
         ) : gone ? (
           <FileGone place="personal" close={closeFile} />
         ) : file ? (
@@ -649,6 +700,7 @@ function MyFiles({
           <FileLoading />
         ) : (
           <div className="min-w-0 flex-1 p-4">
+            <FileStateHeading />
             <StatusBlock
               kind="failed"
               role="alert"

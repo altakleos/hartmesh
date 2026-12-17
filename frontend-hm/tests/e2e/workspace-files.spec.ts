@@ -1072,3 +1072,72 @@ test(
     expect(state.deletes).toEqual(["a".repeat(64), "b".repeat(64)]);
   },
 );
+
+test(
+  "after reloading an open file, Back remembers order and folder focus",
+  { tag: ["@phone", "@workspace-smoke"] },
+  async ({ page }) => {
+    await listFiles(page, ["Journal/a.txt", testFile]);
+    await page.route("**/api/file-browser/v1/personal/selection?**", (r) =>
+      r.fulfill({
+        json: { ...file(testFile), kind: "file", revision: "a".repeat(64) },
+      }),
+    );
+    await page.goto("/workspace/files");
+    const order = page.locator('select:has(option[value="largest"])');
+    await pressControl(
+      page,
+      page.getByRole("link", { name: new RegExp(testFile) }),
+    );
+    const contents = page.getByRole("region", { name: "Contents of the file" });
+    await expect(contents).toContainText("The example budget is ready.");
+    await page.reload();
+    await expect(contents).toContainText("The example budget is ready.");
+    await page.goBack();
+    await order.selectOption("largest");
+    await expect(order).toHaveValue("largest");
+    const folder = page.getByRole("link", { name: "Journal Folder" });
+    await pressControl(page, folder);
+    await expect(
+      page.getByRole("heading", { name: "Journal", exact: true }),
+    ).toBeVisible();
+    await page.goBack();
+    await expect(folder).toBeFocused();
+    await expect(order).toHaveValue("largest");
+  },
+);
+
+test(
+  "failed reopen distinguishes an unavailable route from a missing file",
+  { tag: ["@phone", "@workspace-smoke"] },
+  async ({ page }) => {
+    const state = await deletablePersonalFiles(page, [testFile]);
+    await page.goto("/workspace/files");
+    await pressControl(
+      page,
+      page.getByRole("link", { name: new RegExp(testFile) }),
+    );
+    const question = await askToDeletePersonalFile(page);
+    state.status = 409;
+    await pressControl(
+      page,
+      question.getByRole("button", { name: "Delete", exact: true }),
+    );
+    const reopen = page.getByRole("button", { name: "Open it again" });
+    await expect(reopen).toBeFocused();
+    let detail = "Not Found";
+    await page.route("**/api/file-browser/v1/personal/selection?**", (r) =>
+      r.fulfill({ status: 404, json: { detail } }),
+    );
+    await pressControl(page, reopen);
+    await expect(
+      page.getByText("The file details could not be loaded."),
+    ).toBeVisible();
+    await expect(page.getByText("This file is no longer here.")).toHaveCount(0);
+    detail = "File or folder is unavailable";
+    await pressControl(page, page.getByRole("button", { name: "Try again" }));
+    await expect(
+      page.getByRole("heading", { name: "This file is no longer here." }),
+    ).toBeFocused();
+  },
+);
