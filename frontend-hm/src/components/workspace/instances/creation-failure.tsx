@@ -49,7 +49,6 @@ export function CreationFailureNotice({
   const error = failure.error;
   const { administrator, providerLabel } = providerForReader(
     user?.system_role,
-    null,
     t.agentInstances.providerFallback,
     { providerName: providerName ?? null, supportURL: supportURL ?? null },
   );

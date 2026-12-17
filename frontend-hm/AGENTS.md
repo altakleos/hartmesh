@@ -326,8 +326,7 @@ guarded by attributed owner/admin authority, startup delegation and applicable
 resource visibility. The API remains the authority for every operation.
 Runtime product identity comes from the public `/api/v1/auth/product-identity`
 (`core/product/server.ts`). Layouts pass one complete validated snapshot to
-`RuntimeProductProvider`, i18n, titles/icons and entry pages. Configured product
-and provider slots never use tenant fields. Default mode retains `ui.product_name`
+`RuntimeProductProvider`, i18n, titles/icons and entry pages. Public identity has no provider. Default mode retains `ui.product_name`
 and the legacy name API. Keep strict and legacy name validation separate. Retain admitted identity on
 failure; fresh failures show unavailable. See [contract](../docs/RUNTIME_PRODUCT_IDENTITY.md).
 
@@ -336,7 +335,7 @@ shows provider support and Markdown only to administrators. Keep sign-in
 provider names separate. Account reuses existing sign-in, password and export APIs.
 
 `providerForReader` gates provider display by the verified session's system role.
-Use `useBranding` for existing feature reads and `usePublicProvider` outside them.
+Read support via `useBranding`. `usePublicProvider` checks role only.
 [Auth UI](../docs/repository-guidance-details.md#authentication-ui) shows public
 product identity. Support links use validated HTTPS without a referrer. Sidebar
 branding uses product identity. Titles append the product name after discovery.

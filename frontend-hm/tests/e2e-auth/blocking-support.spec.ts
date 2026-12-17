@@ -7,6 +7,19 @@ test.use({ viewport: { width: 360, height: 640 } });
 
 const hasProvider = process.env.E2E_CONFIGURED_PRODUCT_IDENTITY !== "0";
 
+function featuresFor(administrator: boolean) {
+  return {
+    branding: {
+      provider:
+        administrator && hasProvider
+          ? {
+              display_name: "Example Provider",
+              support_url: "https://support.example.test/",
+            }
+          : { display_name: null, support_url: null },
+    },
+  };
+}
 async function expectNoSupport(page: Page) {
   await expect(supportLink(page)).toHaveCount(0);
   await expect(
@@ -48,6 +61,7 @@ function supportLink(page: Page) {
 async function expectSupport(page: Page) {
   const link = supportLink(page);
   await expect(link).toHaveCount(1);
+  await expect(link.locator("img")).toHaveCount(0);
   await expect(link).toBeVisible();
   await expect(link).toHaveText("Service and support: Example Provider");
   await expect(link).toHaveAttribute("href", "https://support.example.test/");
@@ -187,8 +201,15 @@ test("About shows the configured support row only to administrators", async ({
   await context.addCookies([
     { name: "access_token", value: "blocking-screen-session", url: baseURL! },
   ]);
-  mockLangGraphAPI(page, { threads: [] });
   let administrator = false;
+  mockLangGraphAPI(page, {
+    threads: [],
+    features: {
+      get branding() {
+        return featuresFor(administrator).branding;
+      },
+    },
+  });
   await page.route("**/api/v1/auth/me", (route) =>
     route.fulfill({
       json: {
@@ -279,7 +300,10 @@ for (const role of ["admin", "user"] as const) {
         url: baseURL!,
       },
     ]);
-    mockLangGraphAPI(page, { threads: [] });
+    mockLangGraphAPI(page, {
+      threads: [],
+      features: featuresFor(role === "admin"),
+    });
     // The damaged response reaches the schedule list's render.
     await page.route("**/api/scheduled-tasks", (route) =>
       route.fulfill({ json: {} }),
@@ -316,7 +340,10 @@ for (const role of ["admin", "user"] as const) {
         url: baseURL!,
       },
     ]);
-    mockLangGraphAPI(page, { threads: [] });
+    mockLangGraphAPI(page, {
+      threads: [],
+      features: featuresFor(role === "admin"),
+    });
     await page.goto("/workspace/chats/new");
     await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
     await checkSession(page, 503, 2);
@@ -376,4 +403,39 @@ test("a workspace waiting for a new session has no service support after six sec
   } finally {
     endWait();
   }
+});
+
+test("an unbroken support name wraps inside the connection notice", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await context.addCookies([
+    {
+      name: "access_token",
+      value: "administrator-screen-session",
+      url: baseURL!,
+    },
+  ]);
+  const name = "W".repeat(40);
+  mockLangGraphAPI(page, {
+    threads: [],
+    features: {
+      branding: {
+        provider: {
+          display_name: name,
+          support_url: "https://support.example.test/",
+        },
+      },
+    },
+  });
+  await page.goto("/workspace/chats/new");
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+  await checkSession(page, 503, 2);
+  const support = page.getByRole("link", { name: name + " support" });
+  await expect(support).toBeVisible();
+  await expectBrandingFits(page);
+  expect(await support.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
 });

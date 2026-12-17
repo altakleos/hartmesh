@@ -1,5 +1,3 @@
-import type { ProductIdentity } from "./identity";
-
 interface ProviderDetails {
   providerName: string | null;
   supportURL: string | null;
@@ -16,21 +14,20 @@ const hiddenProvider = {
 /** Resolve service-provider presentation from the verified session role. */
 export function providerForReader(
   role: string | undefined,
-  identity: ProductIdentity | null,
   fallback: string,
-  legacy?: ProviderDetails,
+  details?: ProviderDetails,
 ) {
   if (role !== "admin") return hiddenProvider;
 
-  const profile = identity?.mode === "configured" ? identity.provider : null;
-  const providerName = profile?.name ?? legacy?.providerName ?? null;
+  const providerName = details?.providerName ?? null;
+  const supportURL = providerName ? (details?.supportURL ?? null) : null;
   return {
     administrator: true as const,
     providerName,
     providerLabel: providerName ?? fallback,
-    supportURL: providerName
-      ? (profile?.support_url ?? legacy?.supportURL ?? null)
+    supportURL,
+    profile: providerName
+      ? { name: providerName, support_url: supportURL }
       : null,
-    profile,
   };
 }

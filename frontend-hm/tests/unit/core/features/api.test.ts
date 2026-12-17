@@ -179,3 +179,21 @@ describe("provider support", () => {
     ).toBeNull();
   });
 });
+
+it("support details count Unicode code points at the configured limits", () => {
+  const destination = "https://example.test/".padEnd(2047, "a") + "🚀";
+  const name = "🚀".repeat(80);
+  const read = (display_name: string, support_url: string) =>
+    selectBranding({
+      agents_api: { enabled: true },
+      branding: { provider: { display_name, support_url } },
+    });
+  expect(read(name, destination)).toEqual({
+    providerName: name,
+    supportURL: new URL(destination).href,
+  });
+  expect(read(name + "a", destination + "a")).toEqual({
+    providerName: null,
+    supportURL: null,
+  });
+});

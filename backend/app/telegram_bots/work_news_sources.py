@@ -79,11 +79,9 @@ class WorkNewsReader(WorkDetailsReader):
         clock = await prepare_news_clock(self, link, item)
         if clock is None or item.payload.get("work_event_intent", {}).get("key") != "interrupted":
             return clock
-        from deerflow.config.app_config import get_app_config
-        from deerflow.config.product_identity import identity_for
+        from app.telegram_bots.support import support_name
 
-        identity = await run_file_io(lambda: identity_for(get_app_config()))
-        provider = (identity.get("provider") or {}).get("name")
+        provider = await run_file_io(support_name)
         return InterruptionClock(clock.settings, clock.zone, clock.now, provider)
 
     async def _read(self, link, item, *, include_detail=True):

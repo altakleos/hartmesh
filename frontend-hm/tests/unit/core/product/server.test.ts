@@ -77,6 +77,35 @@ describe("getServerSideProductName", () => {
     expect(init.signal).toBeInstanceOf(AbortSignal);
   });
 
+  test("keeps support from older Gateways out of page data", async () => {
+    const logo = "data:image/png;base64,AA==";
+    const product = { name: "Example Product", logo, browser_icon: logo };
+    const identity = {
+      schema_version: 1,
+      mode: "configured",
+      name: product.name,
+      product,
+    };
+    rs.stubGlobal(
+      "fetch",
+      rs.fn(async () =>
+        Response.json({
+          ...identity,
+          provider: {
+            name: "Example Hosting",
+            logo,
+            support_url: "https://support.example.test/",
+          },
+        }),
+      ),
+    );
+    const { getServerSideProductIdentity } = await loadFreshProductServer();
+    await expect(getServerSideProductIdentity()).resolves.toEqual({
+      ...identity,
+      provider: null,
+    });
+  });
+
   test("a Gateway error reports identity unavailable", async () => {
     rs.stubGlobal(
       "fetch",

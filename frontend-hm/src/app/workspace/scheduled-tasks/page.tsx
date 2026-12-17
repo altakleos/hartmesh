@@ -47,11 +47,10 @@ import { Refusal } from "@/components/workspace/scheduled-task-refusal";
 import { WorkspaceContainer } from "@/components/workspace/workspace-container";
 import { GatewayApiError } from "@/core/api/errors";
 import { useAuth } from "@/core/auth/AuthProvider";
-import { useDocumentTitle, useFeatures } from "@/core/features";
+import { useBranding, useDocumentTitle, useFeatures } from "@/core/features";
 import { selectScheduledTaskLimit } from "@/core/features/api";
 import { useI18n } from "@/core/i18n/hooks";
 import { scheduledTaskOverviewTranslations } from "@/core/i18n/locales/scheduled-task-overview";
-import { useProductIdentity } from "@/core/product/context";
 import {
   useAcknowledgeScheduledTaskNotice,
   useDeleteScheduledTask,
@@ -111,10 +110,7 @@ function SchedulerNotice({
   children?: ReactNode;
 }) {
   const { t, locale } = useI18n();
-  const { user } = useAuth();
-  const identity = useProductIdentity();
-  const provider =
-    user?.system_role === "admin" ? identity?.provider : undefined;
+  const { profile: provider } = useBranding();
   const { schedulerCopy: copy, askAdmin } =
     scheduledTaskOverviewTranslations(locale);
   if (state.state === "running") return null;
@@ -144,7 +140,7 @@ function SchedulerNotice({
       <div className="min-w-0 space-y-2 text-sm">
         <p>{description}</p>
         <p>{providerAction}</p>
-        {provider && (
+        {provider?.support_url && (
           <a
             className="control-target text-primary inline-flex items-center underline"
             href={provider.support_url}
@@ -164,9 +160,9 @@ function SchedulerNotice({
 export default function ScheduledTasksPage() {
   const { t, locale } = useI18n();
   const { user } = useAuth();
-  const identity = useProductIdentity();
   const administrator = user?.system_role === "admin";
-  const provider = administrator ? identity?.provider?.name : undefined;
+  const { providerName } = useBranding();
+  const provider = administrator ? (providerName ?? undefined) : undefined;
   const copy = scheduledTaskOverviewTranslations(locale);
   const params = useSearchParams();
   const taskId = params.get("task") ?? params.get("task_id");
