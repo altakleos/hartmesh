@@ -449,7 +449,16 @@ export function SettingsDialog({
                       />
                     )}
                     {active === "channels" && (
-                      <ChannelsSettingsPage {...channels} />
+                      <ChannelsSettingsPage
+                        {...channels}
+                        focusSection={() => {
+                          // The whole group can disappear when the list returns.
+                          (desktop
+                            ? rowRefs.current.get("channels")
+                            : titleRef.current
+                          )?.focus({ preventScroll: true });
+                        }}
+                      />
                     )}
                     {active === "integrations" && <IntegrationsSettingsPage />}
                     {active === "about" && <AboutSettingsPage />}

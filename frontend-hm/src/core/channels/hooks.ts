@@ -29,13 +29,14 @@ export function refreshChannelConnections(client: QueryClient) {
 }
 
 export function useChannelProviders() {
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: channelProviderQueryKey,
     queryFn: () => listChannelProviders(),
   });
   return {
     enabled: data?.enabled ?? false,
     providers: data?.providers ?? [],
+    refetch,
     isLoading,
     error,
   };

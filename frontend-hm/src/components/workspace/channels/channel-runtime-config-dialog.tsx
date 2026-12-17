@@ -32,6 +32,7 @@ type ChannelRuntimeConfigDialogProps = {
   submitting: boolean;
   error?: string;
   onOpenChange: (open: boolean) => void;
+  onCloseAutoFocus?: (event: Event) => void;
   onSubmit: (
     provider: ChannelProvider,
     values: ChannelRuntimeConfigValues,
@@ -52,6 +53,7 @@ export function ChannelRuntimeConfigDialog({
   submitting,
   error,
   onOpenChange,
+  onCloseAutoFocus,
   onSubmit,
 }: ChannelRuntimeConfigDialogProps) {
   const { t } = useI18n();
@@ -94,7 +96,7 @@ export function ChannelRuntimeConfigDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
         <form onSubmit={handleSubmit} className="space-y-4">
           <DialogHeader>
             <DialogTitle>

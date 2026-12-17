@@ -21,14 +21,14 @@ const presentation = rs.hoisted(() => ({
 
 const channels = rs.hoisted(() => ({
   telegramKnown: false,
-  connections: [] as { status: string }[],
+  connections: [] as { provider: string; status: string }[],
   accountsLoading: false,
   accountsError: null as Error | null,
   summary: undefined as string | undefined,
   error: null as Error | null,
   loading: false,
   enabled: false,
-  providers: [] as { enabled: boolean }[],
+  providers: [] as { provider: string; enabled: boolean }[],
 }));
 
 rs.mock("@/core/features", () => ({
@@ -135,7 +135,7 @@ describe("SettingsDialog", () => {
     cleanup();
 
     channels.enabled = true;
-    channels.providers = [{ enabled: true }];
+    channels.providers = [{ provider: "slack", enabled: true }];
     renderDialog();
     expect(tabNames()).toContain(sections.channels);
     cleanup();
@@ -238,25 +238,40 @@ it("uses the bot summary only when Telegram is the only known channel", () => {
     "accounts loading",
     "accounts unavailable",
   ]) {
-    channels.providers = state === "mixed" ? [{ enabled: true }] : [];
+    channels.providers =
+      state === "mixed" ? [{ provider: "slack", enabled: true }] : [];
     channels.loading = state === "loading";
     channels.accountsLoading = state === "accounts loading";
     channels.accountsError =
       state === "accounts unavailable" ? new Error("unavailable") : null;
-    channels.connections = state === "orphan" ? [{ status: "connected" }] : [];
+    channels.connections =
+      state === "orphan" ? [{ provider: "slack", status: "connected" }] : [];
     channels.error =
       state === "unavailable" ? new Error("catalog unavailable") : null;
     renderDialog();
-    const generic = screen.getByRole("button", { name: sections.channels });
-    expect(generic.textContent).not.toContain(channels.summary);
-    expect(generic.hasAttribute("aria-describedby")).toBe(false);
+    if (state === "mixed" || state === "orphan") {
+      const generic = screen.getByRole("button", { name: sections.channels });
+      expect(generic.textContent).not.toContain(channels.summary);
+      expect(generic.hasAttribute("aria-describedby")).toBe(false);
+    } else {
+      const row = screen.getByRole("button", {
+        name: enUS.telegramBots.sectionLabel,
+      });
+      expect(row.textContent).toContain(channels.summary);
+      expect(row.getAttribute("aria-describedby")).toBe(
+        "settings-value-channels",
+      );
+      expect(
+        screen.queryByRole("button", { name: sections.channels }),
+      ).toBeNull();
+    }
     cleanup();
   }
 });
 
 it("ignores enabled children of a globally disabled catalog", () => {
   channels.telegramKnown = true;
-  channels.providers = [{ enabled: true }];
+  channels.providers = [{ provider: "slack", enabled: true }];
   renderDialog();
   expect(tabNames()).toContain(enUS.telegramBots.sectionLabel);
 });

@@ -2212,6 +2212,7 @@ export interface Translations {
     unconfigured: string;
     unavailable: string;
     unavailableShort: string;
+    tryAgain: string;
     setupTitle: (name: string) => string;
     unlink: (name: string) => string;
     restoreNotifications: string;

@@ -81,7 +81,10 @@ function ChannelProviderItem({
 }) {
   const { t } = useI18n();
   const title = useRef<HTMLHeadingElement>(null);
-  const flow = useChannelConnectFlow(title);
+  const flow = useChannelConnectFlow(() => {
+    if (title.current?.getClientRects().length) title.current.focus();
+    else onRemoved();
+  });
   const unlink = useDisconnectChannelConnection();
   const disable = useDisconnectChannelProvider(id);
   const [confirm, setConfirm] = useState<"ready" | "pending" | "failed" | null>(
@@ -135,7 +138,11 @@ function ChannelProviderItem({
     <section
       data-theme-part="card"
       aria-label={name}
-      className="grid min-w-0 gap-3 rounded-lg border p-4 [overflow-wrap:anywhere]"
+      className={
+        group.hidden
+          ? "hidden"
+          : "grid min-w-0 gap-3 rounded-lg border p-4 [overflow-wrap:anywhere]"
+      }
     >
       <div className="flex flex-wrap items-center gap-2">
         <ChannelProviderIcon provider={id} className="size-5" />
@@ -321,9 +328,15 @@ export function ChannelsSettingsPage({
   groups,
   loading,
   error,
-}: ReturnType<typeof useSettingsChannels>) {
+  retryProviders,
+  focusSection,
+}: ReturnType<typeof useSettingsChannels> & { focusSection?: () => void }) {
   const { t } = useI18n();
+
   const heading = useRef<HTMLHeadingElement>(null);
+  const showAccounts = Array.from(groups.values()).some(
+    (group) => !group.hidden,
+  );
   // The managed Telegram section must stay mounted while the catalog loads.
   return (
     <div className="space-y-8">
@@ -333,19 +346,38 @@ export function ChannelsSettingsPage({
           <TelegramSetupFromSettings />
         </>
       )}
-      {telegramOnly ? null : (
+      {/* Personal Telegram accounts have their own controls even when no
+          other service is known. Keep them mounted as other groups arrive. */}
+      {telegramOnly && !groups.size ? null : (
         <SettingsSection
+          className={telegramOnly && !showAccounts ? "hidden" : undefined}
           title={
-            <h2 ref={heading} tabIndex={-1}>
-              {t.settings.channels.title}
-            </h2>
+            telegramOnly ? null : (
+              <h2 ref={heading} tabIndex={-1}>
+                {t.settings.channels.title}
+              </h2>
+            )
           }
-          description={t.settings.channels.description}
+          description={
+            telegramOnly ? undefined : t.settings.channels.description
+          }
         >
-          {error && (
+          {!telegramOnly && error && (
             <p role="alert" className="text-bad text-sm">
               {t.channels.unavailable}
             </p>
+          )}
+          {retryProviders && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                focusSection?.();
+                void retryProviders();
+              }}
+            >
+              {t.channels.tryAgain}
+            </Button>
           )}
           {loading ? (
             <div role="status" className="text-muted-foreground text-sm">
@@ -363,7 +395,10 @@ export function ChannelsSettingsPage({
                   id={id}
                   group={group}
                   unavailable={!!error}
-                  onRemoved={() => heading.current?.focus()}
+                  onRemoved={() => {
+                    if (heading.current) heading.current.focus();
+                    else focusSection?.();
+                  }}
                 />
               ))}
             </div>
