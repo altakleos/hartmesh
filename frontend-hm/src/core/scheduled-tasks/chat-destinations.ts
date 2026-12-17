@@ -32,6 +32,6 @@ export function useChatDestinations(enabled = true) {
   return {
     counts,
     checking: tasks.isFetching,
-    failed: tasks.isError && !tasks.data,
+    failed: tasks.isError,
   };
 }
