@@ -10,7 +10,10 @@ import {
   DialogFooter,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { useDialogOpen } from "@/components/ui/dialog-history";
+import {
+  closeWorkspaceDialogThen,
+  useDialogOpen,
+} from "@/components/ui/dialog-history";
 import { Textarea } from "@/components/ui/textarea";
 import { putAgentFile } from "@/core/agent-instances/agent-files";
 import * as api from "@/core/agent-instances/api";
@@ -167,12 +170,14 @@ export function AgentTextEditor({
       pending.current = undefined;
       changed();
       if (asCopy) {
-        showCopy(result.path);
+        closeWorkspaceDialogThen(close, () => showCopy(result.path));
         toast.success(
           words.savedCopy(result.path.split("/").at(-1)!, file.name),
         );
-      } else toast.success(words.saved(file.name));
-      close();
+      } else {
+        toast.success(words.saved(file.name));
+        close();
+      }
     } catch (failure) {
       if (!signal.aborted) {
         if (unansweredWrite(failure)) {
@@ -340,7 +345,12 @@ export function AgentTextEditor({
               <DialogDescription>{words.unsaved}</DialogDescription>
               <DialogFooter>
                 <Button onClick={() => ask(false)}>{words.keep}</Button>
-                <Button variant="outline" onClick={finish}>
+                <Button
+                  variant="outline"
+                  onClick={() =>
+                    closeWorkspaceDialogThen(() => ask(false), finish)
+                  }
+                >
                   {words.discard}
                 </Button>
               </DialogFooter>

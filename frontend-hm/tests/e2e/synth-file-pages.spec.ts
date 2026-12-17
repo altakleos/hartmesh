@@ -74,8 +74,10 @@ test("adding a file and refusing a file over the limit @phone", async ({
     page.getByText(/Oversized.txt is larger than .*the most one file can be/),
   ).toBeVisible();
 });
-for (const outcome of ["saved", "copy", "discard", "back"]) {
-  test(`editing library text: ${outcome} @phone`, async ({ page }) => {
+for (const outcome of ["saved", "copy", "discard", "cancel", "back"]) {
+  test(`editing library text: ${outcome} @phone @file-dock`, async ({
+    page,
+  }) => {
     const state = await setupAgents(page);
     state.files.push(storedFile("Restocking.txt"));
     let content = "Begin";
@@ -111,10 +113,28 @@ for (const outcome of ["saved", "copy", "discard", "back"]) {
         },
       });
     });
+    await page.goto("/workspace/synths");
     await page.goto(library);
-    await page.getByRole("link", { name: "Restocking.txt" }).click();
-    await page.locator("[data-file-more]").click();
-    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const closeAndReturn = async () => {
+      await activateFileControl(
+        page.getByRole("button", {
+          name: page.viewportSize()!.width < 1024 ? /^‹/ : "Close this file",
+        }),
+      );
+      await expect(page).toHaveURL(library);
+      await expect(
+        page.getByRole("link", { name: "Restocking.txt", exact: true }),
+      ).toBeVisible();
+      await page.goBack();
+      await expect(page).toHaveURL(/\/workspace\/synths$/);
+    };
+    await activateFileControl(
+      page.getByRole("link", { name: "Restocking.txt" }),
+    );
+    await activateFileControl(page.locator("[data-file-more]"));
+    await activateFileControl(
+      page.getByRole("button", { name: "Edit", exact: true }),
+    );
     const field = page.getByRole("textbox", { name: "Text of Restocking.txt" });
     await expect(field).toBeFocused();
     await field.fill("Check stock");
@@ -126,6 +146,19 @@ for (const outcome of ["saved", "copy", "discard", "back"]) {
       await page.getByRole("button", { name: "Keep editing" }).click();
       await expect(field).toHaveValue("Check stock");
       expect(writes).toEqual([]);
+      return;
+    }
+    if (outcome === "cancel") {
+      await activateFileControl(
+        page.getByRole("button", { name: "Cancel", exact: true }),
+      );
+      await activateFileControl(
+        page.getByRole("button", { name: "Discard your text", exact: true }),
+      );
+      await expect(field).toHaveCount(0);
+      await expect(page.locator("[data-file-more]")).toBeFocused();
+      expect(writes).toEqual([]);
+      await closeAndReturn();
       return;
     }
     await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -157,6 +190,7 @@ for (const outcome of ["saved", "copy", "discard", "back"]) {
         ? ["Restocking.txt", "Restocking (Copy).txt"]
         : ["Restocking.txt"],
     );
+    await closeAndReturn();
   });
 }
 
@@ -299,12 +333,10 @@ for (const confirm of [true, false]) {
     await activateFileControl(page.locator("[data-file-more]"));
     await activateFileControl(page.getByRole("button", { name: /^Delete/ }));
     await activateFileControl(
-      page
-        .getByRole("dialog")
-        .getByRole("button", {
-          name: confirm ? "Delete" : "Cancel",
-          exact: true,
-        }),
+      page.getByRole("dialog").getByRole("button", {
+        name: confirm ? "Delete" : "Cancel",
+        exact: true,
+      }),
     );
     await expect(
       page.getByRole("button", { name: "Cancel", exact: true }),
@@ -318,3 +350,37 @@ for (const confirm of [true, false]) {
     await expect(page).toHaveURL(conversations);
   });
 }
+
+test("saving a conversation file to the library consumes both menu steps @phone @file-dock", async ({
+  page,
+}) => {
+  const state = await setupAgents(page);
+  state.conversationFiles.push(storedFile("outputs/Restocking.txt"));
+  const conversations = library.replace("place=library", "place=conversations");
+  await page.goto(conversations);
+  await activateFileControl(
+    page.getByRole("button", { name: /Guide discussion/ }),
+  );
+  const fileList = page.url();
+  await activateFileControl(
+    page.getByRole("button", { name: /Restocking.txt/ }),
+  );
+  await activateFileControl(page.locator("[data-file-more]"));
+  await activateFileControl(
+    page.getByRole("button", { name: /^Save to library/ }),
+  );
+  await activateFileControl(
+    page.getByRole("button", { name: "Save to library", exact: true }),
+  );
+  await expect(
+    page.getByRole("button", { name: /^Save to library/ }),
+  ).toHaveCount(0);
+  await activateFileControl(
+    page.getByRole("button", {
+      name: page.viewportSize()!.width < 1024 ? /^‹/ : "Close this file",
+    }),
+  );
+  await expect(page).toHaveURL(fileList);
+  await page.goBack();
+  await expect(page).toHaveURL(conversations);
+});
