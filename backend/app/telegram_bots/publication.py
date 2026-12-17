@@ -246,7 +246,12 @@ ACCOUNT_SUPPORT_KEYS = frozenset(
     }
 )
 _AVAILABILITY_COPY = frozenset({"unavailable.off", "unavailable.paused", "unavailable.moved", "unavailable.files_unchecked", "unavailable.fix"})
-PROVIDER_COPY_KEYS = _AVAILABILITY_COPY | {"net.blocked", "net.blocked_ask"}
+# The repeated startup failure appends a support sentence only at render time.
+PROVIDER_COPY_KEYS = _AVAILABILITY_COPY | {"net.blocked", "net.blocked_ask", "start.ws_failed"}
+
+
+def uses_provider_copy(link, key: str) -> bool:
+    return key in ACCOUNT_SUPPORT_KEYS or (link.agent_kind == "instance" and key in PROVIDER_COPY_KEYS)
 
 
 async def fixed_source(host, link, key):

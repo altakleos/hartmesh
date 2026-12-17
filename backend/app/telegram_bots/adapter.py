@@ -1714,15 +1714,15 @@ class TelegramBotChannel(TelegramChannel):
 
         if set(source) != {"key", "values"} or not isinstance(source["key"], str) or not isinstance(source["values"], dict):
             raise PermanentDeliveryError("unsupported-source")
-        from app.telegram_bots.publication import ACCOUNT_SUPPORT_KEYS, PRESS_REPLIES, PROVIDER_COPY_KEYS
+        from app.telegram_bots.publication import PRESS_REPLIES, uses_provider_copy
 
         key = source["key"]
-        if key in ACCOUNT_SUPPORT_KEYS or (link.agent_kind == "instance" and key in PRESS_REPLIES | PROVIDER_COPY_KEYS | {"file.out_busy"}):
+        if uses_provider_copy(link, key) or (link.agent_kind == "instance" and key in PRESS_REPLIES | {"file.out_busy"}):
             from app.telegram_bots.publication import fixed_source
 
             current = await fixed_source(self._services, link, source["key"])
             values = {**current["values"], **source["values"]}
-            if key in ACCOUNT_SUPPORT_KEYS or key in PROVIDER_COPY_KEYS:
+            if uses_provider_copy(link, key):
                 # A queued reply cannot retain a former administrator's copy.
                 for field in ("reader_is_administrator", "provider"):
                     values[field] = current["values"].get(field)
@@ -2188,9 +2188,11 @@ class TelegramBotChannel(TelegramChannel):
             button = validate_url_button(button)
             button_label = url_button_label(part["source_ref"], button)
         from app.telegram_bots.presentation import CONNECTION_DISCLOSURE_KEYS
+        from app.telegram_bots.publication import uses_provider_copy
 
         notice_manager = None
         rendered_disclosure = None
+        support_source = None
         if model_part is not None and model_part.network_denial_host is not None:
             from app.telegram_bots.publication import fixed_source
 
@@ -2198,18 +2200,25 @@ class TelegramBotChannel(TelegramChannel):
             notice_manager = source["values"]["reader_is_manager"]
             source["key"] = "net.blocked" if notice_manager else "net.blocked_ask"
             source["values"]["host"] = model_part.network_denial_host
+            support_source = source
             text = await self._render_source(saved.link, source, plain=part.get("plain_fallback", False))
         elif work_part is not None and "result_file_warning" in part:
             warning = part["result_file_warning"]
-            text = await self._render_source(saved.link, {"key": warning["key"], "values": {"file": warning["file"]["filename"]}}, plain=part.get("plain_fallback", False))
+            source = {"key": warning["key"], "values": {"file": warning["file"]["filename"]}}
+            if uses_provider_copy(saved.link, warning["key"]):
+                support_source = source
+            text = await self._render_source(saved.link, source, plain=part.get("plain_fallback", False))
         elif work_part is not None:
             text = work_part[1] if part.get("plain_fallback", False) else work_part[0]
         elif model_part is None:
             text = await self._render_source(saved.link, part["source_ref"], plain=part.get("plain_fallback", False))
+            if uses_provider_copy(saved.link, source_key):
+                support_source = part["source_ref"]
             if saved.link.agent_kind == "instance" and source_key in CONNECTION_DISCLOSURE_KEYS:
                 rendered_disclosure = text
         else:
             text = model_part.plain_text if part.get("plain_fallback", False) else model_part.html
+        rendered_body = text
         settings = await self._services.settings.get(saved.link.owner_user_id)
         if settings is None:
             raise PermanentDeliveryError("missing-settings")
@@ -2427,6 +2436,18 @@ class TelegramBotChannel(TelegramChannel):
                     raise DeliveryClaimRetired()
 
             preview_fence = LiveRequestFence(check_settings_prompt)
+        if support_source is not None:
+            access_fence = preview_fence
+
+            async def check_support_copy():
+                if access_fence is not None:
+                    await access_fence.check()
+                # A rate-limit wait can outlast the owner's administrator role.
+                latest = await self._render_source(current.link, support_source, plain=part.get("plain_fallback", False))
+                if latest != rendered_body or not self._callback_current(current.link) or not self._send_allowed():
+                    raise DeliveryClaimRetired()
+
+            preview_fence = LiveRequestFence(check_support_copy)
         try:
             if part["kind"] == "edit":
                 target = part.get("target_message_id")
