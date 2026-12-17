@@ -757,10 +757,10 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
         if not isinstance(sandbox_state, dict):
             return None
         sandbox_id = sandbox_state.get("sandbox_id")
-        return sandbox_id if isinstance(sandbox_id, str) else None
+        return sandbox_id if isinstance(sandbox_id, str) and sandbox_id else None
 
     @staticmethod
-    def _attach_sandbox_update(
+    def attach_sandbox_update(
         result: ToolMessage | Command,
         sandbox_id: str,
         *,
@@ -807,7 +807,7 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
             result = handler(request)
             curr_sandbox_id = self._read_sandbox_id_from_request(request)
             if curr_sandbox_id is not None and curr_sandbox_id != prev_sandbox_id:
-                result = self._attach_sandbox_update(
+                result = self.attach_sandbox_update(
                     result,
                     curr_sandbox_id,
                     overwrite=prev_sandbox_id is not None,
@@ -825,7 +825,7 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
             result = await handler(request)
             curr_sandbox_id = self._read_sandbox_id_from_request(request)
             if curr_sandbox_id is not None and curr_sandbox_id != prev_sandbox_id:
-                result = self._attach_sandbox_update(
+                result = self.attach_sandbox_update(
                     result,
                     curr_sandbox_id,
                     overwrite=prev_sandbox_id is not None,

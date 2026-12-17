@@ -105,7 +105,7 @@ class ViewedImageData(TypedDict):
 
 
 def merge_sandbox(existing: SandboxState | None, new: SandboxState | None) -> SandboxState | None:
-    """Reducer for sandbox state - accepts idempotent writes only.
+    """Bind an uninitialized sandbox once, then accept idempotent writes only.
 
     Multiple sandbox tools can initialize lazily in the same graph step and
     emit the same sandbox_id via Command(update=...). LangGraph needs an
@@ -120,6 +120,10 @@ def merge_sandbox(existing: SandboxState | None, new: SandboxState | None) -> Sa
 
     existing_id = existing.get("sandbox_id")
     new_id = new.get("sandbox_id")
+    if existing_id in (None, "") and isinstance(new_id, str) and new_id:
+        # Empty and null-ID checkpoints have no binding to replace. Parallel
+        # first tools must still agree on the same ID once one is installed.
+        return new
     if existing_id == new_id:
         return existing
     raise ValueError(f"Conflicting sandbox state updates: {existing_id!r} != {new_id!r}")

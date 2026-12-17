@@ -10,6 +10,7 @@ Each test resets the process-global singleton on entry and in a ``finally`` on
 exit, so tests never leak a provider into one another.
 """
 
+import asyncio
 import threading
 import time
 from unittest.mock import Mock
@@ -81,6 +82,51 @@ class _AppConfig:
 def _patch_provider_resolution(monkeypatch, cls=SlowSandboxProvider) -> None:
     monkeypatch.setattr(sandbox_provider, "get_app_config", lambda: _AppConfig())
     monkeypatch.setattr(sandbox_provider, "resolve_class", lambda *args: cls)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["current", "replaced", "registration-error"])
+async def test_cancelled_output_startup_drains_and_only_installs_current_signal_handlers(monkeypatch, outcome):
+    loop = asyncio.get_running_loop()
+    started, finish = asyncio.Event(), threading.Event()
+    registered = []
+    provider = SlowSandboxProvider()
+    provider._signal_handlers_deferred = True
+
+    def register():
+        registered.append(threading.current_thread())
+        if outcome == "registration-error":
+            raise OSError("signal setup failed")
+
+    monkeypatch.setattr(provider, "_register_signal_handlers", register)
+    monkeypatch.setattr(sandbox_provider, "_default_sandbox_provider", provider)
+
+    def startup():
+        loop.call_soon_threadsafe(started.set)
+        assert finish.wait(10)
+        return provider
+
+    monkeypatch.setattr(sandbox_provider, "get_sandbox_provider", startup)
+    task = asyncio.create_task(sandbox_provider.get_lazy_output_provider_async())
+    try:
+        await asyncio.wait_for(started.wait(), 10)
+        for _ in range(2):
+            task.cancel()
+            await asyncio.sleep(0)
+            assert not task.done()
+        if outcome == "replaced":
+            monkeypatch.setattr(sandbox_provider, "_default_sandbox_provider", None)
+    finally:
+        finish.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert registered == ([] if outcome == "replaced" else [threading.main_thread()])
+    if outcome == "registration-error":
+        # Registration can have installed some handlers before raising. A
+        # retry could chain the first handler back to itself.
+        assert await sandbox_provider.get_lazy_output_provider_async() is provider
+        assert registered == [threading.main_thread()]
+    assert provider._signal_handlers_deferred == (outcome == "replaced")
 
 
 def test_get_sandbox_provider_installs_one_singleton_under_concurrent_access(monkeypatch):

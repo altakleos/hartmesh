@@ -70,7 +70,7 @@ from deerflow.sandbox.read_file_contract import (
     SandboxReadFailureError,
 )
 from deerflow.sandbox.sandbox import CommandOutput, Sandbox
-from deerflow.sandbox.sandbox_provider import SandboxProvider, get_sandbox_provider
+from deerflow.sandbox.sandbox_provider import SandboxProvider, get_lazy_output_provider_async, get_sandbox_provider
 from deerflow.sandbox.search import GrepMatch, normalize_sandbox_path
 from deerflow.sandbox.security import LOCAL_HOST_BASH_DISABLED_MESSAGE, is_host_bash_allowed
 from deerflow.sandbox.skill_view import DEFERRED_SKILL_VIEW_KEY, DeferredSkillView
@@ -2422,7 +2422,7 @@ def ensure_sandbox_initialized(runtime: Runtime | None = None) -> Sandbox:
     sandbox_state, fork_restored = unwrap_sandbox(runtime.state.get("sandbox"))
     if sandbox_state is not None:
         sandbox_id = sandbox_state.get("sandbox_id")
-        if sandbox_id is not None:
+        if sandbox_id not in (None, ""):
             provider = get_sandbox_provider()
             owner_id = tool_lease_owner(runtime, provider)
             thread_id = _resolve_runtime_thread_id(runtime)
@@ -2510,7 +2510,7 @@ def ensure_sandbox_initialized(runtime: Runtime | None = None) -> Sandbox:
     return record_tool_client(runtime, provider, sandbox)
 
 
-async def ensure_sandbox_initialized_async(runtime: Runtime | None = None) -> Sandbox:
+async def ensure_sandbox_initialized_async(runtime: Runtime | None = None, *, lazy_output: bool = False) -> Sandbox:
     """Async counterpart to ``ensure_sandbox_initialized`` for tool runtimes.
 
     This keeps lazy sandbox acquisition on the async provider hook, so AIO
@@ -2521,10 +2521,10 @@ async def ensure_sandbox_initialized_async(runtime: Runtime | None = None) -> Sa
         raise SandboxRuntimeError("Tool runtime not available")
 
     with tool_admission(runtime):
-        return await _initialize_sandbox_async(runtime)
+        return await _initialize_sandbox_async(runtime, lazy_output=lazy_output)
 
 
-async def _initialize_sandbox_async(runtime: Runtime) -> Sandbox:
+async def _initialize_sandbox_async(runtime: Runtime, *, lazy_output: bool) -> Sandbox:
     if runtime.state is None:
         raise SandboxRuntimeError("Tool runtime state not available")
 
@@ -2549,7 +2549,7 @@ async def _initialize_sandbox_async(runtime: Runtime) -> Sandbox:
     sandbox_state, fork_restored = unwrap_sandbox(runtime.state.get("sandbox"))
     if sandbox_state is not None:
         sandbox_id = sandbox_state.get("sandbox_id")
-        if sandbox_id is not None:
+        if sandbox_id not in (None, ""):
             provider = get_sandbox_provider()
             owner_id = tool_lease_owner(runtime, provider)
             thread_id = _resolve_runtime_thread_id(runtime)
@@ -2601,7 +2601,9 @@ async def _initialize_sandbox_async(runtime: Runtime) -> Sandbox:
     if thread_id is None:
         raise SandboxRuntimeError("Thread ID not available in runtime context")
 
-    provider = get_sandbox_provider()
+    # Only unmounted output storage opted into worker startup. Ordinary
+    # providers may construct clients bound to the current event loop.
+    provider = await get_lazy_output_provider_async() if lazy_output else get_sandbox_provider()
     user_id = resolve_runtime_user_id(runtime)
     owner_id = tool_lease_owner(runtime, provider)
     sandbox_id = await claim_sandbox_prewarm(runtime, provider=provider)

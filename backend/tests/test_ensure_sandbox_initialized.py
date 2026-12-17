@@ -557,6 +557,24 @@ async def test_async_reuse_replaces_stale_checkpoint_and_owner_binding() -> None
 
 
 @pytest.mark.anyio
+async def test_first_async_tool_preserves_loop_affine_provider_construction(monkeypatch):
+    from deerflow.sandbox import tools
+
+    loop = asyncio.get_running_loop()
+
+    class LoopBoundProvider(_FallthroughProvider):
+        def __init__(self):
+            assert asyncio.get_running_loop() is loop
+            super().__init__()
+
+    monkeypatch.setattr(tools, "get_sandbox_provider", LoopBoundProvider)
+    runtime = _make_runtime({})
+    runtime.context["thread_id"] = "thread-1"
+    sandbox = await ensure_sandbox_initialized_async(runtime)
+    assert sandbox.id == "fresh"
+
+
+@pytest.mark.anyio
 async def test_ensure_sandbox_initialized_async_acquires_fresh_when_parent_missing() -> None:
     """Same fall-through as the sync path: the fork-restored id is gone from
     the provider, so a fresh sandbox is acquired and the stale wrapped state

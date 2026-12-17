@@ -60,7 +60,7 @@ release versions, deployment defaults and merge checks.
    of failed prerequisites from row 201. Retest upgrades, concurrent retries
    and paused dependency chains when each source change arrives.
 
-6. **Recover interrupted streams and saved reports.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-recovery-dec16).
+6. **Recover interrupted streams and saved reports.** [Pull request and checks](https://github.com/altakleos/hartmesh/pull/826).
    Based on `9bdc17dc4f948b61d31bafee89defd2f69e5d6b3`, after [#825](https://github.com/altakleos/hartmesh/pull/825).
    Rows 9 through 11 advance the checkpoint to `f064b3f42f336dc316eeac2d0b1579047a90d0c2`
    and the reference frontend to tree `c6da477a36058cf7b11cb2e399659472809cb67c`.
@@ -73,6 +73,13 @@ release versions, deployment defaults and merge checks.
    retry disconnects, signal Redis replay gaps and let a waiting request
    finish when cleanup precedes its first read. Retest those paths when
    their source commits arrive.
+
+7. **Read large search results on a fresh thread.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-first-search).
+   Based on `a9320dcc5290047705c8ae153acb0fa6a8c152be`, after [#826](https://github.com/altakleos/hartmesh/pull/826).
+   This row 3 follow-up keeps the checkpoint at `f064b3f42f336dc316eeac2d0b1579047a90d0c2`.
+   With unmounted AIO storage, read back the full result through the authorized
+   sandbox even when search runs first. Denial must leave no host file or link.
+   Check cold starts, read-only contexts and lease release in both tool paths.
 
 ## Integration order and regression cases
 

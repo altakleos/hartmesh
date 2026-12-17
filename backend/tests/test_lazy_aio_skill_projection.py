@@ -281,6 +281,32 @@ def _agent_calling_tool(tool, *, num_calls=1, lazy_init=True, runtime_middleware
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("use_async", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("initial_id", [None, ""])
+async def test_parallel_sandbox_tools_bind_one_uninitialized_checkpoint(lazy_aio_env, use_async, initial_id):
+    class Model(FakeMessagesListChatModel):
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+    def sandbox_id(runtime: ToolRuntime) -> str:
+        return ensure_sandbox_initialized(runtime).id
+
+    async def sandbox_id_async(runtime: ToolRuntime) -> str:
+        return (await ensure_sandbox_initialized_async(runtime)).id
+
+    tool = StructuredTool.from_function(sandbox_id, coroutine=sandbox_id_async, description="Get the sandbox ID.")
+    calls = [{"name": tool.name, "args": {}, "id": name} for name in ("first", "second")]
+    model = Model(responses=[AIMessage(content="", tool_calls=calls), AIMessage(content="done")])
+    graph = create_agent(model, tools=[tool], middleware=[SandboxMiddleware()])
+    state = {"messages": [HumanMessage(content="Use the sandbox.")], "sandbox": {"sandbox_id": initial_id}}
+    config = {"configurable": {"thread_id": "parallel-start"}}
+    result = await graph.ainvoke(state, config=config) if use_async else graph.invoke(state, config=config)
+    bound = result["sandbox"]["sandbox_id"]
+    assert [message.content for message in result["messages"] if isinstance(message, ToolMessage)] == [bound, bound]
+    assert bound in lazy_aio_env.provider._warm_pool
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("use_async", [False, True], ids=["sync", "async"])
 @pytest.mark.parametrize("tool_fails", [False, True], ids=["success", "tool-error"])
 async def test_graph_without_context_releases_only_its_acquired_aio_client(lazy_aio_env, monkeypatch, use_async, tool_fails):
     provider = lazy_aio_env.provider
@@ -368,11 +394,11 @@ async def test_read_only_context_supports_tool_scoped_acquisition(lazy_aio_env, 
 @pytest.mark.anyio
 @pytest.mark.parametrize("use_async", [False, True], ids=["sync", "async"])
 @pytest.mark.parametrize("context", [None, MappingProxyType({"thread_id": "budget-thread"})], ids=["no-context", "read-only"])
-@pytest.mark.parametrize("producer_kind", ["sandbox-tool", "subsequent-search", "next-run-search"])
-async def test_ownerless_budgeted_output_is_readable_in_unmounted_aio(lazy_aio_env, monkeypatch, use_async, context, producer_kind):
+@pytest.mark.parametrize("producer_kind", ["sandbox-tool", "subsequent-search", "next-run-search", "first-search", "cold-search", "unbound-search", "empty-id-search"])
+async def test_ownerless_budgeted_output_is_readable_in_unmounted_aio(lazy_aio_env, monkeypatch, request, use_async, context, producer_kind):
     from deerflow.agents.middlewares import thread_data_middleware
     from deerflow.agents.middlewares.thread_data_middleware import ThreadDataMiddleware
-    from deerflow.agents.middlewares.tool_output_budget_middleware import ToolOutputBudgetMiddleware
+    from deerflow.agents.middlewares.tool_output_budget_middleware import TOOL_OUTPUT_BLOB_KEY, ToolOutputBudgetMiddleware
     from deerflow.config.tool_output_config import ToolOutputConfig
     from deerflow.sandbox.tools import read_file_tool
 
@@ -404,18 +430,58 @@ async def test_ownerless_budgeted_output_is_readable_in_unmounted_aio(lazy_aio_e
 
     producer = StructuredTool.from_function(generate, coroutine=generate_async, description="Generate sandbox output.")
     search_tool = StructuredTool.from_function(search, description="Search for results.")
-    generated = await invoke(producer, following_tools=[search_tool] if producer_kind == "subsequent-search" else [])
+    cold = producer_kind in ("cold-search", "empty-id-search")
+    if cold:
+        from deerflow.sandbox import sandbox_provider
+
+        # Exercise real lazy construction, with the same offline backend.
+        reset_sandbox_provider()
+        caller = threading.get_ident()
+        registered = []
+        monkeypatch.setattr(aio_mod.AioSandboxProvider, "_register_signal_handlers", lambda self: registered.append((self, threading.get_ident())))
+        construct = aio_mod.AioSandboxProvider.__init__
+
+        def check_thread(self):
+            if use_async:
+                assert threading.get_ident() != caller
+            construct(self)
+
+        monkeypatch.setattr(aio_mod.AioSandboxProvider, "__init__", check_thread)
+        monkeypatch.setattr(sandbox_provider, "get_app_config", aio_mod.get_app_config)
+        monkeypatch.setattr(aio_mod.get_app_config().sandbox, "thread_data_mounts", False)
+
+        def shutdown():
+            provider = sandbox_provider.get_initialized_sandbox_provider()
+            if provider is not None:
+                provider.shutdown()
+                atexit.unregister(provider.shutdown)
+
+        request.addfinalizer(shutdown)
+    if cold or producer_kind in ("first-search", "unbound-search"):
+        initial = {"unbound-search": {"sandbox_id": None}, "empty-id-search": {"sandbox_id": ""}}
+        generated = await invoke(search_tool, sandbox_state=initial.get(producer_kind))
+    else:
+        generated = await invoke(producer, following_tools=[search_tool] if producer_kind == "subsequent-search" else [])
     if producer_kind == "next-run-search":
         # A new run can restore the ID even after the previous graph gave up
         # its holder. Its first tool has no client of its own.
         assert generated["sandbox"]["sandbox_id"] in env.provider._warm_pool
         generated = await invoke(search_tool, sandbox_state=generated["sandbox"])
     output_tool = producer if producer_kind == "sandbox-tool" else search_tool
-    preview = next(m.content for m in generated["messages"] if isinstance(m, ToolMessage) and m.name == output_tool.name)
+    message = next(m for m in generated["messages"] if isinstance(m, ToolMessage) and m.name == output_tool.name)
+    assert TOOL_OUTPUT_BLOB_KEY not in message.additional_kwargs
+    preview = message.content
     path = re.search(r"saved to (/mnt/user-data/outputs/\S+)", preview).group(1)
-    assert generated["sandbox"]["sandbox_id"] in env.provider._warm_pool
-    read = await invoke(read_file_tool, path=path)
-    assert next(m.content for m in read["messages"] if isinstance(m, ToolMessage)) == payload
+    provider = sandbox_provider.get_initialized_sandbox_provider() if cold else env.provider
+    assert generated["sandbox"]["sandbox_id"] in provider._warm_pool
+    for saved in (generated["sandbox"], None):
+        read = await invoke(read_file_tool, sandbox_state=saved, path=path)
+        assert next(m.content for m in read["messages"] if isinstance(m, ToolMessage)) == payload
+        assert generated["sandbox"]["sandbox_id"] in provider._warm_pool
+    assert [sandbox_id for _, sandbox_id, _ in env.backend.created] == [generated["sandbox"]["sandbox_id"]]
+    if cold and use_async:
+        assert registered == [(provider, caller)]
+        assert not provider._signal_handlers_deferred
     assert not (Path(generated["thread_data"]["outputs_path"]) / ".tool-results").exists()
 
 
