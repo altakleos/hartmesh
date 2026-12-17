@@ -6,6 +6,7 @@ import {
   scheduleClock,
   scheduleDay,
   taskGroups,
+  taskResults,
   taskState,
   zonePlace,
 } from "@/core/scheduled-tasks/task-overview";
@@ -182,5 +183,60 @@ describe("Scheduled task calendar and cadence", () => {
       hasCity: true,
     });
     expect(zonePlace("UTC")).toEqual({ name: "UTC", hasCity: false });
+  });
+});
+
+describe("task results across independent refreshes", () => {
+  const previous = "2026-11-18T14:00:00Z";
+  const summary = {
+    status: "failed" as const,
+    finished_at: previous,
+    error: "timed out",
+  };
+  const row = {
+    id: "prior",
+    task_id: task.id,
+    thread_id: null,
+    run_id: null,
+    trigger: "scheduled" as const,
+    scheduled_for: previous,
+    started_at: previous,
+    finished_at: previous,
+    created_at: previous,
+    attempt_count: 1,
+    status: "success" as const,
+    error: null,
+  };
+  it("never assigns an earlier failure to a subsequent trial absent from history", () => {
+    expect(
+      taskResults(
+        { ...task, last_run_at: next, latest_scheduled_run: summary },
+        [],
+      ),
+    ).toEqual({ failureTime: previous, latest: null });
+  });
+  it("prefers a newer scheduled failure that has no history row", () => {
+    const failure = { ...summary, finished_at: next };
+    const result = taskResults(
+      { ...task, last_run_at: next, latest_scheduled_run: failure },
+      [row],
+    );
+    expect(result.latest).toEqual({
+      time: next,
+      status: "failed",
+      trigger: "scheduled",
+      error: "timed out",
+    });
+  });
+  it("uses a newer success while the list still shows a failure", () => {
+    const result = taskResults({ ...task, latest_scheduled_run: summary }, [
+      { ...row, started_at: next, finished_at: next },
+    ]);
+    expect(result.latest).toEqual({
+      time: next,
+      status: "success",
+      trigger: "scheduled",
+      error: null,
+    });
   });
 });

@@ -210,7 +210,7 @@ export default function ScheduledTasksPage() {
 
   const allTasks = useScheduledTasks();
   const scheduler = useSchedulerState();
-  const threadTasks = useThreadScheduledTasks(conversation);
+  const threadTasks = useThreadScheduledTasks(conversation, { poll: true });
   const query = conversation ? threadTasks : allTasks;
   const notices = useScheduledTaskNotices();
   const acknowledge = useAcknowledgeScheduledTaskNotice();
@@ -756,7 +756,14 @@ export default function ScheduledTasksPage() {
                 />
                 {copy.loadFailed}
               </p>
-              <Button variant="outline" onClick={() => void query.refetch()}>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  if (listFailed)
+                    nextFocus.current = taskId ? "heading" : "list";
+                  void query.refetch();
+                }}
+              >
                 {copy.retry}
               </Button>
             </div>
@@ -860,8 +867,11 @@ export default function ScheduledTasksPage() {
                   titleFailed={thread.isError}
                   historyPending={runs.isPending}
                   retryHistory={
-                    runs.isError ? () => void runs.refetch() : undefined
+                    runs.isError && !runs.isFetchNextPageError
+                      ? () => void runs.refetch()
+                      : undefined
                   }
+                  olderFailed={runs.isFetchNextPageError}
                   hasOlder={runs.hasNextPage}
                   showOlder={() => void runs.fetchNextPage()}
                   manualStartedAt={currentOutcome?.manualAt}

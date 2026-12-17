@@ -29,6 +29,7 @@ import { parseCron } from "@/core/scheduled-tasks/cron";
 import { explainFailure } from "@/core/scheduled-tasks/failure";
 import {
   describeTaskSchedule,
+  taskResults,
   taskState,
 } from "@/core/scheduled-tasks/task-overview";
 import type {
@@ -139,6 +140,7 @@ export function ScheduledTaskDetails({
   task,
   history,
   hasOlder,
+  olderFailed,
   showOlder,
   heading,
   focusStatus,
@@ -158,6 +160,7 @@ export function ScheduledTaskDetails({
   task: ScheduledTask;
   history: ScheduledTaskRun[];
   hasOlder: boolean;
+  olderFailed?: boolean;
   showOlder: () => void;
   heading: RefObject<HTMLHeadingElement | null>;
   focusStatus?: RefObject<HTMLDivElement | null>;
@@ -191,54 +194,40 @@ export function ScheduledTaskDetails({
     return () => observer.disconnect();
   }, [showPrompt, task.prompt]);
   const rowRefs = useRef(new Map<string, HTMLElement>());
+  const historyHeading = useRef<HTMLHeadingElement>(null);
   const newRowIndex = useRef<number | null>(null);
-  const state = taskState(task);
-  // The two lists carry the scheduled result. History includes manual runs too.
-  const latest = history.find(
-    (row) =>
-      row.status === "failed" ||
-      row.status === "interrupted" ||
-      row.status === "success" ||
-      row.status === "unmet",
-  );
-  const scheduled = task.latest_scheduled_run;
-  const previousScheduleFailed =
-    scheduled?.status === "failed" || scheduled?.status === "interrupted";
-  const scheduledFailure = previousScheduleFailed
-    ? history.find(
-        (row) =>
-          row.trigger === "scheduled" &&
-          (row.status === "failed" || row.status === "interrupted"),
-      )
-    : null;
-  const failureTime = previousScheduleFailed
-    ? (scheduledFailure?.started_at ??
-      scheduledFailure?.scheduled_for ??
-      scheduled?.finished_at ??
-      task.last_run_at)
-    : null;
-  const lastStart =
-    latest?.started_at ?? latest?.scheduled_for ?? task.last_run_at;
-  const lastTime = lastStart ? when(lastStart) : "";
+  const { latest, failureTime } = taskResults(task, history);
+  const initialState = taskState(task);
+  const failed =
+    latest?.status === "failed" || latest?.status === "interrupted";
+  const recovered =
+    failureTime && latest?.trigger === "manual" && latest.status === "success";
+  const state =
+    initialState === "repeatFailure" && latest && !failed && !recovered
+      ? "next"
+      : initialState;
+  const lastTime = task.last_run_at ? when(task.last_run_at) : "";
+  const resultTime = latest ? when(latest.time) : "";
   const nextTime = task.next_run_at ? when(task.next_run_at) : "";
-  const failed = latest
-    ? latest.status === "failed" || latest.status === "interrupted"
-    : previousScheduleFailed || !!task.last_error;
   const message = explainFailure(
-    latest && failed
+    failed
       ? latest.error
-      : previousScheduleFailed
-        ? scheduled?.error
+      : state === "repeatFailure"
+        ? task.latest_scheduled_run?.error
         : task.last_error,
     copy,
     t.pages.appName,
     provider,
   );
   const lastResult = failed
-    ? [copy.lastFailed(lastTime), message.sentence, message.next]
+    ? [copy.lastFailed(resultTime), message.sentence, message.next]
         .filter(Boolean)
         .join(" ")
-    : copy.lastDone(lastTime);
+    : latest
+      ? copy.lastDone(resultTime)
+      : !task.last_run_at && !task.run_count
+        ? copy.hasNotRun
+        : null;
   const executing = history.find(
     (row) => row.status === "running" || row.status === "launching",
   );
@@ -259,26 +248,20 @@ export function ScheduledTaskDetails({
                 (task.schedule_type === "once"
                   ? copy.runsOnce(nextTime)
                   : copy.runsNext(nextTime)),
-              lastTime ? lastResult : copy.hasNotRun,
+              lastResult,
             ];
       case "repeatFailure": {
-        const recovered =
-          latest?.trigger === "manual" &&
-          latest.status === "success" &&
-          failureTime &&
-          lastStart &&
-          Date.parse(lastStart) > Date.parse(failureTime);
         return [
-          recovered
-            ? copy.failedAt(when(failureTime))
-            : lastTime
-              ? copy.lastFailed(lastTime)
+          failed
+            ? copy.lastFailed(resultTime)
+            : failureTime
+              ? copy.failedAt(when(failureTime))
               : copy.repeatFailure,
           [
             message.sentence,
             message.next,
             nextTime && copy.againAt(nextTime),
-            recovered && copy.manualDone(lastTime),
+            recovered && copy.manualDone(resultTime),
           ]
             .filter(Boolean)
             .join(" "),
@@ -515,13 +498,21 @@ export function ScheduledTaskDetails({
           )}
         </section>
         <section className="space-y-2" data-testid="scheduled-task-runs">
-          <h3 className="font-semibold">{copy.history}</h3>
+          <h3 ref={historyHeading} tabIndex={-1} className="font-semibold">
+            {copy.history}
+          </h3>
           {historyPending ? (
             <p role="status">{t.common.loading}</p>
           ) : retryHistory ? (
             <div>
               <p role="alert">{copy.historyFailed}</p>
-              <Button variant="outline" onClick={retryHistory}>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  historyHeading.current?.focus({ preventScroll: true });
+                  retryHistory();
+                }}
+              >
                 {copy.retry}
               </Button>
             </div>
@@ -624,9 +615,10 @@ export function ScheduledTaskDetails({
                 showOlder();
               }}
             >
-              {copy.showOlder}
+              {olderFailed ? copy.retry : copy.showOlder}
             </Button>
           )}
+          {olderFailed && <p role="alert">{copy.historyFailed}</p>}
         </section>
       </div>
       {footer}

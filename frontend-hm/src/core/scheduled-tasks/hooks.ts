@@ -101,10 +101,15 @@ export function useSchedulerState() {
   });
 }
 
-export function useThreadScheduledTasks(threadId: string | null | undefined) {
+export function useThreadScheduledTasks(
+  threadId: string | null | undefined,
+  { poll = false } = {},
+) {
   return useQuery({
     queryKey: ["scheduled-tasks", "thread", threadId],
     queryFn: () => fetchThreadScheduledTasks(threadId ?? ""),
+    refetchInterval: poll ? 15000 : false,
+    refetchIntervalInBackground: false,
     enabled: Boolean(threadId),
   });
 }
