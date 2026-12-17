@@ -4,6 +4,8 @@ import type { AgentTransfer } from "@/core/agent-instances/file-transfers";
 import type { RefusalReader } from "@/core/agent-instances/refusals";
 import { useI18n } from "@/core/i18n/hooks";
 
+import { AttachmentName } from "../attachment-name";
+
 import { FileOperationNotice } from "./file-operation-notice";
 import { AgentFileRefusal } from "./file-refusal";
 
@@ -28,13 +30,20 @@ export function AgentTransferRow({
   return (
     <article
       data-theme-part={conversation ? "chip" : "card"}
-      className="space-y-2 rounded border p-3"
+      className="max-w-full min-w-0 space-y-2 rounded border p-3 wrap-anywhere"
     >
-      <p className="font-medium">{row.file.name}</p>
+      <p className="font-medium">
+        {conversation ? <AttachmentName name={row.file.name} /> : row.file.name}
+      </p>
       {row.status === "uploading" ? (
         <>
           <p role="status">{copy.uploading(Math.round(row.percentage))}</p>
-          <Button type="button" variant="outline" onClick={remove}>
+          <Button
+            type="button"
+            variant="outline"
+            data-remove-attachment={conversation ? "" : undefined}
+            onClick={remove}
+          >
             {t.common.cancel}
           </Button>
         </>
@@ -48,7 +57,12 @@ export function AgentTransferRow({
                 : t.agentInstances.files.saved(reader.name)}
           </p>
           {conversation && (
-            <Button type="button" variant="outline" onClick={remove}>
+            <Button
+              type="button"
+              variant="outline"
+              data-remove-attachment={conversation ? "" : undefined}
+              onClick={remove}
+            >
               {t.agentInstances.remove}
             </Button>
           )}
@@ -76,7 +90,12 @@ export function AgentTransferRow({
                 {t.agentInstances.retry}
               </Button>
             )}
-            <Button type="button" variant="outline" onClick={remove}>
+            <Button
+              type="button"
+              variant="outline"
+              data-remove-attachment={conversation ? "" : undefined}
+              onClick={remove}
+            >
               {t.agentInstances.remove}
             </Button>
           </div>

@@ -152,6 +152,7 @@ import { cn } from "@/lib/utils";
 
 import { Suggestion, Suggestions } from "../ai-elements/suggestion";
 
+import { AttachmentName } from "./attachment-name";
 import { ComposerOptions } from "./chats/composer-options";
 import { ComposerStatus, composerUploadSize } from "./chats/composer-status";
 import { ConversationActionRow } from "./chats/conversation-action-row";
@@ -3167,7 +3168,32 @@ export function InputBox({
             className="border-primary/30 bg-primary/5 pointer-events-auto absolute inset-0 z-20 animate-pulse cursor-wait rounded-2xl border opacity-80"
           />
         )}
-        <PromptInputHeader className="flex-wrap px-3 pt-3 pb-0 empty:hidden">
+        <PromptInputHeader
+          className="max-h-[min(12rem,25dvh)] flex-wrap overflow-y-auto overscroll-contain px-3 pt-3 pb-0 empty:hidden"
+          onClickCapture={(event) => {
+            const button =
+              event.target instanceof Element
+                ? event.target.closest(
+                    "button[data-remove-attachment], [data-device-attachment] > button",
+                  )
+                : null;
+            if (!button || event.detail !== 0) return;
+            const buttons = Array.from(
+              event.currentTarget.querySelectorAll<HTMLButtonElement>(
+                "button[data-remove-attachment], [data-device-attachment] > button",
+              ),
+            );
+            const next =
+              buttons[
+                buttons.findIndex((candidate) => candidate === button) + 1
+              ];
+            (
+              next ??
+              inlineSkillTextRef.current ??
+              textareaRef.current
+            )?.focus();
+          }}
+        >
           <VoiceInputStatus phase={recordingPhase} onCancel={abortRecording} />
           {references.references.map((reference) => {
             const title =
@@ -3227,7 +3253,7 @@ export function InputBox({
               data-composer-chip
             >
               <div className="min-w-0">
-                <div className="truncate">{chip.file.filename}</div>
+                <AttachmentName name={chip.file.filename} />
                 <div className="text-muted-foreground truncate text-xs">
                   {t.inputBox.conversationFile.from(chip.sourceTitle)}
                 </div>
@@ -3236,6 +3262,7 @@ export function InputBox({
                 type="button"
                 variant="ghost"
                 size="icon"
+                data-remove-attachment=""
                 aria-label={t.composer.remove(chip.file.filename)}
                 onClick={() => imports.remove([chip])}
               >
@@ -3253,13 +3280,27 @@ export function InputBox({
               (!agentFiles ||
                 agentFiles.pendingPartIds.includes(attachment.id)) && (
                 <div className="max-w-60">
-                  <PromptInputAttachment
-                    data={attachment}
-                    data-composer-chip
-                    removeLabel={t.composer.remove(
-                      attachment.filename ?? t.composer.attach,
+                  <div className="relative">
+                    <PromptInputAttachment
+                      data={attachment}
+                      data-device-attachment
+                      className={
+                        attachment.filename ? "[&>span]:opacity-0" : undefined
+                      }
+                      data-composer-chip
+                      removeLabel={t.composer.remove(
+                        attachment.filename ?? t.composer.attach,
+                      )}
+                    />
+                    {attachment.filename && (
+                      <div
+                        aria-hidden
+                        className="pointer-events-none absolute inset-y-0 right-[calc(var(--control-target-size)+6px)] left-[32px] flex items-center text-sm font-medium"
+                      >
+                        <AttachmentName name={attachment.filename} />
+                      </div>
                     )}
-                  />
+                  </div>
                   {refused.failures[attachment.id] && (
                     <div className="text-destructive mt-1 text-xs">
                       <FilesStateNotice
@@ -3758,6 +3799,11 @@ function AddAttachmentsButton({
             >
               {t.inputBox.conversationFile.menu}
             </ConversationActionRow>
+          )}
+          {openPicker && pickerFull && uploadLimits && (
+            <p className="text-muted-foreground px-3 text-sm">
+              {t.composer.attachmentLimit(uploadLimits.max_files)}
+            </p>
           )}
           {openPicker && (
             <PersonalAttachmentAction

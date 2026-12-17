@@ -159,3 +159,67 @@ for (const outcome of ["saved", "copy", "discard", "back"]) {
     );
   });
 }
+
+test("library details cover the workspace only on narrow screens @phone", async ({
+  page,
+}) => {
+  const state = await setupAgents(page, { instance: agent(SHARED) });
+  state.files.push(storedFile("Stock.txt"));
+  await page.goto("/workspace/synths");
+  await page.goto(library);
+  const row = page.getByRole("link", { name: "Stock.txt", exact: true });
+  await row.evaluate((el) => el.focus({ preventScroll: true }));
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("heading", { name: "Stock.txt", level: 1 }),
+  ).toBeFocused();
+  await expect(
+    page.getByText(/Everyone .* is shared with can open this file\. Made by/),
+  ).toBeVisible();
+  const narrow = page.viewportSize()!.width < 1024;
+  const back = narrow
+    ? page.getByRole("button", { name: /^‹/ })
+    : page.getByRole("button", { name: "Close this file" });
+  if (narrow) {
+    await expect(row).toHaveCount(0);
+    for (let i = 0; i < 12; i++) {
+      await page.keyboard.press("Tab");
+      if (await back.evaluate((el) => el === document.activeElement)) break;
+      expect(
+        await back.evaluate(
+          (el) =>
+            document.activeElement === document.body ||
+            el.parentElement!.contains(document.activeElement),
+        ),
+      ).toBe(true);
+    }
+    await expect(back).toBeFocused();
+  } else await back.evaluate((el) => el.focus({ preventScroll: true }));
+  await page.keyboard.press("Enter");
+  await expect(row).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/workspace\/synths$/);
+});
+
+test("switching docked files and closing consumes just one file step @file-dock", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const state = await setupAgents(page, { instance: agent(SHARED) });
+  state.files.push(storedFile("First.txt"), storedFile("Second.txt"));
+  await page.goto("/workspace/synths");
+  await page.goto(library);
+  for (const name of ["First.txt", "Second.txt", "Second.txt"]) {
+    const link = page.getByRole("link", { name, exact: true });
+    await link.evaluate((el) => el.focus({ preventScroll: true }));
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+  }
+  const close = page.getByRole("button", { name: "Close this file" });
+  await close.evaluate((el) => el.focus({ preventScroll: true }));
+  await page.keyboard.press("Enter");
+  await expect(close).toHaveCount(0);
+  await expect(page).toHaveURL(library);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/workspace\/synths$/);
+});

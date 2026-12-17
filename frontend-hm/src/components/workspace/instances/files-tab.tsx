@@ -19,6 +19,7 @@ import { workspaceFilesTranslations } from "@/core/i18n/locales/workspace-files"
 
 import { AreaFiles } from "./area-files";
 import { useSynthConversations } from "./conversations-tab";
+import { enterFileView } from "./file-view";
 import { LibraryFiles } from "./library-files";
 import { useRefusalReader } from "./refusal-reader";
 
@@ -127,12 +128,11 @@ function MyConversations({
     url.searchParams.delete("folder");
     if (row) {
       url.searchParams.set("thread", row.thread_id);
-      history.pushState({}, "", url);
     } else {
       url.searchParams.delete("thread");
-      history.replaceState({}, "", url);
     }
-    selectThread(row?.thread_id ?? null);
+    if (enterFileView(url, "thread", !!row))
+      selectThread(row?.thread_id ?? null);
   }
   const rows = list.isError
     ? []
@@ -193,7 +193,12 @@ function MyConversations({
       ) : list.isPending ? (
         <p role="status">{t.agentInstances.loading}</p>
       ) : list.isError ? (
-        <p role="alert">{copy.loadFailed}</p>
+        <>
+          <p role="alert">{copy.loadFailed}</p>
+          <Button variant="outline" onClick={() => void list.refetch()}>
+            {workspaceFilesTranslations(locale).tryAgain}
+          </Button>
+        </>
       ) : !rows.length ? (
         <p>{t.synths.conversations.empty(instance.name)}</p>
       ) : (

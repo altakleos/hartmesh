@@ -749,6 +749,7 @@ test(
       ).toBeFocused();
     }
     await ask();
+    await expect(confirmation).toContainText("Your own files do not change.");
     await page.keyboard.press("Escape");
     await expect(confirmation).toHaveCount(0);
     await expect(more).toBeFocused();

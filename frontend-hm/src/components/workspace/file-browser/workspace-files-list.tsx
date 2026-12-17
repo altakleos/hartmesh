@@ -463,13 +463,19 @@ export function WorkspaceFilesList({
               {library?.add}
               <div className="relative min-w-0 flex-1">
                 <SearchIcon
-                  className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 z-10 size-4 -translate-y-1/2"
+                  className={cn(
+                    "text-muted-foreground pointer-events-none absolute top-1/2 left-3 z-10 size-4 -translate-y-1/2",
+                    library && "max-[360px]:hidden",
+                  )}
                   aria-hidden
                 />
                 <Input
                   ref={input}
                   type="search"
-                  className="control-target min-w-0 pl-9 text-base"
+                  className={cn(
+                    "control-target min-w-0 pl-9 text-base",
+                    library && "max-[360px]:px-1",
+                  )}
                   aria-label={copy.searchPlace(title)}
                   placeholder={copy.search}
                   value={view.query}

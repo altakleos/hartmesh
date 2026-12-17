@@ -115,6 +115,7 @@ export interface PublishResult {
   undo_receipt: string | null;
   already_shared: boolean;
   earlier_copy_kept?: boolean;
+  replaced_publication_id?: string;
 }
 export interface ContinuedReceipt extends ImportReceipt {
   source?: {

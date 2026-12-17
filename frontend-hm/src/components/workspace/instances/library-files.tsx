@@ -88,6 +88,7 @@ import {
   WaitingForChange,
 } from "./file-recovery-notice";
 import { AgentFileRefusal } from "./file-refusal";
+import { enterFileView, coverWorkspace } from "./file-view";
 
 const isBusy = (error: unknown) =>
   error instanceof StorageRequestError && error.reason === "storage-busy";
@@ -215,9 +216,7 @@ export function LibraryFiles({
     const u = new URL(location.href);
     if (next) u.searchParams.set("file", next);
     else u.searchParams.delete("file");
-    if (replace || !next) history.replaceState({}, "", u);
-    else history.pushState({}, "", u);
-    select(next);
+    if (enterFileView(u, "file", !!next, replace)) select(next);
   }
   const [editor, setEditor] = useState<LibraryFile>();
   const detail = useRef<HTMLDivElement>(null);
@@ -812,7 +811,14 @@ export function LibraryFiles({
         </div>
         {opened && (
           <div
-            ref={detail}
+            ref={(node) => {
+              detail.current = node;
+              const release = coverWorkspace(node);
+              return () => {
+                release?.();
+                detail.current = null;
+              };
+            }}
             className="bg-background flex min-w-0 flex-col max-lg:fixed max-lg:inset-0 max-lg:z-40 lg:sticky lg:top-0 lg:h-[calc(100dvh-10rem)] lg:border-l"
           >
             <Button
@@ -980,7 +986,14 @@ function LibraryOrigin({
       locale,
       workspaceFilesTranslations(locale),
     );
-  if (detail && file.saved_by) return <>{copy.audience(name, person, date)}</>;
+  if (detail)
+    return (
+      <>
+        {file.saved_by
+          ? copy.audience(name, person, date)
+          : copy.madeAudience(name, date)}
+      </>
+    );
   return (
     <>
       {file.saved_by ? copy.by(person) : copy.made(name)} · {date}

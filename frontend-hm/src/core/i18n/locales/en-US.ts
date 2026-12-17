@@ -203,7 +203,7 @@ export const workspaceFilesEnUS = {
     `“${name}” could not be removed from Company shared. Try again.`,
   removeImpact:
     "Nobody at the company will be able to open it in Company shared, and synths will no longer find it.",
-  ownCopyStays: "Your own copy stays in My files.",
+  ownCopyStays: "Your own files do not change.",
   noOwnCopiesChange: "Nobody's own files change.",
   youSharedOn: (day: string) =>
     `You shared it ${day === "Today" || day === "Yesterday" ? day.toLowerCase() : `on ${day}`}.`,

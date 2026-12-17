@@ -35,7 +35,7 @@ import {
 
 export const SHARED_FILES_QUERY_KEY = ["files", "shared"] as const;
 
-export function useSharedFiles(folder?: string) {
+export function useSharedFiles(folder?: string, enabled = true) {
   const { user } = useAuth();
   return useQuery({
     queryKey: [
@@ -45,6 +45,7 @@ export function useSharedFiles(folder?: string) {
       user?.permissions,
       ...(folder === undefined ? [] : ["folder", folder]),
     ],
+    enabled,
     queryFn: ({ signal }): Promise<WorkspaceList<SharedFileInfo>> =>
       folder === undefined
         ? listSharedFiles(signal)

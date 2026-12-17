@@ -800,6 +800,7 @@ export interface Translations {
       readerEmpty: (person: string) => string;
       by: (person: string) => string;
       made: (name: string) => string;
+      madeAudience: (name: string, day: string) => string;
       audience: (name: string, person: string, day: string) => string;
       copyToConversation: string;
       rename: string;
@@ -2007,6 +2008,7 @@ export interface Translations {
     message: string;
     placeholder: string;
     attach: string;
+    attachmentLimit: (count: number) => string;
     attachTitle: string;
     device: string;
     speak: string;

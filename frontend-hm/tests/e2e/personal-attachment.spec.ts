@@ -214,3 +214,185 @@ test("giving a personal file to a synth asks first and cancel copies nothing @ph
     page.getByRole("button", { name: "Remove Costs.txt" }),
   ).toHaveCount(0);
 });
+
+test("removing a saved synth attachment with the keyboard returns to the message @phone", async ({
+  page,
+}) => {
+  await setupAgents(page);
+  const path = "Sizes.txt";
+  await page.route("**/api/files", (r) =>
+    r.fulfill({
+      json: {
+        files: [
+          {
+            name: path,
+            path,
+            size: 88,
+            modified: 1700000000,
+            url: "/api/files/" + path,
+            virtual_path: "/mnt/user-data/files/" + path,
+          },
+        ],
+        count: 1,
+        truncated: false,
+      },
+    }),
+  );
+  await page.route("**/files/from-conversation?**", (r) =>
+    r.fulfill({
+      json: {
+        filename: path,
+        size: 88,
+        sha256: "b".repeat(64),
+        virtual_path:
+          "/mnt/spaces/home/conversations/" +
+          MOCK_THREAD_ID +
+          "/uploads/" +
+          path,
+      },
+    }),
+  );
+  await page.goto("/workspace/chats/" + MOCK_THREAD_ID);
+  await press(page.getByTestId("add-attachments-button"));
+  for (const name of ["From My files", path, "Give the file"])
+    await press(page.getByRole("button", { name, exact: true }));
+  const remove = page.getByRole("button", { name: "Remove " + path });
+  await remove.evaluate((el) => el.focus({ preventScroll: true }));
+  await page.keyboard.press("Enter");
+  await expect(remove).toHaveCount(0);
+  await expect(page.locator('textarea[name="message"]')).toBeFocused();
+});
+
+test("ten saved attachments keep the bar and Send visible and distinguish versions @phone", async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  const { button, attach } = await chat(page);
+  const files = Array.from({ length: 10 }, (_, index) => {
+    const name =
+      "December-retail-warehouse-stock-check-summary-revision-" +
+      index +
+      ".csv";
+    return {
+      name,
+      path: name,
+      size: 3000,
+      modified: 1700000000 - index,
+      url: "/api/files/" + name,
+      virtual_path: "/mnt/user-data/files/" + name,
+    };
+  });
+  await page.route("**/api/files", (r) =>
+    r.fulfill({ json: { files, count: files.length, truncated: false } }),
+  );
+  await page.route("**/api/threads/*/uploads/from-conversation", (r) => {
+    const name = String(r.request().postDataJSON().source.path);
+    return r.fulfill({
+      json: {
+        filename: name,
+        virtual_path: "/mnt/user-data/uploads/" + name,
+        sha256: "b".repeat(64),
+        size: 3000,
+      },
+    });
+  });
+  for (const [index, file] of files.entries()) {
+    if (index) await press(attach);
+    await press(button("From My files"));
+    const row = button(file.name);
+    await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await press(row);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(button("Remove " + file.name)).toHaveCount(1);
+  }
+  const send = page.locator('button[type="submit"]').last();
+  await expect(send).toBeInViewport({ ratio: 1 });
+  await expect(page.locator("header:visible").first()).toBeInViewport({
+    ratio: 1,
+  });
+  await press(attach);
+  await expect(button("From a conversation")).toBeDisabled();
+  await expect(button("From My files")).toBeDisabled();
+  await expect(
+    page.getByText("10 files is the most for one message."),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  for (const file of files) {
+    const remove = button("Remove " + file.name);
+    await remove.evaluate((el) => {
+      el.scrollIntoView({ block: "center" });
+      el.focus({ preventScroll: true });
+    });
+    const end = page
+      .getByTitle(file.name, { exact: true })
+      .locator("span")
+      .last();
+    await expect(end).toHaveText(file.name.slice(-13));
+    await expect(end).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Enter");
+    await expect(remove).toHaveCount(0);
+    const next = files[files.indexOf(file) + 1];
+    await expect(
+      next
+        ? button("Remove " + next.name)
+        : page.locator('textarea[name="message"]'),
+    ).toBeFocused();
+  }
+});
+
+test("device attachments show short names in full and keep the final version clear @phone", async ({
+  page,
+}) => {
+  mockLangGraphAPI(page, { threads: [] });
+  await page.goto("/workspace/chats/new");
+  await expect(page.getByTestId("add-attachments-button")).toBeVisible();
+  const names = [
+    "a.csv",
+    "a.txt",
+    "Costs.txt",
+    "iii.txt",
+    "Insurance-01.pdf",
+    "File-Report.xlsx",
+    "Sheets-" + "表".repeat(20) + "-v2.csv",
+  ];
+  await page
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles(
+      names.map((name) => ({
+        name,
+        mimeType: "text/plain",
+        buffer: Buffer.from("item"),
+      })),
+    );
+  for (const name of names) {
+    const part = page
+      .getByTitle(name, { exact: true })
+      .filter({ visible: true })
+      .first();
+    await expect(part).toBeVisible();
+    const width = await part.evaluate((el) => {
+      const end = el.lastElementChild?.lastElementChild ?? el;
+      const last = end.getBoundingClientRect();
+      const remove = el
+        .parentElement!.parentElement!.querySelector("button")!
+        .getBoundingClientRect();
+      return {
+        overlap: last.right > remove.left,
+        cut:
+          (end !== el &&
+            last.left <
+              end.parentElement!.getBoundingClientRect().left - 0.5) ||
+          [el, ...el.querySelectorAll("*")].some(
+            (child) =>
+              getComputedStyle(child).overflowX !== "visible" &&
+              child.scrollWidth > child.clientWidth + 1,
+          ),
+      };
+    });
+    expect(width.overlap).toBe(false);
+    if (!name.includes("表")) expect(width.cut, name).toBe(false);
+    await expect(part).toHaveText(name);
+  }
+});
