@@ -2079,3 +2079,100 @@ it("uses the same local time for the running row and page", async () => {
   await open();
   await screen.findByText(/Started at 9:14 AM/);
 });
+
+it.each(["cancelled", "failed", "succeeded", "candidate"] as const)(
+  "does not confuse an old decision with a later %s run",
+  async (result) => {
+    const value = record({
+      blocker: {
+        id: "ask",
+        revision: 1,
+        kind: "decision",
+        question: "How many?",
+        resolution: { actor_id: "alice", statement: "Two" },
+      },
+      attempt: attempt({
+        status: result === "candidate" ? "succeeded" : result,
+        candidate:
+          result === "candidate"
+            ? {
+                id: "fresh",
+                statement: "New estimate.",
+                sources: [],
+                evidence_revision: 1,
+              }
+            : undefined,
+      }),
+    });
+    current(value);
+    rs.mocked(api.workHistory).mockResolvedValue({
+      events: [
+        entry(value, "attempt_settled", {
+          report: {
+            attempt_id: value.attempt!.id,
+            status: value.attempt!.status,
+          },
+        }),
+        entry(value, "activate"),
+        entry(value, "decide", { note: "Two" }),
+      ],
+    });
+    show();
+    await open();
+    await screen.findByText(
+      result === "candidate"
+        ? "New estimate."
+        : result === "succeeded"
+          ? /stopped without reporting/
+          : result === "cancelled"
+            ? /Stopped. Press Resume/
+            : /because of an error/,
+    );
+    expect(screen.queryByText(/has not continued yet/)).toBeNull();
+  },
+);
+it("finds a decision beyond the first page of events", async () => {
+  const q = {
+    ...question(undefined, "decision"),
+    state: "closed" as const,
+    closed_reason: "resolved",
+  };
+  const value = record({ revision: 54 });
+  current(value);
+  rs.mocked(attention.listInput).mockResolvedValue({
+    requests: [q],
+    has_more: false,
+    counts: { pending: 0, answered: 0 },
+  });
+  const previous = record({
+    blocker: {
+      id: q.basis_id,
+      revision: 1,
+      kind: "decision",
+      question: q.question,
+    },
+  });
+  rs.mocked(api.workHistory).mockImplementation(async (_, __, offset) => ({
+    events:
+      offset === 50
+        ? [
+            entry(previous, "decide", {
+              note: "Use green instead.",
+              actor_id: "bob",
+            }),
+          ]
+        : Array.from({ length: 50 }, (_, index) =>
+            entry(value, "progress", {
+              id: String(index),
+              revision: 54 - index,
+            }),
+          ),
+  }));
+  show();
+  await open();
+  const history = await screen.findByRole("region", {
+    name: "Questions and answers",
+  });
+  await within(history).findByText("Use green instead.");
+  expect(history.textContent).toContain("Kim");
+});

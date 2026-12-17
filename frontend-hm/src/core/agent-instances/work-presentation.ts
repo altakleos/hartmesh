@@ -179,7 +179,13 @@ export function groupAssignments(
       done.push({ row, sortTime: row.date ?? record.updated_at });
     else open.push(row);
   }
-  open.sort((left, right) => openRowRank(left) - openRowRank(right));
+  // A resumed assignment may be older than the other work in this group.
+  const started = (row: AssignmentRow) =>
+    row.state === "working" && row.date ? Date.parse(row.date) : 0;
+  open.sort(
+    (left, right) =>
+      openRowRank(left) - openRowRank(right) || started(right) - started(left),
+  );
   if (!ordered)
     done.sort(
       (left, right) => Date.parse(right.sortTime) - Date.parse(left.sortTime),

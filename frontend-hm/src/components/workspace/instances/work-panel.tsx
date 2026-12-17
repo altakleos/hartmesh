@@ -1426,7 +1426,25 @@ function WorkDetail({
     if (record.human_input_request_id) return null;
     if (submission.changeNote)
       return pages.changes(submission.changeNote, instance.name);
-    const resolution = record.blocker?.resolution;
+    // A resolution stays on the assignment across later attempts. The list
+    // omits last_action after activation, whereas detail never supplies it.
+    const recentAction = events.find(
+      (e) =>
+        e.action === "decide" ||
+        e.action === "activate" ||
+        e.action === "attempt_settled",
+    );
+    const matchingList =
+      row?.revision === record.revision &&
+      row.attempt?.id === record.attempt?.id &&
+      row.attempt?.did_not_start !== undefined;
+    const resumed = recentAction
+      ? recentAction.action !== "decide"
+      : matchingList
+        ? row.last_action !== "decide"
+        : record.attempt &&
+          (record.attempt.status !== "succeeded" || !!record.attempt.candidate);
+    const resolution = resumed ? undefined : record.blocker?.resolution;
     const decision =
       resolution ??
       (last?.action === "decide" && last.note
@@ -1467,11 +1485,11 @@ function WorkDetail({
     attempt?.status === "succeeded" &&
     !attempt.contained &&
     !record.outcome &&
-    (!!record.blocker ||
+    ((!!record.blocker && !record.blocker.resolution) ||
       settlement?.action !== "attempt_settled" ||
       settlement.report?.attempt_id !== attempt.id ||
       !!settlement.record.outcome ||
-      !!settlement.record.blocker);
+      (!!settlement.record.blocker && !settlement.record.blocker.resolution));
   const line = statusLine();
   const canContinue =
     canActivate &&

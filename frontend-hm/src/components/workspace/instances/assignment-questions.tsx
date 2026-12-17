@@ -5,7 +5,11 @@ import { useId } from "react";
 
 import { Button } from "@/components/ui/button";
 import { ActorName } from "@/components/workspace/actor-name";
-import type { WorkEvent, WorkRecord } from "@/core/agent-instances/api";
+import {
+  workHistory,
+  type WorkEvent,
+  type WorkRecord,
+} from "@/core/agent-instances/api";
 import { assignmentTime } from "@/core/agent-instances/dates";
 import type { RefusalReader } from "@/core/agent-instances/refusals";
 import type { SynthDetail } from "@/core/agent-instances/synths";
@@ -174,6 +178,43 @@ export function AssignmentQuestionsHistory({
     queryFn: ({ signal }) => closedQuestions(work, signal),
     retry: false,
   });
+  const byQuestion = new Map<string, WorkEvent>();
+  for (const event of decisions) {
+    if (event.action === "decide" && event.record.blocker)
+      byQuestion.set(event.record.blocker.id, event);
+  }
+  const missing =
+    history.data
+      ?.filter(
+        (request) =>
+          request.purpose === "decision" &&
+          !byQuestion.has(request.basis_id) &&
+          (!request.closed_reason || request.closed_reason === "resolved"),
+      )
+      .map((request) => request.basis_id) ?? [];
+  const older = useQuery({
+    queryKey: [...queryKey, "earlier-decisions", work, revision, missing],
+    enabled: missing.length > 0 && decisions.length === 50,
+    queryFn: async ({ signal }) => {
+      const needed = new Set(missing);
+      const found: WorkEvent[] = [];
+      for (let offset = 50; needed.size; offset += 50) {
+        const { events } = await workHistory(instance.id, work, offset, signal);
+        for (const event of events)
+          if (
+            event.action === "decide" &&
+            event.record.blocker &&
+            needed.delete(event.record.blocker.id)
+          )
+            found.push(event);
+        if (events.length < 50) break;
+      }
+      return found;
+    },
+    retry: false,
+  });
+  for (const event of older.data ?? [])
+    if (event.record.blocker) byQuestion.set(event.record.blocker.id, event);
   if (history.data?.length === 0) return null;
   return (
     <section aria-labelledby={heading} className="space-y-3 wrap-anywhere">
@@ -181,22 +222,24 @@ export function AssignmentQuestionsHistory({
         {copy.questionHistory}
       </h2>
       {history.isPending && <p role="status">{t.common.loading}</p>}
-      {history.isError && (
+      {(history.isError || older.isError) && (
         <div className="space-y-2">
           <p role="alert">{copy.questionsLoadFailed}</p>
-          <Button variant="outline" onClick={() => void history.refetch()}>
+          <Button
+            variant="outline"
+            onClick={() => void (history.isError ? history : older).refetch()}
+          >
             {copy.retry}
           </Button>
         </div>
       )}
       {history.data?.map((request) => (
         <ClosedQuestion
-          decision={decisions.find(
-            (e) =>
-              request.purpose === "decision" &&
-              e.action === "decide" &&
-              e.record.blocker?.id === request.basis_id,
-          )}
+          decision={
+            request.purpose === "decision"
+              ? byQuestion.get(request.basis_id)
+              : undefined
+          }
           key={request.id}
           request={request}
           queryKey={queryKey}

@@ -1559,6 +1559,9 @@ test("assignment state after resuming an answered question leads the open list @
   page,
 }) => {
   const { records } = await prepareAssignments(page);
+  Object.assign(records[1]!, {
+    attempt: { ...workRecord().attempt, started_at: "2026-02-15T20:35:00Z" },
+  });
   Object.assign(records[3]!, {
     status: "blocked",
     question: {
