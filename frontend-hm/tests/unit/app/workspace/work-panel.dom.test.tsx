@@ -73,7 +73,10 @@ import type { SynthDetail } from "@/core/agent-instances/synths";
 import * as attention from "@/core/attention/api";
 import { readAgentFolder } from "@/core/file-areas/browser-protocol";
 import { readWorkspaceFolder } from "@/core/file-areas/workspace-folder";
+import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
+import { assignmentResponses } from "@/core/i18n/locales/assignment-responses";
 import { enUS } from "@/core/i18n/locales/en-US";
+import { zhCN } from "@/core/i18n/locales/zh-CN";
 
 import { workInstance, workRecord } from "../../../fixtures/agent-work";
 import { inputRequest } from "../../../fixtures/attention";
@@ -1179,6 +1182,8 @@ it.each(["running", "starting", "stopping", "uncertain"] as const)(
     await answering(changes, {}, "decision");
     const wait = screen.getByRole("button", { name: "Decide" });
     expect(wait.getAttribute("aria-disabled")).toBe("true");
+    expect(wait.className).toContain("aria-disabled:opacity-50");
+    expect(screen.queryByText("Nova is working and will read it.")).toBeNull();
     expect(
       document.getElementById(wait.getAttribute("aria-describedby")!)
         ?.textContent,
@@ -2284,3 +2289,123 @@ it.each(["empty", "interrupted"])(
     );
   },
 );
+
+it("continues the queued answer after cancelling its upload", async () => {
+  await answering();
+  rs.mocked(transfers.putAgentFile).mockImplementation(
+    () => new Promise<never>(() => undefined),
+  );
+  rs.mocked(attention.respond).mockResolvedValue({
+    ...question(),
+    state: "answered",
+  });
+  fireEvent.change(answerBox(), { target: { value: "Take the local route" } });
+  await press("Add a file");
+  fireEvent.change(document.querySelector("input[type=file]")!, {
+    target: { files: [new File(["text"], "list.txt")] },
+  });
+  await screen.findByText(/Uploading…/);
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  await press("Save only");
+  await screen.findByRole("button", { name: "Saving…" });
+  expect(attention.respond).not.toHaveBeenCalled();
+  await press("Remove list.txt");
+  await waitFor(() => expect(attention.respond).toHaveBeenCalledTimes(1));
+  expect(rs.mocked(attention.respond).mock.calls[0]?.[1].sources ?? []).toEqual(
+    [],
+  );
+});
+it("puts the failed read beside disabled answer controls", async () => {
+  rs.mocked(attention.getResponses).mockRejectedValue(new Error("offline"));
+  await answering();
+  const reason = await screen.findByText(
+    "Its questions and answers could not be loaded.",
+  );
+  const retry = screen.getByRole("button", { name: "Try again" });
+  expect(reason.closest("button")).toBeNull();
+  const save = screen.getByRole("button", { name: "Save only" });
+  expect(save.hasAttribute("disabled")).toBe(true);
+  expect(save.getAttribute("aria-describedby")).toBe(reason.id);
+  rs.mocked(attention.getResponses).mockResolvedValue({
+    responses: [],
+    has_more: false,
+  });
+  fireEvent.click(retry);
+  await waitFor(() => expect(save.hasAttribute("disabled")).toBe(false));
+});
+it.each(["read", "start"])(
+  "explains a saved answer after an unsuccessful %s",
+  async (mode) => {
+    await answering();
+    rs.mocked(attention.respond).mockImplementation(async () => {
+      const q = { ...question(), state: "answered" as const };
+      rs.mocked(attention.getInput).mockResolvedValue(q);
+      if (mode === "read")
+        rs.mocked(api.getWork).mockRejectedValueOnce(
+          new Error("no connection"),
+        );
+      return q;
+    });
+    rs.mocked(api.activateWork).mockRejectedValueOnce(
+      new api.InstanceApiError(409, "private", "sources-changed"),
+    );
+    fireEvent.click(screen.getByRole("radio", { name: "Green" }));
+    await press("Save and resume");
+    await screen.findByText(
+      mode === "read"
+        ? "Your answer is saved. Nova was not started."
+        : "Your answer is saved. Nova could not start.",
+    );
+    await screen.findByRole("button", { name: "Resume" });
+    expect(screen.queryByText(enUS.agentInstances.operationError)).toBeNull();
+    expect(api.activateWork).toHaveBeenCalledTimes(mode === "read" ? 0 : 1);
+    expect(attention.respond).toHaveBeenCalledTimes(1);
+  },
+);
+it("clears an optional choice and focuses the file limit", async () => {
+  await answering();
+  const radio = screen.getByRole<HTMLInputElement>("radio", { name: "Green" });
+  fireEvent.click(radio);
+  await press("Clear the choice");
+  expect(radio.checked).toBe(false);
+  expect(document.activeElement === radio).toBe(true);
+  for (let i = 0; i < 16; i++) {
+    const path = "part" + i + ".txt";
+    rs.mocked(transfers.putAgentFile).mockResolvedValue({
+      path,
+      size: 1,
+      sha256: "1".repeat(64),
+      deduplicated: false,
+    });
+    await press("Add a file");
+    fireEvent.change(document.querySelector("input[type=file]")!, {
+      target: { files: [new File(["x"], path)] },
+    });
+    await screen.findByRole("button", { name: "Remove " + path });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  }
+  const limit = await screen.findByText("16 files is the most for one answer.");
+  await waitFor(() => expect(document.activeElement === limit).toBe(true));
+  expect(screen.queryByRole("button", { name: "Add a file" })).toBeNull();
+}, 15000);
+it("names the Chinese assignment actions consistently", () => {
+  const pages = assignmentPagesTranslations("zh-CN"),
+    labels = assignmentResponses("zh-CN");
+  const { resume, activate } = zhCN.agentWork;
+  for (const statement of [pages.notStarted("A"), pages.saveHelp])
+    expect(statement).toContain("“" + activate + "”");
+  for (const statement of [
+    pages.notRunning("A"),
+    pages.editWorking("A"),
+    pages.cantAnswer("A"),
+    zhCN.agentWork.stoppedPlain,
+  ])
+    expect(statement).toContain("“" + resume + "”");
+  for (const button of [
+    labels.saveResume,
+    labels.decideResume,
+    labels.sendResume,
+  ])
+    expect(button).toContain(resume);
+  expect(JSON.stringify([pages, labels])).not.toMatch(/您|工作说明/);
+});

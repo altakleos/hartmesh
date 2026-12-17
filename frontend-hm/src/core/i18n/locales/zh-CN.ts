@@ -119,7 +119,7 @@ export function createZhCN(product: string): Translations {
       replaceUnavailable: "替换引用列表，包括删除不可访问的引用。",
       title: "任务",
       recordsOnly: (name) =>
-        `保存任务不会启动工作。点击“执行此工作”或“恢复”后，${name}才开始工作。`,
+        `保存任务不会启动工作。点击“执行此工作”或“恢复执行”后，${name}才开始工作。`,
       reviewRequired: "要求人工审核",
       responsibility: "职责",
       objective: "目标",
@@ -155,7 +155,7 @@ export function createZhCN(product: string): Translations {
       input: "提供事实信息",
       decide: "记录所有者的决定",
       inputNotice: (name) =>
-        `此处提供的信息不会解决问题或批准决定，也不会启动工作。要让${name}继续，请点击恢复。`,
+        `此处提供的信息不会解决问题或批准决定，也不会启动工作。要让${name}继续，请点击“恢复执行”。`,
       unchecked: "尚未检查当前内容。引用不证明文件存在，也不证明内容已经审核。",
       acceptUnchecked:
         "我接受已记录的结果陈述，并确认文件内容未经检查或不可访问。",
@@ -179,23 +179,23 @@ export function createZhCN(product: string): Translations {
       creator: "委派人",
       stop: "停止",
       stopConfirm: (name) =>
-        `停止${name}处理此任务吗？${name}已经完成的内容会保留在${name}的文件中，任务保持开放，你之后可以点击恢复。`,
+        `停止${name}处理此任务吗？${name}已经完成的内容会保留在${name}的文件中，任务保持开放，你之后可以点击“恢复执行”。`,
       stopNow: "立即停止",
       keepWorking: "继续工作",
       stopped: (person, time) =>
-        `${person}于${time}停止了工作。点击恢复以继续。`,
+        `${person}于${time}停止了工作。点击“恢复执行”以继续。`,
       stoppedByEdit: (person) =>
-        `${person}编辑了任务，因此工作已停止。点击恢复以按新版本继续。`,
+        `${person}编辑了任务，因此工作已停止。点击“恢复执行”以按新版本继续。`,
       stoppedByWithdraw: (person) => `${person}撤回了任务，因此工作已停止。`,
       stoppedByService: (name) =>
-        `服务重启或维护导致工作停止。${name}已经完成的内容保留在其文件中。点击恢复以继续。`,
-      stoppedPlain: "已停止。点击恢复以继续。",
+        `服务重启或维护导致工作停止。${name}已经完成的内容保留在其文件中。点击“恢复执行”以继续。`,
+      stoppedPlain: "已停止。点击“恢复执行”以继续。",
       uncertainWaiting: (name) =>
         `${name}的最后一步没有返回结果。待${name}的其他工作结束后，将关闭${name}的工作环境；之后可恢复此任务。`,
       attemptFailed: (name, support) =>
-        `${name}因错误停止了此任务。请点击恢复以重试；如果持续发生，请联系${support}。`,
+        `${name}因错误停止了此任务。请点击“恢复执行”以重试；如果持续发生，请联系${support}。`,
       endedWithoutReport: (name) =>
-        `${name}停止了工作，但没有报告结果或提问。它最后写下的内容在任务对话中。如果它在那里提了问题，请编辑任务说明，然后点击恢复。`,
+        `${name}停止了工作，但没有报告结果或提问。它最后写下的内容在任务对话中。如果它在那里提了问题，请编辑任务说明，然后点击“恢复执行”。`,
       recoverActivationNote: "这不会重复启动工作。",
       advanced: "高级",
       latest: "（最新）",
@@ -261,7 +261,7 @@ export function createZhCN(product: string): Translations {
         runNeverStarted: (name) =>
           `启动${name}的请求未完成，没有更改任何内容。`,
         startFailed: (name, support) =>
-          `${name}的工作环境无法启动，未执行任何工作。请点击恢复以重试；如果持续发生，请联系${support}。`,
+          `${name}的工作环境无法启动，未执行任何工作。请点击“恢复执行”以重试；如果持续发生，请联系${support}。`,
         outcomeUncertain: (name) =>
           `${name}的最后一步没有返回结果，因此已关闭其工作环境以保护文件。继续前请检查文件。`,
         idle: (name) =>
@@ -279,7 +279,7 @@ export function createZhCN(product: string): Translations {
         unknown: (name) => `${name}处理此任务的工作已中断。`,
         kept: "它已完成的内容保留在其文件中，未提交审核。",
         candidate:
-          "中断前它已写下完成报告，但未提交。请点击恢复，让它检查工作并再次报告。",
+          "中断前它已写下完成报告，但未提交。请点击“恢复执行”，让它检查工作并再次报告。",
       },
     },
     sandboxNetwork: {
@@ -290,7 +290,7 @@ export function createZhCN(product: string): Translations {
       allow: (minutes) => `允许 ${minutes} 分钟`,
       keepBlocked: "继续阻止",
       allowed: (host, minutes, name) =>
-        `已允许访问 ${host}，有效期 ${minutes} 分钟。请让 ${name} 重试，或在需要 ${host} 的任务上点击恢复。`,
+        `已允许访问 ${host}，有效期 ${minutes} 分钟。请让 ${name} 重试，或在需要 ${host} 的任务上点击“恢复执行”。`,
       kept: (host) => `${host} 仍被阻止。`,
       managersOnly: (name) => `只有 ${name} 的所有者可以临时允许网站。`,
       deniedAsk: (name, host, owner, support) =>
@@ -298,7 +298,7 @@ export function createZhCN(product: string): Translations {
       deniedAskOwnerless: (name, host, support) =>
         `${name} 无法访问 ${host}，该网站不在允许列表中。请联系管理员为 ${name} 指定所有者，或${support ? `联系 ${support} ` : ""}将 ${host} 添加到列表。`,
       denied: (name, host, provider) =>
-        `${name} 无法访问 ${host}，该网站不在允许列表中。如需暂时允许，请在你自己的对话中让 ${name} 访问 ${host}，并在询问时允许该网站。然后请 ${name} 重试，或在已结束的任务上点击恢复。${provider ? `永久列表由 ${provider} 设置。` : "如需永久允许某个网站，请联系管理员。"}`,
+        `${name} 无法访问 ${host}，该网站不在允许列表中。如需暂时允许，请在你自己的对话中让 ${name} 访问 ${host}，并在询问时允许该网站。然后请 ${name} 重试，或在已结束的任务上点击“恢复执行”。${provider ? `永久列表由 ${provider} 设置。` : "如需永久允许某个网站，请联系管理员。"}`,
     },
     agentInstances: {
       connections: {

@@ -39,6 +39,10 @@ export function useSubmission(
     revision: number;
     note: string;
   }>();
+  const [missedStart, setMissedStart] = useState<{
+    question: string;
+    attempt?: string;
+  }>();
   const [combined, setCombined] = useState<Act>();
   const [target, focus] = useState("");
   const previous = useRef(request);
@@ -73,6 +77,7 @@ export function useSubmission(
     hold(true);
     const signal = capture();
     setSending(action);
+    setMissedStart(undefined);
     setFailure("");
     setStale(false);
     const key = [...queryKey, "record", record.id];
@@ -89,7 +94,16 @@ export function useSubmission(
           [...queryKey, "assignment-question", action.id],
           updated,
         );
-        current = await api.getWork(record.instance_id, record.id, signal);
+        try {
+          current = await api.getWork(record.instance_id, record.id, signal);
+        } catch (error) {
+          if (!signal.aborted && action.resume && action.act === "answer")
+            setMissedStart({
+              question: action.id,
+              attempt: record.attempt?.id,
+            });
+          throw error;
+        }
       } else {
         current = await api.commandWork(
           record.instance_id,
@@ -190,6 +204,10 @@ export function useSubmission(
     retry,
     submit,
     combined,
+    missedStart:
+      !!missedStart &&
+      request?.id === missedStart.question &&
+      record.attempt?.id === missedStart.attempt,
     changeNote:
       changeRequest?.work === record.id &&
       changeRequest.revision === record.revision

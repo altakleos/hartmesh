@@ -58,6 +58,7 @@ export function AssignmentResponseForm({
   responses,
   submission,
   refreshing,
+  retryRead,
   draftKey,
 }: {
   activation: WorkActivationProps;
@@ -65,6 +66,7 @@ export function AssignmentResponseForm({
   responses: InputResponse[];
   submission: ReturnType<typeof useSubmission>;
   refreshing: boolean;
+  retryRead?: () => void;
   draftKey: string;
 }) {
   const { instance, record } = activation;
@@ -304,27 +306,39 @@ export function AssignmentResponseForm({
       {pages.retry}
     </Button>
   );
+  const readFailure = retryRead && (
+    <div className="space-y-1">
+      <p role="alert" id={id + "read"}>
+        {pages.questionsLoadFailed}
+      </p>
+      <Button variant="outline" onClick={retryRead}>
+        {pages.retry}
+      </Button>
+    </div>
+  );
   function button(act: Act, label: string, resume = false, secondary = false) {
     const waiting =
       (sending?.act === act && sending.resume === resume) ||
       (act === "answer" && queued?.resume === resume);
     return (
       <Button
-        className="h-auto min-w-0 flex-auto px-2 font-semibold whitespace-normal md:flex-none md:px-4"
+        className="h-auto min-w-0 flex-auto px-2 font-semibold whitespace-normal aria-disabled:opacity-50 md:flex-none md:px-4"
         variant={secondary ? "outline" : "default"}
         aria-busy={waiting}
         disabled={locked || refreshing}
         aria-disabled={act === "decide" && active ? true : undefined}
         aria-describedby={
-          act === "decide" && active
-            ? id + "wait"
-            : act === "accept" && !checked
-              ? id + "tick"
-              : undefined
+          retryRead && refreshing
+            ? id + "read"
+            : act === "decide" && active
+              ? id + "wait"
+              : act === "accept" && !checked
+                ? id + "tick"
+                : undefined
         }
         onClick={() => save(act, resume)}
       >
-        {waiting ? t.common.loading : label}
+        {waiting ? copy.saving : label}
       </Button>
     );
   }
@@ -456,6 +470,7 @@ export function AssignmentResponseForm({
           {copy.tick}
         </label>
         {!open && error}
+        {readFailure}
         {!open && notice}
         <div className="flex flex-wrap gap-2">
           {(open ? undefined : retryButton) ?? (
@@ -508,6 +523,19 @@ export function AssignmentResponseForm({
           {choices.map(radio)}
           {decision && radio(copy.other, -1)}
         </div>
+      )}
+      {info && choice !== null && (
+        <Button
+          variant="ghost"
+          disabled={locked}
+          onClick={() => {
+            const selected = document.getElementsByName(id)[choice];
+            setChoice(null);
+            selected?.focus();
+          }}
+        >
+          {copy.clearChoice}
+        </Button>
       )}
       {changed && (
         <p
@@ -573,11 +601,13 @@ export function AssignmentResponseForm({
         <AnswerFiles
           activation={activation}
           files={files}
+          waitingForFiles={!!queued}
           locked={locked}
           added={() => setInvalid("")}
         />
       )}
       {restriction}
+      {readFailure}
       {!open && notice}
       <div
         className={
@@ -605,7 +635,7 @@ export function AssignmentResponseForm({
             button("answer", copy.save)
           ))}
       </div>
-      {working && (
+      {working && info && (
         <p className="text-muted-foreground text-sm">{copy.working(name)}</p>
       )}
       {info &&

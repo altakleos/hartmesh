@@ -401,7 +401,8 @@ function InstanceContent({
       <DeletedAgentNavigation />
       <div
         className={cn(
-          "mx-auto w-full max-w-[672px]",
+          "mx-auto w-full",
+          tab === "work" ? "max-w-5xl" : "max-w-[672px]",
           settingsSection && "max-lg:hidden",
           assignmentForm && "hidden",
           assignmentBack && "max-lg:hidden",
