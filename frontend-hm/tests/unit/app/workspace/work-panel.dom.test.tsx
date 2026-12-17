@@ -1818,3 +1818,27 @@ it.each(["decision", "note"])(
     expect(api.commandWork).not.toHaveBeenCalled();
   },
 );
+
+it.each(["poll", "older"])(
+  "retires assignment rows on denied %s even during a partial outage",
+  async (mode) => {
+    const rows = stateRows();
+    let denied = false;
+    rs.mocked(api.listWork).mockImplementation(async (_, q) => {
+      if (denied)
+        throw new api.InstanceApiError(
+          q.state === "unfinished" ? 503 : 403,
+          "unavailable",
+        );
+      return stateAnswer(rows, q);
+    });
+    const view = show();
+    await screen.findByText("Show older (55 more)");
+    denied = true;
+    if (mode === "older") await press("Show older (55 more)");
+    else await act(() => view.client.invalidateQueries());
+    await screen.findByText("The assignments could not be loaded.");
+    expect(screen.queryByText("Item 0")).toBeNull();
+    expect(screen.queryByText("Item 19")).toBeNull();
+  },
+);

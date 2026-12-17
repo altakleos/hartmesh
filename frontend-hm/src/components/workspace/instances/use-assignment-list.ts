@@ -66,12 +66,9 @@ export function useAssignmentList(
         readAccessible(unfinished(instance, signal)),
         readAccessible(listWork(instance, first, signal)),
       ]);
+      if (finished.status === "fulfilled" && !finished.value) return null;
       if (pending.status === "rejected") throw pending.reason;
-      if (
-        !pending.value ||
-        (finished.status === "fulfilled" && !finished.value)
-      )
-        return null;
+      if (!pending.value) return null;
       const page = pending.value;
       const active = unique(page.work);
       const old = client.getQueryData<List>(queryKey);
@@ -102,7 +99,11 @@ export function useAssignmentList(
       cursor: data.cursor,
     };
     try {
-      const page = await listWork(instance, request);
+      const page = await readAccessible(listWork(instance, request));
+      if (!page) {
+        client.setQueryData(queryKey, null);
+        return;
+      }
       client.setQueryData<List>(
         queryKey,
         (old) =>
