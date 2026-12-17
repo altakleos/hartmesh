@@ -75,6 +75,7 @@ export function storeAssignmentText(
 }
 export function AssignmentPageForm({
   draftKey,
+  resuming,
   instance,
   policy,
   manager,
@@ -88,6 +89,7 @@ export function AssignmentPageForm({
   leave,
 }: {
   draftKey?: string;
+  resuming?: WorkAssignment;
   instance: SynthDetail;
   policy?: WorkPolicy | null;
   manager: boolean;
@@ -108,15 +110,27 @@ export function AssignmentPageForm({
   const [initial] = useState(() => ({
     objective: basis?.objective ?? suggested,
     criteria: basis?.success_criteria ?? "",
-    responsibility: basis?.responsibility ?? "",
-    priority: basis?.priority ?? policy?.default_priority ?? "normal",
-    review: basis?.review_required ?? policy?.review_required ?? true,
-    due: localDate(basis?.due_at),
+    responsibility: basis?.responsibility ?? resuming?.responsibility ?? "",
+    priority:
+      basis?.priority ??
+      resuming?.priority ??
+      policy?.default_priority ??
+      "normal",
+    review:
+      basis?.review_required ??
+      resuming?.review_required ??
+      policy?.review_required ??
+      true,
+    due: localDate(basis?.due_at ?? resuming?.due_at),
   }));
-  const [restored] = useState(() => restoredText(draftKey));
+  const [restored] = useState(() =>
+    resuming
+      ? { objective: resuming.objective, criteria: resuming.success_criteria }
+      : restoredText(draftKey),
+  );
   const [draft, setDraft] = useState(() => ({ ...initial, ...restored }));
   const [sources, setSources] = useState<VisibleWorkSource[]>(
-    basis?.sources ?? [],
+    basis?.sources ?? resuming?.sources ?? [],
   );
   const [replaceMissing, setReplaceMissing] = useState(false);
   const needsConsent =
@@ -129,7 +143,8 @@ export function AssignmentPageForm({
   const refusal = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement>(null);
   const keepEditing = useRef<HTMLButtonElement>(null);
-  const sourcesChanged = sources !== (basis?.sources ?? sources);
+  const sourcesChanged =
+    sources !== (basis?.sources ?? resuming?.sources ?? sources);
   const invalidObjective = submitted && !draft.objective.trim();
   const invalidCriteria = submitted && !draft.criteria.trim();
   const unavailable =
@@ -164,13 +179,16 @@ export function AssignmentPageForm({
     !!record?.human_input_request_id ||
     (!!record?.blocker && !record.blocker.resolution);
   const warnAtSave = openQuestion && error === copy.stale;
-  const refused = !!error || !!retry;
+  const refused = !saving && (!!error || !!retry);
   useLayoutEffect(() => {
-    if (!refused) return;
-    refusal.current?.focus({ preventScroll: true });
-    refusal.current?.scrollIntoView?.({
-      block: warnAtSave ? "center" : "nearest",
-    });
+    if (refused) refusal.current?.focus({ preventScroll: true });
+  }, [refused]);
+  useLayoutEffect(() => {
+    if (refused && document.activeElement === refusal.current) {
+      refusal.current?.scrollIntoView?.({
+        block: warnAtSave ? "center" : "nearest",
+      });
+    }
   }, [refused, warnAtSave]);
 
   function edit<K extends keyof typeof initial>(

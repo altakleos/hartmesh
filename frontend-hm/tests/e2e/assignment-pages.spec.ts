@@ -1726,6 +1726,80 @@ test("assignment recovery after browser Back ends on explicit discard or save @p
   await expect(what).toHaveValue("");
   await expect(done).toHaveValue("");
 });
+test("assignment recovery retries only the draft shown after Back @phone", async ({
+  page,
+}) => {
+  const { records, saved } = await prepareAssignments(page);
+  const item = records[0]!;
+  Object.assign(item, { suggestion: { statement: "Check deliveries" } });
+  const what = page.getByLabel("What should be done?");
+  const done = page.getByLabel("How will you know it is done?");
+  await page.goto(assignmentList);
+  await enter(page, actButton(page, "New assignment"));
+  await what.fill("Read the stock list");
+  await page.goBack();
+  await enter(page, page.locator("[data-assignment-row]").first());
+  await enter(page, actButton(page, "New assignment from this"));
+  await what.fill("Read the delivery log");
+  await done.fill("All deliveries checked");
+  await page.route(
+    "**/work",
+    (route) =>
+      route.request().method() === "POST" ? route.abort() : route.fallback(),
+    { times: 1 },
+  );
+  await enter(page, actButton(page, "Save assignment"));
+  await expect(actButton(page, "Try again")).toBeEnabled();
+  await page.goBack();
+  await page.goBack();
+  await enter(page, actButton(page, "New assignment"));
+  await expect(what).toHaveValue("Read the delivery log");
+  await expect(done).toHaveValue("All deliveries checked");
+  await enter(page, actButton(page, "Try again"));
+  await expect(
+    page.getByRole("heading", { name: "Read the delivery log" }),
+  ).toBeVisible();
+  expect(saved).toMatchObject([
+    {
+      objective: "Read the delivery log",
+      success_criteria: "All deliveries checked",
+    },
+  ]);
+  await page.goto(assignmentList + "&assignment=new");
+  await expect(what).toHaveValue("Read the stock list");
+  await page.goto(assignmentList + "&work=" + item.id);
+  await enter(page, actButton(page, "New assignment from this"));
+  await expect(what).toHaveValue("Check deliveries");
+  await expect(done).toHaveValue("");
+});
+test("assignment recovery keeps the typing focus if a question arrives later @phone", async ({
+  page,
+}) => {
+  const { records } = await prepareAssignments(page);
+  const item = records[0]!;
+  await page.route("**/work/*/commands", (r) =>
+    r.fulfill({ status: 409, json: { reason: "work-changed" } }),
+  );
+  await page.goto(assignmentList + "&work=" + item.id);
+  await enter(page, actButton(page, "Edit…"));
+  const field = page.getByLabel("How will you know it is done?");
+  await field.fill("Count deliveries");
+  await enter(page, actButton(page, "Save changes"));
+  await expect(
+    page.getByRole("alert").filter({ hasText: changedAssignment }),
+  ).toBeFocused();
+  await expect(field).toBeEnabled();
+  await field.fill("Count deliveries twice");
+  Object.assign(item, {
+    revision: item.revision + 1,
+    status: "blocked",
+    human_input_request_id: "d".repeat(32),
+  });
+  await expect(
+    page.getByText("Saving closes the open question.", { exact: false }),
+  ).toBeVisible({ timeout: 10000 });
+  await expect(field).toBeFocused();
+});
 for (const lost of [false, true])
   test(`assignment recovery focuses the ${lost ? "unconfirmed" : "refused"} withdrawal @phone`, async ({
     page,

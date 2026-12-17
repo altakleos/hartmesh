@@ -146,11 +146,6 @@ export function useAssignmentList(
   const data = query.data;
   async function showOlder() {
     if (lock.current || !data) return;
-    if (data.failed && !data.failed.cursor) {
-      // Retry the entire scan. Its rows precede the visible ones.
-      await query.refetch({ cancelRefetch: false });
-      return;
-    }
     lock.current = true;
     setLoading(true);
     const request = data.failed ?? {
@@ -160,6 +155,11 @@ export function useAssignmentList(
     };
     let restart = data.restart;
     try {
+      if (data.failed && !data.failed.cursor) {
+        // Retry the entire scan. Its rows precede the visible ones.
+        await query.refetch({ cancelRefetch: false });
+        return;
+      }
       const page = await readAccessible(
         (async () => {
           if (!restart) {

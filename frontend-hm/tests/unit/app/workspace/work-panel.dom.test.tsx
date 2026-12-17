@@ -2228,11 +2228,18 @@ it.each(["empty", "interrupted"])(
   async (mode) => {
     const rows = stateRows().slice(0, mode === "empty" ? 15 : 75);
     let fail = false;
+    let release: (() => void) | undefined;
+    const retry = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let interrupted = false;
     rs.mocked(api.listWork).mockImplementation(async (_, q) => {
       if (fail && q.state === "finished" && q.cursor) {
         fail = false;
+        interrupted = true;
         throw new Error("offline");
       }
+      if (interrupted && q.state === "finished") await retry;
       return stateAnswer(rows, q);
     });
     const view = show();
@@ -2246,7 +2253,19 @@ it.each(["empty", "interrupted"])(
     await act(() => view.client.invalidateQueries());
     if (mode === "interrupted") {
       await screen.findByText("The assignments could not be loaded.");
+      const button = await screen.findByRole("button", { name: "Try again" });
       await press("Try again");
+      try {
+        await waitFor(() =>
+          expect(button.getAttribute("aria-busy")).toBe("true"),
+        );
+      } finally {
+        release?.();
+      }
+      const older = await screen.findByRole("button", {
+        name: "Show older (50 more)",
+      });
+      await waitFor(() => expect(document.activeElement === older).toBe(true));
     }
     const done = (
       await screen.findByRole("heading", {

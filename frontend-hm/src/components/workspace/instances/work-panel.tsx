@@ -83,7 +83,11 @@ interface Props {
   lifecycleOperations?: api.LifecycleOperation[];
 }
 type Pending =
-  | { kind: "delegate"; body: api.WorkAssignment & { operation_id: string } }
+  | {
+      kind: "delegate";
+      draftKey?: string;
+      body: api.WorkAssignment & { operation_id: string };
+    }
   | { kind: "command"; work: string; body: api.WorkCommand }
   | {
       kind: "activate";
@@ -180,9 +184,10 @@ function WorkControls({
   }
 
   function create(statement?: string) {
-    setSuggested(
-      statement && selected ? { statement, source: selected } : undefined,
-    );
+    if (pending?.kind !== "delegate")
+      setSuggested(
+        statement && selected ? { statement, source: selected } : undefined,
+      );
     if (!selected)
       listPosition.current = { top: scrollContainer()?.scrollTop ?? 0 };
     const parent = selected
@@ -400,7 +405,7 @@ function WorkControls({
       if (signal.aborted || !account.active) return;
       setPending(null);
       const edited = intent.kind === "command" && intent.body.action === "edit";
-      if (intent.kind === "delegate") storeAssignmentText(createKey);
+      if (intent.kind === "delegate") storeAssignmentText(intent.draftKey);
       if (intent.kind === "delegate" || edited) {
         setSaved({
           id: result.id,
@@ -637,7 +642,18 @@ function WorkControls({
               </p>
               <AssignmentPageForm
                 key={editingRecord?.id ?? formVersion}
-                draftKey={editingRecord ? undefined : createKey}
+                draftKey={
+                  editingRecord
+                    ? undefined
+                    : pending?.kind === "delegate"
+                      ? pending.draftKey
+                      : createKey
+                }
+                resuming={
+                  creating && pending?.kind === "delegate"
+                    ? pending.body
+                    : undefined
+                }
                 instance={instance}
                 policy={policy}
                 manager={manage}
@@ -669,6 +685,7 @@ function WorkControls({
                   } else {
                     void execute({
                       kind: "delegate",
+                      draftKey: createKey,
                       body: { ...assignment, operation_id: api.operationID() },
                     });
                   }
