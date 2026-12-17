@@ -46,7 +46,7 @@ export function createZhCN(product: string): Translations {
       emptyHelp:
         "当 Synth 需要你提供文件、信息或作出决定时，问题会显示在这里。",
       answeredHelp:
-        "这里是 Synth 尚未阅读的回答。有人在任务中按下“继续”后，Synth 会阅读回答。",
+        "这里是 Synth 尚未阅读的回答。有人在任务中按下“恢复执行”后，Synth 会阅读回答。",
       emptyAnswered: "没有等待读取的回答。",
       allHelp: "你可以使用的所有 Synth 的问题、决定和结果。",
       ownerless: "等待下一位所有者",

@@ -2399,6 +2399,7 @@ it("names the Chinese assignment actions consistently", () => {
     pages.editWorking("A"),
     pages.cantAnswer("A"),
     zhCN.agentWork.stoppedPlain,
+    zhCN.attention.answeredHelp,
   ])
     expect(statement).toContain("“" + resume + "”");
   for (const button of [
@@ -2408,4 +2409,27 @@ it("names the Chinese assignment actions consistently", () => {
   ])
     expect(button).toContain(resume);
   expect(JSON.stringify([pages, labels])).not.toMatch(/您|工作说明/);
+});
+
+it("keeps the explanation and retry inside an open answer sheet", async () => {
+  rs.mocked(attention.getResponses).mockRejectedValue(new Error("offline"));
+  await answering();
+  await screen.findByText("Its questions and answers could not be loaded.");
+  await press("I can’t answer");
+  const dialog = within(await screen.findByRole("dialog"));
+  const why = dialog.getByRole<HTMLTextAreaElement>("textbox");
+  fireEvent.change(why, { target: { value: "The file is unavailable" } });
+  const reason = dialog.getByText(
+    "Its questions and answers could not be loaded.",
+  );
+  const save = dialog.getByRole("button", { name: "Save" });
+  expect(save.hasAttribute("disabled")).toBe(true);
+  expect(save.getAttribute("aria-describedby")).toBe(reason.id);
+  rs.mocked(attention.getResponses).mockResolvedValue({
+    responses: [],
+    has_more: false,
+  });
+  fireEvent.click(dialog.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(save.hasAttribute("disabled")).toBe(false));
+  expect(why.value).toBe("The file is unavailable");
 });

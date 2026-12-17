@@ -1,6 +1,13 @@
 "use client";
 import { TriangleAlert } from "lucide-react";
-import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -132,9 +139,16 @@ export function AssignmentResponseForm({
   const canStart =
     activation.allowed && !active && !activationBlock(activation);
   const name = instance.name;
+  const focusAfterUnlock = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (locked) return;
+    focusAfterUnlock.current?.focus();
+    focusAfterUnlock.current = null;
+  }, [locked]);
   function missing(message: string, element: HTMLElement | null) {
     setInvalid(message);
-    element?.focus();
+    if (locked) focusAfterUnlock.current = element;
+    else element?.focus();
   }
   function clear(act: Act) {
     setOpen(false);
@@ -311,7 +325,20 @@ export function AssignmentResponseForm({
       <p role="alert" id={id + "read"}>
         {pages.questionsLoadFailed}
       </p>
-      <Button variant="outline" onClick={retryRead}>
+      <Button
+        variant="outline"
+        onClick={() => {
+          (open
+            ? why.current
+            : review
+              ? tick.current
+              : decision
+                ? first.current
+                : field.current
+          )?.focus({ preventScroll: true });
+          retryRead();
+        }}
+      >
         {pages.retry}
       </Button>
     </div>
@@ -416,6 +443,7 @@ export function AssignmentResponseForm({
           {review ? copy.changeHelp(name) : copy.whyHelp(name)}
         </p>
         {review && restriction}
+        {open && readFailure}
         {open && notice}
         <div className="flex flex-wrap justify-end gap-2 border-t pt-3">
           {retryButton ?? (
@@ -470,7 +498,7 @@ export function AssignmentResponseForm({
           {copy.tick}
         </label>
         {!open && error}
-        {readFailure}
+        {!open && readFailure}
         {!open && notice}
         <div className="flex flex-wrap gap-2">
           {(open ? undefined : retryButton) ?? (
@@ -607,7 +635,7 @@ export function AssignmentResponseForm({
         />
       )}
       {restriction}
-      {readFailure}
+      {!open && readFailure}
       {!open && notice}
       <div
         className={

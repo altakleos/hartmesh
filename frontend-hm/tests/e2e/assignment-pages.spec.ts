@@ -1944,53 +1944,61 @@ test("assignment recovery never offers a withdrawal retry on a new draft @phone"
   await expect(field).toHaveValue("Check the new inventory");
 });
 
-test("assignment controls let a waiting save continue without a removed upload @phone", async ({
-  page,
-}) => {
-  const { visit, responses, calls } = await waitingAssignment(
+for (const typed of [true, false])
+  test(`assignment controls remove an upload while saving ${typed ? "with text" : "without text"} @phone`, async ({
     page,
-    "information",
-  );
-  let release!: () => void;
-  const held = new Promise<void>((r) => {
-    release = r;
-  });
-  await page.route("**/home/operations/content**", async (r) => {
-    await held;
-    await r.abort();
-  });
-  try {
-    await visit();
-    await page
-      .getByRole("textbox", { name: /Add something/ })
-      .fill("Send the stock list");
-    await enter(page, actButton(page, "Add a file"));
-    const chooser = page.waitForEvent("filechooser");
-    await enter(
+  }) => {
+    const { visit, responses, calls } = await waitingAssignment(
       page,
-      page.getByRole("button", { name: /From this (phone|computer)/ }),
+      "information",
     );
-    await (
-      await chooser
-    ).setFiles({
-      name: "obsolete.txt",
-      mimeType: "text/plain",
-      buffer: Buffer.from("test"),
+    let release!: () => void;
+    const held = new Promise<void>((r) => {
+      release = r;
     });
-    const remove = actButton(page, "Remove obsolete.txt");
-    await expect(remove).toBeVisible();
-    await enter(page, actButton(page, "Save and resume"));
-    await expect(page.getByText(/Uploading… \d+%/)).toBeVisible();
-    await expect(actButton(page, "Saving…")).toBeDisabled();
-    await expect(actButton(page, "Try again")).toHaveCount(0);
-    await expect(remove).toBeEnabled();
-    await enter(page, remove);
-    await expect.poll(() => calls).toEqual(["answer", "start"]);
-    expect(responses[0]?.sources).toEqual([]);
-  } finally {
-    release();
-  }
-});
+    await page.route("**/home/operations/content**", async (r) => {
+      await held;
+      await r.abort();
+    });
+    try {
+      await visit();
+      const field = page.getByRole("textbox", { name: /Add something/ });
+      if (typed) await field.fill("Send the stock list");
+      await enter(page, actButton(page, "Add a file"));
+      const chooser = page.waitForEvent("filechooser");
+      await enter(
+        page,
+        page.getByRole("button", { name: /From this (phone|computer)/ }),
+      );
+      await (
+        await chooser
+      ).setFiles({
+        name: "obsolete.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("test"),
+      });
+      const remove = actButton(page, "Remove obsolete.txt");
+      await expect(remove).toBeVisible();
+      await enter(page, actButton(page, "Save and resume"));
+      await expect(page.getByText(/Uploading… \d+%/)).toBeVisible();
+      await expect(actButton(page, "Saving…")).toBeDisabled();
+      await expect(actButton(page, "Try again")).toHaveCount(0);
+      await expect(remove).toBeEnabled();
+      await enter(page, remove);
+      if (!typed) {
+        await expect(field).toBeFocused();
+        await expect(
+          page.getByText("Type an answer, choose one or add a file."),
+        ).toBeVisible();
+        expect(calls).toEqual([]);
+        return;
+      }
+      await expect.poll(() => calls).toEqual(["answer", "start"]);
+      expect(responses[0]?.sources).toEqual([]);
+    } finally {
+      release();
+    }
+  });
 
 test("assignment controls line up with the tabs and keep recovery in the status block @phone", async ({
   page,
