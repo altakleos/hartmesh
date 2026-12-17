@@ -132,6 +132,39 @@ async function serveFiles(page: Page, ext = "txt", size = 1000) {
 }
 
 test.describe("Personal files", { tag: "@workspace-smoke" }, () => {
+  test("search and order recover after access returns", async ({ page }) => {
+    await serveFiles(page);
+    let allowed = false;
+    await page.route("**/api/files", (r) =>
+      allowed
+        ? r.fallback()
+        : r.fulfill({ status: 403, json: { detail: "Forbidden" } }),
+    );
+    await page.goto("/workspace/files");
+    const search = page.getByRole("searchbox");
+    const order = page.locator('select:has(option[value="largest"])');
+    await expect(page.getByText("Survey.txt", { exact: true })).toBeVisible();
+    await order.selectOption("largest");
+    await pressControl(page, search);
+    await page.keyboard.type("s");
+    const denied = page.getByText(
+      "You no longer have access to this location.",
+    );
+    await expect(denied).toBeVisible({ timeout: 16000 });
+    await expect(search).toHaveCount(0);
+    await expect(order).toHaveCount(0);
+    allowed = true;
+    await pressControl(page, page.getByRole("button", { name: "Try again" }));
+    await expect(denied).toBeHidden();
+    await expect(search).toHaveValue("");
+    await expect(order).toHaveValue("newest");
+    await pressControl(page, search);
+    await page.keyboard.type("survey");
+    await expect(search).toHaveValue("survey");
+    await order.selectOption("name");
+    await expect(order).toHaveValue("name");
+    await expect(page.getByText("Survey.txt", { exact: true })).toBeVisible();
+  });
   test("a failed list update keeps the file and can be retried", async ({
     page,
   }) => {

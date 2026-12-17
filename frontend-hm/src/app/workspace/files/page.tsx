@@ -520,7 +520,8 @@ function MyFiles({
   );
   const admitted = useFolderAdmission(!!data, error, refreshProtocol);
   useDeploymentRefusal(error, onGlobalFailure);
-  useRetireBrowserHistory("personal", readDenied(error));
+  const denied = readDenied(error);
+  useRetireBrowserHistory("personal", denied);
   useBusyRetry(error, refetch);
   useStorageRecovery(error, storage, "files", refetch);
   const loadedFiles = data?.files ?? EMPTY_FILES;
@@ -554,7 +555,7 @@ function MyFiles({
   );
   const browserWords = useBrowserCopy();
   const notice = fileAreaNotice(storage, error, "files");
-  const listFailure = readDenied(error)
+  const listFailure = denied
     ? browserWords.denied
     : error
       ? copy.personalFailed
@@ -562,7 +563,7 @@ function MyFiles({
         ? browserWords.folderScanLimit
         : undefined;
   const protocol = useBrowserProtocol();
-  const blocked = !!notice || readDenied(error);
+  const blocked = !!notice || denied;
   const listed = rows.find(
     (row) => row.kind === "file" && row.path === filePath,
   );
@@ -634,6 +635,8 @@ function MyFiles({
         <div ref={list} className="flex min-h-0 flex-1 flex-col">
           {data && updateNotice}
           <WorkspaceFilesList
+            key={denied ? "denied" : "active"}
+            denied={denied}
             place="personal"
             folder={folder}
             folderIsPageHeading={!!folder && !hasFile}
@@ -708,7 +711,7 @@ function MyFiles({
               kind="failed"
               role="alert"
               title={
-                deniedSelection || readDenied(error)
+                deniedSelection || denied
                   ? browserWords.denied
                   : copy.factsFailed
               }
