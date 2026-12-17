@@ -123,6 +123,9 @@ class _Repo:
     async def active_run_status_for(self, task_ids):
         return {task_id: self.active_status for task_id in task_ids if self.active_status is not None}
 
+    async def latest_scheduled_run_for(self, task_ids):
+        return {}
+
     async def automatic_runs_used_for(self, task_ids):
         return {task_id: 0 for task_id in task_ids}
 
@@ -2044,3 +2047,22 @@ async def test_missing_tasks_and_thread_relations_over_http(http):
     assert [(task["id"], task["thread_relation"]) for task in origin] == [("task-l", "origin")]
     assert [(task["id"], task["thread_relation"], task["thread_run"]["run_number"]) for task in run] == [("task-l", "run", 1)]
     assert run[0]["automatic_runs_used"] == 1
+
+
+@pytest.mark.asyncio
+async def test_thread_tasks_include_the_same_scheduled_outcome_as_the_full_list(http):
+    await _seed(http.repo, origin_thread_id="thread-origin")
+    await _seed(http.repo, "task-other", origin_thread_id="thread-elsewhere")
+    url = "/api/threads/thread-origin/scheduled-tasks"
+    assert (await http.client.get(url)).json()[0]["latest_scheduled_run"] is None
+    async with http.sf() as session:
+        session.add(occurrence("failed", "task-l", seq=1, status="failed", error="timeout"))
+        session.add(occurrence("manual", "task-l", seq=2, trigger="manual"))
+        await session.commit()
+    tasks = (await http.client.get(url)).json()
+    assert [task["id"] for task in tasks] == ["task-l"]
+    full = (await http.client.get("/api/scheduled-tasks")).json()
+    outcome = next(task["latest_scheduled_run"] for task in full if task["id"] == "task-l")
+    assert outcome["status"] == "failed"
+    assert outcome["error"] == "timeout"
+    assert tasks[0]["latest_scheduled_run"] == outcome

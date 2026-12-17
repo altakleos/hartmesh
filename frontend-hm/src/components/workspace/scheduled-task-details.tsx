@@ -149,6 +149,9 @@ export function ScheduledTaskDetails({
   actions,
   footer,
   conversationTitle,
+  titleFailed,
+  historyPending,
+  retryHistory,
   administrator,
   provider,
 }: {
@@ -164,7 +167,10 @@ export function ScheduledTaskDetails({
   refusal?: ReactNode;
   actions: ReactNode;
   footer: ReactNode;
-  conversationTitle: string | null;
+  conversationTitle: string | null | undefined;
+  titleFailed?: boolean;
+  historyPending?: boolean;
+  retryHistory?: () => void;
   administrator: boolean;
   provider?: string;
 }) {
@@ -187,33 +193,52 @@ export function ScheduledTaskDetails({
   const rowRefs = useRef(new Map<string, HTMLElement>());
   const newRowIndex = useRef<number | null>(null);
   const state = taskState(task);
-  const latestScheduledFailure = history.find(
+  // The two lists carry the scheduled result. History includes manual runs too.
+  const latest = history.find(
     (row) =>
-      row.trigger === "scheduled" &&
-      (row.status === "failed" || row.status === "interrupted"),
+      row.status === "failed" ||
+      row.status === "interrupted" ||
+      row.status === "success" ||
+      row.status === "unmet",
   );
-  const scheduledStatus = task.latest_scheduled_run?.status;
+  const scheduled = task.latest_scheduled_run;
   const previousScheduleFailed =
-    scheduledStatus === "failed" || scheduledStatus === "interrupted";
+    scheduled?.status === "failed" || scheduled?.status === "interrupted";
+  const scheduledFailure = previousScheduleFailed
+    ? history.find(
+        (row) =>
+          row.trigger === "scheduled" &&
+          (row.status === "failed" || row.status === "interrupted"),
+      )
+    : null;
   const failureTime = previousScheduleFailed
-    ? (latestScheduledFailure?.started_at ??
-      latestScheduledFailure?.scheduled_for ??
-      task.latest_scheduled_run?.finished_at ??
+    ? (scheduledFailure?.started_at ??
+      scheduledFailure?.scheduled_for ??
+      scheduled?.finished_at ??
       task.last_run_at)
     : null;
-  const lastTime = task.last_run_at ? when(task.last_run_at) : "";
+  const lastStart =
+    latest?.started_at ?? latest?.scheduled_for ?? task.last_run_at;
+  const lastTime = lastStart ? when(lastStart) : "";
   const nextTime = task.next_run_at ? when(task.next_run_at) : "";
+  const failed = latest
+    ? latest.status === "failed" || latest.status === "interrupted"
+    : previousScheduleFailed || !!task.last_error;
   const message = explainFailure(
-    previousScheduleFailed
-      ? (latestScheduledFailure?.error ?? task.latest_scheduled_run?.error)
-      : task.last_error,
+    latest && failed
+      ? latest.error
+      : previousScheduleFailed
+        ? scheduled?.error
+        : task.last_error,
     copy,
     t.pages.appName,
     provider,
   );
-  const latestManual = history.find(
-    (row) => row.trigger === "manual" && row.status === "success",
-  );
+  const lastResult = failed
+    ? [copy.lastFailed(lastTime), message.sentence, message.next]
+        .filter(Boolean)
+        .join(" ")
+    : copy.lastDone(lastTime);
   const executing = history.find(
     (row) => row.status === "running" || row.status === "launching",
   );
@@ -234,26 +259,26 @@ export function ScheduledTaskDetails({
                 (task.schedule_type === "once"
                   ? copy.runsOnce(nextTime)
                   : copy.runsNext(nextTime)),
-              lastTime
-                ? task.latest_scheduled_run?.status === "failed" ||
-                  task.latest_scheduled_run?.status === "interrupted"
-                  ? copy.lastFailed(lastTime)
-                  : copy.lastDone(lastTime)
-                : copy.hasNotRun,
+              lastTime ? lastResult : copy.hasNotRun,
             ];
       case "repeatFailure": {
-        const manualTime =
-          latestManual?.started_at ?? latestManual?.scheduled_for;
+        const recovered =
+          latest?.trigger === "manual" &&
+          latest.status === "success" &&
+          failureTime &&
+          lastStart &&
+          Date.parse(lastStart) > Date.parse(failureTime);
         return [
-          failureTime ? copy.failedAt(when(failureTime)) : copy.repeatFailure,
+          recovered
+            ? copy.failedAt(when(failureTime))
+            : lastTime
+              ? copy.lastFailed(lastTime)
+              : copy.repeatFailure,
           [
             message.sentence,
             message.next,
             nextTime && copy.againAt(nextTime),
-            manualTime &&
-              failureTime &&
-              Date.parse(manualTime) > Date.parse(failureTime) &&
-              copy.manualDone(when(manualTime)),
+            recovered && copy.manualDone(lastTime),
           ]
             .filter(Boolean)
             .join(" "),
@@ -460,14 +485,28 @@ export function ScheduledTaskDetails({
           <h3 className="text-base font-semibold">{copy.where}</h3>
           {task.context_mode === "fresh_thread_per_run" ? (
             <p>{copy.fresh}</p>
-          ) : task.thread_id && conversationTitle ? (
+          ) : task.thread_id && titleFailed ? (
+            <div>
+              <p>{copy.nameFailed}</p>
+              <Link
+                className="control-target inline-flex items-center underline"
+                href={pathOfThread(task.thread_id)}
+              >
+                {copy.openConversation}
+              </Link>
+            </div>
+          ) : task.thread_id &&
+            conversationTitle === undefined ? null : task.thread_id &&
+            conversationTitle !== null ? (
             <p className="wrap-anywhere">
               {copy.reuseBefore}
               <Link
                 className="control-target inline-flex min-h-11 items-center underline"
                 href={pathOfThread(task.thread_id)}
               >
-                {conversationTitle}
+                {conversationTitle === ""
+                  ? copy.openConversation
+                  : conversationTitle}
               </Link>
               {copy.reuseAfter}
             </p>
@@ -477,8 +516,19 @@ export function ScheduledTaskDetails({
         </section>
         <section className="space-y-2" data-testid="scheduled-task-runs">
           <h3 className="font-semibold">{copy.history}</h3>
-          {!history.length && (
-            <p className="text-muted-foreground text-sm">{copy.hasNotRun}</p>
+          {historyPending ? (
+            <p role="status">{t.common.loading}</p>
+          ) : retryHistory ? (
+            <div>
+              <p role="alert">{copy.historyFailed}</p>
+              <Button variant="outline" onClick={retryHistory}>
+                {copy.retry}
+              </Button>
+            </div>
+          ) : (
+            !history.length && (
+              <p className="text-muted-foreground text-sm">{copy.hasNotRun}</p>
+            )
           )}
           <ul className="divide-y" data-testid="scheduled-task-run-list">
             {history.map((run) => {

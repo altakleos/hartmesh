@@ -69,6 +69,7 @@ rs.mock("@/core/scheduled-tasks/hooks", () => {
       error: null,
     }),
     useThreadScheduledTasks: query,
+    useTaskDestination: () => ({ data: null }),
     useScheduledTaskRuns: () => ({ data: [] }),
     useScheduledTaskNotices: () => ({ data: [], isSuccess: true }),
     useAcknowledgeScheduledTaskNotice: mutation,

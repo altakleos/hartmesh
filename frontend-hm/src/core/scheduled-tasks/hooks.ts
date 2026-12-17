@@ -13,6 +13,7 @@ import {
   acknowledgeScheduledTaskNotice,
   createScheduledTask,
   deleteScheduledTask,
+  fetchTaskDestination,
   fetchScheduledTaskRuns,
   fetchScheduledTaskNotices,
   fetchScheduledTasks,
@@ -105,6 +106,16 @@ export function useThreadScheduledTasks(threadId: string | null | undefined) {
     queryKey: ["scheduled-tasks", "thread", threadId],
     queryFn: () => fetchThreadScheduledTasks(threadId ?? ""),
     enabled: Boolean(threadId),
+  });
+}
+
+export function useTaskDestination(threadId: string | null) {
+  return useQuery({
+    queryKey: ["thread", "task-destination", threadId],
+    queryFn: ({ signal }) => fetchTaskDestination(threadId ?? "", signal),
+    enabled: Boolean(threadId),
+    retry: false,
+    refetchOnWindowFocus: false,
   });
 }
 
