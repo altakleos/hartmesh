@@ -365,3 +365,48 @@ def test_managed_directory_probe_preserves_backing_failures(tmp_path, missing_sh
         for path in ("", "notes"):
             with pytest.raises(BackingUnavailable):
                 read_folder(None, path, 500)
+
+
+def test_folder_limit_applies_to_visible_names_in_order(tmp_path):
+    from deerflow.config.paths import Paths, paths_scope
+    from deerflow.files.folders import read_folder
+
+    local = Paths(tmp_path)
+    folder = local.ensure_shared_dir() / "records"
+    folder.mkdir()
+    names = [f"part-{index:03d}.txt" for index in range(620)]
+    for name in reversed(names):
+        (folder / name).touch()
+    with paths_scope(local):
+        result = read_folder(None, "records", 500)
+        assert result.truncated
+        assert [item.name for item in result.files] == names[:500]
+        (folder / "empty").mkdir()
+        (folder / "archive").mkdir()
+        (folder / "archive" / "entry.txt").touch()
+        mixed = read_folder(None, "records", 2)
+        assert mixed.truncated
+        assert mixed.folders == ["records/archive"]
+        assert [item.name for item in mixed.files] == names[:1]
+
+
+def test_folder_limit_keeps_directories_then_numeric_names(tmp_path):
+    from deerflow.config.paths import Paths, paths_scope
+    from deerflow.files.folders import read_folder
+
+    local = Paths(tmp_path)
+    folder = local.ensure_shared_dir() / "records"
+    folder.mkdir()
+    names = [f"part-{index}.txt" for index in range(1, 621)]
+    for name in reversed(names):
+        (folder / name).touch()
+    with paths_scope(local):
+        result = read_folder(None, "records", 500)
+        assert result.truncated
+        assert [item.name for item in result.files] == names[:500]
+        (folder / "zipped").mkdir()
+        (folder / "zipped" / "data.txt").touch()
+        (folder / "PART-040.txt").touch()
+        mixed = read_folder(None, "records", 500)
+        assert mixed.folders == ["records/zipped"]
+        assert [item.name for item in mixed.files] == names[:39] + ["PART-040.txt"] + names[39:498]

@@ -37,12 +37,15 @@ rs.mock("next/link", () => ({
 import { WorkspaceFileDetail } from "@/components/workspace/file-browser/workspace-file-detail";
 import {
   FilesTabs,
+  FileRowsLoading,
   WorkspaceFilesList,
 } from "@/components/workspace/file-browser/workspace-files-list";
 import type { BrowserRow } from "@/core/file-areas/browser";
 import { FileActionLifetimeProvider } from "@/core/file-areas/file-action-lifetime";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
+import { workspaceFilesTranslations } from "@/core/i18n/locales/workspace-files";
+import { zhCN } from "@/core/i18n/locales/zh-CN";
 
 let queryClient: QueryClient;
 
@@ -258,4 +261,72 @@ describe("Workspace file previews", () => {
       expect(readFile).toHaveBeenCalledTimes(1);
     },
   );
+});
+
+describe("Files recovery", () => {
+  it("keeps the toolbar and its words on a failed search", () => {
+    const view = mount(
+      <WorkspaceFilesList {...defaults} files={[entry("A.txt")]} />,
+    );
+    const input = screen.getByRole("searchbox");
+    fireEvent.change(input, { target: { value: "orchard" } });
+    view.rerender(
+      <QueryClientProvider client={queryClient}>
+        <I18nContext.Provider
+          value={{ t: enUS, locale: "en-US", setLocale: () => undefined }}
+        >
+          <FileActionLifetimeProvider>
+            <WorkspaceFilesList {...defaults} failure="List unavailable" />
+          </FileActionLifetimeProvider>
+        </I18nContext.Provider>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole("searchbox")).toBe(input);
+    expect(input.getAttribute("value")).toBe("orchard");
+    expect(screen.getByRole("alert").textContent).toContain("List unavailable");
+  });
+  it("returns focus to the search field on clearing a missing result", () => {
+    list({ files: [entry("a.txt")] });
+    const input = screen.getByRole("searchbox");
+    fireEvent.change(input, { target: { value: "orchard" } });
+    fireEvent.click(screen.getByRole("button", { name: "Clear the search" }));
+    expect(document.activeElement).toBe(input);
+  });
+  it("shows the server's folder limit and hides loading words visually", () => {
+    list({ files: [entry("North.csv")], limit: 500 });
+    expect(
+      screen.getByText("Only the first 500 files are listed here."),
+    ).toBeTruthy();
+    cleanup();
+    mount(<FileRowsLoading />);
+    expect(screen.getByRole("status").children.length).toBe(6);
+    expect(screen.getByRole("status").textContent).toBe("");
+  });
+  it("marks a partial CSV and reads its end only on demand", async () => {
+    const text = "column\n" + "v\n".repeat(800000) + "End of sheet";
+    readFile.mockImplementation(() => Promise.resolve(new Response(text)));
+    const preview = detail("Forecast.csv");
+    await within(preview).findByText(/Showing the first/);
+    expect(preview.querySelector("pre")?.textContent?.length).toBe(1024 * 1024);
+    fireEvent.click(
+      within(preview).getByRole("button", { name: "Load full file" }),
+    );
+    await within(preview).findByText(/End of sheet$/);
+    expect(preview.querySelector("pre")?.textContent).toBe(text);
+    expect(readFile).toHaveBeenCalledTimes(2);
+  });
+  it("uses sentence case for relative days and keeps dates as written", () => {
+    const copy = workspaceFilesTranslations("en-US");
+    expect(copy.changed("Today", "9:08 AM")).toBe("Changed today, 9:08 AM");
+    expect(copy.shareDay("Today")).toBe("Shared since today");
+    expect(copy.sharedSince("Yesterday")).toContain("since yesterday.");
+    expect(copy.sharedSince("May 2")).toContain("since May 2.");
+    expect(enUS.returnedFile.downloadFile).toBe(
+      "Download it to open it on this device.",
+    );
+    expect(zhCN.files.deleteSharedCopyStays).toContain("你");
+    expect(workspaceFilesTranslations("zh-CN").factsFailed).toBe(
+      "无法加载文件详情。",
+    );
+  });
 });

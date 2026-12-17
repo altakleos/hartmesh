@@ -231,6 +231,7 @@ type FileListProps = {
   loading: boolean;
   missing: boolean;
   failure?: string;
+  denied?: boolean;
   notice?: ReactNode;
   searchMode?: boolean;
   setSearchMode?: (searching: boolean) => void;
@@ -262,6 +263,7 @@ export function WorkspaceFilesList({
   loading,
   missing,
   failure,
+  denied,
   notice,
   searchMode,
   setSearchMode,
@@ -289,6 +291,7 @@ export function WorkspaceFilesList({
     "newest",
   );
 
+  const input = useRef<HTMLInputElement>(null);
   const moreFocus = useRef<string | null>(null);
   const closedFile = useRef<string | null>(null);
   const beforeFileScroll = useRef<number | null>(null);
@@ -309,8 +312,9 @@ export function WorkspaceFilesList({
     [files, prefix, folder, view.query, view.order, locale, searchMode],
   );
   useLayoutEffect(() => {
-    setSearchMode?.(Boolean(view.query.trim()));
-  }, [setSearchMode, view.query]);
+    // Keep retry bound to the failed search until access returns.
+    if (!denied) setSearchMode?.(Boolean(view.query.trim()));
+  }, [denied, setSearchMode, view.query]);
   useLayoutEffect(() => {
     if (!moreFocus.current) return;
     const target = Array.from(
@@ -384,7 +388,8 @@ export function WorkspaceFilesList({
     ),
     true,
   );
-  const companion = related?.(view.query);
+  const showTools = !denied && (!failure || (personal && !library));
+  const companion = showTools ? related?.(view.query) : undefined;
 
   function changeQuery(query: string) {
     save({ query, count: 100 });
@@ -450,20 +455,9 @@ export function WorkspaceFilesList({
             </Link>
           </Button>
         </section>
-      ) : failure ? (
-        <StatusBlock
-          kind="failed"
-          role="alert"
-          title={failure}
-          action={
-            <Button variant="outline" onClick={retry}>
-              {copy.tryAgain}
-            </Button>
-          }
-        />
       ) : (
         <>
-          {!companion?.hideTools && (
+          {showTools && !companion?.hideTools && (
             <div
               className={cn(
                 "flex min-w-0 items-center gap-2 pb-2",
@@ -477,6 +471,7 @@ export function WorkspaceFilesList({
                   aria-hidden
                 />
                 <Input
+                  ref={input}
                   type="search"
                   className="control-target min-w-0 pl-9 text-base"
                   aria-label={copy.searchPlace(title)}
@@ -504,23 +499,19 @@ export function WorkspaceFilesList({
             </div>
           )}
           {companion?.content}
-          {loading ? (
-            <div
-              role="status"
-              aria-label={t.common.loading}
-              className="divide-y border-t"
-            >
-              {Array.from({ length: 6 }, (_, index) => (
-                <div
-                  key={index}
-                  className="flex min-h-15 items-center gap-3 py-2"
-                  aria-hidden
-                >
-                  <span className="bg-muted size-9 rounded-lg" />
-                  <span className="bg-muted h-4 w-3/5 rounded-sm" />
-                </div>
-              ))}
-            </div>
+          {failure ? (
+            <StatusBlock
+              kind="failed"
+              role="alert"
+              title={failure}
+              action={
+                <Button variant="outline" onClick={retry}>
+                  {copy.tryAgain}
+                </Button>
+              }
+            />
+          ) : loading ? (
+            <FileRowsLoading />
           ) : (
             <>
               {limit !== null && (
@@ -544,7 +535,10 @@ export function WorkspaceFilesList({
                           <p>{copy.noMatch(view.query.trim())}</p>
                           <Button
                             variant="outline"
-                            onClick={() => changeQuery("")}
+                            onClick={() => {
+                              changeQuery("");
+                              input.current?.focus({ preventScroll: true });
+                            }}
                           >
                             {copy.clearSearch}
                           </Button>
@@ -740,6 +734,28 @@ export function WorkspaceFilesList({
           )}
         </>
       )}
+    </div>
+  );
+}
+
+export function FileRowsLoading() {
+  const { t } = useI18n();
+  return (
+    <div
+      role="status"
+      aria-label={t.common.loading}
+      className="divide-y border-t"
+    >
+      {Array.from({ length: 6 }, (_, index) => (
+        <div
+          key={index}
+          className="flex min-h-15 items-center gap-3 py-2"
+          aria-hidden
+        >
+          <span className="bg-muted size-9 rounded-lg" />
+          <span className="bg-muted h-4 w-3/5 rounded-sm" />
+        </div>
+      ))}
     </div>
   );
 }

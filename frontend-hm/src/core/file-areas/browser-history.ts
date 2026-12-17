@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { browserFolder, parentFolder } from "./browser";
 import { useFileActionLifetime } from "./file-action-lifetime";
 import type { FileListOrder } from "./selection";
 
@@ -89,13 +90,24 @@ export function useBrowserHistory(
       const matchingEntry =
         typeof key === "string" &&
         sessions.get(signal)?.get(key)?.scope === scope;
-      if (matchingEntry || window.location.href === href) {
+      // After a reload the previous list entry has an opaque key that
+      // this session has never seen. Adopt the page, never an old grant.
+      const params = new URLSearchParams(window.location.search);
+      const tab = params.get("tab") ?? "personal";
+      const sameList =
+        window.location.pathname === "/workspace/files" &&
+        (source === "personal" || source === "shared") &&
+        source === tab &&
+        browserFolder(
+          params.get("folder") ?? parentFolder(params.get("file") ?? ""),
+        ) === folder;
+      if (matchingEntry || window.location.href === href || sameList) {
         readEntry();
       }
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [readEntry, scope, signal]);
+  }, [readEntry, scope, signal, source, folder]);
   function openCurrentFolder() {
     // Search and its containing folder can share a URL but have distinct Back entries.
     history.pushState({ ...history.state, fileBrowserEntry: undefined }, "");

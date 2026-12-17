@@ -496,6 +496,8 @@ the list on wider screens. Use **Download** at the foot to save the file or
 **More** for the actions you can take. Browser Back returns to the selected row
 and folder. The current folder and file are part of the address. Text, Markdown,
 PDFs, pictures, sound and video can be previewed from the file's page.
+For long text, choose **Load full file** before copying all the text.
+If a refresh fails, the open file stays available while you retry the list.
 Screen readers can jump to **Files**, the current folder, or the open file
 using the page's main heading.
 
@@ -508,6 +510,7 @@ stays available after a successful deletion.
 On supported Gateways, opening either location loads the current
 folder, including groups that contain a visible file. Entering a search loads the available files across that location. Folder
 listings and search results each indicate when they reach their own limit.
+The folder limit applies in name order. Newest and Largest sort the listed rows.
 
 When storage is full, saving, sharing or uploading a file explains how to
 make room or get help. Choose **Attach → From My files** to copy a file into a chat.

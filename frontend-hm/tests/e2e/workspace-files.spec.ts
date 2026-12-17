@@ -533,6 +533,19 @@ test(
     const entry = await managedWorkspace(page);
     const publications: unknown[] = [],
       removals: unknown[] = [];
+    await page.route("**/api/file-browser/v1/personal/selection?**", (r) =>
+      r.fulfill({
+        json: {
+          ...file(testFile),
+          kind: "file",
+          revision: "a".repeat(64),
+          shared:
+            publications.length > removals.length
+              ? { ...entry, current: true }
+              : undefined,
+        },
+      }),
+    );
     await page.route("**/api/shared/publish", (route) => {
       publications.push(route.request().postDataJSON());
       return route.fulfill({ status: 201, json: entry });
@@ -585,6 +598,16 @@ test(
   async ({ page }) => {
     const entry = await managedWorkspace(page);
     let attempts = 0;
+    await page.route("**/api/file-browser/v1/personal/selection?**", (r) =>
+      r.fulfill({
+        json: {
+          ...file(testFile),
+          kind: "file",
+          revision: "a".repeat(64),
+          shared: attempts > 0 ? { ...entry, current: true } : undefined,
+        },
+      }),
+    );
     await page.route("**/api/shared/publish", (route) => {
       attempts += 1;
       return route.fulfill({ status: 201, json: { ...entry, revision: null } });
@@ -620,6 +643,11 @@ test(
   async ({ page }) => {
     await managedWorkspace(page);
     let attempts = 0;
+    await page.route("**/api/file-browser/v1/personal/selection?**", (r) =>
+      r.fulfill({
+        json: { ...file(testFile), kind: "file", revision: "a".repeat(64) },
+      }),
+    );
     await page.route("**/api/shared/publish", (route) => {
       attempts += 1;
       return route.fulfill({
@@ -654,10 +682,22 @@ test(
           exact: true,
         }),
     ).toBeVisible();
+    await expect(menu.getByRole("alert")).toBeFocused();
     await pressControl(page, retry);
     await expect(menu.getByRole("alert")).toContainText(/full/i);
+    await expect(menu.getByRole("alert")).toBeFocused();
     await expect(retry).toHaveCount(0);
     await expect(menu).not.toContainText("Private server diagnostic");
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await pressControl(
+      page,
+      page.getByRole("button", { name: "More", exact: true }),
+    );
+    await expect(
+      menu.getByRole("button", { name: /^Share with everyone/ }),
+    ).toBeEnabled();
+    await expect(menu.getByRole("alert")).toHaveCount(0);
     expect(attempts).toBe(2);
   },
 );
@@ -806,17 +846,23 @@ test(
     await expect(
       preview.getByText("Budget overview", { exact: true }),
     ).toBeVisible();
-    await expect(preview.getByText("Page 1 of 2")).toBeVisible();
-    const next = preview.getByRole("button", {
-      name: "Next page",
-      exact: true,
-    });
+    await expect(preview.getByText("Page 1 of 2")).toHaveCount(2);
+    await expect(preview.getByText("Page 1 of 2").first()).toBeVisible();
+    await expect(preview.getByText("Page 1 of 2").last()).toBeVisible();
+    const next = preview
+      .getByRole("button", {
+        name: "Next page",
+        exact: true,
+      })
+      .first();
     await next.evaluate((button) => button.focus({ preventScroll: true }));
     await page.keyboard.press("Enter");
     await expect(
       preview.getByText("Review schedule", { exact: true }),
     ).toBeVisible();
-    await expect(preview.getByText("Page 2 of 2")).toBeVisible();
+    await expect(preview.getByText("Page 2 of 2")).toHaveCount(2);
+    await expect(preview.getByText("Page 2 of 2").first()).toBeVisible();
+    await expect(preview.getByText("Page 2 of 2").last()).toBeVisible();
     expect(
       await canvas.evaluate((element: HTMLCanvasElement) => element.width),
     ).toBeGreaterThan(0);
@@ -1024,5 +1070,74 @@ test(
       page.getByText(`Deleted ${testFile}.`, { exact: true }),
     ).toBeVisible();
     expect(state.deletes).toEqual(["a".repeat(64), "b".repeat(64)]);
+  },
+);
+
+test(
+  "after reloading an open file, Back remembers order and folder focus",
+  { tag: ["@phone", "@workspace-smoke"] },
+  async ({ page }) => {
+    await listFiles(page, ["Journal/a.txt", testFile]);
+    await page.route("**/api/file-browser/v1/personal/selection?**", (r) =>
+      r.fulfill({
+        json: { ...file(testFile), kind: "file", revision: "a".repeat(64) },
+      }),
+    );
+    await page.goto("/workspace/files");
+    const order = page.locator('select:has(option[value="largest"])');
+    await pressControl(
+      page,
+      page.getByRole("link", { name: new RegExp(testFile) }),
+    );
+    const contents = page.getByRole("region", { name: "Contents of the file" });
+    await expect(contents).toContainText("The example budget is ready.");
+    await page.reload();
+    await expect(contents).toContainText("The example budget is ready.");
+    await page.goBack();
+    await order.selectOption("largest");
+    await expect(order).toHaveValue("largest");
+    const folder = page.getByRole("link", { name: "Journal Folder" });
+    await pressControl(page, folder);
+    await expect(
+      page.getByRole("heading", { name: "Journal", exact: true }),
+    ).toBeVisible();
+    await page.goBack();
+    await expect(folder).toBeFocused();
+    await expect(order).toHaveValue("largest");
+  },
+);
+
+test(
+  "failed reopen distinguishes an unavailable route from a missing file",
+  { tag: ["@phone", "@workspace-smoke"] },
+  async ({ page }) => {
+    const state = await deletablePersonalFiles(page, [testFile]);
+    await page.goto("/workspace/files");
+    await pressControl(
+      page,
+      page.getByRole("link", { name: new RegExp(testFile) }),
+    );
+    const question = await askToDeletePersonalFile(page);
+    state.status = 409;
+    await pressControl(
+      page,
+      question.getByRole("button", { name: "Delete", exact: true }),
+    );
+    const reopen = page.getByRole("button", { name: "Open it again" });
+    await expect(reopen).toBeFocused();
+    let detail = "Not Found";
+    await page.route("**/api/file-browser/v1/personal/selection?**", (r) =>
+      r.fulfill({ status: 404, json: { detail } }),
+    );
+    await pressControl(page, reopen);
+    await expect(
+      page.getByText("The file details could not be loaded."),
+    ).toBeVisible();
+    await expect(page.getByText("This file is no longer here.")).toHaveCount(0);
+    detail = "File or folder is unavailable";
+    await pressControl(page, page.getByRole("button", { name: "Try again" }));
+    await expect(
+      page.getByRole("heading", { name: "This file is no longer here." }),
+    ).toBeFocused();
   },
 );

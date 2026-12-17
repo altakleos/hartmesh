@@ -129,6 +129,7 @@ const discovery = rs.hoisted(() => ({
 }));
 rs.mock("@/core/features", () => ({
   useFeatures: (select: (response: FeaturesResponse) => unknown) => ({
+    refetch: rs.fn(),
     data: discovery.legacy
       ? undefined
       : select({
@@ -272,11 +273,12 @@ rs.mock("@/core/files/hooks", () => ({
       refetch: files.refetch,
     };
   },
-  usePersonalFileSelection: () => ({
-    isSuccess: selection.success,
-    data: selection.success
-      ? { shared: selection.shared, revision: "c".repeat(64) }
-      : undefined,
+  usePersonalFileSelection: (path?: string) => ({
+    isSuccess: !!path && selection.success,
+    data:
+      path && selection.success
+        ? { shared: selection.shared, revision: "c".repeat(64) }
+        : undefined,
   }),
   MY_FILES_QUERY_KEY: ["files", "mine"],
   useDeleteMyFile: () => ({

@@ -285,9 +285,9 @@ notice with a link to Shared, and exclude that copy from Undo. Repeat clicks
 always consult the Gateway. Shared rows show the publication time and publisher
 resolved to a display name. The native browser offers Remove only after the
 Gateway advertises it and a fresh selection confirms the caller's authority
-and supplies the required identity. Files has My files, Company shared and Synths
-tabs. The selected file's URL keeps its folder and row. PDF previews render
-passively in a lazy browser worker, with the original download always available.
+and supplies its identity. Keep a personal selection independent of list
+refreshes and cutoffs. Its URL keeps the folder and row. PDFs render passively
+in a lazy browser worker. Keep the original download available.
 
 Files filters inspect only loaded name/path metadata, with Unicode-normalized
 case matching and deterministic Name/Newest ordering (`core/file-areas/selection`).

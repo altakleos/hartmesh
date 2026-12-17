@@ -2,7 +2,9 @@
 
 import errno
 import os
+import re
 import stat
+import unicodedata
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 
@@ -56,6 +58,17 @@ def _folder_descriptor(paths, owner, path):
             os.close(fd)
 
 
+def _child_order(row: tuple[str, StoredFile | None]):
+    # Folders precede files. Compare digit runs by value, using one stable
+    # installation-wide order even when readers have different locales.
+    path, file = row
+    name = path.rsplit("/", 1)[-1]
+    folded = unicodedata.normalize("NFKD", name.casefold())
+    base = "".join(ch for ch in folded if not unicodedata.combining(ch))
+    parts = tuple(int(part) if i % 2 else part for i, part in enumerate(re.split(r"(\d+)", base)))
+    return file is not None, parts, path
+
+
 def read_folder(owner: str | None, path: str, limit: int) -> FolderPage:
     """Only a reachable regular file can establish a virtual group's existence."""
     if normalize_relative_path(path, allow_empty=True) != path or not 1 <= limit <= 500:
@@ -64,8 +77,17 @@ def read_folder(owner: str | None, path: str, limit: int) -> FolderPage:
     if root_parts >= MAX_PATH_DEPTH:
         raise FileNotFoundError
     remaining = MAX_FOLDER_SCAN
-    files: list[StoredFile] = []
-    folders: list[str] = []
+    # Scan within the existing safety budget before applying the display
+    # limit. Only admitted children compete for a place in the result.
+    children: list[tuple[str, StoredFile | None]] = []
+
+    def page(*, partial=False):
+        selected = sorted(children, key=_child_order)[:limit]
+        return FolderPage(
+            [file for _, file in selected if file is not None],
+            [path for path, file in selected if file is None],
+            partial or len(children) > limit,
+        )
 
     def scan(fd, prefix, depth, *, witness, managed):
         nonlocal remaining
@@ -100,12 +122,7 @@ def read_folder(owner: str | None, path: str, limit: int) -> FolderPage:
                                 continue
                         if witness:
                             return True
-                        if len(files) + len(folders) >= limit:
-                            raise _ScanLimit
-                        if directory:
-                            folders.append(relative)
-                        else:
-                            files.append(StoredFile(relative, name, metadata.st_size, metadata.st_mtime))
+                        children.append((relative, None if directory else StoredFile(relative, name, metadata.st_size, metadata.st_mtime)))
                     finally:
                         if child is not None:
                             os.close(child)
@@ -120,7 +137,7 @@ def read_folder(owner: str | None, path: str, limit: int) -> FolderPage:
         with _folder_descriptor(get_paths(), owner, path) as (fd, managed):
             scan(fd, path, root_parts, witness=False, managed=managed)
     except _ScanLimit:
-        return FolderPage(files, folders, True)
+        return page(partial=True)
     except SafeFileAccessUnavailable:
         raise
     except FileNotFoundError:
@@ -133,6 +150,6 @@ def read_folder(owner: str | None, path: str, limit: int) -> FolderPage:
         if path:
             raise FileNotFoundError from None
         raise
-    if path and not (files or folders):
+    if path and not children:
         raise FileNotFoundError
-    return FolderPage(files, folders, False)
+    return page()
