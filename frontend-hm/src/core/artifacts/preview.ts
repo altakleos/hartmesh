@@ -183,12 +183,29 @@ function escapeJavaScriptString(value: string) {
     .replace(/\u2029/g, "\\u2029");
 }
 
+// A regular hash navigation also adds an entry to the enclosing chat's
+// history. Replace the fragment while keeping native :target and Tab order.
+const replaceSectionHistory = `
+  window.addEventListener("click", (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.altKey ||
+        event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const link = event.target.closest?.("a,area");
+    if (!link || link.hasAttribute("download")) return;
+    const target = link.getAttribute("target") ?? document.querySelector("base[target]")?.getAttribute("target");
+    if (target && target.toLowerCase() !== "_self") return;
+    const href = link.getAttribute("href") ?? link.getAttribute("xlink:href");
+    if (!href?.startsWith("about:srcdoc#")) return;
+    window.location.replace(href);
+    event.preventDefault();
+  });`;
+
 function htmlScrollRestorationScript(
   messageKey: string,
   localFragments: boolean,
 ) {
   return `<script data-deerflow-artifact-scroll-restoration>
 (() => {
+  ${localFragments ? replaceSectionHistory : ""}
   const source = ${escapeJavaScriptString(HTML_PREVIEW_SCROLL_MESSAGE_SOURCE)};
   const key = ${escapeJavaScriptString(messageKey)};
   const post = (type, payload = {}) => {
