@@ -3580,7 +3580,7 @@ export function InputBox({
         </PromptInputFooter>
       </PromptInput>
       {!isWelcomeMode && (
-        <div className="bg-background absolute right-0 -bottom-[17px] left-0 z-0 h-4"></div>
+        <div className="bg-background absolute right-0 -bottom-[17px] left-0 z-0 hidden h-4 print:block forced-colors:block" />
       )}
 
       {earlyComposer && (
