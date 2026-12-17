@@ -435,7 +435,7 @@ export function selectSubagentBatchesCapability(
 export function validateProviderSupportURL(value: unknown): string | null {
   if (
     typeof value !== "string" ||
-    value.length > 2048 ||
+    Array.from(value).length > 2048 ||
     /[\s\\\p{Cc}\p{Cf}]/u.test(value)
   ) {
     return null;
@@ -465,7 +465,7 @@ export function selectBranding(features: FeaturesResponse): Branding {
   return {
     providerName:
       providerName &&
-      providerName.length <= 80 &&
+      Array.from(providerName).length <= 80 &&
       !/[\p{Cc}\p{Cf}]/u.test(providerName)
         ? providerName
         : null,

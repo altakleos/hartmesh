@@ -7,7 +7,11 @@ export function ProviderSupportLink({
   provider: { name: string; support_url: string | null };
   copy: Translations["blocking"];
 }) {
-  const text = <bdi>{copy.supportLine(provider.name)}</bdi>;
+  const text = (
+    <bdi className="min-w-0 wrap-anywhere">
+      {copy.supportLine(provider.name)}
+    </bdi>
+  );
   if (!provider.support_url)
     return <span className="text-sm wrap-anywhere">{text}</span>;
   return (

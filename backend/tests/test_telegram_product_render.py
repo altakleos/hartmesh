@@ -131,10 +131,23 @@ def test_delivery_failure_catalog_keeps_exact_sentences_and_renderer_only_adds_l
     assert render("delivery.failed", "zh-CN").replace("\n", "") == catalog("zh-CN")["delivery.failed"]
 
 
+@pytest.fixture
+def owner_lookup(monkeypatch):
+    # Load both consumers before patching the factory. A lazy import during
+    # rendering would otherwise retain a test provider after teardown.
+    from app.telegram_bots import presentation
+
+    reader = AsyncMock()
+    provider = SimpleNamespace(get_user=reader)
+    for module in (authority, presentation):
+        monkeypatch.setattr(module, "get_local_provider", lambda: provider)
+    return reader
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("administrator", [True, False])
 @pytest.mark.parametrize("mounted", [True, False])
-async def test_bot_provider_follows_the_owner_after_a_redacted_feature_read(monkeypatch, tmp_path, administrator, mounted):
+async def test_bot_provider_follows_the_owner_after_a_redacted_feature_read(monkeypatch, owner_lookup, tmp_path, administrator, mounted):
     import json
 
     from app.telegram_bots.adapter import TelegramBotChannel
@@ -146,14 +159,37 @@ async def test_bot_provider_follows_the_owner_after_a_redacted_feature_read(monk
         (tmp_path / "provider.json").write_text(json.dumps({"display_name": name, "support_url": "https://help.example.test"}), encoding="utf-8")
     monkeypatch.setattr("deerflow.config.product_identity.identity_for", lambda config: {"provider": {"name": name} if mounted else None})
     monkeypatch.setattr("deerflow.config.app_config.get_app_config", lambda: cfg)
-    reader = AsyncMock(return_value=SimpleNamespace(system_role="admin" if administrator else "user"))
-    monkeypatch.setattr(authority, "get_local_provider", lambda: SimpleNamespace(get_user=reader))
-    link = SimpleNamespace(owner_user_id="owner", agent_kind="instance")
-    channel = SimpleNamespace(_services=SimpleNamespace(product_name="Example"))
+    owner_lookup.return_value = SimpleNamespace(system_role="admin" if administrator else "user")
+    link = SimpleNamespace(owner_user_id="owner", agent_kind="instance", binding_generation=1)
+    settings = SimpleNamespace(get=AsyncMock(return_value=SimpleNamespace(locale="en")))
+    channel = SimpleNamespace(_services=SimpleNamespace(product_name="Example", settings=settings))
     values = await TelegramBotChannel._file_values(channel, link, {"filename": "data.txt"}, features={"branding": {"provider": {"display_name": None, "support_url": None}}})
     host = SimpleNamespace(_app_config=cfg, authority=SimpleNamespace(instance_view=AsyncMock(return_value=SimpleNamespace(name="Planning"))))
     source = await fixed_source(host, link, "unavailable.off")
-    for text in [render_plain("file.own_full", "en", **values), render_plain(source["key"], "en", **source["values"])]:
+    assert "provider" not in values
+    file_text = await TelegramBotChannel._render_source(channel, link, {"key": "file.own_full", "values": values}, plain=True)
+    for text in [file_text, render_plain(source["key"], "en", **source["values"])]:
         assert (name in text) is administrator
         assert ("ask an administrator" in text.lower()) is not administrator
-    assert [call.args for call in reader.await_args_list] == [("owner",), ("owner",)]
+    assert [call.args for call in owner_lookup.await_args_list] == [("owner",)] * 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["instance", "lead_agent", "custom_agent"])
+@pytest.mark.parametrize("plain", [True, False])
+async def test_queued_file_reply_uses_current_owner_role(monkeypatch, owner_lookup, kind, plain):
+    from app.telegram_bots.adapter import TelegramBotChannel
+
+    owner = SimpleNamespace(system_role="user")
+    owner_lookup.return_value = owner
+    monkeypatch.setattr("app.telegram_bots.support.support_name", lambda *args: "Current Support")
+    settings = SimpleNamespace(get=AsyncMock(return_value=SimpleNamespace(locale="en")))
+    channel = SimpleNamespace(_services=SimpleNamespace(product_name="Example", settings=settings))
+    link = SimpleNamespace(owner_user_id="owner", binding_generation=1, agent_kind=kind)
+    source = {"key": "file.own_no_seat", "values": {"file": "book.txt", "reader_is_administrator": True, "provider": "Former Support"}}
+    text = await TelegramBotChannel._render_source(channel, link, source, plain=plain)
+    assert "Ask an administrator" in text and "Support" not in text
+    owner.system_role = "admin"
+    text = await TelegramBotChannel._render_source(channel, link, source, plain=plain)
+    assert "Ask Current Support" in text and "Former Support" not in text
+    assert [call.args for call in owner_lookup.await_args_list] == [("owner",), ("owner",)]

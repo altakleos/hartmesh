@@ -404,3 +404,38 @@ test("a workspace waiting for a new session has no service support after six sec
     endWait();
   }
 });
+
+test("an unbroken support name wraps inside the connection notice", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await context.addCookies([
+    {
+      name: "access_token",
+      value: "administrator-screen-session",
+      url: baseURL!,
+    },
+  ]);
+  const name = "W".repeat(40);
+  mockLangGraphAPI(page, {
+    threads: [],
+    features: {
+      branding: {
+        provider: {
+          display_name: name,
+          support_url: "https://support.example.test/",
+        },
+      },
+    },
+  });
+  await page.goto("/workspace/chats/new");
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible();
+  await checkSession(page, 503, 2);
+  const support = page.getByRole("link", { name: name + " support" });
+  await expect(support).toBeVisible();
+  await expectBrandingFits(page);
+  expect(await support.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+});

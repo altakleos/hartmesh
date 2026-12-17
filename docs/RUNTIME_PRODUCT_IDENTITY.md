@@ -57,13 +57,13 @@ other image formats, trailing content, malformed files and unreferenced files
 reject. The reader verifies/decompresses PNGs and re-encodes pixel data, stripping
 metadata. A path may supply multiple roles if it satisfies all their bounds.
 
-All declared names, the support destination and all three assets are explicitly
-**public**, approved by the operator with `public: true`. They appear in the
-anonymous product response, initial page and browser icon. Never put tenant or
-credential material in them. Tenant branding, tenant assets and `/api/features`
-retain their existing authentication boundary. No tenant directory is served by
-the public reader. Public support opens in another tab without referrer or
-implicit conversation/diagnostic sharing.
+The operator must approve all names, the support destination and all three
+assets for distribution with `public: true`. The offline export includes them
+all. Only the product name, logo and icon appear in the anonymous response
+and initial page. The administrator’s browser gets the support name and URL
+from authenticated feature discovery. Never put tenant or credential material
+in these fields. No tenant directory is served by the public reader. Support
+opens in another tab without a referrer or automatic sharing of diagnostics.
 
 The identity fields (product name/logo/icon; provider name/logo/support;
 schema/public declaration) are fixed by this payload. There are no mutable
@@ -79,7 +79,7 @@ Without `HARTMESH_PRODUCT_PAYLOAD`, existing `ui.product_name` (including Compos
 `HARTMESH_PRODUCT_NAME` rendering) still overrides the HartMesh name default.
 Legacy names retain the existing `UiConfig` Unicode policy, including joiners;
 the narrower mounted-payload name policy applies only in configured mode.
-Existing tenant provider/support behavior remains unchanged. Existing
+A tenant can still supply administrator support through `provider.json`. Existing
 `ui.profile`, `ui.starters`, tenant company data and other operational defaults
 remain independently configurable; they are not payload fields. Unknown payload
 keys cannot override them. No custom colors are accepted; the established themes

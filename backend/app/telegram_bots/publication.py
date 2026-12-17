@@ -232,6 +232,19 @@ PRESS_REPLIES = frozenset(
 )
 
 
+# These replies can go to any bot owner, including outside synth conversations.
+ACCOUNT_SUPPORT_KEYS = frozenset(
+    {
+        "chat.files_full",
+        "new.files_full",
+        "error.model_refused",
+        "file.own_full",
+        "file.own_preparing",
+        "file.own_no_seat",
+        "file.own_unchecked",
+        "file.own_unavailable",
+    }
+)
 _AVAILABILITY_COPY = frozenset({"unavailable.off", "unavailable.paused", "unavailable.moved", "unavailable.files_unchecked", "unavailable.fix"})
 PROVIDER_COPY_KEYS = _AVAILABILITY_COPY | {"net.blocked", "net.blocked_ask"}
 
@@ -241,7 +254,7 @@ async def fixed_source(host, link, key):
     values = {}
     if key == "custom_agent.deleted":
         values = {"product": host.product_name, "agent": link.bot_username or host.product_name}
-    elif key in {"chat.files_full", "new.files_full", "error.model_refused"}:
+    elif key in ACCOUNT_SUPPORT_KEYS:
         from app.telegram_bots.authority import is_administrator
 
         values = {"product": host.product_name, "reader_is_administrator": await is_administrator(link.owner_user_id)}
@@ -298,7 +311,7 @@ async def fixed_source(host, link, key):
             values.update(await owner_values(view))
     elif key == "refused.interrupted":
         values = {"name": (await host.prepare_ingress_values(link))["name"]}
-    if link.agent_kind == "instance" and values:
+    if (link.agent_kind == "instance" and values) or (key.startswith("file.own_") and values.get("reader_is_administrator")):
         from app.telegram_bots.support import support_name
 
         values["provider"] = await await_drained(asyncio.to_thread(support_name, getattr(host, "_app_config", None)))

@@ -1407,11 +1407,6 @@ class TelegramBotChannel(TelegramChannel):
 
         administrator = await is_administrator(link.owner_user_id)
         values = {"file": file["filename"], "product": self._services.product_name, "reader_is_administrator": administrator}
-        if administrator:
-            # The feature read authenticates the service, not the binding owner.
-            from app.telegram_bots.support import support_name
-
-            values["provider"] = await await_drained(asyncio.to_thread(support_name))
         storage = (features or {}).get("storage_spaces")
         reason = storage.get("reason") if type(storage) is dict else None
         if type(reason) is str and reason in STORAGE_REFERENCE_WORDS:
@@ -1719,14 +1714,15 @@ class TelegramBotChannel(TelegramChannel):
 
         if set(source) != {"key", "values"} or not isinstance(source["key"], str) or not isinstance(source["values"], dict):
             raise PermanentDeliveryError("unsupported-source")
-        from app.telegram_bots.publication import PRESS_REPLIES, PROVIDER_COPY_KEYS
+        from app.telegram_bots.publication import ACCOUNT_SUPPORT_KEYS, PRESS_REPLIES, PROVIDER_COPY_KEYS
 
-        if link.agent_kind == "instance" and source["key"] in PRESS_REPLIES | PROVIDER_COPY_KEYS | {"file.out_busy"}:
+        key = source["key"]
+        if key in ACCOUNT_SUPPORT_KEYS or (link.agent_kind == "instance" and key in PRESS_REPLIES | PROVIDER_COPY_KEYS | {"file.out_busy"}):
             from app.telegram_bots.publication import fixed_source
 
             current = await fixed_source(self._services, link, source["key"])
             values = {**current["values"], **source["values"]}
-            if source["key"] in PROVIDER_COPY_KEYS:
+            if key in ACCOUNT_SUPPORT_KEYS or key in PROVIDER_COPY_KEYS:
                 # A queued reply cannot retain a former administrator's copy.
                 for field in ("reader_is_administrator", "provider"):
                     values[field] = current["values"].get(field)
