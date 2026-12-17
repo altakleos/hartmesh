@@ -5618,6 +5618,8 @@ unless you pin them. You can still find them in Chats or the task history.
 
 The Scheduled tasks list groups active, paused and finished tasks. Open a task
 to see its next time, what it does and the conversations from its history.
+The last result includes work you started with **Run now**. If the list or
+history fails to load, choose **Try again**.
 When a task runs, the conversation shows its name, the scheduled time and
 the instructions you gave it. Use **Open the task** to see its history. In a
 conversation used by multiple tasks, open the conversation menu to list them.

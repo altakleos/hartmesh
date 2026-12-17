@@ -298,3 +298,340 @@ test("finished tasks open twenty more and focus the first one added @phone", asy
   await expect(group.getByRole("listitem")).toHaveCount(25);
   await expect(taskRow(page, finished[5])).toBeFocused();
 });
+
+const limited = "the task did not finish within 10 minutes; still running";
+const lastAt = "2026-11-13T13:30:00Z";
+const reused: ScheduledTask = {
+  ...sample,
+  thread_id: MOCK_THREAD_ID,
+  context_mode: "reuse_thread",
+};
+
+test("task outcomes include the latest scheduled failure in a conversation @phone", async ({
+  page,
+}) => {
+  const task = {
+    ...reused,
+    last_run_at: lastAt,
+    latest_scheduled_run: {
+      status: "failed" as const,
+      error: limited,
+      finished_at: "2026-11-13T13:40:00Z",
+    },
+  };
+  await setup(page, [task]);
+  await page.route("**/api/threads/*/scheduled-tasks", (route) =>
+    route.fulfill({ json: [task] }),
+  );
+  await page.goto(pagePath + "?conversation=" + MOCK_THREAD_ID);
+  await expect(taskRow(page)).toContainText("Did not finish last time");
+  await taskRow(page).click();
+  const block = page
+    .getByTestId("scheduled-task-detail")
+    .getByRole("status")
+    .first();
+  await expect(block).toContainText(/Last time: .*it did not finish/);
+  await expect(block).toContainText("still working after 10 minutes");
+  await expect(page.getByTestId("scheduled-task-runs")).not.toContainText(
+    "It has not run yet.",
+  );
+});
+
+for (const narrowed of [false, true]) {
+  test(`task outcomes use the manual result after refresh and reload in the ${narrowed ? "conversation" : "full"} list @phone`, async ({
+    page,
+  }) => {
+    const scheduled = {
+      ...sample,
+      last_run_at: lastAt,
+      latest_scheduled_run: {
+        status: "success" as const,
+        error: null,
+        finished_at: lastAt,
+      },
+    };
+    await setup(page, [scheduled]);
+    const started = "2026-11-14T18:30:00Z";
+    const finished = "2026-11-14T18:40:00Z";
+    const row: ScheduledTaskRun = {
+      id: "trial",
+      task_id: sample.id,
+      trigger: "manual",
+      status: "failed",
+      scheduled_for: started,
+      started_at: started,
+      finished_at: finished,
+      created_at: started,
+      error: limited,
+      attempt_count: 1,
+      summary: null,
+      thread_id: MOCK_THREAD_ID,
+      run_id: null,
+    };
+    let triggered = false;
+    let ended = false;
+    let sawRunning = false;
+    await page.route(
+      /\/api\/(?:threads\/[^/]+\/)?scheduled-tasks$/,
+      (route) => {
+        if (
+          triggered &&
+          !ended &&
+          (!narrowed || route.request().url().includes("/threads/"))
+        )
+          sawRunning = true;
+        return route.fulfill({
+          json: [
+            ended
+              ? {
+                  ...scheduled,
+                  last_run_at: started,
+                  updated_at: finished,
+                  last_error: limited,
+                }
+              : triggered
+                ? {
+                    ...scheduled,
+                    active_run_status: "running",
+                    updated_at: started,
+                  }
+                : scheduled,
+          ],
+        });
+      },
+    );
+    await page.route("**/api/scheduled-tasks/*/trigger", (route) => {
+      triggered = true;
+      return route.fulfill({
+        json: {
+          id: sample.id,
+          triggered: true,
+          outcome: "launched",
+          existing: false,
+          thread_id: MOCK_THREAD_ID,
+        },
+      });
+    });
+    await page.route("**/api/scheduled-tasks/*/runs?*", (route) =>
+      route.fulfill({ json: ended ? [row] : [] }),
+    );
+    await page.goto(
+      pagePath +
+        "?task=" +
+        sample.id +
+        (narrowed ? "&conversation=" + MOCK_THREAD_ID : ""),
+    );
+    const detail = page.getByTestId("scheduled-task-detail");
+    await expect(detail).toContainText(/Last time: .+, done/);
+    await detail.getByRole("button", { name: "More", exact: true }).click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: /^Run now/ })
+      .click();
+    await expect(detail).toContainText("Running now");
+    expect(triggered).toBe(true);
+    await expect.poll(() => sawRunning).toBe(true);
+    ended = true;
+    for (const reload of [false, true]) {
+      if (reload) await page.reload();
+      await expect(detail.getByTestId("scheduled-task-runs")).toContainText(
+        "Did not finish",
+        { timeout: 22000 },
+      );
+      const block = detail.getByRole("status").first();
+      await expect(block).toContainText(
+        /Last time: today at 11:30 AM.*it did not finish/,
+      );
+      await expect(block).toContainText("still working after 10 minutes");
+    }
+  });
+}
+
+test("task outcomes distinguish list failure from a missing task at its edit address @phone", async ({
+  page,
+}) => {
+  await setup(page);
+  let failed = true;
+  await page.route("**/api/scheduled-tasks", (route) =>
+    failed ? route.fulfill({ status: 503, json: {} }) : route.fallback(),
+  );
+  await page.goto(pagePath + "?task=" + sample.id);
+  await expect(
+    page
+      .getByText(/Your scheduled tasks could not be loaded/)
+      .filter({ visible: true }),
+  ).toBeVisible({ timeout: 18000 });
+  await expect(page.getByText("This task no longer exists")).toHaveCount(0);
+  failed = false;
+  await nativeKey(page, page.getByRole("button", { name: "Try again" }));
+  await expect(page.getByRole("heading", { name: sample.title })).toBeFocused();
+  await expect(page.getByTestId("scheduled-task-detail")).toContainText(
+    sample.title,
+  );
+  await page.goto(pagePath + "?task=missing&edit=1");
+  await expect(
+    page.getByRole("heading", { name: "This task no longer exists" }),
+  ).toBeVisible();
+  await expect(page.getByText(/It may have been deleted/)).toBeVisible();
+  await expect(page.getByRole("button", { name: /Show all/ })).toBeVisible();
+});
+
+test("task outcomes distinguish loading, unavailable and recovered history @phone", async ({
+  page,
+}) => {
+  await setup(page, [{ ...sample, last_run_at: lastAt }]);
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let failed = true;
+  await page.route("**/api/scheduled-tasks/*/runs?*", async (route) => {
+    await hold;
+    return failed
+      ? route.fulfill({ status: 503, json: {} })
+      : route.fulfill({
+          json: [
+            {
+              id: "first",
+              scheduled_for: lastAt,
+              trigger: "scheduled",
+              status: "success",
+              started_at: lastAt,
+              finished_at: lastAt,
+            },
+          ],
+        });
+  });
+  await page.goto(pagePath + "?task=" + sample.id);
+  const history = page.getByTestId("scheduled-task-runs");
+  await expect(history).toContainText(/Loading/);
+  await expect(history).not.toContainText("It has not run yet.");
+  release();
+  await expect(history).toContainText("Its runs could not be loaded.", {
+    timeout: 18000,
+  });
+  await expect(history).not.toContainText("It has not run yet.");
+  failed = false;
+  await history.getByRole("button", { name: "Try again" }).click();
+  await expect(history.getByRole("listitem")).toHaveCount(1);
+});
+
+for (const status of [503, 403, 404]) {
+  test(
+    "task outcomes while waiting for a conversation and after " +
+      status +
+      " @phone",
+    async ({ page }) => {
+      await setup(page, [reused]);
+      let release!: () => void;
+      const hold = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route(
+        "**/api/langgraph/threads/" + MOCK_THREAD_ID,
+        async (route) => {
+          await hold;
+          await route.fulfill({ status, json: {} });
+        },
+      );
+      await page.goto(pagePath + "?task=" + sample.id);
+      const detail = page.getByTestId("scheduled-task-detail");
+      await expect(
+        detail.getByRole("heading", { name: "Where it answers" }),
+      ).toBeVisible();
+      await expect(detail).not.toContainText("is gone");
+      release();
+      if (status === 404)
+        await expect(detail).toContainText(
+          "The conversation it answered in is gone.",
+        );
+      else {
+        await expect(detail).toContainText(
+          "The conversation's name could not be loaded.",
+        );
+        await expect(detail).not.toContainText("is gone");
+        await expect(
+          detail.getByRole("link", { name: "Open the conversation" }),
+        ).toHaveAttribute("href", new RegExp(MOCK_THREAD_ID));
+      }
+    },
+  );
+}
+
+test("task outcomes name the destination after cancelling a copy or filtering by origin @phone", async ({
+  page,
+}) => {
+  const other = {
+    ...reused,
+    id: "returns",
+    title: "Check the returns",
+    thread_id: "returns-chat",
+  };
+  await setup(page, [reused, other]);
+  await page.route("**/api/langgraph/threads/returns-chat", (route) =>
+    route.fulfill({
+      json: { thread_id: other.thread_id, values: { title: "Return dates" } },
+    }),
+  );
+  await page.route("**/api/threads/*/scheduled-tasks", (route) =>
+    route.fulfill({ json: [other] }),
+  );
+  await page.goto(pagePath);
+  await taskRow(page).click();
+  const detail = page.getByTestId("scheduled-task-detail");
+  await expect(
+    detail.getByRole("link", { name: "Stock planning" }),
+  ).toBeVisible();
+  await detail.getByRole("button", { name: "More", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /Make a copy/ })
+    .click();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(detail).toContainText(sample.title);
+  await page.goBack();
+  await taskRow(page, other).click();
+  const destination = detail.getByRole("link", { name: "Return dates" });
+  await expect(destination).toHaveAttribute("href", /returns-chat/);
+  await page.goto(pagePath + "?conversation=" + MOCK_THREAD_ID);
+  await taskRow(page, other).click();
+  await expect(destination).toHaveAttribute("href", /returns-chat/);
+});
+
+test("task outcomes retry the unavailable older page and focus its first row @phone", async ({
+  page,
+}) => {
+  await setup(page);
+  let failed = true;
+  await page.route("**/api/scheduled-tasks/*/runs?*", (route) => {
+    const offset = Number(
+      new URL(route.request().url()).searchParams.get("offset"),
+    );
+    if (offset && failed) return route.fulfill({ status: 503, json: {} });
+    return route.fulfill({
+      json: Array.from({ length: 21 - offset }, (_, i) => ({
+        id: "attempt-" + (i + offset),
+        trigger: "scheduled",
+        status: "success",
+        scheduled_for: lastAt,
+        started_at: lastAt,
+        finished_at: lastAt,
+        summary: "Item " + (i + offset),
+        thread_id: MOCK_THREAD_ID,
+      })),
+    });
+  });
+  await page.goto(pagePath + "?task=" + sample.id);
+  const history = page.getByTestId("scheduled-task-runs");
+  await history.getByRole("button", { name: "Show older" }).click();
+  await expect(history).toContainText("Its runs could not be loaded.", {
+    timeout: 18000,
+  });
+  await expect(history.getByRole("listitem")).toHaveCount(20);
+  failed = false;
+  await history.getByRole("button", { name: "Try again" }).click();
+  await expect(history.getByRole("listitem")).toHaveCount(21);
+  await expect(
+    history.getByRole("link").filter({ hasText: "Item 20" }),
+  ).toBeFocused();
+});

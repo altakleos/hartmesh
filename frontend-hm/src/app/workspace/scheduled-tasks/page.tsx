@@ -58,6 +58,7 @@ import {
   usePauseScheduledTask,
   useResumeScheduledTask,
   useScheduledTaskNotices,
+  useTaskDestination,
   useScheduledTaskRuns,
   useScheduledTasks,
   useSchedulerState,
@@ -209,7 +210,7 @@ export default function ScheduledTasksPage() {
 
   const allTasks = useScheduledTasks();
   const scheduler = useSchedulerState();
-  const threadTasks = useThreadScheduledTasks(conversation);
+  const threadTasks = useThreadScheduledTasks(conversation, { poll: true });
   const query = conversation ? threadTasks : allTasks;
   const notices = useScheduledTaskNotices();
   const acknowledge = useAcknowledgeScheduledTaskNotice();
@@ -236,13 +237,24 @@ export default function ScheduledTasksPage() {
       ? { ...selected, ...currentOutcome.optimistic }
       : selected;
   const runs = useScheduledTaskRuns(task?.id);
-  const history = runs.data ?? [];
-  const thread = useThreadMetadata(
-    formSource?.thread_id ??
-      conversation ??
-      (task?.context_mode === "reuse_thread" ? task.thread_id : null),
-  );
+  const history = runs.isRefetchError ? [] : (runs.data ?? []);
+  const target = newForm ? formSource : task;
+  const destinationId =
+    target?.context_mode === "reuse_thread" ? target.thread_id : null;
+  const thread = useTaskDestination(destinationId);
   const conversationTitle = thread.data ? titleOfThread(thread.data) : null;
+  const filter = useThreadMetadata(
+    conversation !== destinationId ? conversation : null,
+  );
+  const filterTitle =
+    conversation === destinationId
+      ? conversationTitle
+      : filter.data
+        ? titleOfThread(filter.data)
+        : null;
+  useEffect(() => {
+    if (!newForm) setFormSource(null);
+  }, [newForm]);
   const pause = usePauseScheduledTask({ showErrorToast: false });
   const resume = useResumeScheduledTask({ showErrorToast: false });
   const trigger = useTriggerScheduledTask({ showErrorToast: false });
@@ -254,7 +266,23 @@ export default function ScheduledTasksPage() {
     remove.isPending;
   const off = scheduler.data && !scheduler.data.running;
   const canRun = scheduler.data?.state !== "unavailable";
-  const showDetail = Boolean(taskId && !newForm && !editForm);
+  const missingTask = (
+    <div className="mx-auto max-w-3xl space-y-3 px-4 py-5">
+      <h2 ref={heading} tabIndex={-1} className="font-semibold">
+        {copy.taskGone}
+      </h2>
+      <p>{copy.goneDetail}</p>
+      <Button
+        className="w-full min-[1024px]:w-auto"
+        variant="outline"
+        onClick={() => move({}, true)}
+      >
+        {copy.showAll}
+      </Button>
+    </div>
+  );
+  const listFailed = query.isError && !task && !newForm;
+  const showDetail = Boolean(taskId && !newForm && !editForm && !listFailed);
   const problem = refusal?.taskId === taskId ? refusal : null;
 
   useDocumentTitle(t.sidebar.scheduledTasks, t.pages.appName);
@@ -663,7 +691,8 @@ export default function ScheduledTasksPage() {
           ref={listScroll}
           className={cn(
             "min-h-0 overflow-y-auto overscroll-contain p-4 min-[1024px]:border-r",
-            (showDetail || newForm || editForm) && "hidden min-[1024px]:block",
+            (showDetail || newForm || (editForm && !listFailed)) &&
+              "hidden min-[1024px]:block",
           )}
         >
           <h1
@@ -687,9 +716,9 @@ export default function ScheduledTasksPage() {
               {quotaText}
             </p>
           )}
-          {conversation && conversationTitle && (
+          {conversation && filterTitle && (
             <div className="bg-accent mb-3 space-y-1 rounded-lg p-3 text-sm">
-              <p>{copy.filtered(conversationTitle)}</p>
+              <p>{copy.filtered(filterTitle)}</p>
               <Button
                 variant="link"
                 className="px-0"
@@ -727,7 +756,14 @@ export default function ScheduledTasksPage() {
                 />
                 {copy.loadFailed}
               </p>
-              <Button variant="outline" onClick={() => void query.refetch()}>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  if (listFailed)
+                    nextFocus.current = taskId ? "heading" : "list";
+                  void query.refetch();
+                }}
+              >
                 {copy.retry}
               </Button>
             </div>
@@ -757,7 +793,7 @@ export default function ScheduledTasksPage() {
             </div>
           )}
         </div>
-        {(newForm || editForm || suspended) && (
+        {!listFailed && (newForm || editForm || suspended) && (
           <div
             hidden={suspended}
             className="min-[1024px]:bg-background min-h-0 min-w-0 overflow-auto"
@@ -766,18 +802,8 @@ export default function ScheduledTasksPage() {
               !task &&
               (query.isPending ? (
                 <p role="status">{t.common.loading}</p>
-              ) : query.error ? (
-                <div role="alert">
-                  {t.scheduledTasks.editor.taskFailed}
-                  <Button onClick={() => void query.refetch()}>
-                    {copy.retry}
-                  </Button>
-                </div>
               ) : (
-                <div role="alert">
-                  {copy.goneDetail}
-                  <Button onClick={() => move({}, true)}>{copy.showAll}</Button>
-                </div>
+                missingTask
               ))}
             {(newForm || task) && (
               <div className="mx-auto h-full max-w-2xl">
@@ -792,7 +818,9 @@ export default function ScheduledTasksPage() {
                   backRef={formBack}
                   administrator={administrator}
                   provider={provider}
-                  conversationTitle={conversationTitle}
+                  conversationTitle={
+                    target?.thread_id ? conversationTitle : filterTitle
+                  }
                   showAll={() => move({}, true)}
                   showCurrent={() => {
                     setReviewing(taskId ?? undefined);
@@ -806,7 +834,7 @@ export default function ScheduledTasksPage() {
             )}
           </div>
         )}
-        {!newForm && !editForm && (
+        {!newForm && !editForm && !listFailed && (
           <div
             className={cn(
               "min-[1024px]:bg-background min-h-0 min-w-0",
@@ -823,19 +851,7 @@ export default function ScheduledTasksPage() {
               ) : query.isPending && !task ? null : !task ||
                 (problem?.error instanceof GatewayApiError &&
                   problem.error.code === "task_not_found") ? (
-                <div className="mx-auto max-w-3xl space-y-3 px-4 py-5">
-                  <h2 ref={heading} tabIndex={-1} className="font-semibold">
-                    {copy.taskGone}
-                  </h2>
-                  <p>{copy.goneDetail}</p>
-                  <Button
-                    className="w-full min-[1024px]:w-auto"
-                    variant="outline"
-                    onClick={() => move({}, true)}
-                  >
-                    {copy.showAll}
-                  </Button>
-                </div>
+                missingTask
               ) : (
                 <ScheduledTaskDetails
                   key={task.id}
@@ -845,7 +861,17 @@ export default function ScheduledTasksPage() {
                   focusStatus={focusStatus}
                   administrator={administrator}
                   provider={provider}
-                  conversationTitle={conversationTitle}
+                  conversationTitle={
+                    thread.isPending ? undefined : conversationTitle
+                  }
+                  titleFailed={thread.isError}
+                  historyPending={runs.isPending}
+                  retryHistory={
+                    runs.isError && !runs.isFetchNextPageError
+                      ? () => void runs.refetch()
+                      : undefined
+                  }
+                  olderFailed={runs.isFetchNextPageError}
                   hasOlder={runs.hasNextPage}
                   showOlder={() => void runs.fetchNextPage()}
                   manualStartedAt={currentOutcome?.manualAt}

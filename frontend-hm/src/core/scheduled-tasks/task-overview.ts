@@ -1,5 +1,73 @@
 import { parseCron, WEEKDAYS, type Weekday } from "./cron";
-import type { ScheduledTask } from "./types";
+import type { ScheduledTask, ScheduledTaskRun } from "./types";
+
+// The list and history refresh independently. Some scheduling failures never
+// produce a history row, and a manual trial never replaces the scheduled mark.
+export function taskResults(task: ScheduledTask, history: ScheduledTaskRun[]) {
+  const scheduled = task.latest_scheduled_run;
+  const scheduledAt = scheduled?.finished_at;
+  const latest = history.find(
+    (row) =>
+      row.status === "failed" ||
+      row.status === "interrupted" ||
+      row.status === "success" ||
+      row.status === "unmet",
+  );
+  const matching =
+    scheduledAt &&
+    history.find(
+      (row) =>
+        row.trigger === "scheduled" &&
+        row.status === scheduled?.status &&
+        row.finished_at &&
+        Date.parse(row.finished_at) === Date.parse(scheduledAt),
+    );
+  const failureTime =
+    scheduled && scheduled.status !== "success"
+      ? matching
+        ? (matching.started_at ?? matching.scheduled_for)
+        : scheduledAt
+      : null;
+  const started = task.last_run_at;
+  const finishedAt =
+    latest?.finished_at ?? latest?.started_at ?? latest?.scheduled_for;
+  if (
+    latest &&
+    finishedAt &&
+    (!started || Date.parse(finishedAt) >= Date.parse(started)) &&
+    (!scheduledAt || Date.parse(finishedAt) >= Date.parse(scheduledAt))
+  ) {
+    return {
+      failureTime,
+      latest: {
+        status: latest.status,
+        trigger: latest.trigger,
+        error: latest.error,
+        time: latest.started_at ?? latest.scheduled_for,
+      },
+    };
+  }
+  // Do not attach the scheduled verdict to a more recent manual start.
+  if (
+    !scheduled ||
+    !scheduledAt ||
+    (started && Date.parse(started) > Date.parse(scheduledAt))
+  ) {
+    return { failureTime, latest: null };
+  }
+  return {
+    failureTime,
+    latest: {
+      status: scheduled.status,
+      trigger: "scheduled",
+      error: scheduled.error,
+      // A failed queue entry may never have launched. last_run_at can
+      // still be the time of an earlier successful attempt.
+      time:
+        scheduled.status === "success" ? (started ?? scheduledAt) : scheduledAt,
+    },
+  };
+}
 
 export function taskState(task: ScheduledTask) {
   if (task.active_run_status === "queued") return "waiting";
