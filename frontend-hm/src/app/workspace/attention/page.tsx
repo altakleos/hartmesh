@@ -12,21 +12,19 @@ import {
   LoadingAttention,
   closedLabel,
 } from "@/components/workspace/attention/inbox";
+import { AssignmentRefresh } from "@/components/workspace/instances/assignment-refresh";
 import { WorkPanel } from "@/components/workspace/instances/work-panel";
 import {
   WorkspaceBody,
   WorkspaceContainer,
   WorkspaceHeader,
 } from "@/components/workspace/workspace-container";
-import {
-  getInstanceLifecycle,
-  getWork,
-  InstanceApiError,
-} from "@/core/agent-instances/api";
+import { getInstanceLifecycle, getWork } from "@/core/agent-instances/api";
 import { agentBlock, hasCeiling } from "@/core/agent-instances/presentation";
 import { getSynth, getSynthDefinition } from "@/core/agent-instances/synths";
 import type { WorkPolicy } from "@/core/agents/types";
 import { getInput, listInput } from "@/core/attention/api";
+import { readAccessible } from "@/core/attention/read";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useAgentInstances, useDocumentTitle } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
@@ -50,10 +48,14 @@ function useDestination(
     queryKey: ["attention-entry", ...person, request, work],
     enabled: enabled && !!(request ?? work),
     staleTime: Infinity,
-    queryFn: async ({ signal }) =>
-      request
-        ? getInput(request, signal)
-        : ((await listInput("all", 0, work, signal)).requests[0] ?? null),
+    queryFn: ({ signal }) =>
+      readAccessible(
+        request
+          ? getInput(request, signal)
+          : listInput("all", 0, work, signal).then(
+              (result) => result.requests[0] ?? null,
+            ),
+      ),
   });
   const row = entry.data;
   const id = row?.instance_id;
@@ -62,7 +64,7 @@ function useDestination(
     ...read,
     queryKey: key,
     enabled: !!id,
-    queryFn: ({ signal }) => getSynth(id!, signal),
+    queryFn: ({ signal }) => readAccessible(getSynth(id!, signal)),
     refetchInterval: 30000,
   });
   const detail = useQuery({
@@ -76,7 +78,7 @@ function useDestination(
       row?.work_id,
     ],
     enabled: !!synth.data,
-    queryFn: ({ signal }) => getWork(id!, row!.work_id, signal),
+    queryFn: ({ signal }) => readAccessible(getWork(id!, row!.work_id, signal)),
   });
   const definition = useQuery({
     ...read,
@@ -91,15 +93,14 @@ function useDestination(
     queryFn: ({ signal }) => getInstanceLifecycle(id!, signal),
     refetchInterval: 5000,
   });
-  const failure = [entry, synth, detail].find((q) => q.isError);
-  const missing =
-    row === null ||
-    (failure?.error instanceof InstanceApiError &&
-      [403, 404].includes(failure.error.status));
+  const reads = [entry, synth, detail];
+  const failure = reads.find((q) => q.isLoadingError);
+  const missing = reads.some((q) => q.data === null);
   return {
     row,
     missing,
     failure,
+    refresh: [entry, synth].find((q) => q.isRefetchError),
     instance: synth.data,
     ready: !!detail.data,
     operations: lifecycle.data?.operations ?? [],
@@ -130,8 +131,16 @@ export default function AttentionPage() {
     : work
       ? home + "?work=" + encodeURIComponent(work)
       : null;
-  const { missing, row, instance, ready, operations, policy, failure } =
-    useDestination(request, work, enabled);
+  const {
+    missing,
+    row,
+    instance,
+    ready,
+    operations,
+    policy,
+    failure,
+    refresh,
+  } = useDestination(request, work, enabled);
   const list = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLElement>(null);
   const unavailable = useRef<HTMLHeadingElement>(null);
@@ -299,6 +308,9 @@ export default function AttentionPage() {
                       <ChevronLeft aria-hidden />
                       {pages.assignment}
                     </Button>
+                  )}
+                  {refresh && (
+                    <AssignmentRefresh retry={() => void refresh.refetch()} />
                   )}
                   <WorkPanel
                     key={href}

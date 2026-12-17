@@ -243,26 +243,26 @@ another person's message. Branching, adding people and leaving follow the conver
 A line about an added person is placed by time and is no message.
 
 Publish unfinished pages together and retain expanded Done rows on refresh.
-Work routes select list, detail, form or history. Anyone with access can delegate,
-start or resume. Only owners edit, answer and review exact statements. Owner or
-requester can stop. Keep existing file references, pick library files by name,
-strip projection metadata and confirm replacement of unavailable references.
-Work and Attention open exact paths through their own area routes. Link chats
-only with `conversation_readable`. Retire actions on account or permission changes.
-Preserve draft and review revisions across polls. Retry uncertain operations
-with identical IDs and bodies. Changes to brief policy require adoption.
-Date confirmations only from `brief_changed_at`.
+Work routes select list, detail, form or history. All readers may delegate, start
+or resume. Only owners edit, answer and review exact statements. Owner or requester
+can stop. Keep file references, strip projection metadata, pick library files by
+name and confirm unavailable replacements. Work and Attention use their own area
+routes for exact paths. Link only readable chats (`conversation_readable`).
+Retire actions on account or permission changes. Preserve draft and review
+revisions across polls. Retry uncertain operations with identical IDs and bodies.
+Brief policy changes require adoption. Date confirmations only from `brief_changed_at`.
 
-Device files in answers use the library transfer queue. Wait for confirmed paths
-before submission. Removing a chip leaves the file in place. Never persist chips.
-Questions and replies survive execution holds. Store only draft text and question ID
-per tab, account and assignment. Reset choice and warn on replacement. Decisions
-and acceptance name all response IDs. Only explicit combined actions start after
-save confirmation. Activation checks access and run/agent ceilings and names no
-chat. Recovery preserves chat binding. Never replace unresolved attempts or stop a
-replacement on retry. Bind Stop to attempt and revisions. Keep candidate reports
-separate from submitted outcomes. Under Advanced, only owners recover stopping
-or uncertain attempts with exact completed containment receipts.
+Queue answer uploads through the library and await confirmed paths. Never persist
+chips or delete files on removal. Keep forms editable on read errors. On question
+replacement, warn, reset choice and await the new question before saving. Preserve
+questions and replies during holds. Store only draft text and question ID per tab,
+account and assignment. Decisions and acceptance cite all response IDs. Start only
+on explicit combined actions after save confirmation. Activation checks access
+and run/agent limits without naming a chat. Recovery keeps chat binding. Never
+replace unresolved attempts. Bind Stop and retries to the same attempt and
+revisions. Distinguish candidate and submitted reports. Advanced recovery of
+stopping or uncertain attempts requires the owner and exact completed containment
+receipts.
 
 `area-files.tsx` shows one conversation's, one assignment's or the earlier files;
 `library-files.tsx` the library. Each shows only the unfinished changes of its own place.

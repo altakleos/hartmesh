@@ -8,6 +8,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { AssignmentRefresh } from "@/components/workspace/instances/assignment-refresh";
 import {
   usePersonName,
   usePersonNames,
@@ -28,6 +29,7 @@ import { isOwner, type SynthDetail } from "@/core/agent-instances/synths";
 import { assignmentTitle } from "@/core/agent-instances/work-presentation";
 import type { WorkPolicy } from "@/core/agents/types";
 import { markRead, type InputRequest } from "@/core/attention/api";
+import { readAccessible } from "@/core/attention/read";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useBranding } from "@/core/features";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
@@ -221,7 +223,8 @@ function WorkControls({
   const records = useAssignmentList(key, instance.id, inspect);
   const detail = useQuery({
     queryKey: [...key, "record", selected],
-    queryFn: ({ signal }) => api.getWork(instance.id, selected!, signal),
+    queryFn: ({ signal }) =>
+      readAccessible(api.getWork(instance.id, selected!, signal)),
     enabled: inspect && !!selected,
     retry: false,
     staleTime: 0,
@@ -250,7 +253,7 @@ function WorkControls({
       void markRead(question.id, question.revision).catch(() => undefined);
     }
   }, [selected, detail.data, id, question, target]);
-  const editingRecord = editing ? detail.data : undefined;
+  const editingRecord = editing ? (detail.data ?? undefined) : undefined;
   const closing =
     view === "close" &&
     manage &&
@@ -272,16 +275,13 @@ function WorkControls({
         : editingRecord
           ? `edit:${selected}`
           : (selected ?? (initialWork ? "missing" : null));
-  const detailUnavailable =
-    pageKey === "missing" ||
-    (detail.error instanceof api.InstanceApiError &&
-      [403, 404].includes(detail.error.status));
+  const detailUnavailable = pageKey === "missing" || detail.data === null;
   const DetailHeading = narrow ? "h1" : "h2";
   const detailTitle = closing
     ? pages.closeManually
     : detailUnavailable
       ? pages.missing
-      : detail.error
+      : detail.isLoadingError
         ? pages.detailLoadFailed
         : showingHistory
           ? copy.history
@@ -486,10 +486,17 @@ function WorkControls({
       className="flex flex-col gap-3"
       aria-label={copy.title}
     >
+      {detail.isRefetchError && !detailUnavailable ? (
+        <AssignmentRefresh retry={() => void detail.refetch()} />
+      ) : records.isError &&
+        !detailUnavailable &&
+        (selected || records.data) ? (
+        <AssignmentRefresh retry={() => void records.refetch()} />
+      ) : null}
       {error && !form && <p role="alert">{error}</p>}
       {selected === activationFailure?.work &&
         !activationFailure.combined &&
-        !detail.isError &&
+        !detailUnavailable &&
         detail.data &&
         !unresolved(detail.data) && (
           <WorkActivationRefusal
@@ -522,7 +529,7 @@ function WorkControls({
               reader={reader}
               records={records.rows}
               loading={records.isPending}
-              failed={records.isError}
+              failed={!records.data}
               retry={() => void records.refetch()}
               canCreate={collaborate}
               creationRefusal={creationRefusal}
@@ -629,7 +636,7 @@ function WorkControls({
             selected &&
             (detail.isPending ? (
               <p role="status">{t.common.loading}</p>
-            ) : detail.error ? (
+            ) : detail.isLoadingError ? (
               <Button variant="outline" onClick={() => void detail.refetch()}>
                 {pages.retry}
               </Button>
@@ -728,7 +735,7 @@ function WorkControls({
                     reader={reader}
                     manager={manage}
                     collaborate={collaborate}
-                    disabled={disabled || records.isError || records.isPending}
+                    disabled={disabled}
                     canStop={canStop}
                     canActivate={collaborate && canActivate}
                     activate={(record, recover = false, combined = false) =>
@@ -1239,7 +1246,7 @@ function WorkDetail({
   // Keep its exact form available until the caller can confirm the receipt.
   const [held, hold] = useState<{
     record: api.WorkRecord;
-    request: ReturnType<typeof useAssignmentQuestion>["data"];
+    request: InputRequest | undefined;
   }>();
   const record = held?.record ?? liveRecord;
   const recent = useQuery({
@@ -1263,7 +1270,27 @@ function WorkDetail({
     queryKey,
     record.human_input_request_id,
   );
-  const request = held ? held.request : question.data;
+  // The previous question can close before the assignment poll names its replacement.
+  // Keep its form mounted, but never submit against a superseded question.
+  const [pendingQuestion, setPendingQuestion] = useState<InputRequest>();
+  const incoming = question.data;
+  const waitingForReplacement =
+    !!record.human_input_request_id &&
+    !!pendingQuestion &&
+    incoming !== null &&
+    (incoming?.state === "closed" || !incoming || question.isPlaceholderData);
+  const request =
+    incoming === null
+      ? undefined
+      : held
+        ? held.request
+        : waitingForReplacement
+          ? pendingQuestion
+          : incoming;
+  useLayoutEffect(() => {
+    if (!held && !waitingForReplacement)
+      setPendingQuestion(request?.state === "pending" ? request : undefined);
+  }, [held, waitingForReplacement, request]);
   const responses = useQuery({
     queryKey: [
       ...queryKey,
@@ -1450,7 +1477,9 @@ function WorkDetail({
           responses={responses.data ?? []}
           submission={submission}
           refreshing={
-            question.isPlaceholderData || (!!request && !responses.data)
+            waitingForReplacement ||
+            question.isPlaceholderData ||
+            (!!request && !responses.data)
           }
           draftKey={draftKey}
           activation={{
@@ -1489,6 +1518,9 @@ function WorkDetail({
         {record.due_at &&
           ` · ${pages.dueBy(day.format(new Date(record.due_at)))}`}
       </p>
+      {question.isError && request && (
+        <AssignmentRefresh retry={() => void question.refetch()} />
+      )}
       {submission.stale && (
         <p role="alert" tabIndex={-1} data-stale-assignment>
           {submission.stale}

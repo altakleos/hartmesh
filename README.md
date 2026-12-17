@@ -292,6 +292,8 @@ the work waiting. **Save and resume** starts a separate run after the answer is
 confirmed. Decisions and requests for changes offer the same choice when work
 can start. Everyone with access can read saved answers. Only unsent answer text
 is kept in the current browser tab, separately for each account and assignment.
+If a refresh fails, the page keeps your work and offers **Try again**. You can
+keep typing. If the synth replaces a question, review it before saving your draft.
 
 A reviewer’s request-for-changes note stays in later attempts’ context until the
 result is accepted or the assignment is cancelled or reopened.

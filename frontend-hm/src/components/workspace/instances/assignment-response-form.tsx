@@ -134,11 +134,11 @@ export function AssignmentResponseForm({
     setInvalid(message);
     element?.focus();
   }
-  function clear() {
+  function clear(act: Act) {
     setOpen(false);
     setInvalid("");
     setReason("");
-    if (info) {
+    if (info && act === "answer") {
       writeDraft(draftKey);
       setText("");
       setChoice(null);
@@ -148,6 +148,8 @@ export function AssignmentResponseForm({
   }
   function save(act: Act, resume = false, deferred = false) {
     if ((locked && !deferred) || refreshing) return;
+    if (act === "answer" && tooLong)
+      return missing(copy.tooLong, field.current);
     if (act === "answer" && files.pending) {
       if (files.failed) files.focusFailure();
       else setQueued({ resume, identity, revision: request!.request_revision });
@@ -167,7 +169,9 @@ export function AssignmentResponseForm({
       if (active) return;
       if (choice === null) return missing(copy.chooseDecision, first.current);
       if (!statement) return missing(copy.write, field.current);
-      if (full.length > 4096) return missing(copy.tooLong, noteField.current);
+      if (textOverflow) return missing(copy.tooLong, field.current);
+      if (note.length > 4096 || full.length > 4096)
+        return missing(copy.tooLong, noteField.current);
     }
     if (act === "accept" && !checked)
       return missing(copy.unticked, tick.current);
@@ -233,7 +237,7 @@ export function AssignmentResponseForm({
         };
       action = { act, resume, command };
     }
-    void submission.submit(action, clear);
+    void submission.submit(action, () => clear(act));
   }
   const finishUpload = useEffectEvent(() => {
     if (!queued) return;
@@ -257,14 +261,16 @@ export function AssignmentResponseForm({
   useEffect(() => {
     if (queued) finishUpload();
   });
-  const error = invalid && (
+  const textOverflow = (info || choice === -1) && text.length > 4096;
+  const tooLong = textOverflow || (decision && note.length > 4096);
+  const error = (invalid || (!open && tooLong)) && (
     <p
       role="alert"
       className="text-destructive flex items-start gap-2 text-sm"
       id={id + "error"}
     >
       <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
-      {invalid}
+      {invalid || copy.tooLong}
     </p>
   );
   const notice =
@@ -293,7 +299,7 @@ export function AssignmentResponseForm({
       className="w-full md:w-auto"
       disabled={!!sending}
       aria-busy={!!sending}
-      onClick={() => void submission.submit(retry, clear)}
+      onClick={() => void submission.submit(retry, () => clear(retry.act))}
     >
       {pages.retry}
     </Button>
@@ -344,7 +350,7 @@ export function AssignmentResponseForm({
       onOpenChange={(v) => {
         if (!locked) {
           setOpen(v);
-          setReason("");
+          if (!review) setReason("");
           setInvalid("");
         }
       }}
@@ -400,18 +406,21 @@ export function AssignmentResponseForm({
         <div className="flex flex-wrap justify-end gap-2 border-t pt-3">
           {retryButton ?? (
             <>
-              {review && canStart ? (
-                button("changes", copy.send, false, true)
-              ) : (
-                <Button
-                  className="flex-auto md:flex-none"
-                  variant="outline"
-                  disabled={locked}
-                  onClick={() => setOpen(false)}
-                >
-                  {t.common.cancel}
-                </Button>
-              )}
+              {review && canStart
+                ? button("changes", copy.send, false, true)
+                : null}
+              <Button
+                className="flex-auto md:flex-none"
+                variant="outline"
+                disabled={locked}
+                onClick={() => {
+                  setReason("");
+                  setInvalid("");
+                  setOpen(false);
+                }}
+              >
+                {t.common.cancel}
+              </Button>
               {review
                 ? button(
                     "changes",
@@ -478,7 +487,10 @@ export function AssignmentResponseForm({
       {label}
     </label>
   );
-  const bad = !!invalid && !open;
+  const bad =
+    !open && (textOverflow || (!!invalid && invalid !== copy.tooLong));
+  const badNote =
+    note.length > 4096 || (!textOverflow && invalid === copy.tooLong);
   return (
     <div className="space-y-3">
       {(decision || choices.length > 0) && (
@@ -520,10 +532,9 @@ export function AssignmentResponseForm({
             placeholder={decision ? copy.write : undefined}
             ref={field}
             className={input}
-            maxLength={4096}
             disabled={locked}
             value={text}
-            aria-invalid={bad && invalid !== copy.tooLong}
+            aria-invalid={bad}
             aria-describedby={bad ? id + "error" : undefined}
             onChange={(e) => {
               setText(e.target.value);
@@ -547,11 +558,8 @@ export function AssignmentResponseForm({
             rows={2}
             ref={noteField}
             disabled={locked}
-            maxLength={4096}
-            aria-invalid={invalid === copy.tooLong}
-            aria-describedby={
-              invalid === copy.tooLong ? id + "error" : undefined
-            }
+            aria-invalid={badNote}
+            aria-describedby={badNote ? id + "error" : undefined}
             value={note}
             onChange={(e) => {
               setNote(e.target.value);
