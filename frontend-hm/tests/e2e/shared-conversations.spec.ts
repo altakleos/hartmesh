@@ -1858,3 +1858,308 @@ test("removing a copy returns to the next row and leaves a dated byline @phone",
     ),
   ).toBeVisible();
 });
+
+test("show a shared folder only when it includes independent files @phone", async ({
+  page,
+}) => {
+  await setup(page);
+  const directory = {
+    name: "Conversations",
+    path: "Conversations",
+    kind: "directory",
+  };
+  await page.route("**/api/file-browser/v1/shared/folder?**", (r) =>
+    r.fulfill({ json: { files: [directory], truncated: false } }),
+  );
+  const files = [collected("Conversations/Stock/files/table.csv", true)];
+  await page.route("**/api/shared", (r) =>
+    r.fulfill({ json: { files, count: files.length, truncated: false } }),
+  );
+  await page.goto("/workspace/files?tab=shared");
+  await expect(
+    page.getByRole("link", { name: /^Shared conversations/ }),
+  ).toBeVisible();
+  const empty = page.getByText("No file is shared yet.");
+  await expect(empty).toBeVisible();
+  const folder = page.locator('[data-file-control="Conversations"]');
+  await expect(folder).toHaveCount(0);
+  files.push(collected("Conversations/plan.txt", false));
+  await page.reload();
+  await expect(folder).toBeVisible();
+  await expect(empty).toHaveCount(0);
+});
+
+test("a long conversation keeps a failed continuation and duplicate names clear @phone", async ({
+  page,
+}) => {
+  await setup(page);
+  const path = "**/api/shared-conversations/" + publication;
+  const files = ["East", "West"].map((part, index) => ({
+    ...member,
+    path: "files/" + part + "/report.pdf",
+    publication_id: String(2 + index).repeat(32),
+    shared_path: "Conversations/April/files/" + part + "/report.pdf",
+  }));
+  await page.route(path, (r) =>
+    r.fulfill({
+      json: {
+        ...snapshot,
+        with: null,
+        files,
+        messages: Array.from({ length: 12 }, (_, i) => ({
+          type: i % 2 ? "ai" : "human",
+          content:
+            "Inventory numbers for this section of the warehouse. ".repeat(5),
+        })),
+      },
+    }),
+  );
+  await page.route(path + "/continue", (r) =>
+    r.fulfill({ status: 503, json: { detail: { code: "shared-busy" } } }),
+  );
+  await page.goto("/workspace/files/conversations/" + publication);
+  const controls = page.getByRole("button", { name: "Continue with HartMesh" });
+  await expect(controls).toHaveCount(2);
+  await controls
+    .last()
+    .evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await pressControl(page, controls.last());
+  const refusal = page.locator('article [role="alert"]');
+  await expect(refusal).toHaveText(/Company shared is busy/);
+  await expect(refusal).toBeInViewport({ ratio: 1 });
+  await expect(controls.last()).toBeInViewport();
+  for (const label of ["East/report.pdf", "West/report.pdf"])
+    await expect(
+      page.getByRole("link", { name: new RegExp(label) }),
+    ).toBeVisible();
+});
+
+for (const interrupted of [false, true])
+  test(`Back restores the loaded shared pages, scroll and focused row (retry ${interrupted}) @phone`, async ({
+    page,
+  }) => {
+    await setup(page);
+    const rows = Array.from({ length: 240 }, (_, index) => ({
+      ...summary,
+      title: "Restock " + index,
+      publication_id: index.toString(16).padStart(32, "0"),
+    }));
+    let offline = false;
+    const current = rows[149]!;
+    await page.route(/\/api\/shared-conversations(\?.*)?$/, (r) => {
+      const before = new URL(r.request().url()).searchParams.get("before");
+      if (offline)
+        return r.fulfill({ status: 503, json: { detail: "offline" } });
+      const start = before
+        ? rows.findIndex((row) => row.publication_id === before) + 1
+        : 0;
+      const conversations = rows.slice(start, start + 100);
+      const truncated = start + 100 < rows.length;
+      return r.fulfill({
+        json: {
+          conversations,
+          truncated,
+          next_before: truncated ? conversations.at(-1)!.publication_id : null,
+        },
+      });
+    });
+    await page.route(
+      "**/api/shared-conversations/" + current.publication_id,
+      (r) => r.fulfill({ json: { ...snapshot, ...current } }),
+    );
+    await page.goto("/workspace/files/conversations");
+    await page
+      .getByRole("button", { name: "Load more conversations" })
+      .evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await pressControl(
+      page,
+      page.getByRole("button", { name: "Load more conversations" }),
+    );
+    const links = page.locator("a[data-snapshot]");
+    await expect(links).toHaveCount(200);
+    const row = links.nth(149);
+    await row.evaluate((el) => {
+      el.scrollIntoView({ block: "center" });
+      el.focus({ preventScroll: true });
+    });
+    const offset = () =>
+      row.evaluate((el) => el.closest('[role="tabpanel"]')!.scrollTop);
+    const before = await offset();
+    expect(before).toBeGreaterThan(0);
+    await page.keyboard.press("Enter");
+    await expect(
+      page.getByRole("heading", { level: 1, name: current.title }),
+    ).toBeVisible();
+    offline = interrupted;
+    await page.goBack();
+    if (interrupted) {
+      const retry = page.getByRole("button", { name: "Try again" });
+      await expect(retry).toBeVisible();
+      offline = false;
+      await pressControl(page, retry);
+    }
+    await expect(links).toHaveCount(200);
+    await expect(row).toBeFocused();
+    await expect.poll(offset).toBe(before);
+  });
+
+for (const replace of [false, true, "partial"] as const)
+  test(`stopping clears the sharing confirmation and its undo action (replacement ${replace}) @phone`, async ({
+    page,
+  }) => {
+    await setup(page);
+    let live = false;
+    const newer = "4".repeat(32);
+    const intermediate = "5".repeat(32);
+    let id = publication;
+    await page.route("**/api/shared-conversations/mine?thread_id=*", (r) =>
+      r.fulfill({
+        json: {
+          conversations: live
+            ? [
+                {
+                  thread_id: MOCK_THREAD_ID,
+                  publication_id: id,
+                  published_at: summary.published_at,
+                  current: !replace || id === newer,
+                  can_remove: true,
+                },
+              ]
+            : [],
+        },
+      }),
+    );
+    await page.route("**/api/shared-conversations/draft?**", (r) =>
+      r.fulfill({
+        json: {
+          title: summary.title,
+          snapshot: "b".repeat(64),
+          message_count: 2,
+          files: [{ ...member, path: "files/stock.md", size: 1000 }],
+          already_shared: live && !replace,
+          replaces:
+            live && replace
+              ? {
+                  publication_id: id,
+                  published_at: summary.published_at,
+                }
+              : undefined,
+          publication_id: live && !replace ? id : null,
+        },
+      }),
+    );
+    await page.route("**/api/shared-conversations", (r) => {
+      if (live)
+        id = replace === "partial" && id === publication ? intermediate : newer;
+      live = true;
+      return r.fulfill({
+        status: 201,
+        json: {
+          publication_id: id,
+          already_shared: false,
+          created_publication_ids: [id],
+          earlier_copy_kept: id === intermediate,
+          replaced_publication_id: id === newer ? publication : undefined,
+          undo_receipt: id === newer ? null : "e".repeat(64),
+        },
+      });
+    });
+    await page.route(
+      "**/api/shared-conversations/" + (replace ? newer : publication),
+      (r) => {
+        live = false;
+        return r.fulfill({
+          json: { removed_publication_ids: [id], retained: [] },
+        });
+      },
+    );
+    await page.goto("/workspace/chats/" + MOCK_THREAD_ID);
+    await openConversationMenu(page);
+    await pressControl(
+      page,
+      page.getByRole("button", { name: /Share conversation with everyone…/ }),
+    );
+    const dialog = page.getByRole("dialog", {
+      name: "Share conversation with everyone",
+    });
+    await expect(dialog).toContainText("stock.md · 1 KB");
+    await expect(dialog).not.toContainText("files/stock.md");
+    await pressControl(
+      page,
+      dialog.getByRole("button", { name: "Share", exact: true }),
+    );
+    const undo = page.getByRole("button", { name: "Undo", exact: true });
+    await expect(undo).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Open the copy" }),
+    ).toBeVisible();
+    const earlier = page.getByText(
+      "Shared again. The earlier copy could not be removed and is still in Company shared.",
+    );
+    if (replace === "partial") {
+      await openConversationMenu(page);
+      await pressControl(
+        page,
+        page.getByRole("button", {
+          name: /Share the conversation as it is now/,
+        }),
+      );
+      await pressControl(
+        page,
+        dialog.getByRole("button", { name: "Share", exact: true }),
+      );
+      await expect(earlier).toBeVisible();
+      await expect(
+        page.getByRole("link", { name: "Open the copy" }),
+      ).toHaveAttribute(
+        "href",
+        "/workspace/files/conversations/" + intermediate,
+      );
+    }
+    if (replace) {
+      await openConversationMenu(page);
+      await pressControl(
+        page,
+        page.getByRole("button", {
+          name: /Share the conversation as it is now/,
+        }),
+      );
+      await pressControl(
+        page,
+        dialog.getByRole("button", { name: "Share", exact: true }),
+      );
+      await expect(
+        page.getByRole("link", { name: "Open the copy" }),
+      ).toHaveAttribute("href", "/workspace/files/conversations/" + newer);
+      await expect(undo).toHaveCount(0);
+      await expect(earlier).toHaveCount(0);
+    }
+    await openConversationMenu(page);
+    await pressControl(
+      page,
+      page.getByRole("button", { name: /^Stop sharing this conversation/ }),
+    );
+    const confirm = page.getByRole("alertdialog");
+    for (const button of await confirm.getByRole("button").all()) {
+      await expect(button).toBeInViewport({ ratio: 1 });
+      expect(await button.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(
+        true,
+      );
+    }
+    await pressControl(
+      page,
+      confirm.getByRole("button", {
+        name: "Stop sharing this conversation",
+        exact: true,
+      }),
+    );
+    await expect(
+      page
+        .getByText("No longer shared. Nobody else can open the copy now.")
+        .first(),
+    ).toBeVisible();
+    await expect(undo).toHaveCount(0);
+    await expect(
+      page.getByText(/Shared with everyone at the company, in Company shared/),
+    ).toHaveCount(0);
+  });

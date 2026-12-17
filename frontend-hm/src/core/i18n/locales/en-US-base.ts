@@ -981,6 +981,8 @@ export function createEnUS(product: string): Translations {
         readerEmpty: (person) => `${person} has not added a file yet.`,
         by: (person) => `Saved by ${person}`,
         made: (name) => `Made by ${name}`,
+        madeAudience: (name, day) =>
+          `Everyone ${name} is shared with can open this file. Made by ${name} · ${day}`,
         audience: (name, person, day) =>
           `Everyone ${name} is shared with can open this file. Saved by ${person} on ${day}.`,
         copyToConversation: "Copy to a conversation…",
@@ -2628,6 +2630,8 @@ export function createEnUS(product: string): Translations {
       message: "Message",
       placeholder: "Type your message",
       attach: "Attach",
+      attachmentLimit: (count) =>
+        `${count} ${count === 1 ? "file" : "files"} is the most for one message.`,
       attachTitle: "Attach a file",
       device: "Choose a file or take a photo",
       speak: "Speak your message",

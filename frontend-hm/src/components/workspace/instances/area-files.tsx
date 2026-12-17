@@ -11,6 +11,7 @@ import {
   DialogFooter,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { closeWorkspaceDialogThen } from "@/components/ui/dialog-history";
 import { formatArtifactBytes } from "@/components/workspace/artifacts/artifact-file-preview";
 import { WorkspaceFileDetail } from "@/components/workspace/file-browser/workspace-file-detail";
 import {
@@ -48,6 +49,7 @@ import {
   WaitingForChange,
 } from "./file-recovery-notice";
 import { AgentFileRefusal } from "./file-refusal";
+import { enterFileView, coverWorkspace } from "./file-view";
 import { SaveToLibraryButton } from "./save-to-library";
 
 type Synth = Pick<SynthView, "id" | "name" | "status" | "sharing" | "access">;
@@ -193,12 +195,10 @@ export function AreaFiles({
     const url = new URL(location.href);
     if (file) {
       url.searchParams.set("file", file);
-      history.pushState({}, "", url);
     } else {
       url.searchParams.delete("file");
-      history.replaceState({}, "", url);
     }
-    setSelected(file);
+    if (enterFileView(url, "file", !!file)) setSelected(file);
   }
   return (
     <section className="space-y-3">
@@ -320,7 +320,10 @@ export function AreaFiles({
             })}
           </ul>
           {opened && (
-            <div className="bg-background flex min-w-0 flex-col max-lg:fixed max-lg:inset-0 max-lg:z-40 lg:sticky lg:top-0 lg:h-[calc(100dvh-10rem)] lg:border-l">
+            <div
+              ref={coverWorkspace}
+              className="bg-background flex min-w-0 flex-col max-lg:fixed max-lg:inset-0 max-lg:z-40 lg:sticky lg:top-0 lg:h-[calc(100dvh-10rem)] lg:border-l"
+            >
               <Button
                 variant="ghost"
                 className="justify-start lg:hidden"
@@ -450,8 +453,7 @@ function AreaRow({
       await awaitAbortable(work(signal), signal);
       signal.throwIfAborted();
       operation.current.settle();
-      setRemoving(false);
-      changed();
+      closeWorkspaceDialogThen(() => setRemoving(false), changed);
     } catch (failure) {
       if (signal.aborted) return;
       operation.current.settle(failure);
@@ -575,9 +577,10 @@ function AreaRow({
                 className="text-destructive mt-2"
                 disabled={!removable || busy}
                 onClick={() => {
-                  done();
-                  setError(undefined);
-                  setRemoving(true);
+                  closeWorkspaceDialogThen(done, () => {
+                    setError(undefined);
+                    setRemoving(true);
+                  });
                 }}
               >
                 {t.synths.library.remove}

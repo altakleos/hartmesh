@@ -6,6 +6,8 @@ import type { useConversationAttachments } from "@/core/agent-instances/conversa
 import type { RefusalReader } from "@/core/agent-instances/refusals";
 import { useI18n } from "@/core/i18n/hooks";
 
+import { AttachmentName } from "../attachment-name";
+
 export function ConversationAttachmentChips({
   reader,
   files,
@@ -33,14 +35,15 @@ export function ConversationAttachmentChips({
         <article
           data-theme-part="chip"
           key={file.path}
-          className="space-y-2 rounded border p-3"
+          className="max-w-full min-w-0 space-y-2 rounded border p-3"
         >
-          <p>{file.filename}</p>
+          <AttachmentName name={file.filename} />
           <p role="status">{t.inputBox.agentFile.saved}</p>
           <Button
             type="button"
             variant="outline"
             aria-label={t.composer.remove(file.filename)}
+            data-remove-attachment=""
             onClick={() => files.removeRestored(file.path)}
           >
             {t.agentInstances.remove}

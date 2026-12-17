@@ -344,7 +344,13 @@ function ActiveSnapshot({
   const keepCopies = row.with
     ? w.copies + " " + w.agentCopies(row.with.name)
     : w.copies;
-  const onContinue = async () => {
+  const [atEnd, setAtEnd] = useState(false);
+  const errorLine = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (failure) errorLine.current?.scrollIntoView({ block: "nearest" });
+  }, [failure]);
+  const onContinue = async (lower = false) => {
+    setAtEnd(lower);
     if (!answerer || pending) return;
     const target = continueTarget(answerer);
     const signal = capture();
@@ -445,12 +451,15 @@ function ActiveSnapshot({
     }
   };
   const remove = async () => {
+    setAtEnd(false);
     const signal = capture();
     setPending(true);
     setFailure(null);
     try {
       const result = await removeSnapshot(row.publication_id, signal);
       if (signal.aborted) return;
+      toast.dismiss("shared-copy-" + row.publication_id);
+      lifetime.toasts.delete("shared-copy-" + row.publication_id);
       client.setQueryData(retainedSharedFilesKey(scope), result.retained);
       client.setQueryData(["removed-snapshot", scope], {
         index:
@@ -529,19 +538,34 @@ function ActiveSnapshot({
       : answerer?.kind === "agent" && available
         ? w.intoHome(answerer.name, available)
         : words.readerContinue;
-  const next = canContinue && answerer && (
-    <div className="space-y-2">
-      <Button
-        className="h-auto max-w-full wrap-anywhere whitespace-normal"
-        disabled={pending}
-        onClick={() => void onContinue()}
-      >
-        <SquarePen aria-hidden />
-        {label}
-      </Button>
-      <p className="text-muted-foreground text-xs">{hint}</p>
-    </div>
+  const warning = failure && (
+    <p
+      ref={errorLine}
+      role="alert"
+      className={
+        "flex items-start gap-2 rounded-lg p-3 text-sm " +
+        (failure === w.changedAnswerer ? "bg-warn-bg" : "bg-bad-bg")
+      }
+    >
+      <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
+      {failure}
+    </p>
   );
+  const next = (lower: boolean) =>
+    canContinue &&
+    answerer && (
+      <div className="space-y-2">
+        <Button
+          className="h-auto max-w-full wrap-anywhere whitespace-normal"
+          disabled={pending}
+          onClick={() => void onContinue(lower)}
+        >
+          <SquarePen aria-hidden />
+          {label}
+        </Button>
+        <p className="text-muted-foreground text-xs">{hint}</p>
+      </div>
+    );
   const more = viewer.own || viewer.admin;
   const menuActions = more && (
     <Dialog
@@ -719,19 +743,8 @@ function ActiveSnapshot({
                 )}
               </p>
             </header>
-            {failure && (
-              <p
-                role="alert"
-                className={
-                  "flex items-start gap-2 rounded-lg p-3 text-sm " +
-                  (failure === w.changedAnswerer ? "bg-warn-bg" : "bg-bad-bg")
-                }
-              >
-                <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
-                {failure}
-              </p>
-            )}
-            {next}
+            {!atEnd && warning}
+            {next(false)}
             <ol className="divide-y border-y">
               {row.messages.map((m, i) => (
                 <li key={i} className="min-w-0 space-y-2 py-4">
@@ -754,7 +767,12 @@ function ActiveSnapshot({
                 </li>
               ))}
             </ol>
-            {row.messages.length > 3 && next}
+            {row.messages.length > 3 && (
+              <>
+                {atEnd && warning}
+                {next(true)}
+              </>
+            )}
             {row.files.length > 0 && (
               <section>
                 <h2
@@ -769,6 +787,13 @@ function ActiveSnapshot({
                 <ul className="divide-y border-y">
                   {row.files.map((file) => {
                     const name = file.path.split("/").at(-1) ?? file.path;
+                    const sameName = row.files.some(
+                      (other) =>
+                        other !== file && other.path.split("/").at(-1) === name,
+                    );
+                    const displayName = sameName
+                      ? file.path.replace(/^files\//, "")
+                      : name;
                     const live =
                       file.available && file.publication_id && file.shared_path;
                     const body = (
@@ -781,7 +806,7 @@ function ActiveSnapshot({
                           {getFileIcon(name, "size-4")}
                         </span>
                         <span className="min-w-0 font-semibold">
-                          <span>{name}</span>
+                          <span className="wrap-anywhere">{displayName}</span>
                           <span className="text-muted-foreground block text-xs font-normal">
                             {live
                               ? words.kinds[fileKind(name)] +

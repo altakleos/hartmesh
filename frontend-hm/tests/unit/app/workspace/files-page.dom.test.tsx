@@ -1126,7 +1126,7 @@ describe("FilesPage", () => {
       "Nobody at the company will be able to open it in Company shared, and synths will no longer find it.",
     );
     expect(
-      within(question).getByText("Your own copy stays in My files."),
+      within(question).getByText("Your own files do not change."),
     ).toBeTruthy();
     expect(document.activeElement).toBe(
       within(question).getByRole("button", { name: "Cancel" }),

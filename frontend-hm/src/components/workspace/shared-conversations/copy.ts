@@ -22,7 +22,7 @@ export function useSnapshotCopy() {
     loading: t.common.loading,
     download: t.files.download,
     audience: zh
-      ? "公司全体人员都可以阅读此副本及其文件。副本会放入“公司共享”的“已分享的对话”中。"
+      ? "公司全体人员都可以阅读此副本及其文件。副本会放入“公司共享”的“共享对话”中。"
       : "Everyone at the company can read this copy and its files. It goes to Company shared, under Shared conversations.",
     freeze: zh
       ? `副本包含当前可见的消息和${product}返回的文件，不包含后续消息、${product}执行的步骤及未返回的附件。`
@@ -35,9 +35,7 @@ export function useSnapshotCopy() {
     earlierCopyKept: zh
       ? "已再次分享。无法移除先前的副本，它仍在公司共享中。"
       : "Shared again. The earlier copy could not be removed and is still in Company shared.",
-    openSharedConversations: zh
-      ? "打开已分享的对话"
-      : "Open Shared conversations",
+    openSharedConversations: zh ? "打开共享对话" : "Open Shared conversations",
     count: (n: number) =>
       zh ? `${n} 条消息` : `${n} ${n === 1 ? "message" : "messages"}`,
     already: zh ? "此版本已分享。" : "This version is already shared.",

@@ -1,10 +1,24 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Locator,
+  type Page,
+  type Route,
+} from "@playwright/test";
 
 import {
   handleRunStream,
   isSkillsCollection,
   mockLangGraphAPI,
 } from "./utils/mock-api";
+
+async function expectDeviceFile(form: Locator, name: string) {
+  const chip = form.locator("[data-device-attachment]");
+  await expect(chip.getByText(name, { exact: true })).toBeVisible();
+  const label = form.getByTitle(name, { exact: true });
+  await expect(label).toBeVisible();
+  await expect(label).toHaveText(name);
+}
 
 async function openLiveComposer(page: Page) {
   await page.goto("/workspace/chats/new");
@@ -1242,8 +1256,8 @@ test.describe("Chat workspace", () => {
     const promptForm = page.locator("form").filter({
       has: page.locator('textarea[name="message"]'),
     });
-    await expect(promptForm.getByText("first.txt")).toBeVisible();
-    await expect(promptForm.getByText("second.txt")).toBeVisible();
+    await expectDeviceFile(promptForm, "first.txt");
+    await expectDeviceFile(promptForm, "second.txt");
     await expect(promptForm.getByText("over-total.txt")).toBeHidden();
     await expect(
       page
@@ -1300,13 +1314,13 @@ test.describe("Chat workspace", () => {
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
       buffer: Buffer.from("fake docx"),
     });
-    await expect(promptForm.getByText("report.docx")).toBeVisible();
+    await expectDeviceFile(promptForm, "report.docx");
 
     await textarea.fill("Summarize this document");
     await textarea.press("Enter");
 
     await uploadStartedPromise;
-    await expect(promptForm.getByText("report.docx")).toBeVisible();
+    await expectDeviceFile(promptForm, "report.docx");
 
     releaseUpload();
     await expect(page.getByText("Hello from DeerFlow!")).toBeVisible({

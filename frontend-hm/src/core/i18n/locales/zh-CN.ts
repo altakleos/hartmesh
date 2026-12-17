@@ -924,6 +924,8 @@ export function createZhCN(product: string): Translations {
         readerEmpty: (person) => `${person} 还没有添加文件。`,
         by: (person) => `由${person}保存`,
         made: (name) => `由 ${name} 制作`,
+        madeAudience: (name, day) =>
+          `所有获分享 ${name} 的人都能打开此文件。由 ${name} 制作 · ${day}`,
         audience: (name, person, day) =>
           `所有获分享 ${name} 的人都能打开此文件。${person}于${day}保存。`,
         copyToConversation: "复制到对话…",
@@ -2402,6 +2404,7 @@ export function createZhCN(product: string): Translations {
       message: "消息",
       placeholder: "输入消息",
       attach: "附件",
+      attachmentLimit: (count) => `每条消息最多可附加 ${count} 个文件。`,
       attachTitle: "添加文件",
       device: "选择文件或拍照",
       speak: "说出你的消息",
@@ -2489,7 +2492,7 @@ export function createZhCN(product: string): Translations {
       openSharedCopy: "打开副本",
       shareAgain: "分享对话的当前版本…",
       replacesSharedCopy: (asOf) => `替换${asOf}分享的副本`,
-      shared: "已与公司全体人员分享，位于“公司共享”的“已分享的对话”中。",
+      shared: "已与公司全体人员分享，位于“公司共享”的“共享对话”中。",
       unshared: "已停止分享。其他人无法再打开此副本。",
       outside: "要发给公司外部人员，请使用此对话菜单中的“下载此对话”。",
       peopleControl: (n) => `此对话中的人员：${n} 人`,
@@ -4133,7 +4136,7 @@ export const workspaceFilesZhCN: typeof workspaceFilesEnUS = {
   removeFailed: (name: string) => `无法从公司共享移除“${name}”。请重试。`,
   removeImpact:
     "公司中的所有人都无法再从公司共享打开此文件，Synth 也无法再找到它。",
-  ownCopyStays: "你自己的副本仍保留在我的文件中。",
+  ownCopyStays: "你自己的文件不会改变。",
   noOwnCopiesChange: "所有人的个人文件都不会更改。",
   youSharedOn: (day: string) => `你于 ${day} 共享了此文件。`,
   downloading: (name: string) => `正在下载 ${name}…`,

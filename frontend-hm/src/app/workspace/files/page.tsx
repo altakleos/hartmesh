@@ -817,16 +817,37 @@ function SharedFiles({
     sharing.can("read") && !!data && !error && storage.state !== "unavailable";
   const snapshots = useSnapshotList(canReadSnapshots, sharing.scope);
   const fold = canReadSnapshots && !snapshots.isError && !!snapshots.data;
+  // The direct folder response describes immediate children only. Hide a
+  // directory only when the complete flat list proves every descendant
+  // belongs to a conversation. An incomplete or failed read proves nothing.
+  const verifyFolders =
+    fold &&
+    !!data?.directories?.length &&
+    !!snapshots.data?.conversations.length;
+  const inventory = useSharedFiles(undefined, verifyFolders);
+  const complete =
+    verifyFolders && inventory.isSuccess && inventory.data.truncated === false
+      ? inventory.data.files
+      : undefined;
   const loadedFiles = useMemo(
     () => ordinarySharedRows(data?.files ?? EMPTY_FILES, fold),
     [data?.files, fold],
   );
   const rows = useMemo<(BrowserRow & Partial<SharedFileInfo>)[]>(
     () => [
-      ...(data?.directories ?? []),
+      ...(data?.directories ?? []).filter((directory) => {
+        if (!complete) return true;
+        let marked = false;
+        for (const entry of complete) {
+          if (!entry.path.startsWith(directory.path + "/")) continue;
+          if (!entry.snapshot_publication_id) return true;
+          marked = true;
+        }
+        return !marked;
+      }),
       ...loadedFiles.map((file) => ({ ...file, kind: "file" as const })),
     ],
-    [data?.directories, loadedFiles],
+    [data?.directories, loadedFiles, complete],
   );
   const browserWords = useBrowserCopy();
   const notice = fileAreaNotice(storage, error, "shared");
@@ -847,6 +868,7 @@ function SharedFiles({
     loadedFiles.map((row) => [row.path, row] as const),
   );
   const recordedName = usePersonName(file?.published_by_id ?? "", true);
+  const sentenceName = usePersonName(file?.published_by_id ?? "", "sentence");
   const publisher = (path: string) => {
     const row = publisherByPath.get(path);
     if (!row || row.published_by_id !== undefined) return undefined;
@@ -1025,7 +1047,12 @@ function SharedFiles({
                   <>
                     {ownFile
                       ? copy.youSharedOn(questionDay)
-                      : copy.sharedByOn(fileOwner, questionDay)}{" "}
+                      : copy.sharedByOn(
+                          file?.published_by_id
+                            ? (sentenceName ?? fileOwner)
+                            : fileOwner,
+                          questionDay,
+                        )}{" "}
                   </>
                 )}
                 {copy.removeImpact}
@@ -1070,7 +1097,10 @@ function SharedFiles({
             limit={data?.truncated ? data.count : null}
             loading={
               loading ||
-              (canReadSnapshots && rows.length === 0 && snapshots.isPending)
+              (canReadSnapshots &&
+                snapshots.isPending &&
+                (rows.length === 0 || !!data?.directories?.length)) ||
+              (verifyFolders && inventory.isPending)
             }
             missing={
               !!data &&
