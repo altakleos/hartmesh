@@ -4426,6 +4426,9 @@ export function useInfiniteThreads(params = recentThreadsParams) {
 
       const { signal } = context;
       const status = recentChatReadStatus(queryClient, pageParam !== 0);
+      const deadline = setTimeout(() => {
+        if (!signal.aborted) status.setFailed(true);
+      }, 10000);
       // An HTTP failure can be hidden inside the SDK's existing retry cycle.
       const stopObserving = observeThreadSearchFailure(signal, () =>
         status.setFailed(true),
@@ -4441,6 +4444,7 @@ export function useInfiniteThreads(params = recentThreadsParams) {
         if (!signal.aborted) status.setFailed(false);
         return page;
       } finally {
+        clearTimeout(deadline);
         stopObserving();
       }
     },

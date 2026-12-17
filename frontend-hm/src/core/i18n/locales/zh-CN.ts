@@ -2533,6 +2533,7 @@ export function createZhCN(product: string): Translations {
       renameChatFailed: "无法重命名此对话。请重试。",
       savingName: "正在保存…",
       pinnedChat: "已置顶",
+      taskCheckFailed: "无法检查定时任务。请关闭此提示后重试。",
       taskWarning: (count) =>
         count === 1
           ? "有一个定时任务在此对话中回复。删除对话后，你需要编辑该任务并选择回复位置，任务才能继续执行。"

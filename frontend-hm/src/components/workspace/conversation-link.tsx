@@ -56,7 +56,7 @@ export function ConversationLink({
   layout?: ComponentProps<"li">;
   onOptions?: OpenChatOptions;
 }) {
-  const remember = useContext(ChatListNavigation);
+  const { remember } = useContext(ChatListNavigation);
   const { t, locale } = useI18n();
   const day = entry.updatedAt
     ? dayOf(entry.updatedAt, locale, t.chats.today, t.chats.yesterday)

@@ -2132,6 +2132,7 @@ export interface Translations {
     renameChatFailed: string;
     savingName: string;
     pinnedChat: string;
+    taskCheckFailed: string;
     taskWarning: (count: number) => string;
     deleteChatHint: string;
     sharedWithEveryone: string;

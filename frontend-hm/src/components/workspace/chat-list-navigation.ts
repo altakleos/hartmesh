@@ -1,10 +1,66 @@
-import { createContext, useLayoutEffect, useRef, useState } from "react";
+import {
+  useContext,
+  useEffect,
+  type RefObject,
+  createContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { useAuth } from "@/core/auth/AuthProvider";
 
-export const ChatListNavigation = createContext<(id: string) => void>(
-  () => undefined,
-);
+type Depth = { titles: number; messages: number };
+type Progress = { loaded: Depth; goal?: Depth };
+export const ChatListNavigation = createContext<{
+  remember: (target: string) => void;
+  progress?: RefObject<Progress>;
+}>({ remember: () => undefined });
+
+// Search data is deliberately discarded on leaving the page. Replay only
+// the number of pages the person opened, with newly authorized cursors.
+export function useSearchDepth(
+  section: keyof Depth,
+  search: {
+    data?: { pages: unknown[] };
+    hasNextPage: boolean;
+    isError: boolean;
+    isFetching: boolean;
+    fetchNextPage: () => Promise<unknown>;
+  },
+) {
+  const { progress } = useContext(ChatListNavigation);
+  const count = search.data?.pages.length ?? 0;
+  const { hasNextPage, isError, isFetching, fetchNextPage } = search;
+  useLayoutEffect(() => {
+    if (!progress) return;
+    const state = progress.current;
+    state.loaded[section] = count;
+    if (isError || (!hasNextPage && count)) {
+      if (state.goal) state.goal[section] = count;
+    }
+    return () => {
+      state.loaded[section] = 0;
+    };
+  }, [count, progress, section, hasNextPage, isError]);
+  useEffect(() => {
+    if (
+      !isError &&
+      !isFetching &&
+      hasNextPage &&
+      count < (progress?.current.goal?.[section] ?? 0)
+    )
+      void fetchNextPage();
+  }, [
+    isError,
+    isFetching,
+    hasNextPage,
+    count,
+    progress,
+    section,
+    fetchNextPage,
+  ]);
+}
 
 type Place = {
   scope: string;
@@ -12,6 +68,7 @@ type Place = {
   top: number;
   target: string;
   sizes?: number[];
+  depth: Depth;
 };
 
 export function useChatListNavigation() {
@@ -20,6 +77,7 @@ export function useChatListNavigation() {
   const [search, setSearch] = useState("");
   const readSizes = useRef<(() => number[]) | null>(null);
   const [initialSizes, setInitialSizes] = useState<number[]>();
+  const progress = useRef<Progress>({ loaded: { titles: 0, messages: 0 } });
   const scrollArea = useRef<HTMLDivElement>(null);
   const viewport = () =>
     scrollArea.current?.querySelector<HTMLElement>(
@@ -32,6 +90,7 @@ export function useChatListNavigation() {
       search,
       top,
       target,
+      depth: { ...progress.current.loaded },
       sizes: readSizes.current?.(),
     };
     window.history.replaceState(
@@ -49,6 +108,8 @@ export function useChatListNavigation() {
       !Number.isFinite(saved.top)
     )
       return;
+    const state = progress.current;
+    state.goal = { ...saved.depth };
     setSearch(saved.search);
     setInitialSizes(saved.sizes);
     // Results arrive asynchronously and the virtual list mounts just the rows
@@ -56,6 +117,7 @@ export function useChatListNavigation() {
     const observer = new MutationObserver(restore);
     let frame: number;
     function stop() {
+      state.goal = undefined;
       cancelAnimationFrame(frame);
       observer.disconnect();
       window.removeEventListener("pointerdown", stop, true);
@@ -66,6 +128,9 @@ export function useChatListNavigation() {
       if (
         !area ||
         !saved ||
+        !state.goal ||
+        state.loaded.titles < state.goal.titles ||
+        state.loaded.messages < state.goal.messages ||
         area.querySelector<HTMLInputElement>('input[type="search"]')?.value !==
           saved.search
       )
@@ -80,6 +145,10 @@ export function useChatListNavigation() {
         if (!row.isConnected) return;
         area.scrollTop = saved.top;
         row.focus({ preventScroll: true });
+        const rect = row.getBoundingClientRect(),
+          bounds = area.getBoundingClientRect();
+        if (rect.bottom <= bounds.top || rect.top >= bounds.bottom)
+          row.scrollIntoView({ block: "nearest" });
         stop();
       });
     }
@@ -95,5 +164,12 @@ export function useChatListNavigation() {
     frame = requestAnimationFrame(restore);
     return stop;
   }, [scope]);
-  return { search, setSearch, remember, scrollArea, readSizes, initialSizes };
+  return {
+    search,
+    setSearch,
+    navigation: { remember, progress },
+    scrollArea,
+    readSizes,
+    initialSizes,
+  };
 }

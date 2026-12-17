@@ -80,7 +80,7 @@ function LiveChatList() {
   const feature = useFeatures((data) => data.message_search === true);
   return (
     <ChatList
-      destinations={destinations}
+      destinations={destinations.counts}
       messageSearch={feature.data === true && !feature.isError}
     />
   );
@@ -110,7 +110,7 @@ function ChatList({
   );
   const { threads } = threadListModel;
   const hasNoChats = !isPending && !isError && threads.length === 0;
-  const { search, setSearch, remember, scrollArea, readSizes, initialSizes } =
+  const { search, setSearch, navigation, scrollArea, readSizes, initialSizes } =
     useChatListNavigation();
   const client = useQueryClient();
   const first = useRecentChatReadStatus();
@@ -274,7 +274,7 @@ function ChatList({
           {newChat}
         </Button>
       </header>
-      <ChatListNavigation.Provider value={remember}>
+      <ChatListNavigation.Provider value={navigation}>
         <ScrollArea ref={scrollArea} className="min-h-0 flex-1">
           <div className="mx-auto w-full max-w-[44rem] min-w-0 px-4 pt-[26px] pb-4 [contain:inline-size] min-[1024px]:pt-[34px]">
             {(!hasNoChats || isSearching) && (
@@ -293,7 +293,8 @@ function ChatList({
                   value={search}
                   onChange={(event) => {
                     setSearch(event.target.value);
-                    setEmptyMessages(null);
+                    if (event.target.value.trim() !== query)
+                      setEmptyMessages(null);
                     setUnavailableQuery(null);
                   }}
                 />
@@ -419,7 +420,6 @@ function ChatList({
         <ChatListOptions
           entry={{ ...selected, hasSharedCopy: sharedChatIds.has(selected.id) }}
           opener={opener}
-          taskCount={destinations?.get(selected.id) ?? 0}
           close={() => setSelected(null)}
           focusAfterDelete={focusAfterDelete}
         />

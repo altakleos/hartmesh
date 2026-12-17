@@ -2772,6 +2772,8 @@ export function createEnUS(product: string): Translations {
       renameChatFailed: "The chat could not be renamed. Try again.",
       savingName: "Saving…",
       pinnedChat: "Pinned",
+      taskCheckFailed:
+        "Scheduled tasks could not be checked. Close this question and try again.",
       taskWarning: (count) =>
         count === 1
           ? "A scheduled task answers in this chat. When the chat is deleted, the task cannot run until you edit it and choose where it answers."

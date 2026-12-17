@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { mockLangGraphAPI } from "./utils/mock-api";
+import { pressControl } from "./utils/pressable-target";
 
 // Issue #3482: the sidebar's "Recent chats" and the /workspace/chats list
 // page used to stop at the first 50 threads with no way to load more.
@@ -220,7 +221,7 @@ test.describe("Thread list infinite scroll (issue #3482)", () => {
       ),
     ).toBe(true);
     expect(contextReads).toBe(0);
-    await hit.click();
+    await pressControl(page, hit);
     const dialog = page.getByRole("dialog", { name: "Message context" });
     await expect(
       dialog.getByText("Which team should know first?"),
@@ -232,13 +233,13 @@ test.describe("Thread list infinite scroll (issue #3482)", () => {
     await expect(page).toHaveURL(/\/workspace\/chats$/);
     await page.keyboard.press("Escape");
     await expect(hit).toBeFocused();
-    await hit.click();
+    await pressControl(page, hit);
     const open = dialog.getByRole("link", { name: "Open conversation" });
     await expect(open).toHaveAttribute(
       "href",
       `/workspace/chats/${thread.thread_id}`,
     );
-    await open.click();
+    await pressControl(page, open);
     await expect(page).toHaveURL(`/workspace/chats/${thread.thread_id}`);
     expect(contextReads).toBe(2);
     await page.goBack();

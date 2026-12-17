@@ -43,7 +43,7 @@ import {
 import { pathOfThread } from "@/core/threads/utils";
 import { formatTimeAgo } from "@/core/utils/datetime";
 
-import { ChatListNavigation } from "./chat-list-navigation";
+import { useSearchDepth, ChatListNavigation } from "./chat-list-navigation";
 
 const POLL_MS = 2000;
 const POLL_WINDOW_MS = 30_000;
@@ -64,7 +64,7 @@ function SpeakerTime({ role, at }: { role: MessageHit["role"]; at: string }) {
 
 function MessageWindow({ hit, close }: { hit: MessageHit; close: () => void }) {
   const router = useRouter();
-  const remember = useContext(ChatListNavigation);
+  const { remember } = useContext(ChatListNavigation);
   const href = pathOfThread(hit.thread_id, {
     agent_name: hit.agent_name ?? undefined,
   });
@@ -209,6 +209,7 @@ export function ConversationMessageResults({
     getNextPageParam: (page, _pages, _previous, used) =>
       page.cursor && !used.includes(page.cursor) ? page.cursor : undefined,
   });
+  useSearchDepth("messages", search);
   const pages = search.data?.pages;
   const last = pages?.at(-1);
   const unavailable =

@@ -26,6 +26,8 @@ import {
   isThreadPinned,
 } from "@/core/threads/utils";
 
+import { useSearchDepth } from "./chat-list-navigation";
+
 const titlePage = z.object({
   items: z.array(
     z.object({
@@ -83,6 +85,7 @@ export function ConversationTitleResults({
     getNextPageParam: (last, _pages, _previous, used) =>
       last.cursor && !used.includes(last.cursor) ? last.cursor : undefined,
   });
+  useSearchDepth("titles", search);
   const pageUnavailable =
     search.isFetchNextPageError &&
     ((search.error instanceof SearchReadError && search.error.status >= 500) ||
