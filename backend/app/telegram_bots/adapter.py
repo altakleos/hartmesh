@@ -2440,11 +2440,14 @@ class TelegramBotChannel(TelegramChannel):
             access_fence = preview_fence
 
             async def check_support_copy():
-                if access_fence is not None:
-                    await access_fence.check()
                 # A rate-limit wait can outlast the owner's administrator role.
                 latest = await self._render_source(current.link, support_source, plain=part.get("plain_fallback", False))
-                if latest != rendered_body or not self._callback_current(current.link) or not self._send_allowed():
+                if latest != rendered_body:
+                    raise DeliveryClaimRetired()
+                # Keep the original policy decision last, after all copy reads.
+                if access_fence is not None:
+                    await access_fence.check()
+                if not self._callback_current(current.link) or not self._send_allowed():
                     raise DeliveryClaimRetired()
 
             preview_fence = LiveRequestFence(check_support_copy)

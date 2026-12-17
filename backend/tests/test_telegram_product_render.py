@@ -268,3 +268,17 @@ async def test_role_change_inside_rate_limit_wait_retires_provider_copy(monkeypa
     assert sent == []
     await TelegramBotChannel.send_part(channel, **claim)
     assert len(sent) == 1 and "Sample Support" not in sent[0] and "administrator" in sent[0]
+
+    if kind == "instance":
+        # The final delivery policy check must still follow the last wording read.
+        async def render_and_pause(*args, **kwargs):
+            result = await TelegramBotChannel._render_source(channel, *args, **kwargs)
+            if channel._render_source.await_count == 2:
+                services.eligibility.return_value = DeliveryEligibility.skip("policy-off")
+            return result
+
+        channel._render_source = AsyncMock(side_effect=render_and_pause)
+        with pytest.raises(DeliveryClaimRetired):
+            await TelegramBotChannel.send_part(channel, **claim)
+        assert channel._render_source.await_count == 2
+        assert len(sent) == 1
