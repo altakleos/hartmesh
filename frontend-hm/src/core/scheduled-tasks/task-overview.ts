@@ -182,6 +182,23 @@ export function scheduleDay(
   }).format(date);
 }
 
+// Engines expose different generations of the same zone identifier. Keep
+// the exact ID the browser supplied for selection and for the saved task.
+const cityNames = [
+  ["Asia", "Kolkata", "Calcutta"],
+  ["Asia", "Kathmandu", "Katmandu"],
+  ["Asia", "Ho Chi Minh", "Saigon"],
+  ["Asia", "Yangon", "Rangoon"],
+  ["Europe", "Kyiv", "Kiev"],
+  ["America", "Nuuk", "Godthab"],
+  ["America", "Atikokan", "Coral Harbour"],
+  ["Africa", "Asmara", "Asmera"],
+  ["Atlantic", "Faroe", "Faeroe"],
+  ["Pacific", "Kanton", "Enderbury"],
+  ["Pacific", "Chuuk", "Truk"],
+  ["Pacific", "Pohnpei", "Ponape"],
+] as const;
+
 export function zonePlace(timeZone: string) {
   const city = timeZone.split("/").at(-1)?.replaceAll("_", " ") ?? timeZone;
   if (!timeZone.includes("/") || timeZone.startsWith("Etc/")) {
@@ -190,7 +207,13 @@ export function zonePlace(timeZone: string) {
       hasCity: false,
     };
   }
-  return { name: city, hasCity: true };
+  const pair = cityNames.find(
+    ([area, current, old]) =>
+      timeZone.startsWith(area + "/") && (city === current || city === old),
+  );
+  return pair
+    ? { name: pair[1], alias: pair[2], hasCity: true }
+    : { name: city, hasCity: true };
 }
 
 const dateForWeekday: Record<Weekday, number> = {

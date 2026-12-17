@@ -29,3 +29,21 @@ test("a missing day in a shorter month is skipped", () => {
     ),
   ).toBe("2026-05-31T09:05:00.000Z");
 });
+
+test.each([
+  ["daily", "2027-03-13T18:00:00Z", "2027-03-14T08:00:00.000Z"],
+  ["hourly", "2027-11-07T06:30:00Z", "2027-11-07T07:00:00.000Z"],
+  ["hourly", "2027-11-07T07:30:00Z", "2027-11-07T08:00:00.000Z"],
+] as const)(
+  "the first %s occurrence follows the clock change after %s",
+  (preset, now, expected) => {
+    expect(
+      nextOccurrence(
+        preset,
+        { hour: 2, minute: preset === "daily" ? 30 : 0 },
+        "America/Chicago",
+        new Date(now),
+      ),
+    ).toBe(expected);
+  },
+);

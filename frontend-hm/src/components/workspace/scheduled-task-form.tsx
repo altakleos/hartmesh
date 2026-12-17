@@ -185,7 +185,8 @@ export function ScheduledTaskForm({
       data-testid={
         editing ? "scheduled-task-edit-form" : "scheduled-task-create-form"
       }
-      onChange={() => {
+      onChange={(event) => {
+        if (!event.currentTarget.contains(event.target)) return;
         lastAttempt.current = attempt;
         setDirty(true);
       }}

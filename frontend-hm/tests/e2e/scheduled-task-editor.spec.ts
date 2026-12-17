@@ -199,3 +199,91 @@ test("missing or refused schedules keep focus at the first field to fix @phone",
   await expect(form.getByText(/server text/)).toHaveCount(0);
   expect(sent).toEqual([]);
 });
+
+for (const choose of [true, false]) {
+  test(`schedule editor leaves after ${choose ? "choosing a zone" : "searching without a choice"} @phone`, async ({
+    page,
+  }) => {
+    const { form, button } = await open(page);
+    await button("Change the time zone").click();
+    await page.getByLabel("Find a city").fill("den");
+    if (choose) {
+      await button("Denver").click();
+      await expect(form.getByText("Times are in Denver time.")).toBeVisible();
+    } else await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await button("Cancel").click();
+    if (choose) await button("Leave").click();
+    await expect(page).toHaveURL(new RegExp(list + "$"));
+    await expect(form).toHaveCount(0);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+}
+
+test.describe("schedule editor city aliases", () => {
+  test.use({ timezoneId: "Asia/Kolkata" });
+  test("schedule editor finds a city under both names @phone", async ({
+    page,
+  }) => {
+    const { form, button } = await open(page);
+    await expect(form.getByTestId("schedule-timezone")).toHaveText(
+      "Times are in Kolkata time.",
+    );
+    await button("Change the time zone").click();
+    const sheet = page.getByRole("dialog");
+    for (const [current, old] of [
+      ["Kolkata", "Calcutta"],
+      ["Kyiv", "Kiev"],
+      ["Ho Chi Minh", "Saigon"],
+      ["Kathmandu", "Katmandu"],
+      ["Yangon", "Rangoon"],
+    ] as const) {
+      for (const query of [current, old]) {
+        await sheet.getByLabel("Find a city").fill(query);
+        await expect(
+          sheet.getByRole("button", { name: new RegExp("^" + current) }),
+        ).toBeVisible();
+        await expect(
+          sheet.getByRole("button", { name: new RegExp("^" + old) }),
+        ).toHaveCount(0);
+      }
+    }
+  });
+});
+
+test("schedule editor returns focus to the status after Resume @phone", async ({
+  page,
+}) => {
+  const created = "2026-11-16T12:00:00Z";
+  mockLangGraphAPI(page, {
+    threads: [],
+    scheduledTasks: [
+      {
+        id: "paused",
+        title: "Review deliveries",
+        prompt: "List deliveries due this week.",
+        thread_id: null,
+        context_mode: "fresh_thread_per_run",
+        timezone: "America/Chicago",
+        schedule_type: "cron",
+        schedule_spec: { cron: "0 7 * * *" },
+        status: "paused",
+        run_count: 0,
+        last_run_at: null,
+        last_run_id: null,
+        last_error: null,
+        next_run_at: "2027-02-02T13:00:00Z",
+        created_at: created,
+        updated_at: created,
+      },
+    ],
+  });
+  await page.goto(list + "?task=paused");
+  const task = page.getByTestId("scheduled-task-detail");
+  const resume = task.getByRole("button", { name: "Resume", exact: true });
+  await expect(resume).toBeInViewport();
+  await key(page, resume);
+  const status = task.getByRole("status").filter({ hasText: "Runs next" });
+  await expect(status).toBeFocused();
+  await expect(status).toBeInViewport();
+});

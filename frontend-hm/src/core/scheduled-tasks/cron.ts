@@ -311,8 +311,8 @@ export function zonedLocalToUtcIso(
   const correctedOffsetMs = tzOffsetMs(timezone, new Date(utcMs));
   if (correctedOffsetMs !== offsetMs) {
     const alternative = refMs - correctedOffsetMs;
-    // A skipped spring-forward wall time maps to the later instant, matching
-    // the scheduler. Otherwise the candidate matching the wall clock wins.
+    // Preserve the later instant for a one-time entry in a gap. Recurring
+    // previews use the scheduler’s first valid minute instead.
     utcMs =
       tzOffsetMs(timezone, new Date(alternative)) === correctedOffsetMs
         ? alternative
@@ -362,6 +362,28 @@ export function utcToZonedLocalInput(iso: string, timezone: string): string {
   return `${local.getUTCFullYear()}-${pad2(local.getUTCMonth() + 1)}-${pad2(
     local.getUTCDate(),
   )}T${pad2(local.getUTCHours())}:${pad2(local.getUTCMinutes())}${suffix}`;
+}
+
+// Wall times can be absent or occur twice. A fixed schedule uses the
+// first occurrence only, whereas an hourly one can use either occurrence.
+export function cronInstants(wall: number, zone: string, hourly: boolean) {
+  const day = 86_400_000;
+  const before = tzOffsetMs(zone, new Date(wall - day));
+  const after = tzOffsetMs(zone, new Date(wall + day));
+  if (before === after) return [wall - before];
+  const matches = [wall - before, wall - after].filter(
+    (instant) => instant + tzOffsetMs(zone, new Date(instant)) === wall,
+  );
+  if (matches.length) return hourly ? matches : matches.slice(0, 1);
+  // The clock skipped this time. Find the first minute after the gap.
+  let lo = (wall - after) / 60_000;
+  let hi = (wall - before) / 60_000;
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (tzOffsetMs(zone, new Date(mid * 60_000)) === before) lo = mid;
+    else hi = mid;
+  }
+  return [hi * 60_000];
 }
 
 function tzOffsetMs(timezone: string, date: Date): number {

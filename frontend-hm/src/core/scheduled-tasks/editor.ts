@@ -1,8 +1,7 @@
 import {
-  pad2,
+  cronInstants,
   utcToZonedLocalInput,
   WEEKDAYS,
-  zonedLocalToUtcIso,
   type CronParts,
   type CronPreset,
 } from "./cron";
@@ -16,7 +15,7 @@ export function nextOccurrence(
 ) {
   const wall = utcToZonedLocalInput(now.toISOString(), zone);
   const day = new Date(wall.slice(0, 10) + "T00:00:00Z");
-  const minute = pad2(parts.minute ?? 0);
+  const minute = parts.minute ?? 0;
   for (let i = 0; i < 65; i++, day.setUTCDate(day.getUTCDate() + 1)) {
     if (
       preset === "weekly" &&
@@ -31,12 +30,11 @@ export function nextOccurrence(
         : 0
       : (parts.hour ?? 8);
     for (let h = firstHour; h < (hourly ? 24 : firstHour + 1); h++) {
-      const instant = zonedLocalToUtcIso(
-        day.toISOString().slice(0, 10) + "T" + pad2(h) + ":" + minute,
-        zone,
+      const local = day.getTime() + (h * 60 + minute) * 60_000;
+      const next = cronInstants(local, zone, hourly).find(
+        (t) => t > now.getTime(),
       );
-      if (instant && Date.parse(instant) > now.getTime())
-        return new Date(instant).toISOString();
+      if (next !== undefined) return new Date(next).toISOString();
     }
   }
   return null;

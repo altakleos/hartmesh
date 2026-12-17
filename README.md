@@ -5624,7 +5624,9 @@ When a task runs, the conversation shows its name, the scheduled time and
 the instructions you gave it. Use **Open the task** to see its history. In a
 conversation used by multiple tasks, open the conversation menu to list them.
 
-A task's times use its own time zone. Administrators can expand **Details**
+A task's times use its own time zone. Search for a city by its current or
+former name. The first scheduled time accounts for clock changes.
+Administrators can expand **Details**
 when a refused task action has a server explanation.
 
 Choose **New task**, name it and describe what it should do. Pick a repeating

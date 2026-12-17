@@ -218,6 +218,7 @@ export function ScheduledTaskDetails({
     copy,
     t.pages.appName,
     provider,
+    locale,
   );
   const hasRun =
     task.last_run_at != null ||
@@ -538,6 +539,7 @@ export function ScheduledTaskDetails({
                 copy,
                 t.pages.appName,
                 provider,
+                locale,
               );
               const body =
                 run.status === "failed" ||

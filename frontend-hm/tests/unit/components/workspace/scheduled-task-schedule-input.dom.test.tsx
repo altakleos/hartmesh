@@ -125,3 +125,39 @@ for (const [locale, t, frequency, zone] of [
     view.unmount();
   });
 }
+
+test.each(["once", "cron"] as const)(
+  "a missing %s time cannot be a past time or midnight",
+  (schedule_type) => {
+    const change = rs.fn();
+    const view = render(
+      <I18nContext.Provider
+        value={{ locale: "en-US", t: enUS, setLocale: () => undefined }}
+      >
+        <ScheduledTaskScheduleInput
+          submitted
+          onChange={change}
+          initial={{
+            schedule_type,
+            schedule_spec:
+              schedule_type === "once"
+                ? { run_at: "2035-03-12T15:00:00Z" }
+                : { cron: "0 8 * * *" },
+            timezone: "UTC",
+          }}
+        />
+      </I18nContext.Provider>,
+    );
+    fireEvent.change(view.container.querySelector("input[type=time]")!, {
+      target: { value: "" },
+    });
+    expect(view.getAllByText("Choose the time.")).toHaveLength(1);
+    expect(view.queryByText(/That time has passed/)).toBeNull();
+    expect(view.getByTestId("schedule-preview").textContent).toBe("");
+    expect(change).toHaveBeenLastCalledWith({
+      schedule_type,
+      schedule_spec: {},
+      timezone: "UTC",
+    });
+  },
+);

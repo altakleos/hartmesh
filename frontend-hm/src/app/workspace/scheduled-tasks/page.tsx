@@ -493,8 +493,10 @@ export default function ScheduledTasksPage() {
       case "resume":
         resume.mutate(id, {
           onError,
-          onSuccess: (updated) =>
-            setOutcome({ taskId: id, optimistic: updated }),
+          onSuccess: (updated) => {
+            nextFocus.current = "status";
+            setOutcome({ taskId: id, optimistic: updated });
+          },
         });
         break;
       case "run":
