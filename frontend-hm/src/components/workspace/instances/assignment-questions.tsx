@@ -73,7 +73,7 @@ export function AssignmentQuestion({
         </h3>
       ) : query.isPending ? (
         <p role="status">{t.common.loading}</p>
-      ) : query.isError ? (
+      ) : query.isError && !request ? (
         <div className="space-y-2">
           <p role="alert">{copy.questionLoadFailed}</p>
           <Button variant="outline" onClick={() => void query.refetch()}>

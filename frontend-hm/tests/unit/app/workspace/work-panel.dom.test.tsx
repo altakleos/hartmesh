@@ -1673,3 +1673,89 @@ it("keeps device files out of assignment creation, decisions and explanations", 
   ).toBeNull();
   expect(screen.queryByRole("button", { name: "Add a file" })).toBeNull();
 });
+
+it("keeps a change request after dismissal but discards it on Cancel", async () => {
+  current(
+    record({
+      status: "submitted",
+      review_state: "pending",
+      outcome: {
+        id: "result",
+        statement: "Counted",
+        sources: [],
+        evidence_revision: 1,
+      },
+    }),
+  );
+  show();
+  await open();
+  await press("Request changes");
+  const label = "What should change?";
+  fireEvent.change(screen.getByLabelText(label), {
+    target: { value: "Check returns" },
+  });
+  fireEvent.keyDown(screen.getByLabelText(label), { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await press("Request changes");
+  expect(screen.getByLabelText<HTMLTextAreaElement>(label).value).toBe(
+    "Check returns",
+  );
+  await press("Cancel");
+  await press("Request changes");
+  expect(screen.getByLabelText<HTMLTextAreaElement>(label).value).toBe("");
+});
+
+it("keeps the draft and file after explaining why an answer is unavailable", async () => {
+  await answering();
+  fireEvent.change(answerBox(), { target: { value: "Partial tally" } });
+  fireEvent.click(screen.getByRole("radio", { name: "Blue" }));
+  rs.mocked(transfers.putAgentFile).mockResolvedValue({
+    path: "tally.txt",
+    size: 1,
+    sha256: "9".repeat(64),
+    deduplicated: false,
+  });
+  await press("Add a file");
+  fireEvent.change(document.querySelector("input[type=file]")!, {
+    target: { files: [new File(["x"], "tally.txt")] },
+  });
+  const chip = { name: "Remove tally.txt" };
+  await screen.findByRole("button", chip);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  rs.mocked(attention.respond).mockResolvedValue(question());
+  await press("I can’t answer");
+  fireEvent.change(screen.getByLabelText("In a few words, why?"), {
+    target: { value: "Still counting" },
+  });
+  await press("Save");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(rs.mocked(attention.respond).mock.calls[0]?.[1]).toMatchObject({
+    disposition: "cannot_provide",
+    text: "Still counting",
+  });
+  expect(answerBox().value).toBe("Partial tally");
+  expect(
+    screen.getByRole<HTMLInputElement>("radio", { name: "Blue" }).checked,
+  ).toBe(true);
+  expect(screen.getByRole("button", chip)).toBeTruthy();
+});
+
+it("does not truncate or send an oversized answer", async () => {
+  await answering();
+  const text = "b".repeat(4872);
+  const field = answerBox();
+  expect(field.hasAttribute("maxlength")).toBe(false);
+  fireEvent.change(field, { target: { value: text } });
+  expect(field.value).toBe(text);
+  await screen.findByText(/4,096 characters/);
+  await press("Save only");
+  expect(attention.respond).not.toHaveBeenCalled();
+  fireEvent.change(field, { target: { value: text.slice(0, 4096) } });
+  expect(screen.queryByText(/4,096 characters/)).toBeNull();
+  rs.mocked(attention.respond).mockResolvedValue({
+    ...question(),
+    state: "answered",
+  });
+  await press("Save only");
+  await waitFor(() => expect(attention.respond).toHaveBeenCalledTimes(1));
+});

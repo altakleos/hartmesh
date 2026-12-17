@@ -255,6 +255,8 @@ Date confirmations only from `brief_changed_at`.
 
 Device files in answers use the library transfer queue. Wait for confirmed paths
 before submission. Removing a chip leaves the file in place. Never persist chips.
+Retain loaded assignment forms across temporary read failures. While a question
+is being replaced, keep editing available and wait for its successor before saving.
 Questions and replies survive execution holds. Store only draft text and question ID
 per tab, account and assignment. Reset choice and warn on replacement. Decisions
 and acceptance name all response IDs. Only explicit combined actions start after

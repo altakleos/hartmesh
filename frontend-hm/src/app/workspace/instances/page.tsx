@@ -12,6 +12,10 @@ import {
   AgentHeader,
   AgentAvailabilityNotice,
 } from "@/components/workspace/instances/agent-header";
+import {
+  AssignmentRefresh,
+  unavailable as accessLost,
+} from "@/components/workspace/instances/assignment-refresh";
 import { useDefinition } from "@/components/workspace/instances/brief-settings";
 import { ConversationsTab } from "@/components/workspace/instances/conversations-tab";
 import { DeletedAgentNavigation } from "@/components/workspace/instances/delete-agent-dialog";
@@ -219,6 +223,7 @@ function InstanceDetail({ id }: { id: string }) {
   const { t } = useI18n();
   const client = useQueryClient();
   const focusAfterHandOver = useRef(false);
+  const { tab } = readSynthAddress(useSearchParams());
   const key = [
     "agent-instances",
     user?.id,
@@ -235,7 +240,8 @@ function InstanceDetail({ id }: { id: string }) {
     staleTime: 0,
   });
   const current =
-    !detail.isError && detail.data?.status !== "deleted"
+    (!detail.isError || (tab === "work" && !accessLost(detail.error))) &&
+    detail.data?.status !== "deleted"
       ? detail.data
       : undefined;
   const name = current?.name;
@@ -283,6 +289,9 @@ function InstanceDetail({ id }: { id: string }) {
       operations={lifecycle.data?.operations ?? []}
       refresh={refresh}
     >
+      {detail.isRefetchError && (
+        <AssignmentRefresh retry={() => void detail.refetch()} />
+      )}
       <InstanceContent
         current={current}
         operations={lifecycle.data?.operations}

@@ -6,6 +6,10 @@ import { useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  AssignmentRefresh,
+  unavailable as accessLost,
+} from "@/components/workspace/instances/assignment-refresh";
 import { usePersonName } from "@/components/workspace/person-name";
 import { getWork } from "@/core/agent-instances/api";
 import { getSynth } from "@/core/agent-instances/synths";
@@ -140,7 +144,7 @@ export function AttentionList({ selected, open }: ListProps) {
     }
   }, [loading, view, query.isError]);
   if (loading) return <LoadingAttention />;
-  if (query.isError)
+  if (!query.data || accessLost(query.error))
     return (
       <AttentionFailure
         retry={() => {
@@ -152,6 +156,9 @@ export function AttentionList({ selected, open }: ListProps) {
   const count = query.data.counts.pending;
   return (
     <>
+      {query.isRefetchError && (
+        <AssignmentRefresh retry={() => void query.refetch()} />
+      )}
       <div
         ref={tabs}
         role="tablist"
@@ -261,10 +268,14 @@ function Rows(
     }
   }, [data]);
   if (query.isPending) return <p role="status">{c.loading}</p>;
-  if (!data) return <AttentionFailure retry={() => void query.refetch()} />;
+  if (!data || accessLost(query.error))
+    return <AttentionFailure retry={() => void query.refetch()} />;
   const seen = new Set(props.seen);
   return (
     <div ref={group} className="space-y-2">
+      {offset > 0 && query.isRefetchError && (
+        <AssignmentRefresh retry={() => void query.refetch()} />
+      )}
       {data.requests.map((row) => {
         if (seen.has(row.id)) return null;
         seen.add(row.id);
@@ -305,9 +316,7 @@ function Rows(
           </button>
         );
       })}
-      {query.isError ? (
-        <AttentionFailure retry={() => void query.refetch()} />
-      ) : next ? (
+      {next ? (
         <Rows {...props} offset={offset + 50} seen={seen} />
       ) : data.has_more ? (
         <Button data-older variant="outline" className="w-full" onClick={more}>

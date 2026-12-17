@@ -36,6 +36,22 @@ export function useSubmission(
   const [legacyAnswered, setLegacyAnswered] = useState<string>();
   const [combined, setCombined] = useState<Act>();
   const [target, focus] = useState("");
+  const previous = useRef(request);
+  const savedHere = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    const last = previous.current;
+    previous.current = request;
+    if (
+      last?.state === "pending" &&
+      last.id === request?.id &&
+      request.state === "answered" &&
+      reader.isOwner &&
+      savedHere.current !== request.id
+    ) {
+      setStale(true);
+      focus("[data-stale-assignment]");
+    }
+  }, [request, reader.isOwner]);
   useLayoutEffect(() => {
     if (!target || sending) return;
     const node = document.querySelector<HTMLElement>(target);
@@ -60,6 +76,7 @@ export function useSubmission(
         const updated = await respond(action.id, action.reply, signal);
         if (signal.aborted) return;
         saved = true;
+        if (action.act === "answer") savedHere.current = action.id;
         clear();
         client.setQueryData(
           [...queryKey, "assignment-question", action.id],

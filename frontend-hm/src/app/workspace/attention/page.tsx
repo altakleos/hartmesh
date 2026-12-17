@@ -12,17 +12,17 @@ import {
   LoadingAttention,
   closedLabel,
 } from "@/components/workspace/attention/inbox";
+import {
+  AssignmentRefresh,
+  unavailable as accessLost,
+} from "@/components/workspace/instances/assignment-refresh";
 import { WorkPanel } from "@/components/workspace/instances/work-panel";
 import {
   WorkspaceBody,
   WorkspaceContainer,
   WorkspaceHeader,
 } from "@/components/workspace/workspace-container";
-import {
-  getInstanceLifecycle,
-  getWork,
-  InstanceApiError,
-} from "@/core/agent-instances/api";
+import { getInstanceLifecycle, getWork } from "@/core/agent-instances/api";
 import { agentBlock, hasCeiling } from "@/core/agent-instances/presentation";
 import { getSynth, getSynthDefinition } from "@/core/agent-instances/synths";
 import type { WorkPolicy } from "@/core/agents/types";
@@ -91,15 +91,14 @@ function useDestination(
     queryFn: ({ signal }) => getInstanceLifecycle(id!, signal),
     refetchInterval: 5000,
   });
-  const failure = [entry, synth, detail].find((q) => q.isError);
-  const missing =
-    row === null ||
-    (failure?.error instanceof InstanceApiError &&
-      [403, 404].includes(failure.error.status));
+  const reads = [entry, synth, detail];
+  const failure = reads.find((q) => q.isLoadingError);
+  const missing = row === null || reads.some((q) => accessLost(q.error));
   return {
     row,
     missing,
     failure,
+    refresh: [entry, synth].find((q) => q.isRefetchError),
     instance: synth.data,
     ready: !!detail.data,
     operations: lifecycle.data?.operations ?? [],
@@ -130,8 +129,16 @@ export default function AttentionPage() {
     : work
       ? home + "?work=" + encodeURIComponent(work)
       : null;
-  const { missing, row, instance, ready, operations, policy, failure } =
-    useDestination(request, work, enabled);
+  const {
+    missing,
+    row,
+    instance,
+    ready,
+    operations,
+    policy,
+    failure,
+    refresh,
+  } = useDestination(request, work, enabled);
   const list = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLElement>(null);
   const unavailable = useRef<HTMLHeadingElement>(null);
@@ -299,6 +306,9 @@ export default function AttentionPage() {
                       <ChevronLeft aria-hidden />
                       {pages.assignment}
                     </Button>
+                  )}
+                  {refresh && (
+                    <AssignmentRefresh retry={() => void refresh.refetch()} />
                   )}
                   <WorkPanel
                     key={href}
