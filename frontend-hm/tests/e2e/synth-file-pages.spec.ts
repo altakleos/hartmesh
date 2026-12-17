@@ -224,30 +224,97 @@ test("switching docked files and closing consumes just one file step @file-dock"
   await expect(page).toHaveURL(/\/workspace\/synths$/);
 });
 
-test("closing after cancelling Rename consumes the whole file step @phone @file-dock", async ({
-  page,
-}) => {
-  const narrow = page.viewportSize()!.width < 1024;
-  const state = await setupAgents(page);
-  state.files.push(storedFile("Restocking.txt"));
-  await page.goto("/workspace/synths");
-  await page.goto(library);
-  const enter = async (target: Locator) => {
-    await expect(target).toBeVisible();
-    await target.evaluate((el) => el.focus({ preventScroll: true }));
-    await page.keyboard.press("Enter");
-  };
-  await enter(page.getByRole("link", { name: "Restocking.txt", exact: true }));
-  await enter(page.locator("[data-file-more]"));
-  await enter(page.getByRole("button", { name: /^Rename/ }));
-  await enter(page.getByRole("button", { name: "Cancel", exact: true }));
-  await expect(
-    page.getByRole("button", { name: "Cancel", exact: true }),
-  ).toHaveCount(0);
-  await enter(
-    page.getByRole("button", { name: narrow ? /^‹/ : "Close this file" }),
-  );
-  await expect(page).toHaveURL(library);
-  await page.goBack();
-  await expect(page).toHaveURL(/\/workspace\/synths$/);
-});
+async function activateFileControl(target: Locator) {
+  await expect(target).toBeVisible();
+  await target.evaluate((el) => el.focus({ preventScroll: true }));
+  await target.page().keyboard.press("Enter");
+}
+
+for (const confirm of [true, false]) {
+  test(`${confirm ? "saving" : "cancelling"} Rename consumes the whole file step @phone @file-dock`, async ({
+    page,
+  }) => {
+    const narrow = page.viewportSize()!.width < 1024;
+    const state = await setupAgents(page);
+    state.files.push(storedFile("Restocking.txt"));
+    await page.route("**/home/operations", (r) => {
+      state.files.splice(0, 1, storedFile("Restock.txt"));
+      return r.fulfill({ json: { complete: true, path: "Restock.txt" } });
+    });
+    await page.goto("/workspace/synths");
+    await page.goto(library);
+    await activateFileControl(
+      page.getByRole("link", { name: "Restocking.txt", exact: true }),
+    );
+    await activateFileControl(page.locator("[data-file-more]"));
+    await activateFileControl(page.getByRole("button", { name: /^Rename/ }));
+    if (confirm) {
+      await page.getByRole("dialog").getByRole("textbox").fill("Restock.txt");
+      await activateFileControl(
+        page.getByRole("button", { name: "Save", exact: true }),
+      );
+      await expect(
+        page.getByRole("link", { name: "Restock.txt", exact: true }),
+      ).toBeVisible();
+    } else {
+      await activateFileControl(
+        page.getByRole("button", { name: "Cancel", exact: true }),
+      );
+      await expect(
+        page.getByRole("button", { name: "Cancel", exact: true }),
+      ).toHaveCount(0);
+      await activateFileControl(
+        page.getByRole("button", { name: narrow ? /^‹/ : "Close this file" }),
+      );
+    }
+    await expect(page).toHaveURL(library);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/workspace\/synths$/);
+  });
+
+  test(`${confirm ? "confirming" : "cancelling"} Delete in conversation files consumes just the file step @phone @file-dock`, async ({
+    page,
+  }) => {
+    const narrow = page.viewportSize()!.width < 1024;
+    const state = await setupAgents(page);
+    state.conversationFiles.push(storedFile("outputs/Restocking.txt"));
+    await page.route("**/remove", (r) => {
+      state.conversationFiles.splice(0);
+      return r.fulfill({
+        json: { complete: true, path: "outputs/Restocking.txt" },
+      });
+    });
+    const conversations = library.replace(
+      "place=library",
+      "place=conversations",
+    );
+    await page.goto(conversations);
+    await activateFileControl(
+      page.getByRole("button", { name: /Guide discussion/ }),
+    );
+    const fileList = page.url();
+    await activateFileControl(
+      page.getByRole("button", { name: /Restocking.txt/ }),
+    );
+    await activateFileControl(page.locator("[data-file-more]"));
+    await activateFileControl(page.getByRole("button", { name: /^Delete/ }));
+    await activateFileControl(
+      page
+        .getByRole("dialog")
+        .getByRole("button", {
+          name: confirm ? "Delete" : "Cancel",
+          exact: true,
+        }),
+    );
+    await expect(
+      page.getByRole("button", { name: "Cancel", exact: true }),
+    ).toHaveCount(0);
+    if (!confirm)
+      await activateFileControl(
+        page.getByRole("button", { name: narrow ? /^‹/ : "Close this file" }),
+      );
+    await expect(page).toHaveURL(fileList);
+    await page.goBack();
+    await expect(page).toHaveURL(conversations);
+  });
+}
