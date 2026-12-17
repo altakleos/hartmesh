@@ -1745,12 +1745,20 @@ DeerFlow still uses `Forwarded` / `X-Forwarded-*` headers to recover the browser
 >
 > The local two-Gateway harness disables IM providers under both `channels` and `channel_connections` by default. `DEERFLOW_MI_KEEP_CHANNELS=1` preserves them; `channels.leader_lease` stays as configured.
 >
+> A new streaming run starts at the first event, even if the request carries
+> a cursor from an older run.
+>
 > Cleaning up an in-memory run stream, or closing its bridge, releases retained
 > payloads and signals a replay gap to subscribers with unfinished replay. They
 > reload durable state instead of waiting on a detached buffer or consuming stale
 > history. Established readers that fully consumed a terminal stream retain their
 > normal `end` signal. A new reader whose initial attachment loses the race with
 > cleanup receives a gap so it can recover the saved result.
+> If the run itself has also left the local cache, authorized observers can
+> still recover its saved result. Reconnect with a valid `Last-Event-ID` to
+> receive a single `gap` with empty bounds, then reload the durable run and
+> thread state. Closing an observer or a same-key stream retry leaves the
+> original run active.
 >
 > In-memory stream events retain the payload as it was published. Reusing a
 > producer's data object or editing a received event does not change another
@@ -4937,19 +4945,15 @@ the entire oversized file into memory.
 
 CSV and TSV artifacts open as tables in the artifact panel and in a separate window. The preview preserves text values (including leading zeros), supports an optional header row, and pages through up to 200 rows and 50 columns from the initial sample. Long or multiline cells can be opened and copied in full. Switch to source to inspect or edit the file; downloads and separate windows use the saved version.
 
-HTML artifact previews resolve relative assets from the artifact directory unless the document contains a real `<base>` element. Base-tag examples in comments or script text do not change that resolution.
+HTML previews resolve relative links and resources from the saved report’s
+directory. A report can set its own base URL. An empty or malformed base
+falls back to the saved file. Base examples in comments or scripts have
+no effect.
 
-With authentication enabled, static resources in the same thread's artifact route
-(images, responsive images, classic scripts and CSS, including nested imports)
-are fetched by the parent and inlined without weakening the opaque iframe sandbox.
-Preparation has resource, byte, CSS-depth and time limits and reports partial
-previews. Dynamic JavaScript requests, ES module imports, nested iframes and
-navigation remain subject to sandbox restrictions; see the
-[frontend preview notes](frontend/README.md#development-notes) for the supported
-scope and limits.
-Optional resource failures, including 401 responses, keep the conversation open
-with a partial-preview notice. HTML doctypes and doctype-less rendering modes
-are preserved, and CSS references inside inline SVG styles are prepared too.
+HartMesh displays the report in a sandboxed frame. The surrounding page
+does not fetch and embed protected resources for the report. Images,
+stylesheets or scripts that require sign-in may be missing. See
+[File previews](docs/guide/file-previews.md).
 
 Markdown report previews in the artifact panel and separate window resolve local
 images from the report's own directory and conversation. Both relative paths

@@ -1,7 +1,7 @@
 import { expect, test } from "@rstest/core";
 
+import { prepareHtmlPreviewBase } from "@/core/artifacts/html-base";
 import {
-  appendHtmlPreviewBaseHref,
   appendHtmlPreviewScrollRestoration,
   buildWriteFileDraftContent,
   createHtmlPreviewScrollKey,
@@ -262,11 +262,11 @@ test("preserves existing head elements when injecting scroll restoration", () =>
   const html =
     '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="script-src \'none\'"></head><body><main>content</main></body></html>';
   const result = appendHtmlPreviewScrollRestoration(
-    appendHtmlPreviewBaseHref(
+    prepareHtmlPreviewBase(
       html,
       "/demo/threads/thread-1/user-data/outputs/report.html?download=true",
       "http://localhost/workspace/chats/thread-1",
-    ),
+    ).content,
     ARTIFACT_PATH,
   );
 
@@ -288,11 +288,11 @@ test("does not mistake <header> for <head> when injecting the base href", () => 
   const html =
     '<img src="logo.png"><header class="top">Report</header><main>content</main>';
 
-  const result = appendHtmlPreviewBaseHref(
+  const result = prepareHtmlPreviewBase(
     html,
     "/demo/threads/thread-1/user-data/outputs/report.html",
     "http://localhost/workspace/chats/thread-1",
-  );
+  ).content;
 
   expect(result).toBe(
     '<base href="http://localhost/demo/threads/thread-1/user-data/outputs/">' +
@@ -304,11 +304,11 @@ test("injects the base href inside an attributed <head> tag", () => {
   const html =
     '<!doctype html><html><head lang="en"><meta charset="utf-8"></head><body>x</body></html>';
 
-  const result = appendHtmlPreviewBaseHref(
+  const result = prepareHtmlPreviewBase(
     html,
     "/demo/threads/thread-1/user-data/outputs/report.html",
     "http://localhost/workspace/chats/thread-1",
-  );
+  ).content;
 
   expect(result).toContain(
     '<head lang="en"><base href="http://localhost/demo/threads/thread-1/user-data/outputs/">',

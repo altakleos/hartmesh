@@ -34,10 +34,31 @@ requests. Unsupported formats offer the original file for download.
 Public Showcase files keep their standalone viewer and download controls available
 without requiring sign-in.
 
-For an HTML or SVG artifact, choose **Open in new window** to preview the saved
-file. HartMesh displays HTML in a sandboxed frame and SVG as an image. Choose
-**Download** to save the original file. The Gateway serves direct links to these
-files as attachments.
+## Saved HTML and SVG previews
+
+Open the file in the chat, choose **More** in the file panel, then choose
+**Open in new window**. HartMesh displays HTML in a sandboxed frame and SVG
+as an image. Choose **Download** to save the original file. The Gateway
+serves direct links to these files as attachments.
+
+![Open in new window in the file menu beside a sales report](assets/file-previews/entry.png)
+
+In a saved HTML report, relative links and resources resolve against the file's
+address and its first base address. An empty or malformed base falls back to
+the saved file. A base that sets only a link target keeps that target.
+
+If the base address is empty, links to sections in the same file still work
+when the report disables scripts. For example, **See monthly totals** in
+[this phone preview](assets/file-previews/phone.png) jumps to the detailed
+figures in the same report. HartMesh uses a nested sandboxed document for
+these reports. Older reports with section links and no doctype may look
+different because the browser renders them in standards mode.
+
+The viewer does not fetch protected resources on behalf of the report.
+If an image or stylesheet requires sign-in, it may be missing from the
+preview.
+
+## Additional preview formats
 
 Deployments can add binary readers through the optional `artifactPreviews` browser
 contribution; see the [plugin contract](../full-stack-plugins.md#artifact-previews).

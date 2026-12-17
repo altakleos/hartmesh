@@ -32,7 +32,7 @@ from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 from support.run_start import reporting_reuse
 
-from deerflow.runtime import ORPHAN_RECOVERY_STOP_REASON, CancelOutcome, RunManager, RunRecord, RunStatus
+from deerflow.runtime import ORPHAN_RECOVERY_STOP_REASON, CancelOutcome, RunManager, RunRecord, RunStatus, ThreadOperationKind
 from deerflow.runtime.runs.schemas import DisconnectMode
 from deerflow.runtime.stream_bridge.base import END_SENTINEL
 from deerflow.runtime.stream_bridge.memory import MemoryStreamBridge
@@ -855,11 +855,13 @@ async def _call_wait_route(route_name: str, wait_for_run_completion: AsyncMock, 
     """Call one ``wait_for_run_completion`` caller with *wait_for_run_completion* in its place."""
     from app.gateway.routers import runs, thread_runs
 
-    request = SimpleNamespace()
+    request = SimpleNamespace(state=SimpleNamespace(auth_source="session", user=SimpleNamespace(id="viewer")))
     body = thread_runs.RunCreateRequest(config={"configurable": {"thread_id": THREAD_ID}})
     record = SimpleNamespace(
         run_id="run-route-wait",
         thread_id=THREAD_ID,
+        user_id="viewer",
+        operation_kind=ThreadOperationKind.run,
         task=object(),
         store_only=False,
         status=RunStatus.running,

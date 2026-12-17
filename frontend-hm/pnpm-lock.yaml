@@ -182,6 +182,9 @@ importers:
       ogl:
         specifier: ^1.0.11
         version: 1.0.11
+      parse5:
+        specifier: 7.3.0
+        version: 7.3.0
       pdfjs-dist:
         specifier: 6.5.438
         version: 6.5.438

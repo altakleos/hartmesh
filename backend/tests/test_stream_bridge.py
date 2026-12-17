@@ -35,9 +35,9 @@ _INVALID_NUMERIC_REDIS_CURSORS = [
 
 
 def _stream_id_gt(left: str, right: str) -> bool:
-    left_ms, left_seq = left.split("-", 1)
-    right_ms, right_seq = right.split("-", 1)
-    return (int(left_ms), int(left_seq)) > (int(right_ms), int(right_seq))
+    left_ms, left_separator, left_seq = left.partition("-")
+    right_ms, right_separator, right_seq = right.partition("-")
+    return (int(left_ms), int(left_seq) if left_separator else 0) > (int(right_ms), int(right_seq) if right_separator else 0)
 
 
 class _FakeRedis:
@@ -134,22 +134,24 @@ class _FakeRedis:
             self.values.pop(tracking_key, None)
             self.deleted.append(tracking_key)
             return 1
-        if numkeys == 3 and not values:
-            stream_key, tracking_key, active_key = keys
-            if active_key in self.values:
-                return 0
-            return await self.delete(stream_key, tracking_key)
-        if numkeys == 3 and len(values) == 1:
-            stream_key, tracking_key, active_key = keys
-            (token,) = values
+        if numkeys == 4 and len(values) == 1:
+            stream_key, tracking_key, active_key, retired_key = keys
+            missing = stream_key not in self.streams and tracking_key not in self.values and active_key not in self.values
+            return int(missing and (int(values[0]) or retired_key in self.values))
+        if numkeys == 4 and len(values) == 2:
+            stream_key, tracking_key, active_key, retired_key = keys
+            token, ttl = values
             tracked = self.values.get(tracking_key)
             active = self.values.get(active_key)
-            if tracked is not None and tracked != token or active is not None and active != token:
+            if (token and tracked is not None and tracked != token) or (active is not None and active != token):
                 return 0
-            await self.delete(stream_key, tracking_key, active_key)
-            return 1
-        if numkeys == 2 and len(values) == 6:
-            active_key, stream_key = keys
+            if tracked is not None or stream_key in self.streams:
+                await self.set(retired_key, "1", ex=int(ttl))
+            if active is not None:
+                await self.delete(active_key)
+            return await self.delete(stream_key, tracking_key)
+        if numkeys == 3 and len(values) == 6:
+            active_key, stream_key, retired_key = keys
             maxlen, stream_ttl, kind, event, data, legacy_scan_enabled = values
             if active_key in self.values:
                 return 0
@@ -160,6 +162,8 @@ class _FakeRedis:
                     return 1
             elif self._tail_is_end(stream_key):
                 return 1
+            if stream_key not in self.streams:
+                self.values.pop(retired_key, None)
             event_id = await self.xadd(
                 stream_key,
                 {"kind": kind, "event": event, "data": data},
@@ -186,8 +190,8 @@ class _FakeRedis:
             if int(tracking_ttl) > 0:
                 await self.expire(tracking_key, int(tracking_ttl))
             return 1
-        if numkeys == 3:
-            active_key, tracking_key, stream_key = keys
+        if numkeys == 4:
+            active_key, tracking_key, stream_key, retired_key = keys
             token, maxlen, stream_ttl, kind, event, data, legacy_scan_enabled = values
             if self.values.get(active_key) != token or self.values.get(tracking_key) != token:
                 return 0
@@ -196,6 +200,8 @@ class _FakeRedis:
                     return 1
             elif self._tail_is_end(stream_key):
                 return 1
+            if stream_key not in self.streams:
+                self.values.pop(retired_key, None)
             event_id = await self.xadd(
                 stream_key,
                 {"kind": kind, "event": event, "data": data},
@@ -2140,6 +2146,22 @@ def test_parse_event_seq(event_id, expected):
 )
 def test_parse_stream_id(event_id, expected):
     assert RedisStreamBridge._parse_stream_id(event_id) == expected
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("event_id", "expected"),
+    [("0", True), ("0-0", True), ("123", True), ("123-4", True), ("abc", False), ("", False), (None, False), ("18446744073709551616-0", False)],
+)
+async def test_redis_is_replay_cursor_matches_subscribe_gap_detection(redis_bridge, event_id, expected):
+    run_id = "redis-run-cursor-format"
+    await redis_bridge.publish(run_id, "values", {"step": 1})
+    await redis_bridge.publish_end(run_id)
+    with anyio.fail_after(2):
+        entries = [entry async for entry in redis_bridge.subscribe(run_id, last_event_id=event_id)]
+
+    assert isinstance(entries[0], StreamGap) is expected
+    assert redis_bridge.is_replay_cursor(event_id) is expected
 
 
 @pytest.mark.anyio

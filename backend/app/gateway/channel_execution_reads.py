@@ -13,6 +13,7 @@ from app.gateway.auth_disabled import AUTH_SOURCE_INTERNAL
 from app.gateway.channel_execution import CHANNEL_EXECUTION_REQUEST_HEADER, CHANNEL_EXECUTION_RESPONSE_HEADER, CHANNEL_EXECUTION_VERSION, ChannelExecutionProofError, receipt_from_run_kwargs
 from app.gateway.deps import get_local_provider, get_thread_store
 from app.gateway.internal_auth import INTERNAL_SYSTEM_ROLE, get_trusted_internal_owner_user_id
+from deerflow.runtime import ThreadOperationKind
 from deerflow.runtime.user_context import reset_current_user, set_current_user
 from deerflow.utils.file_io import await_drained, run_file_io
 
@@ -156,7 +157,9 @@ async def channel_read_scope(request: Request, thread_id: str):
 
 
 def validate_channel_record(record, *, owner: str, thread_id: str) -> None:
-    if record.thread_id != thread_id or record.user_id != owner:
+    # A reservation can share the thread and owner. It proves neither a
+    # channel run nor an acknowledged absence of one.
+    if record.thread_id != thread_id or record.user_id != owner or record.operation_kind != ThreadOperationKind.run:
         raise ChannelReadDenied()
     receipt = receipt_from_run_kwargs(record.kwargs)
     if receipt is None:

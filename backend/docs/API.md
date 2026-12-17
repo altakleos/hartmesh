@@ -377,15 +377,16 @@ with no `Retry-After`. The same shape on `/runs/wait` returns 200
 state. Retrying a finished run through `/runs/wait` also returns that durable
 status payload rather than the latest thread checkpoint: a later run on the
 same thread may have advanced the head, and `/wait` does not claim that head
-as this run's result. That status is the durable row after completion, not
-the hydrated record from admission time. The original creating `/wait` still
+as this run's result. Even when cleanup precedes the first read, the retry
+refreshes the durable row after completion. The original creating `/wait` still
 returns this run's checkpoint even if a retry overlaps while it is waiting. Retrying a finished run whose SSE log is gone emits a `gap` frame
 (`stream_replay_gap`, `recovery: reload_durable_state`) on the creating
 `/runs/stream` endpoint and closes without an `end` frame; reload durable
-thread/run state instead of treating the stream as empty. Observer joins of
-that same run still end with `end`. Stateless `/api/langgraph/runs/stream`
-does not accept this header and keeps the existing missing-stream close of
-`end`; the `gap` signal is only on a thread-scoped creating retry.
+thread/run state. An authorized observer sending a valid `Last-Event-ID`
+also receives a gap when the terminal stream has been cleaned up. Observers
+without a valid cursor receive `end` in that case. Fresh thread-scoped and
+stateless creates ignore cursors carried over from another run. Only the
+thread-scoped create endpoints support `Idempotency-Key`.
 
 `on_disconnect` governs the creating request of `/runs/stream` and `/runs/wait`,
 thread-scoped and stateless. With the default `cancel`, the Gateway interrupts
@@ -395,8 +396,9 @@ admitted once the cancellation completes. The run can read `interrupted` while
 it is still finalizing, so a retry may briefly get 409; back off and retry.
 `continue` keeps the run going; read
 its result from the run record and thread state. A run that ends first is never
-cancelled. Observer joins never cancel. Neither does a `/runs/wait` retry with
-the same `Idempotency-Key`, whether the run is on this worker or another.
+cancelled. Observer joins and same-key retries on `/runs/stream` and
+`/runs/wait` can disconnect while the original run continues, including
+when both requests reach the same worker.
 
 **Request Body:**
 ```json
@@ -2313,6 +2315,18 @@ the payload. To use the optional fields, read the JSON `data` from the raw SSE
 
 ### SSE replay retention and gaps
 
+Run details, joins and cancellation check the run's owner even when the thread
+has no ownership metadata. A mismatched session receives 404 before any events
+or recovery information. Current synth conversation participants retain shared
+read access. Cancellation also requires the applicable permission and conversation
+authority.
+
+A thread operation such as a checkpoint write can have its own reservation ID.
+Using it as a run ID for ordinary details, streaming or cancellation returns
+409. Versioned channel reads of details or messages reject it with 404 and
+omit the acknowledgement header. Treat only an acknowledged 404 as a
+confirmed absence.
+
 Clients may reconnect to a run stream with `Last-Event-ID`. Replay history is
 bounded by `stream_bridge.queue_maxsize` (default `256`) and, for Redis, by the
 rolling `stream_ttl_seconds`. A retained cursor resumes after that event with no
@@ -2323,6 +2337,30 @@ from that known predecessor replays every retained successor without a `gap`,
 because none of the events after the cursor has been lost. This uses one ID per
 run and does not increase the retained event count. Redis keeps its conservative
 trimmed-cursor policy.
+
+When cleanup removes the entire terminal stream, an observer with a valid
+cursor receives a single `gap` on GET `/join`, GET `/stream` or POST `/stream`
+without an action on that run. Both retained bounds are null.
+Reload durable state and only rejoin a still-active run. Observers with no
+cursor or a malformed cursor receive `end`. This also applies when the
+Gateway has evicted a completed run from memory and retrieves it from the
+run store. It sends the frame without opening a local stream. A worker with
+only a process-local bridge still returns 409 for an active run it has
+retrieved from the store.
+
+A startup error can be the first event on a new stream. While waiting for
+that event, a client without a valid cursor can receive heartbeats after
+the run's status has changed to `error`. Keep reading for the error and
+`end` frames.
+
+Redis cleanup leaves a short-lived `<stream-key>:retired` marker. A Gateway
+that joined a running job and missed its entire stream can then finish SSE or
+`/wait` on the next heartbeat. A successful run always published metadata,
+so the Gateway can also recognize its missing stream after older workers
+clean up. For other outcomes, if an older worker left no marker or the marker
+has expired, a peer that never saw the stream can keep waiting for the first
+event. Reconnect or read the durable run status in that case. Complete the
+worker rollout for consistent cleanup signaling.
 
 For other syntactically valid cursors older than the retained watermark, the
 server sends exactly one `gap` event before any retained data and closes that

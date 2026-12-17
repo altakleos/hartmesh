@@ -117,6 +117,13 @@ inflight API and lease-takeover semantics remain unchanged.
 
 Observed Redis streams removed during replay yield `StreamGap` with empty bounds; initially empty streams still wait. After this gap, `/wait` refreshes store-only status and completes only for a terminal run with no retained stream.
 
+Fenced Redis cleanup writes `<stream-key>:retired` with value `1` and a TTL of
+two heartbeat intervals rounded up, at least 120 seconds, even when stream TTL
+is disabled. Check it atomically with absence of stream and both producer keys.
+The next generation's first append clears the marker. Keep the fake and real
+Redis scripts aligned. Only successful runs guarantee metadata publication
+before status, so peers can recognize those missing streams from older writers.
+
 Memory stream cleanup retires the captured stream generation, clears its retained
 payloads and wakes its Condition. Established readers emit one empty-bound
 `StreamGap` and stop if replay is unfinished, including on bridge close. Fully
@@ -146,6 +153,10 @@ successful no-op; a live owner's write retains its existing missing-buffer
 `XADD` behavior. Test fakes must mirror the scan switch and both tail fast paths. Coverage: `tests/test_stream_bridge.py`.
 
 ### Memory Stream Replay
+
+After cleanup a valid cursor receives one empty-bounds gap without allocating a stream.
+Each bridge's `is_replay_cursor` uses its own parser. Gateway uses that same
+definition to select terminal gap frames on reconnect.
 
 Memory publication snapshots the payload before allocating an event ID. Each
 subscriber receives its own deep copy outside the stream Condition, so producer

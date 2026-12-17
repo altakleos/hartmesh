@@ -6,6 +6,7 @@ import asyncio
 import inspect
 import json
 import logging
+import math
 import re
 from collections.abc import AsyncIterator, Mapping
 from contextvars import Context
@@ -113,6 +114,7 @@ if ARGV[4] == "end" then
 elseif tail_is_end(KEYS[3]) then
   return 1
 end
+if redis.call("exists", KEYS[3]) == 0 then redis.call("del", KEYS[4]) end
 local event_id = redis.call(
   "xadd", KEYS[3], "MAXLEN", "=", ARGV[2], "*",
   "kind", ARGV[4], "event", ARGV[5], "data", ARGV[6]
@@ -131,6 +133,7 @@ if ARGV[3] == "end" then
 elseif tail_is_end(KEYS[2]) then
   return 1
 end
+if redis.call("exists", KEYS[2]) == 0 then redis.call("del", KEYS[3]) end
 local event_id = redis.call(
   "xadd", KEYS[2], "MAXLEN", "=", ARGV[1], "*",
   "kind", ARGV[3], "event", ARGV[4], "data", ARGV[5]
@@ -139,16 +142,24 @@ if tonumber(ARGV[2]) > 0 then redis.call("expire", KEYS[2], ARGV[2]) end
 return event_id
 """
 )
-_CLEANUP_IF_TOKEN_SCRIPT = """
+_CLEANUP_SCRIPT = """
 local tracked = redis.call("get", KEYS[2])
 local active = redis.call("get", KEYS[3])
-if tracked and tracked ~= ARGV[1] then return 0 end
-if active and active ~= ARGV[1] then return 0 end
-return redis.call("del", KEYS[1], KEYS[2], KEYS[3])
-"""
-_CLEANUP_IF_NO_ACTIVE_PRODUCER_SCRIPT = """
-if redis.call("exists", KEYS[3]) == 1 then return 0 end
+if ARGV[1] == "" then
+  if active then return 0 end
+elseif (tracked and tracked ~= ARGV[1]) or (active and active ~= ARGV[1]) then
+  return 0
+end
+if tracked or redis.call("exists", KEYS[1]) == 1 then
+  redis.call("set", KEYS[4], "1", "EX", ARGV[2])
+end
+if active then redis.call("del", KEYS[3]) end
 return redis.call("del", KEYS[1], KEYS[2])
+"""
+_STREAM_RETIRED_SCRIPT = """
+if redis.call("exists", KEYS[1], KEYS[2], KEYS[3]) > 0 then return 0 end
+if ARGV[1] == "1" then return 1 end
+return redis.call("exists", KEYS[4])
 """
 _DELETE_EXPIRED_TRACKING_SCRIPT = """
 if redis.call("exists", KEYS[2]) == 1 then return 0 end
@@ -232,6 +243,9 @@ class RedisStreamBridge(StreamBridge):
 
     def _producer_active_key(self, run_id: str) -> str:
         return f"{self._stream_key(run_id)}:producer-active"
+
+    def _retired_key(self, run_id: str) -> str:
+        return f"{self._stream_key(run_id)}:retired"
 
     def _producer_tracking_ttl_seconds(self) -> int:
         if self._stream_ttl_seconds is None:
@@ -496,10 +510,11 @@ class RedisStreamBridge(StreamBridge):
     ) -> None:
         result = await self._redis.eval(
             _COMPARE_XADD_SCRIPT,
-            3,
+            4,
             self._producer_active_key(run_id),
             self._producer_tracking_key(run_id),
             self._stream_key(run_id),
+            self._retired_key(run_id),
             lease.token,
             maxlen,
             self._stream_ttl_seconds or 0,
@@ -527,9 +542,10 @@ class RedisStreamBridge(StreamBridge):
     ) -> None:
         result = await self._redis.eval(
             _XADD_IF_NO_ACTIVE_PRODUCER_SCRIPT,
-            2,
+            3,
             self._producer_active_key(run_id),
             self._stream_key(run_id),
+            self._retired_key(run_id),
             maxlen,
             self._stream_ttl_seconds or 0,
             fields.get("kind", _KIND_EVENT),
@@ -740,6 +756,10 @@ class RedisStreamBridge(StreamBridge):
         # Redis stream id components are unsigned 64-bit integers.
         return parts if max(parts) <= _MAX_STREAM_ID_COMPONENT else None
 
+    def is_replay_cursor(self, event_id: str | None) -> bool:
+        """Check whether the ID has the Redis bridge's replay cursor format."""
+        return event_id is not None and self._parse_stream_id(event_id) is not None
+
     @classmethod
     def _stream_id_lt(cls, left: str, right: str) -> bool:
         left_parts = cls._parse_stream_id(left)
@@ -800,6 +820,11 @@ class RedisStreamBridge(StreamBridge):
         """Return whether Redis still has retained stream data for *run_id*."""
         self._check_open()
         return bool(await self._redis.exists(self._stream_key(run_id)))
+
+    async def stream_retired(self, run_id: str, *, previously_published: bool = False) -> bool:
+        """Check for cleanup without racing a retained tail or a successor lease."""
+        self._check_open()
+        return bool(await self._redis.eval(_STREAM_RETIRED_SCRIPT, 4, self._stream_key(run_id), self._producer_tracking_key(run_id), self._producer_active_key(run_id), self._retired_key(run_id), int(previously_published)))
 
     async def ping(self) -> bool:
         """Round-trip ``PING`` to the Redis backend for the readiness probe.
@@ -868,7 +893,7 @@ class RedisStreamBridge(StreamBridge):
         # Closing may begin while the initial cursor lookup is waiting on Redis.
         if self._closing:
             raise RuntimeError("Stream bridge is closing")
-        gap_detection_enabled = last_event_id is not None and self._parse_stream_id(last_event_id) is not None
+        gap_detection_enabled = self.is_replay_cursor(last_event_id)
         pending_initial_response: list[Any] | None = None
         block_ms = max(1, int(heartbeat_interval * 1000)) if heartbeat_interval > 0 else 1
         consecutive_errors = 0
@@ -1046,23 +1071,18 @@ class RedisStreamBridge(StreamBridge):
         lease = self._producer_leases.get(run_id)
         token = lease.token if lease is not None else None
         await self.finish_producer_lease(run_id)
-        if token is None:
-            await self._redis.eval(
-                _CLEANUP_IF_NO_ACTIVE_PRODUCER_SCRIPT,
-                3,
-                self._stream_key(run_id),
-                self._producer_tracking_key(run_id),
-                self._producer_active_key(run_id),
-            )
-        else:
-            await self._redis.eval(
-                _CLEANUP_IF_TOKEN_SCRIPT,
-                3,
-                self._stream_key(run_id),
-                self._producer_tracking_key(run_id),
-                self._producer_active_key(run_id),
-                token,
-            )
+        # Let peers that missed the entire stream observe cleanup on their
+        # next heartbeat. Bound this marker even when stream TTL is disabled.
+        await self._redis.eval(
+            _CLEANUP_SCRIPT,
+            4,
+            self._stream_key(run_id),
+            self._producer_tracking_key(run_id),
+            self._producer_active_key(run_id),
+            self._retired_key(run_id),
+            token or "",
+            max(_PRODUCER_TRACKING_MIN_TTL_SECONDS, math.ceil(2 * self.heartbeat_interval)),
+        )
         async with self._producer_lease_locks.hold(run_id):
             current = self._producer_leases.get(run_id)
             if current is lease:

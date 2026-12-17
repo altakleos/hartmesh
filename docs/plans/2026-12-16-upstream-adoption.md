@@ -9,7 +9,7 @@ Previous DeerFlow checkpoint `0f270dfc5b21a66f8489ceffd23da658195da226`
 Fixed DeerFlow target `9a6a6089b1b911595edbb06b3809a07440abde27`
 
 The inventory contains 213 commits in reverse topological order. The plan calls for
-79 direct adoptions, 91 adaptations and 43 deferrals. Only the progress
+78 direct adoptions, 92 adaptations and 43 deferrals. Only the progress
 entries identify integrated work.
 Carry the exact upstream reference frontend at each checkpoint and port selected
 client behavior separately. Preserve the published migration chain, local
@@ -50,7 +50,7 @@ release versions, deployment defaults and merge checks.
    checkpoint through another database. Compaction with no usable source must preserve
    the prior archive.
 
-5. **Recover failed batch items and memory searches.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-retries-dec16).
+5. **Recover failed batch items and memory searches.** [Pull request and checks](https://github.com/altakleos/hartmesh/pull/825).
    Based on `b6b0e69879070de4961154dd71c3429535c371e7`, after [#824](https://github.com/altakleos/hartmesh/pull/824).
    Rows 6 through 8 advance the checkpoint to `f9de6243d1b2088cc8c7f105a702c6e12cab607f`.
    The reference frontend stays at tree `97efbd9952add6022ea816574117addfaeb6b814`.
@@ -59,6 +59,20 @@ release versions, deployment defaults and merge checks.
    Early ports cover SQLite writer reservation from row 25 and propagation
    of failed prerequisites from row 201. Retest upgrades, concurrent retries
    and paused dependency chains when each source change arrives.
+
+6. **Recover interrupted streams and saved reports.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-recovery-dec16).
+   Based on `9bdc17dc4f948b61d31bafee89defd2f69e5d6b3`, after [#825](https://github.com/altakleos/hartmesh/pull/825).
+   Rows 9 through 11 advance the checkpoint to `f064b3f42f336dc316eeac2d0b1579047a90d0c2`
+   and the reference frontend to tree `c6da477a36058cf7b11cb2e399659472809cb67c`.
+   Row 9 keeps report previews isolated. Row 11 retains the export protection
+   from [#820](https://github.com/altakleos/hartmesh/pull/820). Run details,
+   streams and cancellation check the same access scope on cached and stored
+   runs. Verify that a different owner cannot observe or stop a private run
+   and that authorized conversation members can still read shared results.
+   Early ports of rows 27, 90 and 172 keep the original run alive when a
+   retry disconnects, signal Redis replay gaps and let a waiting request
+   finish when cleanup precedes its first read. Retest those paths when
+   their source commits arrive.
 
 ## Integration order and regression cases
 
@@ -80,7 +94,7 @@ release versions, deployment defaults and merge checks.
   stream guards (39) together with their prerequisites. Keep input files intact
   on export failure and expose a replay gap after cleanup.
 - **Rows 25–80.** Reconcile wait and cancellation against the correct run,
-  including missing-stream cleanup (172). Verify that queued messages cannot
+  including the early cleanup fix (172). Verify that queued messages cannot
   answer a later question (164). Exercise the effective provider extras (207),
   current file permissions, channel coexistence and scheduler error isolation.
   Pair the dependency override with 89 and provider cleanup with 121.
@@ -125,7 +139,7 @@ revocation, cancellation and settlement before enabling them.
 | 7 | `27693b167` | Defer | Website publication uses upstream environments, secrets and release ownership. Revisit only for an independently authorized site deployment. |
 | 8 | `f9de6243d` | Adapt | Retry malformed FTS queries as tokens. On index failure, search the same user, agent and category in saved facts. Keep search terms and identifiers out of diagnostics. |
 | 9 | `76fe45720` | Adapt | Resolve relative or invalid report bases in the sandboxed preview and handle target-only bases. Keep existing content restrictions and omit upstream authenticated asset inlining. |
-| 10 | `3d02b936e` | Adopt | Emit a replay gap on a valid cursor after in-memory cleanup without recreating the stream. |
+| 10 | `3d02b936e` | Adapt | Emit a replay gap on a valid cursor after in-memory cleanup, including a completed run reloaded from durable storage. Keep active streams on their original worker. |
 | 11 | `f064b3f42` | Adapt | Reject input aliases, including changes during formatting or opening. Check the opened report before truncation to preserve access rules on shared storage. |
 | 12 | `fb5fe8d6f` | Adopt | Load DingTalk TLS trust and resolve multipart media types off the event loop with cancellation-safe setup. |
 | 13 | `f590e4d08` | Adapt | Keep durable context updates in server-owned checkpoint data with stable prompt prefixes. Preserve authentic sender, task, approval and receipt attribution and exclude internal messages from history. |

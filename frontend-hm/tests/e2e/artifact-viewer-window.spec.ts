@@ -113,7 +113,10 @@ test.describe("Artifact viewer window", () => {
     await viewer.close();
   });
 
-  test("opens HTML inside an opaque viewer frame", async ({ page }) => {
+  test("opens HTML inside an opaque viewer frame @phone", async ({
+    page,
+    isMobile,
+  }) => {
     mockLangGraphAPI(page, {
       threads: [
         {
@@ -143,7 +146,9 @@ test.describe("Artifact viewer window", () => {
     });
     await page.getByText("presented-report.html").first().click();
 
-    const artifactsPanel = page.locator("#artifacts");
+    const artifactsPanel = isMobile
+      ? page.getByRole("dialog", { name: "File preview" })
+      : page.locator("#artifacts");
     await expect(
       artifactsPanel.locator('iframe[title="Artifact preview"]'),
     ).toBeVisible();
@@ -256,4 +261,271 @@ test.describe("Artifact viewer window", () => {
 
     await viewer.close();
   });
+});
+
+async function mockSavedReport(page: Page, baseURL: string | undefined) {
+  const file = `/api/threads/${HTML_THREAD_ID}/artifacts${HTML_ARTIFACT_PATH}`;
+  const reportURL = new URL(file, baseURL);
+  const viewer = `${ARTIFACT_VIEWER_PATH}?${new URLSearchParams({
+    path: HTML_ARTIFACT_PATH,
+    thread_id: HTML_THREAD_ID,
+  })}`;
+  await page.route("**/*", (route) =>
+    new URL(route.request().url()).origin === reportURL.origin
+      ? route.continue()
+      : route.abort(),
+  );
+  const fixture = { source: "", navigations: 0 };
+  await page.route(`**${file}`, (route) => {
+    if (route.request().isNavigationRequest()) {
+      fixture.navigations++;
+      return route.abort();
+    }
+    return route.fulfill({ contentType: "text/html", body: fixture.source });
+  });
+  const preview = page.frameLocator('iframe[title="Artifact preview"]');
+  const report = preview.frameLocator('iframe[title="presented-report.html"]');
+  return { fixture, reportURL, viewer, preview, report };
+}
+
+test("resolves saved report links in the sandboxed viewer @phone", async ({
+  page,
+  baseURL,
+}) => {
+  const { fixture, reportURL, viewer, preview, report } = await mockSavedReport(
+    page,
+    baseURL,
+  );
+  await page.context().addCookies([
+    {
+      name: "preview_fixture",
+      value: "present",
+      url: reportURL.origin,
+      httpOnly: true,
+      sameSite: "Lax",
+    },
+  ]);
+  const imageRequestOrigins: string[] = [];
+  const imageCookies: string[] = [];
+  await page.route("**/chart.svg", async (route) => {
+    imageCookies.push((await route.request().allHeaders()).cookie ?? "");
+    imageRequestOrigins.push(route.request().frame().url());
+    return route.fulfill({
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16"/>',
+    });
+  });
+
+  for (const [base, folder] of [
+    ['<base href="figures/">', "figures/"],
+    ['<base href="http://[">', "./"],
+    ['<base target="_self">', "./"],
+    ['<base href="">', "./"],
+  ] as const) {
+    fixture.source = `<!doctype html><html><head>
+      <meta http-equiv="Content-Security-Policy" content="script-src 'none'">
+      ${base}</head><body><h1>Weekly report</h1><a href="details.html">Read details</a>
+      <img src="chart.svg" alt="Chart"><a href=" &#9;#summary&#10; ">Jump to summary</a>
+      <script>document.documentElement.dataset.reportScript = "ran";</script>
+      <div style="height:1600px"></div><h2 tabindex="-1" id="summary">Summary</h2></body></html>`;
+    await page.goto(viewer);
+    const frame = base === '<base href="">' ? report : preview;
+    await expect(
+      frame.getByRole("heading", { name: "Weekly report" }),
+    ).toBeVisible();
+    await expect(preview.owner()).toHaveAttribute(
+      "sandbox",
+      "allow-scripts allow-forms",
+    );
+    await expect(
+      frame.getByRole("link", { name: "Read details" }),
+    ).toHaveJSProperty(
+      "href",
+      new URL(folder + "details.html", reportURL).href,
+    );
+    const chart = frame.getByRole("img", { name: "Chart" });
+    await expect(chart).toHaveJSProperty(
+      "currentSrc",
+      new URL(folder + "chart.svg", reportURL).href,
+    );
+    await expect(chart).toHaveJSProperty("naturalWidth", 32);
+    await expect(frame.locator("html")).not.toHaveAttribute(
+      "data-report-script",
+      "ran",
+    );
+    if (base === '<base href="">') {
+      await frame.getByRole("link", { name: "Jump to summary" }).press("Enter");
+      const summary = frame.getByRole("heading", { name: "Summary" });
+      await expect(summary).toBeInViewport();
+      await expect(summary).toBeFocused();
+    }
+  }
+  expect(imageRequestOrigins).toHaveLength(4);
+  expect(
+    imageRequestOrigins
+      .slice(0, 3)
+      .every((address) => address.startsWith("blob:")),
+  ).toBe(true);
+  expect(imageRequestOrigins[3]).toBe("about:srcdoc");
+  expect(imageCookies.join(" ")).not.toContain("preview_fixture");
+});
+
+test("blocked report bases cannot fall back to workspace URLs @phone", async ({
+  page,
+  baseURL,
+}) => {
+  const { fixture, viewer, preview, report } = await mockSavedReport(
+    page,
+    baseURL,
+  );
+  const loads: string[] = [];
+  await page.route("**/chart.svg", (route) => {
+    loads.push(route.request().url());
+    return route.abort();
+  });
+  for (const href of ["figures/", ""]) {
+    fixture.source = `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="base-uri 'none'">
+      <base href="${href}"></head><body><h1>Restricted report</h1>
+      <a href="#chart">Go to chart</a><img src="chart.svg" id="chart" alt="Chart"></body></html>`;
+    await page.goto(viewer);
+    const frame = href ? preview : report;
+    const heading = frame.getByRole("heading", { name: "Restricted report" });
+    await expect(heading).toBeVisible();
+    expect(await heading.evaluate((el) => el.baseURI)).toMatch(/^blob:/);
+    expect(await heading.evaluate(() => window.origin)).toBe("null");
+  }
+  expect(loads).toEqual([]);
+});
+
+test("an empty base keeps a headless report's section links local when scripts are disabled @phone", async ({
+  page,
+  baseURL,
+}) => {
+  const { fixture, reportURL, viewer, report } = await mockSavedReport(
+    page,
+    baseURL,
+  );
+  fixture.source = `<meta http-equiv="Content-Security-Policy" content="script-src 'none'">
+    <base href=""><link rel="stylesheet" href="theme/main.css">
+    <h1>Monthly report</h1>
+    <a href=" &#x09;#details&#x0a; ">Jump to section</a>
+    <a href="details.html">Open details</a>
+    <script>document.documentElement.dataset.reportScript = "ran";</script>
+    <div style="height:1500px"></div><h2 id="details">Report section</h2>`;
+  await page.route(new URL("theme/main.css", reportURL).href, (route) =>
+    route.fulfill({
+      contentType: "text/css",
+      body: '@import "colors.css";',
+    }),
+  );
+  await page.route(new URL("theme/colors.css", reportURL).href, (route) =>
+    route.fulfill({
+      contentType: "text/css",
+      body: "h1{color:rgb(1,2,3)}",
+    }),
+  );
+  await page.goto(viewer);
+  await expect(report.owner()).toHaveAttribute(
+    "sandbox",
+    "allow-scripts allow-forms",
+  );
+  await expect(report.locator("h1")).toHaveCSS("color", "rgb(1, 2, 3)");
+  await expect(
+    report.getByRole("link", { name: "Open details" }),
+  ).toHaveJSProperty("href", new URL("details.html", reportURL).href);
+  await report.getByRole("link", { name: "Jump to section" }).press("Enter");
+  await expect(report.locator("h2:target")).toBeInViewport();
+  await expect(report.locator("html")).not.toHaveAttribute(
+    "data-report-script",
+    "ran",
+  );
+  expect(fixture.navigations).toBe(0);
+});
+
+test("a chart link jumps to the report section without reloading the file @phone", async ({
+  page,
+  baseURL,
+  isMobile,
+}) => {
+  const { fixture, viewer, report } = await mockSavedReport(page, baseURL);
+  fixture.source = `<!doctype html><head>
+    <meta http-equiv="Content-Security-Policy" content="script-src 'none'">
+    <base href=""></head><body><h1>Monthly sales</h1>
+    <svg width="240" height="100">
+      <a href="#details" aria-label="Show totals">
+        <rect width="140" height="64" fill="navy"/>
+        <text x="8" y="34" fill="white">Show totals</text>
+      </a>
+    </svg>
+    <div style="height:1500px"></div><h2 tabindex="-1" id="details">Totals</h2></body>`;
+  await page.goto(viewer);
+  const link = report.getByRole("link", { name: "Show totals" });
+  await expect(link).toBeVisible();
+  if (isMobile) await link.tap();
+  else await link.press("Enter");
+  const target = report.locator("h2:target");
+  await expect(target).toBeInViewport();
+  await expect(target).toBeFocused();
+  expect(fixture.navigations).toBe(0);
+});
+
+test("a relative script loads before a later image policy or link target @phone", async ({
+  page,
+  baseURL,
+}) => {
+  const { fixture, viewer, preview, reportURL } = await mockSavedReport(
+    page,
+    baseURL,
+  );
+  await page.route(new URL("early.js", reportURL).href, (route) =>
+    route.fulfill({
+      contentType: "application/javascript",
+      body: "document.documentElement.dataset.early = 'loaded'",
+    }),
+  );
+  for (const target of ["", '<base target="_self">']) {
+    fixture.source = `<!doctype html><head><script src="early.js"></script>
+      <meta http-equiv="Content-Security-Policy" content="img-src 'none'">
+      ${target}</head><body><h1>Quarterly totals</h1></body>`;
+    await page.goto(viewer);
+    await expect(preview.locator("html")).toHaveAttribute(
+      "data-early",
+      "loaded",
+    );
+    expect(await preview.locator("h1").evaluate(() => window.origin)).toBe(
+      "null",
+    );
+  }
+  expect(fixture.navigations).toBe(0);
+});
+
+test("restores the reading position when a report with section links refreshes @phone", async ({
+  page,
+  baseURL,
+}) => {
+  const { fixture, viewer, report } = await mockSavedReport(page, baseURL);
+  fixture.source = `<!doctype html><html><head><base href=""></head><body>
+   <h1>First edition</h1><a href="#section">Go to details</a>
+   <div style="height:1500px"></div><h2 id="section">Details</h2>
+   <button>Print details</button>
+   <div style="height:1600px"></div><p>End of report</p>
+ </body></html>`;
+  await page.goto(viewer);
+  await report.getByRole("link", { name: "Go to details" }).press("Enter");
+  await expect(report.locator("h2:target")).toBeInViewport();
+  await page.keyboard.press("Tab");
+  await expect(
+    report.getByRole("button", { name: "Print details" }),
+  ).toBeFocused();
+  await page.keyboard.press("End");
+  const bottom = report.getByText("End of report");
+  await expect(bottom).toBeInViewport();
+  fixture.source = fixture.source.replace("First edition", "Second edition");
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(
+    report.getByRole("heading", { name: "Second edition" }),
+  ).toBeAttached();
+  await expect(bottom).toBeInViewport();
 });

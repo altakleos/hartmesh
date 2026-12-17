@@ -278,7 +278,7 @@ def test_creator_stream_close_after_orphan_recovery_end_does_not_cancel(monkeypa
     async def scenario():
         recorder = _CancelRecorder()
 
-        async def orphan_recovered(record, run_mgr, bridge):
+        async def orphan_recovered(record, run_mgr, bridge, **kwargs):
             return "recovered"
 
         monkeypatch.setattr(
@@ -294,18 +294,9 @@ def test_creator_stream_close_after_orphan_recovery_end_does_not_cancel(monkeypa
 
 
 def test_join_routes_wire_sse_consumer_as_observers():
-    """Both join surfaces must be wired as observers, and the creator's
-    create-and-stream endpoints must keep the creator policy (default)."""
-    from app.gateway.routers import runs as runs_router
+    """Keep both existing-run joins read-only on disconnect."""
     from app.gateway.routers import thread_runs
 
     thread_runs_source = inspect.getsource(thread_runs)
     # join_run + the shared existing-run stream implementation
     assert thread_runs_source.count("sse_consumer(bridge, record, request, run_mgr, apply_on_disconnect=False)") == 2
-    # stream_run — creating retry opts into missing-stream gap; first create does not
-    assert "emit_gap_on_missing_stream=record.idempotency_reused" in thread_runs_source
-
-    runs_source = inspect.getsource(runs_router)
-    # stateless create-and-stream — creator on_disconnect policy, not the retry gap
-    assert "sse_consumer(bridge, record, request, run_mgr, apply_on_disconnect=False)" not in runs_source
-    assert "emit_gap_on_missing_stream" not in runs_source
