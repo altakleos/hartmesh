@@ -269,16 +269,45 @@ async def test_role_change_inside_rate_limit_wait_retires_provider_copy(monkeypa
     await TelegramBotChannel.send_part(channel, **claim)
     assert len(sent) == 1 and "Sample Support" not in sent[0] and "administrator" in sent[0]
 
-    if kind == "instance":
-        # The final delivery policy check must still follow the last wording read.
-        async def render_and_pause(*args, **kwargs):
-            result = await TelegramBotChannel._render_source(channel, *args, **kwargs)
-            if channel._render_source.await_count == 2:
-                services.eligibility.return_value = DeliveryEligibility.skip("policy-off")
-            return result
+    # Membership can change while the support details are being loaded.
+    owner.system_role = "admin"
 
-        channel._render_source = AsyncMock(side_effect=render_and_pause)
-        with pytest.raises(DeliveryClaimRetired):
-            await TelegramBotChannel.send_part(channel, **claim)
-        assert channel._render_source.await_count == 2
-        assert len(sent) == 1
+    def demote_during_lookup(*args):
+        owner.system_role = "user"
+        return "Sample Support"
+
+    monkeypatch.setattr("app.telegram_bots.support.support_name", demote_during_lookup)
+    assert "Sample Support" not in await channel._render_source(link, part["source_ref"])
+    monkeypatch.setattr("app.telegram_bots.support.support_name", lambda *args: "Sample Support")
+    owner.system_role = "admin"
+
+    async def demote_during_settings(*args):
+        owner.system_role = "user"
+        return SimpleNamespace(locale="en")
+
+    services.settings.get.side_effect = demote_during_settings
+    assert "Sample Support" not in await channel._render_source(link, part["source_ref"])
+    services.settings.get.side_effect = None
+
+    # The final delivery policy check must still follow the last wording read.
+    async def render_and_pause(*args, **kwargs):
+        result = await TelegramBotChannel._render_source(channel, *args, **kwargs)
+        if channel._render_source.await_count == 2:
+            services.eligibility.return_value = DeliveryEligibility.skip("policy-off")
+        return result
+
+    channel._render_source = AsyncMock(side_effect=render_and_pause)
+    with pytest.raises(DeliveryClaimRetired):
+        await TelegramBotChannel.send_part(channel, **claim)
+    assert channel._render_source.await_count == 2
+    assert len(sent) == 1
+
+
+def test_unmarked_interruption_preserves_previously_stored_text():
+    from app.telegram_bots.attempt_text import attempt_html
+
+    values = {"objective": "Check stock", "name": "Planning", "reason": "operator", "reader_is_administrator": False}
+    stored = attempt_html("interrupted", values, "en")
+    assert "was closed for maintenance." in stored
+    assert "Ask an administrator." not in stored
+    assert attempt_html("interrupted", {**values, "ask_administrator": True}, "en") == stored + "\nAsk an administrator."

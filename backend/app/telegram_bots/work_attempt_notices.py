@@ -116,6 +116,9 @@ class AttemptNotice:
         }
         if contained and reason == "operator" and values["reader_is_administrator"] and self.provider:
             values["provider"] = self.provider
+        elif contained and reason == "operator" and not values["reader_is_administrator"]:
+            # Older stored notices must reproduce their original wording.
+            values["ask_administrator"] = True
         signature = digest(
             [
                 event_signature(event, None, intent),

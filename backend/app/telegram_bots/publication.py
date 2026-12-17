@@ -257,17 +257,16 @@ def uses_provider_copy(link, key: str) -> bool:
 async def fixed_source(host, link, key):
     """A fixed sentence with the values it needs. `host` is the supervisor or anything shaped like it."""
     values = {}
+    needs_role = False
     if key == "custom_agent.deleted":
         values = {"product": host.product_name, "agent": link.bot_username or host.product_name}
     elif key in ACCOUNT_SUPPORT_KEYS:
-        from app.telegram_bots.authority import is_administrator
-
-        values = {"product": host.product_name, "reader_is_administrator": await is_administrator(link.owner_user_id)}
+        needs_role = True
+        values = {"product": host.product_name}
     elif link.agent_kind == "instance" and key in _AVAILABILITY_COPY:
-        from app.telegram_bots.authority import is_administrator
-
+        needs_role = True
         view = await await_drained(host.authority.instance_view(link))
-        values = {"name": view.name, "reader_is_administrator": await await_drained(is_administrator(link.owner_user_id))}
+        values = {"name": view.name}
     elif link.agent_kind == "instance" and key in {
         *PRESS_REPLIES,
         "start.ws_1",
@@ -296,11 +295,11 @@ async def fixed_source(host, link, key):
         "file.saved",
         "file.too_large_in",
     }:
-        from app.telegram_bots.authority import is_administrator
         from app.telegram_bots.presentation import owner_values
 
+        needs_role = True
         view = await await_drained(host.authority.instance_view(link))
-        values = {"name": view.name, "reader_is_administrator": await await_drained(is_administrator(link.owner_user_id))}
+        values = {"name": view.name}
         if key in {
             "refused.files_full",
             "net.blocked_ask",
@@ -316,10 +315,17 @@ async def fixed_source(host, link, key):
             values.update(await owner_values(view))
     elif key == "refused.interrupted":
         values = {"name": (await host.prepare_ingress_values(link))["name"]}
-    if (link.agent_kind == "instance" and values) or (key.startswith("file.own_") and values.get("reader_is_administrator")):
+    if (link.agent_kind == "instance" and values) or (key.startswith("file.own_") and needs_role):
         from app.telegram_bots.support import support_name
 
         values["provider"] = await await_drained(asyncio.to_thread(support_name, getattr(host, "_app_config", None)))
+    if needs_role:
+        from app.telegram_bots.authority import is_administrator
+
+        # Read the role after potentially slow support and account lookups.
+        values["reader_is_administrator"] = await await_drained(is_administrator(link.owner_user_id))
+        if link.agent_kind != "instance" and not values["reader_is_administrator"]:
+            values.pop("provider", None)
     return {"key": key, "values": values}
 
 

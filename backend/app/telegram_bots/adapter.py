@@ -1716,6 +1716,9 @@ class TelegramBotChannel(TelegramChannel):
             raise PermanentDeliveryError("unsupported-source")
         from app.telegram_bots.publication import PRESS_REPLIES, uses_provider_copy
 
+        settings = await await_drained(self._services.settings.get(link.owner_user_id))
+        if settings is None:
+            raise PermanentDeliveryError("missing-settings")
         key = source["key"]
         if uses_provider_copy(link, key) or (link.agent_kind == "instance" and key in PRESS_REPLIES | {"file.out_busy"}):
             from app.telegram_bots.publication import fixed_source
@@ -1730,9 +1733,6 @@ class TelegramBotChannel(TelegramChannel):
         if link.agent_kind == "instance" and source["key"] in PRIVACY_KEYS:
             # A synth can change owner after the message was queued.
             source = {"key": source["key"], "values": {**source["values"], **await privacy_values(self._services.authority, link)}}
-        settings = await await_drained(self._services.settings.get(link.owner_user_id))
-        if settings is None:
-            raise PermanentDeliveryError("missing-settings")
         self._callback_locale = (link.owner_user_id, link.binding_generation, settings.locale)
         renderer = render_plain if plain else render
         try:
@@ -2447,6 +2447,14 @@ class TelegramBotChannel(TelegramChannel):
                 # Keep the original policy decision last, after all copy reads.
                 if access_fence is not None:
                     await access_fence.check()
+                else:
+                    # Ordinary account replies have no instance or notification fence.
+                    final = await self._services.outbox.capture_sending_part(**capture)
+                    if final.part != part or final.item != current.item or any(getattr(final.link, name) != getattr(current.link, name) for name in basis):
+                        raise DeliveryClaimRetired()
+                    policy = await self._services.eligibility(final.link, final.item, final.part)
+                    if not isinstance(policy, DeliveryEligibility) or policy.decision != "allow" or policy.protect_content and not part.get("protect_content"):
+                        raise DeliveryClaimRetired()
                 if not self._callback_current(current.link) or not self._send_allowed():
                     raise DeliveryClaimRetired()
 
