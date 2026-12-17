@@ -290,9 +290,10 @@ export function LibraryFiles({
         );
         const index = paths.indexOf(change.file.path);
         focusRow(paths[index + 1] ?? paths[index - 1] ?? "");
-        showFile(null, true);
+        closeWorkspaceDialogThen(close, () => showFile(null, true));
+      } else {
+        close();
       }
-      close();
       refresh();
     } catch (failure) {
       if (signal.aborted) return;

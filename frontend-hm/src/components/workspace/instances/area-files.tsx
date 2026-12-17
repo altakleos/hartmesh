@@ -11,6 +11,7 @@ import {
   DialogFooter,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { closeWorkspaceDialogThen } from "@/components/ui/dialog-history";
 import { formatArtifactBytes } from "@/components/workspace/artifacts/artifact-file-preview";
 import { WorkspaceFileDetail } from "@/components/workspace/file-browser/workspace-file-detail";
 import {
@@ -452,8 +453,7 @@ function AreaRow({
       await awaitAbortable(work(signal), signal);
       signal.throwIfAborted();
       operation.current.settle();
-      setRemoving(false);
-      changed();
+      closeWorkspaceDialogThen(() => setRemoving(false), changed);
     } catch (failure) {
       if (signal.aborted) return;
       operation.current.settle(failure);
@@ -577,9 +577,10 @@ function AreaRow({
                 className="text-destructive mt-2"
                 disabled={!removable || busy}
                 onClick={() => {
-                  done();
-                  setError(undefined);
-                  setRemoving(true);
+                  closeWorkspaceDialogThen(done, () => {
+                    setError(undefined);
+                    setRemoving(true);
+                  });
                 }}
               >
                 {t.synths.library.remove}
