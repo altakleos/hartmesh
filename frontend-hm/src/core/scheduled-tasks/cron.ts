@@ -311,8 +311,8 @@ export function zonedLocalToUtcIso(
   const correctedOffsetMs = tzOffsetMs(timezone, new Date(utcMs));
   if (correctedOffsetMs !== offsetMs) {
     const alternative = refMs - correctedOffsetMs;
-    // A skipped spring-forward wall time maps to the later instant, matching
-    // the scheduler. Otherwise the candidate matching the wall clock wins.
+    // Preserve the later instant for a one-time entry in a gap. Recurring
+    // previews use the scheduler’s first valid minute instead.
     utcMs =
       tzOffsetMs(timezone, new Date(alternative)) === correctedOffsetMs
         ? alternative
@@ -362,6 +362,58 @@ export function utcToZonedLocalInput(iso: string, timezone: string): string {
   return `${local.getUTCFullYear()}-${pad2(local.getUTCMonth() + 1)}-${pad2(
     local.getUTCDate(),
   )}T${pad2(local.getUTCHours())}:${pad2(local.getUTCMinutes())}${suffix}`;
+}
+
+// Wall times can be absent or occur twice. A fixed schedule uses the
+// first occurrence only, whereas an hourly one can use either occurrence.
+export function cronInstants(wall: number, zone: string, skipGap = false) {
+  const day = 86_400_000;
+  const before = tzOffsetMs(zone, new Date(wall - day));
+  const after = tzOffsetMs(zone, new Date(wall + day));
+  if (before === after) return [wall - before];
+  const matches = [wall - before, wall - after].filter(
+    (instant) => instant + tzOffsetMs(zone, new Date(instant)) === wall,
+  );
+  if (matches.length || skipGap) return matches;
+  // The clock skipped this time. Find the first minute after the gap.
+  let lo = (wall - after) / 60_000;
+  let hi = (wall - before) / 60_000;
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (tzOffsetMs(zone, new Date(mid * 60_000)) === before) lo = mid;
+    else hi = mid;
+  }
+  return [hi * 60_000];
+}
+
+// An hourly schedule skips missing minutes. Across a change of offset the
+// next matching time on the new clock can precede the old clock's candidate.
+export function nextHourly(minute: number, zone: string, now: Date) {
+  const hour = 3_600_000;
+  const after = now.getTime();
+  const nextWall = (offset: number) => {
+    const local = after + offset;
+    const candidate = Math.floor(local / hour) * hour + minute * 60_000;
+    return candidate > local ? candidate : candidate + hour;
+  };
+  const offset = tzOffsetMs(zone, now);
+  let wall = nextWall(offset);
+  for (let i = 0; i <= 24; i++, wall += hour) {
+    const candidate = cronInstants(wall, zone, true).find(
+      (value) => value > after,
+    );
+    if (candidate === undefined) continue;
+    const changed = tzOffsetMs(zone, new Date(candidate));
+    if (changed !== offset) {
+      const other = cronInstants(nextWall(changed), zone).find(
+        (value) => value > after,
+      );
+      if (other !== undefined && other < candidate)
+        return new Date(other).toISOString();
+    }
+    return new Date(candidate).toISOString();
+  }
+  return null;
 }
 
 function tzOffsetMs(timezone: string, date: Date): number {

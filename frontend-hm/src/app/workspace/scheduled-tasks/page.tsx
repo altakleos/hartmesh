@@ -324,6 +324,8 @@ export default function ScheduledTasksPage() {
     const onPopState = () => {
       if (location.pathname !== address) return;
       const choice = new URLSearchParams(location.search);
+      // A picker can close without leaving the form. Keep its return focus.
+      if (choice.get("new") === "1" || choice.get("edit") === "1") return;
       if (!choice.has("task") && !choice.has("task_id")) {
         nextFocus.current = "opener";
       } else {
@@ -493,8 +495,10 @@ export default function ScheduledTasksPage() {
       case "resume":
         resume.mutate(id, {
           onError,
-          onSuccess: (updated) =>
-            setOutcome({ taskId: id, optimistic: updated }),
+          onSuccess: (updated) => {
+            nextFocus.current = "status";
+            setOutcome({ taskId: id, optimistic: updated });
+          },
         });
         break;
       case "run":

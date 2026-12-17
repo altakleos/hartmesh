@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { closeWorkspaceDialogThen } from "@/components/ui/dialog-history";
 import { Input } from "@/components/ui/input";
 import { write } from "@/core/agent-instances/api";
 import { useAuth } from "@/core/auth/AuthProvider";
@@ -20,7 +21,7 @@ import { scheduledTaskOverviewTranslations } from "@/core/i18n/locales/scheduled
 import { zonePlace, scheduleDay } from "@/core/scheduled-tasks/task-overview";
 import { shouldShowInPrimaryThreadLists } from "@/core/sidecar/thread";
 
-type Row = { id: string; name: string; date?: string };
+type Row = { id: string; name: string; date?: string; alias?: string };
 type Conversation = {
   thread_id: string;
   owner_user_id?: string;
@@ -67,6 +68,7 @@ function useConversations(enabled: boolean) {
 }
 
 type PickerProps = {
+  returnFocus: React.RefObject<HTMLButtonElement | null>;
   selected: string;
   close: () => void;
   choose: (id: string, name: string) => void;
@@ -85,12 +87,13 @@ export function TaskPicker(props: PickerProps) {
     props.kind === "zone"
       ? [...new Set([props.device, ...props.options, "UTC"])]
           .filter(Boolean)
-          .map((id) => ({ id, name: zonePlace(id).name }))
+          .map((id) => ({ id, ...zonePlace(id) }))
       : (chats.data ?? []);
+  const query = filter.trim().toLocaleLowerCase(locale);
   const visible = rows.filter((row) =>
-    row.name
-      .toLocaleLowerCase(locale)
-      .includes(filter.trim().toLocaleLowerCase(locale)),
+    [row.name, row.alias].some((value) =>
+      value?.toLocaleLowerCase(locale).includes(query),
+    ),
   );
   const page = chat ? visible.slice(0, count) : visible;
   return (
@@ -101,6 +104,7 @@ export function TaskPicker(props: PickerProps) {
       }}
     >
       <DialogContent
+        returnFocus={props.returnFocus}
         className={
           chat
             ? "grid min-h-0 grid-rows-[auto_auto_minmax(0,1fr)_auto] gap-3"
@@ -160,8 +164,9 @@ export function TaskPicker(props: PickerProps) {
                 type="button"
                 className="control-target hover:bg-muted flex w-full items-center gap-2 px-2 py-2 text-left wrap-anywhere"
                 onClick={() => {
-                  props.choose(row.id, row.name);
-                  props.close();
+                  closeWorkspaceDialogThen(props.close, () =>
+                    props.choose(row.id, row.name),
+                  );
                 }}
               >
                 {!chat && (
