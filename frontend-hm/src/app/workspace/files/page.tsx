@@ -591,7 +591,10 @@ function MyFiles({
   const gone =
     selection.error instanceof MyFilesRequestError &&
     selection.error.status === 404 &&
-    selection.error.message !== "Not Found";
+    [
+      "Resource or file is unavailable",
+      "File or folder is unavailable",
+    ].includes(selection.error.message);
   const file =
     blocked ||
     selectionNotice ||

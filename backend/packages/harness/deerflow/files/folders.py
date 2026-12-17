@@ -2,7 +2,9 @@
 
 import errno
 import os
+import re
 import stat
+import unicodedata
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 
@@ -56,6 +58,17 @@ def _folder_descriptor(paths, owner, path):
             os.close(fd)
 
 
+def _child_order(row: tuple[str, StoredFile | None]):
+    # Folders precede files. Compare digit runs by value, using one stable
+    # installation-wide order even when readers have different locales.
+    path, file = row
+    name = path.rsplit("/", 1)[-1]
+    folded = unicodedata.normalize("NFKD", name.casefold())
+    base = "".join(ch for ch in folded if not unicodedata.combining(ch))
+    parts = tuple(int(part) if i % 2 else part for i, part in enumerate(re.split(r"(\d+)", base)))
+    return file is not None, parts, path
+
+
 def read_folder(owner: str | None, path: str, limit: int) -> FolderPage:
     """Only a reachable regular file can establish a virtual group's existence."""
     if normalize_relative_path(path, allow_empty=True) != path or not 1 <= limit <= 500:
@@ -69,7 +82,7 @@ def read_folder(owner: str | None, path: str, limit: int) -> FolderPage:
     children: list[tuple[str, StoredFile | None]] = []
 
     def page(*, partial=False):
-        selected = sorted(children, key=lambda row: row[0])[:limit]
+        selected = sorted(children, key=_child_order)[:limit]
         return FolderPage(
             [file for _, file in selected if file is not None],
             [path for path, file in selected if file is None],

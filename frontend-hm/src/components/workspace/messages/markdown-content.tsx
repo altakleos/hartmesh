@@ -25,6 +25,7 @@ import {
   type StreamdownComponentOverrides,
   toStreamdownComponents,
 } from "@/core/streamdown/components";
+import { MessageHeading } from "@/core/streamdown/message-heading";
 import { cn } from "@/lib/utils";
 
 import { createMarkdownLinkComponent } from "./markdown-link";
@@ -207,19 +208,6 @@ function StreamingCode({
 }
 
 /** Renders markdown content. */
-// Keep the top-level Markdown style, but reserve level one for the page.
-const MessageHeading: StreamdownComponentOverrides["h1"] = ({
-  node: _node,
-  className,
-  ...props
-}) => (
-  <h2
-    {...props}
-    data-streamdown="heading-1"
-    className={cn("mt-6 mb-2 text-3xl font-semibold", className)}
-  />
-);
-
 export function MarkdownContent({
   content,
   isLoading,
