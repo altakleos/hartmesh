@@ -491,6 +491,58 @@ test.describe("Chat list continuity @workspace-smoke", () => {
         .evaluate((e) => e.scrollWidth <= e.clientWidth),
     ).toBe(true);
   });
+  test("a reply with a Markdown title leaves the conversation as the only main heading", async ({
+    page,
+  }) => {
+    mockLangGraphAPI(page, {
+      threads: [
+        {
+          ...thread("planning", first),
+          messages: [
+            { type: "human", id: "q", content: "What changed?" },
+            {
+              type: "ai",
+              id: "a",
+              content: "# Quarterly summary\n\nShipments increased.",
+            },
+          ],
+        },
+      ],
+    });
+    await page.goto("/workspace/chats/planning");
+    await expect(
+      page.getByText("Quarterly summary", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText([first]);
+    await expect(
+      page.getByRole("heading", { level: 2, name: "Quarterly summary" }),
+    ).toBeVisible();
+  });
+
+  test("a failed task recheck warns even after an empty list", async ({
+    page,
+  }) => {
+    mockLangGraphAPI(page, { threads: [thread("planning", first)] });
+    const tasks = "**/api/scheduled-tasks";
+    await page.route(tasks, (route) => route.fulfill({ json: [] }));
+    const initial = page.waitForResponse(tasks);
+    await page.goto("/workspace/chats");
+    expect((await initial).ok()).toBe(true);
+    await page.route(tasks, (route) => route.fulfill({ status: 500 }));
+    await pressControl(
+      page,
+      page.getByRole("main").getByRole("button", { name: "More for " + first }),
+    );
+    const sheet = page.getByRole("dialog");
+    await pressControl(page, sheet.getByRole("button", { name: "Delete…" }));
+    await expect(sheet.getByRole("alert")).toHaveText(
+      "Scheduled tasks could not be checked. Close this question and try again.",
+    );
+    await expect(
+      sheet.getByRole("button", { name: "Delete", exact: true }),
+    ).toBeEnabled();
+  });
+
   test("both delete questions describe tasks that use the conversation", async ({
     page,
   }) => {
@@ -563,6 +615,23 @@ test.describe("Chat list continuity @workspace-smoke", () => {
     );
     await page.getByRole("button", { name: "Delete conversation…" }).click();
     await releaseTasks(page.getByRole("alertdialog"));
+    await expect(page.getByRole("alertdialog")).toContainText(warning);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await page.route("**/api/scheduled-tasks", (route) =>
+      route.fulfill({ status: 500 }),
+    );
+    await pressControl(
+      page,
+      page.getByRole("button", { name: "More for this conversation" }),
+    );
+    await pressControl(
+      page,
+      page.getByRole("button", { name: "Delete conversation…" }),
+    );
+    await expect(page.getByRole("alertdialog")).toContainText(
+      "Scheduled tasks could not be checked.",
+    );
     await expect(page.getByRole("alertdialog")).toContainText(warning);
   });
   test("a refused rename returns focus to the name", async ({ page }) => {
