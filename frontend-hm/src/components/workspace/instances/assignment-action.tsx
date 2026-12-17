@@ -47,6 +47,9 @@ export function AssignmentAction({
   const changed = target.brief_changed_at
     ? new Date(target.brief_changed_at)
     : null;
+  const question =
+    !!target.human_input_request_id ||
+    (!!target.blocker && !target.blocker.resolution);
   const withdraw = action === "cancel";
   const reopen = action === "reopen";
   const description = withdraw
@@ -55,9 +58,7 @@ export function AssignmentAction({
           ["running", "starting"].includes(target.attempt.status) &&
           pages.withdrawStop(name),
         target.outcome && pages.withdrawResult,
-        (!!target.human_input_request_id ||
-          (target.blocker && !target.blocker.resolution)) &&
-          pages.withdrawQuestion,
+        question && pages.withdrawQuestion,
         pages.withdrawHistory,
       ]
         .filter(Boolean)
@@ -109,6 +110,16 @@ export function AssignmentAction({
         </Button>
       </DialogTrigger>
       <DialogContent
+        onCloseAutoFocus={(event) => {
+          const alert = document.querySelector<HTMLElement>(
+            "[data-assignment-refusal]",
+          );
+          if (error && alert) {
+            event.preventDefault();
+            alert.focus();
+            alert.scrollIntoView?.({ block: "center" });
+          }
+        }}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           (withdraw ? cancel.current : field.current)?.focus({
@@ -125,6 +136,9 @@ export function AssignmentAction({
         </DialogTitle>
         <DialogDescription className="text-foreground text-base wrap-anywhere">
           {description}
+          {question && !withdraw && !reopen && (
+            <span className="mt-2 block">{pages.confirmQuestion(name)}</span>
+          )}
         </DialogDescription>
         <form
           className="space-y-4"

@@ -2,6 +2,7 @@ import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 
 import {
+  InstanceApiError,
   listWork,
   type WorkPageRequest,
   type WorkRecord,
@@ -16,6 +17,7 @@ interface List {
   total: number;
   cursor: string | null;
   failed?: WorkPageRequest;
+  restart?: boolean;
 }
 
 async function unfinished(instance: string, signal: AbortSignal) {
@@ -44,6 +46,48 @@ function unique(rows: WorkRecord[], exclude: WorkRecord[] = []) {
 
 const first: WorkPageRequest = { state: "finished", limit: 5, cursor: null };
 
+// A poll can miss more than a page of completions. Read up to an existing
+// row before splicing in the retained tail, or rebuild the whole visible
+// window from a fresh position after the service rejects an old cursor.
+async function finishedWindow(
+  instance: string,
+  previous: WorkRecord[],
+  extendBy = 0,
+  signal?: AbortSignal,
+) {
+  const ids = new Set(previous.map((row) => row.id));
+  const work: WorkRecord[] = [];
+  const target = previous.length + extendBy;
+  let cursor: string | null = null;
+  let total: number | undefined;
+  for (;;) {
+    const limit = extendBy
+      ? Math.min(100, target - work.length)
+      : cursor
+        ? 20
+        : first.limit;
+    const page = await listWork(
+      instance,
+      { state: "finished", cursor, limit },
+      signal,
+    );
+    total = page.total ?? total;
+    const next = page.next_cursor ?? null;
+    const overlap = extendBy
+      ? -1
+      : page.work.findIndex((row) => ids.has(row.id));
+    if (cursor && overlap >= 0) {
+      // This cursor is past the overlap. The retained tail still owns its cursor.
+      work.push(...page.work.slice(0, overlap));
+      return { work, total, next_cursor: next };
+    }
+    work.push(...page.work);
+    if (!next || (extendBy ? work.length >= target : !ids.size || overlap >= 0))
+      return { work, total, next_cursor: next };
+    cursor = next;
+  }
+}
+
 export function useAssignmentList(
   key: QueryKey,
   instance: string,
@@ -64,7 +108,14 @@ export function useAssignmentList(
       // Publish both groups together, even when a scan needs several pages.
       const [pending, finished] = await Promise.allSettled([
         readAccessible(unfinished(instance, signal)),
-        readAccessible(listWork(instance, first, signal)),
+        readAccessible(
+          finishedWindow(
+            instance,
+            client.getQueryData<List>(queryKey)?.done ?? [],
+            0,
+            signal,
+          ),
+        ),
       ]);
       if (finished.status === "fulfilled" && !finished.value) return null;
       if (pending.status === "rejected") throw pending.reason;
@@ -85,6 +136,7 @@ export function useAssignmentList(
         total: head?.total ?? old?.total ?? done.length,
         cursor: expanded && old ? old.cursor : (head?.next_cursor ?? null),
         failed: old?.failed?.cursor ? old.failed : head ? undefined : first,
+        restart: old?.restart,
       };
     },
   });
@@ -98,8 +150,28 @@ export function useAssignmentList(
       limit: data.done.length < 25 ? 5 : 20,
       cursor: data.cursor,
     };
+    let restart = data.restart;
     try {
-      const page = await readAccessible(listWork(instance, request));
+      const page = await readAccessible(
+        (async () => {
+          if (!restart) {
+            try {
+              return await listWork(instance, request);
+            } catch (error) {
+              if (
+                !(
+                  request.cursor &&
+                  error instanceof InstanceApiError &&
+                  error.status === 422
+                )
+              )
+                throw error;
+              restart = true;
+            }
+          }
+          return finishedWindow(instance, data.done, request.limit);
+        })(),
+      );
       if (!page) {
         client.setQueryData(queryKey, null);
         return;
@@ -109,16 +181,22 @@ export function useAssignmentList(
         (old) =>
           old && {
             ...old,
-            done: unique([...old.done, ...page.work], old.active),
+            done: unique(
+              restart
+                ? [...page.work, ...old.done]
+                : [...old.done, ...page.work],
+              old.active,
+            ),
             cursor: page.next_cursor ?? null,
             total: page.total ?? old.total,
             failed: undefined,
+            restart: undefined,
           },
       );
     } catch {
       client.setQueryData<List>(
         queryKey,
-        (old) => old && { ...old, failed: request },
+        (old) => old && { ...old, failed: request, restart },
       );
     } finally {
       lock.current = false;

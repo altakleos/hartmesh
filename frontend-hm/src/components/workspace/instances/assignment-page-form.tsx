@@ -37,7 +37,44 @@ function localDate(value?: string | null) {
     : "";
 }
 
+type DraftText = { objective: string; criteria: string };
+function restoredText(key: string | undefined) {
+  if (!key) return;
+  try {
+    const saved = JSON.parse(
+      sessionStorage.getItem(key) ?? "null",
+    ) as Partial<DraftText> | null;
+    if (
+      typeof saved?.objective === "string" &&
+      typeof saved.criteria === "string"
+    )
+      return { objective: saved.objective, criteria: saved.criteria };
+  } catch {
+    /* Browser storage can be unavailable. */
+  }
+}
+export function storeAssignmentText(
+  key: string | undefined,
+  draft?: DraftText,
+) {
+  if (!key) return;
+  try {
+    if (!draft || (!draft.objective && !draft.criteria))
+      sessionStorage.removeItem(key);
+    else
+      sessionStorage.setItem(
+        key,
+        JSON.stringify({
+          objective: draft.objective,
+          criteria: draft.criteria,
+        }),
+      );
+  } catch {
+    /* The current form still works without browser storage. */
+  }
+}
 export function AssignmentPageForm({
+  draftKey,
   instance,
   policy,
   manager,
@@ -50,6 +87,7 @@ export function AssignmentPageForm({
   cancelHref,
   leave,
 }: {
+  draftKey?: string;
   instance: SynthDetail;
   policy?: WorkPolicy | null;
   manager: boolean;
@@ -75,7 +113,8 @@ export function AssignmentPageForm({
     review: basis?.review_required ?? policy?.review_required ?? true,
     due: localDate(basis?.due_at),
   }));
-  const [draft, setDraft] = useState(initial);
+  const [restored] = useState(() => restoredText(draftKey));
+  const [draft, setDraft] = useState(() => ({ ...initial, ...restored }));
   const [sources, setSources] = useState<VisibleWorkSource[]>(
     basis?.sources ?? [],
   );
@@ -129,7 +168,10 @@ export function AssignmentPageForm({
     field: K,
     value: (typeof initial)[K],
   ) {
-    setDraft((current) => ({ ...current, [field]: value }));
+    const next = { ...draft, [field]: value };
+    if (field === "objective" || field === "criteria")
+      storeAssignmentText(draftKey, next);
+    setDraft(next);
   }
 
   function save() {
@@ -174,6 +216,7 @@ export function AssignmentPageForm({
           save();
         }}
       >
+        {restored && <p role="status">{copy.restoredText}</p>}
         {record?.attempt &&
           ["starting", "running"].includes(record.attempt.status) && (
             <p className="flex gap-2 rounded-xl bg-amber-500/10 p-4 wrap-anywhere">
@@ -181,7 +224,8 @@ export function AssignmentPageForm({
               {copy.editWorking(instance.name)}
             </p>
           )}
-        {record?.human_input_request_id && (
+        {(!!record?.human_input_request_id ||
+          (record?.blocker && !record.blocker.resolution)) && (
           <p className="flex gap-2 rounded-xl bg-amber-500/10 p-4 wrap-anywhere">
             <TriangleAlert className="size-5 shrink-0" aria-hidden />
             {copy.editQuestion}
@@ -449,11 +493,13 @@ export function AssignmentPageForm({
               type="button"
               variant="destructive"
               onClick={() => {
-                if (leaving)
+                if (leaving) {
+                  storeAssignmentText(draftKey);
                   closeWorkspaceDialogThen(
                     () => setLeaving(null),
                     () => leave(leaving),
                   );
+                }
               }}
             >
               {copy.leave}

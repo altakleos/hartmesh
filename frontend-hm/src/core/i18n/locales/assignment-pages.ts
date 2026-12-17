@@ -67,6 +67,11 @@ const assignmentPagesEnglish = {
   why: "Why",
   whyRequired: "Say why in a few words.",
   refreshFailed: "This page could not be updated just now.",
+  restoredText: "Your text from before is back.",
+  commandUnconfirmed:
+    "It is not confirmed that this was saved. Try again; it will not be saved twice.",
+  confirmQuestion: (name: string) =>
+    `Confirming closes the open question, and ${name} will not read the answers to it. If they still matter, put them in the assignment first.`,
   stale: "This assignment changed while you were reading it.",
   newAssignment: "New assignment",
   waitingForYou: "Waiting for you",
@@ -277,6 +282,10 @@ const assignmentPagesChinese: typeof assignmentPagesEnglish = {
   why: "原因",
   whyRequired: "请简要说明原因。",
   refreshFailed: "暂时无法更新此页面。",
+  restoredText: "已恢复您之前输入的文字。",
+  commandUnconfirmed: "尚未确认是否已保存。请重试，不会重复保存。",
+  confirmQuestion: (name) =>
+    `确认后会关闭当前问题，${name} 将不会读取这个问题的回答。如果回答仍然重要，请先把它们写进任务。`,
   stale: "您阅读此任务时，任务已发生变化。",
   assignment: "任务",
   newAssignment: "新建任务",

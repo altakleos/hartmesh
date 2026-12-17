@@ -45,7 +45,10 @@ import { AreaFiles } from "./area-files";
 import { AssignmentAction } from "./assignment-action";
 import { AssignmentHistory } from "./assignment-history";
 import { AssignmentList } from "./assignment-list";
-import { AssignmentPageForm } from "./assignment-page-form";
+import {
+  AssignmentPageForm,
+  storeAssignmentText,
+} from "./assignment-page-form";
 import {
   AssignmentQuestion,
   AssignmentQuestionsHistory,
@@ -202,6 +205,20 @@ function WorkControls({
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const [editRetry, setEditRetry] = useState<{
+    work: string;
+    revision: number;
+  }>();
+  const createKey = user?.id
+    ? JSON.stringify(["new-assignment", user.id, instance.id])
+    : undefined;
+  const refusal = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (error && refusal.current) {
+      refusal.current.focus();
+      refusal.current.scrollIntoView?.({ block: "center" });
+    }
+  }, [error]);
   const [activationFailure, setActivationFailure] = useState<{
     work: string;
     combined?: boolean;
@@ -372,6 +389,7 @@ function WorkControls({
       if (signal.aborted || !account.active) return;
       setPending(null);
       const edited = intent.kind === "command" && intent.body.action === "edit";
+      if (intent.kind === "delegate") storeAssignmentText(createKey);
       if (intent.kind === "delegate" || edited) {
         setSaved({
           id: result.id,
@@ -414,6 +432,20 @@ function WorkControls({
         setPending(null);
         setError(pages.stale);
         await client.invalidateQueries({ queryKey: key });
+        if (
+          !signal.aborted &&
+          account.active &&
+          intent.kind === "command" &&
+          intent.body.action === "edit"
+        ) {
+          const latest = client.getQueryData<api.WorkRecord | null>([
+            ...key,
+            "record",
+            intent.work,
+          ]);
+          if (latest)
+            setEditRetry({ work: intent.work, revision: latest.revision });
+        }
         return;
       }
       if (definite) {
@@ -456,7 +488,9 @@ function WorkControls({
                     ? (failure.extra.path.split("/").at(-1) ?? "")
                     : "",
               }) ?? t.agentInstances.operationError)
-            : copy.unconfirmed,
+            : intent.kind === "command"
+              ? pages.commandUnconfirmed
+              : copy.unconfirmed,
         );
       if (definite) await client.invalidateQueries({ queryKey: key });
     } finally {
@@ -493,7 +527,11 @@ function WorkControls({
         (selected || records.data) ? (
         <AssignmentRefresh retry={() => void records.refetch()} />
       ) : null}
-      {error && !form && <p role="alert">{error}</p>}
+      {error && !form && (
+        <p data-assignment-refusal ref={refusal} tabIndex={-1} role="alert">
+          {error}
+        </p>
+      )}
       {selected === activationFailure?.work &&
         !activationFailure.combined &&
         !detailUnavailable &&
@@ -588,6 +626,7 @@ function WorkControls({
               </p>
               <AssignmentPageForm
                 key={editingRecord?.id ?? formVersion}
+                draftKey={editingRecord ? undefined : createKey}
                 instance={instance}
                 policy={policy}
                 manager={manage}
@@ -609,7 +648,10 @@ function WorkControls({
                         ...assignment,
                         action: "edit",
                         operation_id: api.operationID(),
-                        expected_revision: basis.revision,
+                        expected_revision:
+                          error === pages.stale && editRetry?.work === basis.id
+                            ? editRetry.revision
+                            : basis.revision,
                         expected_assignment_revision: basis.assignment_revision,
                       },
                     });
