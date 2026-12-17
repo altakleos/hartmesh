@@ -395,6 +395,16 @@ test("the first conversation offers sharing before the first message and returns
     .getByRole("status")
     .filter({ hasText: "A first message is ready" });
   await expect(shareButton).toBeInViewport();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "Guide discussion",
+  );
+  await expect(
+    page.getByRole("heading", {
+      level: 2,
+      name: "Stock checker is ready",
+      exact: true,
+    }),
+  ).toBeVisible();
   await expect(message).toHaveValue(/Hello Stock checker/);
   await expect(prefilled).toBeVisible();
   expect((await prefilled.boundingBox())!.y).toBeLessThan(

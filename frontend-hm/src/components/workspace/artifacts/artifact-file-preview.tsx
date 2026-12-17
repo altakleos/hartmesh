@@ -21,6 +21,7 @@ import {
   SafeStreamdown,
   toStreamdownComponents,
 } from "@/core/streamdown/components";
+import { MessageHeading } from "@/core/streamdown/message-heading";
 import { getFileExtensionDisplayName, getFileName } from "@/core/utils/files";
 
 import { ArtifactLink } from "../citations/artifact-link";
@@ -124,6 +125,7 @@ export function ArtifactDownloadFallback({
 export function ArtifactFilePreview({
   svgImageUrl,
   inPanel = false,
+  inConversation = false,
   content,
   language,
   scrollKey,
@@ -133,6 +135,7 @@ export function ArtifactFilePreview({
   content: string;
   svgImageUrl?: string;
   inPanel?: boolean;
+  inConversation?: boolean;
   language: string;
   scrollKey: string;
   url?: string;
@@ -266,7 +269,10 @@ export function ArtifactFilePreview({
               ? selectionPlugins
               : artifactMarkdownPlugins.rehypePlugins
           }
-          components={toStreamdownComponents({ a: ArtifactLink })}
+          components={toStreamdownComponents({
+            a: ArtifactLink,
+            ...(inConversation ? { h1: MessageHeading } : {}),
+          })}
         >
           {content ?? ""}
         </SafeStreamdown>
