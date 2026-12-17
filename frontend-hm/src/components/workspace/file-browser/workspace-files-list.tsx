@@ -231,6 +231,7 @@ type FileListProps = {
   loading: boolean;
   missing: boolean;
   failure?: string;
+  denied?: boolean;
   notice?: ReactNode;
   searchMode?: boolean;
   setSearchMode?: (searching: boolean) => void;
@@ -262,6 +263,7 @@ export function WorkspaceFilesList({
   loading,
   missing,
   failure,
+  denied,
   notice,
   searchMode,
   setSearchMode,
@@ -310,8 +312,9 @@ export function WorkspaceFilesList({
     [files, prefix, folder, view.query, view.order, locale, searchMode],
   );
   useLayoutEffect(() => {
-    setSearchMode?.(Boolean(view.query.trim()));
-  }, [setSearchMode, view.query]);
+    // Keep retry bound to the failed search until access returns.
+    if (!denied) setSearchMode?.(Boolean(view.query.trim()));
+  }, [denied, setSearchMode, view.query]);
   useLayoutEffect(() => {
     if (!moreFocus.current) return;
     const target = Array.from(
@@ -385,7 +388,8 @@ export function WorkspaceFilesList({
     ),
     true,
   );
-  const companion = related?.(view.query);
+  const showTools = !denied && (!failure || (personal && !library));
+  const companion = showTools ? related?.(view.query) : undefined;
 
   function changeQuery(query: string) {
     save({ query, count: 100 });
@@ -453,7 +457,7 @@ export function WorkspaceFilesList({
         </section>
       ) : (
         <>
-          {!companion?.hideTools && (
+          {showTools && !companion?.hideTools && (
             <div
               className={cn(
                 "flex min-w-0 items-center gap-2 pb-2",
