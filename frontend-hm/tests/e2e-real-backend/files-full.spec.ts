@@ -465,8 +465,15 @@ test("held admission preserves a later draft and attachment through a blocked su
         new Event("submit", { bubbles: true, cancelable: true }),
       ),
     );
+  async function expectAttachment() {
+    const chip = page.locator("[data-device-attachment]");
+    await expect(chip.getByText("later.txt", { exact: true })).toBeVisible();
+    const label = page.getByTitle("later.txt", { exact: true });
+    await expect(label).toBeVisible();
+    await expect(label).toHaveText("later.txt");
+  }
   await expect(input).toHaveValue("Keep this later unsent draft");
-  await expect(page.getByText("later.txt", { exact: true })).toBeVisible();
+  await expectAttachment();
   expect(sends).toBe(1);
   expect(uploads).toBe(0);
   release();
@@ -474,6 +481,6 @@ test("held admission preserves a later draft and attachment through a blocked su
     page.getByText("Hello from DeerFlow!", { exact: true }),
   ).toBeVisible();
   await expect(input).toHaveValue("Keep this later unsent draft");
-  await expect(page.getByText("later.txt", { exact: true })).toBeVisible();
+  await expectAttachment();
   expect(sends).toBe(1);
 });
