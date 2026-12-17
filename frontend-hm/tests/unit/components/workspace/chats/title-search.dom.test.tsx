@@ -22,8 +22,9 @@ const context = rs.hoisted(() => ({
   updatedAt: undefined as string | undefined,
 }));
 rs.mock("@/core/scheduled-tasks/api", () => ({
-  fetchScheduledTasks: context.tasks,
+  readScheduledTasks: context.tasks,
 }));
+rs.mock("next/navigation", () => ({ useRouter: () => ({ push: rs.fn() }) }));
 rs.mock("@/core/config", () => ({ getBackendBaseURL: () => "" }));
 rs.mock("@/core/api/fetcher", () => ({ fetch: rs.fn() }));
 rs.mock("@/core/auth/AuthProvider", () => ({
