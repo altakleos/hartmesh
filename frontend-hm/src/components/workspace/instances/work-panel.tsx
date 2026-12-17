@@ -179,7 +179,10 @@ function WorkControls({
     }
   }
 
-  function create() {
+  function create(statement?: string) {
+    setSuggested(
+      statement && selected ? { statement, source: selected } : undefined,
+    );
     if (!selected)
       listPosition.current = { top: scrollContainer()?.scrollTop ?? 0 };
     const parent = selected
@@ -198,9 +201,12 @@ function WorkControls({
     else router.replace(href, { scroll: false });
     setPending(null);
     setError(null);
-    setSuggested("");
+    setSuggested(undefined);
   }
-  const [suggested, setSuggested] = useState("");
+  const [suggested, setSuggested] = useState<{
+    statement: string;
+    source: string;
+  }>();
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -210,7 +216,12 @@ function WorkControls({
     revision: number;
   }>();
   const createKey = user?.id
-    ? JSON.stringify(["new-assignment", user.id, instance.id])
+    ? JSON.stringify([
+        "new-assignment",
+        user.id,
+        instance.id,
+        suggested?.source,
+      ])
     : undefined;
   const refusal = useRef<HTMLParagraphElement>(null);
   useLayoutEffect(() => {
@@ -409,7 +420,7 @@ function WorkControls({
           setSaved({ id: result.id, message: pages.confirmed });
         select(result.id, closing);
       }
-      setSuggested("");
+      setSuggested(undefined);
       setFormVersion((value) => value + 1);
       void client.invalidateQueries({ queryKey: ["attention"] });
       await client.invalidateQueries({ queryKey: key });
@@ -571,7 +582,7 @@ function WorkControls({
               retry={() => void records.refetch()}
               canCreate={collaborate}
               creationRefusal={creationRefusal}
-              create={create}
+              create={() => create()}
               selected={selected}
               select={select}
               finishedCount={records.data?.total ?? 0}
@@ -631,7 +642,7 @@ function WorkControls({
                 policy={policy}
                 manager={manage}
                 record={editingRecord}
-                suggested={editingRecord ? undefined : suggested}
+                suggested={editingRecord ? undefined : suggested?.statement}
                 saving={busy}
                 retry={pending ? () => void execute(pending) : undefined}
                 error={error}
@@ -798,9 +809,8 @@ function WorkControls({
                       })
                     }
                     suggest={(statement) => {
-                      setSuggested(statement);
                       setFormVersion((value) => value + 1);
-                      create();
+                      create(statement);
                     }}
                     queryKey={key}
                     submit={(body) =>

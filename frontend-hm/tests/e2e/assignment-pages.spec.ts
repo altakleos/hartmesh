@@ -1663,17 +1663,22 @@ for (const update of ["progress", "question", "assignment"] as const)
     const field = page.getByLabel("How will you know it is done?");
     await field.fill("Every parcel checked");
     const save = actButton(page, "Save changes");
-    await enter(page, save);
+    await save.evaluate((el) =>
+      el.scrollIntoView({ block: "center", behavior: "instant" }),
+    );
+    await touch(page, save);
     const refused = page
       .getByRole("alert")
       .filter({ hasText: changedAssignment });
     await expect(refused).toBeVisible();
-    if (update === "question")
-      await expect(
-        page.getByText(
-          "Saving closes the open question. If the answer still matters, give it first.",
-        ),
-      ).toBeVisible();
+    if (update === "question") {
+      const warning = page.getByText(
+        "Saving closes the open question. If the answer still matters, give it first.",
+      );
+      await expect(warning).toBeVisible();
+      await expect(warning).toBeInViewport({ ratio: 1 });
+      await expect(refused).toBeFocused();
+    }
     await expect(field).toHaveValue("Every parcel checked");
     await expect(save).toBeEnabled();
     expect(requests).toHaveLength(1);
@@ -1761,7 +1766,37 @@ for (const lost of [false, true])
     });
     await expect(message).toBeFocused();
     await expect(message).toBeInViewport({ ratio: 1 });
+    if (!lost) {
+      await button.evaluate((el) =>
+        el.scrollIntoView({ block: "center", behavior: "instant" }),
+      );
+      await enter(page, button);
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(button).toBeFocused();
+    }
   });
+test("assignment recovery keeps a suggestion separate from a general draft @phone", async ({
+  page,
+}) => {
+  const { records } = await prepareAssignments(page);
+  const item = records[0]!;
+  Object.assign(item, { suggestion: { statement: "Review delivery times" } });
+  const what = page.getByLabel("What should be done?");
+  await page.goto(assignmentList + "&assignment=new");
+  await what.fill("Read the stock list");
+  await page.goto(assignmentList + "&work=" + item.id);
+  await enter(page, actButton(page, "New assignment from this"));
+  await expect(what).toHaveValue("Review delivery times");
+  await what.fill("Read the delivery log");
+  await page.goBack();
+  await page.goto(assignmentList);
+  await enter(page, actButton(page, "New assignment"));
+  await expect(what).toHaveValue("Read the stock list");
+  await page.goto(assignmentList + "&work=" + item.id);
+  await enter(page, actButton(page, "New assignment from this"));
+  await expect(what).toHaveValue("Read the delivery log");
+});
 for (const outage of [true, false])
   test(`assignment recovery from an expired page position ${outage ? "and outage" : "after restart"} @phone`, async ({
     page,

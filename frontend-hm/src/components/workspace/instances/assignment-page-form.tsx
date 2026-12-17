@@ -160,9 +160,18 @@ export function AssignmentPageForm({
     };
   }, [guard, interceptLeave]);
 
+  const openQuestion =
+    !!record?.human_input_request_id ||
+    (!!record?.blocker && !record.blocker.resolution);
+  const warnAtSave = openQuestion && error === copy.stale;
+  const refused = !!error || !!retry;
   useLayoutEffect(() => {
-    if (error || retry) refusal.current?.focus({ preventScroll: true });
-  }, [error, retry]);
+    if (!refused) return;
+    refusal.current?.focus({ preventScroll: true });
+    refusal.current?.scrollIntoView?.({
+      block: warnAtSave ? "center" : "nearest",
+    });
+  }, [refused, warnAtSave]);
 
   function edit<K extends keyof typeof initial>(
     field: K,
@@ -224,8 +233,7 @@ export function AssignmentPageForm({
               {copy.editWorking(instance.name)}
             </p>
           )}
-        {(!!record?.human_input_request_id ||
-          (record?.blocker && !record.blocker.resolution)) && (
+        {openQuestion && !warnAtSave && (
           <p className="flex gap-2 rounded-xl bg-amber-500/10 p-4 wrap-anywhere">
             <TriangleAlert className="size-5 shrink-0" aria-hidden />
             {copy.editQuestion}
@@ -436,6 +444,9 @@ export function AssignmentPageForm({
             className="text-destructive wrap-anywhere"
           >
             {retry ? copy.unconfirmed : error}
+            {warnAtSave && (
+              <p className="mt-2 font-medium">{copy.editQuestion}</p>
+            )}
           </div>
         )}
         <div className="flex flex-wrap gap-2">

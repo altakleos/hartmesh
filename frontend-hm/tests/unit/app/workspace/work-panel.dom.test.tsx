@@ -2222,3 +2222,46 @@ it.each(["pending", "answered", "none"] as const)(
     else expect(dialog.textContent).toContain(warning);
   },
 );
+
+it.each(["empty", "interrupted"])(
+  "recovers all completions after an %s read",
+  async (mode) => {
+    const rows = stateRows().slice(0, mode === "empty" ? 15 : 75);
+    let fail = false;
+    rs.mocked(api.listWork).mockImplementation(async (_, q) => {
+      if (fail && q.state === "finished" && q.cursor) {
+        fail = false;
+        throw new Error("offline");
+      }
+      return stateAnswer(rows, q);
+    });
+    const view = show();
+    await screen.findByText("Item 0");
+    if (mode === "interrupted") {
+      await press("Show older (55 more)");
+      await screen.findByText("Item 24");
+      fail = true;
+    }
+    for (const row of rows.slice(2, 10)) row.status = "completed";
+    await act(() => view.client.invalidateQueries());
+    if (mode === "interrupted") {
+      await screen.findByText("The assignments could not be loaded.");
+      await press("Try again");
+    }
+    const done = (
+      await screen.findByRole("heading", {
+        name: /^Done/,
+      })
+    ).nextElementSibling!;
+    const previous =
+      mode === "empty" ? [] : Array.from({ length: 10 }, (_, i) => i + 15);
+    await waitFor(() =>
+      expect(
+        Array.from(
+          done.querySelectorAll("li"),
+          (el) => /Item \d+/.exec(el.textContent)?.[0],
+        ),
+      ).toEqual([2, 3, 4, 5, 6, 7, 8, 9, ...previous].map((n) => "Item " + n)),
+    );
+  },
+);

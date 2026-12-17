@@ -18,6 +18,7 @@ interface List {
   cursor: string | null;
   failed?: WorkPageRequest;
   restart?: boolean;
+  finishedRead: boolean;
 }
 
 async function unfinished(instance: string, signal: AbortSignal) {
@@ -51,13 +52,13 @@ const first: WorkPageRequest = { state: "finished", limit: 5, cursor: null };
 // window from a fresh position after the service rejects an old cursor.
 async function finishedWindow(
   instance: string,
-  previous: WorkRecord[],
+  previous: WorkRecord[] | undefined,
   extendBy = 0,
   signal?: AbortSignal,
 ) {
-  const ids = new Set(previous.map((row) => row.id));
+  const ids = new Set(previous?.map((row) => row.id));
   const work: WorkRecord[] = [];
-  const target = previous.length + extendBy;
+  const target = (previous?.length ?? 0) + extendBy;
   let cursor: string | null = null;
   let total: number | undefined;
   for (;;) {
@@ -82,7 +83,7 @@ async function finishedWindow(
       return { work, total, next_cursor: next };
     }
     work.push(...page.work);
-    if (!next || (extendBy ? work.length >= target : !ids.size || overlap >= 0))
+    if (!next || (extendBy ? work.length >= target : !previous || overlap >= 0))
       return { work, total, next_cursor: next };
     cursor = next;
   }
@@ -106,12 +107,13 @@ export function useAssignmentList(
     refetchInterval: 5000,
     queryFn: async ({ signal }) => {
       // Publish both groups together, even when a scan needs several pages.
+      const cached = client.getQueryData<List>(queryKey);
       const [pending, finished] = await Promise.allSettled([
         readAccessible(unfinished(instance, signal)),
         readAccessible(
           finishedWindow(
             instance,
-            client.getQueryData<List>(queryKey)?.done ?? [],
+            cached?.finishedRead ? cached.done : undefined,
             0,
             signal,
           ),
@@ -137,12 +139,18 @@ export function useAssignmentList(
         cursor: expanded && old ? old.cursor : (head?.next_cursor ?? null),
         failed: old?.failed?.cursor ? old.failed : head ? undefined : first,
         restart: old?.restart,
+        finishedRead: !!head || !!old?.finishedRead,
       };
     },
   });
   const data = query.data;
   async function showOlder() {
     if (lock.current || !data) return;
+    if (data.failed && !data.failed.cursor) {
+      // Retry the entire scan. Its rows precede the visible ones.
+      await query.refetch({ cancelRefetch: false });
+      return;
+    }
     lock.current = true;
     setLoading(true);
     const request = data.failed ?? {

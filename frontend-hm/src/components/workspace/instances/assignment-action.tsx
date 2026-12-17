@@ -37,9 +37,11 @@ export function AssignmentAction({
   const cancel = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const sending = useRef(false);
+  const refused = useRef(false);
   useEffect(() => {
     if (error && sending.current) {
       sending.current = false;
+      refused.current = true;
       setBasis(null);
     }
   }, [error]);
@@ -84,6 +86,7 @@ export function AssignmentAction({
       open={!!basis}
       onOpenChange={(open) => {
         if (disabled) return;
+        refused.current = false;
         setBasis(open ? record : null);
         setNote("");
         setInvalid(false);
@@ -111,10 +114,12 @@ export function AssignmentAction({
       </DialogTrigger>
       <DialogContent
         onCloseAutoFocus={(event) => {
+          if (!refused.current) return;
+          refused.current = false;
           const alert = document.querySelector<HTMLElement>(
             "[data-assignment-refusal]",
           );
-          if (error && alert) {
+          if (alert) {
             event.preventDefault();
             alert.focus();
             alert.scrollIntoView?.({ block: "center" });
