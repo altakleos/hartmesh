@@ -1036,6 +1036,10 @@ fences, including unclosed fences, in complete and streamed replies.
    DeepSeek model ID (default: `deepseek-flash`). The same tests can be run on
    unfixed and fixed revisions; success is always the expected result.
 
+   A model in an [operator model file](deploy/compose/README.md#operator-managed-models)
+   can list backup models in `fallbacks` for temporary provider outages.
+   A new run starts with the selected model again.
+
    YAML models remain read-only in this page and take precedence on name conflicts.
    Managed models are appended after YAML models; edits apply to new configuration
    snapshots, while active runs retain their existing snapshot. Disabling a model

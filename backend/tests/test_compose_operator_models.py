@@ -843,3 +843,34 @@ def test_a_credential_free_entry_with_unusual_keys_still_renders(render_config: 
     document = _render(render_config, catalog, _base_environ(ACME_API_KEY="secret", **{MODELS_ENV: str(_write_models(tmp_path, _operator_document(exotic)))}))
     assert document["models"][0]["vendor.options[0]"] == {"nested": [{"depth": 2}]}
     assert document["models"][0]["extra_body"]["routing"][1]["weight"] == 2
+
+
+def test_operator_fallbacks_resolve_across_models(render_config, catalog, tmp_path):
+    primary = dict(ACME_CHAT, fallbacks=[ACME_REASONER["name"]])
+    path = _write_models(tmp_path, _operator_document(primary, ACME_REASONER))
+    rendered = _render(render_config, catalog, _base_environ(ACME_API_KEY="private-value", HARTMESH_MODELS_FILE=str(path)))
+    assert rendered["models"][0]["fallbacks"] == [ACME_REASONER["name"]]
+
+
+@pytest.mark.parametrize("chain", [["missing-model"], [ACME_CHAT["name"]], [ACME_REASONER["name"]] * 2, [f"backup-{i}" for i in range(9)]])
+def test_invalid_operator_fallbacks_stop_rendering(render_config, catalog, tmp_path, chain):
+    primary = dict(ACME_CHAT, fallbacks=chain)
+    path = _write_models(tmp_path, _operator_document(primary, ACME_REASONER))
+    with pytest.raises(render_config.RenderError) as error:
+        _render(render_config, catalog, _base_environ(ACME_API_KEY="private-value", HARTMESH_MODELS_FILE=str(path)))
+    message = str(error.value)
+    assert len(message.splitlines()) == 1
+    assert "private-value" not in message
+    assert "fallbacks" in message
+    if chain == ["missing-model"]:
+        assert "missing-model" in message and "models[0]" in message
+
+
+@pytest.mark.parametrize("api_key", ["private-value", "$ACME_API_KEY"])
+def test_missing_fallback_never_echoes_a_credential(render_config, catalog, tmp_path, api_key):
+    primary = dict(ACME_CHAT, api_key=api_key, fallbacks=["private-value"])
+    path = _write_models(tmp_path, _operator_document(primary))
+    with pytest.raises(render_config.RenderError) as error:
+        _render(render_config, catalog, _base_environ(ACME_API_KEY="private-value" if api_key.startswith("$") else "other", HARTMESH_MODELS_FILE=str(path)))
+    assert "private-value" not in str(error.value)
+    assert "models[0]" in str(error.value)

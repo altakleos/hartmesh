@@ -1768,6 +1768,7 @@ export function handleRunStream(
   options?: {
     responseMessage?: Record<string, unknown>;
     messageMetadata?: Record<string, unknown>;
+    customEvents?: Record<string, unknown>[];
   },
 ) {
   const threadId = runStreamThreadId(route);
@@ -1781,6 +1782,7 @@ export function handleRunStream(
       event: "metadata",
       data: { run_id: MOCK_RUN_ID, thread_id: threadId },
     },
+    ...(options?.customEvents ?? []).map((data) => ({ event: "custom", data })),
     ...(options?.messageMetadata
       ? [
           {
