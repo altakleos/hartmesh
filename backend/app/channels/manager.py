@@ -3082,7 +3082,7 @@ class ChannelManager:
         the connection repository, so rejection outbounds never trust a rejected
         inbound message's asserted connection metadata.
         """
-        if not self._require_bound_identity:
+        if not self._require_bound_identity and msg.channel_name not in self._catalog_apps:
             return None
         # Webhook-authenticated channels (GitHub) opt out via
         # ChannelRunPolicy.requires_bound_identity=False. Authenticity is

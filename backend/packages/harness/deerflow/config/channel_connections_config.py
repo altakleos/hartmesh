@@ -48,6 +48,7 @@ class ChannelConnectionsConfig(BaseModel):
     """Top-level config for browser-connectable IM channels."""
 
     _catalog: object = PrivateAttr(default=None)
+    _fallback_apps: frozenset[str] = PrivateAttr(default=frozenset())
 
     enabled: bool = False
     require_bound_identity: bool = True

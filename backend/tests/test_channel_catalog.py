@@ -35,7 +35,7 @@ def test_independent_switches(root, render_config, telegram, flag):
     config = AppConfig.model_validate(dict(sandbox=source["sandbox"], product_pack=document["product_pack"], channel_connections=document.get("channel_connections", {})))
     assert config.channel_connections.enabled and config.channel_connections.slack.enabled
     assert config.channel_connections.discord.enabled == bool(flag)
-    assert config.channel_connections.require_bound_identity and not config.channel_connections.telegram.enabled
+    assert "slack" in config.channel_connections._catalog.offered and not config.channel_connections.telegram.enabled
     with pytest.raises(render_config.RenderError, match="HARTMESH_CHANNEL_VERIFY"):
         render_config.render_text(yaml.safe_dump(source), render_config.load_catalog(CATALOG), dict(env, HARTMESH_CHANNEL_VERIFY="yes"))
 
@@ -227,6 +227,10 @@ def test_operator_report(root, tmp_path, caplog):
             service.startup()
         assert "offered: slack: 2026-12-01" in caplog.text
         candidate = tmp_path / "next"
+        candidate.mkdir()
+        assert service.channel_report(load_service_pack(candidate))["lost"] == ["slack"]
+        service.fallback_apps = {"slack"}
+        assert service.channel_report(load_service_pack(candidate))["lost"] == []
         (candidate / "channels").mkdir(parents=True)
         (candidate / "channels/channels.json").write_text('{"format":1,"apps":[]}')
         report = service.channel_report(load_service_pack(candidate))
@@ -252,8 +256,17 @@ async def test_catalog_requires_a_binding_even_in_local_mode(monkeypatch):
     from app.channels.message_bus import InboundMessage, MessageBus
 
     monkeypatch.setattr("app.channels.manager._auth_disabled_owner_user_id", lambda: "local")
-    manager = ChannelManager(MessageBus(), MagicMock(), require_bound_identity=True, catalog_apps=frozenset({"slack"}))
+    manager = ChannelManager(MessageBus(), MagicMock(), require_bound_identity=False, catalog_apps=frozenset({"slack"}))
     msg = InboundMessage(channel_name="slack", chat_id="D1", user_id="U1", text="hello")
     assert await manager._get_bound_identity_rejection(msg) is not None
     msg.channel_name = "telegram"
     assert await manager._get_bound_identity_rejection(msg) is None
+
+
+@pytest.mark.parametrize("enabled,required", [(False, True), (True, False), (True, True)])
+def test_telegram_preserves_the_prior_binding_policy(root, enabled, required):
+    config = AppConfig.model_validate(
+        {"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}, "product_pack": {"path": str(root)}, "channel_connections": {"enabled": enabled, "require_bound_identity": required, "telegram": {"enabled": True}}}
+    )
+    assert config.channel_connections.telegram.enabled is enabled
+    assert config.channel_connections.require_bound_identity is (enabled and required)

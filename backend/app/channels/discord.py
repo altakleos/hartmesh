@@ -760,7 +760,7 @@ class DiscordChannel(Channel):
             # Don't return early if text is empty — still process the mention (e.g., create thread)
             # or a captionless attachment that arrived with an @mention.
 
-        connect_code = self._pending_connect_code(text, direct=getattr(getattr(message.channel, "type", None), "name", None) == "private")
+        connect_code = self._pending_connect_code((message.content or "").strip(), direct=getattr(getattr(message.channel, "type", None), "name", None) == "private")
         if connect_code and await self._bind_connection_from_connect_code(message, connect_code):
             return
 
@@ -1162,7 +1162,7 @@ class DiscordChannel(Channel):
         if confirmation is None:
             text = await self._connect_reply_text("invalid_code")
         else:
-            text = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id)
+            text = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id, direct=getattr(getattr(message.channel, "type", None), "name", None) == "private")
         await self._run_on_discord_loop(self._send_connection_reply(message, text))
         return True
 

@@ -470,7 +470,7 @@ class Channel(ABC):
             return None
         return extract_connect_code(text, direct=direct)
 
-    async def _connect_reply_text(self, key: str, *, owner_user_id: str | None = None) -> str:
+    async def _connect_reply_text(self, key: str, *, owner_user_id: str | None = None, direct: bool = False) -> str:
         """A ``/connect`` (Telegram ``/start``) reply in its reader's language.
 
         Once the code is consumed, pass its ``owner_user_id``: the reply follows
@@ -482,7 +482,7 @@ class Channel(ABC):
         from app.channels.reply_locale import ReplyLocaleResolver, connect_reply_text
 
         resolver = self._reply_locale or ReplyLocaleResolver()
-        person = await resolver.maker(owner_user_id) if key == "connected" else None
+        person = await resolver.maker(owner_user_id, direct=direct) if key == "connected" else None
         return connect_reply_text(key, provider=self.name, locale=await resolver.locale_for(owner_user_id), person=person, product=self.config.get("product_name"))
 
     def _make_inbound(

@@ -508,7 +508,7 @@ def _provider_response(
     return ChannelProviderResponse(
         running=connectable and _runtime_channel_running(provider) is True,
         bot_name=name if isinstance(name, str) else credential_values.get("bot_username"),
-        requires_connection=provider != "buzz" and config.require_bound_identity and personal_binding_enabled,
+        requires_connection=provider != "buzz" and (config.require_bound_identity or bool(config._catalog and provider in config._catalog.offered)) and personal_binding_enabled,
         provider=provider,
         display_name=meta["display_name"],
         enabled=status["enabled"],

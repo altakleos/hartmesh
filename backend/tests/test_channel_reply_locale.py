@@ -163,7 +163,9 @@ async def test_connected_account_names_maker_and_current_product(sessions, monke
     monkeypatch.setattr("deerflow.config.app_config.peek_loaded_app_config", lambda: configured)
     resolver = ReplyLocaleResolver(session_factory=sessions)
     channel = SlackChannel(MessageBus(), {"reply_locale": resolver})
-    assert await resolver.maker("alice") == "alice@example.com"
+    assert await resolver.maker("alice", direct=True) == "alice@example.com"
+    assert "alice@example.com" in await channel._connect_reply_text("connected", owner_user_id="alice", direct=True)
+    assert "alice@example.com" not in await channel._connect_reply_text("connected", owner_user_id="alice")
     async with sessions.begin() as session:
         alice = await session.get(UserRow, "alice")
         alice.display_name = "Lee"

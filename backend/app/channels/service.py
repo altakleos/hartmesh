@@ -254,8 +254,9 @@ class ChannelService:
         from app.channels.dedupe_store import make_inbound_dedupe_store
 
         catalog = getattr(getattr(app_config, "channel_connections", None), "_catalog", None)
+        self.catalog_apps = frozenset(catalog.offered) if catalog else None
         self.manager = ChannelManager(
-            catalog_apps=frozenset(catalog.offered) if catalog else frozenset(),
+            catalog_apps=self.catalog_apps or frozenset(),
             bus=self.bus,
             store=self.store,
             max_concurrency=max_concurrency,

@@ -132,8 +132,12 @@ def configure(config):
         return
     connections = config.channel_connections.model_copy(deep=True)
     connections._catalog = catalog
+    if config.channel_connections._catalog is None:
+        connections._fallback_apps = frozenset(name for name in SHARED if connections.enabled and getattr(connections, name).enabled)
+        if not connections.enabled:
+            connections.telegram.enabled = False
+            connections.require_bound_identity = False
     connections.enabled = True
-    connections.require_bound_identity = True
     extra = config.model_extra
     channels = dict(extra.get("channels") or {})
     for name in SHARED:

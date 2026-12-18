@@ -10,6 +10,9 @@ from types import ModuleType
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import yaml
+from test_compose_tenant_bundle import CATALOG, TEMPLATE, _environ
+from test_compose_tenant_bundle import render_config as render_config
 
 from app.channels.message_bus import MessageBus, OutboundMessage
 from deerflow.persistence.engine import close_engine
@@ -368,7 +371,22 @@ def test_slack_stop_retried_after_cancellation_awaits_the_same_close():
 
 
 @pytest.mark.asyncio
-async def test_slack_direct_binding_with_and_without_directory_access(tmp_path, monkeypatch):
+@pytest.mark.parametrize("telegram", ["", "on", "off"])
+async def test_slack_direct_binding_with_and_without_directory_access(tmp_path, monkeypatch, render_config, telegram):
+    from pathlib import Path
+
+    from app.channels.runtime_config_store import ChannelRuntimeConfigStore, merge_runtime_channel_configs
+    from deerflow.config.app_config import AppConfig
+
+    source = yaml.safe_load(TEMPLATE.read_text())
+    source["product_pack"] = {"path": str(Path(__file__).resolve().parents[2] / "deploy/compose/examples/product")}
+    rendered, _ = render_config.render_text(yaml.safe_dump(source), render_config.load_catalog(CATALOG), dict(_environ(), HARTMESH_TELEGRAM=telegram))
+    document = yaml.safe_load(rendered)
+    config = AppConfig.model_validate(dict(sandbox=source["sandbox"], product_pack=document["product_pack"], channel_connections=document.get("channel_connections", {})))
+    path = tmp_path / "runtime.json"
+    ChannelRuntimeConfigStore(path).set_provider_config("slack", {"enabled": True, "bot_token": "test", "app_token": "test"})
+    channels = {}
+    merge_runtime_channel_configs(channels, config.channel_connections, store=ChannelRuntimeConfigStore(path))
     import slack_sdk.socket_mode
 
     from app.channels.reply_locale import ReplyLocaleResolver
@@ -399,7 +417,7 @@ async def test_slack_direct_binding_with_and_without_directory_access(tmp_path, 
     web = MagicMock()
     web.chat_postMessage.side_effect = lambda **kwargs: loop.call_soon_threadsafe(replies.put_nowait, kwargs["text"])
     web.auth_test.side_effect = ValueError("refused")
-    channel = SlackChannel(MessageBus(), {"bot_token": "test", "app_token": "test", "connection_repo": repo, "reply_locale": ReplyLocaleResolver(repo.session_factory), "web_client_factory": lambda **kwargs: web})
+    channel = SlackChannel(MessageBus(), {**channels["slack"], "connection_repo": repo, "reply_locale": ReplyLocaleResolver(repo.session_factory), "web_client_factory": lambda **kwargs: web})
     try:
         await channel.start()
         assert not channel.is_running
@@ -427,6 +445,10 @@ async def test_slack_direct_binding_with_and_without_directory_access(tmp_path, 
                 (row,) = await repo.list_connections("alice")
                 assert row["external_account_name"] == ("Lee A" if i < 2 else None)
                 assert row["workspace_name"] == ("Example workspace" if i < 2 else None)
+        for name, kind in (("D1", "im"), ("C1", "channel")):
+            await asyncio.to_thread(channel._handle_message_event, dict(event, channel=name, channel_type=kind, text="A question", ts=name), team_id="T1")
+            inbound = await asyncio.wait_for(channel.bus.get_inbound(), 3)
+            assert inbound.text == "A question" and inbound.owner_user_id == "alice" and inbound.connection_id == row["id"]
     finally:
         await channel.stop()
         await close_engine()

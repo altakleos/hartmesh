@@ -2163,7 +2163,7 @@ class FeishuChannel(Channel):
         if confirmation is None:
             text = await self._connect_reply_text("invalid_code")
         else:
-            text = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id)
+            text = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id, direct=chat_type == "p2p")
         await self._reply_card(message_id, text)
         return True
 

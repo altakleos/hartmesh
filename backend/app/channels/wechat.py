@@ -899,7 +899,7 @@ class WechatChannel(Channel):
             if confirmation is None:
                 text = await self._connect_reply_text("invalid_code")
             else:
-                text = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id)
+                text = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id, direct=True)
         await self._send_connection_reply(chat_id, context_token, text)
         return True
 

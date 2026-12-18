@@ -94,10 +94,13 @@ def _key_state(value):
 
 
 class ConnectionService:
-    def __init__(self, store: ConnectionStore, *, verification: bool, return_address: str | None, secret: str, read_extensions: Callable, owned_engine=None, product_name=None, tenant_path=None, channel_verification=False):
+    def __init__(
+        self, store: ConnectionStore, *, verification: bool, return_address: str | None, secret: str, read_extensions: Callable, owned_engine=None, product_name=None, tenant_path=None, channel_verification=False, fallback_apps=frozenset()
+    ):
         self.tenant_path = tenant_path
         self.catalog = store.catalog
         self.themes = load_themes(self.catalog.report.source)
+        self.fallback_apps = fallback_apps
         self.channel_verification = channel_verification
         self.channels = installed(str(self.catalog.report.source) if self.catalog.report.source else None, channel_verification)
         self.store = store
@@ -578,7 +581,8 @@ class ConnectionService:
                     active.update(session.scalars(select(ChannelRuntimeConfigRow.provider).where(ChannelRuntimeConfigRow.disconnected.is_(False))))
                 if schema.has_table(ChannelConnectionRow.__tablename__):
                     active.update(session.scalars(select(ChannelConnectionRow.provider).where(ChannelConnectionRow.status == "connected")))
-        lost = sorted(active.intersection(SHARED).difference(snapshot.offered)) if snapshot.state != "none" else []
+        effective = snapshot.offered if snapshot.state != "none" else self.fallback_apps
+        lost = sorted(active.intersection(SHARED).difference(effective)) if snapshot.state != "none" or self.channels.state != "none" else []
         return dict(
             state=snapshot.state,
             offered=snapshot.offered,
@@ -737,5 +741,6 @@ def build_service(config, *, environ=None, sessions=None, catalog=None, read_ext
         owned_engine=owned_engine,
         product_name=identity_for(config)["name"],
         tenant_path=getattr(getattr(config, "tenant_bundle", None), "path", None),
+        fallback_apps=getattr(getattr(config, "channel_connections", None), "_fallback_apps", frozenset()),
         channel_verification=getattr(getattr(config, "product_pack", None), "channel_verification", False) is True,
     )

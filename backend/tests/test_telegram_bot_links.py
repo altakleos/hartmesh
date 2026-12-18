@@ -464,3 +464,11 @@ async def test_invalid_conflict_transition_is_refused_without_changes(db, invali
     with pytest.raises(ValueError):
         await db.links.set_health(link.id, "conflict", holds=True, transition=transition)
     assert await db.links.get(link.id) == link
+
+
+async def test_creating_a_bot_link_keeps_a_recent_personal_receipt(db):
+    one = await add_link(db)
+    async with db.sessions.begin() as session:
+        session.add(ChannelOAuthStateRow(state_hash="receipt", owner_user_id=one.owner_user_id, provider="telegram", metadata_json={"connection_id": "bound"}, expires_at=datetime.now(UTC) - timedelta(seconds=1)))
+    await db.links.mint_code(one)
+    assert any(row.state_hash == "receipt" for row in await rows(db, ChannelOAuthStateRow))

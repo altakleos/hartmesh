@@ -54,7 +54,7 @@ class ReplyLocaleResolver:
     session_factory: Any | None = None
     default_locale: str = DEFAULT_NOTIFICATION_LOCALE
 
-    async def maker(self, owner_user_id: str | None) -> str | None:
+    async def maker(self, owner_user_id: str | None, *, direct: bool = False) -> str | None:
         if not owner_user_id or self.session_factory is None:
             return None
         from deerflow.persistence.readers import reader_session
@@ -63,7 +63,12 @@ class ReplyLocaleResolver:
         try:
             async with reader_session(self.session_factory) as session:
                 row = await session.get(UserRow, owner_user_id)
-                return (row.display_name or row.email) if row else None
+                if not row:
+                    return None
+                name = (row.display_name or "").strip()
+                if not direct and "@" in name:
+                    return None
+                return name or (row.email if direct else None)
         except Exception:
             logger.warning("Could not read the connection owner")
             return None

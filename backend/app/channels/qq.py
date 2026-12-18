@@ -424,7 +424,7 @@ class QQChannel(Channel):
             return
         code = self._pending_connect_code(text, direct=not group)
         # Binding codes are always control traffic, even without a repository.
-        if extract_connect_code(text) and code is None:
+        if extract_connect_code(text, direct=not group) and code is None:
             return
         if not code and self._allowed_users is not None and sender not in self._allowed_users:
             return
@@ -458,7 +458,7 @@ class QQChannel(Channel):
             if confirmation is None:
                 reply = await self._connect_reply_text("invalid_code")
             else:
-                reply = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id)
+                reply = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id, direct=not group)
             await self.send(
                 OutboundMessage(
                     channel_name="qq",

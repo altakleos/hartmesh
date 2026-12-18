@@ -749,7 +749,7 @@ class WeComChannel(Channel):
         if confirmation is None:
             text = await self._connect_reply_text("invalid_code")
         else:
-            text = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id)
+            text = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id, direct=(frame.get("body") or {}).get("chattype") == "single")
         await self._send_connection_reply(frame, text)
         return True
 

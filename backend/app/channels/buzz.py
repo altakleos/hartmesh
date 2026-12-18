@@ -1446,7 +1446,7 @@ class BuzzChannel(Channel):
 
         # Bind success/failure is already fully decided and logged above; sending
         # the reply is a separate, best-effort concern from here on.
-        await self._reply_to_connect(channel_id, author, await self._connect_reply_text(outcome, owner_user_id=owner_user_id))
+        await self._reply_to_connect(channel_id, author, await self._connect_reply_text(outcome, owner_user_id=owner_user_id, direct=self._is_dm(channel_id)))
 
     async def _reply_to_connect(self, channel_id: str, author: str, text: str) -> None:
         """Best-effort confirmation/error reply for a ``/connect`` attempt.

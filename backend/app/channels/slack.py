@@ -879,7 +879,7 @@ class SlackChannel(Channel):
         if confirmation is None:
             text = await self._connect_reply_text("invalid_code")
         else:
-            text = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id)
+            text = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id, direct=event.get("channel_type") == "im")
         await self._post_connection_reply(channel_id, text, thread_ts)
         return True
 

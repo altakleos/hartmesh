@@ -1162,7 +1162,7 @@ class TelegramChannel(Channel):
         else:
             if not confirmation.replayed:
                 logger.info("[Telegram] confirmed channel binding")
-            text = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id)
+            text = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id, direct=getattr(update.effective_chat, "type", None) == "private")
         await self._run_on_telegram_loop(message.reply_text(text))
         return True
 

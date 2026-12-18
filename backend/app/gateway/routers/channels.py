@@ -35,6 +35,11 @@ async def get_channels_status() -> ChannelStatusResponse:
     if service is None:
         return ChannelStatusResponse(service_running=False, channels={})
     status = service.get_status()
+    offered = getattr(service, "catalog_apps", None)
+    if offered is not None:
+        from deerflow.config.channel_catalog import SHARED
+
+        status = dict(status, channels={k: v for k, v in status["channels"].items() if k not in SHARED or k in offered and v.get("enabled")})
     return ChannelStatusResponse(**status)
 
 
