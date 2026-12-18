@@ -24,6 +24,8 @@ import { useTelegram } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
 
+import { openChatApp } from "../settings/settings-dialog-store";
+
 import { ChannelProviderIcon } from "./channel-provider-icon";
 import { useChannelConnectFlow } from "./use-channel-connect-flow";
 
@@ -54,6 +56,53 @@ export function WorkspaceChannelsList() {
   const telegramShown =
     telegram.known && telegram.enabled && telegram.bots === "ready";
 
+  const shared =
+    enabled && !error
+      ? providers.filter(
+          (p) =>
+            p.provider !== "telegram" &&
+            typeof p.running === "boolean" &&
+            (p.personal_binding_enabled !== false || p.withdrawn),
+        )
+      : [];
+  if (isSidebarOpen && shared.length) {
+    const rows = providers.filter((p) =>
+      p.provider === "telegram"
+        ? telegramShown
+        : shared.includes(p) &&
+          ((!p.withdrawn && p.configured) ||
+            p.connection_status === "connected" ||
+            (p.withdrawn && p.connected_count === undefined)),
+    );
+    if (!telegramShown && !rows.length) return null;
+    return (
+      <SidebarGroup className="pt-0">
+        <SidebarGroupLabel>{t.sidebar.channels}</SidebarGroupLabel>
+        <SidebarMenu>
+          {telegramShown &&
+            !providers.some((p) => p.provider === "telegram") && (
+              <TelegramSidebarRow nested />
+            )}
+          {rows.map((p) =>
+            p.provider === "telegram" ? (
+              <TelegramSidebarRow nested key="telegram" />
+            ) : (
+              <SidebarMenuItem key={p.provider}>
+                <button
+                  type="button"
+                  className="control-target hover:bg-sidebar-accent flex w-full items-center gap-2 rounded-md px-2 text-sm"
+                  onClick={() => openChatApp(p.provider)}
+                >
+                  <ChannelProviderIcon provider={p.provider} />
+                  {p.display_name}
+                </button>
+              </SidebarMenuItem>
+            ),
+          )}
+        </SidebarMenu>
+      </SidebarGroup>
+    );
+  }
   if (!isSidebarOpen || !telegramShown) {
     return null;
   }

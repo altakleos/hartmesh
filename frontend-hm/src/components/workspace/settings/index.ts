@@ -1,4 +1,3 @@
-export { SettingsDialog } from "./settings-dialog";
 export {
   DEVELOPER_SETTINGS_SECTIONS,
   resolveActiveSection,

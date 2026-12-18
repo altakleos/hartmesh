@@ -12,6 +12,9 @@ describe("interaction-only bundle boundaries", () => {
     const host = read(
       "src/components/workspace/settings/settings-dialog-host.tsx",
     );
+    expect(read("src/components/workspace/settings/index.ts")).not.toContain(
+      'from "./settings-dialog"',
+    );
     expect(host).toContain("dynamic(");
     expect(host).toContain("if (!open)");
     expect(host).not.toContain(

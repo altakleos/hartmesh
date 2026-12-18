@@ -13,6 +13,8 @@ import React, {
   type ReactNode,
 } from "react";
 
+import { clearChatCodes } from "@/core/channels/code-store";
+
 import { observeGatewayFailures } from "../api/gateway-reachability";
 import { isStaticWebsiteOnly } from "../static-mode";
 
@@ -144,7 +146,10 @@ export function AuthProvider({
       cancelRefresh();
       failedChecks.current = 0;
       unauthorizedChecks.current = 0;
-      if (next === null) updateConnection("online");
+      if (next === null) {
+        clearChatCodes();
+        updateConnection("online");
+      }
       setUser(next);
       setIsLoading(false);
     },

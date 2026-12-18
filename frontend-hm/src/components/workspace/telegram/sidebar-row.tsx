@@ -3,7 +3,10 @@
 import { Button } from "@/components/ui/button";
 import { SidebarMenuItem } from "@/components/ui/sidebar";
 import { ChannelProviderIcon } from "@/components/workspace/channels/channel-provider-icon";
-import { openSettingsDialog } from "@/components/workspace/settings/settings-dialog-store";
+import {
+  openChatApp,
+  openSettingsDialog,
+} from "@/components/workspace/settings/settings-dialog-store";
 import { useTelegram } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 import {
@@ -22,7 +25,9 @@ import {
 import { cn } from "@/lib/utils";
 
 /** Rendered while Telegram is on, also when it cannot run: the section says why. */
-export function TelegramSidebarRow() {
+export function TelegramSidebarRow({
+  nested = false,
+}: { nested?: boolean } = {}) {
   const { t } = useI18n();
   const strings = t.telegramBots;
   const feature = useTelegram();
@@ -62,6 +67,19 @@ export function TelegramSidebarRow() {
 
   if (!bots.length && telegramNeedsCompanySetup(feature)) return null;
 
+  if (nested)
+    return (
+      <SidebarMenuItem>
+        <button
+          type="button"
+          className="control-target hover:bg-sidebar-accent flex w-full items-center gap-2 rounded-md px-2 text-sm"
+          onClick={() => openChatApp("telegram")}
+        >
+          <ChannelProviderIcon provider="telegram" />
+          {strings.sidebar.label}
+        </button>
+      </SidebarMenuItem>
+    );
   return (
     <SidebarMenuItem>
       <div className="hover:bg-sidebar-accent flex h-10 items-center gap-2 rounded-md px-2">
