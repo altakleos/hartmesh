@@ -92,6 +92,12 @@ def main(argv: list[str] | None = None) -> int:
         print(line)
     catalogue = load_service_pack(args.directory)
     print(pack_summary(catalogue))
+    import os
+
+    from deerflow.config.channel_catalog import load_channels
+
+    for line in load_channels(args.directory, os.environ.get("HARTMESH_CHANNEL_VERIFY") == "on").lines():
+        print(line)
     themes = load_themes(args.directory)
     print(themes.summary())
     for line in themes.problems:

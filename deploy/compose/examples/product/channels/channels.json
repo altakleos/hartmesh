@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "apps": [
+    {
+      "id": "telegram"
+    },
+    {
+      "id": "slack",
+      "picture": "sample-chat.png",
+      "verified": "2026-12-01"
+    },
+    {
+      "id": "discord",
+      "verified": null
+    }
+  ]
+}

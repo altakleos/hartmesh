@@ -21,6 +21,7 @@ from app.channels.runtime_config_store import (
     apply_runtime_connection_config,
     merge_runtime_channel_configs,
     resolve_runtime_config_store,
+    runtime_channel_disconnected,
 )
 from app.channels.wechat_qr_login import QRLoginError, WechatQRLogin
 from app.gateway.auth.mode import account_refusal, sign_on_only
@@ -58,6 +59,9 @@ class ChannelProviderResponse(BaseModel):
     configured: bool
     connectable: bool
     personal_binding_enabled: bool
+    picture_url: str | None = None
+    unverified: bool = False
+    withdrawn: bool = False
     connected_count: int = 0
     running: bool = False
     bot_name: str | None = None
@@ -480,7 +484,7 @@ def _provider_response(
 ) -> ChannelProviderResponse:
     from app.gateway.auth_disabled import is_auth_disabled
 
-    personal_binding_enabled = not is_auth_disabled()
+    personal_binding_enabled = not is_auth_disabled() or bool(config._catalog and provider in config._catalog.offered)
     status, unavailable_reason = _provider_status(config, channels_config, provider)
     connectable = status["enabled"] and status["configured"] and unavailable_reason is None
     connection_status = binding_statuses[0] if binding_statuses else "not_connected"
@@ -575,6 +579,26 @@ async def _change_runtime_channel(
     return live
 
 
+@router.get("/{provider:path}/picture")
+async def channel_picture(provider: str, request: Request):
+    from app.gateway.routers.connections import connection_caller
+
+    await connection_caller(request)
+    config = await _get_channel_connections_config(request)
+    picture = config._catalog.pictures.get(provider) if config._catalog else None
+    if not picture:
+        raise HTTPException(404, "Picture not found")
+    media, data = picture
+    return Response(data, media_type=media, headers={"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox", "Cross-Origin-Resource-Policy": "same-origin"})
+
+
+async def _saved_apps(request):
+    store = await _get_runtime_config_store(request)
+    if isinstance(store, SqlChannelRuntimeConfigStore):
+        return await asyncio.to_thread(store.configured_providers)
+    return {name for name, row in (await asyncio.to_thread(store.load_all)).items() if not runtime_channel_disconnected(row)}
+
+
 @router.get("/providers", response_model=ChannelProvidersResponse, response_model_exclude_unset=True)
 async def get_channel_providers(request: Request) -> ChannelProvidersResponse:
     owner_user_id = _get_user_id(request)
@@ -605,13 +629,28 @@ async def get_channel_providers(request: Request) -> ChannelProvidersResponse:
 
     admin = await is_admin_user(request)
     counts = await repo.connected_counts() if repo and admin else {}
+    catalogue = config._catalog
+    saved = await _saved_apps(request) if catalogue and admin else set()
+    if catalogue:
+        ours = {key for key, states in binding_statuses.items() if "connected" in states}
+        visible = set(enabled_providers) | ours | saved | set(counts)
+        enabled_providers = [name for name in dict.fromkeys([*catalogue.days, *_PROVIDER_META]) if name in visible and name in _PROVIDER_META]
     providers: list[ChannelProviderResponse] = []
     for provider in enabled_providers:
         item = _provider_response(config, channels_config, provider, _PROVIDER_META[provider], binding_statuses.get(provider, ()))
+        if catalogue:
+            if not admin and not item.configured and provider not in ours:
+                continue
+            item.withdrawn = not item.enabled
+            item.picture_url = catalogue.urls.get(provider)
+            if item.withdrawn:
+                item.configured = provider in saved
+            if admin:
+                item.unverified = provider in catalogue.offered and not catalogue.days[provider]
         if admin:
             item.connected_count = counts.get(provider, 0)
         else:
-            item = ChannelProviderResponse.model_validate(item.model_dump(exclude={"credential_values", "credential_fields", "unavailable_reason", "connected_count"}))
+            item = ChannelProviderResponse.model_validate(item.model_dump(exclude={"credential_values", "credential_fields", "unavailable_reason", "connected_count", "unverified"}))
         providers.append(item)
     return ChannelProvidersResponse(enabled=config.enabled, providers=providers)
 
@@ -669,7 +708,7 @@ async def _disconnect_channel_provider_runtime(provider: str, request: Request) 
         raise HTTPException(status_code=400, detail="Channel connections are disabled")
 
     provider_config = _provider_config(config, provider)
-    if not provider_config.enabled:
+    if not provider_config.enabled and not config._catalog:
         raise HTTPException(status_code=400, detail="Channel provider is not enabled")
 
     try:
@@ -679,6 +718,8 @@ async def _disconnect_channel_provider_runtime(provider: str, request: Request) 
             raise
         repo = None
 
+    if not provider_config.enabled and provider not in await _saved_apps(request) and not (repo and (await repo.connected_counts()).get(provider)):
+        raise HTTPException(status_code=400, detail="Channel provider is not enabled")
     live_channels_config = await _change_runtime_channel(request, provider, None, removal_repo=repo)
     return _provider_response(config, live_channels_config, provider, _PROVIDER_META[provider])
 

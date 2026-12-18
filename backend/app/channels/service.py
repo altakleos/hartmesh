@@ -253,7 +253,9 @@ class ChannelService:
         channel_sessions = {name: channel_config.get("session") for name, channel_config in config.items() if isinstance(channel_config, dict)}
         from app.channels.dedupe_store import make_inbound_dedupe_store
 
+        catalog = getattr(getattr(app_config, "channel_connections", None), "_catalog", None)
         self.manager = ChannelManager(
+            catalog_apps=frozenset(catalog.offered) if catalog else frozenset(),
             bus=self.bus,
             store=self.store,
             max_concurrency=max_concurrency,

@@ -500,6 +500,9 @@ class AppConfig(BaseModel):
         from deerflow.config.product_identity import identity_for
 
         identity_for(self)
+        from deerflow.config.channel_catalog import configure
+
+        configure(self)
         return self
 
     @model_validator(mode="before")

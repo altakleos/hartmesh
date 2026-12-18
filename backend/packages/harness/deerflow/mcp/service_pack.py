@@ -44,7 +44,7 @@ _LEFT_OUT = "service left out"
 _GUIDE_HIDDEN = "the guide is not shown"
 _NOTE_HIDDEN = "the note is not shown"
 _GENERIC_LIMIT = "a general sentence is shown"
-_TOP_LEVEL = {"pack.json", "services", "clients", "pictures", "identity"}
+_TOP_LEVEL = {"pack.json", "services", "clients", "pictures", "identity", "channels"}
 
 
 class _Problem(ValueError):

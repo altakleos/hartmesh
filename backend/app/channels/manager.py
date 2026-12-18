@@ -1884,6 +1884,7 @@ class ChannelManager:
         channel_sessions: dict[str, Any] | None = None,
         connection_repo: Any | None = None,
         require_bound_identity: bool = False,
+        catalog_apps: frozenset[str] = frozenset(),
         inbound_dedupe_store: InboundDedupeStore | None = None,
         get_stream_bridge: Callable[[], StreamBridge | None] | None = None,
         reply_locale: ReplyLocaleResolver | None = None,
@@ -1903,6 +1904,7 @@ class ChannelManager:
         self._channel_sessions = dict(channel_sessions or {})
         self._connection_repo = connection_repo
         self._require_bound_identity = require_bound_identity
+        self._catalog_apps = catalog_apps
         # Language of the /goal replies; ChannelService passes the owner-aware
         # resolver, and a directly built manager replies in en-US.
         self._reply_locale = reply_locale or ReplyLocaleResolver()
@@ -3091,7 +3093,7 @@ class ChannelManager:
         policy = CHANNEL_RUN_POLICY.get(msg.channel_name)
         if policy is not None and not policy.requires_bound_identity:
             return None
-        if _auth_disabled_owner_user_id():
+        if msg.channel_name not in self._catalog_apps and _auth_disabled_owner_user_id():
             return None
 
         has_connection = bool(msg.connection_id)

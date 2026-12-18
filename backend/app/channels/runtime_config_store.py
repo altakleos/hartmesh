@@ -289,6 +289,9 @@ class SqlChannelRuntimeConfigStore:
     def can_store_credentials(self) -> bool:
         return self._cipher is not None
 
+    def configured_providers(self) -> set[str]:
+        return {row.provider for row in self._repo.list_all() if not row.disconnected}
+
     def load_all(self) -> dict[str, dict[str, Any]]:
         configs: dict[str, dict[str, Any]] = {}
         for row in self._repo.list_all():
