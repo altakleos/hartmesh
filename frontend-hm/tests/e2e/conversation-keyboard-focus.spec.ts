@@ -98,10 +98,12 @@ test("deleting the open conversation focuses the new message box", async ({
   await page
     .getByRole("button", { name: "Delete conversation…" })
     .press("Enter");
-  await page
+  const confirm = page
     .getByRole("alertdialog")
-    .getByRole("button", { name: "Delete", exact: true })
-    .press("Enter");
+    .getByRole("button", { name: "Delete", exact: true });
+  // The task destination check temporarily disables the destructive action.
+  await expect(confirm).toBeEnabled();
+  await confirm.press("Enter");
   await expect(page).toHaveURL(/\/workspace\/chats\/new$/);
   await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
 });

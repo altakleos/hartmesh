@@ -24,6 +24,8 @@ const config = {
     process.env.NEXT_CONFIG_BUILD_OUTPUT === "standalone"
       ? "standalone"
       : undefined,
+  // Fewer script requests keep New chat interactive on high-latency links.
+  experimental: { turbopackChunking: { minChunkSize: 60_000 } },
   turbopack: {
     root: fileURLToPath(new URL(".", import.meta.url)),
   },
