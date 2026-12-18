@@ -44,7 +44,9 @@ def test_identity_is_frozen_before_old_validation(pack, monkeypatch):
     assert product_name(c) == current["name"] == "Example Assist"
     assert current["provider"]["name"] == "Example Hosting"
     assert all(current["product"][k].startswith("data:image/png;base64,") for k in ("logo", "logo_on_dark", "browser_icon"))
-    assert offline_product_identity(c)["identity"] == dict(schema_version=1, mode="default", name=current["name"], product=dict(name=current["name"], logo=None, browser_icon=None), provider=None)
+    assert offline_product_identity(c)["identity"] == dict(
+        schema_version=1, mode="report", name=current["name"], product=dict(name=current["name"], logo=current["product"]["logo"], browser_icon=current["product"]["browser_icon"]), provider=None
+    )
     write(pack, {"name": "New"})
     assert identity_for(config(pack)) == current
 

@@ -57,8 +57,9 @@ declaration admits report.py so explicit settings-only requests need no build.
 
 `business_report_product.py` owns the strict offline shared identity projection.
 Capture once before each build/prose/render/export, then pass the immutable result
-to every renderer. Only HTML and derived PDF add product/provider attribution;
-report company and tenant presentation keep their existing owners. Store the
+to every renderer. Strip provider details only after validating legacy inputs.
+Only HTML and derived PDF add product attribution.
+Report company and tenant presentation keep their existing owners. Store the
 canonical projection as a hashed supporting member; never carry HTML/PDF across
 a changed shared identity. Fixed fields come only from the operator environment
 and its read-only digest-bound input. No Gateway imports, network or shell calls.

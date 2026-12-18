@@ -91,7 +91,7 @@ def test_tolerant_brand_and_figures_agree_across_build_prose_and_render(report, 
             assert any(archive.read(member) == logo for member in archive.namelist() if member.startswith("word/media/"))
         for text in (html, pdf_text, docx_text):
             assert name in text and "Example Report Subject" in text and amount in text
-        assert "Example Provider One" in html and "Example Provider One" in pdf_text
+        assert "Example Provider One" not in html and "Example Provider One" not in pdf_text
         assert "Example Provider One" not in docx_text
 
 
@@ -112,7 +112,7 @@ def test_current_partial_render_drops_incompatible_formats_and_preserves_old_byt
     assert "chart-data.json" in manifest["sha256"]
     html = (new.parent / "out.html").read_text()
     assert "Example Tenant Revised" in html and "Example Tenant One" not in html
-    assert "Example Report Subject" in html and "Product" in html and "Provider" in html
+    assert "Example Report Subject" in html and "Product" in html and "Provider" not in html
     view = json.loads((new.parent / "out.view.json").read_text())
     assert "accent" not in view
     assert {v["path"] for v in view["exports"]} == {"out.html", "out.xlsx"}

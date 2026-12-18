@@ -83,16 +83,11 @@
   </footer>
 </section>
 {% if product_identity and product_identity.configured %}
-<section id="shared-attribution" aria-label="Product and provider attribution">
+<section id="shared-attribution" aria-label="Product attribution">
   <div class="attribution-identity">
-    <img src="{{ product_identity.product_logo }}" alt="">
+    {% if product_identity.product_logo %}<img src="{{ product_identity.product_logo }}" alt="">{% endif %}
     <p><span class="attribution-role">Product</span><strong>{{ product_identity.product_name }}</strong></p>
   </div>
-  <div class="attribution-identity">
-    <img src="{{ product_identity.provider_logo }}" alt="">
-    <p><span class="attribution-role">Provider</span><strong>{{ product_identity.provider_name }}</strong></p>
-  </div>
-  <p class="attribution-support"><a href="{{ product_identity.support_url }}" rel="noreferrer noopener">Support from {{ product_identity.provider_name }}</a><br><span>{{ product_identity.support_url }}</span></p>
 </section>
 {% endif %}
 </body>

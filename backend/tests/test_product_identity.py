@@ -254,7 +254,7 @@ def test_offline_projection_binds_exact_admitted_identity_and_preserves_ownershi
     from deerflow.config.product_identity_export import offline_product_identity
 
     record = offline_product_identity(config())
-    assert record["identity"] == identity_for(config())
+    assert record["identity"] == dict(identity_for(config()), mode="report", provider=None)
     assert record["schema_version"] == 1
     canonical = json.dumps(record["identity"], sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode("ascii")
     assert record["sha256"] == hashlib.sha256(canonical).hexdigest()

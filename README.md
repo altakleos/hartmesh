@@ -619,6 +619,9 @@ retries them without disrupting the rest of the report.
 
 The workspace and built-in About panel use the product name. Generated reports
 can use the company name, logo and colours from the tenant bundle.
+When report identity is configured, new HTML and PDF reports show the product
+name and optional logo. Their bundles omit provider details. See the
+[report export guide](docs/OFFLINE_REPORT_PRODUCT_IDENTITY.md).
 Members are directed to a company administrator when they need help. Provider
 contact details and support references appear when the interface knows the
 signed-in person is an administrator. Direct page fetching keeps its four
@@ -6142,9 +6145,8 @@ with their own Markdown.
 The browser tab uses the product name. Authenticated workspace content reads the
 customer name and other optional fields from the [tenant bundle](docs/TENANT_PRESENTATION.md).
 
-Business-report HTML and derived PDF can use a complete read-only offline
-projection of that same shared identity, with separate product/provider
-attribution and unchanged report company context. See the
+Business-report HTML and PDF use the exported product name and optional logo.
+This leaves the report company unchanged. See the
 [offline report contract](docs/OFFLINE_REPORT_PRODUCT_IDENTITY.md) for export,
 sandbox mounts, digest admission and format compatibility.
 

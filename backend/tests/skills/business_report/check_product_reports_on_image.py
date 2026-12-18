@@ -64,7 +64,7 @@ def assert_pdf(path, record, company, *, image_dir=None):
     assert images, "The actual PDF must contain report charts"
     if identity:
         for fields in (identity["product"], identity["provider"]):
-            assert fields["name"] in re.sub(r"\s+", " ", text)
+            assert (fields["name"] in re.sub(r"\s+", " ", text)) == (fields is identity["product"])
             expected = Image.open(io.BytesIO(base64.b64decode(fields["logo"].split(",", 1)[1]))).convert("RGB")
             found = False
             for xref in images:
@@ -72,10 +72,11 @@ def assert_pdf(path, record, company, *, image_dir=None):
                 if actual.size == expected.size and actual.tobytes() == expected.tobytes():
                     found = True
                     break
-            assert found, f"Missing embedded logo pixels: {fields['name']}"
-        assert identity["provider"]["support_url"] in re.sub(r"\s+", "", text)
-        assert identity["provider"]["support_url"] in links
-        assert "Product" in text and "Provider" in text
+            assert found == (fields is identity["product"]), fields["name"]
+        assert identity["provider"]["support_url"] not in re.sub(r"\s+", "", text)
+        assert identity["provider"]["support_url"] not in links
+        assert "Product" in text and "Provider" not in text
+        assert identity["provider"]["name"] not in text
         # Retain actual rendered end matter for inspection, including pagination.
         destination = image_dir or path.parent
         destination.mkdir(parents=True, exist_ok=True)
@@ -133,9 +134,11 @@ def main():
         html = first.with_name(f"{label}.html").read_text(encoding="utf-8")
         assert "Example Report Subject" in html
         if record:
-            assert record["identity"]["product"]["name"] in html and record["identity"]["provider"]["name"] in html
-            assert record["identity"]["provider"]["support_url"] in html
-            assert json.loads((first.parent / "product-identity.json").read_text(encoding="utf-8")) == record
+            assert record["identity"]["product"]["name"] in html and record["identity"]["provider"]["name"] not in html
+            assert record["identity"]["provider"]["support_url"] not in html
+            product = dict(record["identity"], mode="report", provider=None)
+            digest = hashlib.sha256(json.dumps(product, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            assert json.loads((first.parent / "product-identity.json").read_text(encoding="utf-8")) == dict(record, identity=product, sha256=digest)
         else:
             assert 'id="shared-attribution"' not in html
         pages = assert_pdf(first.with_name(f"{label}.pdf"), record, "Example Report Subject")
