@@ -396,6 +396,7 @@ Unit tests live in `tests/unit/` (`pnpm test`), E2E in `tests/e2e/` (`pnpm test:
 `.next/performance-results.json` against `performance-budgets.json`. Fix route
 ownership or split points before documenting and reviewing budget increases.
 Defer `ConversationHeader` actions, account theme sync and server search results.
+Recheck cold New chat and route budgets on Next.js or Turbopack chunking changes.
 
 Attention polls human requests every 30 seconds. Scope counts and pages to current
 access. Open WorkPanel in place, keep the list mounted, and mark the addressed
