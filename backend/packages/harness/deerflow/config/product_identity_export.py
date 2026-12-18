@@ -16,7 +16,10 @@ from deerflow.config.product_identity import identity_for
 
 def offline_product_identity(config, *, include_default: bool = False) -> dict:
     identity = identity_for(config)
-    if identity["mode"] != "configured" and not include_default:
+    if identity["mode"] == "pack":
+        name = identity["name"]
+        identity = dict(schema_version=1, mode="default", name=name, product=dict(name=name, logo=None, browser_icon=None), provider=None)
+    elif identity["mode"] != "configured" and not include_default:
         raise ValueError("An offline projection requires a configured public product identity")
     canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode("ascii")
     return {"schema_version": 1, "identity": identity, "sha256": hashlib.sha256(canonical).hexdigest()}

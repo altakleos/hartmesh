@@ -4978,8 +4978,28 @@ docker run --rm --network none --user 1000:1000 \
   --mount "type=bind,src=$PWD,dst=/operator,readonly" \
   --workdir /app/backend --entrypoint /app/backend/.venv/bin/python \
   "$IMAGE" -B -m app.connections.pack_report /operator/product.next \
-  --previous /operator/product
+  --previous /operator/product --tenant /operator/tenant --name-today "HartMesh"
 ```
+
+Use the current sign-in name in place of HartMesh. Do not mount your settings
+file. A different name requires a second check with `--new-name` after you
+confirm the change. A missing current name or an unusable identity directory
+also fails the check. Check `cn pack --candidate /srv/hartmesh/operator/product.next`
+for the installed comparison and resolve any unexpected `attention` result.
+
+To give all installations the same product name, add `identity/identity.json`
+as in [the example](examples/product/identity/identity.json). See
+[identity settings](../../docs/RUNTIME_PRODUCT_IDENTITY.md) for picture limits.
+Older versions ignore the directory. Upgrade with the old settings in place.
+Without a payload, keep `HARTMESH_PRODUCT_NAME` aligned with the installed name
+for fallback. Restart the Gateway after a change and reload any open pages.
+
+Once the new pack supplies a provider, move `provider.json` out of the tenant
+directory to private operator storage. The tenant directory is visible to
+sandbox processes. Keep the file in place if the pack omits the provider.
+Before restoring an older pack or release, put the file back and check the
+previous settings together. The old validation rules return when the identity
+directory is absent.
 
 This needs neither the Gateway nor its database. Read the output even on a
 successful exit. A bad theme does not fail the command. Each removed theme

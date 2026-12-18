@@ -104,3 +104,29 @@ def test_compose_refuses_invalid_about_content(render_config):
     with pytest.raises(render_config.RenderError, match="ui.about_markdown") as refused:
         _render(render_config, _environ(), yaml.safe_dump(document))
     assert "fixture-value" not in str(refused.value)
+
+
+def test_installed_name_is_not_written_to_yaml(render_config, tmp_path, capsys):
+    root = tmp_path / "identity"
+    root.mkdir()
+    f = root / "identity.json"
+    template = yaml.safe_load(TEMPLATE.read_text(encoding="utf-8"))
+    template["product_pack"] = {"path": str(tmp_path)}
+    template["ui"] = {"product_name": "x" * 99, "about_markdown": True}
+    for body in ('{"format":1,"product":{"name":"$Example"}}', "{"):
+        f.write_text(body)
+        for old in ("Earlier", "$INVALID", "x" * 99):
+            doc = _render(render_config, _environ(HARTMESH_PRODUCT_NAME=old, HARTMESH_PRODUCT_PAYLOAD="/missing"), yaml.safe_dump(template))
+            assert doc["ui"].get("product_name") == ("Earlier" if old == "Earlier" else None)
+            assert "about_markdown" not in doc["ui"]
+    assert "$INVALID" not in capsys.readouterr().err
+
+
+def test_installed_path_uses_render_environment(render_config, tmp_path):
+    root = tmp_path / "identity"
+    root.mkdir()
+    (root / "identity.json").write_text('{"format":1,"product":{"name":"Example"}}')
+    template = yaml.safe_load(TEMPLATE.read_text(encoding="utf-8"))
+    template["product_pack"] = {"path": "$PACK_DIR"}
+    doc = _render(render_config, _environ(HARTMESH_PRODUCT_NAME="x" * 41, PACK_DIR=str(tmp_path)), yaml.safe_dump(template))
+    assert doc["product_pack"]["path"] == "$PACK_DIR" and "product_name" not in doc["ui"]

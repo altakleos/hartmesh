@@ -93,7 +93,8 @@ def _key_state(value):
 
 
 class ConnectionService:
-    def __init__(self, store: ConnectionStore, *, verification: bool, return_address: str | None, secret: str, read_extensions: Callable, owned_engine=None, product_name=None):
+    def __init__(self, store: ConnectionStore, *, verification: bool, return_address: str | None, secret: str, read_extensions: Callable, owned_engine=None, product_name=None, tenant_path=None):
+        self.tenant_path = tenant_path
         self.catalog = store.catalog
         self.themes = load_themes(self.catalog.report.source)
         self.store = store
@@ -565,6 +566,9 @@ class ConnectionService:
         if catalogue is None:
             catalogue = self.catalog
         report = catalogue.report
+        from deerflow.config.identity_pack import read_identity
+
+        identity, attention = read_identity(report.source).report(getattr(self.store, "product_name", None), self.tenant_path, environ=os.environ)
         counts = self._theme_counts()
         themes = self.themes.report(counts) if catalogue is self.catalog else load_themes(report.source).report(counts, self.themes)
         snap = self._snapshot(operator=True)
@@ -585,7 +589,8 @@ class ConnectionService:
             "moved": moved,
             "name_taken": [{"service_id": entry.id, "by": name} for entry in sorted(catalogue.valid_entries(), key=lambda item: item.id) for name in (entry.id, "my_" + entry.id) if name in names],
             "themes": themes,
-            "verdict": "attention" if themes["verdict"] == "attention" or report.left_out or moved or any(sum(row["connections"].values()) for row in orphans) else "clean",
+            "identity_lines": identity,
+            "verdict": "attention" if attention or themes["verdict"] == "attention" or report.left_out or moved or any(sum(row["connections"].values()) for row in orphans) else "clean",
         }
 
     def startup(self):
@@ -700,4 +705,5 @@ def build_service(config, *, environ=None, sessions=None, catalog=None, read_ext
         read_extensions=read_extensions or _raw_extensions,
         owned_engine=owned_engine,
         product_name=identity_for(config)["name"],
+        tenant_path=getattr(getattr(config, "tenant_bundle", None), "path", None),
     )

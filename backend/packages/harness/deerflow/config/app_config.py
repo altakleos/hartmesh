@@ -526,7 +526,9 @@ class AppConfig(BaseModel):
         if isinstance(data, dict):
             if any(key in data and data[key] is None for key in ("customer_administration", "approved_local_mcp_definitions")):
                 raise ValueError("Customer administration policy and local MCP approvals cannot be null.")
-            return {key: value for key, value in data.items() if value is not None}
+            from deerflow.config.identity_pack import prepare
+
+            return prepare({key: value for key, value in data.items() if value is not None})
         return data
 
     @classmethod
@@ -576,7 +578,7 @@ class AppConfig(BaseModel):
             return cls._from_yaml_text(f.read(), resolved_path)
 
     @classmethod
-    def _from_yaml_text(cls, text: str, resolved_path: Path, extensions: ExtensionsConfig | None = None) -> Self:
+    def _from_yaml_text(cls, text: str, resolved_path: Path, extensions: ExtensionsConfig | None = None, startup_pack: ProductPackConfig | None = None) -> Self:
         """Build the config from already-read YAML *text* of *resolved_path*.
 
         Split out of :meth:`from_file` so the process-wide cache can parse the
@@ -585,6 +587,10 @@ class AppConfig(BaseModel):
         ``extensions_config.json`` to merge; when omitted the file is read.
         """
         config_data = yaml.safe_load(text) or {}
+
+        # A file reload can update other settings but cannot switch the installed catalogue.
+        if startup_pack is not None:
+            config_data["product_pack"] = startup_pack.model_dump()
 
         # Check config version before processing
         cls._check_config_version(config_data, resolved_path)
@@ -595,6 +601,16 @@ class AppConfig(BaseModel):
         raw_ui = config_data.get("ui")
         if isinstance(raw_ui, dict) and "about_markdown" in raw_ui:
             config_data["ui"] = {key: value for key, value in raw_ui.items() if key != "about_markdown"}
+        if isinstance(raw_ui, dict) and "product_name" in raw_ui:
+            from deerflow.config.identity_pack import installed
+
+            pack = config_data.get("product_pack")
+            if isinstance(pack, dict) and isinstance(pack.get("path"), str) and installed(cls.resolve_env_variables(pack["path"]))[0].present:
+                # Never expand a displaced name as an environment variable.
+                config_data["ui"] = {k: v for k, v in config_data["ui"].items() if k != "product_name"}
+                old = raw_ui["product_name"]
+                if isinstance(old, str) and not old.startswith("$"):
+                    config_data["ui"]["product_name"] = old
         config_data = cls.resolve_env_variables(config_data)
         if isinstance(raw_ui, dict) and "about_markdown" in raw_ui:
             config_data["ui"]["about_markdown"] = raw_ui["about_markdown"]
@@ -878,7 +894,8 @@ def _load_and_cache_app_config(config_path: str | None = None, *, extensions_sou
     if extensions_source is None:
         extensions_source = get_extensions_config()
     raw, signature = _read_config_with_signature(resolved_path)
-    config = AppConfig._from_yaml_text(raw.decode("utf-8"), resolved_path, extensions_source)
+    startup_pack = getattr(_app_config, "product_pack", None) if _app_config is not None and not _app_config_is_custom and _app_config_path == resolved_path else None
+    config = AppConfig._from_yaml_text(raw.decode("utf-8"), resolved_path, extensions_source, startup_pack)
     _app_config = config
     _app_config_path = resolved_path
     _app_config_mtime = signature[0]

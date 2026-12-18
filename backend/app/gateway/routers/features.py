@@ -347,7 +347,9 @@ async def list_features(request: Request, response: Response, config: AppConfig 
     elif provider:
         support = ProviderSupport(display_name=provider["name"], support_url=provider["support_url"])
     else:
-        support = ProviderSupport(display_name=bundle.provider_name, support_url=bundle.support_url)
+        from deerflow.config.identity_pack import selected
+
+        support = ProviderSupport() if selected(config)[0].owns_provider else ProviderSupport(display_name=bundle.provider_name, support_url=bundle.support_url)
     subagent_batch_worker_running = bool(getattr(request.app.state, "subagent_batches_available", False))
     storage, accounts, instances = await _storage_features(request, config)
     sharing = SharedConversationsFeature()

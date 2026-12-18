@@ -494,3 +494,53 @@ test("a support name without a URL is plain text without a logo", () => {
   expect(screen.queryByRole("link")).toBeNull();
   expect(document.querySelector("img")).toBeNull();
 });
+
+test.each([
+  [png, png, null],
+  [null, null, png],
+  [png, null, png],
+  [null, null, null],
+])(
+  "installed pictures are independent (%s, %s, %s)",
+  (logo, alternate, icon) => {
+    const name = "Team\u200dDesk";
+    const data = {
+      schema_version: 1,
+      mode: "pack",
+      name,
+      product: { name, logo, logo_on_dark: alternate, browser_icon: icon },
+      provider: null,
+    };
+    const snapshot = parseProductIdentity(data);
+    expect(snapshot).toEqual(data);
+    const view = render(
+      <RuntimeProductProvider snapshot={snapshot} initialLocale="en-US">
+        <ProductLogo />
+        <WorkspaceHeader />
+      </RuntimeProductProvider>,
+    );
+    for (const ground of ["panel", "page"]) {
+      const images = view.container.querySelectorAll(
+        `img[data-brand="${ground}"]`,
+      );
+      expect(images.length).toBe(alternate ? 2 : logo ? 1 : 0);
+      if (logo)
+        expect(images[0]?.getAttribute("data-variant")).toBe(
+          alternate ? "normal" : "single",
+        );
+    }
+    expect(
+      parseProductIdentity({ ...data, provider: profile("One").provider }),
+    ).toBeNull();
+    for (const invalid of ["\u0085", "\u2028", "\ud800"]) {
+      const bad = "x" + invalid + "y";
+      expect(
+        parseProductIdentity({
+          ...data,
+          name: bad,
+          product: { ...data.product, name: bad },
+        }),
+      ).toBeNull();
+    }
+  },
+);

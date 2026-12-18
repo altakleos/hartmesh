@@ -37,7 +37,26 @@ const support = z
       !/[@%]/.test(u.host)
     );
   });
+const installedName = legacyName.refine(
+  (v) => !/[\u0080-\u009f\u2028\u2029]/u.test(v),
+);
 const identity = z.discriminatedUnion("mode", [
+  z
+    .object({
+      schema_version: z.literal(1),
+      mode: z.literal("pack"),
+      name: installedName,
+      product: z
+        .object({
+          name: installedName,
+          logo: png.nullable(),
+          logo_on_dark: png.nullable(),
+          browser_icon: png.nullable(),
+        })
+        .strict(),
+      provider: z.null(),
+    })
+    .strict(),
   z
     .object({
       schema_version: z.literal(1),
@@ -70,7 +89,7 @@ export const DEFAULT_IDENTITY: ProductIdentity = {
   product: { name: DEFAULT_PRODUCT_NAME, logo: null, browser_icon: null },
   provider: null,
 };
-export const IDENTITY_UNAVAILABLE = "Service identity unavailable";
+export { IDENTITY_UNAVAILABLE } from ".";
 export function parseProductIdentity(body: unknown): ProductIdentity | null {
   const result = identity.safeParse(body);
   return result.success && result.data.name === result.data.product.name
