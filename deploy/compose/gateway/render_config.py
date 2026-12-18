@@ -1183,7 +1183,7 @@ def bundle_report(document: Mapping[str, Any]) -> tuple[str, tuple[str, ...]]:
     return summary, bundle.problems
 
 
-def pack_report(document: Mapping[str, Any]) -> tuple[str, str, tuple[str, ...]]:
+def pack_report(document: Mapping[str, Any]) -> tuple[str, str, list[str], tuple[str, ...]]:
     section = document.get("product_pack")
     path = section.get("path") if isinstance(section, Mapping) else None
     verification = document.get("connection_sign_in", {}).get("verification", False)
@@ -1191,7 +1191,7 @@ def pack_report(document: Mapping[str, Any]) -> tuple[str, str, tuple[str, ...]]
     summary = import_module("deerflow.mcp.service_pack").pack_summary(catalogue)
     themes = import_module("deerflow.mcp.theme_pack").load_themes(path)
     apps = import_module("deerflow.config.channel_catalog").load_channels(path, bool(section and section.get("channel_verification")))
-    return summary, "\n".join([themes.summary(), *apps.lines()]), (*catalogue.report.problems, *themes.problems)
+    return summary, themes.summary(), apps.lines(), (*catalogue.report.problems, *themes.problems)
 
 
 def render_text(template_text: str, fragments: tuple[Fragment, ...], environ: Mapping[str, str]) -> tuple[str, tuple[Fragment, ...]]:
@@ -1226,7 +1226,9 @@ def main(argv: list[str] | None = None) -> int:
     bundle_line, bundle_problems = bundle_report(document)
     for problem in bundle_problems:
         print(f"render_config: warning: tenant bundle: {problem}", file=sys.stderr)
-    pack_line, theme_line, pack_problems = pack_report(document)
+    pack_line, theme_line, app_lines, pack_problems = pack_report(document)
+    for line in app_lines:
+        print(line)
     for problem in pack_problems:
         print(f"render_config: warning: {problem}", file=sys.stderr)
     removed = removed_keys_warning(os.environ)
