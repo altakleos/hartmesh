@@ -12,13 +12,11 @@ import {
   useRef,
   useState,
   type FormEvent,
-  type RefObject,
 } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import {
-  Dialog,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -26,7 +24,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import type { ChatListEntry } from "@/components/workspace/conversation-link";
+import {
+  ChatOptionsDialog,
+  type OptionsProps,
+  type ContentProps,
+} from "@/components/workspace/chat-options-dialog";
 import type { TitlePage } from "@/components/workspace/conversation-title-results";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
@@ -55,17 +57,17 @@ function renameCachedChatSearch(
   );
 }
 
-export function ChatListOptions({
+export function ChatListOptions(props: OptionsProps) {
+  return <ChatOptionsDialog {...props} Content={ChatOptionsContent} />;
+}
+
+export function ChatOptionsContent({
   entry,
   opener,
   close,
   focusAfterDelete,
-}: {
-  entry: ChatListEntry;
-  opener: RefObject<HTMLButtonElement | null>;
-  close: () => void;
-  focusAfterDelete: () => void;
-}) {
+  lock,
+}: ContentProps) {
   const { t } = useI18n();
   const client = useQueryClient();
   const lifetime = useFileActionLifetime();
@@ -87,6 +89,9 @@ export function ChatListOptions({
   const description = useId();
   const heading = useRef<HTMLHeadingElement>(null);
 
+  useLayoutEffect(() => {
+    lock(pending);
+  }, [lock, pending]);
   useLayoutEffect(() => {
     if (pending) {
       heading.current?.focus({ preventScroll: true });
@@ -129,142 +134,129 @@ export function ChatListOptions({
   }
 
   return (
-    <Dialog
-      open
-      lockBack={pending}
-      onOpenChange={(open) => {
-        if (!open && !pending) close();
+    <DialogContent
+      showCloseButton={!pending}
+      onEscapeKeyDown={(event) => {
+        if (pending) event.preventDefault();
       }}
+      onInteractOutside={(event) => {
+        if (pending) event.preventDefault();
+      }}
+      aria-describedby={step === "delete" ? description : undefined}
+      returnFocus={opener}
+      onCloseAutoFocus={(event) => {
+        if (!didDelete.current) return;
+        event.preventDefault();
+        focusAfterDelete();
+      }}
+      className="grid-cols-1 md:max-w-[520px]"
     >
-      <DialogContent
-        showCloseButton={!pending}
-        onEscapeKeyDown={(event) => {
-          if (pending) event.preventDefault();
-        }}
-        onInteractOutside={(event) => {
-          if (pending) event.preventDefault();
-        }}
-        aria-describedby={step === "delete" ? description : undefined}
-        returnFocus={opener}
-        onCloseAutoFocus={(event) => {
-          if (!didDelete.current) return;
-          event.preventDefault();
-          focusAfterDelete();
-        }}
-        className="grid-cols-1 md:max-w-[520px]"
-      >
-        <DialogHeader className="border-b pb-3">
-          <DialogTitle
-            ref={heading}
-            tabIndex={-1}
-            className="font-bold wrap-anywhere"
+      <DialogHeader className="border-b pb-3">
+        <DialogTitle
+          ref={heading}
+          tabIndex={-1}
+          className="font-bold wrap-anywhere"
+        >
+          {step === "more"
+            ? entry.title
+            : step === "rename"
+              ? t.chats.renameChatTitle
+              : t.chats.deleteChatTitle}
+        </DialogTitle>
+      </DialogHeader>
+      {step === "more" ? (
+        <div className="grid">
+          <Button
+            variant="ghost"
+            className="justify-start"
+            onClick={() => setStep("rename")}
           >
-            {step === "more"
-              ? entry.title
-              : step === "rename"
-                ? t.chats.renameChatTitle
-                : t.chats.deleteChatTitle}
-          </DialogTitle>
-        </DialogHeader>
-        {step === "more" ? (
-          <div className="grid">
+            <PencilIcon aria-hidden />
+            {t.common.rename}
+          </Button>
+          <div className="mt-1 border-t pt-1">
             <Button
               variant="ghost"
-              className="justify-start"
-              onClick={() => setStep("rename")}
+              className="text-bad w-full justify-start"
+              onClick={() => setStep("delete")}
             >
-              <PencilIcon aria-hidden />
-              {t.common.rename}
+              <Trash2Icon aria-hidden />
+              {t.chats.deleteChatAction}
             </Button>
-            <div className="mt-1 border-t pt-1">
-              <Button
-                variant="ghost"
-                className="text-bad w-full justify-start"
-                onClick={() => setStep("delete")}
-              >
-                <Trash2Icon aria-hidden />
-                {t.chats.deleteChatAction}
-              </Button>
-            </div>
           </div>
-        ) : step === "rename" ? (
-          <form
-            className="grid gap-3"
-            onSubmit={(event) => void saveName(event)}
-          >
-            <label className="grid gap-1.5 text-sm font-medium">
-              {t.chats.chatName}
-              <Input
-                ref={field}
-                value={name}
-                readOnly={pending}
-                aria-invalid={Boolean(error)}
-                maxLength={256}
-                onChange={(event) => {
-                  setName(event.target.value);
-                  setError("");
-                }}
-              />
-            </label>
-            {error && (
-              <p role="alert" className="text-bad text-sm">
-                {error}
+        </div>
+      ) : step === "rename" ? (
+        <form className="grid gap-3" onSubmit={(event) => void saveName(event)}>
+          <label className="grid gap-1.5 text-sm font-medium">
+            {t.chats.chatName}
+            <Input
+              ref={field}
+              value={name}
+              readOnly={pending}
+              aria-invalid={Boolean(error)}
+              maxLength={256}
+              onChange={(event) => {
+                setName(event.target.value);
+                setError("");
+              }}
+            />
+          </label>
+          {error && (
+            <p role="alert" className="text-bad text-sm">
+              {error}
+            </p>
+          )}
+          <DialogFooter className="grid grid-cols-2 border-t pt-3 md:flex">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending}
+              onClick={close}
+            >
+              {t.common.cancel}
+            </Button>
+            <Button type="submit" disabled={pending}>
+              {pending ? t.chats.savingName : t.common.save}
+            </Button>
+          </DialogFooter>
+        </form>
+      ) : (
+        <>
+          <DialogDescription asChild id={description}>
+            <div className="space-y-2">
+              <p className="text-foreground font-semibold wrap-anywhere">
+                {entry.title}
               </p>
-            )}
-            <DialogFooter className="grid grid-cols-2 border-t pt-3 md:flex">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={pending}
-                onClick={close}
-              >
-                {t.common.cancel}
-              </Button>
-              <Button type="submit" disabled={pending}>
-                {pending ? t.chats.savingName : t.common.save}
-              </Button>
-            </DialogFooter>
-          </form>
-        ) : (
-          <>
-            <DialogDescription asChild id={description}>
-              <div className="space-y-2">
-                <p className="text-foreground font-semibold wrap-anywhere">
-                  {entry.title}
-                </p>
-                <p>{t.chats.deleteChatHint}</p>
-                {taskCheckFailed && (
-                  <p role="alert">{t.chats.taskCheckFailed}</p>
-                )}
-                {taskCount > 0 && <p>{t.chats.taskWarning(taskCount)}</p>}
-                {entry.hasSharedCopy && <p>{t.chats.sharedCopyStays}</p>}
-              </div>
-            </DialogDescription>
-            {error && (
-              <p role="alert" className="text-bad text-sm">
-                {error}
-              </p>
-            )}
-            <DialogFooter className="grid grid-cols-2 border-t pt-3 md:flex">
-              <Button
-                ref={cancel}
-                variant="outline"
-                disabled={pending}
-                onClick={close}
-              >
-                {t.common.cancel}
-              </Button>
-              <Button
-                variant="destructive"
-                disabled={pending || checkingTasks}
-                onClick={() => void deleteChat()}
-              >
-                {pending ? t.chats.deleting : t.common.delete}
-              </Button>
-            </DialogFooter>
-          </>
-        )}
-      </DialogContent>
-    </Dialog>
+              <p>{t.chats.deleteChatHint}</p>
+              {taskCheckFailed && <p role="alert">{t.chats.taskCheckFailed}</p>}
+              {taskCount > 0 && <p>{t.chats.taskWarning(taskCount)}</p>}
+              {entry.hasSharedCopy && <p>{t.chats.sharedCopyStays}</p>}
+            </div>
+          </DialogDescription>
+          {error && (
+            <p role="alert" className="text-bad text-sm">
+              {error}
+            </p>
+          )}
+          <DialogFooter className="grid grid-cols-2 border-t pt-3 md:flex">
+            <Button
+              ref={cancel}
+              variant="outline"
+              disabled={pending}
+              onClick={close}
+            >
+              {t.common.cancel}
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={pending || checkingTasks}
+              onClick={() => void deleteChat()}
+            >
+              {pending ? t.chats.deleting : t.common.delete}
+            </Button>
+          </DialogFooter>
+        </>
+      )}
+    </DialogContent>
   );
 }

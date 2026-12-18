@@ -2,6 +2,14 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { mockLangGraphAPI } from "./utils/mock-api";
 
+function isOptions(text: string) {
+  return (
+    text.includes("ChatOptionsContent") &&
+    text.includes("renameChatTitle") &&
+    text.includes("deleteChatAction")
+  );
+}
+
 async function visit(page: Page) {
   mockLangGraphAPI(page, {
     threads: Array.from({ length: 20 }, (_, i) => ({
@@ -11,7 +19,7 @@ async function visit(page: Page) {
       messages: [],
     })),
   });
-  await page.goto("/workspace/chats");
+  await page.goto("/workspace/chats", { waitUntil: "domcontentloaded" });
   const more = page
     .getByRole("main")
     .getByRole("button", { name: "More for Planning notes 0", exact: true });
@@ -22,8 +30,16 @@ async function visit(page: Page) {
 test("the first chat options press opens the dialog and adds history on a slow link @workspace-smoke", async ({
   page,
   hasTouch,
-  browserName,
 }) => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/_next/static/chunks/*.js*", async (route) => {
+    const response = await route.fetch();
+    if (isOptions(await response.text())) await held;
+    await route.fulfill({ response });
+  });
   const more = await visit(page);
   const point = await more.evaluate(async (el) => {
     let frames = 0,
@@ -45,39 +61,19 @@ test("the first chat options press opens the dialog and adds history on a slow l
     }
     throw Error("No stable target");
   });
-  if (browserName === "chromium") {
-    const session = await page.context().newCDPSession(page);
-    await session.send("Network.enable");
-    await session.send("Network.emulateNetworkConditions", {
-      offline: false,
-      latency: 150,
-      downloadThroughput: 200000,
-      uploadThroughput: 200000,
-    });
-  } else {
-    await page.route("**/_next/static/chunks/**", async (route) => {
-      await new Promise((resolve) => setTimeout(resolve, 150));
-      await route.continue();
-    });
-  }
+  // Keep the script in flight even if the page starts it during warm-up.
   await page.evaluate(() => {
     const current = history.length;
     document.addEventListener(
-      "pointerdown",
+      "click",
       () => {
-        const start = performance.now();
-        const observer = new MutationObserver(() => {
-          if (
-            document.querySelector('[role="dialog"]') &&
-            history.length > current
-          ) {
-            observer.disconnect();
-            document.documentElement.dataset.openedAfter = String(
-              performance.now() - start,
-            );
-          }
+        // Check the first paint after activation, independent of CI machine speed.
+        requestAnimationFrame(() => {
+          document.documentElement.dataset.firstPaint = String(
+            !!document.querySelector('[role="dialog"]') &&
+              history.length === current + 1,
+          );
         });
-        observer.observe(document.body, { subtree: true, childList: true });
       },
       { once: true, capture: true },
     );
@@ -87,11 +83,17 @@ test("the first chat options press opens the dialog and adds history on a slow l
   await expect(
     page.getByRole("dialog", { name: "Planning notes 0" }),
   ).toBeVisible();
-  const root = page.locator("html");
-  await expect(root).toHaveAttribute("data-opened-after", /.+/);
-  expect(Number(await root.getAttribute("data-opened-after"))).toBeLessThan(
-    150,
+  await expect(page.getByRole("dialog").getByRole("status")).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-first-paint",
+    "true",
   );
+  release();
+  await expect(
+    page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Rename", exact: true }),
+  ).toBeVisible();
   await page.goBack();
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
@@ -105,12 +107,7 @@ for (const failure of ["404", "reset"]) {
     await page.route("**/_next/static/chunks/*.js*", async (route) => {
       const response = await route.fetch();
       const text = await response.text();
-      if (
-        refuse &&
-        text.includes("ChatListOptions") &&
-        text.includes("renameChatTitle") &&
-        text.includes("deleteChatAction")
-      ) {
+      if (refuse && isOptions(text)) {
         attempts++;
         return failure === "reset"
           ? route.abort("connectionreset")
@@ -162,6 +159,8 @@ for (const failure of ["404", "reset"]) {
       page.getByText("Couldn’t open the chat options. Try again."),
     ).toBeVisible();
     expect(attempts).toBeGreaterThan(0);
+    await expect(page.locator("[data-sonner-toast]")).toHaveCount(1);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(more).toBeFocused();
     await expect(
       page.getByRole("searchbox", { name: "Search chats" }),
@@ -170,7 +169,41 @@ for (const failure of ["404", "reset"]) {
     refuse = false;
     await page.keyboard.press("Enter");
     await expect(
-      page.getByRole("dialog", { name: "Meeting notes 17" }),
+      page
+        .getByRole("dialog", { name: "Meeting notes 17" })
+        .getByRole("button", { name: "Rename", exact: true }),
     ).toBeVisible();
   });
 }
+
+test("Back during a chat options download cancels the press @workspace-smoke", async ({
+  page,
+}) => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let attempts = 0;
+  await page.route("**/_next/static/chunks/*.js*", async (route) => {
+    const response = await route.fetch();
+    if (!isOptions(await response.text())) return route.fulfill({ response });
+    attempts++;
+    await held;
+    return route.fulfill({ status: 404, body: "" });
+  });
+  const more = await visit(page);
+  await more.evaluate((el) => el.focus({ preventScroll: true }));
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog").getByRole("status")).toBeVisible();
+  await page.evaluate(() => history.back());
+  await expect(more).toBeFocused();
+  const field = page.getByRole("main").getByRole("searchbox");
+  await field.evaluate((el) => el.focus({ preventScroll: true }));
+  release();
+  await expect.poll(() => attempts).toBeGreaterThan(1);
+  await expect(field).toBeFocused();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(
+    page.getByText("Couldn’t open the chat options. Try again."),
+  ).toHaveCount(0);
+});
