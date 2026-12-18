@@ -271,3 +271,16 @@ def test_preview_from_separate_process(site, key_store, tmp_path):
     assert process.returncode == 0, process
     assert "default: unique" in json.loads(process.stdout)["candidate"]
     assert "local-test-value" not in process.stdout + process.stderr
+
+
+@pytest.mark.parametrize("key_field", ["api_key", "gemini_api_key"])
+def test_legacy_native_key_fields(site, key_field):
+    renderer, _, candidate, env = site
+    model = {"use": "langchain_google_genai:ChatGoogleGenerativeAI", "name": "native", "model": "native", key_field: "$GEMINI_API_KEY"}
+    env = dict(env, HARTMESH_MODELS_FILE=str(candidate), GEMINI_API_KEY="synthetic")
+    for fields in ({}, {"format": 2}):
+        candidate.write_text(yaml.safe_dump({"models": [model], **fields}))
+        doc = yaml.safe_load(renderer.render(env))
+        row = next(r for r in doc["model_policy"]["rows"] if r["name"] == "native")
+        assert row["setting"] == "GEMINI_API_KEY"
+        assert row["provider"] == "gemini"

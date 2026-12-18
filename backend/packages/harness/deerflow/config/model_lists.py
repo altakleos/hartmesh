@@ -130,7 +130,7 @@ def resolve_lists(inputs, fragments, environ, validate):
             p = _infer(row, providers)
             if p and "model_provider" not in row:
                 row["model_provider"] = p.id
-            ref = row.get(p.key_field if p else "api_key")
+            ref = row.get("api_key", row.get(p.key_field) if p else None)
             setting = ref[1:] if isinstance(ref, str) and re.fullmatch(r"\$[A-Za-z_][A-Za-z0-9_]*", ref) else None
             records[i] = (row, setting, "customer", "")
     elif shared is None and customer is None:
