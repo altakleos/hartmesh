@@ -27,6 +27,7 @@ import type { ChannelConnection } from "@/core/channels/types";
 import { useI18n } from "@/core/i18n/hooks";
 
 import { ChannelProviderIcon } from "../channels/channel-provider-icon";
+import { SharedApps } from "../channels/shared-apps";
 import { useChannelConnectFlow } from "../channels/use-channel-connect-flow";
 
 import { SettingsSection } from "./settings-section";
@@ -322,7 +323,31 @@ function ChannelProviderItem({
   );
 }
 
-export function ChannelsSettingsPage({
+type PageProps = ReturnType<typeof useSettingsChannels> & {
+  focusSection?: () => void;
+  app?: string;
+  focusTitle?: () => void;
+  telegramSummary?: string;
+};
+export function ChannelsSettingsPage(props: PageProps) {
+  if (props.shared && !props.telegramOnly)
+    return (
+      <SharedApps
+        {...props}
+        telegram={
+          <LocalChannels
+            {...props}
+            telegramOnly
+            groups={
+              new Map([...props.groups].filter(([id]) => id === "telegram"))
+            }
+          />
+        }
+      />
+    );
+  return <LocalChannels {...props} />;
+}
+function LocalChannels({
   telegramKnown,
   telegramOnly,
   groups,

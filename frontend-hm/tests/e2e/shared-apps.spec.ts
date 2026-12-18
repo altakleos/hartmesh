@@ -1,0 +1,452 @@
+import { test, expect, type Page } from "@playwright/test";
+
+import { mockLangGraphAPI } from "./utils/mock-api";
+import { pressControl, expectPressableTarget } from "./utils/pressable-target";
+const url = "/workspace/chats/new?settings=channels";
+const code = "Ab_-0123456789abcdefgh";
+function account(id = "first", name = "Morgan Lee") {
+  return {
+    id,
+    provider: "slack",
+    status: "connected",
+    external_account_name: name,
+    external_account_id: "private-number",
+    workspace_name: "Birch Studio",
+    connected_at: "2026-12-03T12:00:00Z",
+  };
+}
+async function prepare(page: Page, admin: boolean, zh: boolean) {
+  const p = {
+    provider: "slack",
+    display_name: "Slack",
+    enabled: true,
+    configured: true,
+    running: true,
+    connectable: true,
+    connected_count: 4,
+    credential_fields: [
+      {
+        name: "bot_token",
+        type: "password",
+        label: "Bot token",
+        required: true,
+      },
+    ],
+    credential_values: { bot_token: "********" },
+  };
+  const state = {
+    admin,
+    p,
+    rows: [] as ReturnType<typeof account>[],
+    issued: 0,
+    expired: false,
+    confirmed: false,
+    refusal: 0,
+    reads: 0,
+  };
+  mockLangGraphAPI(page, {
+    features: { telegram: { enabled: true, bots: "ready" } },
+  });
+  await page.addInitScript(
+    (value) => {
+      document.cookie = "locale=" + value + "; path=/";
+    },
+    zh ? "zh-CN" : "en-US",
+  );
+  await page.route("**/api/v1/auth/me", (r) =>
+    r.fulfill({
+      json: {
+        id: state.admin ? "default" : "member",
+        email: "person@example.test",
+        system_role: state.admin ? "admin" : "user",
+        needs_setup: false,
+      },
+    }),
+  );
+  await page.route("**/api/channels/providers", (r) =>
+    r.fulfill({ json: { enabled: true, providers: [p] } }),
+  );
+  await page.route("**/api/channels/connections", (r) => {
+    state.reads++;
+    return r.fulfill({ json: { connections: state.rows } });
+  });
+  await page.route("**/api/channels/slack/connect", (r) => {
+    state.issued++;
+    return state.refusal
+      ? r.fulfill({
+          status: state.refusal,
+          headers: { "X-First-Code-Expires-At": "2026-12-20T00:00:00Z" },
+          json: { detail: "hidden diagnostic" },
+        })
+      : r.fulfill({
+          json: {
+            provider: "slack",
+            mode: "binding_code",
+            code,
+            attempt_id: "receipt",
+            expires_in: state.expired ? 1 : 600,
+          },
+        });
+  });
+  await page.route("**/api/channels/slack/connect/receipt", (r) =>
+    r.fulfill({ json: { connection_id: state.confirmed ? "first" : null } }),
+  );
+  return state;
+}
+for (const zh of [false, true]) {
+  test(`@workspace-smoke shared apps personal binding, return, refusal and disconnect ${zh}`, async ({
+    page,
+  }) => {
+    const s = await prepare(page, false, zh);
+    await page.goto(url);
+    const panel = page.getByRole("dialog").first();
+    const button = (name: string) =>
+      panel.getByRole("button", { name, exact: true });
+    await expect(
+      panel.getByRole("button", { name: /Apps for the company|公司的应用/ }),
+    ).toHaveCount(0);
+    await pressControl(page, panel.getByRole("button", { name: /^Slack/ }));
+    const connect = button(zh ? "连接 Slack" : "Connect Slack");
+    await expectPressableTarget(
+      connect,
+      page.viewportSize()!.width < 768 ? 44 : 36,
+    );
+    await pressControl(page, connect);
+    await expect(panel.getByText("connect " + code)).toBeVisible();
+    await page.goBack();
+    await pressControl(
+      page,
+      button(zh ? "等待你的消息" : "Waiting for your message"),
+    );
+    await page.reload();
+    await expect(panel.getByText("connect " + code)).toBeVisible();
+    expect(s.issued).toBe(1);
+    s.rows.push(account());
+    s.confirmed = true;
+    await page.reload();
+    await expect(
+      panel
+        .getByRole("status")
+        .filter({
+          hasText: zh ? "已连接：Morgan Lee。" : "Connected: Morgan Lee.",
+        }),
+    ).toBeVisible();
+    const oldDocument = await page.evaluate(() => performance.timeOrigin);
+    await pressControl(page, button(zh ? "完成" : "Done"));
+    await page.waitForURL((u) => u.searchParams.get("chat_app") === "slack");
+    await page.waitForFunction(
+      (old) => performance.timeOrigin !== old,
+      oldDocument,
+    );
+    await page.waitForLoadState("load");
+    const disconnect = zh ? "断开连接" : "Disconnect";
+    const remove = button(disconnect);
+    await pressControl(page, remove);
+    const question = page.getByRole("dialog").last();
+    await pressControl(
+      page,
+      question.getByRole("button", { name: zh ? "取消" : "Cancel" }),
+    );
+    await expect(remove).toBeFocused();
+    let denied = true;
+    await page.route("**/api/channels/connections/first", (r) => {
+      if (denied) return r.fulfill({ status: 403, json: {} });
+      s.rows = [];
+      return r.abort();
+    });
+    await pressControl(page, remove);
+    const reads = s.reads;
+    await pressControl(
+      page,
+      question.getByRole("button", { name: disconnect, exact: true }),
+    );
+    await expect(question.getByRole("alert")).toBeVisible();
+    expect(s.reads).toBeGreaterThan(reads);
+    denied = false;
+    await pressControl(
+      page,
+      question.getByRole("button", { name: zh ? "重试" : "Try again" }),
+    );
+    await expect(
+      panel.getByText(
+        zh ? "Morgan Lee 已断开连接。" : "Morgan Lee is disconnected.",
+      ),
+    ).toBeVisible();
+    await expect(
+      panel.getByRole("heading", { name: "Slack", exact: true }),
+    ).toBeFocused();
+  });
+  test(`@workspace-smoke company keys and shutdown ${zh}`, async ({ page }) => {
+    const s = await prepare(page, true, zh);
+    await page.goto(url);
+    const button = (name: string | RegExp) =>
+      page.getByRole("dialog").last().getByRole("button", { name });
+    await pressControl(page, button(/Apps for the company|公司的应用/));
+    await pressControl(page, button(/^Slack/));
+    await pressControl(page, button(zh ? "更改密钥" : "Change keys"));
+    const input = page.getByLabel(zh ? "机器人令牌" : "Bot token");
+    await expect(input).toHaveValue("");
+    await input.fill("sample-value");
+    let hold!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      hold = resolve;
+    });
+    await page.route("**/api/channels/slack/runtime-config", async (r) => {
+      if (r.request().method() === "DELETE") {
+        s.p.configured = false;
+        s.p.running = false;
+        s.p.connected_count = 0;
+        return r.abort();
+      }
+      await wait;
+      return r.fulfill({ status: 400, json: {} });
+    });
+    await pressControl(page, button(zh ? "保存并启动" : "Save and start"));
+    await expect(input).toHaveAttribute("readonly", "");
+    await page.keyboard.press("Escape");
+    await expect(input).toBeVisible();
+    hold();
+    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(input).toHaveValue("sample-value");
+    await pressControl(page, button(zh ? "取消" : "Cancel"));
+    const off = zh ? "为所有人关闭" : "Turn off for everyone";
+    await pressControl(page, button(off));
+    await expect(
+      page.getByText(/All 4 connected accounts|全部 4 个已连接/),
+    ).toBeVisible();
+    await pressControl(page, button(off));
+    await expect(
+      page.getByText(/turned off for everyone|已为所有人关闭/),
+    ).toBeVisible();
+  });
+}
+for (const zh of [false, true]) {
+  test(`@workspace-smoke connect retries, expiry and identity ${zh}`, async ({
+    page,
+  }) => {
+    const s = await prepare(page, true, zh);
+    const panel = page.getByRole("dialog");
+    const button = (name: string) =>
+      panel.getByRole("button", { name, exact: true });
+    await page.goto(url + "&chat_app=slack");
+    s.refusal = 409;
+    await pressControl(page, button(zh ? "连接 Slack" : "Connect Slack"));
+    await expect(
+      panel.getByText(/刚刚发生了更改|changed a moment/),
+    ).toBeVisible();
+    s.refusal = 429;
+    await pressControl(page, button(zh ? "重试" : "Try again"));
+    await expect(
+      panel.getByText(/等待中的验证码|Too many codes/),
+    ).toBeVisible();
+    await expect(panel).not.toContainText("hidden diagnostic");
+    s.refusal = 0;
+    s.expired = true;
+    const before = s.reads;
+    await pressControl(page, button(zh ? "重试" : "Try again"));
+    await expect(
+      panel.getByText(/Nothing was connected|未连接任何账号/),
+    ).toBeVisible();
+    expect(s.reads).toBeGreaterThan(before);
+    s.expired = false;
+    await pressControl(page, button(zh ? "获取新验证码" : "Get a new code"));
+    await expect(panel.getByText("connect " + code)).toBeVisible();
+    s.admin = false;
+    await page.reload();
+    await expect(button(zh ? "连接 Slack" : "Connect Slack")).toBeVisible();
+    await expect(panel).not.toContainText(code);
+  });
+  test(`@workspace-smoke accounts in a stopped app ${zh}`, async ({ page }) => {
+    const s = await prepare(page, false, zh);
+    s.p.running = false;
+    s.p.connectable = false;
+    s.rows.push(
+      account(),
+      account("second"),
+      account("third", ""),
+      account("long", "林".repeat(80)),
+    );
+    await page.goto(url + "&chat_app=slack");
+    const panel = page.getByRole("dialog");
+    await expect(
+      panel.getByText(/Ask an administrator|请咨询管理员/),
+    ).toBeVisible();
+    await expect(panel.getByText("Morgan Lee")).toHaveCount(2);
+    await expect(
+      panel.getByText(zh ? "Slack 账号" : "Slack account"),
+    ).toBeVisible();
+    await expect(
+      panel.getByText("private-number", { exact: false }).first(),
+    ).toBeHidden();
+    for (const [width, height] of [
+      [320, 568],
+      [640, 400],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      const actions = panel.getByRole("button", {
+        name: zh ? "断开连接" : "Disconnect",
+        exact: true,
+      });
+      await expect(actions).toHaveCount(4);
+      await expect(
+        panel.getByRole("button", {
+          name: /Turn off|关闭所有|Change keys|更改密钥|Connect Slack|连接 Slack/,
+        }),
+      ).toHaveCount(0);
+      for (const a of await actions.all()) await expectPressableTarget(a, 36);
+      expect(
+        await panel.evaluate((e) => e.scrollWidth - e.clientWidth),
+      ).toBeLessThanOrEqual(1);
+    }
+  });
+}
+test("@workspace-smoke leaving during a delayed request never opens another layer", async ({
+  page,
+}) => {
+  await prepare(page, true, false);
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/channels/slack/connect", async (r) => {
+    await hold;
+    await r.fallback();
+  });
+  await page.goto(url);
+  const panel = page.getByRole("dialog");
+  await pressControl(page, panel.getByRole("button", { name: /^Slack/ }));
+  const pending = page.waitForRequest("**/api/channels/slack/connect");
+  await pressControl(
+    page,
+    panel.getByRole("button", { name: "Connect Slack" }),
+  );
+  await pending;
+  await page.goBack();
+  const row = panel.getByRole("button", { name: /^Slack/ });
+  await expect(row).toBeVisible();
+  const response = page.waitForResponse("**/api/channels/slack/connect");
+  release();
+  await (await response).finished();
+  await pressControl(page, row);
+  await expect(
+    panel.getByRole("button", { name: "Connect Slack" }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(() => sessionStorage.getItem("pendingChatCodes")),
+  ).toBeNull();
+});
+test("@workspace-smoke a withdrawn app only offers to remove a personal link", async ({
+  page,
+}) => {
+  const s = await prepare(page, false, false);
+  s.rows = [account()];
+  await page.route("**/api/channels/providers", (r) =>
+    r.fulfill({
+      json: {
+        enabled: true,
+        providers: s.rows.length
+          ? [
+              {
+                ...s.p,
+                enabled: false,
+                withdrawn: true,
+                configured: false,
+                running: false,
+              },
+            ]
+          : [],
+      },
+    }),
+  );
+  await page.route("**/api/channels/connections/first", (r) => {
+    s.rows = [];
+    return r.fulfill({ status: 204 });
+  });
+  await page.goto(url);
+  const panel = page.getByRole("dialog");
+  await pressControl(
+    page,
+    panel.getByRole("button", { name: /Slack.*No longer offered/ }),
+  );
+  await expect(
+    panel.getByRole("button", {
+      name: /Connect another|Connect Slack|Turn off|Set up/,
+    }),
+  ).toHaveCount(0);
+  const remove = () =>
+    panel.last().getByRole("button", { name: "Disconnect", exact: true });
+  await pressControl(page, remove());
+  await pressControl(page, remove());
+  await expect(panel.getByText("Morgan Lee is disconnected.")).toBeVisible();
+  await expect(remove()).toHaveCount(0);
+});
+test("@workspace-smoke a refused company shutdown rechecks the count before a retry", async ({
+  page,
+}) => {
+  const s = await prepare(page, true, false);
+  await page.route("**/api/channels/slack/runtime-config", (r) => {
+    s.p.connected_count = 3;
+    return r.fulfill({ status: 409, json: {} });
+  });
+  await page.goto(url + "&chat_app=company/slack");
+  const dialog = page.getByRole("dialog").last();
+  const button = () =>
+    dialog.getByRole("button", { name: "Turn off for everyone", exact: true });
+  await pressControl(page, button());
+  await expect(dialog.getByText(/All 4 connected accounts/)).toBeVisible();
+  await pressControl(page, button());
+  await expect(dialog.getByText(/could not be turned off/)).toBeVisible();
+  await expect(dialog.getByText(/All 3 connected accounts/)).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Try again" })).toBeVisible();
+  await page.goBack();
+  await expect(button()).toBeFocused();
+});
+test("@workspace-smoke a named group keeps its command after refresh", async ({
+  page,
+}) => {
+  const s = await prepare(page, false, false);
+  await page.route("**/api/channels/providers", (r) =>
+    r.fulfill({
+      json: {
+        enabled: true,
+        providers: [
+          {
+            ...s.p,
+            provider: "feishu",
+            display_name: "Feishu",
+            proactive_group_notifications: true,
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/api/channels/feishu/connect", (r) => {
+    expect(r.request().postDataJSON()).toEqual({ group_name: "Studio" });
+    return r.fulfill({
+      json: {
+        provider: "feishu",
+        mode: "binding_code",
+        code,
+        attempt_id: "receipt",
+        expires_in: 600,
+      },
+    });
+  });
+  await page.route("**/api/channels/feishu/connect/receipt", (r) =>
+    r.fulfill({ json: { connection_id: null } }),
+  );
+  await page.goto(url + "&chat_app=feishu");
+  await page
+    .getByLabel("Group for task messages", { exact: false })
+    .fill("Studio");
+  const connect = page.getByRole("button", {
+    name: "Connect Feishu",
+    exact: true,
+  });
+  await connect.scrollIntoViewIfNeeded();
+  await pressControl(page, connect);
+  await expect(page.getByText("/connect " + code)).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("/connect " + code)).toBeVisible();
+  await expect(page.getByText(/in the Studio group/)).toBeVisible();
+});

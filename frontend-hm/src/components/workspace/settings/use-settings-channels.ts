@@ -1,3 +1,5 @@
+import { useLayoutEffect, useRef } from "react";
+
 import {
   useChannelConnections,
   useChannelProviders,
@@ -37,12 +39,22 @@ function channelGroups(
 }
 
 /** Share one catalog and account list between Settings navigation and its page. */
-export function useSettingsChannels(onPage: boolean) {
+export function useSettingsChannels(onPage: boolean, app?: string) {
   const { known: telegramKnown } = useTelegram();
   const catalog = useChannelProviders();
   const providers = catalog.enabled
-    ? catalog.providers.filter((provider) => provider.enabled)
+    ? catalog.providers.filter(
+        (provider) => provider.enabled || provider.withdrawn,
+      )
     : [];
+  // Current shared apps include a live service state. Keep local and
+  // older installations on their original account management surface.
+  let shared = providers.some(
+    (item) =>
+      item.provider !== "telegram" &&
+      typeof item.running === "boolean" &&
+      (item.personal_binding_enabled !== false || item.withdrawn),
+  );
   // Outside the page, read accounts only if an orphan binding could
   // change the Telegram label. A disabled catalog also disables unlink.
   const hasOtherProvider = providers.some(
@@ -50,21 +62,72 @@ export function useSettingsChannels(onPage: boolean) {
   );
   const readAccounts =
     (catalog.enabled || !!catalog.error) &&
-    (onPage || (telegramKnown && !hasOtherProvider));
+    (shared || onPage || (telegramKnown && !hasOtherProvider));
   const accounts = useChannelConnections(readAccounts);
   const groups = channelGroups(
     providers,
     // A retry can clear a catalog error before the new answer arrives.
     // Keep known accounts visible through that wait, but never when disabled.
-    (readAccounts || catalog.isLoading) && !accounts.error
+    (readAccounts || catalog.isLoading) && (shared || !accounts.error)
       ? accounts.connections
       : [],
   );
+  // On withdrawal the final DELETE can remove the provider from
+  // the response. Keep the current page for its outcome, with no actions.
+  const selected = app?.replace(/^company\//, "").split("/")[0];
+  const selectedProvider = selected
+    ? groups.get(selected)?.provider
+    : undefined;
+  const previous = useRef<ChannelProvider | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (selectedProvider || previous.current?.provider !== selected)
+      previous.current = selectedProvider;
+  }, [selectedProvider, selected]);
+  for (const [id, group] of groups) {
+    if (
+      !group.provider &&
+      id !== "telegram" &&
+      (shared || group.connections.some((c) => c.personal_binding))
+    ) {
+      shared = true;
+      group.provider = {
+        provider: id,
+        display_name: id.charAt(0).toUpperCase() + id.slice(1),
+        withdrawn: true,
+        configured: false,
+        enabled: false,
+        running: false,
+        auth_mode: "",
+        connection_status: "connected",
+        credential_fields: [],
+      };
+    }
+  }
+  if (
+    selected &&
+    selected !== "telegram" &&
+    !groups.has(selected) &&
+    previous.current?.provider === selected &&
+    previous.current.running !== undefined
+  ) {
+    shared = true;
+    groups.set(selected, {
+      provider: {
+        ...previous.current,
+        withdrawn: true,
+        configured: false,
+        running: false,
+        connected_count: undefined,
+        credential_values: undefined,
+      },
+      connections: [],
+    });
+  }
   const loading = catalog.isLoading || (readAccounts && accounts.isLoading);
   const error = catalog.error ?? (readAccounts ? accounts.error : null);
   // Keep the component owning an open confirmation through a failed refresh.
   // A cached provider alone cannot establish that a channel is still available.
-  if (catalog.error) {
+  if (catalog.error && !shared) {
     for (const group of groups.values())
       group.hidden = !group.connections.length;
   }
@@ -76,6 +139,10 @@ export function useSettingsChannels(onPage: boolean) {
   const retryProviders =
     catalog.error && !telegramOnly ? catalog.refetch : undefined;
   return {
+    shared,
+    count: groups.size
+      ? [...groups.values()].reduce((n, g) => n + g.connections.length, 0)
+      : 0,
     telegramKnown,
     telegramOnly,
     groups,

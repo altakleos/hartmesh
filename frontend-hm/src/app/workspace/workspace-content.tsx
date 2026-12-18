@@ -4,6 +4,7 @@ import { QueryClientProvider } from "@/components/query-client-provider";
 import { WorkspaceDialogHistory } from "@/components/ui/dialog-history";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { Toaster } from "@/components/ui/sonner";
+import { ChannelPictures } from "@/components/workspace/channels/channel-provider-icon";
 import { CommandPalette } from "@/components/workspace/command-palette";
 import { WorkspaceConnectionReturn } from "@/components/workspace/connections/workspace-return";
 import { ModelLoadErrorBanner } from "@/components/workspace/model-load-error-banner";
@@ -49,41 +50,44 @@ export async function WorkspaceContent({
       >
         <FileActionLifetimeProvider>
           <HomeFileTransferProvider>
-            <WorkspaceDialogHistory>
-              <ExtensionPageBootstrap />
-              <ScheduledTaskNotices>
-                <div className="flex h-dvh min-w-0 flex-col">
-                  <WorkspaceSkipLink />
-                  <WorkspaceConnectionStatus />
-                  <SidebarProvider
-                    className="relative min-h-0 flex-1"
-                    defaultOpen={initialSidebarOpen}
-                  >
-                    <WorkspaceNavigationProvider>
-                      <ThreadDeleteDialogProvider>
-                        <WorkspaceSidebar className="absolute h-full" />
-                        <SidebarInset
-                          id="workspace-content"
-                          tabIndex={-1}
-                          className="min-w-[min(320px,100vw)]"
-                        >
-                          <ModelLoadErrorBanner
-                            gatewayUnavailable={gatewayUnavailable}
-                          />
-                          {children}
-                        </SidebarInset>
-                      </ThreadDeleteDialogProvider>
-                    </WorkspaceNavigationProvider>
-                  </SidebarProvider>
-                </div>
-              </ScheduledTaskNotices>
-              <CommandPalette />
-              <SettingsDialogHost />
-              <TelegramSetupHost />
-              <WorkspaceSettingsDeepLink />
-              <WorkspaceConnectionReturn />
-              <Toaster />
-            </WorkspaceDialogHistory>
+            <ChannelPictures>
+              <WorkspaceDialogHistory>
+                <ExtensionPageBootstrap />
+                <ScheduledTaskNotices>
+                  <div className="flex h-dvh min-w-0 flex-col">
+                    <WorkspaceSkipLink />
+                    <WorkspaceConnectionStatus />
+
+                    <SidebarProvider
+                      className="relative min-h-0 flex-1"
+                      defaultOpen={initialSidebarOpen}
+                    >
+                      <WorkspaceNavigationProvider>
+                        <ThreadDeleteDialogProvider>
+                          <WorkspaceSidebar className="absolute h-full" />
+                          <SidebarInset
+                            id="workspace-content"
+                            tabIndex={-1}
+                            className="min-w-[min(320px,100vw)]"
+                          >
+                            <ModelLoadErrorBanner
+                              gatewayUnavailable={gatewayUnavailable}
+                            />
+                            {children}
+                          </SidebarInset>
+                        </ThreadDeleteDialogProvider>
+                      </WorkspaceNavigationProvider>
+                    </SidebarProvider>
+                  </div>
+                </ScheduledTaskNotices>
+                <CommandPalette />
+                <SettingsDialogHost />
+                <TelegramSetupHost />
+                <WorkspaceSettingsDeepLink />
+                <WorkspaceConnectionReturn />
+                <Toaster />
+              </WorkspaceDialogHistory>
+            </ChannelPictures>
           </HomeFileTransferProvider>
         </FileActionLifetimeProvider>
       </WorkspaceSessionGate>

@@ -54,11 +54,20 @@ export async function listChannelConnections(
 
 export async function connectChannelProvider(
   provider: ChannelProviderId,
-  options?: { signal?: AbortSignal },
+  options?: { signal?: AbortSignal; groupName?: string },
 ): Promise<ChannelConnectResponse> {
   const response = await fetch(
     channelsUrl(`/${encodeURIComponent(provider)}/connect`),
-    { method: "POST", ...options },
+    {
+      method: "POST",
+      signal: options?.signal,
+      ...(options?.groupName
+        ? {
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ group_name: options.groupName }),
+          }
+        : {}),
+    },
   );
   if (response.status === 409 || response.status === 429) {
     throw new GatewayApiError(
@@ -67,7 +76,9 @@ export async function connectChannelProvider(
         ? "channel_settings_changed"
         : "channel_code_limit",
       "",
-      {},
+      response.status === 429
+        ? { expiry: response.headers.get("X-First-Code-Expires-At") }
+        : {},
       response.status,
     );
   }
@@ -103,6 +114,7 @@ export async function getChannelConnectStatus(
 export async function configureChannelProvider(
   provider: ChannelProviderId,
   values: ChannelRuntimeConfigValues,
+  signal?: AbortSignal,
 ): Promise<ChannelProvider> {
   const response = await fetch(
     channelsUrl(`/${encodeURIComponent(provider)}/runtime-config`),
@@ -110,6 +122,7 @@ export async function configureChannelProvider(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ values }),
+      signal,
     },
   );
   if (response.status === 400 || response.status === 503) {
@@ -134,10 +147,11 @@ export async function configureChannelProvider(
 
 export async function disconnectChannelConnection(
   connectionId: string,
+  signal?: AbortSignal,
 ): Promise<void> {
   const response = await fetch(
     channelsUrl(`/connections/${encodeURIComponent(connectionId)}`),
-    { method: "DELETE" },
+    { method: "DELETE", signal },
   );
   if (!response.ok) {
     await throwGatewayApiError(
@@ -169,4 +183,38 @@ export async function disconnectChannelProvider(
   if (updated.provider !== provider || updated.configured !== false)
     throw new Error("Unconfirmed channel shutdown");
   return updated;
+}
+
+type ScanSession = {
+  id: string;
+  status:
+    | "pending"
+    | "scanned"
+    | "verification_required"
+    | "confirmed"
+    | "expired"
+    | "failed";
+  qrcode_content: string;
+};
+export async function scanWechat(
+  signal: AbortSignal,
+  id?: string,
+  verify?: string,
+) {
+  const url = channelsUrl(
+    "/wechat/qr-login" + (id ? "/" + encodeURIComponent(id) + "/poll" : ""),
+  );
+  const response = await fetch(url, {
+    signal,
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ verify_code: verify }),
+  });
+  if (!response.ok) throw new Error("Unable to pair");
+  return response.json() as Promise<ScanSession>;
+}
+export function cancelScan(id: string) {
+  return fetch(channelsUrl("/wechat/qr-login/" + encodeURIComponent(id)), {
+    method: "DELETE",
+  });
 }

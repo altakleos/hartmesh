@@ -2416,11 +2416,15 @@ cleanup when migrating from legacy metadata credentials.
 
 #### IM Channels
 
-When personal channel connections are enabled, Settings lists each linked
-account or workspace separately. Disconnecting one leaves other connections
-in place. Only an administrator can disable the channel for everyone.
-The confirmation dialog for a new connection waits for that attempt, even
-when another workspace is already connected. Upgrade all Gateways together
+Open **Settings → Channels** and choose an app to link or disconnect your
+own accounts. Copy the message into a direct chat with the bot. Keep the
+browser tab so you can return to the same code. Use only a code you made
+yourself. A disconnect leaves your earlier conversations in Chats.
+
+Administrators manage shared keys under **Apps for the company**. Turning
+an app off there deletes its keys and disconnects everyone. Removing it
+from the operator's list instead preserves the settings and connections.
+Upgrade all Gateways together
 and refresh Settings before managing channels. See the
 [connection and upgrade guide](backend/docs/IM_CHANNEL_CONNECTIONS.md#connect-flow).
 

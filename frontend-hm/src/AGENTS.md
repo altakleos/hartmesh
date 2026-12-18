@@ -1,17 +1,15 @@
 ### Data Flow
 
-Localize chat stream 5xx retry guidance with its status. Preserve agent and
-storage refusals and captured drafts. Never log raw response bodies. The owning
-admission catch or SDK callback reports a generic send failure once. Keep the
-pending-attempt and view fences and the upload notice owner.
+Localize stream 5xx retries with status. Preserve agent and storage refusals,
+drafts, pending/view fences and upload notice ownership. Only admission or
+the SDK callback reports a generic send error, once. Never log raw bodies.
 
-Keep API, stream clients and assets in `frontend-hm/src/`, independent of the
-upstream `frontend/` snapshot. Shared fixtures in `contracts/` remain the
-cross-language contract.
+Keep clients and assets here independent of upstream. Share contract fixtures
+in `contracts/`. Channels uses server order, user-scoped tab receipts and
+separate admin actions. Recheck both lists after ambiguous removals.
 
-`selectStorageState` fails closed on missing/malformed/current failed discovery.
-`selectTelegram` does too: a Telegram control that cannot work stays shown with its
-sentence, and a bot token is never kept in state after its request.
+Fail closed on missing, malformed or failed storage and Telegram discovery.
+Explain unavailable Telegram actions. Clear bot tokens after each request.
 Map scheduled-task refusals through the tested locale table. Show server detail
 for designated cases or fallback. The editor shares these messages and the
 workspace navigation guard. Preview custom expressions on the server. Preserve

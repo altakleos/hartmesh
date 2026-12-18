@@ -81,6 +81,7 @@ export function selectVoiceInput(
 }
 
 export interface FeaturesResponse {
+  channel_pictures?: Record<string, string>;
   scheduled_tasks?: { max_active_tasks_per_user?: number };
   voice_input?: VoiceInputFeature;
   connection_sign_in?: {

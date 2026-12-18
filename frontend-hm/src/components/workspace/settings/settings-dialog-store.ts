@@ -9,12 +9,14 @@ export type SettingsLocation = SettingsSectionId | "list";
 type SettingsDialogState = {
   open: boolean;
   section: SettingsLocation;
+  app?: string;
   opener: HTMLElement | null;
 };
 
 type SettingsHistory = {
   depth: number;
   fromLink: boolean;
+  appDepth?: number;
   layers?: string[];
 };
 
@@ -38,8 +40,15 @@ function write(
   method: "pushState" | "replaceState",
   location: SettingsLocation | undefined,
   marker?: SettingsHistory,
+  app = location === "channels" ? snapshot.app : undefined,
 ) {
   const url = new URL(window.location.href);
+  if (snapshot.app === "telegram" && app !== "telegram") {
+    url.searchParams.delete("telegram");
+    url.searchParams.delete("telegram_setup");
+  }
+  if (app) url.searchParams.set("chat_app", app);
+  else url.searchParams.delete("chat_app");
   if (location) {
     url.searchParams.set("settings", location);
   } else {
@@ -82,8 +91,26 @@ export function syncSettingsLocation() {
           ? "account"
           : "list";
   const open = raw !== null;
-  if (snapshot.open === open && snapshot.section === section) return;
-  snapshot = { open, section, opener: open ? snapshot.opener : null };
+  const search = new URL(location.href).searchParams;
+  const app =
+    section === "channels"
+      ? (search.get("chat_app") ??
+        (search.has("telegram") || search.has("telegram_setup")
+          ? "telegram"
+          : undefined))
+      : undefined;
+  if (
+    snapshot.open === open &&
+    snapshot.section === section &&
+    snapshot.app === app
+  )
+    return;
+  snapshot = {
+    open,
+    section,
+    ...(app ? { app } : {}),
+    opener: open ? snapshot.opener : null,
+  };
   for (const listener of listeners) listener();
 }
 
@@ -119,6 +146,10 @@ export function openSettingsDialog(
 
 export function selectSettingsSection(section: SettingsSectionId) {
   const marker = settingsHistory() ?? { depth: 0, fromLink: true };
+  if (snapshot.app) {
+    write("replaceState", section, { ...marker, appDepth: 0 }, "");
+    return;
+  }
   if (window.matchMedia(PHONE).matches && snapshot.section === "list") {
     write("pushState", section, { ...marker, depth: marker.depth + 1 });
   } else {
@@ -126,6 +157,31 @@ export function selectSettingsSection(section: SettingsSectionId) {
   }
 }
 
+export function openChatApp(app: string) {
+  if (!snapshot.open) openSettingsDialog("channels");
+  const marker = settingsHistory() ?? { depth: 0, fromLink: true };
+  write(
+    "pushState",
+    "channels",
+    {
+      ...marker,
+      depth: marker.depth + 1,
+      appDepth: (marker.appDepth ?? 0) + 1,
+    },
+    app,
+  );
+}
+export function backFromChatApp() {
+  const marker = settingsHistory();
+  if (marker?.appDepth) window.history.back();
+  else
+    write(
+      "replaceState",
+      "channels",
+      marker,
+      snapshot.app?.split("/").slice(0, -1).join("/") ?? "",
+    );
+}
 export function backToSettingsList() {
   const marker = settingsHistory();
   if (
