@@ -15,3 +15,5 @@ export function productNameFrom(body: unknown): string {
   }
   return DEFAULT_PRODUCT_NAME;
 }
+
+export const IDENTITY_UNAVAILABLE = "Service identity unavailable";

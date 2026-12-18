@@ -89,7 +89,7 @@ export const DEFAULT_IDENTITY: ProductIdentity = {
   product: { name: DEFAULT_PRODUCT_NAME, logo: null, browser_icon: null },
   provider: null,
 };
-export const IDENTITY_UNAVAILABLE = "Service identity unavailable";
+export { IDENTITY_UNAVAILABLE } from ".";
 export function parseProductIdentity(body: unknown): ProductIdentity | null {
   const result = identity.safeParse(body);
   return result.success && result.data.name === result.data.product.name

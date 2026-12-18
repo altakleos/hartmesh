@@ -11,7 +11,9 @@ import {
 import type { Locale } from "@/core/i18n";
 import { I18nProvider } from "@/core/i18n/context";
 
-import { IDENTITY_UNAVAILABLE, type ProductIdentity } from "./identity";
+import type { ProductIdentity } from "./identity";
+
+import { IDENTITY_UNAVAILABLE } from ".";
 
 const ProductContext = createContext<ProductIdentity | null>(null);
 export const useProductIdentity = () => useContext(ProductContext);
