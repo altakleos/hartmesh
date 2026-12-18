@@ -6145,9 +6145,8 @@ with their own Markdown.
 The browser tab uses the product name. Authenticated workspace content reads the
 customer name and other optional fields from the [tenant bundle](docs/TENANT_PRESENTATION.md).
 
-Business-report HTML and derived PDF can use a complete read-only offline
-projection of that same shared identity, with separate product/provider
-attribution and unchanged report company context. See the
+Business-report HTML and PDF use the exported product name and optional logo.
+This leaves the report company unchanged. See the
 [offline report contract](docs/OFFLINE_REPORT_PRODUCT_IDENTITY.md) for export,
 sandbox mounts, digest admission and format compatibility.
 
