@@ -1896,6 +1896,25 @@ DROP TABLE IF EXISTS hm_message_search_threads;
 DROP FUNCTION IF EXISTS hm_message_search_forget_coverage();
 ```
 
+### Preview measurements for v2.2.0+hartmesh.128
+
+[Attempt 1](https://github.com/altakleos/hartmesh/actions/runs/50200513554/attempts/1)
+passed on [candidate images](https://github.com/altakleos/hartmesh/actions/runs/50199850451)
+built from `b145ada4274572c1bb790c89778f5a459f0d0aac`.
+
+- Backend `ghcr.io/altakleos/hartmesh-backend@sha256:9053455dfc25e765cd690d62ad3de0b14254ea4342ce536dd26ec7e03dc1fea5`
+- Frontend `ghcr.io/altakleos/hartmesh-frontend@sha256:605ca17711f12c552da4eb4cf3d8905517cfc008c9b848d1989256b10ab67fab`
+
+Median chat time rose from 201.085 to 219.264 ms during worker activity.
+Median listing time rose from 5.839 to 6.138 ms during concurrent previews.
+The three Office projections took 262–276 ms. Peak Gateway memory rose from
+311.5 to 345.7 MiB. Three of twelve concurrent reads succeeded and nine
+returned HTTP 503. The worker deadline returned HTTP 503 after 10.04 seconds
+and readiness returned HTTP 200.
+
+Office previews remain opt-in. Container-wide out-of-memory victim selection
+and adversarial document and projector workloads remain unverified.
+
 ### Preview measurements for v2.2.0+hartmesh.112
 
 Office previews are opt-in. Two initial signed-image measurements on 2026-12-09
