@@ -36,7 +36,7 @@ class ChannelCatalog:
         return {key: f"/api/channels/{key}/picture?v={hashlib.sha256(data).hexdigest()[:8]}" for key, (_, data) in self.pictures.items()}
 
     def lines(self):
-        lines = [f"chat apps: {self.state}, {len(self.offered)} offered, {len(self.pictures)} pictures"]
+        lines = [f"chat apps: {self.state}, {len(self.offered)} offered, {len(self.pictures)} picture{'' if len(self.pictures) == 1 else 's'}"]
         waiting = []
         for key, day in self.days.items():
             if key == "telegram":

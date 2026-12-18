@@ -558,7 +558,7 @@ async def test_discord_stop_closes_and_restart_reopens_threadsafe_submission_int
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("pattern", ["connect {} <@42>", "connect <@42> {}", "<@42> connect {}"])
+@pytest.mark.parametrize("pattern", ["connect {} <@42>", "connect <@42> {}", "<@42> connect {}", "<@42>/connect {}", "<@!42>/connect {}"])
 async def test_discord_direct_binding_accepts_only_a_leading_mention(repo, pattern):
     channel = DiscordChannel(bus=MessageBus(), config={"bot_token": "test", "connection_repo": repo})
     channel._client = SimpleNamespace(user=SimpleNamespace(id=42, mention="<@42>"))
