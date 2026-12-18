@@ -48,8 +48,11 @@ def queued_file_composer(compose, session, thread, instance_id_or_none):
             with page.expect_file_chooser() as chooser:
                 page.get_by_role("dialog").get_by_role("button", name=re.compile(r"^Choose a file or take a photo\b")).click()
             chooser.value.set_files({"name": filename, "mimeType": "text/plain", "buffer": content})
-            chip = composer.get_by_text(filename, exact=True)
-            expect(chip).to_be_visible()
+            chip = composer.locator("[data-device-attachment]").get_by_text(filename, exact=True)
+            label = composer.get_by_title(filename, exact=True)
+            expect(chip).to_have_count(1)
+            expect(label).to_be_visible()
+            expect(label).to_have_text(filename)
             with page.expect_response(lambda response: response.request.method == "POST" and bool(submit_url.fullmatch(response.url)), timeout=25_000) as received:
                 send_button.click()
 
@@ -67,6 +70,8 @@ def queued_file_composer(compose, session, thread, instance_id_or_none):
             expect(row.get_by_text(filename, exact=True)).to_be_visible()
             expect(textarea).to_have_value("")
             expect(chip).to_have_count(0)
+            expect(label).to_have_count(0)
+            expect(composer.get_by_text(filename, exact=True)).to_have_count(0)
             assert not uploads, uploads
             return receipt
 
