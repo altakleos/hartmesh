@@ -5593,6 +5593,21 @@ The first entry is the tenant's default model. Several providers and several
 models may share one credential, and nothing requires a `$NAME` to be a key the
 bundled catalog knows about.
 
+**Backup models.** In the file selected by `HARTMESH_MODELS_FILE`, add
+`fallbacks: [spare, reserve]` to a model entry to try those two entries in
+order. Use up to eight distinct names from the same file. A model cannot
+name itself. Each backup must be available to the caller. The list is flat,
+so a backup does not add its own list. By default there are no backups.
+
+After retries, a temporary service failure, burst throttling or an empty
+answer can move the run to a backup. Each model has its own circuit breaker.
+An open breaker skips that model immediately. The chosen backup stays active
+for the rest of the run. A new run starts with the selected model again.
+
+Invalid keys, denied access, exhausted credit, oversized conversations and
+other invalid requests do not trigger a switch. Choose compatible context
+windows. If a backup rejects a long conversation, the request fails as usual.
+
 **Credential references.** A credential is written as the reference the Gateway
 expands itself, exactly as the bundled fragments do, and the render enforces
 it rather than trusting it:

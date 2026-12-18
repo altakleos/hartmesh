@@ -81,6 +81,27 @@ release versions, deployment defaults and merge checks.
    sandbox even when search runs first. Denial must leave no host file or link.
    Check cold starts, read-only contexts and lease release in both tool paths.
 
+## Early port beyond the fixed target
+
+DeerFlow `77d15401dca255ef8b238b8a61bb24de16ca000b` (#9252) supplied
+the model fallback configuration, resolver, factory exclusions, lead,
+embedded and subagent wiring, per-model circuits, retry and switch events,
+vision selection and regression tests. This port advances neither the
+checkpoint nor the inventory. The Compose renderer additionally checks
+cross-references. Preserve endpoint restrictions, key selection and session
+checks. Profiles without a chain retain their existing policy fingerprints.
+
+When `d127ddb79` arrives, reconcile the context guard with the switch in
+both call paths. Apply the backup window at rebinding and on subsequent
+calls and restore the upstream smaller-window trimming test. Until then a
+backup receives the original history and may reject an oversized input.
+Reconcile tool image projection when that support arrives. At #9252 retest
+retry exhaustion, open circuits, authorization, redaction, non-switching
+errors, graph reuse, vision, and client and subagent construction. Keep
+the product stream silent on model changes. Adopt the reference frontend
+only through its normal checkpoint. Reconcile examples and Helm versions
+with the newer local schema and keep operator instructions in Compose.
+
 ## Integration order and regression cases
 
 - **Row 1 and early ports.** A person can connect two workspaces and unlink

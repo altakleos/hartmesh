@@ -43,6 +43,9 @@ _MODEL_METADATA_FIELDS: frozenset[str] = frozenset(
         # display) — must never reach the provider client, which would
         # forward unknown kwargs into the completion request payload.
         "pricing",
+        # Assembly-time provider-availability policy; the middleware resolves
+        # it, and a provider client would forward it into the request payload.
+        "fallbacks",
         "request_admission",
         # Selects the HTTP clients on a tenant-written deployment (see
         # ``_use_public_endpoint_clients``); never a provider kwarg.

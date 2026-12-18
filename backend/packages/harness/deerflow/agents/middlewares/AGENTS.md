@@ -262,3 +262,6 @@ Compaction preserves agreed constraints, approval conditions and unresolved work
 The loop detector compares paired call results to distinguish productive rereads from repetitions. The independent per-tool cap persists across model and middleware instances. Keep retry warnings available through empty-response retries.
 
 A copied conversation queues only new user-authored turns for personal memory. The server-owned thread marker survives compaction, and an unresolved copy is excluded.
+
+Model availability switches are run-scoped. Keep separate breakers and
+apply the active model's vision capability. Refusals never advance the chain.

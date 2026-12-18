@@ -8650,3 +8650,30 @@ class TestExecutionTimeoutStartsAtAdmission:
             if execution_id is not None:
                 module.request_cancel_background_task(execution_id)
                 module.force_cleanup_background_task(execution_id)
+
+
+def test_executor_supplies_the_subagent_models_own_chain(classes, base_config, monkeypatch):
+    from deerflow.config.app_config import AppConfig
+    from deerflow.config.model_config import ModelConfig
+    from deerflow.config.sandbox_config import SandboxConfig
+    from deerflow.subagents import executor as executor_module
+
+    primary = ModelConfig(name="child-model", model="child-model", use="langchain_openai:ChatOpenAI", fallbacks=["backup"])
+    backup = ModelConfig(name="backup", model="backup", use="langchain_openai:ChatOpenAI")
+    config = AppConfig(models=[primary, backup], sandbox=SandboxConfig(use="deerflow.sandbox.local:LocalSandboxProvider"))
+    captured = {}
+    model = object()
+
+    def compose(**kwargs):
+        captured.update(kwargs)
+        return []
+
+    monkeypatch.setattr(importlib.import_module("deerflow.models.fallbacks"), "create_chat_model", lambda **kwargs: model)
+    monkeypatch.setattr(executor_module, "create_chat_model", lambda **kwargs: object())
+    monkeypatch.setattr(executor_module, "create_agent", lambda **kwargs: SimpleNamespace(get_graph=lambda: SimpleNamespace(nodes={})))
+    key = "deerflow.agents.middlewares.tool_error_handling_middleware"
+    monkeypatch.setitem(sys.modules, key, _module(key, build_subagent_runtime_middlewares=compose))
+    executor = classes["SubagentExecutor"](config=base_config, tools=[], app_config=config, parent_model="child-model")
+    asyncio.run(executor._create_agent())
+    (entry,) = captured["model_fallbacks"]
+    assert entry.name == "backup" and entry.model is model

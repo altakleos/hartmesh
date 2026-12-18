@@ -1020,6 +1020,13 @@ def render(
             if problem is not None:
                 raise RenderError(f"{where} field `use` {problem}")
 
+    if operator_models is not None:
+        names = {model["name"] for model in operator_models}
+        for index, model in enumerate(operator_models):
+            for fallback in model.get("fallbacks", []):
+                if fallback.strip() not in names:
+                    raise RenderError(f"operator models[{index}].fallbacks names an unknown model {fallback.strip()!r}")
+
     collisions: dict[str, list[tuple[str, int]]] = {}
     for entry, source, index, _ in sourced:
         collisions.setdefault(str(entry.get("name")), []).append((source, index))
