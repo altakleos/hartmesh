@@ -1,0 +1,90 @@
+"""Inspect the running model order or preview a customer file without applying it."""
+
+import json
+import os
+from pathlib import Path
+
+import httpx
+import yaml
+
+from app.gateway.provider_keys.profile import ProfileRenderer, RenderRefused
+from app.gateway.provider_keys.service import CONFIG_PATH_ENV, EFFECTIVE_CONFIG_NAME
+from deerflow.config.model_lists import provider_stamp
+from deerflow.config.model_provider_catalog import load_providers
+
+
+class CommandFault(ValueError):
+    """Fixed diagnostic safe for the terminal."""
+
+
+def describe(policy):
+    lines = [policy["mode"], "default: " + str(policy["default"] or "none")]
+    if policy["customer"]:
+        lines.append("Provider keys: changes unavailable while the customer file is installed")
+    for row in policy["rows"]:
+        setting = row["setting"]
+        state = "no setting" if setting is None else f"{setting} set" if row["available"] else f"left out: {setting} is not set"
+        lines.append(f"{row['name']} ({row['source']} {row['action']}) {state}")
+    for entry in policy["providers"]:
+        name, recognised = entry["id"], entry["limit"]
+        lines.append(f"{name}: " + ("limit recognised" if recognised else "limit not recognised"))
+    for state, pair in policy["try_again"].items():
+        lines.append(state + ": " + ", ".join(f"{key} {v} min ({policy['sources'][state][key]})" for key, v in pair.items()))
+    return lines
+
+
+def reach(provider, key):
+    mode = provider.listing.key_in
+    headers = {"Accept-Encoding": "identity"}
+    if mode == "bearer":
+        headers["Authorization"] = "Bearer " + key
+    else:
+        headers[mode] = key
+        if mode == "x-api-key":
+            headers["anthropic-version"] = "2023-06-01"
+    group, item = provider.listing.ids.split("[].")
+    url = provider.address.rstrip("/") + provider.listing.path
+    with httpx.Client(follow_redirects=False, timeout=15) as client, client.stream("GET", url, headers=headers) as response:
+        if response.status_code != 200 or response.headers.get("content-encoding", "identity") != "identity":
+            raise CommandFault("listing failed")
+        body = bytearray()
+        for chunk in response.iter_bytes():
+            body.extend(chunk)
+            if len(body) > 1024 * 1024:
+                raise CommandFault("listing too large")
+
+    records = json.loads(body)[group]
+    if not isinstance(records, list):
+        raise CommandFault("invalid listing")
+    return sorted({r[item] for r in records if isinstance(r, dict) and isinstance(r.get(item), str) and r[item].isprintable() and 0 < len(r[item]) <= 200 and key not in r[item]})
+
+
+def inspect_models(options):
+    profile = ProfileRenderer.from_environ(os.environ)
+    if not profile:
+        raise CommandFault("no deployment profile")
+    path = Path(os.environ[CONFIG_PATH_ENV])
+    effective = path.with_name(EFFECTIVE_CONFIG_NAME)
+    running = yaml.safe_load((effective if effective.exists() else path).read_text(encoding="utf-8"))
+    policy = running["model_policy"]
+    if options.action:
+        setting = options.setting
+        if not setting or options.check:
+            raise CommandFault("expected models reach SETTING")
+        key = os.environ.get(setting)
+        matches = {r["provider"] for r in policy["rows"] if r["setting"] == setting}
+        providers = load_providers((running.get("product_pack") or {}).get("path")).providers
+        stamps = {p["id"]: p["stamp"] for p in policy["providers"]}
+        if not key or not matches or any(pid not in providers or provider_stamp(providers[pid]) != stamps.get(pid) or setting not in providers[pid].key.settings for pid in matches):
+            raise CommandFault("no available setting for this list")
+        return {"models": {pid: reach(providers[pid], key) for pid in sorted(matches)}}
+    if options.setting:
+        raise CommandFault("invalid arguments")
+    report = {"running": describe(policy)}
+    if options.check:
+        try:
+            candidate = profile.render(dict(os.environ, HARTMESH_MODELS_FILE=str(options.check)))
+        except RenderRefused as exc:
+            raise CommandFault(str(exc)) from None
+        report["candidate"] = describe(yaml.safe_load(candidate)["model_policy"])
+    return report

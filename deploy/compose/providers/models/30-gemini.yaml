@@ -4,6 +4,7 @@
 env: GEMINI_API_KEY
 models:
   - name: gemini-2.5-pro
+    model_provider: gemini
     display_name: Gemini 2.5 Pro
     use: langchain_google_genai:ChatGoogleGenerativeAI
     model: gemini-2.5-pro

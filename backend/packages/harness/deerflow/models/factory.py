@@ -45,6 +45,7 @@ _MODEL_METADATA_FIELDS: frozenset[str] = frozenset(
         "pricing",
         # Assembly-time provider-availability policy; the middleware resolves
         # it, and a provider client would forward it into the request payload.
+        "model_provider",
         "fallbacks",
         "request_admission",
         # Selects the HTTP clients on a tenant-written deployment (see

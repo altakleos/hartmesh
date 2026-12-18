@@ -2,6 +2,7 @@
 env: MOONSHOT_API_KEY
 models:
   - name: kimi-k2.5
+    model_provider: moonshot-cn
     display_name: Kimi K2.5
     use: deerflow.models.patched_deepseek:PatchedChatDeepSeek
     model: kimi-k2.5

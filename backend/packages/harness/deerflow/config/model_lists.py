@@ -1,0 +1,214 @@
+"""Resolve the installation model order before environment expansion."""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from pathlib import Path
+
+import yaml
+
+from deerflow.config.model_provider_catalog import load_providers
+from deerflow.mcp.service_pack import _PackReader, _Problem
+
+_WAITS = {"at_limit": (10, 60), "refused": (60, 60), "not_answering": (2, 15), "gone": (60, 60)}
+_FIELDS = {"format", "models", "default", "web_search", "try_again"}
+
+
+class ListFault(ValueError):
+    """Locations and fixed rules only."""
+
+
+def provider_stamp(provider):
+    return hashlib.sha256(provider.model_dump_json().encode()).hexdigest()
+
+
+def _name(v):
+    return isinstance(v, str) and v.strip() == v and v.isprintable() and bool(v) and not v.startswith("$")
+
+
+def _literal(value):
+    if isinstance(value, dict):
+        return all(isinstance(k, str) and _literal(v) for k, v in value.items())
+    if isinstance(value, list):
+        return all(_literal(v) for v in value)
+    return not isinstance(value, str) or not value.startswith("$")
+
+
+def _infer(row, providers):
+    matches = [p for p in providers.values() if p.use == row.get("use") and ((p.address_field and row.get(p.address_field) == p.address) or (not p.address_field and not any(row.get(k) for k in ("base_url", "api_base", "openai_api_base"))))]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _pack(root):
+    if not root:
+        return None
+    try:
+        data, _, _ = _PackReader(Path(root), False).read("models/models.yaml", 1024 * 1024, "too large")
+        value = yaml.safe_load(data.decode("utf-8"))
+    except _Problem as exc:
+        if exc.rule == "missing":
+            return None
+        raise ListFault("pack models.yaml: cannot read list") from None
+    except (yaml.YAMLError, ValueError, RecursionError, OSError, RuntimeError):
+        raise ListFault("pack models.yaml: cannot read list") from None
+    if not isinstance(value, dict):
+        raise ListFault("pack models.yaml: expected a mapping")
+    return value
+
+
+def _entry(raw, providers):
+    if not isinstance(raw, dict):
+        raise ListFault("expected a model")
+    values = dict(raw)
+    ref = values.pop("api_key", None)
+    if not all(_name(values.get(k)) for k in ("name", "model")) or ("display_name" in values and not _name(values["display_name"])) or ("model_provider" in values and "display_name" not in values) or not _literal(values):
+        raise ListFault("invalid model fields or unexpected reference")
+    pid = values.get("model_provider")
+    provider = providers.get(pid) if isinstance(pid, str) else _infer(values, providers) if "model_provider" not in values else None
+    if provider is None:
+        raise ListFault("model_provider: unknown provider")
+    if not isinstance(ref, str) or not ref.startswith("$") or ref[1:] not in provider.key.settings:
+        raise ListFault("api_key: setting not permitted")
+    values["model_provider"] = provider.id
+    if any(k != provider.address_field or values[k] != provider.address for k in values.keys() & {"api_base", "base_url", "openai_api_base"}):
+        raise ListFault("address differs from provider")
+    if provider.key_field in values:
+        raise ListFault("unexpected key field")
+    row = provider.settings(values["model"], ref)
+    row.update(values)
+    return row, ref[1:]
+
+
+def read_lists(root, customer):
+    legacy = customer is not None and "format" not in customer
+    shared = None if legacy else _pack(root)
+    providers = load_providers(root).providers
+    return customer, shared, providers
+
+
+def resolve_lists(inputs, fragments, environ, validate):
+    """Return active rows and a credential-free startup report for the CLI."""
+    customer, shared, providers = inputs
+    legacy = customer is not None and "format" not in customer
+    policy = {
+        "mode": "earlier form" if legacy else "bundle" if shared is None and customer is None else "layered",
+        "customer": customer is not None,
+        "company_keys": {"allowed": not legacy, "first": False},
+        "web_search": {},
+        "rows": [],
+        "try_again": {s: dict(first=a, longest=b) for s, (a, b) in _WAITS.items()},
+        "sources": {s: dict(first="built-in", longest="built-in") for s in _WAITS},
+        "providers": [dict(id=p.id, limit=bool(p.signs.get("limit_reached")), stamp=provider_stamp(p)) for p in providers.values()],
+    }
+    # (model fields, setting, origin, overlay action)
+    records = {}
+    default = None
+    faults = []
+    if legacy:
+        for i, raw in enumerate(customer["models"]):
+            row = dict(raw)
+            p = _infer(row, providers)
+            if p and "model_provider" not in row:
+                row["model_provider"] = p.id
+            ref = row.get(p.key_field if p else "api_key")
+            setting = ref[1:] if isinstance(ref, str) and re.fullmatch(r"\$[A-Za-z_][A-Za-z0-9_]*", ref) else None
+            records[i] = (row, setting, "customer", "")
+    elif shared is None and customer is None:
+        for fragment in fragments:
+            for raw in fragment.models:
+                records[len(records)] = (dict(raw), fragment.env, "bundle", "")
+    else:
+        for level, doc in (("pack", shared), ("customer", customer)):
+            if doc is None:
+                continue
+            local = level == "customer"
+
+            def fault(where, why, source=level):
+                faults.append(f"{source} models.yaml: {where}: {why}")
+
+            if type(doc.get("format")) is not int or doc["format"] != 2:
+                fault("format", "expected version 2")
+            if doc.keys() - _FIELDS - ({"company_keys", "leave_out"} if local else set()):
+                fault("root", "unexpected field")
+            rows = doc.get("models", [])
+            seen = set()
+            if not isinstance(rows, list):
+                fault("models", "expected a list")
+            else:
+                for i, raw in enumerate(rows):
+                    try:
+                        row, setting = _entry(raw, providers)
+                        validate(row)
+                        name = row["name"]
+                        if name in seen:
+                            raise ListFault("duplicate name")
+                        seen.add(name)
+                        action = ("replaces" if name in records else "new") if local else ""
+                        records[name] = (row, setting, level, action)
+                    except ListFault as exc:
+                        fault(f"models[{i}]", str(exc))
+                    except (ValueError, TypeError, RecursionError):
+                        fault(f"models[{i}]", "invalid model")
+            if local:
+                omitted = doc.get("leave_out", [])
+                if not isinstance(omitted, list):
+                    fault("leave_out", "expected a list")
+                else:
+                    for i, name in enumerate(omitted):
+                        if not _name(name) or name not in records:
+                            fault(f"leave_out[{i}]", "unknown model")
+                        else:
+                            del records[name]
+                keys = doc.get("company_keys", {})
+                if not isinstance(keys, dict) or keys.keys() - {"allowed", "first"} or any(type(v) is not bool for v in keys.values()):
+                    fault("company_keys", "invalid switches")
+                else:
+                    policy["company_keys"].update(keys)
+            if "default" in doc:
+                default = doc["default"]
+            if ("default" in doc or default is not None) and (not _name(default) or default not in records):
+                fault("default", "model is absent")
+            search = doc.get("web_search", {})
+            if not isinstance(search, dict) or search.keys() - {"default"} or ("default" in search and not _name(search["default"])):
+                fault("web_search", "invalid default")
+            else:
+                policy["web_search"].update(search)
+            times = doc.get("try_again", {})
+            if not isinstance(times, dict) or times.keys() - _WAITS.keys():
+                fault("try_again", "unknown state")
+            else:
+                for state, pair in times.items():
+                    if not isinstance(pair, dict) or pair.keys() - {"first", "longest"} or any(type(v) is not int or not 1 <= v <= 1440 for v in pair.values()):
+                        fault(f"try_again.{state}", "expected whole minutes from 1 to 1440")
+                        continue
+                    waits = policy["try_again"][state]
+                    waits.update(pair)
+                    policy["sources"][state].update(dict.fromkeys(pair, level))
+                    if waits["first"] > waits["longest"]:
+                        fault(f"try_again.{state}", "longest is below first")
+    if faults:
+        raise ListFault("\n".join(faults))
+    active = []
+    for row, setting, source, action in records.values():
+        present = not setting or bool(environ.get(setting, "").strip())
+        if present or legacy:
+            active.append(row)
+        provider_id = row.get("model_provider")
+        if legacy:
+            matched = _infer(row, providers)
+            provider_id = matched.id if matched else None
+        policy["rows"].append(dict(name=row["name"], provider=provider_id, setting=setting, available=present, source=source, action=action))
+    if policy["mode"] == "layered":
+        enabled = {row["name"] for row in active}
+        for row, _, level, _ in records.values():
+            if "fallbacks" in row:
+                if any(v.strip() not in records for v in row["fallbacks"]):
+                    raise ListFault(f"{level} models.yaml: models.fallbacks: unknown model")
+                row["fallbacks"] = [v for v in row["fallbacks"] if v.strip() in enabled]
+    if default:
+        active.sort(key=lambda row: row["name"] != default)
+        policy["rows"].sort(key=lambda row: row["name"] != default)
+    policy["requested_default"] = default
+    policy["default"] = active[0]["name"] if active else None
+    return active, policy

@@ -11,7 +11,7 @@ from deerflow.mcp.service_catalog import load_service_pack
 from deerflow.mcp.service_pack import pack_summary
 
 _OPERATOR_DIRECTORY = Path("/srv/hartmesh/operator")
-_COMMANDS = ("status", "services", "pack", "enable", "disable", "set-client", "clear-client")
+_COMMANDS = ("models", "status", "services", "pack", "enable", "disable", "set-client", "clear-client")
 
 
 class _CommandError(Exception):
@@ -33,6 +33,10 @@ def _parser():
             verb.add_argument("service_id")
         if command in ("clear-client", "set-client"):
             verb.add_argument("client_key")
+        if command == "models":
+            verb.add_argument("--check", type=Path)
+            verb.add_argument("action", nargs="?", choices=["reach"])
+            verb.add_argument("setting", nargs="?")
         if command == "pack":
             verb.add_argument("--candidate", type=Path)
         if command == "set-client":
@@ -96,6 +100,13 @@ def _execute(service, options, secret):
 
 
 def _run(options):
+    if options.command == "models":
+        from app.connections.model_command import CommandFault, inspect_models
+
+        try:
+            return {**inspect_models(options), "command": "models", "returncode": 0}
+        except CommandFault as exc:
+            raise _CommandError(str(exc)) from None
     secret = _read_client_secret(options.client_id) if options.command == "set-client" else None
     service = _load_service()
     try:

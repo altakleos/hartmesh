@@ -2,6 +2,7 @@
 env: DEEPSEEK_API_KEY
 models:
   - name: deepseek-v4
+    model_provider: deepseek
     display_name: DeepSeek V4 (Thinking)
     use: deerflow.models.patched_deepseek:PatchedChatDeepSeek
     model: deepseek-v4-pro

@@ -4,6 +4,7 @@
 env: MIMO_API_KEY
 models:
   - name: mimo-v2.5-pro
+    model_provider: mimo
     display_name: MiMo V2.5 Pro
     use: deerflow.models.patched_mimo:PatchedChatMiMo
     model: mimo-v2.5-pro

@@ -55,6 +55,7 @@ def _load_renderer(path: Path) -> ModuleType:
 
 class ProfileRenderer:
     def __init__(self, directory: Path) -> None:
+        self._inputs = None
         self.directory = directory
         self._renderer = _load_renderer(directory / "gateway" / "render_config.py")
         self._catalog = self._renderer.load_catalog(directory / "providers")
@@ -85,10 +86,23 @@ class ProfileRenderer:
     def operator_models_variable(self) -> str:
         return self._renderer.MODELS_ENV
 
+    def pin_model_inputs(self, environ):
+        """A runtime key change must not activate pending operator edits."""
+        import yaml
+
+        if not hasattr(self._renderer, "model_inputs"):
+            return False
+        try:
+            self._inputs = self._renderer.model_inputs(yaml.safe_load(self._template), environ)
+        except self._renderer.RenderError as exc:
+            raise RenderRefused(str(exc)) from None
+        customer, _, _ = self._inputs
+        return customer is not None and customer.get("format") == 2
+
     def render(self, environ: Mapping[str, str]) -> str:
         """The rendered config.yaml text for *environ*, exactly as gateway/run.sh would write it."""
         try:
-            rendered, _ = self._renderer.render_text(self._template, self._catalog, environ)
+            rendered, _ = self._renderer.render_text(self._template, self._catalog, environ, **({"inputs": self._inputs} if self._inputs else {}))
         except self._renderer.RenderError as exc:
             raise RenderRefused(str(exc)) from None
         return rendered

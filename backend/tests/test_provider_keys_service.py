@@ -771,3 +771,39 @@ async def test_a_provider_outside_the_catalog_and_an_unusable_key_are_refused(en
         assert refused.value.code == "key_invalid"
         assert bad.strip() == "" or bad not in refused.value.message
     assert await repository.stored() == {}
+
+
+@pytest.mark.asyncio
+async def test_layered_lists_apply_stored_setting_without_reopening_file(environ, database, tmp_path):
+    from shutil import copytree
+
+    _, repository = database
+    await _service(repository, environ).put("openai", OWN, **ADMIN)
+    profile = tmp_path / "profile"
+    for directory in ("gateway", "providers"):
+        copytree(PROFILE / directory, profile / directory)
+    pack = tmp_path / "product"
+    (pack / "models").mkdir(parents=True)
+    template = yaml.safe_load((PROFILE / "config.yaml").read_text())
+    template["product_pack"]["path"] = str(pack)
+    (profile / "config.yaml").write_text(yaml.safe_dump(template))
+    environ[PROFILE_DIR_ENV] = str(profile)
+    row = dict(name="amber", display_name="Amber", model="small", model_provider="openai", api_key="$OPENAI_API_KEY")
+    shared = pack / "models/models.yaml"
+    shared.write_text(yaml.safe_dump({"format": 2, "models": [row]}))
+    customer = tmp_path / "customer.yaml"
+    customer.write_text(yaml.safe_dump({"format": 2, "models": [dict(row, name="indigo")]}))
+    environ["HARTMESH_MODELS_FILE"] = str(customer)
+    environ["DEER_FLOW_CONFIG_PATH"] = str(tmp_path / "home/config.yaml")
+    environ["OPENAI_API_KEY"] = SEED
+    service = _service(repository, environ)
+    assert await service.start()
+    assert _model_keys(_live_config()) == {"amber": OWN, "indigo": OWN}
+    assert service.refusal()["code"] == "operator_model_file"
+    del environ["HARTMESH_MODELS_FILE"]
+    environ["DEER_FLOW_CONFIG_PATH"] = str(tmp_path / "home/config.yaml")
+    service = _service(repository, environ)
+    assert await service.start()
+    shared.write_text("format: 2\nmodels: []\n")
+    await service.put("openai", NEWER, **ADMIN)
+    assert _model_keys(_live_config()) == {"amber": NEWER}
