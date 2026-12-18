@@ -160,7 +160,7 @@ def _read_json(path: Path, problems: list[str]) -> object | None:
     except OSError:
         problems.append(f"{path.name}: cannot be read")
         return None
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError, RecursionError):
         return _MALFORMED
 
 

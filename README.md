@@ -55,6 +55,8 @@ from the same section. Installation operators can supply the
 [service catalogue](deploy/compose/README.md#connections-by-sign-in) from disk.
 Services use the pictures, setup instructions and help supplied by the installation’s service catalogue.
 
+The operator can install a common product name, browser icon and logos for light and dark backgrounds. See [installation identities](docs/RUNTIME_PRODUCT_IDENTITY.md).
+
 Appearance keeps the light or dark choice and language in this browser. When the installation offers themes, everyone starts with its default. Choose a different theme in Settings → Appearance to use it on every device. Without themes the app keeps its usual look.
 In chats, the theme’s background continues below the message box to the bottom of the window.
 Operators can [check optional installation themes](deploy/compose/README.md) before an upgrade. Signed-in browsers can read the catalogue at `/api/v1/themes`.

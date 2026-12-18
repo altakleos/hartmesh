@@ -1022,3 +1022,19 @@ html[data-named-appearance].dark
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* The panel and the page can have different backgrounds even in light mode. */
+[data-brand][data-variant="alternate"] {
+  display: none;
+}
+@media screen and (forced-colors: none) {
+  :is(html[data-paint-dark-panel] [data-brand="panel"], html[data-paint-dark-page] [data-brand="page"])[data-variant="normal"] {
+    display: none;
+  }
+  :is(html[data-paint-dark-panel] [data-brand="panel"], html[data-paint-dark-page] [data-brand="page"])[data-variant="alternate"] {
+    display: block;
+  }
+  :is(html[data-paint-dark-panel] [data-brand="panel"], html[data-paint-dark-page] [data-brand="page"])[data-variant="single"] {
+    background-color: white;
+  }
+}

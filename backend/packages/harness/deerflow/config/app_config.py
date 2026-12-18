@@ -526,7 +526,9 @@ class AppConfig(BaseModel):
         if isinstance(data, dict):
             if any(key in data and data[key] is None for key in ("customer_administration", "approved_local_mcp_definitions")):
                 raise ValueError("Customer administration policy and local MCP approvals cannot be null.")
-            return {key: value for key, value in data.items() if value is not None}
+            from deerflow.config.identity_pack import prepare
+
+            return prepare({key: value for key, value in data.items() if value is not None})
         return data
 
     @classmethod
@@ -595,6 +597,16 @@ class AppConfig(BaseModel):
         raw_ui = config_data.get("ui")
         if isinstance(raw_ui, dict) and "about_markdown" in raw_ui:
             config_data["ui"] = {key: value for key, value in raw_ui.items() if key != "about_markdown"}
+        if isinstance(raw_ui, dict) and "product_name" in raw_ui:
+            from deerflow.config.identity_pack import installed
+
+            pack = config_data.get("product_pack")
+            if isinstance(pack, dict) and isinstance(pack.get("path"), str) and installed(cls.resolve_env_variables(pack["path"]))[0].present:
+                # Never expand a displaced name as an environment variable.
+                config_data["ui"] = {k: v for k, v in config_data["ui"].items() if k != "product_name"}
+                old = raw_ui["product_name"]
+                if isinstance(old, str) and not old.startswith("$"):
+                    config_data["ui"]["product_name"] = old
         config_data = cls.resolve_env_variables(config_data)
         if isinstance(raw_ui, dict) and "about_markdown" in raw_ui:
             config_data["ui"]["about_markdown"] = raw_ui["about_markdown"]

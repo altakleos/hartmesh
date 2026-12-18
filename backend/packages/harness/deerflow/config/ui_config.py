@@ -206,12 +206,16 @@ def product_name(app_config: Any) -> str:
     config without a ``ui`` section (``None``, or a partial one built for an
     embedded client) is a deployment that named nothing.
     """
-    from deerflow.config.product_identity import mounted_identity
-
     # AppConfig admission validates the payload and ownership before runtime.
     # Agent prompts and channel handlers only need the cached name, not tenant
     # filesystem checks or a copy of the complete image-bearing API response.
-    identity = mounted_identity()
+    from deerflow.config.identity_pack import selected
+    from deerflow.config.product_identity import mounted_identity
+
+    record, fallback = selected(app_config)
+    if record.name:
+        return record.name
+    identity = fallback if record.present else mounted_identity()
     if identity is not None:
         return identity["name"]
     ui = getattr(app_config, "ui", None)

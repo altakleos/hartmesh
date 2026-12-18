@@ -88,6 +88,23 @@ export function paintTheme(
     root.classList.toggle("dark", dark);
     style.colorScheme = dark ? "dark" : "light";
     root.toggleAttribute("data-named-appearance", !!record);
+    const surface =
+      record && (dark ? record.versions.dark : record.versions.light);
+    const isDark = (colour?: string) => {
+      if (!colour) return dark;
+      const channel = (offset: number) => {
+        const c = parseInt(colour.slice(offset, offset + 2), 16) / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      };
+      return (
+        0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5) <= 0.18
+      );
+    };
+    root.toggleAttribute(
+      "data-paint-dark-panel",
+      isDark(surface?.bar?.ground ?? surface?.colours.sunken),
+    );
+    root.toggleAttribute("data-paint-dark-page", isDark(surface?.colours.page));
     if (!record) {
       old.forEach((f) => fonts.delete(f));
       return;

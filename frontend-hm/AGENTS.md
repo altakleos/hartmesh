@@ -326,8 +326,7 @@ guarded by attributed owner/admin authority, startup delegation and applicable
 resource visibility. The API remains the authority for every operation.
 Runtime product identity comes from the public `/api/v1/auth/product-identity`
 (`core/product/server.ts`). Layouts pass one complete validated snapshot to
-`RuntimeProductProvider`, i18n, titles/icons and entry pages. Public identity has no provider. Default mode retains `ui.product_name`
-and the legacy name API. Keep strict and legacy name validation separate. Retain admitted identity on
+`RuntimeProductProvider`, i18n, titles/icons and entry pages. Public identity has no provider. Pack images are optional. Paint panel and page logo variants before hydration. Keep legacy and payload validation separate. Retain admitted identity on
 failure; fresh failures show unavailable. See [contract](../docs/RUNTIME_PRODUCT_IDENTITY.md).
 
 About waits for the reader and feature discovery, shows the version, and

@@ -1085,6 +1085,22 @@ def render(
         document["auth"] = {**template_auth, "local": {**template_local, "enabled": True, "allow_registration": select_local_registration(environ) == "open"}}
 
     ui = dict(_mapping(document.get("ui", {}), "template `ui`"))
+    from deerflow.config.identity_pack import read_identity, plain
+
+    section = document.get("product_pack")
+    identity = read_identity(section.get("path") if isinstance(section, Mapping) else None)
+    if identity.present:
+        if "product_name" in ui:
+            ui.pop("product_name")
+            print("ui.product_name: ignored template setting", file=sys.stderr)
+        old = environ.get(PRODUCT_NAME_ENV, "").strip()
+        if old and (not plain(old) or old.startswith("$")):
+            environ = {**environ, PRODUCT_NAME_ENV: ""}
+            old = ""
+            print("HARTMESH_PRODUCT_NAME: invalid setting ignored", file=sys.stderr)
+        tenant = document.get("tenant_bundle")
+        for line in identity.report(old if plain(old) else "HartMesh", tenant.get("path") if isinstance(tenant, Mapping) else None, environ=environ)[0]:
+            print(line, file=sys.stderr)
     if "product_name" in ui:
         raise RenderError(f"template `ui.product_name` must be absent; {PRODUCT_NAME_ENV} names the product")
     name = select_product_name(environ)
@@ -1098,7 +1114,11 @@ def render(
         try:
             UiConfig.model_validate({"about_markdown": ui["about_markdown"]})
         except ValidationError:
-            raise RenderError(f"template `ui.about_markdown` must be null or a Markdown string of at most {MAX_ABOUT_MARKDOWN_CHARS} characters") from None
+            if identity.present:
+                ui.pop("about_markdown")
+                print("ui.about_markdown: invalid setting ignored", file=sys.stderr)
+            else:
+                raise RenderError(f"template `ui.about_markdown` must be null or a Markdown string of at most {MAX_ABOUT_MARKDOWN_CHARS} characters") from None
     document["ui"] = ui
     batch_mode = environ.get("HARTMESH_BATCHES", "off")
     if batch_mode not in {"on", "off"}:

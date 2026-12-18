@@ -5,7 +5,30 @@ operator-supplied product/provider identities. This shared, non-secret deploymen
 configuration is independent of the authenticated tenant bundle. It supplies no
 accounts, authorization, credentials, tenant selection or assistant persona.
 
-## Input and ownership
+## Installed identity
+
+The optional [example](../deploy/compose/examples/product/identity/identity.json)
+shows the structure under the configured product directory. Supply format 1
+and a one-line product name of up to 40 characters. A tenant cannot rename it.
+Use ordinary UTF-8 files without links. The JSON and optional `about.md`
+each have a 64 KiB limit. About accepts up to 16,384 characters.
+
+Use PNG basenames in the same directory. Each still image may be at most
+256 KiB and 1024 pixels along either axis. Keep all three within 512 KiB.
+The optional square browser icon must be 32–256 pixels wide. The optional
+alternate logo needs the main logo. The browser selects the alternate on
+dark backgrounds or backs a single logo with white. Invalid pictures are
+omitted individually. Print and forced colors use the main logo.
+
+The Gateway reads this directory at startup. A valid identity overrides
+the payload and product name setting. An optional provider name (up to 80
+characters) and HTTPS support URL replace tenant support. Omitted provider
+or About content keeps its existing source. Invalid replacements suppress
+the affected content. Only administrators receive support and About content.
+A broken directory allows startup using the first usable payload, product
+name setting or built-in name. See the [upgrade guide](../deploy/compose/README.md).
+
+## Input and ownership without an installed identity
 
 Set `HARTMESH_PRODUCT_PAYLOAD` in the **Gateway process** to an absolute directory
 containing only `product.json` and `assets/`. Mount that directory read-only; do

@@ -11,5 +11,9 @@ def support_name(config=None) -> str | None:
     provider = identity_for(config).get("provider")
     if provider:
         return provider["name"]
+    from deerflow.config.identity_pack import selected
+
+    if selected(config)[0].owns_provider:
+        return None
     path = getattr(getattr(config, "tenant_bundle", None), "path", None)
     return configured_tenant_bundle(path).provider_name
