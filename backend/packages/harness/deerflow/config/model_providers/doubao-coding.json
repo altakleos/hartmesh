@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "id": "doubao-coding",
+  "name": "Volcengine (Coding Plan)",
+  "verified": null,
+  "use": "deerflow.models.patched_deepseek:PatchedChatDeepSeek",
+  "address": "https://ark.cn-beijing.volces.com/api/coding/v3",
+  "address_field": "api_base",
+  "key_field": "api_key",
+  "entry": {
+    "reasoning": {
+      "thinking": "unsupported",
+      "dialect": "none"
+    }
+  },
+  "key": {
+    "settings": [
+      "VOLCENGINE_API_KEY"
+    ],
+    "starts_with": []
+  },
+  "list": {
+    "path": "/models",
+    "key_in": "bearer",
+    "ids": "data[].id"
+  },
+  "passes_on": false,
+  "models": [],
+  "signs": {},
+  "same_as": {}
+}

@@ -296,7 +296,13 @@ temperature, top_p and top_logprobs for these official presets unless effort is
 Keep custom endpoints and unknown IDs unchanged. Real SDK probe, saved-chat and tool-follow-up coverage:
 `tests/test_managed_openai_gpt6.py`.
 
-Managed model provider presets live only in `managed_model_providers.py`. `managed_models.py` reads legacy custom encrypted records compatibly and converts presets into ModelConfig without changing YAML, previous snapshots or injected configurations. See the managed-model section in `../models/AGENTS.md` and the Web registration section of `backend/docs/CONFIGURATION.md`.
+Saved calls still use `managed_model_providers.py`. The parallel descriptors in
+`model_providers/` are checked against every preset. Load them through
+`model_provider_catalog.load_providers` at connection service startup.
+Keep provider defaults separate from complete deployment rows. In particular,
+an omitted SDK address and an explicit preset URL may produce different paths.
+Do not pass provider documents to the browser or resolve imports from them.
+ `managed_models.py` reads legacy custom encrypted records compatibly and converts presets into ModelConfig without changing YAML, previous snapshots or injected configurations. See the managed-model section in `../models/AGENTS.md` and the Web registration section of `backend/docs/CONFIGURATION.md`.
 
 Public product identity: `product_identity.py` reads an environment-selected, bounded
 public payload once under a process lock. `AppConfig` validates fixed-field

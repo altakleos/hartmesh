@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "id": "stepfun",
+  "name": "StepFun",
+  "verified": null,
+  "use": "deerflow.models.patched_stepfun:PatchedChatStepFun",
+  "address": "https://api.stepfun.com/v1",
+  "address_field": "base_url",
+  "key_field": "api_key",
+  "entry": {
+    "reasoning": {
+      "thinking": "unsupported",
+      "dialect": "none"
+    }
+  },
+  "key": {
+    "settings": [
+      "STEPFUN_API_KEY"
+    ],
+    "starts_with": []
+  },
+  "list": {
+    "path": "/models",
+    "key_in": "bearer",
+    "ids": "data[].id"
+  },
+  "passes_on": false,
+  "models": [],
+  "signs": {},
+  "same_as": {}
+}

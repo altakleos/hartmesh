@@ -312,3 +312,31 @@ def test_where_keys_are_not_managed_in_the_product_the_list_says_so_and_writes_a
     assert (removed.status_code, removed.json()["detail"]["code"]) == (409, "not_available")
     record = admin.get("/api/provider-keys/events")
     assert (record.status_code, record.json()["detail"]["code"]) == (409, "not_available")
+
+
+def test_provider_catalog_and_pictures_require_admin_session(gateway):
+    from types import SimpleNamespace
+
+    from deerflow.config.model_provider_catalog import load_providers
+    from deerflow.persistence.engine import get_session_factory
+    from deerflow.persistence.personal_access_tokens import PersonalAccessTokenRepository
+
+    gateway.state.connection_service = SimpleNamespace(model_providers=load_providers(PROFILE / "examples/product"))
+    gateway.state.pat_repo = PersonalAccessTokenRepository(get_session_factory())
+    admin = _admin(gateway)
+    member = _person(gateway)
+    minted = admin.post("/api/v1/auth/pats", json={"name": "automation", "scopes": ["threads:read"]}, headers=_csrf(admin))
+    bearer = TestClient(gateway, headers={"Authorization": f"Bearer {minted.json()['token']}"})
+    url = "/api/provider-keys/catalog"
+    listing = admin.get(url)
+    assert listing.status_code == 200 and "no-store" in listing.headers["cache-control"]
+    rows = {p["id"]: p for p in listing.json()["providers"]}
+    sample = rows["harbor"]
+    assert set(sample) == {"id", "name", "picture", "verified", "passes_on", "key"}
+    assert set(sample["key"]) == {"starts_with", "found", "page"}
+    assert sample["verified"] == "2025-05-10" and rows["orchard"]["verified"] is None
+    pic = admin.get(sample["picture"])
+    assert pic.content == (PROFILE / "examples/product/models/providers/harbor.png").read_bytes()
+    for caller in (member, bearer, TestClient(gateway)):
+        for path in (url, sample["picture"]):
+            assert caller.get(path).status_code in {401, 403}

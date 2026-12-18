@@ -5307,6 +5307,44 @@ generated per process when unset, so a single worker is what keeps it coherent
 without a second configuration key. The login lockout no longer depends on
 that: its counters are in Redis (§ "Login lockout").
 
+## Model provider catalogue
+
+Run `cn pack` to inspect provider names, test dates, artwork and whether a
+spending limit can be identified. Try a replacement directory first with
+`cn pack --candidate /srv/hartmesh/operator/product.next`. Restart the Gateway
+to load edits. This catalogue supplies metadata only. It does not modify
+saved calls, the active model list or retries.
+
+Start with [Harbor](examples/product/models/providers/harbor.json) and
+[Orchard](examples/product/models/providers/orchard.json). Under
+`models/providers` put one JSON file per provider. Use a lower-case ID as
+the filename stem and the same ID inside. A valid description overrides its
+bundled counterpart. Invalid files are reported separately. Omit the picture
+for a letter instead, or supply a matching PNG or JPEG filename in the same
+folder, up to 1 MiB and 64 to 4096 pixels per side.
+
+* Use format 1. Give a display name and a verification day in YYYY-MM-DD
+  form, or null for an untested provider. Set `passes_on` for a relay.
+* Choose a supported chat adapter in `use`. Give the HTTPS API root, the
+  adapter's address argument (`base_url`, `api_base` or null for SDK routing)
+  and key argument. In `key.settings` list environment variable names only.
+  Never put credentials here. Prefix hints, bilingual help and an optional
+  HTTPS account link assist administrators.
+* For listing, give a relative path beginning with a single slash, a header
+  mode (`bearer`, `x-api-key` or `x-goog-api-key`) and a selector like
+  `data[].id`. Keep adapter options in `entry` at provider or model level.
+  Only capabilities, reasoning controls, response format, token limits and
+  temperature belong there. A model can refer to a direct equivalent in a
+  different catalogue record using `same_as` and a provider ID followed by
+  a colon and the remote model ID.
+* A failure rule matches an HTTP status and, when supplied, an exact JSON
+  field and one of its values, and a substring of the message. Supply rules
+  only for observed failures. An empty rule set recognises authentication
+  refusal on 401 and missing models on 404 during a model call.
+
+Only administrator sessions can read `GET /api/provider-keys/catalog` and its
+picture URLs. The server keeps adapter settings and failure rules private.
+
 ## Models and tools
 
 `config.yaml` in this directory is a template; the Gateway never reads it
