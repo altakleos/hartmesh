@@ -18,6 +18,7 @@ workspace navigation guard. Preview custom expressions on the server. Preserve
 interval schedules and omit chat-defined limits on unrelated edits.
 Use message `deerflow_scheduled_origin` for cards and thread `deerflow_origin`
 for menus. Filter scheduled launches only in Recent chats.
+Warm chat options with the list. Handle import failure at the opener.
 
 File refusals prefer `code`, then `reason`. A nested 503 keeps its readiness
 reason. Keep localized readiness/support and account retirement;

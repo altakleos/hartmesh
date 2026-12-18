@@ -12,6 +12,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,6 +22,7 @@ import {
   ChatListNavigation,
   useChatListNavigation,
 } from "@/components/workspace/chat-list-navigation";
+import { ChatOptionsDialog } from "@/components/workspace/chat-options-dialog";
 import {
   ChatListLoading,
   ChatListNoMatch,
@@ -52,11 +54,10 @@ import {
   titleOfThread,
 } from "@/core/threads/utils";
 
-const ChatListOptions = lazy(() =>
-  import("@/components/workspace/chat-list-options").then((module) => ({
-    default: module.ChatListOptions,
-  })),
-);
+const loadOptions = () =>
+  import("@/components/workspace/chat-list-options").then(
+    ({ ChatOptionsContent }) => ChatOptionsContent,
+  );
 
 const ConversationTitleResults = lazy(() =>
   import("@/components/workspace/conversation-title-results").then(
@@ -162,13 +163,49 @@ function ChatList({
       ),
     [snapshots.data, snapshots.isSuccess],
   );
-  const [selected, setSelected] = useState<ChatListEntry | null>(null);
+  // Start with the list. Rendering a Suspense fallback on the press delays
+  // the dialog and its history entry even when the script is cached.
   const opener = useRef<HTMLButtonElement>(null);
+  const options = useRef<ReturnType<typeof loadOptions> | null>(null);
+  const [selected, setSelected] = useState<ChatListEntry | null>(null);
+  const [Content, setContent] = useState<Awaited<
+    ReturnType<typeof loadOptions>
+  > | null>(null);
+  const request = useRef<ChatListEntry | null>(null);
+  const closeOptions = () => {
+    request.current = null;
+    setSelected(null);
+  };
+  const prepareOptions = useCallback(() => {
+    if (options.current) return;
+    const pending = loadOptions();
+    options.current = pending;
+    void pending.then(
+      (body) => setContent(() => body),
+      () => {
+        options.current = null;
+        if (!request.current) return;
+        closeOptions();
+        toast.error(t.chats.optionsFailed);
+      },
+    );
+  }, [t.chats.optionsFailed]);
+
+  useEffect(() => {
+    if (staticDemo) return;
+    prepareOptions();
+  }, [staticDemo, prepareOptions]);
   const heading = useRef<HTMLHeadingElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const nextRow = useRef<HTMLAnchorElement | null>(null);
   const waitingForRow = useRef<MutationObserver | null>(null);
-  useEffect(() => () => waitingForRow.current?.disconnect(), []);
+  useEffect(
+    () => () => {
+      request.current = null;
+      waitingForRow.current?.disconnect();
+    },
+    [],
+  );
   const openOptions: OpenChatOptions = (entry, control) => {
     waitingForRow.current?.disconnect();
     opener.current = control;
@@ -181,7 +218,9 @@ function ChatList({
         "[data-chat-row-link]",
       ) ??
       null;
+    request.current = entry;
     setSelected(entry);
+    prepareOptions();
   };
   const focusAfterDelete = () => {
     const candidate = nextRow.current;
@@ -422,17 +461,16 @@ function ChatList({
         </ScrollArea>
       </ChatListNavigation.Provider>
       {selected && (
-        <Suspense fallback={null}>
-          <ChatListOptions
-            entry={{
-              ...selected,
-              hasSharedCopy: sharedChatIds.has(selected.id),
-            }}
-            opener={opener}
-            close={() => setSelected(null)}
-            focusAfterDelete={focusAfterDelete}
-          />
-        </Suspense>
+        <ChatOptionsDialog
+          Content={Content}
+          entry={{
+            ...selected,
+            hasSharedCopy: sharedChatIds.has(selected.id),
+          }}
+          opener={opener}
+          close={closeOptions}
+          focusAfterDelete={focusAfterDelete}
+        />
       )}
     </WorkspaceContainer>
   );
