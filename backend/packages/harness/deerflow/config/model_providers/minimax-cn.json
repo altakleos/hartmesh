@@ -1,0 +1,103 @@
+{
+  "format": 1,
+  "id": "minimax-cn",
+  "name": "MiniMax (China, API)",
+  "verified": null,
+  "use": "deerflow.models.patched_minimax:PatchedChatMiniMax",
+  "address": "https://api.minimaxi.com/v1",
+  "address_field": "base_url",
+  "key_field": "api_key",
+  "entry": {
+    "temperature": 1.0,
+    "reasoning": {
+      "thinking": "unsupported",
+      "dialect": "none"
+    }
+  },
+  "key": {
+    "settings": [],
+    "starts_with": []
+  },
+  "list": {
+    "path": "/models",
+    "key_in": "bearer",
+    "ids": "data[].id"
+  },
+  "passes_on": false,
+  "models": [
+    {
+      "id": "MiniMax-M2.7",
+      "name": "MiniMax-M2.7",
+      "entry": {
+        "reasoning": {
+          "thinking": "required",
+          "dialect": "none",
+          "history": "preserve"
+        }
+      }
+    },
+    {
+      "id": "MiniMax-M2.7-highspeed",
+      "name": "MiniMax-M2.7-highspeed",
+      "entry": {
+        "reasoning": {
+          "thinking": "required",
+          "dialect": "none",
+          "history": "preserve"
+        }
+      }
+    },
+    {
+      "id": "MiniMax-M3",
+      "name": "MiniMax-M3",
+      "entry": {
+        "reasoning": {
+          "thinking": "optional",
+          "dialect": "none",
+          "history": "preserve"
+        },
+        "supports_vision": true,
+        "when_thinking_enabled": {
+          "extra_body": {
+            "thinking": {
+              "type": "adaptive"
+            }
+          }
+        },
+        "when_thinking_disabled": {
+          "extra_body": {
+            "thinking": {
+              "type": "disabled"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "MiniMax-M3.1-Flash",
+      "name": "MiniMax-M3.1-Flash",
+      "entry": {
+        "reasoning": {
+          "thinking": "required",
+          "dialect": "none",
+          "history": "preserve"
+        },
+        "supports_vision": true
+      }
+    },
+    {
+      "id": "MiniMax-M4",
+      "name": "MiniMax-M4",
+      "entry": {
+        "reasoning": {
+          "thinking": "required",
+          "dialect": "none",
+          "history": "preserve"
+        },
+        "supports_vision": true
+      }
+    }
+  ],
+  "signs": {},
+  "same_as": {}
+}

@@ -22,6 +22,7 @@ from app.connections.store import ConnectionRefusal, ConnectionStore, unavailabl
 from app.gateway.provider_keys.cipher import WrappingKeyInvalid
 from deerflow.config.channel_catalog import SHARED, installed, load_channels
 from deerflow.config.extensions_config import ExtensionsConfig, read_raw_extensions_config
+from deerflow.config.model_provider_catalog import load_providers
 from deerflow.mcp.service_catalog import ServiceEntry, configured_service_catalog
 from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, hosts_changed
 from deerflow.mcp.service_pack import pack_summary
@@ -103,6 +104,7 @@ class ConnectionService:
         self.fallback_apps = fallback_apps
         self.channel_verification = channel_verification
         self.channels = installed(str(self.catalog.report.source) if self.catalog.report.source else None, channel_verification)
+        self.model_providers = load_providers(self.catalog.report.source)
         self.store = store
         store.return_address = return_address
         if product_name:
@@ -601,6 +603,7 @@ class ConnectionService:
 
         identity, attention = read_identity(report.source).report(getattr(self.store, "product_name", None), self.tenant_path, environ=os.environ)
         channels = self.channel_report(catalogue)
+        providers = self.model_providers if catalogue is self.catalog else load_providers(report.source)
         counts = self._theme_counts()
         themes = self.themes.report(counts) if catalogue is self.catalog else load_themes(report.source).report(counts, self.themes)
         snap = self._snapshot(operator=True)
@@ -623,10 +626,15 @@ class ConnectionService:
             "themes": themes,
             "channels": channels,
             "identity_lines": identity,
-            "verdict": "attention" if attention or channels["verdict"] == "attention" or themes["verdict"] == "attention" or report.left_out or moved or any(sum(row["connections"].values()) for row in orphans) else "clean",
+            "model_providers": list(providers.lines()),
+            "verdict": "attention"
+            if attention or providers.problems or channels["verdict"] == "attention" or themes["verdict"] == "attention" or report.left_out or moved or any(sum(row["connections"].values()) for row in orphans)
+            else "clean",
         }
 
     def startup(self):
+        for problem in self.model_providers.problems:
+            logger.warning("connections: %s", problem)
         for line in self.channels.lines():
             logger.info("connections: %s", line)
         logger.info("connections: %s", pack_summary(self.catalog))

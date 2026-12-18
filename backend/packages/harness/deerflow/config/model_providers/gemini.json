@@ -1,0 +1,36 @@
+{
+  "format": 1,
+  "id": "gemini",
+  "name": "Gemini",
+  "verified": null,
+  "use": "langchain_google_genai:ChatGoogleGenerativeAI",
+  "address": "https://generativelanguage.googleapis.com/v1beta",
+  "address_field": null,
+  "key_field": "gemini_api_key",
+  "entry": {},
+  "key": {
+    "settings": [
+      "GEMINI_API_KEY"
+    ],
+    "starts_with": []
+  },
+  "list": {
+    "path": "/models",
+    "key_in": "x-goog-api-key",
+    "ids": "models[].name"
+  },
+  "passes_on": false,
+  "models": [
+    {
+      "id": "gemini-2.5-pro",
+      "name": "Gemini 2.5 Pro",
+      "entry": {
+        "max_tokens": 8192,
+        "context_window": 1048576,
+        "supports_vision": true
+      }
+    }
+  ],
+  "signs": {},
+  "same_as": {}
+}

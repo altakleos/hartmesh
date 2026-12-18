@@ -1,0 +1,69 @@
+{
+  "format": 1,
+  "id": "harbor",
+  "name": "Harbor",
+  "verified": "2025-05-10",
+  "use": "langchain_openai:ChatOpenAI",
+  "address": "https://harbor.example.com/v1",
+  "address_field": "base_url",
+  "key_field": "api_key",
+  "entry": {},
+  "key": {
+    "settings": [
+      "HARBOR_ACCESS_KEY"
+    ],
+    "starts_with": [
+      "harbor-"
+    ],
+    "found": {
+      "en": "Open Account and select Access.",
+      "zh": "打开账户并选择访问。"
+    },
+    "page": "https://harbor.example.com/account"
+  },
+  "list": {
+    "path": "/models",
+    "key_in": "bearer",
+    "ids": "data[].id"
+  },
+  "passes_on": false,
+  "models": [
+    {
+      "id": "wave",
+      "name": "Wave",
+      "entry": {
+        "supports_vision": true
+      }
+    }
+  ],
+  "signs": {
+    "limit_reached": [
+      {
+        "status": 429,
+        "where": "detail.kind",
+        "is": [
+          "spent"
+        ]
+      },
+      {
+        "status": 402
+      }
+    ],
+    "key_refused": [
+      {
+        "status": 403,
+        "message_has": [
+          "access suspended"
+        ]
+      }
+    ],
+    "model_gone": [
+      {
+        "status": 404,
+        "of": "model"
+      }
+    ]
+  },
+  "same_as": {},
+  "picture": "harbor.png"
+}

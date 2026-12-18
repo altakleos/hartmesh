@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from deerflow.config.model_provider_catalog import load_providers
 from deerflow.mcp.service_catalog import ServiceEntry, load_service_pack
 from deerflow.mcp.service_pack import pack_summary
 from deerflow.mcp.theme_pack import load_themes
@@ -92,6 +93,8 @@ def main(argv: list[str] | None = None) -> int:
         print(line)
     catalogue = load_service_pack(args.directory)
     print(pack_summary(catalogue))
+    for line in load_providers(args.directory).lines():
+        print(line)
     import os
 
     from deerflow.config.channel_catalog import load_channels
