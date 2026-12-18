@@ -1915,6 +1915,31 @@ and readiness returned HTTP 200.
 Office previews remain opt-in. Container-wide out-of-memory victim selection
 and adversarial document and projector workloads remain unverified.
 
+#### Rebuilt v2.2.0+hartmesh.128 candidate
+
+[Build](https://github.com/altakleos/hartmesh/actions/runs/50220148739)
+from `248f0f346a104fe142d845647e9684ab841e0777` supersedes the first candidate.
+
+- Backend `ghcr.io/altakleos/hartmesh-backend@sha256:2eeba1abda149b8eee437d9f2e77e41edf0edaf34211d8c98ad4cee7f59a1519`
+- Frontend `ghcr.io/altakleos/hartmesh-frontend@sha256:683675286706477bdb01370c006339e8cefbaf9cdb974a0f1ea932f03db44963`
+
+Median times in milliseconds for five requests per operation follow.
+
+| Attempt | Operation | Baseline | During preview work |
+| --- | --- | ---: | ---: |
+| [1](https://github.com/altakleos/hartmesh/actions/runs/50220667144/attempts/1) | Chat | 299.978 | 324.852 |
+| 1 | File listing | 8.789 | 12.228 |
+| [2](https://github.com/altakleos/hartmesh/actions/runs/50220667144/attempts/2) | Chat | 259.666 | 295.282 |
+| 2 | File listing | 8.457 | 10.136 |
+
+Both attempts exceeded the 10% latency allowance for listing and the second
+also exceeded it for chat. Office previews remain opt-in. Office projection
+took 306–396 ms. Peak Gateway memory rose from 319.6 to 346.2 MiB and from
+320.7 to 344.8 MiB. Each burst completed three reads and returned nine busy
+responses. Retry succeeded, the worker deadline returned HTTP 503 in 10.05
+seconds and readiness returned HTTP 200. Container-wide out-of-memory victim
+selection and adversarial documents and projector workloads remain unverified.
+
 ### Preview measurements for v2.2.0+hartmesh.112
 
 Office previews are opt-in. Two initial signed-image measurements on 2026-12-09
