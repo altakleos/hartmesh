@@ -313,40 +313,64 @@ def load_providers(root):
         except (RecursionError, ValueError):
             result.problems.append(f"{file}: {location}: invalid data")
 
-    # Validate against the complete snapshot so forward references work.
-    def direct(providers):
-        return {(p.id, m.id) for p in providers.values() for m in p.models if m.id not in p.same_as}
+    _resolve_aliases(result, defaults)
+    return result
 
-    bundled = direct(defaults)
-    while True:
-        targets = direct(result.providers)
-        invalid = set()
-        deferred = {}
-        for name, p in result.providers.items():
-            for value in p.same_as.values():
-                dest, _, model = value.partition(":")
-                target = (dest, model)
-                if name == dest or (target not in targets and target not in bundled):
-                    invalid.add(name)
-                elif target not in targets:
-                    deferred.setdefault(name, set()).add(dest)
-        # A broken override can hide a valid bundled target. Restore it
-        # before checking dependants. Resolve overrides before additions.
-        # If all remaining references depend on each other, reject the
-        # conflicting cycle together and recheck every outside reference.
-        rejected = invalid or {name for name, deps in deferred.items() if deps.difference(deferred)}
-        if not rejected and deferred:
-            path = []
-            node = min(deferred)
-            while node not in path:
-                path.append(node)
-                node = min(deferred[node])
-            rejected = set(path[path.index(node) :])
-        if not rejected:
-            return result
-        for name in sorted(rejected):
-            result.problems.append(f"{_FOLDER}/{name}.json: same_as: invalid target")
-            result.pictures.pop(name, None)
-            del result.providers[name]
-            if name in defaults:
-                result.providers[name] = defaults[name]
+
+def _resolve_aliases(result, defaults):
+    """Settle target providers before dependants, including bundled replacements."""
+
+    def direct(p):
+        return {m.id for m in p.models if m.id not in p.same_as}
+
+    bundled = {name: direct(p) for name, p in defaults.items()}
+    current = {name: direct(p) for name, p in result.providers.items()}
+    pending = {name: {tuple(value.split(":", 1)) if ":" in value else ("", "") for value in p.same_as.values()} for name, p in result.providers.items() if p.same_as}
+
+    def reject(name):
+        result.problems.append(f"{_FOLDER}/{name}.json: same_as: invalid target")
+        result.pictures.pop(name, None)
+        del result.providers[name]
+        current[name] = bundled.get(name, set())
+        if name in defaults:
+            result.providers[name] = defaults[name]
+
+    while pending:
+        waiting = {}
+        for name, links in pending.items():
+            deps = set()
+            for dest, model in links:
+                present = model in current.get(dest, ())
+                if dest == name:
+                    reject(name)
+                    break
+                if dest in pending and present != (model in bundled.get(dest, ())):
+                    deps.add(dest)
+                elif not present:
+                    reject(name)
+                    break
+            else:
+                if deps:
+                    waiting[name] = deps
+        if len(waiting) == len(pending):
+            # Remaining providers depend on each other. Find a group
+            # with no dependencies outside itself (at most 200 files).
+            def reachable(node):
+                group = {node}
+                todo = [node]
+                while todo:
+                    for dep in waiting[todo.pop()] - group:
+                        group.add(dep)
+                        todo.append(dep)
+                return group
+
+            group = min(map(reachable, waiting), key=len)
+            # A mutual reference to direct models is valid. Where the
+            # group would require one of its overrides to be absent,
+            # discard that conflicting group together.
+            if any(model not in current.get(dest, ()) for n in group for dest, model in pending[n]):
+                for name in sorted(group):
+                    reject(name)
+            for name in group:
+                del waiting[name]
+        pending = {name: pending[name] for name in waiting}

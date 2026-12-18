@@ -176,3 +176,20 @@ def test_invalid_replacement_restores_alias_target(tmp_path):
     catalog = load_providers(tmp_path)
     assert len(catalog.problems) == 1 and "openai.json" in catalog.problems[0]
     assert catalog.providers["relay"].same_as == {"wave": "openai:gpt-4.1"}
+
+
+def test_aliases_follow_restored_targets_across_layers(tmp_path):
+    folder = tmp_path / "models/providers"
+    folder.mkdir(parents=True)
+    for name, aliases in [
+        ("anthropic", {}),
+        ("bridge", {"other": "anthropic:claude-opus-4-20250514"}),
+        ("openai", {"wave": "bridge:wave"}),
+        ("relay", {"wave": "openai:gpt-4.1"}),
+    ]:
+        data = {**example(), "id": name, "picture": None, "same_as": aliases}
+        (folder / f"{name}.json").write_text(json.dumps(data))
+    catalog = load_providers(tmp_path)
+    assert len(catalog.problems) == 2
+    assert "bridge" not in catalog.providers and "relay" in catalog.providers
+    assert catalog.providers["openai"].name == "OpenAI"
