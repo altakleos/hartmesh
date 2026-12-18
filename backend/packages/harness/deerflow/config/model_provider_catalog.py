@@ -77,6 +77,8 @@ class _Sign(_Record):
 
     @model_validator(mode="after")
     def paired(self):
+        if any(getattr(self, key) is None for key in self.model_fields_set):
+            raise ValueError("null condition")
         if (self.where is None) != (self.values is None):
             raise ValueError("missing condition")
         return self
@@ -119,9 +121,18 @@ class _Options(_Record):
             if k.startswith("when_thinking_"):
                 if not isinstance(val, dict) or val.keys() - _SWITCH:
                     raise ValueError("invalid switch")
+                for option, item in val.items():
+                    if option == "temperature" and type(item) not in (float, int):
+                        raise ValueError("invalid temperature")
+                    if option == "reasoning_effort" and not isinstance(item, str):
+                        raise ValueError("invalid effort")
+                    if option in {"thinking", "extra_body"} and not isinstance(item, dict):
+                        raise ValueError("invalid template")
             elif k == "reasoning":
                 if isinstance(val, dict):
-                    ReasoningCapabilities.model_validate(val)
+                    contract = ReasoningCapabilities.model_validate(val)
+                    if contract.effort and contract.effort.path not in {"reasoning_effort", "thinking.effort", "extra_body.thinking.effort", "extra_body.reasoning_effort", "extra_body.reasoning.effort"}:
+                        raise ValueError("invalid effort destination")
                 elif not isinstance(val, (bool, str)):
                     raise ValueError("invalid reasoning")
             elif k in ("max_tokens", "context_window"):
@@ -186,6 +197,14 @@ class Provider(_Options):
         if v not in _ADAPTERS:
             raise ValueError("unknown adapter")
         return v
+
+    @field_validator("key_field")
+    @classmethod
+    def check_key(cls, value, info):
+        expected = "gemini_api_key" if info.data.get("use") == "langchain_google_genai:ChatGoogleGenerativeAI" else "api_key"
+        if value != expected:
+            raise ValueError("incompatible key field")
+        return value
 
     @field_validator("models")
     @classmethod
@@ -293,22 +312,41 @@ def load_providers(root):
             result.problems.append(f"{file}: {exc.field or location}: {exc.rule}")
         except (RecursionError, ValueError):
             result.problems.append(f"{file}: {location}: invalid data")
+
     # Validate against the complete snapshot so forward references work.
-    targets = {(p.id, m.id) for p in result.providers.values() for m in p.models if m.id not in p.same_as}
+    def direct(providers):
+        return {(p.id, m.id) for p in providers.values() for m in p.models if m.id not in p.same_as}
+
+    bundled = direct(defaults)
     while True:
+        targets = direct(result.providers)
         invalid = set()
+        deferred = {}
         for name, p in result.providers.items():
             for value in p.same_as.values():
                 dest, _, model = value.partition(":")
-                if name == dest or (dest, model) not in targets:
+                target = (dest, model)
+                if name == dest or (target not in targets and target not in bundled):
                     invalid.add(name)
-        if not invalid:
-            break
-        for name in sorted(invalid):
+                elif target not in targets:
+                    deferred.setdefault(name, set()).add(dest)
+        # A broken override can hide a valid bundled target. Restore it
+        # before checking dependants. Resolve overrides before additions.
+        # If all remaining references depend on each other, reject the
+        # conflicting cycle together and recheck every outside reference.
+        rejected = invalid or {name for name, deps in deferred.items() if deps.difference(deferred)}
+        if not rejected and deferred:
+            path = []
+            node = min(deferred)
+            while node not in path:
+                path.append(node)
+                node = min(deferred[node])
+            rejected = set(path[path.index(node) :])
+        if not rejected:
+            return result
+        for name in sorted(rejected):
             result.problems.append(f"{_FOLDER}/{name}.json: same_as: invalid target")
             result.pictures.pop(name, None)
             del result.providers[name]
             if name in defaults:
                 result.providers[name] = defaults[name]
-        targets = {(p.id, m.id) for p in result.providers.values() for m in p.models if m.id not in p.same_as}
-    return result

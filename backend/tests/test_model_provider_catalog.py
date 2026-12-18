@@ -102,6 +102,11 @@ def example():
     "change",
     [
         {"format": 2},
+        {"entry": {"reasoning": {"effort": {"values": ["low"], "path": "base_url"}}}},
+        {"entry": {"when_thinking_enabled": {"temperature": "cold"}}},
+        {"key_field": "gemini_api_key"},
+        {"signs": {"limit_reached": [{"status": 429, "message_has": None}]}},
+        {"entry": {"reasoning": {"effort": {"values": ["high"], "path": "default_headers.sample"}}}},
         {"id": "different"},
         {"use": "demo:Unlisted"},
         {"address": "http://outside.test"},
@@ -160,3 +165,14 @@ def test_signs():
         assert classify(other, 404, {}, "", on_model=False) is None
         for status in (403, 429):
             assert classify(other, status, {}, "") is None
+
+
+def test_invalid_replacement_restores_alias_target(tmp_path):
+    folder = tmp_path / "models/providers"
+    folder.mkdir(parents=True)
+    for name, target in [("openai", "missing:wave"), ("relay", "openai:gpt-4.1")]:
+        data = {**example(), "id": name, "picture": None, "same_as": {"wave": target}}
+        (folder / f"{name}.json").write_text(json.dumps(data))
+    catalog = load_providers(tmp_path)
+    assert len(catalog.problems) == 1 and "openai.json" in catalog.problems[0]
+    assert catalog.providers["relay"].same_as == {"wave": "openai:gpt-4.1"}
