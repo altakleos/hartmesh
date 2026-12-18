@@ -624,7 +624,7 @@ class DingTalkChannel(Channel):
                 logger.info("[DingTalk] empty message with no files, ignoring")
                 return
 
-            connect_code = self._pending_connect_code(text)
+            connect_code = self._pending_connect_code(text, direct=str(message.conversation_type).strip() == "1")
             if connect_code:
                 if self._main_loop and self._main_loop.is_running():
                     scheduled = self._submit_threadsafe_coroutine(

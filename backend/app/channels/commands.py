@@ -8,6 +8,8 @@ required.
 
 from __future__ import annotations
 
+import re
+
 KNOWN_CHANNEL_COMMANDS: frozenset[str] = frozenset(
     {
         "/agent",
@@ -65,7 +67,7 @@ def strip_leading_mentions(text: str) -> str:
     return remainder
 
 
-def extract_connect_code(text: str) -> str | None:
+def extract_connect_code(text: str, *, direct: bool = False) -> str | None:
     """Extract the one-time channel binding code from a connect command.
 
     Accepts a leading platform mention so group ``@bot /connect <code>``
@@ -79,6 +81,8 @@ def extract_connect_code(text: str) -> str | None:
     if index + 1 >= len(parts):
         return None
     command = parts[index].lower()
+    if direct and command == "connect" and len(parts) == index + 2 and re.fullmatch(r"[A-Za-z0-9_-]{22}", parts[-1]):
+        return parts[-1]
     if command == "/connect":
         return parts[index + 1]
     return None

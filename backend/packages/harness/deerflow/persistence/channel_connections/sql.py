@@ -10,7 +10,7 @@ import logging
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -71,6 +71,17 @@ def _personal_channel():
     # Managed bots share storage with the deployment-wide Telegram adapter.
     # They are changed only through the bot lifecycle, never through Settings.
     return or_(ChannelConnectionRow.provider != "telegram", ChannelConnectionRow.bot_user_id.is_(None))
+
+
+_RECEIPT_GRACE = timedelta(minutes=10)
+
+
+def _expired(now: datetime):
+    # Retain successful receipts only. A retained code cannot be redeemed again.
+    return (ChannelOAuthStateRow.expires_at < now) & or_(
+        ChannelOAuthStateRow.metadata_json["connection_id"].as_string().is_(None),
+        ChannelOAuthStateRow.expires_at < now - _RECEIPT_GRACE,
+    )
 
 
 def _personal_code():
@@ -181,7 +192,8 @@ class ChannelConnectionRepository:
         data["scopes"] = data.pop("scopes_json") or []
         data["capabilities"] = dict(data.pop("capabilities_json") or {})
         data["capabilities"].pop(_BINDING_GENERATION, None)
-        data["metadata"] = data.pop("metadata_json") or {}
+        data["metadata"] = dict(data.pop("metadata_json") or {})
+        data["connected_at"] = data["metadata"].pop("_connected_at", None)
         for key in ("created_at", "updated_at", "last_seen_at", "last_error_at"):
             value = data.get(key)
             if isinstance(value, datetime):
@@ -308,6 +320,29 @@ class ChannelConnectionRepository:
             }
         session.add(row)
         return row
+
+    async def save_names(self, connection_id: str, owner: str, person: str | None, workspace: str | None) -> None:
+        async with self.session_factory.begin() as session:
+            await session.execute(
+                update(ChannelConnectionRow)
+                .where(ChannelConnectionRow.id == connection_id, ChannelConnectionRow.owner_user_id == owner, ChannelConnectionRow.status == "connected")
+                .values(external_account_name=person, workspace_name=workspace)
+            )
+
+    async def connected_counts(self) -> dict[str, int]:
+        async with reader_session(self.session_factory) as session:
+            rows = await session.execute(select(ChannelConnectionRow.provider, func.count()).where(_personal_channel(), ChannelConnectionRow.status == "connected").group_by(ChannelConnectionRow.provider))
+            return {provider: count for provider, count in rows}
+
+    async def first_pending_expiry(self, *, owner_user_id: str, provider: str) -> datetime | None:
+        async with reader_session(self.session_factory) as session:
+            return self._coerce_datetime(
+                await session.scalar(
+                    select(func.min(ChannelOAuthStateRow.expires_at)).where(
+                        ChannelOAuthStateRow.owner_user_id == owner_user_id, ChannelOAuthStateRow.provider == provider, ChannelOAuthStateRow.consumed_at.is_(None), ChannelOAuthStateRow.expires_at >= datetime.now(UTC)
+                    )
+                )
+            )
 
     async def list_connections(self, owner_user_id: str, *, include_managed: bool = True) -> list[dict[str, Any]]:
         query = select(ChannelConnectionRow).where(ChannelConnectionRow.owner_user_id == owner_user_id)
@@ -576,7 +611,7 @@ class ChannelConnectionRepository:
                 delete(ChannelOAuthStateRow).where(
                     ChannelOAuthStateRow.owner_user_id == owner_user_id,
                     ChannelOAuthStateRow.provider == provider,
-                    ChannelOAuthStateRow.expires_at < current_time,
+                    _expired(current_time),
                 )
             )
             attempt_metadata = _attempt_metadata(metadata)
@@ -638,7 +673,7 @@ class ChannelConnectionRepository:
     async def delete_expired_oauth_states(self, *, now: datetime | None = None) -> int:
         current_time = now or datetime.now(UTC)
         async with self.session_factory() as session:
-            result = await session.execute(delete(ChannelOAuthStateRow).where(ChannelOAuthStateRow.expires_at < current_time))
+            result = await session.execute(delete(ChannelOAuthStateRow).where(_expired(current_time)))
             await session.commit()
             return int(result.rowcount or 0)
 
@@ -677,7 +712,7 @@ class ChannelConnectionRepository:
         current_time = now or datetime.now(UTC)
         state_hash = self.hash_state(state)
         async with self.session_factory() as session:
-            await session.execute(delete(ChannelOAuthStateRow).where(ChannelOAuthStateRow.expires_at < current_time))
+            await session.execute(delete(ChannelOAuthStateRow).where(_expired(current_time)))
             row = await session.scalar(select(ChannelOAuthStateRow).where(ChannelOAuthStateRow.state_hash == state_hash, _personal_code()).with_for_update())
             if row is None or row.provider != provider or row.consumed_at is not None or not await _binding_owner_live(session, row):
                 await session.commit()
@@ -756,7 +791,7 @@ class ChannelConnectionRepository:
         event_fingerprint = self.hash_state(json.dumps((external_account_id, workspace, platform_event_id))) if platform_event_id else None
 
         async def write(session: AsyncSession) -> BindingConfirmation | None:
-            await session.execute(delete(ChannelOAuthStateRow).where(ChannelOAuthStateRow.expires_at < (now or datetime.now(UTC))))
+            await session.execute(delete(ChannelOAuthStateRow).where(_expired(now or datetime.now(UTC))))
             attempt = await session.scalar(select(ChannelOAuthStateRow).where(ChannelOAuthStateRow.state_hash == state_hash, ChannelOAuthStateRow.provider == provider, _personal_code()).with_for_update())
             if attempt is None or not await _binding_owner_live(session, attempt):
                 return None
@@ -783,6 +818,7 @@ class ChannelConnectionRepository:
                 metadata=metadata,
                 attempt=attempt,
             )
+            row.metadata_json = {**row.metadata_json, "_connected_at": confirmed_at.isoformat()}
             attempt.consumed_at = confirmed_at
             if event_fingerprint:
                 attempt.metadata_json = {**attempt.metadata_json, _BINDING_EVENT: event_fingerprint}
@@ -796,10 +832,10 @@ class ChannelConnectionRepository:
         except _ManagedBotIdentity:
             return None
 
-    async def get_binding_connection_id(self, *, owner_user_id: str, provider: str, attempt_id: str, now: datetime | None = None) -> str | None:
+    async def get_binding_connection_id(self, *, owner_user_id: str, provider: str, attempt_id: str, now: datetime | None = None, retain_result: bool = False) -> str | None:
         """Read the active connection confirmed by this owner's short-lived binding attempt."""
         async with reader_session(self.session_factory) as session:
-            return await self._active_receipt(session, owner_user_id, provider, attempt_id, now or datetime.now(UTC))
+            return await self._active_receipt(session, owner_user_id, provider, attempt_id, (now or datetime.now(UTC)) - (_RECEIPT_GRACE if retain_result else timedelta()))
 
     @staticmethod
     async def _active_receipt(session: AsyncSession, owner_user_id: str, provider: str, attempt_id: str, now: datetime) -> str | None:

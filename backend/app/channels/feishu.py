@@ -2306,7 +2306,7 @@ class FeishuChannel(Channel):
                 return
             msg_id, chat_id, sender_id, text = parsed.msg_id, parsed.chat_id, parsed.sender_id, parsed.text
 
-            connect_code = self._pending_connect_code(text)
+            connect_code = self._pending_connect_code(text, direct=parsed.chat_type == "p2p")
             if connect_code:
                 if self._main_loop and self._main_loop.is_running():
                     scheduled = self._submit_threadsafe_coroutine(

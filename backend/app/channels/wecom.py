@@ -577,7 +577,7 @@ class WeComChannel(Channel):
 
         user_id = (body.get("from") or {}).get("userid")
 
-        connect_code = self._pending_connect_code(text)
+        connect_code = self._pending_connect_code(text, direct=body.get("chattype") == "single")
         if connect_code:
             handled = await self._bind_connection_from_connect_code(
                 frame=frame,

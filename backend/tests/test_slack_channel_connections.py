@@ -365,3 +365,68 @@ def test_slack_stop_retried_after_cancellation_awaits_the_same_close():
         assert channel._socket_client is None
 
     anyio.run(go)
+
+
+@pytest.mark.asyncio
+async def test_slack_direct_binding_with_and_without_directory_access(tmp_path, monkeypatch):
+    import slack_sdk.socket_mode
+
+    from app.channels.reply_locale import ReplyLocaleResolver
+    from app.channels.slack import SlackChannel
+    from deerflow.persistence.user.model import UserRow
+
+    repo = await _make_repo(tmp_path)
+    async with repo.session_factory.begin() as session:
+        session.add(UserRow(id="alice", email="lee@example.com", display_name="Lee"))
+
+    class Socket:
+        def __init__(self, **kwargs):
+            self.socket_mode_request_listeners = []
+            self.live = False
+
+        def connect(self):
+            self.live = True
+
+        def close(self):
+            self.live = False
+
+        def is_connected(self):
+            return self.live
+
+    monkeypatch.setattr(slack_sdk.socket_mode, "SocketModeClient", Socket)
+    replies = asyncio.Queue()
+    loop = asyncio.get_running_loop()
+    web = MagicMock()
+    web.chat_postMessage.side_effect = lambda **kwargs: loop.call_soon_threadsafe(replies.put_nowait, kwargs["text"])
+    web.auth_test.side_effect = ValueError("refused")
+    channel = SlackChannel(MessageBus(), {"bot_token": "test", "app_token": "test", "connection_repo": repo, "reply_locale": ReplyLocaleResolver(repo.session_factory), "web_client_factory": lambda **kwargs: web})
+    try:
+        await channel.start()
+        assert not channel.is_running
+        web.auth_test.side_effect = None
+        web.auth_test.return_value = {"user": "Sample bot", "user_id": "U2"}
+        await channel.start()
+        await channel.wait_for_start()
+        assert channel.is_running and channel.bot_name == "Sample bot"
+        for i, command in enumerate(("connect", "Connect", "/connect", "connect")):
+            code = str(i) * 22
+            if i < 3:
+                await repo.create_oauth_state(owner_user_id="alice", provider="slack", state=code, expires_at=datetime.now(UTC) + timedelta(minutes=2))
+            web.users_info.return_value = {"user": {"profile": {"display_name": "Lee A"}}}
+            web.team_info.return_value = {"team": {"name": "Example workspace"}}
+            if i == 2:
+                web.users_info.side_effect = PermissionError()
+                web.team_info.side_effect = PermissionError()
+            event = {"type": "message", "channel_type": "im", "channel": "D1", "user": "U1", "text": f"{command} {code}", "ts": str(i)}
+            await asyncio.to_thread(channel._handle_message_event, event, team_id="T1")
+            reply = await asyncio.wait_for(replies.get(), 3)
+            if i == 3:
+                assert "invalid or expired" in reply
+            else:
+                assert "as Lee." in reply
+                (row,) = await repo.list_connections("alice")
+                assert row["external_account_name"] == ("Lee A" if i < 2 else None)
+                assert row["workspace_name"] == ("Example workspace" if i < 2 else None)
+    finally:
+        await channel.stop()
+        await close_engine()

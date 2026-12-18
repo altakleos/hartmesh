@@ -457,7 +457,11 @@ The user can close the dialog or return to Settings to see the actual list.
 Each account can have five pending codes per provider. Use an existing code
 or wait for one to expire before requesting another.
 
-When the worker has a valid return address, it answers in the chat: `<Provider> connected to DeerFlow.` on success, otherwise that the code (Telegram: the link) is invalid or expired, or that the bind could not be completed from that message. Replies use the code owner's web UI language once the code is consumed, else `channel_connections.notification_locale` ([reply language](#goal-status-goal)).
+In direct messages, send `connect` followed by the single 22-character code.
+The slash form remains available. Slack may reserve slash commands for itself.
+Use only a code from your own account. Successful replies identify the product
+and the person whose account will receive the messages. The worker otherwise
+reports that the code (Telegram: the link) is invalid or expired, or that the bind could not be completed from that message. Replies use the code owner's web UI language once the code is consumed, else `channel_connections.notification_locale` ([reply language](#goal-status-goal)).
 
 Each worker validates the message's platform identity before confirming
 the binding. A code cannot transfer another person's account after its
@@ -496,19 +500,19 @@ Telegram:
 Slack:
 
 - The frontend creates a short one-time code.
-- The UI shows `Send /connect <code> to the DeerFlow Slack bot.`
+- The UI shows `Send /connect <code> to the configured Slack bot.`
 - The existing Slack Socket Mode worker receives the message and binds the Slack user/team to the current DeerFlow user.
 
 Discord:
 
 - The frontend creates a short one-time code.
-- The UI shows `Send /connect <code> to the DeerFlow Discord bot.`
+- The UI shows `Send /connect <code> to the configured Discord bot.`
 - The existing Discord Gateway worker receives the message and binds the Discord user/guild to the current DeerFlow user.
 
 Feishu/Lark, DingTalk, WeChat, and WeCom:
 
 - The frontend creates a short one-time code.
-- The UI shows `Send /connect <code> to the DeerFlow <Provider> bot.`
+- The UI shows `Send /connect <code> to the configured <Provider> bot.`
 - The already-running long-connection or polling worker receives the message and binds the platform user/workspace identity to the current DeerFlow user.
 
 Buzz:
@@ -523,7 +527,7 @@ Buzz:
 - **Channels are auto-discovered — you do not list them in `config.yaml`.** On every connection the connector asks the relay which channels this identity belongs to and subscribes to each one individually. Adding it to a new channel later takes effect **live**, without a restart or reconnect: the relay sends a membership notification and the connector starts listening immediately (and stops listening when it is removed). If you see `channel discovery returned no channels` in the logs, step 2 above has not been done.
 - Configure `relay_url` and `private_key` (hex or `nsec1…`) under `channels.buzz`, then enable `channel_connections.buzz`.
 - The frontend creates a short one-time code.
-- The UI shows `Send /connect <code> to the DeerFlow Buzz bot.`
+- The UI shows `Send /connect <code> to the configured Buzz bot.`
 - The already-running Buzz relay-loop worker receives the message — sent as a DM or an @mention in a channel both parties belong to — and binds the sender's Nostr pubkey to the current DeerFlow user.
 - Requires the `buzz` dependency extra (`uv sync --extra buzz`) for the `coincurve` library. `scripts/detect_uv_extras.py` (and Docker/production builds via `backend/Dockerfile`) auto-detect and preserve this extra when `channels.buzz.enabled: true` in `config.yaml`, the same way the `browser` extra is auto-detected for `browser_navigate`.
 

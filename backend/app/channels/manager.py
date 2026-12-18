@@ -63,6 +63,7 @@ from app.gateway.path_utils import resolve_outputs_confined_path
 from deerflow.agents.human_input import read_human_input_response
 from deerflow.config.agents_config import list_custom_agents, load_agent_config
 from deerflow.config.paths import make_safe_user_id
+from deerflow.config.ui_config import DEFAULT_PRODUCT_NAME
 from deerflow.runtime import END_SENTINEL, StreamBridge
 from deerflow.runtime.goal import parse_goal_command
 from deerflow.runtime.keyed_lock import AsyncKeyedLockTable
@@ -148,7 +149,9 @@ _HUMAN_MESSAGE_ID_NAMESPACE = uuid.UUID("5b7c1e0e-8f5a-4d43-9a63-0c5b2f1d7e21")
 # active run: the redelivery's input differs (re-ingested attachments get new
 # names), or the run is live on a peer whose stream this instance cannot read.
 _ADMITTED_RUN_CONFLICT_DETAILS = ("Idempotency-Key already used", "is not active on this worker and cannot be streamed")
-ALREADY_ADMITTED_MESSAGE = "This message is already being processed. Its answer will appear in this conversation in DeerFlow."
+
+_ADMITTED_TEMPLATE = "This message is already being processed. Its answer will appear in this conversation in {product}."
+ALREADY_ADMITTED_MESSAGE = _ADMITTED_TEMPLATE.format(product=DEFAULT_PRODUCT_NAME)
 _LIVE_RUN_STATUSES = frozenset({"pending", "running"})
 
 
@@ -3132,7 +3135,7 @@ class ChannelManager:
             channel_name=msg.channel_name,
             chat_id=msg.chat_id,
             thread_id="",
-            text=bound_identity_rejection.message,
+            text=await self._binding_refusal(bound_identity_rejection.message),
             thread_ts=msg.thread_ts,
             connection_id=bound_identity_rejection.outbound_connection_id,
             owner_user_id=bound_identity_rejection.outbound_owner_user_id,
@@ -3890,7 +3893,7 @@ class ChannelManager:
             if _is_admitted_run_conflict(exc):
                 _note_run_confirmed()
                 logger.info("[Manager] run already admitted for this message: thread_id=%s (%s)", thread_id, exc)
-                await self._send_error(msg, ALREADY_ADMITTED_MESSAGE)
+                await self._send_error(msg, await self._admitted_reply(msg))
                 return
             if _is_thread_busy_error(exc):
                 logger.warning("[Manager] thread busy (concurrent run rejected): thread_id=%s", thread_id)
@@ -3914,7 +3917,7 @@ class ChannelManager:
             # A redelivery attached to the run admitted for the first delivery.
             if result["status"] in _LIVE_RUN_STATUSES:
                 logger.info("[Manager] run already admitted for this message is still %s: thread_id=%s", result["status"], thread_id)
-                await self._send_error(msg, ALREADY_ADMITTED_MESSAGE)
+                await self._send_error(msg, await self._admitted_reply(msg))
                 return
             result = await self._admitted_turn(client, msg, thread_id) or result
 
@@ -4121,7 +4124,7 @@ class ChannelManager:
                     response_text = _format_artifact_text([attachment.virtual_path for attachment in attachments])
                 elif stream_error:
                     if _is_admitted_run_conflict(stream_error):
-                        response_text = ALREADY_ADMITTED_MESSAGE
+                        response_text = await self._admitted_reply(msg)
                     elif _is_thread_busy_error(stream_error):
                         response_text = THREAD_BUSY_MESSAGE
                     else:
@@ -4160,6 +4163,22 @@ class ChannelManager:
                 await self._release_inbound_dedupe_key(msg)
 
     # -- command handling --------------------------------------------------
+
+    async def _binding_refusal(self, message):
+        if await self._reply_locale.locale_for(None) == "zh-CN":
+            if message == BOUND_IDENTITY_REQUIRED_MESSAGE:
+                return "请先在网页版的设置中连接此应用，在应用中完成连接后，再次发送消息。"
+            if message == BOUND_IDENTITY_UNAVAILABLE_MESSAGE:
+                return "暂时无法验证应用连接。请稍后重试或联系管理员。"
+        return message
+
+    async def _admitted_reply(self, msg):
+        from app.channels.brand import channel_product
+
+        locale = await self._reply_locale.locale_for(_effective_owner_user_id(msg))
+        if locale == "zh-CN":
+            return f"这条消息正在处理中。回复将显示在 {channel_product()} 的此对话中。"
+        return _ADMITTED_TEMPLATE.format(product=channel_product())
 
     async def _handle_command(self, msg: InboundMessage) -> None:
         if _capture_execution(msg) is not None:

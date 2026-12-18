@@ -26,7 +26,7 @@ from app.channels.wechat_qr_login import QRLoginError, WechatQRLogin
 from app.gateway.auth.mode import account_refusal, sign_on_only
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
 from app.gateway.auth_disabled import AUTH_SOURCE_AUTH_DISABLED, AUTH_SOURCE_INTERNAL
-from app.gateway.deps import require_admin_user
+from app.gateway.deps import is_admin_user, require_admin_user
 from app.gateway.persistent_writes import run_drained_write
 from deerflow.config.channel_connections_config import ChannelConnectionsConfig
 from deerflow.config.deployment_config import multi_instance_declaration
@@ -58,6 +58,10 @@ class ChannelProviderResponse(BaseModel):
     configured: bool
     connectable: bool
     personal_binding_enabled: bool
+    connected_count: int = 0
+    running: bool = False
+    bot_name: str | None = None
+    requires_connection: bool = True
     unavailable_reason: str | None = None
     auth_mode: str
     connection_status: str
@@ -76,6 +80,7 @@ class ChannelProvidersResponse(BaseModel):
 
 class ChannelConnectionResponse(BaseModel):
     # Older Gateways returned managed Telegram rows in this list too.
+    connected_at: str | None = None
     personal_binding: Literal[True]
     id: str
     provider: str
@@ -413,7 +418,9 @@ async def _create_state(
         metadata=metadata,
     )
     if not inserted:
+        expiry = await repo.first_pending_expiry(owner_user_id=owner_user_id, provider=provider)
         raise HTTPException(
+            headers={"X-First-Code-Expires-At": expiry.isoformat()} if expiry else None,
             status_code=429,
             detail="Too many pending channel connection codes. Wait for existing codes to expire or use one of them.",
         )
@@ -424,12 +431,14 @@ async def _create_state(
 
 
 def _connect_instruction(provider: str, code: str) -> str:
+    from app.channels.brand import channel_product
+
     if provider == "telegram":
-        return f"Send /start {code} to the DeerFlow Telegram bot."
+        return f"Send /start {code} to the {channel_product()} Telegram bot."
     meta = _PROVIDER_META.get(provider)
     if meta is None:
         raise HTTPException(status_code=404, detail="Unknown channel provider")
-    return f"Send /connect {code} to the DeerFlow {meta['display_name']} bot."
+    return f"Send /connect {code} to the {channel_product()} {meta['display_name']} bot."
 
 
 def _connect_url(config: ChannelConnectionsConfig, provider: str, code: str) -> str | None:
@@ -445,7 +454,7 @@ def _credential_fields(provider: str) -> list[ChannelCredentialFieldResponse]:
     fields = _CREDENTIAL_FIELDS.get(provider)
     if fields is None:
         raise HTTPException(status_code=404, detail="Unknown channel provider")
-    return [ChannelCredentialFieldResponse(**field) for field in fields]
+    return [ChannelCredentialFieldResponse(**{"type": "text", "required": True, **field}) for field in fields]
 
 
 def _credential_values(provider: str, channels_config: dict[str, Any]) -> dict[str, str]:
@@ -487,7 +496,15 @@ def _provider_response(
         bot_username = str(_provider_config(config, provider).bot_username or "").strip()
         if bot_username:
             credential_values["bot_username"] = bot_username
+    from app.channels.service import get_channel_service
+
+    service = get_channel_service()
+    channel = service.get_channel(provider) if service and hasattr(service, "get_channel") else None
+    name = getattr(channel, "bot_name", None)
     return ChannelProviderResponse(
+        running=connectable and _runtime_channel_running(provider) is True,
+        bot_name=name if isinstance(name, str) else credential_values.get("bot_username"),
+        requires_connection=provider != "buzz" and config.require_bound_identity and personal_binding_enabled,
         provider=provider,
         display_name=meta["display_name"],
         enabled=status["enabled"],
@@ -558,7 +575,7 @@ async def _change_runtime_channel(
     return live
 
 
-@router.get("/providers", response_model=ChannelProvidersResponse)
+@router.get("/providers", response_model=ChannelProvidersResponse, response_model_exclude_unset=True)
 async def get_channel_providers(request: Request) -> ChannelProvidersResponse:
     owner_user_id = _get_user_id(request)
     config = await _get_channel_connections_config(request)
@@ -586,9 +603,16 @@ async def get_channel_providers(request: Request) -> ChannelProvidersResponse:
         *(_ensure_runtime_channel_ready_if_available(request, provider, channels_config) for provider in enabled_providers if _runtime_channel_configured(provider, channels_config)),
     )
 
+    admin = await is_admin_user(request)
+    counts = await repo.connected_counts() if repo and admin else {}
     providers: list[ChannelProviderResponse] = []
     for provider in enabled_providers:
-        providers.append(_provider_response(config, channels_config, provider, _PROVIDER_META[provider], binding_statuses.get(provider, ())))
+        item = _provider_response(config, channels_config, provider, _PROVIDER_META[provider], binding_statuses.get(provider, ()))
+        if admin:
+            item.connected_count = counts.get(provider, 0)
+        else:
+            item = ChannelProviderResponse.model_validate(item.model_dump(exclude={"credential_values", "credential_fields", "unavailable_reason", "connected_count"}))
+        providers.append(item)
     return ChannelProvidersResponse(enabled=config.enabled, providers=providers)
 
 
@@ -738,7 +762,7 @@ async def get_channel_connect_status(provider: str, attempt_id: str, request: Re
     if not config.enabled:
         return ChannelConnectStatusResponse(connection_id=None)
     repo = _get_repository(request, config)
-    connection_id = await repo.get_binding_connection_id(owner_user_id=owner_user_id, provider=provider, attempt_id=attempt_id)
+    connection_id = await repo.get_binding_connection_id(owner_user_id=owner_user_id, provider=provider, attempt_id=attempt_id, retain_result=True)
     return ChannelConnectStatusResponse(connection_id=connection_id)
 
 

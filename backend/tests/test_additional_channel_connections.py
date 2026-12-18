@@ -63,15 +63,13 @@ def test_pending_connect_code_accepts_leading_platform_mentions():
     assert channel._pending_connect_code("@_user_1 /connect via-base") == "via-base"
 
 
-def test_bare_connect_without_slash_does_not_bind():
-    """A message that merely starts with the word "connect" is normal chat.
-
-    Every other channel control command requires a leading slash
-    (``is_known_channel_command`` only matches ``/``-prefixed tokens, and
-    ``KNOWN_CHANNEL_COMMANDS`` holds only slash forms), so a bare ``connect``
-    must not be treated as ``/connect <code>`` and swallow the next word as a
-    bind code — otherwise "connect the database to the api" binds to "the".
-    """
+def test_bare_connect_requires_a_whole_code_in_a_direct_message():
+    code = "abcdef0123456789_-ABCZ"
+    for command in ("connect", "Connect", "@bot CONNECT", "/connect"):
+        assert extract_connect_code(f"{command} {code}", direct=True) == code
+    assert extract_connect_code(f"connect {code}") is None
+    for message in ("connect me", "connect me to the report", f"connect {code} now", f"She said connect {code}", f"connect {code[:-1]}!", f"connect {code}x"):
+        assert extract_connect_code(message, direct=True) is None
     assert extract_connect_code("connect the database to the api") is None
     assert extract_connect_code("connect abc") is None
     assert extract_connect_code("@bot connect abc") is None
@@ -144,7 +142,7 @@ def test_feishu_connect_command_binds_identity(tmp_path, chat_type, preferred_na
         assert connections[0]["workspace_id"] == "oc-chat-1"
         assert connections[0]["workspace_name"] == expected_name
         assert connections[0]["metadata"] == {"chat_id": "oc-chat-1", "message_id": "om-message-1", "chat_type": chat_type}
-        channel._reply_card.assert_awaited_once_with("om-message-1", "Feishu connected to DeerFlow.")
+        channel._reply_card.assert_awaited_once_with("om-message-1", "This account now writes to HartMesh as the person who made the code. Is that not you? Tell an administrator.")
         await channel._bind_connection_from_connect_code(**binding)
         channel._reply_card.assert_awaited_with("om-message-1", "Feishu connection request was already processed.")
         assert channel._get_group_name.await_count == int(chat_type == "group" and preferred_name is None)
@@ -193,7 +191,7 @@ def test_feishu_connect_replies_follow_the_code_owner_language(tmp_path, monkeyp
         await channel._bind_connection_from_connect_code(message_id="om-2", chat_id="oc-chat-1", user_id="ou-user-1", code=state)
 
         assert [call.args for call in channel._reply_card.await_args_list] == [
-            ("om-1", "飞书已连接到 DeerFlow。"),
+            ("om-1", "此账号现在以生成此代码的人的身份向 HartMesh 发送消息。不是你？请告诉管理员。"),
             ("om-1", "这次飞书绑定请求已处理。"),
             # The code is spent: no owner is known, so the configured default applies.
             ("om-2", "Feishu connection code is invalid or expired."),
@@ -278,7 +276,7 @@ def test_wechat_connect_command_binds_identity(tmp_path):
         assert connections[0]["workspace_id"] == "wx-user-1"
         credentials = await repo.get_credentials(connections[0]["id"])
         assert credentials["extra"]["wechat_notification_context"]["context_token"] == "ctx-1"
-        channel._send_connection_reply.assert_awaited_once_with("wx-user-1", "ctx-1", "WeChat connected to DeerFlow.")
+        channel._send_connection_reply.assert_awaited_once_with("wx-user-1", "ctx-1", "This account now writes to HartMesh as the person who made the code. Is that not you? Tell an administrator.")
         await channel._handle_update(message)
         channel._send_connection_reply.assert_awaited_with("wx-user-1", "ctx-1", "WeChat connection request was already processed.")
         assert await repo.disconnect_connection(connection_id=connections[0]["id"], owner_user_id="deerflow-user-1")
@@ -321,7 +319,7 @@ def test_wecom_connect_command_binds_identity(tmp_path):
         assert connections[0]["external_account_id"] == "wecom-user-1"
         assert connections[0]["workspace_id"] == "bot-1"
         assert await repo.get_binding_connection_id(owner_user_id="deerflow-user-1", provider="wecom", attempt_id=repo.hash_state(state)) == connections[0]["id"]
-        channel._ws_client.reply.assert_awaited_once_with(frame, {"msgtype": "text", "text": {"content": "WeCom connected to DeerFlow."}})
+        channel._ws_client.reply.assert_awaited_once_with(frame, {"msgtype": "text", "text": {"content": "This account now writes to HartMesh as the person who made the code. Is that not you? Tell an administrator."}})
         await channel._bind_connection_from_connect_code(frame=frame, user_id="wecom-user-1", code=state)
         channel._ws_client.reply.assert_awaited_with(frame, {"msgtype": "text", "text": {"content": "WeCom connection request was already processed."}})
         await close_engine()

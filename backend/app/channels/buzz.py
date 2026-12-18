@@ -1563,7 +1563,7 @@ class BuzzChannel(Channel):
         # message with "/connect" — Buzz's run policy sets
         # requires_bound_identity=False, so the manager has no independent
         # bound-identity check to catch that.
-        code = self._pending_connect_code(text)
+        code = self._pending_connect_code(text, direct=self._is_dm(channel_id))
         if code is not None:
             await self._bind_connection(code, author, channel_id, event_id)
             # A bind attempt (valid or not) is fully processed, so it may advance the

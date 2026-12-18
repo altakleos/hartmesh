@@ -819,6 +819,8 @@ class ChannelService:
             # What a channel calls the product where a platform wants a name
             # (DingTalk's message title); fixed for the channel's lifetime.
             config["product_name"] = self._product_name
+            if name == "slack":
+                config["verify_sign_in"] = True
             if name == "buzz" and "seen_event_store_path" not in config:
                 # Durable processed-event ids for the Buzz connector's replay
                 # guard. Wired here (like channel_store) rather than defaulted
@@ -845,6 +847,8 @@ class ChannelService:
             channel = channel_cls(bus=self.bus, config=config)
             self._channels[name] = channel
             await channel.start()
+            if name == "slack" and hasattr(type(channel), "wait_for_start"):
+                await channel.wait_for_start()
             # A concurrent service stop may finish while channel.start() is
             # suspended, removing this instance before it subscribes. Drain
             # the late-started transport rather than leaving an orphan.

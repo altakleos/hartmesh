@@ -54,6 +54,20 @@ class ReplyLocaleResolver:
     session_factory: Any | None = None
     default_locale: str = DEFAULT_NOTIFICATION_LOCALE
 
+    async def maker(self, owner_user_id: str | None) -> str | None:
+        if not owner_user_id or self.session_factory is None:
+            return None
+        from deerflow.persistence.readers import reader_session
+        from deerflow.persistence.user.model import UserRow
+
+        try:
+            async with reader_session(self.session_factory) as session:
+                row = await session.get(UserRow, owner_user_id)
+                return (row.display_name or row.email) if row else None
+        except Exception:
+            logger.warning("Could not read the connection owner")
+            return None
+
     async def locale_for(self, owner_user_id: str | None) -> str:
         return await resolve_reply_locale(owner_user_id, session_factory=self.session_factory, default_locale=self.default_locale)
 
@@ -78,7 +92,7 @@ _PROVIDER_NAMES: dict[str, dict[str, str]] = {
 # ``{provider}`` is the platform's name. The English wording predates the table.
 CONNECT_REPLY_TEXT: dict[str, dict[str, str]] = {
     "en-US": {
-        "connected": "{provider} connected to DeerFlow.",
+        "connected": "This account now writes to {product} as {person}. Is that not you? Tell an administrator.",
         "already_processed": "{provider} connection request was already processed.",
         "invalid_code": "{provider} connection code is invalid or expired.",
         "invalid_link": "{provider} connection link is invalid or expired.",
@@ -86,7 +100,7 @@ CONNECT_REPLY_TEXT: dict[str, dict[str, str]] = {
         "private_chat_only": "Please send the connection code in a private chat with the bot.",
     },
     "zh-CN": {
-        "connected": "{provider} 已连接到 DeerFlow。",
+        "connected": "此账号现在以{person}的身份向 {product} 发送消息。不是你？请告诉管理员。",
         "already_processed": "这次 {provider} 绑定请求已处理。",
         "invalid_code": "{provider} 绑定码无效或已过期。",
         "invalid_link": "{provider} 绑定链接无效或已过期。",
@@ -98,7 +112,7 @@ CONNECT_REPLY_TEXT: dict[str, dict[str, str]] = {
 _LATIN_NAME = re.compile(r"[A-Za-z0-9]")
 
 
-def connect_reply_text(key: str, *, provider: str, locale: str) -> str:
+def connect_reply_text(key: str, *, provider: str, locale: str, person: str | None = None, product: str | None = None) -> str:
     """The ``key`` reply for ``provider`` (a channel name such as ``feishu``) in ``locale``."""
     locale = supported_locale(locale)
     name = _PROVIDER_NAMES[locale].get(provider) or _PROVIDER_NAMES[DEFAULT_NOTIFICATION_LOCALE].get(provider) or provider
@@ -106,4 +120,7 @@ def connect_reply_text(key: str, *, provider: str, locale: str) -> str:
     if not _LATIN_NAME.match(name):
         # As on the web: a Latin name keeps its spaces ("Slack 已连接"), a Chinese one does not ("飞书已连接").
         template = template.replace(" {provider}", "{provider}").replace("{provider} ", "{provider}")
-    return template.format(provider=name)
+    from app.channels.brand import channel_product
+
+    fallback = "生成此代码的人" if locale == "zh-CN" else "the person who made the code"
+    return template.format(provider=name, product=product or channel_product(), person=person or fallback)

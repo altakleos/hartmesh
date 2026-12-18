@@ -253,7 +253,7 @@ async def test_wechat_context_failure_rolls_back_transfer_and_receipt_until_retr
     assert all(secret not in caplog.text for secret in ("bob-context", "second-code", "bot-token"))
 
     await channel._handle_update(transfer)
-    channel._send_connection_reply.assert_awaited_with("wx-user", "bob-context", "WeChat connected to DeerFlow.")
+    channel._send_connection_reply.assert_awaited_with("wx-user", "bob-context", "This account now writes to HartMesh as the person who made the code. Is that not you? Tell an administrator.")
     bob = await repo.get_binding_connection_id(**receipt)
     assert bob and bob != alice
     assert await repo.get_credentials(alice) is None
