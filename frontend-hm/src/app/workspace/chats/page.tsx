@@ -21,7 +21,6 @@ import {
   ChatListNavigation,
   useChatListNavigation,
 } from "@/components/workspace/chat-list-navigation";
-import { ChatListOptions } from "@/components/workspace/chat-list-options";
 import {
   ChatListLoading,
   ChatListNoMatch,
@@ -52,6 +51,12 @@ import {
   isThreadPinned,
   titleOfThread,
 } from "@/core/threads/utils";
+
+const ChatListOptions = lazy(() =>
+  import("@/components/workspace/chat-list-options").then((module) => ({
+    default: module.ChatListOptions,
+  })),
+);
 
 const ConversationTitleResults = lazy(() =>
   import("@/components/workspace/conversation-title-results").then(
@@ -417,12 +422,17 @@ function ChatList({
         </ScrollArea>
       </ChatListNavigation.Provider>
       {selected && (
-        <ChatListOptions
-          entry={{ ...selected, hasSharedCopy: sharedChatIds.has(selected.id) }}
-          opener={opener}
-          close={() => setSelected(null)}
-          focusAfterDelete={focusAfterDelete}
-        />
+        <Suspense fallback={null}>
+          <ChatListOptions
+            entry={{
+              ...selected,
+              hasSharedCopy: sharedChatIds.has(selected.id),
+            }}
+            opener={opener}
+            close={() => setSelected(null)}
+            focusAfterDelete={focusAfterDelete}
+          />
+        </Suspense>
       )}
     </WorkspaceContainer>
   );
