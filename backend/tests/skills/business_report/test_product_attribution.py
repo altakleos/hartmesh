@@ -96,10 +96,14 @@ def test_validated_snapshot_keeps_complete_bytes_after_source_disappears(reader,
     snapshot = reader.load_product_identity()
     path.unlink()
     assert snapshot.product_name == f"Example Product {profile}"
-    assert snapshot.provider_name == f"Example Provider {profile}"
+    assert snapshot.provider_name == snapshot.provider_logo == snapshot.support_url == ""
     assert snapshot.product_logo == record["identity"]["product"]["logo"]
-    assert snapshot.provider_logo == record["identity"]["provider"]["logo"]
-    assert json.loads(snapshot.record) == record
+    assert snapshot.digest != record["sha256"]
+    retained = reader.parse_product_identity(json.dumps(record).encode(), record["sha256"])
+    assert retained.provider_name == f"Example Provider {profile}"
+    assert retained.provider_logo == record["identity"]["provider"]["logo"]
+    assert json.loads(retained.record) == record
+    assert json.loads(snapshot.record) == projection(dict(record["identity"], mode="report", provider=None))
     with pytest.raises(ValueError, match="identity"):
         reader.load_product_identity()
 
@@ -200,8 +204,16 @@ def public_bytes(root):
     return {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file() and ".cache" not in p.relative_to(root).parts}
 
 
-def test_real_html_pdf_keep_business_context_and_capture_once(reader, tmp_path, monkeypatch):
-    path, record = configure(tmp_path, monkeypatch)
+@pytest.mark.parametrize("legacy,logo,icon", [(True, True, True), (False, True, True), (False, False, True), (False, True, False), (False, False, False)])
+def test_real_html_pdf_keep_business_context_and_capture_once(reader, tmp_path, monkeypatch, legacy, logo, icon):
+    value = identity()
+    if not legacy:
+        value.update(mode="report", provider=None)
+        if not logo:
+            value["product"]["logo"] = None
+        if not icon:
+            value["product"]["browser_icon"] = None
+    path, record = configure(tmp_path, monkeypatch, value)
     report = report_module(monkeypatch)
     root = tmp_path / "out"
     original = report.render
@@ -220,10 +232,18 @@ def test_real_html_pdf_keep_business_context_and_capture_once(reader, tmp_path, 
     html = source.with_name("out.html").read_text(encoding="utf-8")
     pdf = PdfReader(source.with_name("out.pdf"))
     text = "\n".join(page.extract_text() for page in pdf.pages)
-    for expected in ("Example Report Subject", "Example Product One", "Example Provider One", "https://support.example.test/one", "Product", "Provider"):
+    for expected in ("Example Report Subject", "Example Product One", "Product"):
         assert expected in html and expected in text
-    assert len([image for page in pdf.pages for image in page.images]) >= 2
-    assert json.loads((source.parent / "product-identity.json").read_text(encoding="utf-8")) == record
+    for forbidden in ("Example Provider One", "https://support.example.test/one", "Provider", identity()["provider"]["logo"]):
+        assert forbidden not in html and forbidden not in text
+        assert all(forbidden.encode() not in content for content in public_bytes(root).values())
+    block = html.split('id="shared-attribution"')[1].split("</section>")[0]
+    assert ("<img" in block) is logo
+    images = [image.image.convert("RGB") for page in pdf.pages for image in page.images]
+    assert len(images) >= 2
+    assert any(image.size == (64, 64) and image.getpixel((0, 0)) == (0, 0, 128) for image in images) is logo
+    assert not any(image.size == (64, 64) and image.getpixel((0, 0)) == (128, 0, 0) for image in images)
+    assert json.loads((source.parent / "product-identity.json").read_text(encoding="utf-8")) == projection(dict(value, mode="report", provider=None))
     manifest = json.loads((source.parent / "renders.json").read_text(encoding="utf-8"))
     assert "product-identity.json" in manifest["sha256"]
     assert json.loads(source.read_text(encoding="utf-8"))["meta"]["company"] == "Example Report Subject"
@@ -296,7 +316,7 @@ def test_image_fixtures_are_exact_gateway_exports_and_accepted_offline(reader, t
     mounted_identity.cache_clear()
     try:
         exported = offline_product_identity(SimpleNamespace(ui=UiConfig(), tenant_bundle=SimpleNamespace(path=None)))
-        assert exported == record
+        assert exported == projection(dict(record["identity"], mode="report", provider=None))
     finally:
         mounted_identity.cache_clear()
     configure(tmp_path, monkeypatch, record["identity"])
@@ -321,7 +341,7 @@ def test_attribution_display_text_is_escaped_and_tenant_preferences_cannot_overr
     html = current(root).with_name("out.html").read_text(encoding="utf-8")
     assert '<script src="x">' not in html
     assert "&lt;script src=&#34;x&#34;&gt;" in html
-    assert "Business Company" in html and "Example Provider One" in html
+    assert "Business Company" in html and "Example Provider One" not in html
 
 
 def test_changed_shared_identity_never_carries_an_old_branded_format(reader, tmp_path, monkeypatch):
@@ -337,7 +357,8 @@ def test_changed_shared_identity_never_carries_an_old_branded_format(reader, tmp
     files = json.loads((revised.parent / "renders.json").read_text(encoding="utf-8"))["files"]
     assert files == ["out.docx", "out.html", "out.xlsx"]
     assert not revised.with_name("out.pdf").exists()
-    assert "Example Provider Two" in revised.with_name("out.html").read_text(encoding="utf-8")
+    assert "Example Provider" not in revised.with_name("out.html").read_text(encoding="utf-8")
+    assert "Example Product Two" in revised.with_name("out.html").read_text(encoding="utf-8")
     assert public_bytes(old.parent) == before
 
 
@@ -389,12 +410,13 @@ def test_prose_and_explicit_export_capture_before_input_replacement(reader, tmp_
     assert report.main(["prose", "--draft", "2", str(source), "--summary", "Review the figures.", "--render", "html,pdf"]) == 0
     revised = current(root)
     html = revised.with_name("out-2.html").read_text(encoding="utf-8")
-    assert "Example Provider One" in html and "Example Provider Two" not in html
+    assert "Example Product One" in html and "Example Provider One" not in html and "Example Provider Two" not in html
     assert len(observed) == 2 and observed[0] is observed[1]
     configure(tmp_path, monkeypatch)
     exported = tmp_path / "single.html"
     assert report.main(["render", "--draft", "2", str(revised), "--to", "html", "--out", str(exported)]) == 0
-    assert "Example Provider One" in exported.read_text(encoding="utf-8")
+    assert "Example Provider" not in exported.read_text(encoding="utf-8")
+    assert "Example Product One" in exported.read_text(encoding="utf-8")
 
 
 def test_projection_rejects_hardlinks_ancestor_links_ancillary_data_and_asset_byte_limits(reader, tmp_path, monkeypatch):
@@ -493,3 +515,22 @@ def test_carried_html_cannot_use_a_projection_changed_after_manifest_verificatio
             presentation=presentation.capture_presentation(None, product_identity=selected),
         )
     assert changed and public_bytes(root) == before
+
+
+def test_report_name_and_optional_images(reader, tmp_path, monkeypatch):
+    value = dict(identity(), mode="report", provider=None)
+    value["name"] = value["product"]["name"] = "Team 👩‍💻"
+    value["product"].update(logo=None, browser_icon=None)
+    _, record = configure(tmp_path, monkeypatch, value)
+    assert reader.load_product_identity().digest == record["sha256"]
+    for key, field in [("provider", identity()["provider"]), ("logo", "data:"), ("browser_icon", uri(png("red", (1, 1))))]:
+        bad = copy.deepcopy(value)
+        (bad if key == "provider" else bad["product"])[key] = field
+        configure(tmp_path, monkeypatch, bad)
+        with pytest.raises(ValueError):
+            reader.load_product_identity()
+    for name in ("\u202eTest", "Te\u0080st", "Te\u2028st", "Te\ud800st", " " * 2):
+        value["name"] = value["product"]["name"] = name
+        configure(tmp_path, monkeypatch, value)
+        with pytest.raises(ValueError):
+            reader.load_product_identity()

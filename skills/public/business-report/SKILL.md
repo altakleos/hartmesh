@@ -246,10 +246,10 @@ explicit resumption. Never manufacture a human decision or claim idle monitoring
 ## Branding
 
 Every build/prose/render/export captures one complete current presentation before
-charts or formats. Shared product/provider attribution belongs to the operator;
+charts or formats. Shared product attribution belongs to the operator;
 `--company` names report content and does not override the Workspace identity.
 HTML/PDF and DOCX use the same captured tenant name and sanitized logo bytes.
-Configured shared product/provider attribution remains a separate HTML/PDF block;
+Configured shared product attribution remains a separate HTML/PDF block;
 DOCX/XLSX do not gain that block. A passive preview uses neutral styling and lists
 only the actual exports in its new bundle.
 

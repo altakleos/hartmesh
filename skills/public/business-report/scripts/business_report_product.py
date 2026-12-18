@@ -202,7 +202,16 @@ def load_product_identity() -> ProductIdentity | None:
             or re.fullmatch(r"[0-9a-f]{64}", expected) is None
         ):
             raise ValueError("explicit selection and binding required")
-        return parse_product_identity(_read(selected), expected)
+        source = parse_product_identity(_read(selected), expected)
+        if not source.provider_name:
+            return source
+        # Only a new selection projects a legacy record. Retained bundles
+        # continue to verify against their original presentation digest.
+        record = json.loads(source.record)
+        record["identity"].update(mode="report", provider=None)
+        digest = hashlib.sha256(_canonical(record["identity"])).hexdigest()
+        record["sha256"] = digest
+        return parse_product_identity(_canonical(record), digest)
     except (OSError, ValueError):
         raise ValueError(UNAVAILABLE) from None
 
@@ -225,22 +234,29 @@ def parse_product_identity(content: bytes, expected: str) -> ProductIdentity:
         if (
             type(identity["schema_version"]) is not int
             or identity["schema_version"] != 1
-            or identity["mode"] not in {"configured", "default"}
+            or identity["mode"] not in {"configured", "default", "report"}
         ):
             raise ValueError("identity version/mode")
         product = _object(identity["product"], {"name", "logo", "browser_icon"})
-        if identity["mode"] == "default":
+        if identity["mode"] in ("default", "report"):
             name = product["name"]
             reordering = "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u200b\u200e\u200f\ufeff"
             if (not isinstance(name, str) or not 1 <= len(name) <= 40 or name != name.strip()
                 or any(ord(c) < 32 or ord(c) == 127 or c in reordering for c in name)
-                or identity["name"] != name or product["logo"] is not None
-                or product["browser_icon"] is not None or identity["provider"] is not None):
-                raise ValueError("default identity")
+                or identity["name"] != name or identity["provider"] is not None):
+                raise ValueError("product identity")
+            configured = identity["mode"] == "report"
+            if configured and any(unicodedata.category(c) in {"Cc", "Cs", "Zl", "Zp"} for c in name):
+                raise ValueError("report name")
+            for key in ("logo", "browser_icon"):
+                if product[key] is not None:
+                    if not configured:
+                        raise ValueError("default identity")
+                    _image(product[key], icon=key == "browser_icon")
             digest = hashlib.sha256(_canonical(identity)).hexdigest()
             if record["sha256"] != digest or digest != expected:
                 raise ValueError("identity binding")
-            return ProductIdentity(digest, name, "", "", "", "", _canonical(record) + b"\n", False)
+            return ProductIdentity(digest, name, product["logo"] or "", "", "", "", _canonical(record) + b"\n", configured)
         provider = _object(identity["provider"], {"name", "logo", "support_url"})
         _name(product["name"])
         _name(provider["name"])

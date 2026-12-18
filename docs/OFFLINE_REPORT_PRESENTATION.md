@@ -5,7 +5,7 @@ display inputs once. It uses the customer name, sanitized PNG or JPEG logo and
 report palette from `--tenant` or the read-only `/mnt/tenant` bundle.
 Missing or unusable fields degrade individually. The same operation can
 read the [offline product envelope](OFFLINE_REPORT_PRODUCT_IDENTITY.md) for
-separate product and provider attribution in HTML and PDF.
+separate product attribution in HTML and PDF.
 
 Logo capture accepts PNG or JPEG up to 2 MiB and 4096 pixels on each axis.
 It decodes the image once and freezes a PNG of at most 256 KiB and 1024
@@ -14,7 +14,7 @@ colors. Prose and regeneration use the source report's verified effective
 choices and preserve its report facts and authored content.
 
 Use `--company` to name the report's subject. The tenant label and optional
-product/provider attribution come from the captured display inputs. The
+product attribution come from the captured display inputs. The
 passive preview keeps a neutral appearance and links to the formats in the
 bundle.
 

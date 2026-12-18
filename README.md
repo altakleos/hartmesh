@@ -619,6 +619,9 @@ retries them without disrupting the rest of the report.
 
 The workspace and built-in About panel use the product name. Generated reports
 can use the company name, logo and colours from the tenant bundle.
+When report identity is configured, new HTML and PDF reports show the product
+name and optional logo. Their bundles omit provider details. See the
+[report export guide](docs/OFFLINE_REPORT_PRODUCT_IDENTITY.md).
 Members are directed to a company administrator when they need help. Provider
 contact details and support references appear when the interface knows the
 signed-in person is an administrator. Direct page fetching keeps its four
