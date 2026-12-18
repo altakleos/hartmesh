@@ -6,11 +6,13 @@ from pathlib import Path
 
 import httpx
 import yaml
+from sqlalchemy import select
 
 from app.gateway.provider_keys.profile import ProfileRenderer, RenderRefused
-from app.gateway.provider_keys.service import CONFIG_PATH_ENV, EFFECTIVE_CONFIG_NAME
+from app.gateway.provider_keys.service import CONFIG_PATH_ENV, EFFECTIVE_CONFIG_NAME, ProviderKeyService
 from deerflow.config.model_lists import provider_stamp
 from deerflow.config.model_provider_catalog import load_providers
+from deerflow.persistence.provider_keys import ProviderKeyRow
 
 
 class CommandFault(ValueError):
@@ -59,6 +61,29 @@ def reach(provider, key):
     return sorted({r[item] for r in records if isinstance(r, dict) and isinstance(r.get(item), str) and r[item].isprintable() and 0 < len(r[item]) <= 200 and key not in r[item]})
 
 
+def _apply_saved_keys(profile, env, setting=None):
+    # A separate CLI process inherits only the deployment seeds. Reproduce
+    # startup precedence on a private copy, including unreadable overrides.
+    from app.connections.cli import _load_service
+
+    names = {p.variable for p in profile.providers if setting is None or p.variable == setting}
+    if not names:
+        return
+    service = _load_service()
+    try:
+        with service.store.transaction() as session:
+            query = select(ProviderKeyRow.variable, ProviderKeyRow.ciphertext).where(ProviderKeyRow.variable.in_(names))
+            stored = dict(session.execute(query).all())
+    finally:
+        service.close()
+    keys = ProviderKeyService(renderer=profile, repository=None, environ=env)
+    for name, value in keys.read_settings(stored).items():
+        if value:
+            env[name] = value
+        else:
+            env.pop(name, None)
+
+
 def inspect_models(options):
     profile = ProfileRenderer.from_environ(os.environ)
     if not profile:
@@ -71,11 +96,16 @@ def inspect_models(options):
         setting = options.setting
         if not setting or options.check:
             raise CommandFault("expected models reach SETTING")
-        key = os.environ.get(setting)
-        matches = {r["provider"] for r in policy["rows"] if r["setting"] == setting}
+        matches = {r["provider"] for r in policy["rows"] if r["setting"] == setting and r["available"]}
         providers = load_providers((running.get("product_pack") or {}).get("path")).providers
         stamps = {p["id"]: p["stamp"] for p in policy["providers"]}
-        if not key or not matches or any(pid not in providers or provider_stamp(providers[pid]) != stamps.get(pid) or setting not in providers[pid].key.settings for pid in matches):
+        if not matches or any(pid not in providers or provider_stamp(providers[pid]) != stamps.get(pid) or setting not in providers[pid].key.settings for pid in matches):
+            raise CommandFault("no available setting for this list")
+        env = dict(os.environ)
+        if policy["mode"] != "earlier form":
+            _apply_saved_keys(profile, env, setting)
+        key = env.get(setting)
+        if not key:
             raise CommandFault("no available setting for this list")
         return {"models": {pid: reach(providers[pid], key) for pid in sorted(matches)}}
     if options.setting:
@@ -83,7 +113,10 @@ def inspect_models(options):
     report = {"running": describe(policy)}
     if options.check:
         try:
-            candidate = profile.render(dict(os.environ, HARTMESH_MODELS_FILE=str(options.check)))
+            env = dict(os.environ, HARTMESH_MODELS_FILE=str(options.check))
+            if profile.pin_model_inputs(env):
+                _apply_saved_keys(profile, env)
+            candidate = profile.render(env)
         except RenderRefused as exc:
             raise CommandFault(str(exc)) from None
         report["candidate"] = describe(yaml.safe_load(candidate)["model_policy"])

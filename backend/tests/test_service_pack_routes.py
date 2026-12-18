@@ -328,7 +328,8 @@ def test_model_provider_candidate_and_restart(pack, sessions, capsys, monkeypatc
     after = json.loads(capsys.readouterr().out)["pack"]["model_providers"]
     assert "Harbor: tested 2025-05-10, limit recognised, picture" in after
     assert "Orchard: not tested, limit not recognised, picture" in after
-    assert sum("read by a later release" in line for line in after) == 2
+    assert "models/models.yaml: shared list present" in after
+    assert [line for line in after if "read by a later release" in line] == ["models/search: read by a later release"]
     assert "harbor" not in service.model_providers.providers
     reset_configured_service_catalog()
     restarted = build(sessions, pack)

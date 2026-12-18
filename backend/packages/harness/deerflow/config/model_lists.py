@@ -35,8 +35,25 @@ def _literal(value):
     return not isinstance(value, str) or not value.startswith("$")
 
 
+# Only associate an omitted endpoint with a known SDK default. In
+# particular, a replacement descriptor may point the same class elsewhere.
+_SDK_ADDRESSES = {
+    "langchain_anthropic:ChatAnthropic": "https://api.anthropic.com",
+    "langchain_openai:ChatOpenAI": "https://api.openai.com/v1",
+    "deerflow.models.patched_deepseek:PatchedChatDeepSeek": "https://api.deepseek.com",
+    "langchain_google_genai:ChatGoogleGenerativeAI": "https://generativelanguage.googleapis.com/v1beta",
+}
+_ADDRESS_FIELDS = {"api_base", "base_url", "openai_api_base"}
+
+
 def _infer(row, providers):
-    matches = [p for p in providers.values() if p.use == row.get("use") and ((p.address_field and row.get(p.address_field) == p.address) or (not p.address_field and not any(row.get(k) for k in ("base_url", "api_base", "openai_api_base"))))]
+    fields = row.keys() & _ADDRESS_FIELDS
+    use = row.get("use")
+    if not isinstance(use, str) or len(fields) > 1:
+        return None
+    field = next(iter(fields), None)
+    address = row[field] if field else _SDK_ADDRESSES.get(use)
+    matches = [p for p in providers.values() if p.use == use and p.address == address and (field is None or field == p.address_field)]
     return matches[0] if len(matches) == 1 else None
 
 
@@ -62,18 +79,20 @@ def _entry(raw, providers):
         raise ListFault("expected a model")
     values = dict(raw)
     ref = values.pop("api_key", None)
-    if not all(_name(values.get(k)) for k in ("name", "model")) or ("display_name" in values and not _name(values["display_name"])) or ("model_provider" in values and "display_name" not in values) or not _literal(values):
+    if not all(_name(values.get(k)) for k in ("name", "model")) or ("display_name" in values and not _name(values["display_name"])) or ("model_provider" in values and "display_name" not in values):
         raise ListFault("invalid model fields or unexpected reference")
     pid = values.get("model_provider")
     provider = providers.get(pid) if isinstance(pid, str) else _infer(values, providers) if "model_provider" not in values else None
     if provider is None:
         raise ListFault("model_provider: unknown provider")
+    if pid is None and ref is None and provider.key_field != "api_key" and "api_key" not in raw:
+        ref = values.pop(provider.key_field, None)
     if not isinstance(ref, str) or not ref.startswith("$") or ref[1:] not in provider.key.settings:
         raise ListFault("api_key: setting not permitted")
     values["model_provider"] = provider.id
-    if any(k != provider.address_field or values[k] != provider.address for k in values.keys() & {"api_base", "base_url", "openai_api_base"}):
+    if any(k != provider.address_field or values[k] != provider.address for k in values.keys() & _ADDRESS_FIELDS):
         raise ListFault("address differs from provider")
-    if provider.key_field in values:
+    if not _literal(values) or provider.key_field in values:
         raise ListFault("unexpected key field")
     row = provider.settings(values["model"], ref)
     row.update(values)

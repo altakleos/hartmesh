@@ -228,6 +228,13 @@ class ProviderKeyService:
 
     # ── applying ───────────────────────────────────────────────────────────
 
+    def read_settings(self, ciphertexts: Mapping[str, str]) -> dict[str, str | None]:
+        """Resolve the startup values for inspection without installing or rewrapping keys."""
+        return self._effective(self._read_settings(ciphertexts))
+
+    def _read_settings(self, ciphertexts: Mapping[str, str]) -> dict[str, _Reading]:
+        return {name: self._read(name, ciphertext) for name, ciphertext in ciphertexts.items() if name in self._seed}
+
     def _effective(self, readings: Mapping[str, _Reading]) -> dict[str, str | None]:
         """Each catalog variable's value: the stored key, nothing for an unreadable one, else the seed."""
         values: dict[str, str | None] = {}
@@ -308,8 +315,7 @@ class ProviderKeyService:
                     )
                 self._discard_effective()
                 return False
-            known = {provider.variable for provider in self._renderer.providers}
-            readings = {variable: self._read(variable, row.ciphertext) for variable, row in stored.items() if variable in known}
+            readings = self._read_settings({variable: row.ciphertext for variable, row in stored.items()})
             if not readings:
                 self._discard_effective()
                 return False

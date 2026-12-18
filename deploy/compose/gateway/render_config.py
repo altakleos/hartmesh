@@ -1246,8 +1246,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"render_config: refusing to render: {exc}", file=sys.stderr)
         return 1
     providers = ", ".join(sorted({fragment.env for fragment in included})) or "none"
-    source = f"operator file {os.environ[MODELS_ENV].strip()}" if os.environ.get(MODELS_ENV, "").strip() else "bundled catalog"
     document = yaml.safe_load(rendered)
+    policy = document["model_policy"]
+    if policy["mode"] == "bundle":
+        source = "bundled catalog"
+    elif policy["mode"] == "earlier form":
+        source = f"operator file {os.environ[MODELS_ENV].strip()}"
+    else:
+        source = "layered lists" if policy["customer"] else "shared list"
     budget = document["sandbox"]["ready_timeout"]
     slot_wait = document["sandbox"]["capacity_wait_timeout"]
     bundle_line, bundle_problems = bundle_report(document)

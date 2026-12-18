@@ -1,14 +1,23 @@
 """Deployment lists resolve identically for startup and operator inspection."""
 
+import json
+import os
 import shutil
+from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
 import yaml
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 from test_compose_operator_models import PROFILE, _base_environ
 
 from app.connections import cli
+from app.connections.store import ConnectionStore
+from app.gateway.provider_keys.cipher import WRAPPING_KEY_ENV, ProviderKeyCipher
 from app.gateway.provider_keys.profile import ProfileRenderer, RenderRefused
+from deerflow.persistence.provider_keys import ProviderKeyRow
 
 
 def row(name, **kwargs):
@@ -16,7 +25,17 @@ def row(name, **kwargs):
 
 
 @pytest.fixture
-def site(tmp_path, monkeypatch):
+def key_store(tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite:///{tmp_path / 'deerflow.db'}")
+    ProviderKeyRow.__table__.create(engine)
+    store = ConnectionStore(sessionmaker(engine), None, None)
+    monkeypatch.setattr(cli, "_load_service", lambda: SimpleNamespace(store=store, close=engine.dispose))
+    yield store
+    engine.dispose()
+
+
+@pytest.fixture
+def site(tmp_path, monkeypatch, key_store):
     root = tmp_path / "bundle"
     for d in ("gateway", "providers", "examples/product"):
         shutil.copytree(PROFILE / d, root / d)
@@ -109,7 +128,6 @@ def test_empty_default_and_legacy_file(site, monkeypatch, capsys):
     shared.write_text(yaml.safe_dump({"format": 2, "models": [row("blue"), row("gray", api_key="$ORCHARD_ACCESS_KEY", model_provider="orchard")], "default": "gray"}))
     doc = yaml.safe_load(renderer.render(env))
     assert [r["name"] for r in doc["models"]] == ["blue"]
-    from pathlib import Path
 
     config = Path(env["DEER_FLOW_CONFIG_PATH"])
     config.write_text(renderer.render(env))
@@ -173,3 +191,83 @@ def test_bundle_rows_keep_their_settings(site):
     active = yaml.safe_load(renderer.render({**env, **keys}))["models"]
     assert active == expected
     assert all(row["model_provider"] for row in active)
+
+
+@pytest.mark.parametrize("seed,readable", [(None, True), ("seed-value", True), ("seed-value", False)])
+def test_command_uses_stored_settings_without_applying_them(site, key_store, monkeypatch, capsys, seed, readable):
+    renderer, shared, candidate, env = site
+    name = "OPENAI_API_KEY"
+    secret = "a" * 40
+    saved = "saved-value"
+    monkeypatch.setenv(WRAPPING_KEY_ENV, secret)
+    if seed:
+        monkeypatch.setenv(name, seed)
+    else:
+        monkeypatch.delenv(name, raising=False)
+    with key_store.transaction(write=True) as db:
+        db.add(ProviderKeyRow(variable=name, ciphertext=ProviderKeyCipher(secret if readable else "b" * 40).wrap(name, saved), changed_by="operator"))
+    data = {"format": 2, "models": [row("model", model_provider="openai", api_key="$OPENAI_API_KEY")]}
+    shared.write_text(yaml.safe_dump(data))
+    candidate.write_text("format: 2\n")
+    path = Path(env["DEER_FLOW_CONFIG_PATH"])
+    path.write_text(renderer.render(dict(env, OPENAI_API_KEY=saved if readable else "")))
+    headers = []
+
+    def send(self, request, **kwargs):
+        headers.append(request.headers["Authorization"])
+        return httpx.Response(200, json={"data": [{"id": "sample"}, {"id": saved}]}, request=request)
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+    assert cli.main(["models", "--check", str(candidate)]) == 0
+    out = capsys.readouterr().out
+    result = json.loads(out)
+    assert result["candidate"][1] == result["running"][1] == ("default: model" if readable else "default: none")
+    assert cli.main(["models", "reach", name]) == (0 if readable else 1)
+    assert headers == (["Bearer " + saved] if readable else [])
+    out += capsys.readouterr().out
+    assert saved not in out and "seed-value" not in out
+    assert os.environ.get(name) == seed
+    if seed:
+        legacy = {"models": [{"name": "plain", "model": "plain", "use": "langchain_openai:ChatOpenAI", "api_key": "$OPENAI_API_KEY"}]}
+        candidate.write_text(yaml.safe_dump(legacy))
+        path.write_text(renderer.render(dict(env, OPENAI_API_KEY=seed, HARTMESH_MODELS_FILE=str(candidate))))
+        assert cli.main(["models", "reach", name]) == 0
+        assert headers[-1] == "Bearer " + seed
+
+
+def test_native_sdk_address_on_migration(site, monkeypatch, capsys):
+    renderer, shared, candidate, env = site
+    legacy = {"name": "plain", "display_name": "Plain", "model": "plain", "use": "langchain_anthropic:ChatAnthropic", "api_key": "$ANTHROPIC_API_KEY"}
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "synthetic")
+    candidate.write_text(yaml.safe_dump({"models": [legacy]}))
+    env = dict(env, HARTMESH_MODELS_FILE=str(candidate), ANTHROPIC_API_KEY="synthetic")
+    assert yaml.safe_load(renderer.render(env))["models"] == [dict(legacy, model_provider="anthropic")]
+    candidate.write_text("format: 2\n" + candidate.read_text())
+    assert cli.main(["models", "--check", str(candidate)]) == 0
+    preview = json.loads(capsys.readouterr().out)["candidate"]
+    assert any("blue" in line for line in preview) and any("plain" in line for line in preview)
+    candidate.write_text(yaml.safe_dump({"format": 2, "models": [dict(legacy, base_url="https://other.example.com")]}))
+    with pytest.raises(RenderRefused, match="unknown provider"):
+        renderer.render(env)
+
+
+def test_preview_from_separate_process(site, key_store, tmp_path):
+    import subprocess
+    import sys
+
+    renderer, shared, candidate, env = site
+    secret = "x" * 40
+    with key_store.transaction(write=True) as db:
+        db.add(ProviderKeyRow(variable="OPENAI_API_KEY", ciphertext=ProviderKeyCipher(secret).wrap("OPENAI_API_KEY", "local-test-value"), changed_by="operator"))
+    shared.write_text(yaml.safe_dump({"format": 2, "models": [row("unique", model_provider="openai", api_key="$OPENAI_API_KEY")]}))
+    candidate.write_text("format: 2\n")
+    config = yaml.safe_load(renderer.render(env))
+    config["database"] = {"backend": "sqlite", "sqlite_dir": str(tmp_path)}
+    Path(env["DEER_FLOW_CONFIG_PATH"]).write_text(yaml.safe_dump(config))
+    process_env = dict(os.environ, **env)
+    process_env[WRAPPING_KEY_ENV] = secret
+    process_env.pop("OPENAI_API_KEY", None)
+    process = subprocess.run([sys.executable, "-m", "app.connections.cli", "models", "--check", str(candidate)], text=True, capture_output=True, env=process_env, timeout=60)
+    assert process.returncode == 0, process
+    assert "default: unique" in json.loads(process.stdout)["candidate"]
+    assert "local-test-value" not in process.stdout + process.stderr
