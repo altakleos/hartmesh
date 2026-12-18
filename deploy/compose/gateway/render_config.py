@@ -1020,13 +1020,6 @@ def render(
             if problem is not None:
                 raise RenderError(f"{where} field `use` {problem}")
 
-    if operator_models is not None:
-        names = {model["name"] for model in operator_models}
-        for index, model in enumerate(operator_models):
-            for fallback in model.get("fallbacks", []):
-                if fallback.strip() not in names:
-                    raise RenderError(f"operator models[{index}].fallbacks names an unknown model {fallback.strip()!r}")
-
     collisions: dict[str, list[tuple[str, int]]] = {}
     for entry, source, index, _ in sourced:
         collisions.setdefault(str(entry.get("name")), []).append((source, index))
@@ -1164,6 +1157,19 @@ def render(
     referenced: set[str] = set()
     # About is literal text even if its Markdown begins with a dollar sign.
     _references({**document, "ui": {key: value for key, value in ui.items() if key != "about_markdown"}}, referenced)
+    if operator_models is not None:
+        names = {model["name"] for model in operator_models}
+        # A typo can repeat a credential. Check literals first (above), then
+        # avoid including referenced values or key-like strings in the log.
+        protected = {value for key, value in environ.items() if value and (key in referenced or _is_credential_field(key))}
+        for index, model in enumerate(operator_models):
+            for position, raw_name in enumerate(model.get("fallbacks", [])):
+                name = raw_name.strip()
+                if name not in names:
+                    message = f"operator models[{index}].fallbacks[{position}] names an unknown model"
+                    if name.isprintable() and not name.lower().startswith(("sk-", "bearer ", "$")) and not any(value in name for value in protected):
+                        message += f" {name!r}"
+                    raise RenderError(message)
     missing = sorted(name for name in referenced if not _present(environ, name))
     if missing:
         raise RenderError(f"rendered config references unset environment variables: {missing}")

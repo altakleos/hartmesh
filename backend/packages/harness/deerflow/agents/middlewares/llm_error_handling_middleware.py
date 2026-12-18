@@ -1164,7 +1164,7 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
                     continue
                 try:
                     await self._aemit_fallback_event(request, fallback_name, "circuit_open", from_model=failed_model)
-                except GraphBubbleUp:
+                except (GraphBubbleUp, asyncio.CancelledError):
                     self._release_half_open_probe(circuit_key, admission=admission)
                     raise
                 break

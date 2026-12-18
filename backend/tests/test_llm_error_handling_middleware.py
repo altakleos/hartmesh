@@ -3913,3 +3913,22 @@ def test_graph_fallback_after_retries_with_a_smaller_window(monkeypatch, caplog,
     result = agent.invoke({"messages": [HumanMessage(content="hello again")]}, context=context.copy())
     assert result["messages"][-1].content == "recovered"
     assert len(calls) == 3
+
+
+def test_cancelled_switch_releases_the_backups_half_open_probe(monkeypatch):
+    from deerflow.agents.middlewares.llm_error_handling_middleware import _CircuitBreakerState
+
+    middleware = _fallback_middleware("backup")
+    middleware._circuit_state = "open"
+    middleware._circuit_open_until = middleware._circuit_clock() + 60
+    backup = _CircuitBreakerState(state="open", open_until=0)
+    middleware._circuit_breakers["backup"] = backup
+
+    async def cancel(*args, **kwargs):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(middleware, "_aemit_fallback_event", cancel)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(middleware.awrap_model_call(_FallbackRequest(model=_FallbackModel("primary")), cancel))
+    assert backup.state == "half_open"
+    assert not backup.probe_in_flight

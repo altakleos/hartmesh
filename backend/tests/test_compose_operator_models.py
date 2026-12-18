@@ -864,3 +864,13 @@ def test_invalid_operator_fallbacks_stop_rendering(render_config, catalog, tmp_p
     assert "fallbacks" in message
     if chain == ["missing-model"]:
         assert "missing-model" in message and "models[0]" in message
+
+
+@pytest.mark.parametrize("api_key", ["private-value", "$ACME_API_KEY"])
+def test_missing_fallback_never_echoes_a_credential(render_config, catalog, tmp_path, api_key):
+    primary = dict(ACME_CHAT, api_key=api_key, fallbacks=["private-value"])
+    path = _write_models(tmp_path, _operator_document(primary))
+    with pytest.raises(render_config.RenderError) as error:
+        _render(render_config, catalog, _base_environ(ACME_API_KEY="private-value" if api_key.startswith("$") else "other", HARTMESH_MODELS_FILE=str(path)))
+    assert "private-value" not in str(error.value)
+    assert "models[0]" in str(error.value)

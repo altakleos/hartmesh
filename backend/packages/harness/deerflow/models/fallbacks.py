@@ -43,8 +43,8 @@ logger = logging.getLogger(__name__)
 # Credential-shaped profile fields, as suffixes. Deliberately not the sandbox
 # ``*TOKEN*`` glob: it also matches ``max_tokens`` and ``max_completion_tokens``,
 # which are behaviour-affecting settings and belong in the policy hash.
-_CREDENTIAL_FIELD_SUFFIXES = ("_key", "_secret", "_password", "_token", "_credential", "_credentials")
-_CREDENTIAL_FIELD_NAMES = frozenset({"apikey", "secret", "password", "credential", "credentials", "dsn"})
+_CREDENTIAL_FIELD_SUFFIXES = ("_authorization", "_apikey", "_key", "_secret", "_password", "_token", "_credential", "_credentials")
+_CREDENTIAL_FIELD_NAMES = frozenset({"key", "token", "authorization", "apikey", "secret", "password", "credential", "credentials", "dsn"})
 
 
 @dataclass(frozen=True)
@@ -107,16 +107,23 @@ def _authorized_fallback_names(
             logger.warning(
                 "Authorization provider failed while checking fallback model '%s'; skipping.",
                 name,
-                exc_info=True,
             )
     return allowed
 
 
 def _is_credential_field_name(name: str) -> bool:
-    lowered = name.strip().casefold()
+    lowered = name.strip().casefold().replace("-", "_")
     if lowered in _CREDENTIAL_FIELD_NAMES:
         return True
     return lowered.endswith(_CREDENTIAL_FIELD_SUFFIXES)
+
+
+def _without_credentials(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {key: _without_credentials(item) for key, item in value.items() if not _is_credential_field_name(str(key))}
+    if isinstance(value, list):
+        return [_without_credentials(item) for item in value]
+    return value
 
 
 def _fallback_policy(config: Any) -> Mapping[str, Any]:
@@ -132,17 +139,17 @@ def _fallback_policy(config: Any) -> Mapping[str, Any]:
     try:
         dumped = config.model_dump(mode="json")
     except Exception:
-        logger.debug("Could not dump fallback model config for the release policy", exc_info=True)
+        logger.debug("Could not dump fallback model config for the release policy")
         dumped = None
     settings_hash: str | None = None
     if isinstance(dumped, Mapping):
-        settings = {key: value for key, value in dumped.items() if key not in _MODEL_METADATA_FIELDS and not _is_credential_field_name(str(key))}
+        settings = _without_credentials({key: value for key, value in dumped.items() if key not in _MODEL_METADATA_FIELDS})
         try:
             from deerflow_extension_api import canonical_hash
 
             settings_hash = canonical_hash(settings)
         except Exception:
-            logger.debug("Could not hash fallback model settings for the release policy", exc_info=True)
+            logger.debug("Could not hash fallback model settings for the release policy")
     return {"provider": provider, "model": model, "settings_hash": settings_hash}
 
 
@@ -206,7 +213,6 @@ def resolve_model_fallbacks(
                 "Could not build fallback model '%s' for primary '%s'; skipping it.",
                 name,
                 model_name,
-                exc_info=True,
             )
             continue
         window = getattr(config, "context_window", None)

@@ -90,6 +90,8 @@ vision selection and regression tests. This port advances neither the
 checkpoint nor the inventory. The Compose renderer additionally checks
 cross-references. Preserve endpoint restrictions, key selection and session
 checks. Profiles without a chain retain their existing policy fingerprints.
+Keep credentials out of diagnostics and nested policy settings, and release
+a half-open probe if cancellation interrupts the switch event.
 
 When `d127ddb79` arrives, reconcile the context guard with the switch in
 both call paths. Apply the backup window at rebinding and on subsequent

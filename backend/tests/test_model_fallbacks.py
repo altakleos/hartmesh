@@ -240,3 +240,30 @@ def test_subagent_builder_names_the_primary_and_carries_the_chain() -> None:
     errors = next(middleware for middleware in middlewares if isinstance(middleware, LLMErrorHandlingMiddleware))
     assert errors.fallback_models == (fallback,)
     assert errors.primary_model_name == "primary"
+
+
+def test_model_parameters_exclude_unresolved_names():
+    from deerflow.agents.assembly_descriptor import _model_parameters
+
+    plain = _model_parameters(_model("primary"))
+    assert "fallbacks" not in plain
+    assert _model_parameters(_model("primary", fallbacks=["not-authorized"])) == plain
+
+
+def test_nested_credentials_do_not_change_the_policy_hash():
+    def fingerprint(value):
+        model = ModelConfig(name="backup", use="langchain_openai:ChatOpenAI", model="backup", token=value, default_headers={"Authorization": value, "X-Api-Key": value}, extra_body={"items": [{"key": value}]})
+        return fallbacks_module._fallback_policy(model)["settings_hash"]
+
+    assert fingerprint("first") is not None
+    assert fingerprint("first") == fingerprint("rotated")
+
+
+def test_construction_warning_does_not_repeat_provider_inputs(monkeypatch, caplog):
+    def fail(**kwargs):
+        raise ValueError("private-value")
+
+    monkeypatch.setattr(fallbacks_module, "create_chat_model", fail)
+    config = _app_config(_model("primary", fallbacks=["backup"]), _model("backup"))
+    assert resolve_model_fallbacks("primary", app_config=config) == ()
+    assert "backup" in caplog.text and "private-value" not in caplog.text
