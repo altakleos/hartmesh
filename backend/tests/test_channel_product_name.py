@@ -45,3 +45,17 @@ def test_the_binding_replies_name_no_product() -> None:
         assert "DeerFlow" not in message
     assert "Settings" in manager.BOUND_IDENTITY_REQUIRED_MESSAGE
     assert "administrator" in manager.BOUND_IDENTITY_UNAVAILABLE_MESSAGE
+
+
+def test_pack_name_reaches_channels_before_legacy_settings(monkeypatch, tmp_path):
+    from app.telegram_bots.supervisor import TelegramSupervisor
+    from deerflow.config.app_config import AppConfig
+
+    root = tmp_path / "identity"
+    root.mkdir()
+    (root / "identity.json").write_text('{"format":1,"product":{"name":"Example Assist"}}')
+    monkeypatch.setenv("HARTMESH_PRODUCT_NAME", "Old")
+    monkeypatch.setenv("HARTMESH_PRODUCT_PAYLOAD", "/missing")
+    config = AppConfig(sandbox={"use": "deerflow.sandbox.local:LocalSandboxProvider"}, product_pack={"path": str(tmp_path)})
+    assert _started_config(monkeypatch, config)["product_name"] == "Example Assist"
+    assert TelegramSupervisor.product_name.fget(SimpleNamespace(_app_config=config)) == "Example Assist"

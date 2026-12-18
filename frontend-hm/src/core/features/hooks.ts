@@ -4,6 +4,7 @@ import { useContext, useEffect } from "react";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US-base";
+import { useProductIdentity } from "@/core/product/context";
 import { providerForReader } from "@/core/product/provider-display";
 
 import {
@@ -48,7 +49,11 @@ export function useFeatures<T>(
 
 /** Support details belong to the current account and role. */
 export function useBranding(options?: { enabled?: boolean }) {
-  const { data } = useFeatures(selectBranding, options);
+  const installed = useProductIdentity()?.mode === "pack";
+  const { data } = useFeatures(
+    (features) => selectBranding(features, installed),
+    options,
+  );
   const { user } = useAuth();
   const t = useContext(I18nContext)?.t ?? enUS;
   return {

@@ -456,7 +456,10 @@ export function validateProviderSupportURL(value: unknown): string | null {
   }
 }
 
-export function selectBranding(features: FeaturesResponse): Branding {
+export function selectBranding(
+  features: FeaturesResponse,
+  installed = false,
+): Branding {
   const provider = features.branding?.provider;
   const providerName =
     typeof provider?.display_name === "string"
@@ -466,7 +469,11 @@ export function selectBranding(features: FeaturesResponse): Branding {
     providerName:
       providerName &&
       Array.from(providerName).length <= 80 &&
-      !/[\p{Cc}\p{Cf}]/u.test(providerName)
+      !(
+        installed
+          ? /[\p{Cc}\p{Cs}\u2028-\u202e\u2066-\u2069\u200b\u200e\u200f\ufeff]/u
+          : /[\p{Cc}\p{Cf}]/u
+      ).test(providerName)
         ? providerName
         : null,
     supportURL: validateProviderSupportURL(provider?.support_url),

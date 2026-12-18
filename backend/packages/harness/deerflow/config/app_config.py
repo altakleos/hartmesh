@@ -578,7 +578,7 @@ class AppConfig(BaseModel):
             return cls._from_yaml_text(f.read(), resolved_path)
 
     @classmethod
-    def _from_yaml_text(cls, text: str, resolved_path: Path, extensions: ExtensionsConfig | None = None) -> Self:
+    def _from_yaml_text(cls, text: str, resolved_path: Path, extensions: ExtensionsConfig | None = None, startup_pack: ProductPackConfig | None = None) -> Self:
         """Build the config from already-read YAML *text* of *resolved_path*.
 
         Split out of :meth:`from_file` so the process-wide cache can parse the
@@ -587,6 +587,10 @@ class AppConfig(BaseModel):
         ``extensions_config.json`` to merge; when omitted the file is read.
         """
         config_data = yaml.safe_load(text) or {}
+
+        # A file reload can update other settings but cannot switch the installed catalogue.
+        if startup_pack is not None:
+            config_data["product_pack"] = startup_pack.model_dump()
 
         # Check config version before processing
         cls._check_config_version(config_data, resolved_path)
@@ -890,7 +894,8 @@ def _load_and_cache_app_config(config_path: str | None = None, *, extensions_sou
     if extensions_source is None:
         extensions_source = get_extensions_config()
     raw, signature = _read_config_with_signature(resolved_path)
-    config = AppConfig._from_yaml_text(raw.decode("utf-8"), resolved_path, extensions_source)
+    startup_pack = getattr(_app_config, "product_pack", None) if _app_config is not None and not _app_config_is_custom and _app_config_path == resolved_path else None
+    config = AppConfig._from_yaml_text(raw.decode("utf-8"), resolved_path, extensions_source, startup_pack)
     _app_config = config
     _app_config_path = resolved_path
     _app_config_mtime = signature[0]

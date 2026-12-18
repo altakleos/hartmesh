@@ -8,10 +8,17 @@ from PIL import Image
 
 from deerflow.config.app_config import AppConfig
 from deerflow.config.identity_pack import read_identity
-from deerflow.config.product_identity import identity_for
+from deerflow.config.product_identity import identity_for, mounted_identity
 from deerflow.config.ui_config import product_name
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "deploy/compose/examples/product"
+
+
+@pytest.fixture(autouse=True)
+def fresh_payload():
+    mounted_identity.cache_clear()
+    yield
+    mounted_identity.cache_clear()
 
 
 @pytest.fixture
@@ -165,3 +172,36 @@ def test_pack_can_omit_provider_and_about(pack):
     c = AppConfig(sandbox={"use": "deerflow.sandbox.local:LocalSandboxProvider"}, product_pack={"path": str(pack)}, tenant_bundle={"path": str(pack)}, ui={"about_markdown": "Earlier text"})
     assert support_name(c) == "Earlier provider" and c.ui.about_markdown == "Earlier text"
     assert not any(read_identity(pack).pictures.values())
+
+
+def test_file_as_pack_root_does_not_relax_old_rules(pack, monkeypatch):
+    monkeypatch.setenv("HARTMESH_PRODUCT_PAYLOAD", "/missing")
+    with pytest.raises(ValueError, match="payload"):
+        AppConfig(sandbox={"use": "deerflow.sandbox.local:LocalSandboxProvider"}, product_pack={"path": str(pack / "pack.json")})
+
+
+def test_malformed_old_provider(pack):
+    from deerflow.config.tenant_bundle import load_tenant_bundle
+
+    (pack / "provider.json").write_text(json.dumps({"display_name": "a\ud800", "support_url": "https://example.com/\ud800"}))
+    data = load_tenant_bundle(pack)
+    assert data.provider_name is None and data.support_url is None
+
+
+def test_gateway_reload_holds_pack_path(pack, tmp_path, monkeypatch):
+    from deerflow.config.app_config import get_app_config, reload_app_config, reset_app_config
+
+    path = tmp_path / "config.yaml"
+
+    def change(folder):
+        path.write_text(f"sandbox:\n  use: deerflow.sandbox.local:LocalSandboxProvider\nproduct_pack:\n  path: {folder}\nui:\n  product_name: $ABSENT_NAME\n")
+
+    change(pack)
+    monkeypatch.setenv("HARTMESH_PRODUCT_PAYLOAD", "/missing")
+    reset_app_config()
+    try:
+        assert product_name(reload_app_config(str(path))) == "Example Assist"
+        change(tmp_path / "elsewhere")
+        assert product_name(get_app_config()) == "Example Assist"
+    finally:
+        reset_app_config()

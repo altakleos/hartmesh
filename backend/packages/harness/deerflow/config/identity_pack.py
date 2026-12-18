@@ -109,7 +109,7 @@ class Identity:
                 self.problems.append("about.md: expected a regular UTF-8 file within size limits")
         self.problems.extend("identity/: unused file" for _ in unused)
 
-    def report(self, today=None, tenant=None, *, new_name=False, environ=None):
+    def report(self, today=None, tenant=None, *, new_name=False, environ=None, startup=False):
         if not self.present:
             return ["identity: absent"], False
         if not self.name:
@@ -118,7 +118,9 @@ class Identity:
         support = "no provider" if not self.provider else ("provider with link" if self.provider["support_url"] else "provider")
         about = '"About"' if self.about is not None else 'no "About"'
         lines = [f"identity: format 1, sha256 {self.digest}; {', '.join(items)}; {support}; {about}; {len(self.problems)} problems", *self.problems, f"the product will be called: {self.name}"]
-        if not plain(today):
+        if startup:
+            lines.pop()  # Only the operator check prints names.
+        elif not plain(today):
             lines.append("the name people see today was not given")
         elif today != self.name:
             lines.append(f'the name changes: people see "{today}" today')
@@ -141,6 +143,8 @@ def read_identity(root):
         return Identity()
     result = Identity(present=True)
     try:
+        if not Path(root).is_dir():
+            return Identity()
         path = Path(root) / "identity"
         try:
             fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK)

@@ -1087,8 +1087,12 @@ def render(
     ui = dict(_mapping(document.get("ui", {}), "template `ui`"))
     from deerflow.config.identity_pack import read_identity, plain
 
-    section = document.get("product_pack")
-    identity = read_identity(section.get("path") if isinstance(section, Mapping) else None)
+    def configured_path(key):
+        section = document.get(key)
+        path = section.get("path") if isinstance(section, Mapping) else None
+        return environ.get(path[1:]) if isinstance(path, str) and path.startswith("$") else path
+
+    identity = read_identity(configured_path("product_pack"))
     if identity.present:
         if "product_name" in ui:
             ui.pop("product_name")
@@ -1098,8 +1102,7 @@ def render(
             environ = {**environ, PRODUCT_NAME_ENV: ""}
             old = ""
             print("HARTMESH_PRODUCT_NAME: invalid setting ignored", file=sys.stderr)
-        tenant = document.get("tenant_bundle")
-        for line in identity.report(old if plain(old) else "HartMesh", tenant.get("path") if isinstance(tenant, Mapping) else None, environ=environ)[0]:
+        for line in identity.report(tenant=configured_path("tenant_bundle"), environ=environ, startup=True)[0]:
             print(line, file=sys.stderr)
     if "product_name" in ui:
         raise RenderError(f"template `ui.product_name` must be absent; {PRODUCT_NAME_ENV} names the product")

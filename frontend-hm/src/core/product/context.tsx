@@ -93,7 +93,7 @@ export function ProductLogo({ panel = false }: { panel?: boolean }) {
         data-brand={ground}
         data-variant={alternate ? "normal" : "single"}
         alt={alt}
-        className={size}
+        className={identity.mode === "configured" ? size + " bg-white" : size}
         src={identity.product.logo}
         width={panel ? 24 : 64}
         height={panel ? 24 : 64}
