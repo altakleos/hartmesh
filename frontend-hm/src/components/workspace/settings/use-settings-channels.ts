@@ -83,6 +83,15 @@ export function useSettingsChannels(onPage: boolean, app?: string) {
     if (selectedProvider || previous.current?.provider !== selected)
       previous.current = selectedProvider;
   }, [selectedProvider, selected]);
+  // Either read may complete first. Keep the same page until both settle.
+  if (
+    selected &&
+    selected !== "telegram" &&
+    previous.current?.provider === selected &&
+    previous.current.running !== undefined
+  )
+    shared = true;
+  if (app && app !== "telegram" && catalog.error) shared = true;
   for (const [id, group] of groups) {
     if (
       !group.provider &&
@@ -133,6 +142,7 @@ export function useSettingsChannels(onPage: boolean, app?: string) {
   }
   const telegramOnly =
     telegramKnown &&
+    !(app && app !== "telegram" && catalog.error) &&
     !Array.from(groups).some(
       ([id, group]) => !group.hidden && id !== "telegram",
     );

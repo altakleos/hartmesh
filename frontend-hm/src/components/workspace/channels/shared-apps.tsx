@@ -1,6 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
-import { useContext, useState, type ReactNode } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useContext,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -119,10 +125,20 @@ function Apps({
       : say("None set up", "尚未设置");
   const panel =
     "bg-card divide-border divide-y overflow-hidden rounded-xl border";
+  const alive = useRef(false);
+  const latest = useRef(tickets);
+  useLayoutEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
   function change(ticket?: Ticket) {
-    const next = { ...tickets };
+    if (!alive.current) return;
+    const next = { ...latest.current };
     if (ticket) next[key] = ticket;
     else delete next[key];
+    latest.current = next;
     storeTickets(owner, next);
     setTickets(next);
   }
@@ -142,7 +158,7 @@ function Apps({
       )}
       {loading && !groups.size ? (
         <p role="status">{common.loading}</p>
-      ) : group && provider && first !== "telegram" ? (
+      ) : group && provider && key !== "telegram" ? (
         <>
           <div className="flex items-center gap-3">
             <ServiceTile
@@ -198,10 +214,15 @@ function Apps({
       ) : (
         <>
           <p>
-            {say(
-              `Write to ${product} from an app you already use. It answers only the accounts you connect.`,
-              `在常用应用中向 ${product} 发送消息。它只回复你连接的账号。`,
-            )}
+            {entries.some((p) => p.requires_connection === false)
+              ? say(
+                  `Write to ${product} from an app you already use.`,
+                  `在常用应用中向 ${product} 发送消息。`,
+                )
+              : say(
+                  `Write to ${product} from an app you already use. It answers only the accounts you connect.`,
+                  `在常用应用中向 ${product} 发送消息。它只回复你连接的账号。`,
+                )}
           </p>
           <div className={panel}>
             {[

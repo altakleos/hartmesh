@@ -112,6 +112,10 @@ export function RemoveLink({
               ),
             },
         );
+    }
+    if (
+      client.getQueryState(channelConnectionsQueryKey)?.status !== "success"
+    ) {
       client.setQueryData<ChannelConnection[]>(
         channelConnectionsQueryKey,
         (old) =>

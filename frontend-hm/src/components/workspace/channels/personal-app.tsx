@@ -260,6 +260,21 @@ export function PersonalApp({
     </span>
   );
   const success = result && <></>;
+  const expiryNotice = expired && (
+    <div className="bg-warn-bg rounded-xl p-3">
+      <span aria-hidden="true">
+        {say("This code has run out.", "验证码已过期。")}
+      </span>
+      {expired === "empty" && (
+        <p>
+          {say(
+            "A code works for 10 minutes. Nothing was connected.",
+            "验证码有效期为 10 分钟。未连接任何账号。",
+          )}
+        </p>
+      )}
+    </div>
+  );
   if (connecting && !stopped) {
     const text = (ticket?.group ? "/connect " : "connect ") + ticket?.code;
     if (ticket && !currentCode)
@@ -361,21 +376,7 @@ export function PersonalApp({
             </>
           ) : (
             <>
-              {expired && (
-                <div className="bg-warn-bg rounded-xl p-3">
-                  <span aria-hidden="true">
-                    {say("This code has run out.", "验证码已过期。")}
-                  </span>
-                  {expired === "empty" && (
-                    <p>
-                      {say(
-                        "A code works for 10 minutes. Nothing was connected.",
-                        "验证码有效期为 10 分钟。未连接任何账号。",
-                      )}
-                    </p>
-                  )}
-                </div>
-              )}
+              {expiryNotice}
               {action}
             </>
           ))}
@@ -396,6 +397,7 @@ export function PersonalApp({
     <>
       {live}
       {success}
+      {expiryNotice}
       {stopped && problem && (
         <p role="alert">
           {problem}{" "}
