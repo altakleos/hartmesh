@@ -5632,6 +5632,8 @@ tasks are failing, and run history links to conversations that started.
 Scheduled-task actions explain why they could not complete and what to do next.
 When an edit is refused, the form keeps the values you entered.
 
+On Chats, choose **More** beside a conversation to rename or delete it. If the options cannot load, your results stay in place. Choose **More** to try again.
+
 Chats marks conversations a scheduled task started and conversations where
 a task keeps answering. Task-created conversations stay out of Recent chats
 unless you pin them. You can still find them in Chats or the task history.

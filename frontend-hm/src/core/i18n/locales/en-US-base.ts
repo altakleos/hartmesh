@@ -2767,6 +2767,7 @@ export function createEnUS(product: string): Translations {
       yesterday: "Yesterday",
       scheduledStart: "Started by a scheduled task",
       scheduledAnswers: "A scheduled task answers here",
+      optionsFailed: "Couldn’t open the chat options. Try again.",
       moreForChat: (title) => "More for " + title,
       renameChatTitle: "Rename this chat",
       chatName: "Name",

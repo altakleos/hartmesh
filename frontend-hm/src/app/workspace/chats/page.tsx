@@ -12,6 +12,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -52,11 +53,10 @@ import {
   titleOfThread,
 } from "@/core/threads/utils";
 
-const ChatListOptions = lazy(() =>
-  import("@/components/workspace/chat-list-options").then((module) => ({
-    default: module.ChatListOptions,
-  })),
-);
+const loadOptions = () =>
+  import("@/components/workspace/chat-list-options").then(
+    ({ ChatListOptions }) => ChatListOptions,
+  );
 
 const ConversationTitleResults = lazy(() =>
   import("@/components/workspace/conversation-title-results").then(
@@ -162,7 +162,20 @@ function ChatList({
       ),
     [snapshots.data, snapshots.isSuccess],
   );
-  const [selected, setSelected] = useState<ChatListEntry | null>(null);
+  // Start with the list. Rendering a Suspense fallback on the press delays
+  // the dialog and its history entry even when the script is cached.
+  const options = useRef<ReturnType<typeof loadOptions> | null>(null);
+  const [selected, setSelected] = useState<{
+    entry: ChatListEntry;
+    Sheet: Awaited<ReturnType<typeof loadOptions>>;
+  } | null>(null);
+  useEffect(() => {
+    if (staticDemo) return;
+    const pending = (options.current ??= loadOptions());
+    void pending.catch(() => {
+      if (options.current === pending) options.current = null;
+    });
+  }, [staticDemo]);
   const opener = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -181,7 +194,20 @@ function ChatList({
         "[data-chat-row-link]",
       ) ??
       null;
-    setSelected(entry);
+    const pending = (options.current ??= loadOptions());
+    void pending.then(
+      (Sheet) => {
+        if (control.isConnected && opener.current === control) {
+          setSelected({ entry, Sheet });
+        }
+      },
+      () => {
+        if (options.current === pending) options.current = null;
+        if (!control.isConnected || opener.current !== control) return;
+        toast.error(t.chats.optionsFailed);
+        control.focus({ preventScroll: true });
+      },
+    );
   };
   const focusAfterDelete = () => {
     const candidate = nextRow.current;
@@ -422,17 +448,15 @@ function ChatList({
         </ScrollArea>
       </ChatListNavigation.Provider>
       {selected && (
-        <Suspense fallback={null}>
-          <ChatListOptions
-            entry={{
-              ...selected,
-              hasSharedCopy: sharedChatIds.has(selected.id),
-            }}
-            opener={opener}
-            close={() => setSelected(null)}
-            focusAfterDelete={focusAfterDelete}
-          />
-        </Suspense>
+        <selected.Sheet
+          entry={{
+            ...selected.entry,
+            hasSharedCopy: sharedChatIds.has(selected.entry.id),
+          }}
+          opener={opener}
+          close={() => setSelected(null)}
+          focusAfterDelete={focusAfterDelete}
+        />
       )}
     </WorkspaceContainer>
   );
