@@ -125,13 +125,12 @@ for (const zh of [false, true]) {
     s.confirmed = true;
     await page.reload();
     await expect(
-      panel
-        .getByRole("status")
-        .filter({
-          hasText: zh ? "已连接：Morgan Lee。" : "Connected: Morgan Lee.",
-        }),
+      panel.getByRole("status").filter({
+        hasText: zh ? "已连接：Morgan Lee。" : "Connected: Morgan Lee.",
+      }),
     ).toBeVisible();
     const oldDocument = await page.evaluate(() => performance.timeOrigin);
+    const restored = page.waitForResponse("**/api/v1/auth/me");
     await pressControl(page, button(zh ? "完成" : "Done"));
     await page.waitForURL((u) => u.searchParams.get("chat_app") === "slack");
     await page.waitForFunction(
@@ -139,6 +138,10 @@ for (const zh of [false, true]) {
       oldDocument,
     );
     await page.waitForLoadState("load");
+    await (await restored).finished();
+    if ((page.viewportSize()?.width ?? 0) >= 768) {
+      await expect(panel.getByTitle("person@example.test")).toBeVisible();
+    }
     const disconnect = zh ? "断开连接" : "Disconnect";
     const remove = button(disconnect);
     await pressControl(page, remove);
