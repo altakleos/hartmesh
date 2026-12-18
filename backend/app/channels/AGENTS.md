@@ -98,6 +98,8 @@ Inbound readers, `InboundFileLease` ownership and `inbound_file_context` scoping
 **User-owned channel connections** (`config.yaml` -> `channel_connections`):
 - Disabled by default. It is a user-binding layer on top of the existing `channels.*` runtime config, not a replacement for provider bot credentials.
 - No public IP, OAuth callback URL, or provider webhook route is required by the current implementation.
+- Apply the startup chat catalogue before overlaying saved keys. Keep withdrawn apps inactive and their credentials intact.
+- Direct chats can also send `connect` and one 22-character URL-safe code. Preserve slash commands for unknown chat types. Slack readiness requires sign-in and a live socket. Only admins receive setup values, reasons and counts.
 - Telegram binds via deep-link `/start <code>` over long polling; Slack, Discord, Feishu/Lark, DingTalk, WeChat, and WeCom use `/connect <code>` through their outbound workers.
 - WeChat `polling_timeout`, `polling_retry_delay`, `qrcode_poll_interval`, and `qrcode_poll_timeout` use positive finite seconds or defaults. Ignore server long-poll hints outside 1–300 s.
 - `allowed_users.py`: QQ/WeChat/Telegram/Slack/DingTalk empty allows all; invalid warns; all-invalid denies. WeChat: int IDs, gate downloads. Buzz/Discord `parse_channel_ids`: trim; no splitting/mapping keys; empty = no exemption. Separator warnings: Buzz/QQ/WeChat/Slack/DingTalk.

@@ -110,3 +110,12 @@ def test_a_failed_restart_on_the_holder_keeps_the_generic_message(monkeypatch):
         response = client.post("/api/channels/telegram/restart")
 
     assert response.json() == {"success": False, "message": "Failed to restart channel telegram"}
+
+
+def test_legacy_status_limits_catalog_apps_to_configured_offers(monkeypatch):
+    service = SimpleNamespace(catalog_apps={"slack", "qq"}, get_status=lambda: {"service_running": True, "channels": {"slack": {"enabled": True}, "telegram": {"enabled": True}, "qq": {"enabled": False}, "discord": {"enabled": True}}})
+    monkeypatch.setattr("app.channels.service.get_channel_service", lambda: service)
+    app = make_authed_test_app(user_factory=_non_admin_user)
+    app.include_router(channels.router)
+    with TestClient(app) as client:
+        assert set(client.get("/api/channels/").json()["channels"]) == {"slack", "telegram"}

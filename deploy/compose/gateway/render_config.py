@@ -1137,6 +1137,11 @@ def render(
     document["agent_connections"] = {"packages": [], **connections, "enabled": connection_mode == "on"}
     _storage_sections(document, environ)
     _telegram_sections(document, environ)
+    channel_verify = environ.get("HARTMESH_CHANNEL_VERIFY", "")
+    if channel_verify not in ("", "on"):
+        raise RenderError("HARTMESH_CHANNEL_VERIFY must be on or absent")
+    if channel_verify:
+        document.setdefault("product_pack", {})["channel_verification"] = True
     _connection_sign_in_section(document, environ)
     scheduler = _mapping(document.get("scheduler", {}), "template `scheduler`")
     document["scheduler"] = {**scheduler, "max_active_tasks_per_user": _select_bounded_count(environ, "HARTMESH_ACTIVE_SCHEDULED_TASKS_PER_USER", 100, 20)}
@@ -1178,14 +1183,15 @@ def bundle_report(document: Mapping[str, Any]) -> tuple[str, tuple[str, ...]]:
     return summary, bundle.problems
 
 
-def pack_report(document: Mapping[str, Any]) -> tuple[str, str, tuple[str, ...]]:
+def pack_report(document: Mapping[str, Any]) -> tuple[str, str, list[str], tuple[str, ...]]:
     section = document.get("product_pack")
     path = section.get("path") if isinstance(section, Mapping) else None
     verification = document.get("connection_sign_in", {}).get("verification", False)
     catalogue = import_module("deerflow.mcp.service_catalog").load_service_pack(path, verification=verification)
     summary = import_module("deerflow.mcp.service_pack").pack_summary(catalogue)
     themes = import_module("deerflow.mcp.theme_pack").load_themes(path)
-    return summary, themes.summary(), (*catalogue.report.problems, *themes.problems)
+    apps = import_module("deerflow.config.channel_catalog").load_channels(path, bool(section and section.get("channel_verification")))
+    return summary, themes.summary(), apps.lines(), (*catalogue.report.problems, *themes.problems)
 
 
 def render_text(template_text: str, fragments: tuple[Fragment, ...], environ: Mapping[str, str]) -> tuple[str, tuple[Fragment, ...]]:
@@ -1220,7 +1226,9 @@ def main(argv: list[str] | None = None) -> int:
     bundle_line, bundle_problems = bundle_report(document)
     for problem in bundle_problems:
         print(f"render_config: warning: tenant bundle: {problem}", file=sys.stderr)
-    pack_line, theme_line, pack_problems = pack_report(document)
+    pack_line, theme_line, app_lines, pack_problems = pack_report(document)
+    for line in app_lines:
+        print(line)
     for problem in pack_problems:
         print(f"render_config: warning: {problem}", file=sys.stderr)
     removed = removed_keys_warning(os.environ)

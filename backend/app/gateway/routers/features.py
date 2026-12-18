@@ -298,6 +298,7 @@ class VoiceInputFeature(BaseModel):
 class FeaturesResponse(BaseModel):
     """Frontend-facing feature availability flags."""
 
+    channel_pictures: dict[str, str] = Field(default_factory=dict)
     customer_administration: CustomerAdministrationFeature = Field(default_factory=CustomerAdministrationFeature)
     connection_sign_in: ConnectionSignInFeature = Field(default_factory=ConnectionSignInFeature)
     file_browser: FileBrowserFeature
@@ -364,7 +365,9 @@ async def list_features(request: Request, response: Response, config: AppConfig 
         logger.exception("People-search availability could not be read")
         people_search = "exact"
     voice = getattr(config, "voice_input", None)
+    catalog = getattr(getattr(config, "channel_connections", None), "_catalog", None)
     return FeaturesResponse(
+        channel_pictures=catalog.urls if catalog else {},
         voice_input=VoiceInputFeature(enabled=True, max_audio_bytes=voice.max_audio_bytes, max_duration_seconds=voice.max_duration_seconds) if voice is not None and composer_voice_allowed(request) else VoiceInputFeature(),
         shared_conversations=sharing,
         file_browser=FileBrowserFeature.for_storage(storage, instances),

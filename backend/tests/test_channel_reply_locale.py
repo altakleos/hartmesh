@@ -89,7 +89,7 @@ _ENGLISH_NAMES = {"buzz": "Buzz", "dingtalk": "DingTalk", "discord": "Discord", 
 @pytest.mark.parametrize("provider", _PROVIDERS)
 def test_english_connect_replies_are_unchanged(provider):
     name = _ENGLISH_NAMES[provider]
-    assert connect_reply_text("connected", provider=provider, locale="en-US") == f"{name} connected to DeerFlow."
+    assert connect_reply_text("connected", provider=provider, locale="en-US") == "This account now writes to HartMesh as the person who made the code. Is that not you? Tell an administrator."
     assert connect_reply_text("invalid_code", provider=provider, locale="en-US") == f"{name} connection code is invalid or expired."
     assert connect_reply_text("incomplete", provider=provider, locale="en-US") == f"{name} connection could not be completed from this message."
     assert connect_reply_text("invalid_link", provider="telegram", locale="en-US") == "Telegram connection link is invalid or expired."
@@ -97,8 +97,8 @@ def test_english_connect_replies_are_unchanged(provider):
 
 
 def test_chinese_connect_replies_space_latin_names_only():
-    assert connect_reply_text("connected", provider="feishu", locale="zh-CN") == "飞书已连接到 DeerFlow。"
-    assert connect_reply_text("connected", provider="slack", locale="zh-CN") == "Slack 已连接到 DeerFlow。"
+    assert connect_reply_text("connected", provider="feishu", locale="zh-CN") == "此账号现在以生成此代码的人的身份向 HartMesh 发送消息。不是你？请告诉管理员。"
+    assert connect_reply_text("connected", provider="slack", locale="zh-CN") == "此账号现在以生成此代码的人的身份向 HartMesh 发送消息。不是你？请告诉管理员。"
     assert connect_reply_text("invalid_code", provider="wecom", locale="zh-CN") == "企业微信绑定码无效或已过期。"
     assert connect_reply_text("invalid_code", provider="qq", locale="zh-CN") == "QQ 绑定码无效或已过期。"
     assert connect_reply_text("incomplete", provider="dingtalk", locale="zh-CN") == "无法通过这条消息完成钉钉绑定。"
@@ -149,3 +149,27 @@ async def test_channel_service_gives_its_manager_and_channels_one_resolver(monke
 
     # Without channel connections configured, replies default to en-US.
     assert ChannelService(channels_config={}, store=JsonChannelStore(path=tmp_path / "other.json")).manager._reply_locale == ReplyLocaleResolver()
+
+
+@pytest.mark.anyio
+async def test_connected_account_names_maker_and_current_product(sessions, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.channels.message_bus import MessageBus
+    from app.channels.slack import SlackChannel
+    from deerflow.config.ui_config import UiConfig
+
+    configured = SimpleNamespace(ui=UiConfig(product_name="Example Assist"))
+    monkeypatch.setattr("deerflow.config.app_config.peek_loaded_app_config", lambda: configured)
+    resolver = ReplyLocaleResolver(session_factory=sessions)
+    channel = SlackChannel(MessageBus(), {"reply_locale": resolver})
+    assert await resolver.maker("alice", direct=True) == "alice@example.com"
+    assert "alice@example.com" in await channel._connect_reply_text("connected", owner_user_id="alice", direct=True)
+    assert "alice@example.com" not in await channel._connect_reply_text("connected", owner_user_id="alice")
+    async with sessions.begin() as session:
+        alice = await session.get(UserRow, "alice")
+        alice.display_name = "Lee"
+    assert await channel._connect_reply_text("connected", owner_user_id="alice") == "This account now writes to Example Assist as Lee. Is that not you? Tell an administrator."
+    await UserPreferencesRepository(sessions).patch("alice", {"locale": "zh-CN"})
+    reply = await channel._connect_reply_text("connected", owner_user_id="alice")
+    assert "Example Assist" in reply and "Lee" in reply and "管理员" in reply

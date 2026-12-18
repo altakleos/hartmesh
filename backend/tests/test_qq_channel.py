@@ -526,6 +526,7 @@ async def test_replayed_expired_messages_do_not_create_runs(channel, kind, age):
 @pytest.mark.asyncio
 async def test_bind_code_without_repository_never_reaches_agent(channel):
     await channel._handle_inbound(event(text="/connect fixture-private-code"))
+    await channel._handle_inbound(event(text="connect " + "x" * 22))
     assert channel.bus.inbound_queue.empty()
 
 

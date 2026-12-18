@@ -149,6 +149,17 @@ class SlackChannel(Channel):
         configured_bot_user_id = config.get("bot_user_id")
         self._bot_user_id = str(configured_bot_user_id).lstrip("@") if configured_bot_user_id else None
 
+    bot_name: str | None = None
+
+    @property
+    def is_running(self) -> bool:
+        client = self._socket_client
+        return bool(self._running and client and client.is_connected())
+
+    async def wait_for_start(self):
+        if self._socket_connect_future is not None:
+            await asyncio.wait_for(asyncio.shield(self._socket_connect_future), timeout=30)
+
     async def start(self) -> None:
         if self._running:
             return
@@ -180,7 +191,8 @@ class SlackChannel(Channel):
             logger.error("Slack channel requires bot_token and app_token")
             return
 
-        await self._initialize_operator_web_client(str(bot_token))
+        if not await self._initialize_operator_web_client(str(bot_token)):
+            return
         self._socket_client = SocketModeClient(
             app_token=app_token,
             web_client=self._web_client,
@@ -198,7 +210,7 @@ class SlackChannel(Channel):
         # stop() can wait for an in-flight dial before closing its socket.
         socket_client = self._socket_client
         self._socket_connect_future = asyncio.get_event_loop().run_in_executor(None, self._connect_socket_mode, socket_client)
-        logger.info("Slack channel started")
+        logger.info("Slack socket connection requested")
 
     def _connect_socket_mode(self, socket_client: Any) -> None:
         """Connect one start attempt's Socket Mode client if it is still current.
@@ -375,10 +387,10 @@ class SlackChannel(Channel):
 
     # -- internal ----------------------------------------------------------
 
-    async def _initialize_operator_web_client(self, bot_token: str) -> None:
+    async def _initialize_operator_web_client(self, bot_token: str) -> bool:
         self._web_client = self._web_client_factory(token=bot_token)
-        if self._bot_user_id is not None:
-            return
+        if self._bot_user_id is not None and not self.config.get("verify_sign_in"):
+            return True
         try:
             auth_info = await asyncio.to_thread(self._web_client.auth_test)
             user_id = auth_info.get("user_id") if isinstance(auth_info, dict) else None
@@ -387,8 +399,12 @@ class SlackChannel(Channel):
                 user_id = auth_get("user_id") if callable(auth_get) else None
             if isinstance(user_id, str) and user_id:
                 self._bot_user_id = user_id
+                name = auth_info.get("user")
+                self.bot_name = name if isinstance(name, str) else None
+                return True
         except Exception:
-            logger.warning("[Slack] failed to resolve bot user id; app mention text may include the bot mention", exc_info=True)
+            logger.warning("[Slack] sign-in failed")
+        return False
 
     async def _web_client_for_connection(self, connection_id: str | None):
         """Resolve a WebClient for *connection_id*, falling back to the operator client.
@@ -501,7 +517,7 @@ class SlackChannel(Channel):
         if not text and not files:
             return
 
-        connect_code = self._pending_connect_code(text)
+        connect_code = self._pending_connect_code(text, direct=event.get("channel_type") == "im")
         if connect_code:
             if self._loop and self._loop.is_running():
                 scheduled = self._submit_threadsafe_coroutine(
@@ -834,6 +850,16 @@ class SlackChannel(Channel):
             await self._post_connection_reply(channel_id, await self._connect_reply_text("incomplete"), thread_ts)
             return True
 
+        async def display(method, field, **kwargs):
+            try:
+                response = await asyncio.wait_for(asyncio.to_thread(getattr(self._web_client, method), **kwargs), timeout=3)
+                info = response.get(field) or {}
+                value = (info.get("profile") or {}).get("display_name") or info.get("real_name") or info.get("name")
+                return value[:200] if isinstance(value, str) else None
+            except Exception:
+                return None
+
+        # Confirm before optional lookups so a slow directory cannot expire a valid code.
         # Slack message timestamps are unique within their channel.
         confirmation = await self._connection_repo.confirm_binding(
             state=code,
@@ -843,10 +869,17 @@ class SlackChannel(Channel):
             platform_event_id=f"{channel_id}:{message_ts}" if isinstance(message_ts, str) and message_ts else None,
             metadata={"team_id": team_id, "channel_id": channel_id},
         )
+        if confirmation and not confirmation.replayed and hasattr(self._connection_repo, "save_names"):
+            person, workspace = await asyncio.gather(display("users_info", "user", user=user_id), display("team_info", "team", team=team_id))
+            if person or workspace:
+                try:
+                    await self._connection_repo.save_names(confirmation.connection_id, confirmation.owner_user_id, person, workspace)
+                except Exception:
+                    logger.warning("Could not save Slack display names")
         if confirmation is None:
             text = await self._connect_reply_text("invalid_code")
         else:
-            text = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id)
+            text = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id, direct=event.get("channel_type") == "im")
         await self._post_connection_reply(channel_id, text, thread_ts)
         return True
 

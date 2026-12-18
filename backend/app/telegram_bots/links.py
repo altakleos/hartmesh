@@ -905,7 +905,14 @@ class BotLinkRepository:
             raise ValueError("already-connected")
         _check_epoch(row.connect_conflict_epoch)
         await self._end_codes(session, row.id, row.owner_user_id)
-        await session.execute(delete(ChannelOAuthStateRow).where(ChannelOAuthStateRow.owner_user_id == row.owner_user_id, ChannelOAuthStateRow.provider == "telegram", ChannelOAuthStateRow.expires_at < _now()))
+        await session.execute(
+            delete(ChannelOAuthStateRow).where(
+                ChannelOAuthStateRow.owner_user_id == row.owner_user_id,
+                ChannelOAuthStateRow.provider == "telegram",
+                ChannelOAuthStateRow.metadata_json["telegram_bot_link_id"].as_string().is_not(None),
+                ChannelOAuthStateRow.expires_at < _now(),
+            )
+        )
         if await self._codes_waiting(session, row.owner_user_id) >= CONNECT_CODES_MAX:
             raise TooManyCodes()
         code, expires = secrets.token_urlsafe(24), _now() + timedelta(seconds=CONNECT_CODE_SECONDS)

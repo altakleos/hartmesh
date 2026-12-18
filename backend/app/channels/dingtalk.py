@@ -624,7 +624,7 @@ class DingTalkChannel(Channel):
                 logger.info("[DingTalk] empty message with no files, ignoring")
                 return
 
-            connect_code = self._pending_connect_code(text)
+            connect_code = self._pending_connect_code(text, direct=str(message.conversation_type).strip() == "1")
             if connect_code:
                 if self._main_loop and self._main_loop.is_running():
                     scheduled = self._submit_threadsafe_coroutine(
@@ -1061,7 +1061,7 @@ class DingTalkChannel(Channel):
         if confirmation is None:
             text = await self._connect_reply_text("invalid_code")
         else:
-            text = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id)
+            text = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id, direct=str(conversation_type).strip() == "1")
         await self._send_connection_reply(conversation_type, sender_staff_id, conversation_id, text)
         return True
 

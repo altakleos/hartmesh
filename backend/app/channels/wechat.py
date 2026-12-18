@@ -808,7 +808,7 @@ class WechatChannel(Channel):
 
         # Handle the connect code before applying allowed_users so a browser-initiated
         # bind can bootstrap an external identity that is not yet whitelisted.
-        connect_code = self._pending_connect_code(text)
+        connect_code = self._pending_connect_code(text, direct=not raw_message.get("group_id") and bool(raw_message.get("from_user_id")))
         if connect_code:
             if raw_message.get("group_id"):
                 await self._send_connection_reply(chat_id, context_token, await self._connect_reply_text("private_chat_only"))
@@ -899,7 +899,7 @@ class WechatChannel(Channel):
             if confirmation is None:
                 text = await self._connect_reply_text("invalid_code")
             else:
-                text = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id)
+                text = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id, direct=True)
         await self._send_connection_reply(chat_id, context_token, text)
         return True
 

@@ -307,3 +307,22 @@ def test_a_sql_database_without_an_initialised_engine_falls_back_to_the_file(tmp
 
     assert isinstance(store, ChannelRuntimeConfigStore)
     assert "runtime-config.json" in caplog.text
+
+
+def test_saved_chat_keys_survive_catalog_changes(session_factory, tmp_path):
+    from app.channels.runtime_config_store import overlay_runtime_channel_configs
+    from deerflow.config.channel_catalog import installed
+
+    key = Fernet.generate_key()
+    _store(session_factory, cipher=_cipher(key)).set_provider_config("slack", SLACK)
+    assert SLACK["bot_token"] not in str(_row(session_factory, "slack").config_ciphertext)
+    (tmp_path / "channels").mkdir()
+    for day in ("2026-01-01", None, "2026-01-02"):
+        (tmp_path / "channels/channels.json").write_text(json.dumps({"format": 1, "apps": [{"id": "slack", "verified": day}]}))
+        installed.cache_clear()
+        config = AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}, "product_pack": {"path": str(tmp_path)}})
+        saved = _store(session_factory, cipher=_cipher(key)).load_all()
+        assert saved["slack"] == SLACK
+        live = {}
+        overlay_runtime_channel_configs(live, config.channel_connections, saved)
+        assert live == ({"slack": SLACK} if day else {})

@@ -660,7 +660,7 @@ async def test_connect_redelivery_uses_the_receipt_with_an_empty_seen_cache(sql_
     frame = json.dumps(["EVENT", "sub1", event])
 
     # Each delivery starts with an empty relay-event cache. Both adapters share the SQL receipt.
-    for expected in ("Buzz connected to DeerFlow.", "Buzz connection request was already processed."):
+    for expected in ("This account now writes to HartMesh as the person who made the code. Is that not you? Tell an administrator.", "Buzz connection request was already processed."):
         ch, captured = _started(connection_repo=sql_connection_repo)
         transport = FakeTransport()
         ch._transport = transport
@@ -698,7 +698,7 @@ def test_connect_repo_error_sends_error_reply_and_does_not_crash():
 @pytest.mark.parametrize(
     ("repo_kwargs", "expected"),
     [
-        ({"states": {"tok-1": "owner-zh"}}, "Buzz 已连接到 DeerFlow。"),
+        ({"states": {"tok-1": "owner-zh"}}, "此账号现在以生成此代码的人的身份向 HartMesh 发送消息。不是你？请告诉管理员。"),
         ({}, "Buzz 绑定码无效或已过期。"),
         ({"raise_on_confirm": True}, "无法通过这条消息完成 Buzz 绑定。"),
     ],

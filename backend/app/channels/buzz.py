@@ -1446,7 +1446,7 @@ class BuzzChannel(Channel):
 
         # Bind success/failure is already fully decided and logged above; sending
         # the reply is a separate, best-effort concern from here on.
-        await self._reply_to_connect(channel_id, author, await self._connect_reply_text(outcome, owner_user_id=owner_user_id))
+        await self._reply_to_connect(channel_id, author, await self._connect_reply_text(outcome, owner_user_id=owner_user_id, direct=self._is_dm(channel_id)))
 
     async def _reply_to_connect(self, channel_id: str, author: str, text: str) -> None:
         """Best-effort confirmation/error reply for a ``/connect`` attempt.
@@ -1563,7 +1563,7 @@ class BuzzChannel(Channel):
         # message with "/connect" — Buzz's run policy sets
         # requires_bound_identity=False, so the manager has no independent
         # bound-identity check to catch that.
-        code = self._pending_connect_code(text)
+        code = self._pending_connect_code(text, direct=self._is_dm(channel_id))
         if code is not None:
             await self._bind_connection(code, author, channel_id, event_id)
             # A bind attempt (valid or not) is fully processed, so it may advance the

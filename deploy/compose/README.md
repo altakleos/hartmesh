@@ -52,6 +52,7 @@ other. Documentation values are in `.env.example`, which renders under
 | --- | --- |
 | `HARTMESH_TENANT` | `DEER_FLOW_TENANT_ID` on the Gateway (a DNS label). |
 | `HARTMESH_PUBLIC_HOST` | nginx server name, the public address for Telegram buttons, the sign-on callback and the HTTPS return address for catalogue connections. The frontend derives its API origin from the page. |
+| `HARTMESH_CHANNEL_VERIFY` | Set to `on` to include undated chat apps. Otherwise leave unset. |
 | `HARTMESH_CONNECTION_VERIFY` | On a dedicated verification installation, `on` includes undated catalogue entries and logs a notice at Gateway startup. Leave this unset on customer installations. |
 | `HARTMESH_TRUSTED_PROXIES` | nginx `set_real_ip_from`, one per comma-separated address or CIDR. The front-door proxies whose `X-Forwarded-For` is trusted as the client address. |
 | `HARTMESH_LISTEN` | nginx's published port, `<bind address>:<port>`; the only published port in the stack. |
@@ -5116,6 +5117,44 @@ service results separately from local fixture results.
 6. Correct the candidate pack's tested values and tool lists, install it on the test installation and restart the Gateway. Repeat the affected checks.
 7. Write the verification day in the entry's `verified`, check the candidate pack and restart with the updated files.
 8. Remove `HARTMESH_CONNECTION_VERIFY` from `.env` and run `hm up -d --wait gateway`. Confirm the verification line is gone.
+
+### Offering chat apps
+
+Add `channels/channels.json` to the installed directory. See
+[the example](examples/product/channels/channels.json). Use a format number
+of 1 and an ordered `apps` array. Each entry has a unique `id` from
+`slack`, `discord`, `feishu`, `dingtalk`, `wecom`, `wechat` or `qq`.
+A calendar date in `verified` (YYYY-MM-DD) makes the app available.
+Omit the date or use null until someone tests the integration. An optional
+`picture` names a PNG or JPEG in that directory under the same limits as
+a service picture. Telegram accepts a picture entry too. Its date has no
+effect and its own switch still applies.
+
+Restart the Gateway after changing files. Without the directory, existing
+channel switches work as usual. With it, the list determines which shared
+apps can run even if a switch disagrees. A broken file makes those apps
+unavailable. Compare the start log and `pack_report` with `cn pack`.
+Before switching, check `cn pack --candidate <directory>` for apps with
+accounts or keys that would become unavailable. The database keeps the
+bindings and encrypted keys until disconnected. Preserve the credentials
+key across upgrades. Restoring the entry restores access.
+
+To qualify an app in a test workspace, follow these steps.
+
+1. Set `HARTMESH_CHANNEL_VERIFY=on` and recreate the Gateway. This also works
+   on a customer installation and exposes **all** listed undated apps there.
+   Service verification has a separate switch. Check the startup list.
+2. Try invalid credentials and confirm the bot stays offline. Supply working
+   credentials and confirm the connection.
+3. From a phone, redeem separate codes in direct messages using both
+   `connect` and `/connect`. Send a normal message privately and in a channel.
+4. Confirm a second, unlinked account cannot use the bot. Unlink the first
+   account, verify refusal and link it again.
+5. Interrupt network access, check the displayed state during loss and
+   recovery, then restart the Gateway and confirm it reconnects.
+6. Disable the bot for all users. After the checks succeed, record the date
+   in the file. Remove the flag and recreate the Gateway. Any apps still
+   lacking a date stop running, including ones already configured.
 
 ### Backup, restore and the secret
 

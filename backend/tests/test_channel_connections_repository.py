@@ -781,3 +781,29 @@ class TestChannelConnectionRepository:
         assert second["status"] == "connected"
         connections = await repo.list_connections("alice")
         assert len(connections) == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("repo", ["sqlite", "postgres"], indirect=True)
+async def test_personal_receipt_outlasts_code_without_extending_binding(repo):
+    end = datetime.now(UTC) + timedelta(minutes=10)
+    who = dict(owner_user_id="alice", provider="slack")
+    await repo.create_oauth_state(**who, state="example", expires_at=end)
+    assert await repo.first_pending_expiry(**who) == end
+    when = end - timedelta(seconds=1)
+    result = await repo.confirm_binding(state="example", provider="slack", external_account_id="U", workspace_id="T", now=when)
+    assert result
+    await repo.delete_expired_oauth_states(now=end + timedelta(minutes=1))
+    assert not await repo.confirm_binding(state="example", provider="slack", external_account_id="U", workspace_id="T", now=end + timedelta(seconds=1))
+    lookup = dict(provider="slack", attempt_id=repo.hash_state("example"), now=end + timedelta(minutes=10), retain_result=True)
+    assert await repo.get_binding_connection_id(**lookup, owner_user_id="alice") == result.connection_id
+    assert await repo.get_binding_connection_id(**lookup, owner_user_id="bob") is None
+    assert await repo.connected_counts() == {"slack": 1}
+    (row,) = await repo.list_connections("alice")
+    assert datetime.fromisoformat(row["connected_at"]) == when
+    await repo.disconnect_connection(owner_user_id="alice", connection_id=result.connection_id)
+    assert await repo.connected_counts() == {}
+    await repo.create_oauth_state(**who, state="again", expires_at=end)
+    await repo.confirm_binding(state="again", provider="slack", external_account_id="U", workspace_id="T", now=end)
+    (updated,) = await repo.list_connections("alice")
+    assert updated["created_at"] == row["created_at"] and datetime.fromisoformat(updated["connected_at"]) == end

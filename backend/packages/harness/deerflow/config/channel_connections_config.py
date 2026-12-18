@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 # Languages of DeerFlow's own IM texts (scheduled-task notices, /connect and
 # /goal replies): the web UI's languages.
@@ -46,6 +46,9 @@ class BindingCodeChannelConnectionConfig(BaseModel):
 
 class ChannelConnectionsConfig(BaseModel):
     """Top-level config for browser-connectable IM channels."""
+
+    _catalog: object = PrivateAttr(default=None)
+    _fallback_apps: frozenset[str] = PrivateAttr(default=frozenset())
 
     enabled: bool = False
     require_bound_identity: bool = True

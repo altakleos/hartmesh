@@ -8,6 +8,8 @@ required.
 
 from __future__ import annotations
 
+import re
+
 KNOWN_CHANNEL_COMMANDS: frozenset[str] = frozenset(
     {
         "/agent",
@@ -26,8 +28,8 @@ KNOWN_CHANNEL_COMMANDS: frozenset[str] = frozenset(
 def _is_leading_mention_token(token: str) -> bool:
     """Return whether *token* looks like a platform bot/user mention.
 
-    Group chats often require ``@bot`` before the message is delivered. Slack
-    and Discord strip those tokens before connect parsing; Feishu / DingTalk
+    Group chats often require ``@bot`` before delivery. Some adapters
+    strip the first mention before parsing, while others
     leave them in the text (``@_user_1``, ``@bot``, ``<@id>``). Treat them as
     transport noise only when they lead the message so
     ``@bot /connect <code>`` still binds.
@@ -52,7 +54,7 @@ def strip_leading_mentions(text: str) -> str:
     text with a leading space or no leading mention is returned unchanged, so
     ``" /new"`` stays a non-command. Whitespace is otherwise preserved (unlike
     :func:`extract_connect_code`, which is deliberately whitespace-lenient for the
-    bind path). Channels that resolve their own bot id (Slack/Discord) strip only
+    bind path). Channels that resolve their own bot id (some platforms) strip only
     the bot's mention upstream; this is for adapters that leave the mention in the
     text and cannot tell the bot's mention from another user's (Feishu/DingTalk).
     """
@@ -65,11 +67,11 @@ def strip_leading_mentions(text: str) -> str:
     return remainder
 
 
-def extract_connect_code(text: str) -> str | None:
+def extract_connect_code(text: str, *, direct: bool = False) -> str | None:
     """Extract the one-time channel binding code from a connect command.
 
     Accepts a leading platform mention so group ``@bot /connect <code>``
-    messages bind the same way as bare ``/connect <code>`` (Slack/Discord
+    messages bind the same way as bare ``/connect <code>`` (some platforms
     already strip mentions before calling this helper).
     """
     parts = text.strip().split()
@@ -79,6 +81,8 @@ def extract_connect_code(text: str) -> str | None:
     if index + 1 >= len(parts):
         return None
     command = parts[index].lower()
+    if direct and command == "connect" and len(parts) == index + 2 and re.fullmatch(r"[A-Za-z0-9_-]{22}", parts[-1]):
+        return parts[-1]
     if command == "/connect":
         return parts[index + 1]
     return None
