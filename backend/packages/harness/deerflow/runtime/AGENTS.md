@@ -152,6 +152,15 @@ separate lifecycle contract. An unowned recovery END for a missing stream is a
 successful no-op; a live owner's write retains its existing missing-buffer
 `XADD` behavior. Test fakes must mirror the scan switch and both tail fast paths. Coverage: `tests/test_stream_bridge.py`.
 
+### Withheld custom events
+
+The worker never publishes DeerFlow's `llm_model_fallback` custom event, root or
+subgraph, to the stream bridge (and so to replay), and never stores it
+(`worker._WITHHELD_CUSTOM_EVENTS`, checked in the single-mode loop and in
+`_publish_stream_item`). It names entries, which may be one model's other keys.
+`llm_retry` and the final message are untouched. Tests:
+`tests/test_worker_withholds_model_fallback.py`.
+
 ### Memory Stream Replay
 
 After cleanup a valid cursor receives one empty-bounds gap without allocating a stream.

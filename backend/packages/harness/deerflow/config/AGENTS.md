@@ -276,6 +276,44 @@ endpoints; `ManagedModel.runtime_config()` combines them with profile fields and
 marks a custom model `endpoint_policy: public` (see `../models/AGENTS.md`).
 `AppConfig.from_file()` remains YAML-only.
 
+### Company keys
+
+`company_keys.py` holds the company's own model keys, decrypted, as one immutable
+`Held` tuple that `hold()` swaps whole; `hold()` ignores a state older than the
+one held (`version` is the store's last change). The Gateway fills it at start
+(`provider_keys.company.load`, after `rewrap`) and after every committed
+`company.change`; the store stays the truth and the harness never imports the
+Gateway. The holder is per process: another Gateway process sees a change at its
+next start (the Compose profile runs one).
+
+`get_app_config()` and `reload_app_config()` end with `apply_company_keys`, after
+managed models. It returns the configuration beneath when no readable key has a
+model, and otherwise a new snapshot, cached on (that configuration, the held
+tuple), so a run keeps the one it started with. The entries it was given are the
+rows. A key's model is added to every row with the same `model_provider` and
+identifier after `model_provider_catalog.canonical` (`same_as`). At the row's own
+provider and address the key's entry copies the row's entry and swaps the key
+fields; elsewhere it is `Provider.settings` of the key's provider. A model that
+matches no row becomes a row `{provider}:{identifier}` (for an address key,
+`{address}:{identifier}`, the address as the store keeps it) after the lists'
+rows, in the order keys were added. Each key a row has is an entry, ordered:
+keys marked `first` by sequence, the row's own key (none when the row's key is
+empty), the remaining keys by sequence. The first carries the row's name, display name, description and
+aliases; the others are `{row}~{key id}` and `{row}~provider`, with no aliases or
+fallbacks, after every row, so `models[0]` stays the default. The row entry's
+`fallbacks` are the others (at most 8) and replace what the lists gave it. An
+unreadable key reaches nothing. Entries of a key with no catalogue provider, or
+not at its provider's own address, carry `endpoint_policy: public`.
+
+Code that lists models or accepts a model's name uses `rows()` and
+`get_row_config()`; `get_model_config()` still finds key entries, which the
+stand-in chain names. `row_of()` maps an entry to its row and `key_of()` to its
+company key (None for the row's own key): pacing is keyed by both, stand-ins are
+authorised by the row, and run metadata names rows. `listed_models()` is the rows
+as the lists gave them: the skill check hashes those (plus the names of rows only a
+key brings), and voice notes and the saved-models catalogue read them. Tests:
+`tests/test_company_keys.py`, `tests/test_company_key_entries.py`.
+
 The tenant bundle's optional `provider.json` supplies `display_name` and an
 HTTPS `support_url`, separate from customer `brand.json`. Invalid fields degrade
 independently with value-free problems; only authenticated features expose them.
