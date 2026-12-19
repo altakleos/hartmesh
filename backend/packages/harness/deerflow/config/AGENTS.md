@@ -295,9 +295,12 @@ Row faults reuse the renderer's schema problems. A custom validator message is
 printed only through the renderer's `_KNOWN_RULES`; add a new `ModelConfig`
 rule there or it prints no detail. Only schema and `PASS_THROUGH` names print.
 A row's own `use` must be its provider's class, or a subclass where the
-provider has an address field. Fields matching `model_lists._ADDRESSING`
-(addresses, proxies, client options, Vertex settings) must be the provider's
-address field, holding its address; schema fields are exempt. `classify` applies an entry's signs (`model_gone` only on
+provider has an address field. `model_lists._reaching` yields every key that
+reaches the client's constructor: top-level, both thinking templates, and
+`model_kwargs` keys the class lifts. Those matching `_ADDRESSING` must be the
+top-level provider address field holding its address. Keep `_ADDRESSING`
+covering what moves a request: `test_no_setting_that_moves_a_request_is_taken_from_a_row`
+builds each catalogue class with each field set and fails on a new one. `classify` applies an entry's signs (`model_gone` only on
 a model call), then the general 401/404 rules for each kind it has none of. `cn models reach` lists through
 `provider_keys.discovery.Destination.discover`, the public-only paginated
 listing administrators' key checks use.

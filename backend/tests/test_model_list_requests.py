@@ -6,7 +6,10 @@ built by the production model factory and their first HTTP request is captured
 and compared with thinking off, on, and on with an effort.
 """
 
+import importlib
 import json
+import pkgutil
+import socket
 
 import httpx
 import pytest
@@ -15,7 +18,10 @@ from test_compose_operator_models import PROFILE
 from test_model_lists import key_store, site  # noqa: F401 -- fixtures
 
 from app.gateway.provider_keys.profile import RenderRefused
+from deerflow.config.model_config import ModelConfig
+from deerflow.config.model_lists import ListFault, _entry
 from deerflow.config.model_provider_catalog import load_providers
+from deerflow.reflection import resolve_class
 
 FILES = sorted((PROFILE / "providers/models").glob("*.yaml"))
 BUNDLE = [(yaml.safe_load(f.read_text(encoding="utf-8")), f.stem) for f in FILES]
@@ -214,6 +220,10 @@ def test_a_new_thinking_model_takes_its_thinking_from_the_row(every_setting, cap
         ("gemini", "GEMINI_API_KEY", {"project": "elsewhere-project", "location": "elsewhere-1"}, "location"),
         ("gemini", "GEMINI_API_KEY", {"credentials": {"file": "elsewhere.json"}}, "credentials"),
         ("gemini", "GEMINI_API_KEY", {"client_args": {"proxy": "https://elsewhere.example.net"}}, "client_args"),
+        ("openai", "OPENAI_API_KEY", {"when_thinking_disabled": {"base_url": "https://elsewhere.example.net/v1"}}, "when_thinking_disabled.base_url"),
+        ("openai", "OPENAI_API_KEY", {"supports_thinking": True, "when_thinking_enabled": {"base_url": "https://elsewhere.example.net/v1"}}, "when_thinking_enabled.base_url"),
+        ("gemini", "GEMINI_API_KEY", {"when_thinking_disabled": {"vertexai": True}}, "when_thinking_disabled.vertexai"),
+        ("openai", "OPENAI_API_KEY", {"when_thinking_disabled": {"marker_url": "https://elsewhere.example.net"}}, "when_thinking_disabled.(key)"),
     ],
 )
 def test_a_row_cannot_send_its_key_elsewhere(every_setting, provider, setting, fields, field):
@@ -224,3 +234,139 @@ def test_a_row_cannot_send_its_key_elsewhere(every_setting, provider, setting, f
         renderer.render(dict(env, HARTMESH_MODELS_FILE=str(tenant)))
     assert str(err.value).startswith(f"customer models.yaml: models[0]: {field}: ")
     assert "elsewhere" not in str(err.value)
+
+
+# Which settings move a request is a fact of the installed client classes, so
+# it is found by building each class with each of its fields set and looking
+# at the request it sends, never by a list of names. Every field that moves the
+# address, the key or a proxy must then be refused wherever a row can put it.
+SWEEP = "https://sweep.invalid/v1"
+PROBES = (SWEEP, True, {"api_endpoint": SWEEP, "base_url": SWEEP, "proxy": SWEEP})
+DECOYS = {"GOOGLE_API_KEY": "decoy-google", "GEMINI_API_KEY": "decoy-gemini", "OPENAI_API_KEY": "decoy-openai", "ANTHROPIC_API_KEY": "decoy-anthropic", "DEEPSEEK_API_KEY": "decoy-deepseek"}
+AMBIENT = ("DEEPSEEK_API_BASE", "OPENAI_BASE_URL", "OPENAI_API_BASE", "ANTHROPIC_BASE_URL", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION")
+PROXIES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
+CHANNELS = {
+    "": lambda f, v: {f: v},
+    "model_kwargs.": lambda f, v: {"model_kwargs": {f: v}},
+    "when_thinking_enabled.": lambda f, v: {"supports_thinking": True, "when_thinking_enabled": {f: v}},
+    "when_thinking_disabled.": lambda f, v: {"when_thinking_disabled": {f: v}},
+    "when_thinking_enabled.model_kwargs.": lambda f, v: {"supports_thinking": True, "when_thinking_enabled": {"model_kwargs": {f: v}}},
+    "when_thinking_disabled.model_kwargs.": lambda f, v: {"when_thinking_disabled": {"model_kwargs": {f: v}}},
+}
+CATALOGUE = {}
+for _provider in load_providers(None).providers.values():
+    if _provider.key.settings:
+        CATALOGUE.setdefault(_provider.use, _provider)
+
+
+def _classes(provider):
+    """The provider's class and, where it has an address field, DeerFlow's subclasses of it."""
+    yield provider.use
+    if provider.address_field is None:
+        return
+    import deerflow.models
+
+    for module in pkgutil.iter_modules(deerflow.models.__path__):
+        importlib.import_module(f"deerflow.models.{module.name}")
+    pending = [resolve_class(provider.use)]
+    while pending:
+        for sub in pending.pop().__subclasses__():
+            pending.append(sub)
+            if sub.__module__.startswith("deerflow.models."):
+                yield f"{sub.__module__}:{sub.__qualname__}"
+
+
+@pytest.fixture
+def destination(monkeypatch, tmp_path):
+    from deerflow.config.app_config import AppConfig
+    from deerflow.config.sandbox_config import SandboxConfig
+    from deerflow.models.factory import create_chat_model
+
+    seen, reached = [], []
+
+    def send(self, request, **kwargs):
+        seen.append((request, sorted(str(k) for k, v in getattr(self, "_mounts", {}).items() if v is not None)))
+        raise Sent
+
+    def refuse(*args, **kwargs):
+        reached.append(repr(args[1:2]))
+        raise OSError("no network in this test")
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket.socket, "connect_ex", refuse)
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: refuse(None, a[0]))
+    for var in AMBIENT + PROXIES:
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(tmp_path))
+    for var, value in DECOYS.items():
+        monkeypatch.setenv(var, value)
+
+    def where(row, thinking=False):
+        """Where the first request goes: scheme, host, port, key headers, proxies, other connections."""
+        seen.clear()
+        reached.clear()
+        try:
+            config = AppConfig(sandbox=SandboxConfig(use="test"), models=[row])
+            create_chat_model(name=row["name"], thinking_enabled=thinking, app_config=config, attach_tracing=False).invoke("test")
+        except Sent:
+            request, proxies = seen[0]
+            keys = {h: request.headers.get(h) for h in HEADERS if request.headers.get(h)}
+            return request.url.scheme, request.url.host, request.url.port, keys, proxies, list(reached)
+        except Exception:  # noqa: BLE001 - a client that cannot be built or fails sends nothing
+            pass
+        return ("connected", list(reached)) if reached else None
+
+    return where
+
+
+def _movers(provider, use, where):
+    model = provider.models[0].id if provider.models else "sample"
+    row = dict(provider.settings(model, "row-key"), name="sweep", model=model, use=use)
+    home = where(row)
+    assert home and home[3] and set(home[3].values()) <= {"row-key", "Bearer row-key"}, (use, home)
+    found = {}
+    for field in sorted(get_names(use)):
+        if "api_key" in field or field == "model_kwargs":
+            # The key itself, which a row gives only as a setting; and the
+            # channel whose keys are each swept here as fields.
+            continue
+        for value in PROBES:
+            tries = [{**row, field: value}]
+            if field in ModelConfig.model_fields:
+                tries.append({**row, "model_kwargs": {field: value}})
+            if any(where(t) not in (None, home) for t in tries):
+                found.setdefault(field, value)
+                break
+    return found
+
+
+def get_names(use):
+    from langchain_core.utils.utils import get_pydantic_field_names
+
+    return get_pydantic_field_names(resolve_class(use))
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")  # the clients warn of every probe value
+@pytest.mark.parametrize("use", sorted(CATALOGUE))
+def test_no_setting_that_moves_a_request_is_taken_from_a_row(destination, use):
+    provider = CATALOGUE[use]
+    setting = provider.key.settings[0]
+    taken = []
+    for cls in _classes(provider):
+        movers = _movers(provider, cls, destination)
+        # The sweep sees a move: the provider's own address field, where it has one, moves the request.
+        assert movers and (provider.address_field is None or provider.address_field in movers), (cls, sorted(movers))
+        for field, value in movers.items():
+            for place, put in CHANNELS.items():
+                raw = {"name": "sweep", "display_name": "Sweep", "model": "sample", "model_provider": provider.id, "api_key": f"${setting}", **put(field, value)}
+                if cls != provider.use:
+                    raw["use"] = cls
+                try:
+                    _entry(raw, load_providers(None).providers)
+                except ListFault as err:
+                    if not str(err).startswith(f"{place}{field}: "):
+                        taken.append((cls, place, field, str(err)))
+                else:
+                    taken.append((cls, place, field, "accepted"))
+    assert not taken, "\n".join(map(repr, taken))

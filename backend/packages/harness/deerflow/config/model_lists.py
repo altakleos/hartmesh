@@ -50,6 +50,7 @@ _KEY_ALIASES = {"langchain_google_genai:ChatGoogleGenerativeAI": ("gemini_api_ke
 # What a row says of thinking is one statement: where it gives any of these,
 # none is taken from its model provider's entry.
 THINKING = frozenset({"supports_thinking", "supports_reasoning_effort", "reasoning", "when_thinking_enabled", "when_thinking_disabled", "thinking"})
+_TEMPLATES = ("when_thinking_enabled", "when_thinking_disabled")
 
 
 def _aliases(use):
@@ -75,6 +76,36 @@ def _subclass(use, base):
         return issubclass(found, resolve_class(base))
     except Exception:  # noqa: BLE001 - a provider class that cannot be loaded admits nothing
         return False
+
+
+def _client_fields(use):
+    """The names and aliases of a client class's fields: what LangChain lifts out of ``model_kwargs``."""
+    from langchain_core.utils.utils import get_pydantic_field_names
+
+    from deerflow.reflection import resolve_class
+
+    try:
+        return frozenset(get_pydantic_field_names(resolve_class(use)))
+    except Exception:  # noqa: BLE001 - checked for loading already; nothing is lifted from a class that will not build
+        return frozenset()
+
+
+def _reaching(values, lifted):
+    """Yield ``(place, field)`` for each key of a row that reaches the client's constructor.
+
+    The row's own fields other than the schema's; each thinking template's,
+    which the factory merges into the settings; and, from ``model_kwargs`` at
+    either level, the keys the client takes as its own fields (*lifted*).
+    """
+    declared = _vocabulary() - PASS_THROUGH
+    yield from (("", k) for k in values if isinstance(k, str) and k not in declared)
+    groups = [("", values)] + [(f"{t}.", values[t]) for t in _TEMPLATES if isinstance(values.get(t), dict)]
+    for prefix, group in groups:
+        if prefix:
+            yield from ((prefix, k) for k in group if isinstance(k, str))
+        kwargs = group.get("model_kwargs")
+        if isinstance(kwargs, dict):
+            yield from ((f"{prefix}model_kwargs.", k) for k in kwargs if isinstance(k, str) and k in lifted)
 
 
 def _vocabulary():
@@ -157,11 +188,14 @@ def _entry(raw, providers):
             raise ListFault("use: not an installed client class")
         if provider.address_field is None or not family:
             raise ListFault("use: this class would not send to the model provider's address")
-    # The schema's own fields (``endpoint_policy``) are not addresses.
-    declared = _vocabulary() - PASS_THROUGH
-    for field in sorted(k for k in values if isinstance(k, str) and (k in _ADDRESS_FIELDS or (k not in declared and _ADDRESSING.search(k)))):
-        if field != provider.address_field or values[field] != provider.address:
-            raise ListFault(f"{field if field in _vocabulary() else '(key)'}: could send the request away from the model provider's address")
+    lifted = _client_fields(use)
+    for place, field in sorted(_reaching(values, lifted)):
+        if field not in _ADDRESS_FIELDS and not _ADDRESSING.search(field):
+            continue
+        if not place and field == provider.address_field and values[field] == provider.address:
+            continue
+        named = field if field in _vocabulary() or field in lifted else "(key)"
+        raise ListFault(f"{place}{named}: could send the request away from the model provider's address")
     for field, value in values.items():
         if not isinstance(field, str):
             raise ListFault("(key): expected a field name")

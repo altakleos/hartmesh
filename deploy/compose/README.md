@@ -5668,10 +5668,14 @@ an earlier file keeps the thinking it had, and a row for a model the
 description does not know can say how that model thinks. A row may name
 its own `use` only where the provider description gives an address field
 and the class is a subclass of the description's, so the key still goes to
-that address; a row that sets another address, endpoint, proxy or client
-option, or Google's Vertex settings (`vertexai`, `project`, `location`,
-`credentials`), is refused. A row whose class and address match no provider description, and
-that names none, is refused.
+that address. A row is refused if it sets another address, endpoint, proxy
+or client option, or Google's Vertex settings (`vertexai`, `project`,
+`location`, `credentials`). This applies to the row's own fields, to both
+thinking templates, and to the keys of `model_kwargs` that the client takes
+as its own fields. A row whose class and address match no provider
+description, and that names none, is refused. These rules hold for rows of
+a `format: 2` file; a file of the earlier form is the whole list and its
+rows may point anywhere, as before.
 
 A refused row is reported by file, position, field name and broken rule;
 the report leaves out the values written in the file, and a key it cannot
