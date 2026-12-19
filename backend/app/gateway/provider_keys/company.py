@@ -112,9 +112,9 @@ def new_key(provider, address, actor, first):
     return CompanyModelKey(id=str(uuid4()), provider=provider, address=address, added_by_id=actor.id, added_by=actor.label, added_at=datetime.now(UTC), models=[], first=first, version=0)
 
 
-def _providers():
+def _providers(config=None):
     """The model providers of the installed pack, as the key routes read them."""
-    return load_providers(get_app_config().product_pack.path).providers
+    return load_providers((config or get_app_config()).product_pack.path).providers
 
 
 def _own_address(row, providers):
@@ -147,10 +147,14 @@ def _held(rows, wrapper, providers):
     return keys
 
 
-async def load(sessions):
-    """Read the whole store into the harness's holder, as a Gateway start does."""
+async def load(sessions, config):
+    """Read the whole store into the harness's holder, as a Gateway start does.
+
+    *config* is the configuration the Gateway started with: its pack names the
+    model providers, whatever another reading of the configuration would find.
+    """
     wrapper = cipher()
-    providers = await asyncio.to_thread(_providers)
+    providers = await asyncio.to_thread(_providers, config)
     async with reader_session(sessions) as db:
         # The version first: the rows read after it are at least that recent.
         version = await db.scalar(select(func.max(CompanyModelEvent.sequence))) or 0

@@ -1029,7 +1029,7 @@ async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGen
             await rewrap(provider_keys_sf)
             # The company's own keys, read into this process: every later
             # reading of the configuration lays them over the lists.
-            await load(provider_keys_sf)
+            await load(provider_keys_sf, startup_config)
 
             app.state.provider_keys = ProviderKeyService.from_environ(ProviderKeyRepository(provider_keys_sf))
             if app.state.provider_keys is not None and await app.state.provider_keys.start():
