@@ -136,7 +136,7 @@ jobs:
     name: ${{ matrix.project }}
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: ${{ matrix.minutes }}
     strategy:
       fail-fast: false
       matrix:
@@ -144,12 +144,16 @@ jobs:
           - project: chromium-phone
             browser: chromium
             workers: 2
+            minutes: 25
           - project: webkit-phone
             browser: webkit
             # The full phone suite exceeds the job limit with one WebKit worker.
             workers: 2
+            # Two workers need about 27 minutes; 25 cut the suite off before its last tests.
+            minutes: 35
           - project: webkit-desktop
             browser: webkit
+            minutes: 25
     defaults:
       run:
         working-directory: frontend-hm
