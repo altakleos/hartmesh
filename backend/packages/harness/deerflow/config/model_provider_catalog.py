@@ -216,6 +216,13 @@ class Provider(_Options):
         return deepcopy(args)
 
 
+def canonical(providers: dict[str, Provider], provider_id: str | None, model_id: str) -> tuple[str | None, str]:
+    """The model an identifier at a model provider is: what its ``same_as`` names, or itself."""
+    resolved = providers.get(provider_id) if provider_id is not None else None
+    alias = resolved.same_as.get(model_id) if resolved else None
+    return tuple(alias.split(":", 1)) if alias else (provider_id, model_id)
+
+
 def classify(provider: Provider | None, status: int, body: Any, message: str, *, on_model=True):
     """Return ``(state, of)`` for a failed call, or None to leave it to the client's own errors.
 

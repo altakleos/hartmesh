@@ -14,7 +14,7 @@ from app.gateway.provider_keys.discovery import MESSAGES, Destination, ProbeErro
 from app.gateway.provider_keys.service import KEY_MAX_LENGTH
 from app.gateway.routers.auth import require_session_source
 from deerflow.config.app_config import get_app_config
-from deerflow.config.model_provider_catalog import load_providers
+from deerflow.config.model_provider_catalog import canonical, load_providers
 from deerflow.persistence.engine import get_session_factory
 
 TEST_WINDOW = 90
@@ -162,18 +162,13 @@ def _open(row):
 def _choices(dest, ids):
     provider = dest.provider
     known = {m.id: m for m in provider.models} if provider else {}
-
-    def canonical(source, model_id):
-        resolved = dest.catalog.get(source)
-        alias = resolved.same_as.get(model_id) if resolved else None
-        return tuple(alias.split(":", 1)) if alias else (source, model_id)
-
-    active = {canonical(getattr(m, "model_provider", None), m.model) for m in get_app_config().models}
+    # What the provider offers is the lists' rows, before any company key is merged in.
+    active = {canonical(dest.catalog, getattr(m, "model_provider", None), m.model) for m in get_app_config().listed_models()}
     result = []
     targets = {p.id: {m.id: m for m in p.models} for p in dest.catalog.values()}
     for name in ids:
         alias = provider.same_as.get(name) if provider else None
-        identity = canonical(provider.id if provider else None, name)
+        identity = canonical(dest.catalog, provider.id if provider else None, name)
         offered = bool(provider and identity in active)
         owner = provider
         model = known.get(name)

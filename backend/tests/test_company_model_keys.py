@@ -89,7 +89,10 @@ def test_store_and_inspect(admin, remote, tmp_path, caplog):
     assert item["added_by_id"] and item["added_by_id"] == events.json()["events"][0]["actor_id"]
     assert all("no-store" in r.headers["cache-control"] and KEY not in r.text for r in [checked, added, listed, events])
     assert KEY not in caplog.text and KEY.encode() not in (tmp_path / "gateway.db").read_bytes()
-    assert admin.get("/api/models").json() == prior
+    # The row of the lists the key reaches is listed once; the model no row is comes after the rows.
+    after = admin.get("/api/models").json()
+    assert after["models"][:-1] == prior["models"] and after["models"][-1]["name"] == "openai:gpt-4.1"
+    assert KEY not in json.dumps(after)
     assert all(request.headers["authorization"] == "Bearer " + KEY for request in remote)
     assert len([r for r in remote if r.method == "POST"]) == 2
     duplicate = admin.post(ROOT, json=ADD)
@@ -267,6 +270,52 @@ def test_current_run_still_uses_the_installed_setting(admin, remote, monkeypatch
     assert admin.post(ROOT, json=ADD).json()["id"]
     run()
     assert seen == ["Bearer " + SEED] * 2
+
+
+def test_the_gateway_holds_the_store_at_start_and_after_each_change(admin, remote, monkeypatch):
+    import asyncio
+
+    from test_provider_keys_routes import SEED
+
+    from app.gateway.provider_keys.company import load
+    from deerflow.config import company_keys
+    from deerflow.models.factory import create_chat_model
+
+    seen = []
+
+    def reply(self, request, **kwargs):
+        seen.append(request.headers["authorization"].removeprefix("Bearer "))
+        output = [{"id": "msg_1", "type": "message", "status": "completed", "role": "assistant", "content": [{"type": "output_text", "text": "OK", "annotations": []}]}]
+        return httpx.Response(200, json={"id": "resp_1", "object": "response", "created_at": 1, "status": "completed", "model": "gpt-6.1-terra", "output": output}, request=request)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", reply)
+
+    def asked():
+        create_chat_model(name="gpt-6.1-terra", app_config=get_app_config(), attach_tracing=False).invoke("sample")
+        return seen[-1]
+
+    added = admin.post(ROOT, json=ADD).json()["id"]
+    assert asked() == SEED
+    # The Gateway knows the key is at its provider's own address.
+    (held,) = company_keys.held().keys
+    assert held.own_address and held.key == KEY and held.models == tuple(IDS)
+    assert admin.put(f"{ROOT}/{added}/first", json={"first": True}).status_code == 200
+    assert asked() == KEY
+    # So the row's own request goes with the key, with no public-address mark.
+    assert get_app_config().get_model_config("gpt-6.1-terra").endpoint_policy is None
+    # A start holds what the store has, and nothing else.
+    company_keys.forget()
+    assert asked() == SEED
+    asyncio.run(load(get_session_factory()))
+    assert asked() == KEY
+    # Without the secret a start still succeeds: the key cannot be read and is not used.
+    monkeypatch.delenv(WRAPPING_KEY_ENV)
+    asyncio.run(load(get_session_factory()))
+    assert company_keys.held().keys[0].key is None
+    assert asked() == SEED
+    assert admin.delete(f"{ROOT}/{added}").status_code == 200
+    assert company_keys.held().keys == ()
+    assert asked() == SEED
 
 
 def test_alias_and_path_boundaries(admin, gateway, remote):

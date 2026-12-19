@@ -107,7 +107,7 @@ async def resolve_model_selection(body: ModelControlRequest, request: Request, c
     """Read-only preview. Never starts a run or changes model defaults."""
     listing = await list_models(request, config)
     visible_names = {model.name for model in listing.models}
-    visible_models = [model for model in config.models if model.name in visible_names]
+    visible_models = [model for model in config.rows() if model.name in visible_names]
     result = resolve_model_control(body.text, visible_models, model_name=body.model_name, scope=body.scope)
     if result["candidates"]:
         user = await get_optional_user_from_request(request)
@@ -185,7 +185,9 @@ async def list_models(
         }
         ```
     """
-    visible_models = config.models
+    # A model reached through several keys is listed once, by its row.
+    rows = config.rows()
+    visible_models = rows
     fail_closed = config.authorization.fail_closed
 
     user = await get_optional_user_from_request(request)
@@ -204,14 +206,14 @@ async def list_models(
         else:
             if provider is not None and principal is not None:
                 try:
-                    allowed_names = provider.filter_resources(principal, "model", [m.name for m in config.models])
+                    allowed_names = provider.filter_resources(principal, "model", [m.name for m in rows])
                     if not isinstance(allowed_names, list) or any(not isinstance(n, str) for n in allowed_names):
                         raise TypeError("AuthorizationProvider.filter_resources must return list[str]")
                     allowed_set = set(allowed_names)
-                    visible_models = [m for m in config.models if m.name in allowed_set]
+                    visible_models = [m for m in rows if m.name in allowed_set]
                 except Exception:
                     logger.warning("Authorization provider failed while filtering models", exc_info=True)
-                    visible_models = [] if fail_closed else config.models
+                    visible_models = [] if fail_closed else rows
 
     models = [_model_response(model) for model in visible_models]
     return ModelsListResponse(
@@ -255,7 +257,7 @@ async def get_model(
         }
         ```
     """
-    model = config.get_model_config(model_name)
+    model = config.get_row_config(model_name)
     if model is None:
         raise HTTPException(status_code=404, detail=f"Model '{model_name}' not found")
 
