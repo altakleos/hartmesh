@@ -43,10 +43,10 @@ new search must do: [community guide](community/AGENTS.md#the-search-guard-searc
 
 ### DDG image search
 
-Offload config/DDGS together. Only returned empties mean `No images found`;
-the SDK sentinel can hide timeouts. See `tests/test_image_search_errors.py`.
-These are DDG's own replies: it is not converted to the guard, so the AI reads the
-fixed image-search sentence for every `error` reply, `No images found` included.
+Offload config/DDGS together. A returned empty set, or one with no safe image
+address, is nothing found: an empty `results` list, never an `error` key, since the
+search guard reads any `error` reply as a failure. The SDK sentinel can hide
+timeouts, so it stays an error. See `tests/test_image_search_errors.py`.
 
 ### Browser Automation
 

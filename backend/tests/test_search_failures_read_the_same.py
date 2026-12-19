@@ -161,11 +161,16 @@ async def test_a_call_ends_at_its_limit_and_leaves_nothing(monkeypatch, caplog, 
     async with SearchStandIn() as standin:
         guarded = _install(monkeypatch, row, tool, standin.base, timeout=1)
         standin.answer = hang
+        # Ten at once, as a research turn might ask them: each ends at the
+        # limit, and after all ten nothing of theirs is left.
         started = time.monotonic()
-        message, events = await _call(guarded, row, tool)
+        calls = await asyncio.gather(*(_call(guarded, row, tool) for _ in range(10)))
         elapsed = time.monotonic() - started
         assert await standin.settled() == 0, "a connection stayed open"
-    assert _content(message) == UNAVAILABLE_MESSAGES[tool]
-    assert 0.9 <= elapsed < 2.5, elapsed
+    for message, events in calls:
+        assert _content(message) == UNAVAILABLE_MESSAGES[tool]
+        _assert_nothing_leaked(message, events, caplog.records)
+    # A search that runs only so many at once takes one limit per wave of them.
+    waves = -(-10 // row.places) if row.places else 1
+    assert 0.9 * waves <= elapsed < waves + 1.5, elapsed
     assert not _threads_in(row.provider), "a thread of the search runs on"
-    _assert_nothing_leaked(message, events, caplog.records)

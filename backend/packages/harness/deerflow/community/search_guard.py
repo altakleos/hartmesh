@@ -20,10 +20,12 @@ a search added later is held to the same rules without a change to it:
 from __future__ import annotations
 
 import asyncio
+import functools
 import importlib
 import json
 import logging
 from collections.abc import Sequence
+from contextvars import ContextVar
 from typing import Any, Literal
 
 from langchain_core.tools import BaseTool
@@ -34,7 +36,7 @@ from deerflow.config.tool_config import GUARDED_TOOLS, timeout_problem
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["GUARDED_TOOLS", "SearchUnavailable", "guard_search_tool", "kind_for_status"]
+__all__ = ["GUARDED_TOOLS", "SearchUnavailable", "call_admitted", "call_answered", "call_waiting", "guard_search_tool", "kind_for_status"]
 
 #: Seconds a call may take, its own retries included, unless its entry says otherwise.
 DEFAULT_LIMITS = {"web_search": 20.0, "image_search": 20.0, "web_fetch": 60.0}
@@ -100,6 +102,48 @@ def _label(tool: BaseTool, use: str) -> str:
     return f"{tool.name} ({label})"
 
 
+#: The deadline of the guarded call under way in this task, and its limit.
+_CALL: ContextVar[tuple[asyncio.Timeout, float] | None] = ContextVar("search_guard_call", default=None)
+
+
+def call_waiting() -> None:
+    """Say the call is about to wait for one of this process's places: the limit stops.
+
+    The wait is bounded without it, since every call holding a place is itself
+    held to its limit. Pair it with :func:`call_admitted`. Outside a guarded
+    call it does nothing.
+    """
+    current = _CALL.get()
+    if current is not None:
+        current[0].reschedule(None)
+
+
+def call_admitted() -> None:
+    """Say the call has its place: its limit counts from now.
+
+    A tool that lets only so many calls run at once calls :func:`call_waiting`
+    before it waits and this once it has its place, so the wait is not taken
+    from the time the company or the site gets. Outside a guarded call it does
+    nothing.
+    """
+    current = _CALL.get()
+    if current is not None:
+        deadline, limit = current
+        deadline.reschedule(asyncio.get_running_loop().time() + limit)
+
+
+def call_answered() -> None:
+    """Say the company or the site has answered: what is left is local work.
+
+    A fetch that reduces a page in a worker thread calls this before it does:
+    cancellation cannot stop that thread, so the limit would only turn a page
+    already read into a failure. Outside a guarded call it does nothing.
+    """
+    current = _CALL.get()
+    if current is not None:
+        current[0].reschedule(None)
+
+
 def _log_failure(label: str, kind: str, status: int | str | None = None, sources: Sequence[tuple[str, str]] = ()) -> None:
     detail = kind if status is None else f"{kind} {status}"
     if sources:
@@ -146,15 +190,23 @@ def guard_search_tool(tool: BaseTool, use: str, extra: dict[str, Any] | None) ->
 
         unavailable = (unavailable, None)
 
+    # ``wraps`` keeps the inner function's module, name and signature: callers
+    # that go by them (which tools a synth may use, which arguments LangChain
+    # passes) see the search, not this wrapper.
+    @functools.wraps(inner_async or inner_sync)
     async def guarded(*args: Any, **kwargs: Any) -> Any:
         try:
-            async with asyncio.timeout(limit):
-                if inner_async is not None:
-                    reply = await inner_async(*args, **kwargs)
-                else:
-                    # A blocking search added later: the deadline answers the
-                    # AI, but its thread runs on until its own client stops.
-                    reply = await asyncio.to_thread(inner_sync, *args, **kwargs)
+            async with asyncio.timeout(limit) as deadline:
+                token = _CALL.set((deadline, limit))
+                try:
+                    if inner_async is not None:
+                        reply = await inner_async(*args, **kwargs)
+                    else:
+                        # A blocking search added later: the deadline answers the
+                        # AI, but its thread runs on until its own client stops.
+                        reply = await asyncio.to_thread(inner_sync, *args, **kwargs)
+                finally:
+                    _CALL.reset(token)
         except SearchUnavailable as e:
             _log_failure(label, e.kind, e.status, e.sources)
             return unavailable
@@ -171,5 +223,4 @@ def guard_search_tool(tool: BaseTool, use: str, extra: dict[str, Any] | None) ->
             return unavailable
         return reply
 
-    guarded.__name__ = f"guarded_{name}"
     return tool.model_copy(update={"coroutine": guarded, "func": make_sync_tool_wrapper(guarded, name)})

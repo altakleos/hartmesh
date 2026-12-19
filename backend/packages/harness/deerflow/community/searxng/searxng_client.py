@@ -9,6 +9,12 @@ from deerflow.community.search_time_range import SearchTimeRange
 
 logger = logging.getLogger(__name__)
 
+
+def _bounded(value: object, limit: int = 80) -> str:
+    """An engine's name or reason as the instance gives it, on one line and bounded for the log."""
+    return " ".join(str(value).split())[:limit]
+
+
 #: (instance, category, with a time range) -> (good until, engine names)
 _ENGINES_CACHE: dict[tuple[str, str, bool], tuple[float, frozenset[str]]] = {}
 _ENGINES_TTL = 300.0
@@ -66,7 +72,7 @@ class SearxngClient:
                 resp.raise_for_status()
                 data = resp.json()
             names = frozenset(
-                str(engine["name"]) for engine in data["engines"] if isinstance(engine, dict) and engine.get("enabled") and category in (engine.get("categories") or []) and (time_range is None or engine.get("time_range_support"))
+                _bounded(engine["name"]) for engine in data["engines"] if isinstance(engine, dict) and engine.get("enabled") and category in (engine.get("categories") or []) and (time_range is None or engine.get("time_range_support"))
             )
         except Exception:
             # Without the list, an empty search cannot be called a failure.
@@ -133,7 +139,7 @@ class SearxngClient:
         named = data.get("unresponsive_engines")
         if not isinstance(named, list):
             return []
-        return [(str(entry[0]), str(entry[1])) for entry in named if isinstance(entry, list | tuple) and len(entry) >= 2]
+        return [(_bounded(entry[0]), _bounded(entry[1])) for entry in named if isinstance(entry, list | tuple) and len(entry) >= 2]
 
     @staticmethod
     def _response_rows(data: object) -> list[dict[str, Any]]:

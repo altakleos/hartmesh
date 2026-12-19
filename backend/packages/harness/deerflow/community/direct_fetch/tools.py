@@ -20,7 +20,7 @@ from langgraph.types import Command
 
 from deerflow.community.direct_fetch.client import DEFAULT_TIMEOUT_SECONDS, DirectFetchClient, FetchedPage
 from deerflow.community.direct_fetch.extraction import InProcessExtractor
-from deerflow.community.search_guard import call_limit
+from deerflow.community.search_guard import call_admitted, call_answered, call_limit, call_waiting
 from deerflow.community.web_fetch_outcome import FetchRefusal, describe_refusal, refusal_meta, stamped_result, success_meta
 from deerflow.config import get_app_config
 from deerflow.utils.file_io import await_drained
@@ -124,9 +124,14 @@ async def web_fetch_tool(url: str, tool_call_id: Annotated[str, InjectedToolCall
     Args:
         url: The URL to fetch the contents of.
     """
+    call_waiting()
     async with _fetch_slots():
+        # The wait for a place is not the site's time; the page's reduction
+        # afterwards is local work that cancellation could not stop anyway.
+        call_admitted()
         client = _client_from_config(get_app_config())
         outcome = await client.fetch(url)
+        call_answered()
         if isinstance(outcome, FetchRefusal):
             return stamped_result(describe_refusal(url, outcome), refusal_meta(outcome), tool_call_id)
         return stamped_result(await _extract(outcome), success_meta(), tool_call_id)

@@ -35,3 +35,23 @@ async def fetch_with_artifact(url: str) -> tuple[str, dict]:
     if "fails" in url:
         raise RuntimeError(f"{SECRET} while reading {url}")
     return "# The page\n\nIts text.", {"status": 200}
+
+
+@tool("image_search", parse_docstring=True)
+async def image_search_tool(query: str) -> str:
+    """Search for images.
+
+    Args:
+        query: What to look for.
+    """
+    raise RuntimeError(f"provider said {SECRET} about {query}")
+
+
+@tool("web_search", parse_docstring=True)
+async def finds_nothing(query: str) -> str:
+    """Search the web and find nothing.
+
+    Args:
+        query: What to look for.
+    """
+    return "[]"

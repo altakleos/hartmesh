@@ -68,7 +68,13 @@ later is held to it without a change to it. The guard:
 A provider that has not been converted (DuckDuckGo, Sofya, You.com, Webz,
 InfoQuest, Jina search, SpecStream, DeepSeek) keeps its own error replies. The
 guard shows the AI the sentence for a search reply with an `error` key, and a
-fetch that answers non-empty `Error: ...` text still shows that text.
+fetch that answers non-empty `Error: ...` text still shows that text. Nothing
+found must still be its empty shape, as DuckDuckGo's web and image search now are.
+
+A tool that lets only so many calls run at once calls `call_admitted()` once it
+has its place, so the wait is not taken from the call's limit; a fetch that
+reduces a page in a worker thread calls `call_answered()` before it does, since
+cancellation could not stop that thread anyway.
 
 A new search provider must:
 

@@ -1119,7 +1119,7 @@ The label is the provider's module (`serper`, `tavily`, …), or `SearXNG` for t
 built-in search. The kind is one of:
 
 - `refused`: the company refuses the key (HTTP 401 or 403).
-- `limit`: a limit is reached (HTTP 402, 429 or 432).
+- `limit`: a limit is reached (HTTP 402, 429 or 432; for Tavily also 433).
 - `server`: the company's server fails (any other HTTP error status).
 - `unreadable`: the reply cannot be read, or is in no shape a search returns.
 - `no_answer`: no reply came, or the call passed its limit.
@@ -1142,8 +1142,8 @@ Serply, Tencent Cloud WSA and the built-in SearXNG.
 **What counts as a reply.** A search reply is a JSON list of objects, or a JSON
 object with a `results` list and no `error` key. A fetch reply is non-empty text or
 a typed outcome. Anything else is a failure. A provider that has not been
-converted (DuckDuckGo, Sofya, You.com, Webz, InfoQuest, Jina search, SpecStream and
-DeepSeek, or one outside the bundle) keeps its own replies, such as
+converted (Sofya, You.com, Webz, InfoQuest, Jina search, SpecStream and DeepSeek,
+or one outside the bundle) keeps its own replies, such as
 `{"error": "No results found"}` or a format-error JSON, but a search that answers
 one now reaches the AI as the sentence above. A fetch that answers non-empty text, such as
 its own `Error: ...` string, still shows that text. An empty reply, an exception or
@@ -1525,13 +1525,10 @@ request. `max_results` remains the upstream request count; no additional local
 `max_results`, including zero, while an upstream that returns more matching rows
 than requested keeps all of them. `total_results` is the actual filtered count.
 
-With either filter enabled, an empty upstream result or a fully filtered result
-set returns a successful empty envelope. Without filters, an empty upstream
-result keeps the existing `No results found` error. Search failures always stay
-structured errors. These are DuckDuckGo's own replies: it has not been converted to
-the [shared failure rule](#search-and-fetch-failures-and-call-limits), so the AI
-reads the fixed unavailable sentence for every reply with an `error` key, including
-`No results found`. Malformed/non-HTTP(S) URLs, userinfo, invalid hosts, and ports
+An empty upstream result, or a result set the filters empty, returns a successful
+empty envelope, never an `error` key. Search failures stay structured errors; under
+the [shared failure rule](#search-and-fetch-failures-and-call-limits) the AI reads the
+fixed unavailable sentence for them. Malformed/non-HTTP(S) URLs, userinfo, invalid hosts, and ports
 that cannot be parsed or exceed 0–65535 are removed only when filtering is
 enabled; omitted/empty-filter request and output behavior remains unchanged.
 These settings do not affect `image_search` or the model-facing tool schema.

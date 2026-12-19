@@ -2,10 +2,12 @@
 
 The instance's sources are replaced by local stand-ins inside its own container
 (``support/searxng_pinned``). In one instance, in order: every source answers
-with nothing; one answers with results while the others refuse; one answers with
-nothing while two refuse (now set aside); all refuse; all refuse again at once,
-so that the instance names them as set aside. Each outcome is checked for web
-and for images, through the guard tool assembly puts around the search.
+with nothing; every image source refuses before any is set aside; one web
+source answers with results while the others refuse; one answers with nothing
+while the others refuse (now set aside); all refuse; all refuse again at once,
+so that the instance names them as set aside. A refused source is set aside for
+minutes, so each step is placed where the earlier ones leave the sources it needs.
+Every call goes through the guard tool assembly puts around the search.
 """
 
 from __future__ import annotations
@@ -116,30 +118,39 @@ def _all(names: tuple[str, ...], mode: str, **override: str) -> dict[str, str]:
 async def test_the_four_outcomes_against_the_pinned_image(monkeypatch, caplog, instance):
     caplog.set_level(logging.ERROR, logger="deerflow.community.search_guard")
 
+    def line() -> str:
+        (record,) = caplog.records
+        caplog.clear()
+        return record.getMessage()
+
     # Every source answers, with nothing: nothing found.
     assert json.loads(await _ask(monkeypatch, instance, "web_search", _all(WEB, "empty"))) == []
     images = json.loads(await _ask(monkeypatch, instance, "image_search", _all(IMAGES, "empty")))
     assert images["results"] == [] and images["note"] != searxng_tools.SOME_SOURCES_SILENT_NOTE
-
-    # One answers with results while the others refuse: its results.
-    web = json.loads(await _ask(monkeypatch, instance, "web_search", _all(WEB, "refuse", wa="results")))
-    assert [row["url"] for row in web] == ["https://example.org/wa"]
-    images = json.loads(await _ask(monkeypatch, instance, "image_search", _all(IMAGES, "refuse", ia="results")))
-    assert [row["image_url"] for row in images["results"]] == ["https://example.org/ia.png"]
-
-    # One answers with nothing while two refuse (now set aside): an empty result that says so.
-    for tool, names in (("web_search", WEB), ("image_search", IMAGES)):
-        reply = json.loads(await _ask(monkeypatch, instance, tool, _all(names, "refuse", **{names[0]: "empty"})))
-        assert reply == {"results": [], "note": searxng_tools.SOME_SOURCES_SILENT_NOTE}, tool
     assert not caplog.records
 
-    # All refuse, and again at once: a failure, logged with each source and its reason.
-    for attempt in ("first", "again"):
-        caplog.clear()
-        assert await _ask(monkeypatch, instance, "web_search", _all(WEB, "refuse")) == SEARCH_UNAVAILABLE_MESSAGE, attempt
-        assert await _ask(monkeypatch, instance, "image_search", _all(IMAGES, "refuse")) == IMAGE_SEARCH_UNAVAILABLE_MESSAGE, attempt
-        web_line, image_line = (record.getMessage() for record in caplog.records)
-        assert web_line.startswith("web_search (SearXNG) failed: no_answer; sources: ") and all(f"standin {name}: " in web_line for name in WEB)
-        assert image_line.startswith("image_search (SearXNG) failed: no_answer; sources: ") and all(f"standin {name}: " in image_line for name in IMAGES)
-    # Asked again at once, the instance names every source as set aside.
-    assert web_line.count("Suspended") == len(WEB) and image_line.count("Suspended") == len(IMAGES)
+    # Every image source refuses, none set aside yet: a failure, each source with its reason.
+    assert await _ask(monkeypatch, instance, "image_search", _all(IMAGES, "refuse")) == IMAGE_SEARCH_UNAVAILABLE_MESSAGE
+    refused = line()
+    assert refused.startswith("image_search (SearXNG) failed: no_answer; sources: ")
+    assert all(f"standin {name}: access denied" in refused for name in IMAGES) and "Suspended" not in refused
+
+    # One web source answers with results while the others refuse: its results.
+    web = json.loads(await _ask(monkeypatch, instance, "web_search", _all(WEB, "refuse", wa="results")))
+    assert [row["url"] for row in web] == ["https://example.org/wa"]
+
+    # One answers with nothing while the others refuse (now set aside): an empty result that says so.
+    reply = json.loads(await _ask(monkeypatch, instance, "web_search", _all(WEB, "refuse", wa="empty")))
+    assert reply == {"results": [], "note": searxng_tools.SOME_SOURCES_SILENT_NOTE}
+    assert not caplog.records
+
+    # All refuse, two of them already set aside: the same failure line.
+    assert await _ask(monkeypatch, instance, "web_search", _all(WEB, "refuse")) == SEARCH_UNAVAILABLE_MESSAGE
+    refused = line()
+    assert refused.startswith("web_search (SearXNG) failed: no_answer; sources: ") and all(f"standin {name}: " in refused for name in WEB)
+
+    # Asked again at once, the instance names every source as set aside, and it is still a failure.
+    assert await _ask(monkeypatch, instance, "web_search", _all(WEB, "refuse")) == SEARCH_UNAVAILABLE_MESSAGE
+    assert line().count("Suspended") == len(WEB)
+    assert await _ask(monkeypatch, instance, "image_search", _all(IMAGES, "refuse")) == IMAGE_SEARCH_UNAVAILABLE_MESSAGE
+    assert line().count("Suspended") == len(IMAGES)

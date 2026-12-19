@@ -139,3 +139,67 @@ async def test_the_default_fetch_still_names_a_slow_site(monkeypatch, timeout):
     content = outcome.update["messages"][0].content if hasattr(outcome, "update") else outcome.content
     assert "did not answer in time" in str(content), content
     assert time.monotonic() - started < timeout
+
+
+async def test_a_fetch_waiting_for_a_place_still_gets_its_limit(monkeypatch):
+    """Four fetches run at once; a fifth waits, and the wait is not taken from its site's time."""
+    import ipaddress
+    from types import SimpleNamespace
+
+    import httpx
+
+    from deerflow.community.direct_fetch import tools as direct_tools
+    from deerflow.config.tool_config import ToolConfig as Entry
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(1.2)
+        return httpx.Response(200, text="A page that took its time.", headers={"Content-Type": "text/plain"}, request=request)
+
+    async def public(hostname: str):
+        return [ipaddress.ip_address("93.184.216.34")]
+
+    real_client = direct_tools.DirectFetchClient
+    monkeypatch.setattr(direct_tools, "DirectFetchClient", lambda **kwargs: real_client(resolver=public, transport=httpx.MockTransport(slow), **kwargs))
+    entry = Entry(name="web_fetch", group="web", use="deerflow.community.direct_fetch.tools:web_fetch_tool", timeout=2)
+    monkeypatch.setattr(direct_tools, "get_app_config", lambda: SimpleNamespace(get_tool_config=lambda name: entry if name == "web_fetch" else None))
+    guarded = guard_search_tool(direct_tools.web_fetch_tool, entry.use, entry.model_extra)
+
+    def call(i: int) -> dict:
+        return {"args": {"url": f"https://example.org/{i}"}, "name": "web_fetch", "type": "tool_call", "id": f"call-{i}"}
+
+    outcomes = await asyncio.gather(*(guarded.ainvoke(call(i)) for i in range(direct_tools.CONCURRENT_FETCHES + 1)))
+    contents = [outcome.update["messages"][0].content if hasattr(outcome, "update") else outcome.content for outcome in outcomes]
+    assert all("took its time" in str(content) for content in contents), contents
+
+
+async def test_a_search_waiting_for_a_place_still_gets_its_limit(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from deerflow.community.searxng import tools as searxng_tools
+
+    async def slow(query, **kwargs):
+        await asyncio.sleep(1.2)
+        return [{"title": "T", "url": "https://example.org/t", "content": "c"}], []
+
+    client = MagicMock()
+    client.search_with_status = slow
+    monkeypatch.setattr(searxng_tools, "_get_searxng_client", lambda *args: client)
+    monkeypatch.setattr(searxng_tools, "_get_tool_config", lambda name: None)
+    use = "deerflow.community.searxng.tools:web_search_tool"
+    guarded = guard_search_tool(searxng_tools.web_search_tool, use, {"timeout": 2})
+
+    replies = await asyncio.gather(*(guarded.ainvoke({"query": f"q{i}"}) for i in range(searxng_tools.CONCURRENT_SEARCHES + 1)))
+    assert all(json.loads(reply)[0]["url"] == "https://example.org/t" for reply in replies), replies
+
+
+@pytest.mark.parametrize("name", ["web_search", "web_fetch"])
+async def test_without_a_timeout_the_default_is_the_limit(monkeypatch, name):
+    """The defaults are what a call without ``timeout`` gets: scaled to a second here."""
+    from deerflow.community import search_guard
+
+    monkeypatch.setitem(search_guard.DEFAULT_LIMITS, name, 1.0)
+    guarded = guard_search_tool(_slow(name, 10), f"tests.standin:{name}_tool", {})
+    started = time.monotonic()
+    reply = await guarded.ainvoke({"url": "https://example.org/x"} if name == "web_fetch" else {"query": "q"})
+    assert reply == (FETCH_UNAVAILABLE_MESSAGE if name == "web_fetch" else SEARCH_UNAVAILABLE_MESSAGE)
+    assert 0.9 <= time.monotonic() - started < 2.5

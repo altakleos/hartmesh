@@ -21,4 +21,5 @@ ROW = Row(
     results=_results,
     empty=_empty,
     address_field="base_url",
+    places=4,
 )
