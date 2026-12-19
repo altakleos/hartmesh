@@ -8,10 +8,12 @@ import httpx
 import yaml
 from sqlalchemy import select
 
+from app.gateway.provider_keys import company
 from app.gateway.provider_keys.profile import ProfileRenderer, RenderRefused
 from app.gateway.provider_keys.service import CONFIG_PATH_ENV, EFFECTIVE_CONFIG_NAME, ProviderKeyService
 from deerflow.config.model_lists import provider_stamp
 from deerflow.config.model_provider_catalog import load_providers
+from deerflow.persistence.company_models import CompanyModelKey
 from deerflow.persistence.provider_keys import ProviderKeyRow
 
 
@@ -84,6 +86,23 @@ def _apply_saved_keys(profile, env, setting=None):
             env.pop(name, None)
 
 
+def _company_report():
+    from app.connections.cli import _load_service
+
+    lines = []
+    if problem := company.secret_problem(company.cipher()):
+        lines.append(problem)
+    service = _load_service()
+    try:
+        with service.store.transaction() as session:
+            query = select(CompanyModelKey.provider, CompanyModelKey.address, CompanyModelKey.last_four).order_by(CompanyModelKey.sequence)
+            for provider, address, suffix in session.execute(query):
+                lines.append((provider or address) + (f" ending in {suffix}" if suffix else ""))
+    finally:
+        service.close()
+    return lines
+
+
 def inspect_models(options):
     profile = ProfileRenderer.from_environ(os.environ)
     if not profile:
@@ -120,4 +139,6 @@ def inspect_models(options):
         except RenderRefused as exc:
             raise CommandFault(str(exc)) from None
         report["candidate"] = describe(yaml.safe_load(candidate)["model_policy"])
+    if not options.check:
+        report["company_keys"] = _company_report()
     return report

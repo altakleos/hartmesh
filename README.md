@@ -2342,6 +2342,11 @@ Capability Center groups plugins by office collaboration, documents and knowledg
 Personal MCP connections configured in the web interface are persisted per user.
 Use `cn models` to review the running order and [preview changes to shared and customer model lists](deploy/compose/README.md#operator-managed-models) before restarting.
 
+The [company model key store](deploy/compose/README.md#preparing-the-company-model-key-store-on-upgrade)
+lets administrators check and save credentials through a session-only API.
+Prepare the wrapping secret before upgrading. The operator command also
+shows which company keys are present. Existing model calls are unchanged.
+
 Operators can inspect [model provider descriptions](deploy/compose/README.md#model-provider-catalogue) with `cn pack`. Adding a description does not change which models answer.
 
 Without an installed service pack, Connections has no listed services. **Add by address** still works. Operators can check the current pack or a candidate with `cn pack`. For catalogue services, an operator can inspect the installation with

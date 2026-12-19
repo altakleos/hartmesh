@@ -1,0 +1,411 @@
+"""The separate administrator key store and provider calls use only local stand-ins."""
+
+import ipaddress
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from test_provider_keys_routes import _admin, _csrf, _person
+from test_provider_keys_routes import gateway as gateway
+
+from app.gateway.provider_keys.cipher import PREVIOUS_WRAPPING_KEY_ENV, WRAPPING_KEY_ENV
+from deerflow.config.app_config import get_app_config
+from deerflow.config.model_provider_catalog import load_providers
+from deerflow.persistence.engine import get_session_factory
+from deerflow.persistence.personal_access_tokens import PersonalAccessTokenRepository
+
+ROOT = "/api/company-model-keys"
+KEY = "stand-in-for-testing-only-1234"
+NOTE = "private-detail-from-stand-in"
+IDS = ["gpt-4", "gpt-4.1"]
+CANDIDATE = {"provider": "openai", "key": KEY}
+ADD = {**CANDIDATE, "models": IDS}
+SCRIPT = Path(__file__).resolve().parents[2] / "deploy/compose/scripts/ensure-model-secret.py"
+
+
+@pytest.fixture
+def admin(gateway, monkeypatch):
+    gateway.state.connection_service = SimpleNamespace(model_providers=load_providers(None))
+    client = _admin(gateway)
+    client.headers.update(_csrf(client))
+    return client
+
+
+@pytest.fixture
+def remote(monkeypatch):
+    calls = []
+
+    async def reply(self, request):
+        await request.aread()
+        calls.append(request)
+        key = request.headers["authorization"].removeprefix("Bearer ")
+        if key == "slow":
+            raise httpx.ReadTimeout(NOTE)
+        if key == "offline":
+            raise httpx.ConnectError(NOTE)
+        if key == "refused":
+            return httpx.Response(401, text=NOTE)
+        if key == "redirect":
+            return httpx.Response(302, headers={"Location": "https://127.0.0.1/"})
+        if key == "large":
+            return httpx.Response(200, content=b" " * (2**21 + 1))
+        if request.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": i} for i in IDS + ["skip", "narrow", "$SAMPLE_MODEL", key]]})
+        if json.loads(request.content)["model"] == "skip":
+            return httpx.Response(403, text=NOTE)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", reply)
+    monkeypatch.setattr("deerflow.mcp.personal_network.resolve_host_addresses", lambda host: [ipaddress.ip_address("93.184.216.34")])
+    return calls
+
+
+def test_store_and_inspect(admin, remote, tmp_path, caplog):
+    prior = admin.get("/api/models").json()
+    get_app_config().model_policy["company_keys"]["first"] = True
+    checked = admin.post(ROOT + "/check", json=CANDIDATE)
+    assert checked.status_code == 200, checked.text
+    assert checked.json()["models"][0]["offered"]
+    assert checked.json()["models"][1]["name"] == "gpt-4.1"
+    added = admin.post(ROOT, json=ADD)
+    assert added.status_code == 200, added.text
+    assert [r["id"] for r in added.json()["results"] if r["ok"]] == IDS
+    listed = admin.get(ROOT)
+    (item,) = listed.json()["keys"]
+    assert item["provider"] == "openai" and item["last_four"] == "1234"
+    assert item["added_by"] and item["added_at"] and item["first"] and item["readable"]
+    assert item["models"] == IDS
+    events = admin.get(ROOT + "/events")
+    assert events.json()["events"][0]["action"] == "added"
+    assert item["added_by_id"] and item["added_by_id"] == events.json()["events"][0]["actor_id"]
+    assert all("no-store" in r.headers["cache-control"] and KEY not in r.text for r in [checked, added, listed, events])
+    assert KEY not in caplog.text and KEY.encode() not in (tmp_path / "gateway.db").read_bytes()
+    assert admin.get("/api/models").json() == prior
+    assert all(request.headers["authorization"] == "Bearer " + KEY for request in remote)
+    assert len([r for r in remote if r.method == "POST"]) == 2
+    duplicate = admin.post(ROOT, json=ADD)
+    assert duplicate.status_code == 409 and duplicate.json()["detail"]["message"] == "This key is already here."
+
+
+def test_mutations_and_replacement(admin, remote, monkeypatch):
+    from app.gateway.routers import company_model_keys as api
+
+    now = 2000
+    monkeypatch.setattr(api, "_clock", lambda: now)
+    for n in (19, 20):
+        assert admin.post(ROOT, json=dict(ADD, key="x" * n)).status_code == 200
+    a, b = admin.get(ROOT).json()["keys"]
+    assert a["last_four"] is None and b["last_four"] == "xxxx"
+    url = ROOT + "/" + a["id"]
+    assert admin.put(url + "/first", json={"first": True}).status_code == 200
+    assert admin.post(url + "/discover").json()["models"]
+    edited = admin.put(url + "/models", json={"models": ["skip", "gpt-4.1"]})
+    assert edited.json()["results"][0]["ok"] is False
+    assert edited.json()["results"][0]["message"] and NOTE not in edited.text
+    assert admin.put(url, json={"key": "refused"}).status_code == 422
+    assert admin.get(ROOT).json()["keys"][0]["last_four"] is None
+    now += 61
+    changed = admin.put(url, json={"key": KEY})
+    assert changed.json()["results"] == [{"id": "gpt-4.1", "ok": True}]
+    first, second = admin.get(ROOT).json()["keys"]
+    assert second == b and first == dict(a, first=True, last_four="1234", models=["gpt-4.1"])
+    assert admin.delete(url).status_code == 200
+    assert admin.get(ROOT).json()["keys"] == [b]
+
+
+def test_partial_and_literal(admin, remote, monkeypatch, caplog):
+    monkeypatch.setenv("SAMPLE_KEY", "not-the-candidate")
+    monkeypatch.setenv("SAMPLE_MODEL", "not-the-model")
+    result = admin.post(ROOT, json=dict(ADD, key="$SAMPLE_KEY", models=["skip", "$SAMPLE_MODEL"]))
+    assert result.status_code == 200
+    assert [r["ok"] for r in result.json()["results"]] == [False, True]
+    assert admin.get(ROOT).json()["keys"][0]["models"] == ["$SAMPLE_MODEL"]
+    assert all(c.headers["authorization"] == "Bearer $SAMPLE_KEY" for c in remote)
+    assert json.loads(remote[-1].content)["model"] == "$SAMPLE_MODEL"
+    assert NOTE not in result.text + caplog.text
+
+
+def test_checks_bounded_and_fixed(admin, remote, caplog, monkeypatch):
+    from app.gateway.routers import company_model_keys as api
+
+    now = 1000
+    monkeypatch.setattr(api, "_clock", lambda: now)
+    for key, code in [("refused", "refused"), ("offline", "no_answer"), ("slow", "timeout"), ("large", "no_answer"), ("redirect", "address")]:
+        response = admin.post(ROOT + "/check", json=dict(CANDIDATE, key=key))
+        assert response.status_code == 422 and response.json()["detail"]["code"] == code
+        assert NOTE not in response.text + caplog.text and "no-store" in response.headers["cache-control"]
+    assert admin.post(ROOT + "/check", json=CANDIDATE).status_code == 429
+    assert len(remote) == 5
+    now += 61
+    assert admin.post(ROOT + "/check", json=CANDIDATE).status_code == 200
+
+
+def test_only_public_and_pinned(admin, remote, monkeypatch):
+    for address in ["http://sample.example", "https://127.0.0.1", "https://10.0.0.1", "https://169.254.169.254", "https://sample.example/../escape"]:
+        result = admin.post(ROOT + "/check", json={"key": KEY, "address": address})
+        assert result.status_code == 422 and result.json()["detail"]["code"] == "address"
+    assert not remote
+
+
+def test_public_address_revalidated_and_immutable(admin, remote, monkeypatch):
+    data = {"key": KEY, "address": "https://sample.example/v1"}
+    assert admin.post(ROOT + "/check", json=data).status_code == 200
+    assert str(remote[0].url) == "https://93.184.216.34/v1/models"
+    assert remote[0].headers["host"] == "sample.example"
+    assert admin.post(ROOT, json={**data, "models": IDS}).status_code == 200
+    url = ROOT + "/" + admin.get(ROOT).json()["keys"][0]["id"]
+    assert admin.put(url, json=dict(data, address="https://elsewhere.example")).status_code == 422
+    monkeypatch.setattr("deerflow.mcp.personal_network.resolve_host_addresses", lambda host: [ipaddress.ip_address("10.1.0.1")])
+    count = len(remote)
+    assert admin.post(url + "/discover").json()["detail"]["code"] == "address"
+    assert len(remote) == count
+
+
+def test_access(admin, gateway):
+    gateway.state.pat_repo = PersonalAccessTokenRepository(get_session_factory())
+    minted = admin.post("/api/v1/auth/pats", json={"name": "automation", "scopes": ["threads:read"]})
+    token = TestClient(gateway, headers={"Authorization": f"Bearer {minted.json()['token']}"})
+    for client in (_person(gateway), token, TestClient(gateway)):
+        for response in (client.get(ROOT), client.post(ROOT, json=ADD, headers=_csrf(client))):
+            assert response.status_code in {401, 403} and "no-store" in response.headers["cache-control"]
+            assert KEY not in response.text
+    admin.headers.clear()
+    refused = admin.post(ROOT, json=ADD)
+    assert refused.status_code == 403 and "no-store" in refused.headers["cache-control"]
+
+
+def test_locked_and_secret(admin, remote, monkeypatch):
+    monkeypatch.delenv(WRAPPING_KEY_ENV)
+    assert admin.post(ROOT, json=ADD).status_code == 409
+    assert WRAPPING_KEY_ENV in admin.get(ROOT).text
+    monkeypatch.setenv(WRAPPING_KEY_ENV, "w" * 44)
+    for mode in ["layered", "earlier form"]:
+        policy = get_app_config().model_policy
+        policy.update(mode="bundle", company_keys={"allowed": True, "first": False})
+        assert admin.post(ROOT, json=ADD).status_code == 200
+        policy.update(mode=mode, company_keys={"allowed": mode == "earlier form"})
+        current = admin.get(ROOT).json()
+        assert current["provider_managed"]
+        url = ROOT + "/" + current["keys"][0]["id"]
+        assert admin.post(ROOT, json=ADD).status_code == 409
+        assert admin.put(url, json={"key": "new"}).status_code == 409
+        assert admin.delete(url).status_code == 200
+
+
+def test_rotation_binding_and_atomicity(admin, remote, monkeypatch, tmp_path):
+    import asyncio
+
+    from app.gateway.provider_keys.company import rewrap
+
+    with sqlite3.connect(tmp_path / "gateway.db") as db:
+        db.execute("CREATE TRIGGER fail_event BEFORE INSERT ON company_model_events BEGIN SELECT RAISE(ABORT, 'no event'); END")
+        assert admin.post(ROOT, json=ADD).status_code == 503
+        assert admin.get(ROOT).json()["keys"] == []
+        db.execute("DROP TRIGGER fail_event")
+        for key in [KEY, "second-value"]:
+            assert admin.post(ROOT, json=dict(ADD, key=key)).status_code == 200
+        monkeypatch.setenv(PREVIOUS_WRAPPING_KEY_ENV, "w" * 44)
+        monkeypatch.setenv(WRAPPING_KEY_ENV, "b" * 44)
+        assert all(k["readable"] for k in admin.get(ROOT).json()["keys"])
+        asyncio.run(rewrap(get_session_factory()))
+        monkeypatch.delenv(PREVIOUS_WRAPPING_KEY_ENV)
+        assert all(k["readable"] for k in admin.get(ROOT).json()["keys"])
+        first, second = admin.get(ROOT).json()["keys"]
+        db.execute("UPDATE company_model_keys SET ciphertext=(SELECT ciphertext FROM company_model_keys WHERE id=?) WHERE id=?", (first["id"], second["id"]))
+        db.commit()
+        assert not admin.get(ROOT).json()["keys"][1]["readable"]
+        assert admin.put(ROOT + "/" + second["id"], json={"key": "another-value"}).status_code == 200
+        assert admin.get(ROOT).json()["keys"][1]["readable"]
+
+
+def test_upgrade_secret(tmp_path):
+    path = tmp_path / ".env"
+    path.write_text("OTHER=unchanged\n")
+    env = dict(os.environ)
+    env.pop(WRAPPING_KEY_ENV, None)
+
+    def run():
+        return subprocess.run([sys.executable, str(SCRIPT), str(path)], env=env, capture_output=True, text=True)
+
+    assert run().returncode == 0
+    saved = path.read_text()
+    assert saved.startswith("OTHER=unchanged\n") and len(saved.split(WRAPPING_KEY_ENV + "=")[1].strip()) >= 32
+    assert run().returncode == 0 and path.read_text() == saved
+    path.unlink()
+    assert run().returncode != 0 and not path.exists()
+
+
+def test_current_run_still_uses_the_installed_setting(admin, remote, monkeypatch):
+    from test_provider_keys_routes import SEED
+
+    from deerflow.models.factory import create_chat_model
+
+    seen = []
+
+    def reply(self, request, **kwargs):
+        seen.append(request.headers["authorization"])
+        return httpx.Response(200, json={"id": "local", "model": "gpt-4", "object": "chat.completion", "created": 1, "choices": [{"index": 0, "message": {"role": "assistant", "content": "OK"}, "finish_reason": "stop"}]}, request=request)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", reply)
+
+    def run():
+        assert create_chat_model(name="gpt-4", app_config=get_app_config(), attach_tracing=False).invoke("sample").content == "OK"
+
+    run()
+    assert admin.post(ROOT, json=ADD).json()["id"]
+    run()
+    assert seen == ["Bearer " + SEED] * 2
+
+
+def test_alias_and_path_boundaries(admin, gateway, remote):
+    provider = gateway.state.connection_service.model_providers.providers["openai"]
+    provider.same_as["narrow"] = "openai:gpt-4"
+    response = admin.post(ROOT + "/check", json=CANDIDATE)
+    choices = {row["id"]: row for row in response.json()["models"]}
+    assert choices["narrow"]["same_as"] == "openai:gpt-4" and choices["narrow"]["offered"]
+    assert choices["gpt-4.1"]["capabilities"]["supports_vision"] is True
+    assert KEY not in choices
+    provider.same_as["narrow"] = "openai:gpt-4.1"
+    choices = {m["id"]: m for m in admin.post(ROOT + "/check", json=CANDIDATE).json()["models"]}
+    assert choices["narrow"]["name"] == "gpt-4.1" and choices["narrow"]["capabilities"]["supports_vision"]
+    provider.listing.path = "/../outside"
+    refused = admin.post(ROOT + "/check", json=CANDIDATE)
+    assert refused.json()["detail"]["code"] == "address"
+    assert len(remote) == 2
+
+
+@pytest.mark.parametrize("field", ["x-api-key", "x-goog-api-key"])
+@pytest.mark.asyncio
+async def test_provider_specific_listing_and_message(monkeypatch, field):
+    from app.gateway.provider_keys.discovery import Destination
+
+    provider = load_providers(None).providers["anthropic" if field == "x-api-key" else "gemini"]
+    dest = Destination(provider, provider.address)
+    seen = []
+
+    async def reply(self, request):
+        seen.append(request.url.path)
+        assert request.headers[field] == KEY and "authorization" not in request.headers
+        if request.method == "GET":
+            data = {"data": [{"id": "demo"}]} if field == "x-api-key" else {"models": [{"name": "models/demo"}]}
+        else:
+            data = {"content": [{"text": "ok"}]} if field == "x-api-key" else {"candidates": [{"content": {}}]}
+        return httpx.Response(200, json=data)
+
+    monkeypatch.setattr("deerflow.mcp.personal_network.resolve_host_addresses", lambda host: [ipaddress.ip_address("93.184.216.34")])
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", reply)
+    assert await dest.discover(KEY) == ["demo"]
+    await dest.test(KEY, "demo")
+    assert seen == (["/v1/models", "/v1/messages"] if field == "x-api-key" else ["/v1beta/models", "/v1beta/models/demo:generateContent"])
+
+
+def test_reject_invalid_body(admin, remote, caplog):
+    for content in (KEY, KEY * 5000, json.dumps(dict(ADD, unexpected=KEY))):
+        response = admin.post(ROOT, content=content)
+        assert response.status_code == 422 and "no-store" in response.headers["cache-control"]
+        assert KEY not in response.text + caplog.text
+    assert not remote
+
+
+def test_unavailable_upgrade_destination(tmp_path):
+    path = tmp_path / "settings"
+    env = dict(os.environ)
+    env.pop(WRAPPING_KEY_ENV, None)
+    path.write_text("OTHER=1\n")
+    path.chmod(0o400)
+    run = subprocess.run([sys.executable, str(SCRIPT), str(path)], env=env, capture_output=True, text=True)
+    assert run.returncode and WRAPPING_KEY_ENV in run.stderr
+    assert path.read_text() == "OTHER=1\n"
+    env[WRAPPING_KEY_ENV] = "a" * 44
+    assert subprocess.run([sys.executable, str(SCRIPT), str(path)], env=env, capture_output=True).returncode == 0
+    assert path.read_text() == "OTHER=1\n"
+
+
+def test_disallows_key_in_custom_address(admin, remote, caplog):
+    data = {"address": "https://service.example/v1/" + KEY, "key": KEY}
+    for url, body in [(ROOT + "/check", data), (ROOT, dict(data, models=IDS))]:
+        response = admin.post(url, json=body)
+        assert response.status_code == 422 and KEY not in response.text
+    assert not remote
+    assert KEY not in admin.get(ROOT).text + caplog.text
+
+
+def test_same_provider_different_endpoint(admin, remote, gateway):
+    assert admin.post(ROOT, json=ADD).json()["id"]
+    gateway.state.connection_service.model_providers.providers["openai"].address = "https://another.example/v1"
+    count = len(remote)
+    assert admin.post(ROOT, json=ADD).json()["detail"]["code"] == "duplicate"
+    assert len(remote) == count
+
+
+def test_batch_deadline_keeps_completed_selections(admin, remote, monkeypatch):
+    import asyncio
+
+    from app.gateway.routers import company_model_keys as api
+
+    async def test_model(self, key, name):
+        if name != IDS[0]:
+            await asyncio.sleep(5)
+
+    monkeypatch.setattr(api.Destination, "test", test_model)
+    monkeypatch.setattr(api, "TEST_WINDOW", 0.05, raising=False)
+    reply = admin.post(ROOT, json=dict(ADD, models=IDS + ["narrow"]))
+    assert [r.get("code") for r in reply.json()["results"]] == [None, "timeout", "timeout"]
+    assert admin.get(ROOT).json()["keys"][0]["models"] == IDS[:1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["anthropic", "gemini"])
+async def test_follows_bounded_native_pages(provider, monkeypatch):
+    from app.gateway.provider_keys.discovery import Destination
+
+    p = load_providers(None).providers[provider]
+    seen = []
+
+    async def reply(self, request):
+        seen.append(request.url)
+        name = "alpha" if len(seen) == 1 else "beta"
+        if provider == "anthropic":
+            body = {"data": [{"id": name}], "has_more": len(seen) == 1, "last_id": "cursor"}
+        else:
+            body = {"models": [{"name": "models/" + name}]}
+            if len(seen) == 1:
+                body["nextPageToken"] = "cursor"
+        return httpx.Response(200, json=body)
+
+    monkeypatch.setattr("deerflow.mcp.personal_network.resolve_host_addresses", lambda host: [ipaddress.ip_address("93.184.216.34")])
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", reply)
+    assert await Destination(p, p.address).discover(KEY) == ["alpha", "beta"]
+    assert seen[0].path == seen[1].path
+    assert seen[1].params["after_id" if provider == "anthropic" else "pageToken"] == "cursor"
+
+
+@pytest.mark.asyncio
+async def test_error_classification_and_log_isolation(monkeypatch, caplog):
+    import logging
+
+    from app.gateway.provider_keys.discovery import Destination, ProbeError
+
+    caplog.set_level(logging.INFO, logger="httpx")
+
+    async def reply(self, request):
+        if request.url.path.endswith("/responses"):
+            return httpx.Response(200, json={"error": None, "output": [{"text": "ok"}]})
+        return httpx.Response(400, json={"error": {"message": "API_KEY_INVALID " + NOTE}}, extensions={"reason_phrase": NOTE.encode()})
+
+    monkeypatch.setattr("deerflow.mcp.personal_network.resolve_host_addresses", lambda host: [ipaddress.ip_address("93.184.216.34")])
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", reply)
+    p = load_providers(None).providers["openai"]
+    dest = Destination(p, p.address)
+    with pytest.raises(ProbeError) as err:
+        await dest.discover(KEY)
+    assert NOTE not in caplog.text
+    assert err.value.code == "refused"
+    await dest.test(KEY, "gpt-6-astra")
