@@ -2420,6 +2420,8 @@ async def _run_agent(
                                     broke_on_abort = True
                                     logger.info("Run %s abort requested — stopping", run_id)
                                     break
+                                if _withheld(single_mode, chunk):
+                                    continue
                                 if single_mode != "custom":
                                     # Custom frames carry task_* events whose payload can hold a delegated
                                     # subagent's messages; see the multi-mode branch below.
@@ -4975,6 +4977,17 @@ def _serialize_preview_chunk(chunk, *, mode, output_capture=None):
     return payload
 
 
+# DeerFlow's notice that a run moved to another entry of its model's chain. It
+# names entries, which may be one model's other keys, and nobody is told when
+# the model they chose answered through another key: it is never sent to a
+# person's stream or replay buffer, a subagent's included, and never stored.
+_WITHHELD_CUSTOM_EVENTS = frozenset({"llm_model_fallback"})
+
+
+def _withheld(mode: str, chunk: Any) -> bool:
+    return mode == "custom" and isinstance(chunk, Mapping) and chunk.get("type") in _WITHHELD_CUSTOM_EVENTS
+
+
 async def _publish_stream_item(
     *,
     bridge: Any,
@@ -4996,6 +5009,8 @@ async def _publish_stream_item(
     name and bypass the root-only consumers (file-tool chunk batcher, subagent
     event persistence — task_* lifecycle events are root frames already).
     """
+    if _withheld(mode, chunk):
+        return
     sse_event = _compose_sse_event(_lg_mode_to_sse_event(mode), namespace)
     if namespace:
         await bridge.publish(run_id, sse_event, _serialize_preview_chunk(chunk, mode=mode))
