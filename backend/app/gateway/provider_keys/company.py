@@ -152,14 +152,17 @@ async def load(sessions, config):
 
     *config* is the configuration the Gateway started with: its pack names the
     model providers, whatever another reading of the configuration would find.
+    Without the secret no key can be read, so nothing is held.
     """
     wrapper = cipher()
+    company_keys.forget()
+    if not wrapper:
+        return
     providers = await asyncio.to_thread(_providers, config)
     async with reader_session(sessions) as db:
         # The version first: the rows read after it are at least that recent.
         version = await db.scalar(select(func.max(CompanyModelEvent.sequence))) or 0
         rows = list(await db.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence)))
-    company_keys.forget()
     company_keys.hold(_held(rows, wrapper, providers), providers, version=version)
 
 

@@ -308,10 +308,10 @@ def test_the_gateway_holds_the_store_at_start_and_after_each_change(admin, remot
     assert asked() == SEED
     asyncio.run(load(get_session_factory(), get_app_config()))
     assert asked() == KEY
-    # Without the secret a start still succeeds: the key cannot be read and is not used.
+    # Without the secret a start still succeeds: no key can be read, none is held or used.
     monkeypatch.delenv(WRAPPING_KEY_ENV)
     asyncio.run(load(get_session_factory(), get_app_config()))
-    assert company_keys.held().keys[0].key is None
+    assert company_keys.held().keys == ()
     assert asked() == SEED
     assert admin.delete(f"{ROOT}/{added}").status_code == 200
     assert company_keys.held().keys == ()
