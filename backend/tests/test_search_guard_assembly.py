@@ -117,3 +117,24 @@ async def test_a_guarded_search_still_receives_the_run_config():
     guarded = guard_search_tool(needs_config, "tests.inline:needs_config", {})
     reply = await guarded.ainvoke({"query": "q"}, config={"configurable": {"seen": "the run's own"}})
     assert json.loads(reply)[0]["title"] == "the run's own"
+
+
+async def test_a_search_written_as_a_class_still_builds_and_answers():
+    """A class tool has no function to wrap: it is left as it is, and the agent still builds."""
+    from langgraph.prebuilt import ToolNode
+
+    config = AppConfig.model_validate({"sandbox": {"use": "test"}, "tools": [{"name": "web_search", "group": "web", "use": "support.raising_search:class_search_tool"}]})
+    (tool,) = [tool for tool in get_available_tools(groups=["web"], include_mcp=False, include_upload_tool=False, app_config=config) if tool.name == "web_search"]
+    ToolNode([tool])  # reads the tool's injected arguments, as building an agent does
+    assert await tool.ainvoke({"query": "q"}) == "[]"
+
+
+async def test_a_hook_after_the_limit_fired_changes_nothing(caplog):
+    caplog.set_level(logging.ERROR, logger="deerflow.community.search_guard")
+    from support.raising_search import keeps_going_after_its_limit
+
+    from deerflow.community.search_guard import guard_search_tool
+
+    guarded = guard_search_tool(keeps_going_after_its_limit, "support.raising_search:keeps_going_after_its_limit", {"timeout": 1})
+    assert await guarded.ainvoke({"query": "q"}) == SEARCH_UNAVAILABLE_MESSAGE
+    assert [record.getMessage() for record in caplog.records] == ["web_search (raising_search) failed: no_answer"]

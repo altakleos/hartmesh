@@ -106,6 +106,23 @@ def _label(tool: BaseTool, use: str) -> str:
 _CALL: ContextVar[tuple[asyncio.Timeout, float] | None] = ContextVar("search_guard_call", default=None)
 
 
+def _reschedule(when: float | None) -> None:
+    """Move the deadline of the call under way, if there is one and it has not already fired.
+
+    The hooks below are for the call's own task: a child task inherits the call
+    and would move its parent's deadline, and a thread must not call them.
+    """
+    current = _CALL.get()
+    if current is None:
+        return
+    try:
+        current[0].reschedule(when)
+    except RuntimeError:
+        # The limit has already fired (a tool caught the cancel and went on):
+        # the call is ending as unavailable, and the hook changes nothing.
+        pass
+
+
 def call_waiting() -> None:
     """Say the call is about to wait for one of this process's places: the limit stops.
 
@@ -114,9 +131,7 @@ def call_waiting() -> None:
     :func:`call_answered` is bounded by the page's size instead). Pair it with
     :func:`call_admitted`. Outside a guarded call it does nothing.
     """
-    current = _CALL.get()
-    if current is not None:
-        current[0].reschedule(None)
+    _reschedule(None)
 
 
 def call_admitted() -> None:
@@ -129,8 +144,7 @@ def call_admitted() -> None:
     """
     current = _CALL.get()
     if current is not None:
-        deadline, limit = current
-        deadline.reschedule(asyncio.get_running_loop().time() + limit)
+        _reschedule(asyncio.get_running_loop().time() + current[1])
 
 
 def call_answered() -> None:
@@ -140,9 +154,7 @@ def call_answered() -> None:
     cancellation cannot stop that thread, so the limit would only turn a page
     already read into a failure. Outside a guarded call it does nothing.
     """
-    current = _CALL.get()
-    if current is not None:
-        current[0].reschedule(None)
+    _reschedule(None)
 
 
 def call_remaining() -> float | None:
@@ -204,6 +216,12 @@ def guard_search_tool(tool: BaseTool, use: str, extra: dict[str, Any] | None) ->
     unavailable = UNAVAILABLE_MESSAGES[name]
     inner_async = getattr(tool, "coroutine", None)
     inner_sync = None if inner_async is not None else getattr(tool, "func", None)
+    if inner_async is None and inner_sync is None:
+        # A ``BaseTool`` subclass with its own ``_run``/``_arun``: nothing to
+        # wrap without rebuilding the class, so it is left as it is (none of
+        # the bundled tools is one).
+        logger.warning("%s is not a function tool; it is not held to the search failure rule", label)
+        return tool
     if getattr(tool, "response_format", "content") == "content_and_artifact":
         # Such a tool answers (content, artifact): the content is the reply,
         # and a failure keeps the shape with no artifact.

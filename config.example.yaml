@@ -1359,7 +1359,8 @@ tools:
   # - name: web_fetch
   #   group: web
   #   use: deerflow.community.infoquest.tools:web_fetch_tool
-  #   # Limit for the whole call, from 1 to 120 seconds (60 when unset). -1 is refused.
+  #   # Limit for the whole call, from 1 to 120 seconds (60 when unset); InfoQuest's crawl is
+  #   # asked to end 2 seconds sooner. -1 is refused.
   #   timeout: 10
   #   # Waiting time after page loading (in seconds). Set to positive value to enable, -1 to disable
   #   fetch_time: 10

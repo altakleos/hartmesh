@@ -61,11 +61,12 @@ def _client_from_config(monkeypatch, **extras):
 @pytest.mark.parametrize(
     ("configured", "expected"),
     [
-        ("10", 10),
-        (" 10 ", 10),
+        # ``timeout`` is also the call's limit, so the crawl is asked to end 2 s sooner.
+        ("10", 8),
+        (" 10 ", 8),
         ("-1", -1),
-        (10, 10),
-        (10.0, 10),
+        (10, 8),
+        (10.0, 8),
         ("", -1),
         ("off", -1),
         (2.5, -1),
@@ -91,7 +92,7 @@ def test_configured_numbers_keep_their_meaning(monkeypatch):
     )
 
     assert (client.search_time_range, client.image_search_time_range) == (24, 7)
-    assert (client.fetch_timeout, client.fetch_time, client.fetch_navigation_timeout) == (10, 5, 30)
+    assert (client.fetch_timeout, client.fetch_time, client.fetch_navigation_timeout) == (8, 5, 30)
 
 
 @pytest.mark.parametrize(
@@ -112,7 +113,7 @@ def test_string_timeouts_apply_to_every_configured_option(monkeypatch, configure
     )
 
     assert client.search_time_range == expected
-    assert client.fetch_timeout == expected
+    assert client.fetch_timeout == (expected - 2 if expected > 0 else expected)
     assert client.fetch_time == expected
     assert client.fetch_navigation_timeout == expected
     assert client.image_search_time_range == expected
@@ -120,7 +121,10 @@ def test_string_timeouts_apply_to_every_configured_option(monkeypatch, configure
 
 @pytest.mark.anyio
 async def test_env_string_timeout_reaches_the_crawl_request_as_a_number(monkeypatch):
-    """``timeout: $FETCH_TIMEOUT`` is documented, and an outbound crawl must carry 10."""
+    """``timeout: $FETCH_TIMEOUT`` is documented, and an outbound crawl must carry a number.
+
+    The entry's 10 s is also the whole call's limit, so the crawl is asked for 8.
+    """
     client = _client_from_config(
         monkeypatch,
         web_fetch={"timeout": "10", "navigation_timeout": "30", "fetch_time": "5"},
@@ -130,7 +134,7 @@ async def test_env_string_timeout_reaches_the_crawl_request_as_a_number(monkeypa
     assert await client.fetch(_URL) == "<p>Content</p>"
 
     sent = transport.post.call_args.kwargs["json"]
-    assert sent["timeout"] == 10
+    assert sent["timeout"] == 8
     assert sent["navi_timeout"] == 30
     assert sent["fetch_time"] == 5
 

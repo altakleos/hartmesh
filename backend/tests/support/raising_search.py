@@ -1,6 +1,7 @@
 """Searches a test adds to the configuration: each raises with a secret and the question in its text."""
 
 from langchain.tools import tool
+from langchain_core.tools import BaseTool
 
 SECRET = "standin-secret-in-exception-5d1"
 
@@ -54,4 +55,39 @@ async def finds_nothing(query: str) -> str:
     Args:
         query: What to look for.
     """
+    return "[]"
+
+
+class _ClassSearch(BaseTool):
+    """A search written as a class with its own ``_run``/``_arun``, not as a function."""
+
+    name: str = "web_search"
+    description: str = "Search the web."
+
+    def _run(self, query: str) -> str:
+        return "[]"
+
+    async def _arun(self, query: str) -> str:
+        return "[]"
+
+
+class_search_tool = _ClassSearch()
+
+
+@tool("web_search", parse_docstring=True)
+async def keeps_going_after_its_limit(query: str) -> str:
+    """Search the web, ignoring a cancel and then saying it has its place.
+
+    Args:
+        query: What to look for.
+    """
+    import asyncio
+
+    from deerflow.community.search_guard import call_admitted
+
+    try:
+        await asyncio.sleep(10)
+    except asyncio.CancelledError:
+        call_admitted()
+        raise
     return "[]"

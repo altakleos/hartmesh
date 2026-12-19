@@ -1,8 +1,10 @@
 import asyncio
 import logging
+import math
 
 from langchain.tools import tool
 
+from deerflow.community.search_guard import call_limit, inner_wait
 from deerflow.community.url_safety import validate_hosted_fetch_url
 from deerflow.config import get_app_config
 from deerflow.utils.readability import ReadabilityExtractor
@@ -15,6 +17,10 @@ readability_extractor = ReadabilityExtractor()
 
 # config.example.yaml documents -1 as "no time filtering" for every option below.
 _NO_TIME_FILTER = -1
+
+
+#: Seconds InfoQuest's crawl ends before the call's limit, for its answer to come back.
+CRAWL_REPLY_MARGIN_SECONDS = 2.0
 
 
 def _coerce_seconds(value: object, option: str) -> int:
@@ -68,6 +74,11 @@ def _get_infoquest_client() -> InfoQuestClient:
     fetch_timeout = _NO_TIME_FILTER
     if fetch_config is not None and "timeout" in fetch_config.model_extra:
         fetch_timeout = _coerce_seconds(fetch_config.model_extra.get("timeout"), "timeout")
+        if fetch_timeout > 0:
+            # ``timeout`` is also the whole call's limit: InfoQuest's crawl ends
+            # early enough for its answer to come back within it.
+            limit = call_limit("web_fetch", fetch_config.model_extra)
+            fetch_timeout = max(1, math.floor(inner_wait(fetch_timeout, limit, CRAWL_REPLY_MARGIN_SECONDS)))
     navigation_timeout = _NO_TIME_FILTER
     if fetch_config is not None and "navigation_timeout" in fetch_config.model_extra:
         navigation_timeout = _coerce_seconds(fetch_config.model_extra.get("navigation_timeout"), "navigation_timeout")

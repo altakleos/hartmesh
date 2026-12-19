@@ -78,9 +78,14 @@ bounded because every holder of a place is itself held to its limit, except for
 the default fetch's page reduction: after `call_answered()` it runs without one,
 as it did before the guard, bounded by the page's size, since cancellation could
 not stop its worker thread anyway. A provider whose own wait shares the entry's
-`timeout` (the default fetch's site deadline, Jina's `X-Timeout`) ends it before
+`timeout` (the default fetch's site deadline, Jina's `X-Timeout`, InfoQuest's crawl
+timeout) ends it before
 the limit with `inner_wait()`, so its own answer comes back first, and a retry
-sleep longer than `call_remaining()` gives up at once as a reached limit.
+sleep longer than `call_remaining()` gives up at once as a reached limit. Call the
+hooks from the call's own task, never from a child task or a thread. A search
+written as a `BaseTool` subclass with its own `_run`/`_arun` has no function to
+wrap: it is left unguarded, with a warning at assembly; write new searches as
+`@tool` functions.
 
 A new search provider must:
 
