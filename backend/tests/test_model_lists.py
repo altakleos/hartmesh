@@ -353,6 +353,9 @@ EFFORT = {"thinking": "optional", "effort": {"values": ["low"], "path": "extra_b
         ({"supports_thinking": True, "reasoning": {"thinking": "unsupported"}}, "(entry)", "value_error"),
         ({"display_name": " marker-value"}, "display_name", "expected a name"),
         *(({"reasoning": EFFORT, "when_thinking_enabled": {"extra_body": {"thinking": {"effort": value}}}}, "(entry)", "value_error") for value in ("marker\nvalue", "marker\\value", "marker'value", {"markerkey": 1}, ["marker"])),
+        ({"reasoning": {**EFFORT, "effort": {"values": ["low"], "path": "extra_body"}}}, "reasoning", "the effort path must name a key inside a mapping"),
+        ({"reasoning": EFFORT, "extra_body": {"thinking": {"effort": "marker"}}}, "(entry)", "profile-level sets an effort that is not one of"),
+        ({"use": "marker_module:MarkerChat"}, "use", "not an installed client class"),
         ({"marker-sk_key": "marker-literal"}, "(key)", "a credential field must name a setting"),
         ({"markertop": {"x_token": "marker-literal"}}, "(key)", "a credential field must name a setting"),
         ({"extra_body": {"marker": "$OTHER_SETTING"}}, "extra_body", "a setting may be named only in api_key"),
@@ -385,6 +388,13 @@ def test_a_default_left_out_is_said(site, monkeypatch, capsys):
     assert cli.main(["models", "--check", str(tenant)]) == 0
     report = json.loads(capsys.readouterr().out)
     assert said in report["candidate"] and not any("left out;" in line or "is left out (" in line for line in report["running"])
+
+
+def test_a_schema_field_named_like_an_address_is_kept(site):
+    renderer, _, tenant, env = site
+    tenant.write_text(yaml.safe_dump({"format": 2, "models": [row("public", endpoint_policy="public")]}))
+    doc = yaml.safe_load(renderer.render(dict(env, HARTMESH_MODELS_FILE=str(tenant))))
+    assert next(r for r in doc["models"] if r["name"] == "public")["endpoint_policy"] == "public"
 
 
 def test_a_versioned_file_without_models_needs_a_list_under_it(site, capsys):

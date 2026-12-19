@@ -56,15 +56,24 @@ def _aliases(use):
     return _KEY_ALIASES.get(use, ()) if isinstance(use, str) else ()
 
 
-_ADDRESSING = re.compile(r"url|endpoint|host|api_base|client_options|proxy", re.I)
+# Client settings that can send a request, or the key it carries, somewhere
+# other than the model provider's address: another endpoint or proxy, client
+# options, or Google's Vertex mode with its project, location and credentials
+# (where Google's client also reads its key from the process environment).
+_ADDRESSING = re.compile(r"url|endpoint|host|api_base|client_options|client_args|http_client|proxy|vertex|credential|project|location|region", re.I)
 
 
 def _subclass(use, base):
+    """Whether class *use* derives from *base*; None when *use* cannot be loaded."""
     from deerflow.reflection import resolve_class
 
     try:
-        return isinstance(use, str) and issubclass(resolve_class(use), resolve_class(base))
-    except Exception:  # noqa: BLE001 - a class that cannot be loaded is not the provider's
+        found = resolve_class(use)
+    except Exception:  # noqa: BLE001 - any failure to load means it is not installed
+        return None
+    try:
+        return issubclass(found, resolve_class(base))
+    except Exception:  # noqa: BLE001 - a provider class that cannot be loaded admits nothing
         return False
 
 
@@ -75,7 +84,13 @@ def _vocabulary():
     return frozenset(ModelConfig.model_fields) | PASS_THROUGH
 
 
-PASS_THROUGH = frozenset({"api_key", "gemini_api_key", "google_api_key", "extra_body", "model_kwargs", "default_headers", "default_query", "base_url", "api_base", "openai_api_base", "openai_proxy", "anthropic_api_url", "client_options"})
+PASS_THROUGH = frozenset(
+    {
+        *("api_key", "gemini_api_key", "google_api_key", "extra_body", "model_kwargs", "default_headers", "default_query"),
+        *("base_url", "api_base", "openai_api_base", "openai_proxy", "anthropic_api_url", "client_options", "client_args"),
+        *("vertexai", "project", "location", "credentials"),
+    }
+)
 
 
 def _infer(row, providers):
@@ -136,11 +151,17 @@ def _entry(raw, providers):
     # knows its address itself. Any other field that can move a client
     # elsewhere is refused unless it is the provider's own address.
     use = values.get("use", provider.use)
-    if use != provider.use and (provider.address_field is None or not _subclass(use, provider.use)):
-        raise ListFault("use: this class would not send to the model provider's address")
-    for field in sorted(k for k in values if isinstance(k, str) and (k in _ADDRESS_FIELDS or _ADDRESSING.search(k))):
+    if use != provider.use:
+        family = _subclass(use, provider.use)
+        if family is None:
+            raise ListFault("use: not an installed client class")
+        if provider.address_field is None or not family:
+            raise ListFault("use: this class would not send to the model provider's address")
+    # The schema's own fields (``endpoint_policy``) are not addresses.
+    declared = _vocabulary() - PASS_THROUGH
+    for field in sorted(k for k in values if isinstance(k, str) and (k in _ADDRESS_FIELDS or (k not in declared and _ADDRESSING.search(k)))):
         if field != provider.address_field or values[field] != provider.address:
-            raise ListFault(f"{field if field in _vocabulary() else '(key)'}: address differs from the model provider's")
+            raise ListFault(f"{field if field in _vocabulary() else '(key)'}: could send the request away from the model provider's address")
     for field, value in values.items():
         if not isinstance(field, str):
             raise ListFault("(key): expected a field name")

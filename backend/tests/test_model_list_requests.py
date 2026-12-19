@@ -209,6 +209,11 @@ def test_a_new_thinking_model_takes_its_thinking_from_the_row(every_setting, cap
         ("anthropic", "ANTHROPIC_API_KEY", {"anthropic_api_url": "https://elsewhere.example.net"}, "anthropic_api_url"),
         ("openai", "OPENAI_API_KEY", {"openai_proxy": "https://elsewhere.example.net"}, "openai_proxy"),
         ("openai", "OPENAI_API_KEY", {"marker_endpoint": "https://elsewhere.example.net"}, "(key)"),
+        ("openai", "OPENAI_API_KEY", {"use": "langchain_google_genai:ChatGoogleGenerativeAI", "api_key": None, "gemini_api_key": "$OPENAI_API_KEY"}, "use"),
+        ("gemini", "GEMINI_API_KEY", {"vertexai": True}, "vertexai"),
+        ("gemini", "GEMINI_API_KEY", {"project": "elsewhere-project", "location": "elsewhere-1"}, "location"),
+        ("gemini", "GEMINI_API_KEY", {"credentials": {"file": "elsewhere.json"}}, "credentials"),
+        ("gemini", "GEMINI_API_KEY", {"client_args": {"proxy": "https://elsewhere.example.net"}}, "client_args"),
     ],
 )
 def test_a_row_cannot_send_its_key_elsewhere(every_setting, provider, setting, fields, field):

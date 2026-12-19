@@ -5668,8 +5668,9 @@ an earlier file keeps the thinking it had, and a row for a model the
 description does not know can say how that model thinks. A row may name
 its own `use` only where the provider description gives an address field
 and the class is a subclass of the description's, so the key still goes to
-that address; a row that sets another address, endpoint or proxy field is
-refused. A row whose class and address match no provider description, and
+that address; a row that sets another address, endpoint, proxy or client
+option, or Google's Vertex settings (`vertexai`, `project`, `location`,
+`credentials`), is refused. A row whose class and address match no provider description, and
 that names none, is refused.
 
 A refused row is reported by file, position, field name and broken rule;

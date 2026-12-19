@@ -382,25 +382,25 @@ def _schema_problem(error: Mapping[str, Any], declared: frozenset[str]) -> str:
     location = _schema_location(tuple(error.get("loc") or ()), declared)
     detail = str(error.get("msg") or "").strip()
     rejected = error.get("input")
-    # Pydantic's own messages are generated from the rule and carry no input,
-    # but a custom validator's message is an exception string. Rather than
-    # guess which is which, drop any message that quotes what it rejected.
-    for form in (rejected if isinstance(rejected, str) else None, repr(rejected)):
-        if form and len(form) > 1 and form in detail:
-            detail = ""
     category = str(error.get("type") or "invalid")
-    # A custom validator may quote any value of what it rejected, raw, as its
-    # repr or inside a mapping, and the whole entry when it is a model-level
-    # rule. No pattern of what was typed can find every form, so a custom
-    # message is printed only as one of the schema's known rules, rebuilt
-    # from fixed words; any other is dropped and the location and category
-    # stand alone.
     if category in {"value_error", "assertion_error"}:
+        # A custom validator may quote any value of what it rejected, raw, as
+        # its repr or inside a mapping, and the whole entry when it is a
+        # model-level rule. No pattern of what was typed can find every form,
+        # so a custom message is printed only as one of the schema's known
+        # rules, rebuilt from fixed words; any other is dropped and the
+        # location and category stand alone.
         detail = _known_rule(detail)
+    else:
+        # Pydantic's own messages are generated from the rule and carry no
+        # input; drop one anyway if it quotes what it rejected.
+        for form in (rejected if isinstance(rejected, str) else None, repr(rejected)):
+            if form and len(form) > 1 and form in detail:
+                detail = ""
     return f"{location}: {category}" + (f" ({detail})" if detail else "")
 
 
-_SOURCE = r"(when_thinking_enabled|when_thinking_disabled|thinking)"
+_SOURCE = r"(when_thinking_enabled|when_thinking_disabled|thinking|profile-level)"
 # ``ModelConfig``'s own rules (deerflow/config/model_config.py), each with only
 # the schema's words kept. A rule added there prints no detail until it is
 # added here.
@@ -417,6 +417,7 @@ _KNOWN_RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
         (r"fallback model names must be non-empty strings", r"\g<0>"),
         (r"fallback model names must be unique", r"\g<0>"),
         (r"fallbacks must not include the model itself", r"\g<0>"),
+        (r"(stream_chunk_timeout|context_window) must be a number, not a boolean", r"\g<0>"),
         (r"reasoning\.thinking: (required|unsupported) cannot be combined with (when_thinking_disabled|when_thinking_enabled|the thinking shortcut)", r"\g<0>"),
         (r"supports_thinking=(True|False) contradicts reasoning\.thinking: (unsupported|optional|required); .*", r"supports_thinking=\1 contradicts reasoning.thinking: \2; drop the legacy flag or fix the contract"),
         (r"supports_reasoning_effort=(True|False) contradicts the reasoning\.effort contract; .*", r"supports_reasoning_effort=\1 contradicts the reasoning.effort contract; drop the legacy flag or fix the contract"),
