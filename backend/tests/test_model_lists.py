@@ -1,0 +1,286 @@
+"""Deployment lists resolve identically for startup and operator inspection."""
+
+import json
+import os
+import shutil
+from pathlib import Path
+from types import SimpleNamespace
+
+import httpx
+import pytest
+import yaml
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from test_compose_operator_models import PROFILE, _base_environ
+
+from app.connections import cli
+from app.connections.store import ConnectionStore
+from app.gateway.provider_keys.cipher import WRAPPING_KEY_ENV, ProviderKeyCipher
+from app.gateway.provider_keys.profile import ProfileRenderer, RenderRefused
+from deerflow.persistence.provider_keys import ProviderKeyRow
+
+
+def row(name, **kwargs):
+    return {"name": name, "display_name": name.title(), "model": name, "model_provider": "harbor", "api_key": "$HARBOR_ACCESS_KEY", **kwargs}
+
+
+@pytest.fixture
+def key_store(tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite:///{tmp_path / 'deerflow.db'}")
+    ProviderKeyRow.__table__.create(engine)
+    store = ConnectionStore(sessionmaker(engine), None, None)
+    monkeypatch.setattr(cli, "_load_service", lambda: SimpleNamespace(store=store, close=engine.dispose))
+    yield store
+    engine.dispose()
+
+
+@pytest.fixture
+def site(tmp_path, monkeypatch, key_store):
+    root = tmp_path / "bundle"
+    for d in ("gateway", "providers", "examples/product"):
+        shutil.copytree(PROFILE / d, root / d)
+    pack = root / "examples/product"
+    template = yaml.safe_load((PROFILE / "config.yaml").read_text())
+    template["product_pack"]["path"] = str(pack)
+    (root / "config.yaml").write_text(yaml.safe_dump(template))
+    shared = pack / "models/models.yaml"
+    shared.write_text(yaml.safe_dump({"format": 2, "models": [row("blue"), row("gray"), row("gold")], "default": "gray", "try_again": {"not_answering": {"first": 3, "longest": 17}}}))
+    tenant = tmp_path / "candidate.yaml"
+    tenant.write_text(
+        yaml.safe_dump(
+            {
+                "format": 2,
+                "models": [row("gray", temperature=0.1), row("rose")],
+                "leave_out": ["gold"],
+                "default": "blue",
+                "company_keys": {"first": True},
+                "web_search": {"default": "standard"},
+                "try_again": {"not_answering": {"longest": 22}},
+            }
+        )
+    )
+    env = _base_environ(HARTMESH_PROFILE_DIR=str(root), HARBOR_ACCESS_KEY="synthetic-value", DEER_FLOW_CONFIG_PATH=str(tmp_path / "config.yaml"))
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("HARTMESH_MODELS_FILE", raising=False)
+    renderer = ProfileRenderer(root)
+    (tmp_path / "config.yaml").write_text(renderer.render(env))
+    return renderer, shared, tenant, env
+
+
+def test_overlay_and_check(site, capsys):
+    renderer, shared, tenant, env = site
+    original = renderer.render(env)
+    assert [r["name"] for r in yaml.safe_load(original)["models"]] == ["gray", "blue", "gold"]
+    doc = yaml.safe_load(renderer.render(dict(env, HARTMESH_MODELS_FILE=str(tenant))))
+    assert [r["name"] for r in doc["models"]] == ["blue", "gray", "rose"]
+    assert doc["models"][1]["temperature"] == 0.1
+    assert doc["model_policy"]["company_keys"] == dict(first=True, allowed=True)
+    assert doc["model_policy"]["web_search"] == {"default": "standard"}
+    assert cli.main(["models", "--check", str(tenant)]) == 0
+    report = capsys.readouterr().out
+    for text in ["replaces", "new", "gold", "rose", "HARBOR_ACCESS_KEY", "limit recognised", "not_answering", "22", "pack", "customer"]:
+        assert text in report
+    assert "synthetic-value" not in report
+    assert renderer.render(env) == original
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        {"default": "marker"},
+        {"leave_out": ["marker"]},
+        {"leave_out": ["gray"]},
+        {"models": [row("marker", api_key="$DATABASE_URL")]},
+        {"models": [row("marker", model_provider="marker")]},
+        {"models": [row("marker"), row("marker")]},
+        {"try_again": {"refused": {"first": 0}}},
+        {"try_again": {"gone": {"longest": 1441}}},
+        {"try_again": {"gone": {"first": 61}}},
+        {"try_again": {"gone": {"first": True}}},
+        {"marker": "marker"},
+        {"models": [row("marker", extra_body={"text": "$DATABASE_URL"})]},
+    ],
+)
+def test_render_and_check_refuse_at_location(site, fault, capsys):
+    renderer, shared, tenant, env = site
+    tenant.write_text(yaml.safe_dump({"format": 2, **fault}))
+    with pytest.raises(RenderRefused) as err:
+        renderer.render(dict(env, HARTMESH_MODELS_FILE=str(tenant)))
+    assert "customer" in str(err.value) and "marker" not in str(err.value)
+    assert cli.main(["models", "--check", str(tenant)]) == 1
+    report = capsys.readouterr().out
+    assert "customer" in report and "marker" not in report and "synthetic-value" not in report
+
+
+@pytest.mark.parametrize("key", ["leave_out", "company_keys"])
+def test_shared_forbids_local_settings(site, key, capsys):
+    renderer, shared, tenant, env = site
+    shared.write_text(yaml.safe_dump({"format": 2, key: []}))
+    with pytest.raises(RenderRefused, match="pack"):
+        renderer.render(env)
+    assert cli.main(["models", "--check", str(tenant)]) == 1
+    assert "pack" in capsys.readouterr().out
+
+
+def test_empty_default_and_legacy_file(site, monkeypatch, capsys):
+    renderer, shared, tenant, env = site
+    shared.write_text(yaml.safe_dump({"format": 2, "models": [row("blue"), row("gray", api_key="$ORCHARD_ACCESS_KEY", model_provider="orchard")], "default": "gray"}))
+    doc = yaml.safe_load(renderer.render(env))
+    assert [r["name"] for r in doc["models"]] == ["blue"]
+
+    config = Path(env["DEER_FLOW_CONFIG_PATH"])
+    config.write_text(renderer.render(env))
+    assert cli.main(["models"]) == 0
+    out = capsys.readouterr().out
+    assert "left out: ORCHARD_ACCESS_KEY is not set" in out and "blue" in out
+    legacy = row("green", use="langchain_openai:ChatOpenAI", base_url="https://harbor.example.com/v1")
+    del legacy["model_provider"]
+    tenant.write_text(yaml.safe_dump({"models": [legacy]}))
+    config.write_text(renderer.render(dict(env, HARTMESH_MODELS_FILE=str(tenant))))
+    assert yaml.safe_load(config.read_text())["models"] == [dict(legacy, model_provider="harbor")]
+    monkeypatch.setenv("HARTMESH_MODELS_FILE", str(tenant))
+    assert cli.main(["models"]) == 0
+    assert "earlier form" in capsys.readouterr().out
+    tenant.write_text(yaml.safe_dump({"format": 2, "models": [legacy]}))
+    assert cli.main(["models", "--check", str(tenant)]) == 0
+    assert "blue" in capsys.readouterr().out
+
+
+def test_reach(site, monkeypatch, capsys):
+    calls = []
+
+    def send(self, request, **kwargs):
+        calls.append(request)
+        return httpx.Response(200, json={"data": [{"id": "sail"}, {"id": "synthetic-value"}]}, request=request)
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+    assert cli.main(["models", "reach", "DATABASE_URL"]) == 1
+    assert not calls
+    assert cli.main(["models", "reach", "HARBOR_ACCESS_KEY"]) == 0
+    assert len(calls) == 1 and str(calls[0].url) == "https://harbor.example.com/v1/models"
+    assert calls[0].headers["Authorization"] == "Bearer synthetic-value"
+    report = capsys.readouterr().out
+    assert "sail" in report and "synthetic-value" not in report
+
+
+def test_reach_does_not_send_to_pending_address(site, monkeypatch):
+    _, shared, _, _ = site
+    provider = shared.parent / "providers/harbor.json"
+    provider.write_text(provider.read_text().replace("https://harbor.example.com/v1", "https://alternate.example.com/v1"))
+    monkeypatch.setattr(httpx.Client, "send", lambda *a, **kw: pytest.fail("unexpected request"))
+    assert cli.main(["models", "reach", "HARBOR_ACCESS_KEY"]) == 1
+
+
+def test_omitted_backup_does_not_block_start(site):
+    renderer, shared, _, env = site
+    shared.write_text(yaml.safe_dump({"format": 2, "models": [row("blue", fallbacks=["gray"]), row("gray", model_provider="orchard", api_key="$ORCHARD_ACCESS_KEY")]}))
+    doc = yaml.safe_load(renderer.render(env))
+    assert doc["models"][0]["fallbacks"] == []
+
+
+def test_bundle_rows_keep_their_settings(site):
+    renderer, shared, _, env = site
+    shared.unlink()
+    keys = {}
+    expected = []
+    for f in sorted((PROFILE / "providers/models").glob("*.yaml")):
+        fragment = yaml.safe_load(f.read_text())
+        keys[fragment["env"]] = "demo"
+        expected.extend(fragment["models"])
+    active = yaml.safe_load(renderer.render({**env, **keys}))["models"]
+    assert active == expected
+    assert all(row["model_provider"] for row in active)
+
+
+@pytest.mark.parametrize("seed,readable", [(None, True), ("seed-value", True), ("seed-value", False)])
+def test_command_uses_stored_settings_without_applying_them(site, key_store, monkeypatch, capsys, seed, readable):
+    renderer, shared, candidate, env = site
+    name = "OPENAI_API_KEY"
+    secret = "a" * 40
+    saved = "saved-value"
+    monkeypatch.setenv(WRAPPING_KEY_ENV, secret)
+    if seed:
+        monkeypatch.setenv(name, seed)
+    else:
+        monkeypatch.delenv(name, raising=False)
+    with key_store.transaction(write=True) as db:
+        db.add(ProviderKeyRow(variable=name, ciphertext=ProviderKeyCipher(secret if readable else "b" * 40).wrap(name, saved), changed_by="operator"))
+    data = {"format": 2, "models": [row("model", model_provider="openai", api_key="$OPENAI_API_KEY")]}
+    shared.write_text(yaml.safe_dump(data))
+    candidate.write_text("format: 2\n")
+    path = Path(env["DEER_FLOW_CONFIG_PATH"])
+    path.write_text(renderer.render(dict(env, OPENAI_API_KEY=saved if readable else "")))
+    headers = []
+
+    def send(self, request, **kwargs):
+        headers.append(request.headers["Authorization"])
+        return httpx.Response(200, json={"data": [{"id": "sample"}, {"id": saved}]}, request=request)
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+    assert cli.main(["models", "--check", str(candidate)]) == 0
+    out = capsys.readouterr().out
+    result = json.loads(out)
+    assert result["candidate"][1] == result["running"][1] == ("default: model" if readable else "default: none")
+    assert cli.main(["models", "reach", name]) == (0 if readable else 1)
+    assert headers == (["Bearer " + saved] if readable else [])
+    out += capsys.readouterr().out
+    assert saved not in out and "seed-value" not in out
+    assert os.environ.get(name) == seed
+    if seed:
+        legacy = {"models": [{"name": "plain", "model": "plain", "use": "langchain_openai:ChatOpenAI", "api_key": "$OPENAI_API_KEY"}]}
+        candidate.write_text(yaml.safe_dump(legacy))
+        path.write_text(renderer.render(dict(env, OPENAI_API_KEY=seed, HARTMESH_MODELS_FILE=str(candidate))))
+        assert cli.main(["models", "reach", name]) == 0
+        assert headers[-1] == "Bearer " + seed
+
+
+def test_native_sdk_address_on_migration(site, monkeypatch, capsys):
+    renderer, shared, candidate, env = site
+    legacy = {"name": "plain", "display_name": "Plain", "model": "plain", "use": "langchain_anthropic:ChatAnthropic", "api_key": "$ANTHROPIC_API_KEY"}
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "synthetic")
+    candidate.write_text(yaml.safe_dump({"models": [legacy]}))
+    env = dict(env, HARTMESH_MODELS_FILE=str(candidate), ANTHROPIC_API_KEY="synthetic")
+    assert yaml.safe_load(renderer.render(env))["models"] == [dict(legacy, model_provider="anthropic")]
+    candidate.write_text("format: 2\n" + candidate.read_text())
+    assert cli.main(["models", "--check", str(candidate)]) == 0
+    preview = json.loads(capsys.readouterr().out)["candidate"]
+    assert any("blue" in line for line in preview) and any("plain" in line for line in preview)
+    candidate.write_text(yaml.safe_dump({"format": 2, "models": [dict(legacy, base_url="https://other.example.com")]}))
+    with pytest.raises(RenderRefused, match="unknown provider"):
+        renderer.render(env)
+
+
+def test_preview_from_separate_process(site, key_store, tmp_path):
+    import subprocess
+    import sys
+
+    renderer, shared, candidate, env = site
+    secret = "x" * 40
+    with key_store.transaction(write=True) as db:
+        db.add(ProviderKeyRow(variable="OPENAI_API_KEY", ciphertext=ProviderKeyCipher(secret).wrap("OPENAI_API_KEY", "local-test-value"), changed_by="operator"))
+    shared.write_text(yaml.safe_dump({"format": 2, "models": [row("unique", model_provider="openai", api_key="$OPENAI_API_KEY")]}))
+    candidate.write_text("format: 2\n")
+    config = yaml.safe_load(renderer.render(env))
+    config["database"] = {"backend": "sqlite", "sqlite_dir": str(tmp_path)}
+    Path(env["DEER_FLOW_CONFIG_PATH"]).write_text(yaml.safe_dump(config))
+    process_env = dict(os.environ, **env)
+    process_env[WRAPPING_KEY_ENV] = secret
+    process_env.pop("OPENAI_API_KEY", None)
+    process = subprocess.run([sys.executable, "-m", "app.connections.cli", "models", "--check", str(candidate)], text=True, capture_output=True, env=process_env, timeout=60)
+    assert process.returncode == 0, process
+    assert "default: unique" in json.loads(process.stdout)["candidate"]
+    assert "local-test-value" not in process.stdout + process.stderr
+
+
+@pytest.mark.parametrize("key_field", ["api_key", "gemini_api_key"])
+def test_legacy_native_key_fields(site, key_field):
+    renderer, _, candidate, env = site
+    model = {"use": "langchain_google_genai:ChatGoogleGenerativeAI", "name": "native", "model": "native", key_field: "$GEMINI_API_KEY"}
+    env = dict(env, HARTMESH_MODELS_FILE=str(candidate), GEMINI_API_KEY="synthetic")
+    for fields in ({}, {"format": 2}):
+        candidate.write_text(yaml.safe_dump({"models": [model], **fields}))
+        doc = yaml.safe_load(renderer.render(env))
+        row = next(r for r in doc["model_policy"]["rows"] if r["name"] == "native")
+        assert row["setting"] == "GEMINI_API_KEY"
+        assert row["provider"] == "gemini"

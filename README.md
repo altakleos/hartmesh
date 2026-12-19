@@ -2340,6 +2340,8 @@ downloading a partial transcript. Public demos export their bundled messages.
 Capability Center groups plugins by office collaboration, documents and knowledge, search and research, business and data, and development and operations. The directory includes setup references alongside existing MCP configurations and Lark. Recommended integrations and built-in support do not imply an installed or verified connection; the Installed filter shows configured MCP entries and installed Lark only.
 
 Personal MCP connections configured in the web interface are persisted per user.
+Use `cn models` to review the running order and [preview changes to shared and customer model lists](deploy/compose/README.md#operator-managed-models) before restarting.
+
 Operators can inspect [model provider descriptions](deploy/compose/README.md#model-provider-catalogue) with `cn pack`. Adding a description does not change which models answer.
 
 Without an installed service pack, Connections has no listed services. **Add by address** still works. Operators can check the current pack or a candidate with `cn pack`. For catalogue services, an operator can inspect the installation with

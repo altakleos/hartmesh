@@ -280,6 +280,14 @@ The tenant bundle's optional `provider.json` supplies `display_name` and an
 HTTPS `support_url`, separate from customer `brand.json`. Invalid fields degrade
 independently with value-free problems; only authenticated features expose them.
 
+### Deployment model lists
+
+`model_lists.py` resolves both versioned lists before environment expansion.
+Keep `model_provider` out of SDK constructor settings and assembly parameters.
+The profile renderer pins the source documents when stored keys are applied.
+Only the operator check reads a candidate. The CLI reads `model_policy` from
+the effective or base render and never prints environment values.
+
 ### Web model provider presets
 
 The five exact OpenAI GPT-6 IDs in `OPENAI_GPT6_MODELS` explicitly select Responses:

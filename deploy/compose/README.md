@@ -101,7 +101,7 @@ get explicit `environment:` entries and never see a provider key.
 | `HARTMESH_TELEGRAM_MAX_BOTS_PER_PERSON` | How many bot links one person may hold: a whole number from 1 to 40. Absent, 10. Telegram itself allows an account 20 bots, 40 with Telegram Premium, counting every bot that person owns anywhere. Lowering it removes nothing. Any other value refuses to render: `render_config: refusing to render: HARTMESH_TELEGRAM_MAX_BOTS_PER_PERSON must be a whole number from 1 to 40`. (§ "Telegram bots"). |
 | `HARTMESH_APP_SUBNET` | The `app` bridge's IPAM subnet **and** the Gateway's `AUTH_TRUSTED_PROXIES`, which are the same reference. Absent -- which is what every existing tenant `.env` is -- both take the shipped default, `10.201.26.0/24`. Set it only when that range collides with something the guest must still reach (§ "Network model"). |
 | `HARTMESH_PRODUCT_NAME` | What the product is called: the heading on the sign-in and setup pages, the browser tab, the workspace and built-in About panel, the assistant's own name, and DingTalk's message title. Rendered into `ui.product_name` (the template must not carry it); one line of at most 40 characters, surrounding spaces trimmed. Absent -- which is what every existing tenant `.env` is -- `HartMesh`. A name the Gateway would refuse (a control or reordering character, over 40 characters), or one beginning with `$` (the Gateway would read it as an environment variable), refuses to render. It is read at Gateway start: a new name takes a restart. Quote a name containing `#` (`HARTMESH_PRODUCT_NAME="Acme #1"`), or `.env` reads the rest as a comment. |
-| `HARTMESH_MODELS_FILE` | The path of the operator's own model file, read by `gateway/render_config.py` at every Gateway start. Absent -- which is what every existing tenant `.env` is -- the rendered `models:` section comes from the bundled provider catalog exactly as before. Set, that one file is the whole model list (§ "Operator-managed models"). |
+| `HARTMESH_MODELS_FILE` | The path of the operator's own model file, read by `gateway/render_config.py` at every Gateway start. Version 2 overlays the shared list. An unversioned file replaces it. With neither file the bundle supplies the models. See Operator-managed models. |
 | `HARTMESH_PROVIDER_KEYS_SECRET` | The wrapping key for provider keys an administrator sets in the product and for the tokens of Telegram bots people connect, at least 32 characters (`openssl rand -base64 32`). Absent -- which is what every existing tenant `.env` is -- nothing changes and the product refuses to store a key, saying why, and no Telegram bot can be added or polled (§ "Telegram bots"). Best supplied from the environment of the `docker compose` command rather than this file, which shares a disk with the database it protects (§ "Provider keys in the product"). |
 | `HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS` | Only while rotating that key: the old value, so keys wrapped under it are read and rewrapped under the new one at the next start (§ "Provider keys in the product"). |
 | `HARTMESH_PRIVATE_ENDPOINTS` | Private endpoints that an MCP connection or a custom model made in the product may use although they are not public: exact `host:port` pairs separated by commas, for example `mcp.internal.example:8443,10.0.4.7:9000`. No wildcard, and the port is always written. Absent -- which is what every existing tenant `.env` is -- none. An entry that is not a `host:port` pair is ignored and logged; it allows nothing and never stops a start. Read at Gateway start (§ "MCP connections"). |
@@ -5579,13 +5579,64 @@ that address gates it for every tenant behind it.
 
 ### Operator-managed models
 
+#### Shared models and customer overrides
+
+Put the shared list in `models/models.yaml` under the installed pack.
+Use `HARTMESH_MODELS_FILE` for a customer override. Either document can
+stand alone. Start each with `format: 2`. Without either document the bundle
+supplies the models. Keep every saved `name` stable. Changing it breaks the
+link to previous model choices.
+
+The following file works with the fictional provider descriptions in the
+example directory.
+
+```yaml
+format: 2
+models:
+  - name: harbor-chat
+    display_name: Harbor Chat
+    model_provider: harbor
+    model: wave
+    api_key: $HARBOR_ACCESS_KEY
+    max_tokens: 3072
+default: harbor-chat
+try_again:
+  not_answering: {first: 4, longest: 16}
+```
+
+The setting must be listed in the provider description. Leave its value
+in the deployment environment. If empty, that row is omitted. The first
+available row takes over if the selected default drops out.
+
+In the customer file, repeat a name to replace its entire row in place.
+Additional names follow the shared rows. Only this file can set
+`leave_out` (a list of names) or `company_keys` (two switches,
+`allowed` initially true and `first` initially false). Choose a new default
+if removing the shared default. The selected default runs first.
+Both documents accept `web_search.default` and retry settings. These are
+stored for later use. Per-state first and maximum waits in minutes start
+at 10/60 for `at_limit`, 60/60 for `refused` and `gone`, and 2/15 for
+`not_answering`. Each value is an integer from 1 through 1440.
+A customer can override individual times. Keep `longest` at least `first`.
+
+Run `cn models` for the current order, setting availability, default,
+provider capabilities and timing sources. Run
+`cn models --check /srv/hartmesh/operator/proposed.yaml` to see a
+candidate beside that snapshot. The command does not apply the candidate.
+Use `cn models reach HARBOR_ACCESS_KEY` to list remote model identifiers
+with an environment setting used by the installation. This contacts the
+configured provider. It does not display the key. Restart the Gateway
+after editing either file. Restarting interrupts active work.
+
+#### Earlier files without a format number
+
 The catalog above is release content: it is mounted read-only from the bundle,
 and adding a model to it means editing fork source and cutting a release. That
 is the wrong shape for a decision that belongs to whoever runs the tenant --
 which model a provider has just published, which of them this customer is
 allowed to use, what they now cost.
 
-So one optional `.env` key, `HARTMESH_MODELS_FILE`, may name a YAML file on the
+In this earlier format one optional `.env` key, `HARTMESH_MODELS_FILE`, may name a YAML file on the
 tenant's own data disk. When it does, that file's `models:` list is the whole
 rendered `models:` section, and the bundled catalog contributes none. Nothing
 else about the profile changes: tool providers are still selected by key the
@@ -5980,9 +6031,8 @@ unknown_provider`); a body that is anything but `{"key": "..."}`, so there
 is no way to supply a base URL or a model entry here (those belong in
 `HARTMESH_MODELS_FILE`); a key that is not one printable token. With
 `HARTMESH_MODELS_FILE` set the deployer curates the models, so every write
-is refused with a message saying so and nothing stored is applied: the
-operator file's `$NAME` references resolve against `.env` alone, as they
-always did.
+is refused. An earlier file resolves its settings against the environment
+alone. Version 2 resolves saved model settings first for both lists.
 
 **Rolling back, and a stored key that stops rendering.** A release earlier
 than the one that added this has no record of its database table, so its

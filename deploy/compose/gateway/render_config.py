@@ -46,12 +46,9 @@ The client secret reaches the Gateway as the reference
 follow one claim of the token, and ``HARTMESH_SIGN_ON_ROLES`` makes the role
 follow it too (README: "Membership follows the claim").
 
-``HARTMESH_MODELS_FILE`` is optional. Absent (or empty), everything above is
-the whole story. Set, it names a YAML file on the tenant's own data disk --
-mounted read-only at ``<HARTMESH_DATA_DIR>/operator`` -- carrying ``models:``
-and nothing else, and that list becomes the whole rendered ``models:``
-section: fragment models are no longer appended, whichever provider keys the
-tenant carries.
+A versioned model list in ``HARTMESH_MODELS_FILE`` overlays the shared
+catalogue. The earlier, unversioned file still replaces the entire list.
+With neither list, fragment selection follows the installed settings.
 
 The rendered ``tenant_bundle.path`` names the directory the operator writes
 the company's brand, provider support and starter list into. The render reads
@@ -417,17 +414,8 @@ def _validate_model_schema(entry: Mapping[str, Any], where: str) -> None:
         raise RenderError(f"{where} is not a model the Gateway will load: the entry is not a mapping of fields") from None
 
 
-def load_operator_models(environ: Mapping[str, str]) -> tuple[Mapping[str, Any], ...] | None:
-    """Return the operator's authoritative model list, or None when unset.
-
-    ``None`` (the key absent or empty) and ``()`` (an explicit ``models: []``)
-    are different answers: the first keeps the bundled catalog, the second is a
-    tenant the operator configured no models for. Every other outcome -- a path
-    that does not exist, a file that does not parse, a document carrying
-    anything but ``models:`` -- is a refusal, never a quiet fall back to the
-    bundled defaults the operator was overriding.
-    """
-
+def load_operator_models(environ: Mapping[str, str]) -> Mapping[str, Any] | None:
+    """Read one customer document. Unversioned lists retain their original checks."""
     raw = environ.get(MODELS_ENV, "").strip()
     if not raw:
         return None
@@ -457,6 +445,8 @@ def load_operator_models(environ: Mapping[str, str]) -> tuple[Mapping[str, Any],
     if loaded is None:
         raise RenderError(f"operator model file {raw} is empty. Write `models: []` to configure no models, or unset {MODELS_ENV} to use the bundled catalog")
     document = _mapping(loaded, f"operator model file {raw}")
+    if "format" in document:
+        return document
     unknown = set(document) - {"models"}
     if unknown:
         # Counted rather than named: a key is as much operator-typed content as
@@ -468,7 +458,7 @@ def load_operator_models(environ: Mapping[str, str]) -> tuple[Mapping[str, Any],
         # empty list, and one mid-edit gets told so rather than silently
         # emptying the tenant's model list.
         raise RenderError(f"operator model file {raw} declares no `models:` list. Write `models: []` to configure no models")
-    return _entries(document["models"], f"operator model file {raw} models")
+    return {"models": _entries(document["models"], f"operator model file {raw} models")}
 
 
 def _present(environ: Mapping[str, str], name: str) -> bool:
@@ -974,10 +964,22 @@ def sign_on_auth(template_auth: Mapping[str, Any], environ: Mapping[str, str]) -
     }
 
 
+def model_inputs(template, environ):
+    from deerflow.config.model_lists import ListFault, read_lists
+
+    root = (template.get("product_pack") or {}).get("path")
+    try:
+        return read_lists(root, load_operator_models(environ))
+    except ListFault as exc:
+        raise RenderError(str(exc)) from None
+
+
 def render(
     template: Mapping[str, Any],
     fragments: tuple[Fragment, ...],
     environ: Mapping[str, str],
+    *,
+    inputs=None,
 ) -> tuple[dict[str, Any], tuple[Fragment, ...]]:
     """Return the rendered document and the fragments it included."""
 
@@ -1000,17 +1002,29 @@ def render(
 
     included = tuple(fragment for fragment in fragments if _present(environ, fragment.env))
 
-    operator_models = load_operator_models(environ)
-    # (entry, the file it came from, its position in that file, whether the
-    # client class is this deployment's to get wrong rather than the release's)
+    from deerflow.config.model_lists import ListFault, resolve_lists
+
+    def validate(entry):
+        _validate_model_schema(entry, "entry")
+        issues = []
+        _credential_problems(entry, (), issues)
+        if issues or _client_problem(entry["use"]):
+            raise ListFault("invalid credentials or adapter")
+
+    try:
+        active, policy = resolve_lists(inputs or model_inputs(document, environ), fragments, environ, validate)
+    except ListFault as exc:
+        raise RenderError(str(exc)) from None
+    document["model_policy"] = policy
+    operator_models = None if policy["mode"] == "bundle" else active
     sourced: list[tuple[dict[str, Any], str, int, bool]] = [(dict(model), "template", index, False) for index, model in enumerate(template_models)]
     if operator_models is None:
         for fragment in included:
             sourced.extend((dict(model), f"catalog fragment {fragment.source}", index, False) for index, model in enumerate(fragment.models))
     else:
-        # Authoritative: a present provider key buys tools, never models.
-        operator_source = f"operator model file {environ.get(MODELS_ENV, '').strip()}"
-        sourced.extend((dict(model), operator_source, index, True) for index, model in enumerate(operator_models))
+        legacy = policy["mode"] == "earlier form"
+        source = f"operator model file {environ.get(MODELS_ENV, '').strip()}" if legacy else "resolved list"
+        sourced.extend((dict(model), source, index, legacy) for index, model in enumerate(active))
 
     for entry, source, index, check_client in sourced:
         where = f"{source} models[{index}]"
@@ -1167,7 +1181,7 @@ def render(
                 name = raw_name.strip()
                 if name not in names:
                     message = f"operator models[{index}].fallbacks[{position}] names an unknown model"
-                    if name.isprintable() and not name.lower().startswith(("sk-", "bearer ", "$")) and not any(value in name for value in protected):
+                    if policy["mode"] == "earlier form" and name.isprintable() and not name.lower().startswith(("sk-", "bearer ", "$")) and not any(value in name for value in protected):
                         message += f" {name!r}"
                     raise RenderError(message)
     missing = sorted(name for name in referenced if not _present(environ, name))
@@ -1207,11 +1221,11 @@ def pack_report(document: Mapping[str, Any]) -> tuple[str, str, list[str], tuple
     return summary, themes.summary(), apps.lines(), (*catalogue.report.problems, *themes.problems)
 
 
-def render_text(template_text: str, fragments: tuple[Fragment, ...], environ: Mapping[str, str]) -> tuple[str, tuple[Fragment, ...]]:
+def render_text(template_text: str, fragments: tuple[Fragment, ...], environ: Mapping[str, str], *, inputs=None) -> tuple[str, tuple[Fragment, ...]]:
     """Render from template text to YAML text."""
 
     template = _mapping(yaml.safe_load(template_text), "template")
-    document, included = render(template, fragments, environ)
+    document, included = render(template, fragments, environ, inputs=inputs)
     header = "# Rendered by the HartMesh compose profile at Gateway start. Do not edit:\n# the source is /opt/hartmesh/config.yaml plus /opt/hartmesh/providers.\n"
     return header + yaml.safe_dump(document, sort_keys=False, allow_unicode=True, width=200), included
 
@@ -1232,8 +1246,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"render_config: refusing to render: {exc}", file=sys.stderr)
         return 1
     providers = ", ".join(sorted({fragment.env for fragment in included})) or "none"
-    source = f"operator file {os.environ[MODELS_ENV].strip()}" if os.environ.get(MODELS_ENV, "").strip() else "bundled catalog"
     document = yaml.safe_load(rendered)
+    policy = document["model_policy"]
+    if policy["mode"] == "bundle":
+        source = "bundled catalog"
+    elif policy["mode"] == "earlier form":
+        source = f"operator file {os.environ[MODELS_ENV].strip()}"
+    else:
+        source = "layered lists" if policy["customer"] else "shared list"
     budget = document["sandbox"]["ready_timeout"]
     slot_wait = document["sandbox"]["capacity_wait_timeout"]
     bundle_line, bundle_problems = bundle_report(document)

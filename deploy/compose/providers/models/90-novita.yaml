@@ -2,6 +2,7 @@
 env: NOVITA_API_KEY
 models:
   - name: novita-deepseek-v3.2
+    model_provider: novita
     display_name: Novita DeepSeek V3.2
     use: langchain_openai:ChatOpenAI
     model: deepseek/deepseek-v3.2

@@ -50,6 +50,7 @@ def test_bundle_bindings():
     providers = load_providers(None).providers
     for name, setting, row in rows():
         p = providers[name]
+        assert row["model_provider"] == name
         assert setting in p.key.settings and row[p.key_field] == "$" + setting
         if name != "atlascloud" or row["use"].startswith("langchain"):
             assert row["use"] == p.use
