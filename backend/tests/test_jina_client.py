@@ -465,8 +465,9 @@ async def test_web_fetch_tool_forwards_proxy_and_trust_env(monkeypatch):
     assert "Hello world" in result
     assert captured_crawl_kwargs == {
         "return_format": "html",
-        # The entry's 20 s is also the call's limit; Jina's own wait ends 2 s earlier.
-        "timeout": 18,
+        "timeout": 20,
+        # The entry's 20 s is also the call's limit; Jina's wait for the page ends 2 s earlier.
+        "page_wait": 18,
         "proxy": "http://host.docker.internal:7890",
         "trust_env": False,
     }

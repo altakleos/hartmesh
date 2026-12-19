@@ -99,11 +99,12 @@ async def web_fetch_tool(url: str) -> tuple[str, dict | None]:
         trust_env = _coerce_bool(config.model_extra.get("trust_env"), trust_env)
         max_chars = _coerce_max_chars(config.model_extra.get("max_chars"))
         request_options = {key: config.model_extra[key] for key in ("max_retries", "retry_budget_seconds", "max_response_bytes", "request_admission") if key in config.model_extra}
-    # ``timeout`` is both how long Jina waits for the page and the whole call's
-    # limit; Jina's wait ends early enough for its answer to travel back.
+    # ``timeout`` is how long Jina waits for the page, the client's request
+    # timeout and the whole call's limit; Jina's wait ends early enough for its
+    # answer to travel back within the limit.
     limit = call_limit("web_fetch", config.model_extra if config is not None else None)
-    timeout = max(1, math.floor(inner_wait(timeout, limit, JINA_REPLY_MARGIN_SECONDS)))
-    html_content = await jina_client.crawl(url, return_format="html", timeout=timeout, proxy=proxy, trust_env=trust_env, **request_options)
+    page_wait = max(1, math.floor(inner_wait(timeout, limit, JINA_REPLY_MARGIN_SECONDS)))
+    html_content = await jina_client.crawl(url, return_format="html", timeout=timeout, proxy=proxy, trust_env=trust_env, page_wait=page_wait, **request_options)
     if isinstance(html_content, JinaHTTPFailure):
         content = str(html_content)
         if html_content.status_code == 401:

@@ -172,24 +172,26 @@ async def test_a_fetch_waiting_for_a_place_still_gets_its_limit(monkeypatch):
     assert all("took its time" in str(content) for content in contents), contents
 
 
-async def test_a_search_waiting_for_a_place_still_gets_its_limit(monkeypatch):
+async def test_a_search_waiting_for_a_place_still_ends_within_its_limit(monkeypatch):
+    """The built-in search runs four at once; a fifth waits, and the wait counts against its limit."""
     from unittest.mock import MagicMock
 
     from deerflow.community.searxng import tools as searxng_tools
 
-    async def slow(query, **kwargs):
-        await asyncio.sleep(1.2)
-        return [{"title": "T", "url": "https://example.org/t", "content": "c"}], []
+    async def stalled(query, **kwargs):
+        await asyncio.sleep(30)
 
     client = MagicMock()
-    client.search_with_status = slow
+    client.search_with_status = stalled
     monkeypatch.setattr(searxng_tools, "_get_searxng_client", lambda *args: client)
     monkeypatch.setattr(searxng_tools, "_get_tool_config", lambda name: None)
     use = "deerflow.community.searxng.tools:web_search_tool"
-    guarded = guard_search_tool(searxng_tools.web_search_tool, use, {"timeout": 2})
+    guarded = guard_search_tool(searxng_tools.web_search_tool, use, {"timeout": 1})
 
-    replies = await asyncio.gather(*(guarded.ainvoke({"query": f"q{i}"}) for i in range(searxng_tools.CONCURRENT_SEARCHES + 1)))
-    assert all(json.loads(reply)[0]["url"] == "https://example.org/t" for reply in replies), replies
+    started = time.monotonic()
+    replies = await asyncio.gather(*(guarded.ainvoke({"query": f"q{i}"}) for i in range(searxng_tools.CONCURRENT_SEARCHES * 2 + 1)))
+    assert replies == [SEARCH_UNAVAILABLE_MESSAGE] * len(replies)
+    assert time.monotonic() - started < 2.0
 
 
 @pytest.mark.parametrize("name", ["web_search", "web_fetch"])
@@ -205,23 +207,30 @@ async def test_without_a_timeout_the_default_is_the_limit(monkeypatch, name):
     assert 0.9 <= time.monotonic() - started < 2.5
 
 
-@pytest.mark.parametrize(("extra", "sent"), [({"timeout": 10}, 8), ({"timeout": 30}, 28), ({}, 10)])
-async def test_jinas_own_wait_ends_before_the_call(monkeypatch, extra, sent):
-    """Jina's ``timeout`` is its wait for the page and the call's limit; its wait ends first."""
-    from types import SimpleNamespace
+@pytest.mark.parametrize(("extra", "page_wait", "request_timeout"), [({"timeout": 10}, "8", 10), ({"timeout": 30}, "28", 30), ({}, "10", 10)])
+async def test_jinas_wait_for_the_page_ends_before_the_call(monkeypatch, extra, page_wait, request_timeout):
+    """Jina's ``timeout`` is its wait for the page, the client's request timeout and the call's limit.
 
+    Only Jina's wait ends early, so its answer at the end of that wait is not raced by
+    the client's own timeout, nor by the call's limit.
+    """
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+
+    from deerflow.community.jina_ai import jina_client
     from deerflow.community.jina_ai import tools as jina_tools
     from deerflow.config.tool_config import ToolConfig as Entry
 
-    seen = []
-
-    async def crawl(self, url, *, timeout, **kwargs):
-        seen.append(timeout)
-        return "<html><body><p>A page that took its time.</p></body></html>"
-
+    response = MagicMock(status_code=200, text="<html><body><p>A page that took its time.</p></body></html>")
+    client = MagicMock()
+    client.post = AsyncMock(return_value=response)
+    client.__aenter__ = AsyncMock(return_value=client)
+    client.__aexit__ = AsyncMock(return_value=False)
+    monkeypatch.setattr(jina_client.httpx, "AsyncClient", lambda **options: client)
     entry = Entry(name="web_fetch", group="web", use="deerflow.community.jina_ai.tools:web_fetch_tool", **extra)
-    monkeypatch.setattr(jina_tools.JinaClient, "crawl", crawl)
     monkeypatch.setattr(jina_tools, "get_app_config", lambda: SimpleNamespace(get_tool_config=lambda name: entry))
     guarded = guard_search_tool(jina_tools.web_fetch_tool, entry.use, entry.model_extra)
     await guarded.ainvoke({"url": "https://example.org/a"})
-    assert seen == [sent]
+    (call,) = client.post.await_args_list
+    assert call.kwargs["headers"]["X-Timeout"] == page_wait
+    assert call.kwargs["timeout"] == request_timeout

@@ -1082,7 +1082,9 @@ and `time_range`; the filters do not apply to `web_fetch` or other search provid
 Tool assembly (`get_available_tools`) wraps every configured tool named
 `web_search`, `image_search` or `web_fetch` in one guard
 (`deerflow/community/search_guard.py`), whichever provider module serves it. A
-provider added later is held to the same rule without a change to it. The
+provider added later is held to the same rule without a change to it, provided it
+is written as a function tool: a tool class with its own `_run`/`_arun` has nothing
+to wrap, and is left as it is with a warning when the tools are assembled. The
 provider's own code does not hold the rule.
 
 **What the AI reads on a failure.** A failure is any of these: the company refuses

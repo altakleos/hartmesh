@@ -7,7 +7,7 @@ from typing import Any
 import httpx
 from langchain.tools import tool
 
-from deerflow.community.search_guard import IMAGE_SEARCH_UNAVAILABLE_MESSAGE, SEARCH_UNAVAILABLE_MESSAGE, SearchUnavailable, call_admitted, call_waiting, kind_for_status
+from deerflow.community.search_guard import IMAGE_SEARCH_UNAVAILABLE_MESSAGE, SEARCH_UNAVAILABLE_MESSAGE, SearchUnavailable, kind_for_status
 from deerflow.community.search_time_range import SearchTimeRange
 from deerflow.community.url_safety import safe_public_result_url
 from deerflow.config import get_app_config
@@ -117,10 +117,9 @@ async def _search(client: SearxngClient, query: str, category: str, *, max_resul
     """
     categories = None if category == "general" else [category]
     try:
-        call_waiting()
+        # The wait for one of this process's places counts against the call's
+        # limit: a search ends within it however many are asked at once.
         async with _search_slots():
-            # The wait for one of this process's places is not the engines' time.
-            call_admitted()
             rows, silent = await client.search_with_status(query, max_results=max_results, categories=categories, time_range=time_range)
     except httpx.HTTPStatusError as e:
         raise SearchUnavailable(kind_for_status(e.response.status_code), e.response.status_code) from None

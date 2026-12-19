@@ -173,6 +173,7 @@ class JinaClient:
         retry_budget_seconds: float = 30.0,
         max_response_bytes: int | None = None,
         request_admission: dict | None = None,
+        page_wait: int | None = None,
     ) -> str:
         """Fetch with optional bounded retries; cancellation always propagates."""
         diagnostic = logger.isEnabledFor(logging.DEBUG)
@@ -186,7 +187,9 @@ class JinaClient:
             headers = {
                 "Content-Type": "application/json",
                 "X-Return-Format": return_format,
-                "X-Timeout": str(timeout),
+                # How long Jina waits for the page; the client's own request
+                # timeout stays ``timeout``, so Jina's answer is not raced by it.
+                "X-Timeout": str(timeout if page_wait is None else page_wait),
             }
             api_key = resolve_api_key(os.getenv("JINA_API_KEY"))
             if api_key:

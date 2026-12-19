@@ -29,12 +29,13 @@ async def test_image_search_drops_unsafe_result_urls() -> None:
 
 
 @pytest.mark.asyncio
-async def test_image_search_reports_when_all_urls_are_unsafe() -> None:
+async def test_image_search_with_no_safe_urls_is_nothing_found() -> None:
+    """No safe address left is nothing found, not an error: an ``error`` reply reads as a failure."""
     with patch.object(tools, "_search_images", return_value=[{"title": "local", "image": "http://[::1]/image"}]), patch.object(tools, "get_app_config") as config:
         config.return_value.get_tool_config.return_value = None
         result = json.loads(await tools.image_search_tool.ainvoke({"query": "reference"}))
 
-    assert result == {"error": "No safe image URLs found", "query": "reference"}
+    assert result == {"query": "reference", "total_results": 0, "results": []}
 
 
 @pytest.mark.parametrize(

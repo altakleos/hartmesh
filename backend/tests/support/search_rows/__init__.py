@@ -34,9 +34,6 @@ class Row:
     limit_status: int = 429
     #: An entry field that holds the company's address; the harness sets it to the stand-in's.
     address_field: str | None = None
-    #: How many calls the search runs at once in a process; more wait, and the wait is not
-    #: taken from their limit. None when it does not queue.
-    places: int | None = None
 
     def args(self, tool: str) -> dict[str, Any]:
         return {"url": PAGE} if tool == "web_fetch" else {"query": QUESTION}

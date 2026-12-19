@@ -71,11 +71,13 @@ guard shows the AI the sentence for a search reply with an `error` key, and a
 fetch that answers non-empty `Error: ...` text still shows that text. Nothing
 found must still be its empty shape, as DuckDuckGo's web and image search now are.
 
-A tool that lets only so many calls run at once calls `call_waiting()` before it
-waits for its place and `call_admitted()` once it has it: the limit pauses for the
-wait and restarts whole, so a queued call can take longer in all. The wait stays
-bounded because every holder of a place is itself held to its limit, except for
-the default fetch's page reduction: after `call_answered()` it runs without one,
+A search counts any wait for a place in its process against its limit, so it
+ends within the limit however many are asked at once (SearXNG's four places
+included). The default fetch keeps its limit from when a read has its place, as
+before the guard: it calls `call_waiting()` before it waits and `call_admitted()`
+once it has it, so the limit pauses for the wait and restarts whole, and a queued
+read can take longer in all. That wait stays bounded because every holder of a
+place is itself held to its limit, except for the page's reduction: after `call_answered()` it runs without one,
 as it did before the guard, bounded by the page's size, since cancellation could
 not stop its worker thread anyway. A provider whose own wait shares the entry's
 `timeout` (the default fetch's site deadline, Jina's `X-Timeout`, InfoQuest's crawl
@@ -86,6 +88,16 @@ hooks from the call's own task, never from a child task or a thread. A search
 written as a `BaseTool` subclass with its own `_run`/`_arun` has no function to
 wrap: it is left unguarded, with a warning at assembly; write new searches as
 `@tool` functions.
+
+Tests (`backend/tests/`): every search the bundle offers has a row in
+`support/search_rows/`; `test_search_failures_read_the_same.py` calls each row
+through the guard against `support/search_standin.py` and checks that what the AI
+reads, the stored message, the run's events and the logs carry neither the
+company's text nor the question. `test_search_guard_assembly.py` (with
+`support/raising_search.py`) shows tool assembly alone holds a search the product
+has never seen; `test_search_call_limits.py` pins the limits and `timeout`;
+`test_searxng_pinned_sources.py` runs the built-in search's outcomes against the
+pinned SearXNG image with stand-in sources from `support/searxng_pinned`.
 
 A new search provider must:
 

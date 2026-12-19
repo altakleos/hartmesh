@@ -5383,9 +5383,8 @@ already has, say that the web (or the page) could not be checked, do not retry
 this turn. Nothing the company wrote reaches the model, and the Gateway logs one
 line, `<tool> (<provider>) failed: <kind> <status or code>`, without the
 question. A search that finds nothing is not a failure. A search may take 20
-seconds, its own retries included, and a page read 60. The built-in search and
-page read run four calls at once in a process, and a call that waits for its place
-gets its whole limit once it has one, so under load it can take longer in all;
+seconds, its own retries included, and a page read 60. The page read runs four
+reads at once in a process, and a read's limit counts from when it has its place;
 `timeout: <seconds>` on the tool entry changes the limit, from 1 to 120, and a value outside that range
 stops the Gateway from starting with an error that names the entry's field.
 The fragments set no `timeout`.

@@ -2,16 +2,19 @@
 
 The instance's sources are replaced by local stand-ins inside its own container
 (``support/searxng_pinned``). In one instance, in order: every source answers
-with nothing; every image source refuses before any is set aside; one web
-source answers with results while the others refuse; one answers with nothing
-while the others refuse (now set aside); all refuse; all refuse again at once,
-so that the instance names them as set aside. A refused source is set aside for
-minutes, so each step is placed where the earlier ones leave the sources it needs.
-Every call goes through the guard tool assembly puts around the search.
+with nothing; every image source refuses before any is set aside, then again at
+once, set aside; for web, one source answers with results while the others
+refuse, one answers with nothing while the others refuse (now set aside), all
+refuse, and all again at once, set aside; then, once the image sources are back,
+the same two mixed cases for images. The test settings set a refused source aside
+for ``SET_ASIDE`` seconds instead of the default day, and each step is placed where
+the earlier ones leave the sources it needs. Every call goes through the guard
+tool assembly puts around the search.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import shutil
@@ -41,6 +44,10 @@ USES = {"web_search": "deerflow.community.searxng.tools:web_search_tool", "image
 pytestmark = [pytest.mark.anyio, pytest.mark.skipif(DOCKER is None, reason="no docker client installed")]
 
 
+#: Seconds the instance sets a refusing source aside for.
+SET_ASIDE = 12
+
+
 def _pinned_image() -> str:
     compose = yaml.safe_load((ROOT / "deploy" / "compose" / "compose.yaml").read_text(encoding="utf-8"))
     return compose["services"]["searxng"]["image"]
@@ -54,7 +61,9 @@ def _settings() -> dict:
         "use_default_settings": {"engines": {"keep_only": []}},
         "general": {"instance_name": "standin", "enable_metrics": False},
         "server": {"limiter": False, "image_proxy": False, "secret_key": uuid.uuid4().hex},
-        "search": {"formats": ["html", "json"]},
+        # A refused source is set aside for SET_ASIDE seconds rather than a day, so
+        # the image category can be refused, set aside and then asked again.
+        "search": {"formats": ["html", "json"], "suspended_times": {"SearxEngineAccessDenied": SET_ASIDE}},
         "outgoing": {"request_timeout": 3.0},
         "engines": [engine(name, "general") for name in WEB] + [engine(name, "images") for name in IMAGES],
     }
@@ -130,10 +139,15 @@ async def test_the_four_outcomes_against_the_pinned_image(monkeypatch, caplog, i
     assert not caplog.records
 
     # Every image source refuses, none set aside yet: a failure, each source with its reason.
+    images_set_aside = time.monotonic()
     assert await _ask(monkeypatch, instance, "image_search", _all(IMAGES, "refuse")) == IMAGE_SEARCH_UNAVAILABLE_MESSAGE
     refused = line()
     assert refused.startswith("image_search (SearXNG) failed: no_answer; sources: ")
     assert all(f"standin {name}: access denied" in refused for name in IMAGES) and "Suspended" not in refused
+
+    # Asked again at once, the instance names every image source as set aside: still a failure.
+    assert await _ask(monkeypatch, instance, "image_search", _all(IMAGES, "refuse")) == IMAGE_SEARCH_UNAVAILABLE_MESSAGE
+    assert line().count("Suspended") == len(IMAGES)
 
     # One web source answers with results while the others refuse: its results.
     web = json.loads(await _ask(monkeypatch, instance, "web_search", _all(WEB, "refuse", wa="results")))
@@ -152,5 +166,14 @@ async def test_the_four_outcomes_against_the_pinned_image(monkeypatch, caplog, i
     # Asked again at once, the instance names every source as set aside, and it is still a failure.
     assert await _ask(monkeypatch, instance, "web_search", _all(WEB, "refuse")) == SEARCH_UNAVAILABLE_MESSAGE
     assert line().count("Suspended") == len(WEB)
-    assert await _ask(monkeypatch, instance, "image_search", _all(IMAGES, "refuse")) == IMAGE_SEARCH_UNAVAILABLE_MESSAGE
-    assert line().count("Suspended") == len(IMAGES)
+
+    # Once the image sources are back: one answers with results while the others refuse...
+    await asyncio.sleep(max(0.0, images_set_aside + SET_ASIDE + 1 - time.monotonic()))
+    images = json.loads(await _ask(monkeypatch, instance, "image_search", _all(IMAGES, "refuse", ia="results")))
+    assert "https://example.org/ia.png" in json.dumps(images["results"])
+    assert not caplog.records
+
+    # ...then answers with nothing while the others are set aside: an empty result that says so.
+    images = json.loads(await _ask(monkeypatch, instance, "image_search", _all(IMAGES, "refuse", ia="empty")))
+    assert images["results"] == [] and images["note"] == searxng_tools.SOME_SOURCES_SILENT_NOTE
+    assert not caplog.records
