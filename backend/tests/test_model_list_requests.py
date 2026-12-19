@@ -224,6 +224,8 @@ def test_a_new_thinking_model_takes_its_thinking_from_the_row(every_setting, cap
         ("openai", "OPENAI_API_KEY", {"supports_thinking": True, "when_thinking_enabled": {"base_url": "https://elsewhere.example.net/v1"}}, "when_thinking_enabled.base_url"),
         ("gemini", "GEMINI_API_KEY", {"when_thinking_disabled": {"vertexai": True}}, "when_thinking_disabled.vertexai"),
         ("openai", "OPENAI_API_KEY", {"when_thinking_disabled": {"marker_url": "https://elsewhere.example.net"}}, "when_thinking_disabled.(key)"),
+        ("deepseek", "DEEPSEEK_API_KEY", {"when_thinking_disabled": {"api_key": None}}, "when_thinking_disabled.api_key"),
+        ("gemini", "GEMINI_API_KEY", {"reasoning": {"thinking": "optional", "effort": {"values": ["true"], "default": "true", "path": "vertexai"}}}, "reasoning.effort.path.vertexai"),
     ],
 )
 def test_a_row_cannot_send_its_key_elsewhere(every_setting, provider, setting, fields, field):
@@ -241,7 +243,7 @@ def test_a_row_cannot_send_its_key_elsewhere(every_setting, provider, setting, f
 # at the request it sends, never by a list of names. Every field that moves the
 # address, the key or a proxy must then be refused wherever a row can put it.
 SWEEP = "https://sweep.invalid/v1"
-PROBES = (SWEEP, True, {"api_endpoint": SWEEP, "base_url": SWEEP, "proxy": SWEEP})
+PROBES = (SWEEP, True, None, {"api_endpoint": SWEEP, "base_url": SWEEP, "proxy": SWEEP})
 DECOYS = {"GOOGLE_API_KEY": "decoy-google", "GEMINI_API_KEY": "decoy-gemini", "OPENAI_API_KEY": "decoy-openai", "ANTHROPIC_API_KEY": "decoy-anthropic", "DEEPSEEK_API_KEY": "decoy-deepseek"}
 AMBIENT = ("DEEPSEEK_API_BASE", "OPENAI_BASE_URL", "OPENAI_API_BASE", "ANTHROPIC_BASE_URL", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION")
 PROXIES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
@@ -332,10 +334,8 @@ def _movers(provider, use, where):
     assert home and home[3] and set(home[3].values()) <= {"row-key", "Bearer row-key"}, (use, home)
     found = {}
     for field in sorted(get_names(use)):
-        if "api_key" in field or field == "model_kwargs":
-            # The key itself, which a row gives only as a setting; and the
-            # channel whose keys are each swept here as fields.
-            continue
+        if field == "model_kwargs":
+            continue  # the channel whose keys are each swept here as fields
         for value in PROBES:
             tries = [{**row, field: value}]
             if field in ModelConfig.model_fields:

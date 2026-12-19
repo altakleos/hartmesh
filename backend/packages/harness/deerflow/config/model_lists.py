@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import typing
 from pathlib import Path
 
 import yaml
@@ -88,6 +89,22 @@ def _client_fields(use):
         return frozenset(get_pydantic_field_names(resolve_class(use)))
     except Exception:  # noqa: BLE001 - checked for loading already; nothing is lifted from a class that will not build
         return frozenset()
+
+
+def _key_fields(use):
+    """The names and aliases of a client class's fields that hold a key (typed ``SecretStr``)."""
+    from pydantic import SecretStr
+
+    from deerflow.reflection import resolve_class
+
+    def holds(annotation):
+        return annotation is SecretStr or any(holds(a) for a in typing.get_args(annotation) if not isinstance(a, list))
+
+    try:
+        fields = resolve_class(use).model_fields.items()
+    except Exception:  # noqa: BLE001 - checked for loading already
+        return frozenset()
+    return frozenset(n for name, info in fields if holds(info.annotation) for n in (name, info.alias) if n)
 
 
 def _reaching(values, lifted):
@@ -198,13 +215,18 @@ def _entry(raw, providers):
             raise ListFault("use: not an installed client class")
         if provider.address_field is None or not family:
             raise ListFault("use: this class would not send to the model provider's address")
-    lifted = _client_fields(use)
+    # The row's key is the setting in its own ``api_key``, taken out above;
+    # a key field anywhere else would replace it, or blank it so the client
+    # reads one from the process environment.
+    lifted, keys = _client_fields(use), _key_fields(use)
     for place, field in sorted(_reaching(values, lifted)):
+        named = field if field in _vocabulary() or field in lifted else "(key)"
+        if field in keys:
+            raise ListFault(f"{place}{named}: a key is given only as the row's api_key")
         if field not in _ADDRESS_FIELDS and not _ADDRESSING.search(field):
             continue
         if not place and field == provider.address_field and values[field] == provider.address:
             continue
-        named = field if field in _vocabulary() or field in lifted else "(key)"
         raise ListFault(f"{place}{named}: could send the request away from the model provider's address")
     for field, value in values.items():
         if not isinstance(field, str):
