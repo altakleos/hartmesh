@@ -29,6 +29,18 @@
         "context_window": 1048576,
         "supports_vision": true
       }
+    },
+    {
+      "id": "gemini-3.8-flash",
+      "name": "Gemini 3.8 Flash",
+      "entry": {
+        "reasoning": {
+          "thinking": "required",
+          "dialect": "none"
+        },
+        "context_window": 1048576,
+        "supports_vision": true
+      }
     }
   ],
   "signs": {},

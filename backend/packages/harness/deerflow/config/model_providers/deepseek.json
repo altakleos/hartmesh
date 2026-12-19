@@ -30,6 +30,7 @@
       "id": "deepseek-flash",
       "name": "deepseek-flash",
       "entry": {
+        "supports_vision": true,
         "reasoning": {
           "thinking": "optional",
           "dialect": "openai_extra_body",
@@ -68,6 +69,7 @@
       "id": "deepseek-v4-flash",
       "name": "deepseek-v4-flash",
       "entry": {
+        "supports_vision": true,
         "reasoning": {
           "thinking": "optional",
           "dialect": "openai_extra_body",

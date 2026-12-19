@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Models
+
+- The Compose bundle offers current models in place of ones their companies shut down or renamed. `gpt-4` and `gpt-5-responses` go; `gpt-6.1-terra` (now the first row) and `gpt-6.2-sol` take their place. Also replaced: `gemini-2.5-pro` by `gemini-3.8-flash`, `kimi-k2.5` by `kimi-k3.1-pro`, `doubao-seed-1.8` by `doubao-seed-2.0-lite`, `glm-5.2-cp` by `glm-5.3-cp`, `mimo-v2.5-pro` by `mimo-v2.6-pro`, and `novita-deepseek-v3.2` by `novita-deepseek-v4.1-flash`. `atlascloud-qwen3-thinking` goes with no replacement. Write the new names in roles, model files, custom agents and subagents that named an old one. Until then, a conversation, a custom agent or a scheduled task that names one is answered by the default. A subagent set to one uses its conversation's model. See the Compose guide's "Bundled models replaced".
+- Provider descriptions add GPT-6.2 Sol and GPT-6.3 Astra, Claude Fable 5.2, Opus 5.5, Sonnet 5.5 and Haiku 5.5, Gemini 3.8 Flash, MiMo V2.6 Pro, and DeepSeek V4.1 Flash on Novita. Both DeepSeek Flash names see pictures. Novita uses the client that sends a model's earlier reasoning back, and may pass conversations on to the model's own company. Every earlier model stays, and keys saved for them are called as before.
+- Through a `format: 2` model list, `claude-sonnet-5-5` gets the adaptive thinking its provider description gives.
+
 ### Workspace
 
 - Appearance supports named palettes and an account preference. The shipped palette retains the current light and dark colours and leaves the chooser hidden.

@@ -3,7 +3,7 @@
   "id": "novita",
   "name": "Novita",
   "verified": null,
-  "use": "langchain_openai:ChatOpenAI",
+  "use": "deerflow.models.patched_stepfun:PatchedChatStepFun",
   "address": "https://api.novita.ai/openai",
   "address_field": "base_url",
   "key_field": "api_key",
@@ -19,7 +19,7 @@
     "key_in": "bearer",
     "ids": "data[].id"
   },
-  "passes_on": false,
+  "passes_on": true,
   "models": [
     {
       "id": "deepseek/deepseek-v3.2",
@@ -43,6 +43,29 @@
             }
           }
         }
+      }
+    },
+    {
+      "id": "deepseek/deepseek-v4.1-flash",
+      "name": "DeepSeek V4.1 Flash",
+      "entry": {
+        "reasoning": {
+          "thinking": "optional",
+          "dialect": "none"
+        },
+        "when_thinking_enabled": {
+          "extra_body": {
+            "separate_reasoning": true
+          }
+        },
+        "when_thinking_disabled": {
+          "extra_body": {
+            "enable_thinking": false
+          }
+        },
+        "max_tokens": 32000,
+        "context_window": 1048576,
+        "supports_vision": true
       }
     }
   ],

@@ -1038,8 +1038,8 @@ def test_catalog_fragments_are_derived_from_the_example_and_reference_only_their
     ("label", "keys", "expected_models", "expected_search"),
     [
         ("none", set(), [], "deerflow.community.searxng.tools:web_search_tool"),
-        ("one", {"GEMINI_API_KEY"}, ["gemini-2.5-pro"], "deerflow.community.searxng.tools:web_search_tool"),
-        ("several", {"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "TAVILY_API_KEY", "SERPER_API_KEY"}, ["gpt-4", "gpt-5-responses", "claude-sonnet-5-5"], "deerflow.community.tavily.tools:web_search_tool"),
+        ("one", {"GEMINI_API_KEY"}, ["gemini-3.8-flash"], "deerflow.community.searxng.tools:web_search_tool"),
+        ("several", {"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "TAVILY_API_KEY", "SERPER_API_KEY"}, ["gpt-6.1-terra", "gpt-6.2-sol", "claude-sonnet-5-5"], "deerflow.community.tavily.tools:web_search_tool"),
     ],
 )
 def test_render_includes_only_present_providers_and_leaves_no_absent_reference(render_config: ModuleType, label: str, keys: set[str], expected_models: list[str], expected_search: str) -> None:
@@ -1172,7 +1172,7 @@ def test_render_output_is_a_valid_app_config(render_config: ModuleType, monkeypa
     path = tmp_path / "config.yaml"
     path.write_text(rendered, encoding="utf-8")
     config = AppConfig.from_file(str(path))
-    assert [model.name for model in config.models] == ["gpt-4", "gpt-5-responses"]
+    assert [model.name for model in config.models] == ["gpt-6.1-terra", "gpt-6.2-sol"]
     assert config.sandbox.use == "deerflow.community.aio_sandbox:AioSandboxProvider"
     assert config.sandbox.replicas == SANDBOX_SLOTS
     assert config.sandbox.environment == SLIM_SANDBOX_ENV, "the render copies the slim sandbox environment through unchanged"

@@ -1,27 +1,46 @@
-# Included when OPENAI_API_KEY is present. From config.example.yaml.
+# Included when OPENAI_API_KEY is present. Each row's model values are those
+# of its model in the carried `openai` entry.
 env: OPENAI_API_KEY
 models:
-  - name: gpt-4
+  - name: gpt-6.1-terra
     model_provider: openai
-    display_name: GPT-4
+    display_name: GPT-6.1 Terra
     use: langchain_openai:ChatOpenAI
-    model: gpt-4
+    model: gpt-6.1-terra
     api_key: $OPENAI_API_KEY
     request_timeout: 600.0
     max_retries: 2
-    max_tokens: 4096
-    context_window: 128000
-    temperature: 0.7
-    supports_vision: true
-  - name: gpt-5-responses
-    model_provider: openai
-    display_name: GPT-5 (Responses API)
-    use: langchain_openai:ChatOpenAI
-    model: gpt-5
-    api_key: $OPENAI_API_KEY
-    request_timeout: 600.0
-    max_retries: 2
+    reasoning:
+      thinking: optional
+      dialect: none
+      effort:
+        values: [none, low, medium, high, xhigh, max]
+        aliases:
+          minimal: low
     use_responses_api: true
     output_version: responses/v1
-    context_window: 400000
     supports_vision: true
+    when_thinking_enabled:
+      reasoning_effort: medium
+    when_thinking_disabled:
+      reasoning_effort: none
+  - name: gpt-6.2-sol
+    model_provider: openai
+    display_name: GPT-6.2 Sol
+    use: langchain_openai:ChatOpenAI
+    model: gpt-6.2-sol
+    api_key: $OPENAI_API_KEY
+    request_timeout: 600.0
+    max_retries: 2
+    reasoning:
+      thinking: required
+      dialect: none
+      effort:
+        values: [low, medium, high, xhigh, max]
+        aliases:
+          minimal: low
+        default: medium
+    use_responses_api: true
+    output_version: responses/v1
+    supports_vision: true
+    context_window: 922000

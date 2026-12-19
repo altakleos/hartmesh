@@ -228,6 +228,60 @@
           "reasoning_effort": "none"
         }
       }
+    },
+    {
+      "id": "gpt-6.2-sol",
+      "name": "GPT-6.2 Sol",
+      "entry": {
+        "reasoning": {
+          "thinking": "required",
+          "dialect": "none",
+          "effort": {
+            "values": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "aliases": {
+              "minimal": "low"
+            },
+            "default": "medium"
+          }
+        },
+        "use_responses_api": true,
+        "output_version": "responses/v1",
+        "supports_vision": true,
+        "context_window": 922000
+      }
+    },
+    {
+      "id": "gpt-6.3-astra",
+      "name": "GPT-6.3 Astra",
+      "entry": {
+        "reasoning": {
+          "thinking": "required",
+          "dialect": "none",
+          "effort": {
+            "values": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "aliases": {
+              "minimal": "low"
+            },
+            "default": "medium"
+          }
+        },
+        "use_responses_api": true,
+        "output_version": "responses/v1",
+        "supports_vision": true,
+        "context_window": 922000
+      }
     }
   ],
   "signs": {},

@@ -5715,6 +5715,43 @@ pasted into a row's `model` unchanged (Google's `models/` prefix is
 removed). It does not display the key. Restart the Gateway after editing
 either file. Restarting interrupts active work.
 
+#### Bundled models replaced in 2.2.0+hartmesh.114
+
+The companies shut these models down, or now serve them under a new name, so
+the bundle's rows changed. An old name is not given to the new model:
+
+| File | Name that went | Takes its place |
+| --- | --- | --- |
+| `10-openai.yaml` | `gpt-4`, `gpt-5-responses` | `gpt-6.1-terra` (now the first row), `gpt-6.2-sol` |
+| `30-gemini.yaml` | `gemini-2.5-pro` | `gemini-3.8-flash` |
+| `50-moonshot.yaml` | `kimi-k2.5` | `kimi-k3.1-pro` |
+| `60-volcengine.yaml` | `doubao-seed-1.8` | `doubao-seed-2.0-lite` |
+| `60-volcengine.yaml` | `glm-5.2-cp` | `glm-5.3-cp` |
+| `80-mimo.yaml` | `mimo-v2.5-pro` | `mimo-v2.6-pro` |
+| `90-novita.yaml` | `novita-deepseek-v3.2` | `novita-deepseek-v4.1-flash` |
+| `95-atlascloud.yaml` | `atlascloud-qwen3-thinking` | none: `atlascloud-deepseek-v3.2` stays |
+
+Write the new name wherever you named an old one:
+
+- in a role that allows or denies models by name;
+- in a model file: a `format: 2` list's `default`, `leave_out`, or a row that
+  repeats a bundled name;
+- in a custom agent's or a subagent's model.
+
+Until you do, a conversation, a custom agent or a scheduled task that names an
+old model is answered by the default model. A subagent set to one uses its
+conversation's model, or the default where there is none or that one went too,
+and the Gateway logs a warning. A model someone chose expressly for a run or
+for a subagent is refused, as for any model that is not configured. A key
+saved under **Provider keys** for an earlier model is called as before.
+
+The new OpenAI rows set no address, so `OPENAI_BASE_URL` still redirects them.
+Through a `format: 2` list, `claude-sonnet-5-5` now gets the adaptive thinking
+its provider description gives. Novita's rows use `PatchedChatStepFun`, the
+client for OpenAI-style requests that also sends a model's earlier reasoning
+back with its tool calls. Novita may pass a conversation on to the company
+whose model it serves.
+
 #### Earlier files without a format number
 
 The catalog above is release content: it is mounted read-only from the bundle,

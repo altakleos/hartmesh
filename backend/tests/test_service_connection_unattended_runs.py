@@ -15,7 +15,7 @@ import pytest
 from _config_singleton_guard import restore_config_singletons  # noqa: F401 -- autouse fixture
 from _run_output_capture_test_support import capture_environment as capture_environment
 from _run_output_capture_test_support import output_store as output_store
-from _telegram_compose_turn_support import _delivered, chat_completions_stream, install_provider_wire, render_compose_config
+from _telegram_compose_turn_support import CHAT_COMPLETIONS_KEYS, _delivered, chat_completions_stream, install_provider_wire, render_compose_config
 from _telegram_work_worker_support import WorkerProviderWire, installed_worker, propose
 from sqlalchemy import select, text
 from support.service_endpoint_stub import Reply
@@ -45,7 +45,7 @@ def _tool_text(message):
 
 @asynccontextmanager
 async def _worker_with_refusal(environment, install, monkeypatch, tmp_path):
-    await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={"OPENAI_API_KEY": "sk-synthetic", "HARTMESH_AGENT_CONNECTIONS": "on"}, tweak=lambda c: c.setdefault("agent_connections", {}).update(enabled=True))
+    await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={**CHAT_COMPLETIONS_KEYS, "HARTMESH_AGENT_CONNECTIONS": "on"}, tweak=lambda c: c.setdefault("agent_connections", {}).update(enabled=True))
     # The pinned service and the model SDK share HTTPX but use independent transports.
     monkeypatch.setattr(personal_network, "httpx", SimpleNamespace(**vars(httpx)))
     env = install("sample-mail")

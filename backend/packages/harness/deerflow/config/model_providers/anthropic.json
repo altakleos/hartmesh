@@ -92,6 +92,87 @@
           }
         }
       }
+    },
+    {
+      "id": "claude-fable-5-2",
+      "name": "Claude Fable 5.2",
+      "entry": {
+        "reasoning": {
+          "thinking": "required",
+          "dialect": "none"
+        },
+        "when_thinking_enabled": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          }
+        },
+        "max_tokens": 16000,
+        "context_window": 1000000,
+        "supports_vision": true
+      }
+    },
+    {
+      "id": "claude-opus-5-5",
+      "name": "Claude Opus 5.5",
+      "entry": {
+        "reasoning": {
+          "thinking": "required",
+          "dialect": "none"
+        },
+        "when_thinking_enabled": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          }
+        },
+        "max_tokens": 16000,
+        "context_window": 1000000,
+        "supports_vision": true
+      }
+    },
+    {
+      "id": "claude-sonnet-5-5",
+      "name": "Claude Sonnet 5.5",
+      "entry": {
+        "reasoning": {
+          "thinking": "required",
+          "dialect": "none"
+        },
+        "when_thinking_enabled": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          }
+        },
+        "max_tokens": 16000,
+        "context_window": 1000000,
+        "supports_vision": true
+      }
+    },
+    {
+      "id": "claude-haiku-5-5",
+      "name": "Claude Haiku 5.5",
+      "entry": {
+        "reasoning": {
+          "thinking": "optional",
+          "dialect": "none"
+        },
+        "when_thinking_enabled": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          }
+        },
+        "when_thinking_disabled": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
+        "max_tokens": 16000,
+        "context_window": 1000000,
+        "supports_vision": true
+      }
     }
   ],
   "signs": {},

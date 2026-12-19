@@ -1180,11 +1180,13 @@ async def _execute_delegation(runtime, prompt, subagent_type, tool_call_id, *, a
     # Inherit parent agent's tool_groups so subagents respect the same restrictions
     parent_tool_groups = metadata.get("tool_groups")
     resolved_app_config = runtime_app_config
-    if config.model == "inherit" and parent_model is None and resolved_app_config is None:
+    if resolved_app_config is None and (config.model != "inherit" or parent_model is None):
+        # A configured model is checked against the configured models, and an
+        # inherit with no parent falls to the default: both need the config.
         # get_app_config() reads config/extension files (and may fully reload
         # them) on every miss. Resolve it on the assembly pool like every other
-        # fallback above so the inherit path cannot stall the calling event
-        # loop (issue #5172).
+        # fallback above so neither path can stall the calling event loop
+        # (issue #5172).
         resolved_app_config = await run_assembly(get_app_config)
     effective_model = resolve_subagent_model_name(config, parent_model, app_config=resolved_app_config)
 

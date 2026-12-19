@@ -516,6 +516,28 @@ class TestAgentConstruction:
         model_factory.assert_not_called()
         graph_factory.assert_not_called()
 
+    @pytest.mark.parametrize(("parent_model", "expected"), [("chosen", "chosen"), (None, "default"), ("went-too", "default")])
+    def test_a_configured_model_no_longer_configured_counts_as_no_model(self, classes, base_config, monkeypatch, parent_model, expected):
+        """A subagent whose model went is run as one that names none: on its conversation's model, or the default where there is none or it went too."""
+        from dataclasses import replace
+
+        from deerflow.config.app_config import AppConfig
+        from deerflow.config.model_config import ModelConfig
+        from deerflow.config.sandbox_config import SandboxConfig
+        from deerflow.subagents import executor as executor_module
+
+        models = [ModelConfig(name=name, use="langchain_openai:ChatOpenAI", model=name) for name in ("default", "chosen")]
+        app_config = AppConfig(models=models, sandbox=SandboxConfig(use="deerflow.sandbox.local:LocalSandboxProvider"))
+        built = []
+        monkeypatch.setattr(executor_module, "create_chat_model", lambda **kwargs: built.append(kwargs["name"]) or (_ for _ in ()).throw(RuntimeError("built")))
+        executor = classes["SubagentExecutor"](config=replace(base_config, model="gpt-4"), tools=[], app_config=app_config, parent_model=parent_model)
+
+        with pytest.raises(RuntimeError, match="built"):
+            asyncio.run(executor._create_agent())
+
+        assert built == [expected]
+        assert executor.model_name == expected
+
     def test_create_agent_threads_explicit_app_config_to_model_and_middlewares(
         self,
         classes,
@@ -935,7 +957,8 @@ class TestAgentConstruction:
     async def test_ordinary_child_retains_configured_mount_guidance(self, classes, base_config, monkeypatch):
         from deerflow.config.app_config import AppConfig
 
-        config = AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider", "mounts": [{"host_path": "/operator/docs", "container_path": "/mnt/reference", "read_only": True}]}})
+        models = [{"name": "fixture-model", "use": "langchain_openai:ChatOpenAI", "model": "fixture-model"}]
+        config = AppConfig.model_validate({"models": models, "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider", "mounts": [{"host_path": "/operator/docs", "container_path": "/mnt/reference", "read_only": True}]}})
         executor = classes["SubagentExecutor"](config=base_config, tools=[], thread_id="ordinary", parent_model="fixture-model", app_config=config)
         monkeypatch.setattr(executor, "_load_skills", AsyncMock(return_value=[]))
         state, _, _ = await executor._build_initial_state("Read the configured reference")
