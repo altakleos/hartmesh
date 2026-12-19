@@ -577,7 +577,16 @@ def _apply_openai_responses_api_default(model_class: type, model_settings_from_c
     )
 
 
-def create_chat_model(name: str | None = None, thinking_enabled: bool = False, *, app_config: AppConfig | None = None, attach_tracing: bool = True, model_overrides: dict | None = None, **kwargs) -> BaseChatModel:
+def create_chat_model(
+    name: str | None = None,
+    thinking_enabled: bool = False,
+    *,
+    app_config: AppConfig | None = None,
+    attach_tracing: bool = True,
+    model_overrides: dict | None = None,
+    stand_in_for: str | None = None,
+    **kwargs,
+) -> BaseChatModel:
     """Create a chat model instance from the config.
 
     Args:
@@ -601,6 +610,10 @@ def create_chat_model(name: str | None = None, thinking_enabled: bool = False, *
             the model) and ``session_id`` / ``user_id`` metadata never reach the trace
             because the model becomes a nested observation whose ``langfuse_*`` keys
             get stripped.
+        stand_in_for: The model whose stand-in is built. Only then is a key's
+            own entry (a name only some model's ``fallbacks`` carry) built, and
+            only as a stand-in for that model: a name a caller chose never picks
+            one key or passes the policy of the model it belongs to.
 
     Returns:
         A chat model instance.
@@ -609,6 +622,8 @@ def create_chat_model(name: str | None = None, thinking_enabled: bool = False, *
     if name is None:
         name = config.models[0].name
     model_config = config.get_model_config(name)
+    if model_config is not None and isinstance(config, AppConfig) and config.row_of(name) not in (name, stand_in_for):
+        model_config = None
     if model_config is None:
         raise ValueError(f"Model {name} not found in config") from None
     model_class = resolve_class(model_config.use, BaseChatModel)
@@ -750,7 +765,9 @@ def create_chat_model(name: str | None = None, thinking_enabled: bool = False, *
 
         if "rate_limiter" in kwargs or "rate_limiter" in model_settings_from_config:
             raise ValueError("request_admission cannot be combined with a custom rate_limiter")
-        model_settings_from_config["rate_limiter"] = get_request_admission(name, model_config.request_admission)
+        # Paced by the model's row and the key it goes through, not by the
+        # entry's own name, which changes when another key is asked first.
+        model_settings_from_config["rate_limiter"] = get_request_admission(config.row_of(name) or name, model_config.request_admission, key_id=config.key_of(name))
         # SDK-internal retries do not re-enter BaseChatModel's admission hook.
         # Keep retries at the middleware layer where each attempt is paced.
         if "max_retries" in model_class.model_fields:

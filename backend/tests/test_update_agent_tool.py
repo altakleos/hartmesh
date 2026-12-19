@@ -95,6 +95,7 @@ def stub_app_config():
     """Stub get_app_config so model validation accepts only known names."""
     fake = MagicMock()
     fake.get_model_config.side_effect = lambda name: object() if name in {"gpt-known", "m1"} else None
+    fake.get_row_config.side_effect = fake.get_model_config.side_effect
     with patch("deerflow.tools.builtins.update_agent_tool.get_app_config", return_value=fake):
         yield fake
 

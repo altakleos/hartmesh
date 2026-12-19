@@ -26,6 +26,7 @@ from deerflow_extension_api import (
 )
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
+from deerflow.config.company_keys import apply_company_keys
 from deerflow.models import create_chat_model
 
 logger = logging.getLogger(__name__)
@@ -182,10 +183,10 @@ class HostModelInvoker:
                 release()
         raise failure from None
 
-    async def _provider_call(self, name, messages, role, purpose, call):
+    async def _provider_call(self, name, app_config, messages, role, purpose, call):
         # Neither to_thread construction nor a sync-backed ainvoke is cancellable.
         # The caller may leave, but the real work keeps its admission/slot until done.
-        model = await asyncio.to_thread(create_chat_model, name, app_config=self._app_config)
+        model = await asyncio.to_thread(create_chat_model, name, app_config=app_config)
         if self._closed or call.abandoned:
             raise ModelInvocationUnavailable("Model invocation capability has stopped")
         return await model.ainvoke(
@@ -198,7 +199,11 @@ class HostModelInvoker:
         if not isinstance(role, str) or role not in self._grant.roles:
             raise ModelInvocationUnauthorized("Model role is not granted to this extension")
         name = self._grant.roles[role]
-        if self._app_config.get_model_config(name) is None:
+        # The company's keys as they are now, over the configuration this host
+        # started with: a key removed is not used by the next call. A grant
+        # cannot name the entry of a single key.
+        app_config = apply_company_keys(self._app_config)
+        if app_config.get_row_config(name) is None:
             raise ModelInvocationUnavailable("Configured model is unavailable")
         if request.purpose is not None and (not isinstance(request.purpose, str) or not 1 <= len(request.purpose) <= 128):
             raise ModelInvocationFailed("purpose must contain 1 to 128 characters")
@@ -232,7 +237,7 @@ class HostModelInvoker:
 
         if self._closed:
             raise ModelInvocationUnavailable("Model invocation capability has stopped")
-        call.provider = asyncio.create_task(self._provider_call(name, messages, role, request.purpose, call))
+        call.provider = asyncio.create_task(self._provider_call(name, app_config, messages, role, request.purpose, call))
         self._budget.retain(call.provider)
         response = await asyncio.shield(call.provider)
 

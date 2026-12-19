@@ -29,7 +29,7 @@ async def test_provider_construction_runs_off_loop(tmp_path, monkeypatch):
         "example:install",
         ModelInvocationGrant(roles={"default": "model"}),
         ModelInvocationBudget(1),
-        SimpleNamespace(get_model_config=lambda _: object()),
+        SimpleNamespace(get_row_config=lambda _: object()),
     )
     result = await invoker.invoke(ModelInvocationRequest([ModelMessage("user", "hello")]))
     assert result.content == "ok"
@@ -45,7 +45,7 @@ async def test_schema_subprocess_io_runs_off_loop(monkeypatch):
         "example:install",
         ModelInvocationGrant(roles={"default": "model"}),
         ModelInvocationBudget(1),
-        SimpleNamespace(get_model_config=lambda _: object()),
+        SimpleNamespace(get_row_config=lambda _: object()),
     )
     result = await invoker.invoke(
         ModelInvocationRequest(

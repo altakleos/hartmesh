@@ -491,6 +491,18 @@ class AppConfig(BaseModel):
     # / ``get_tool_group_config`` O(1) instead of an O(n) ``next(...)`` scan per
     # call. Private attrs are excluded from serialization.
     _managed_model_names: set[str] = PrivateAttr(default_factory=set)
+    # Set by ``company_keys.apply_company_keys`` on the snapshot it builds: the
+    # rows as the lists gave them before company keys joined; each entry that is
+    # not a row, by the name of its row; each entry that calls through a company
+    # key, by that key's id; and the snapshot the keys were merged into.
+    _listed_models: list[ModelConfig] | None = PrivateAttr(default=None)
+    _key_entries: dict[str, str] = PrivateAttr(default_factory=dict)
+    _entry_keys: dict[str, str] = PrivateAttr(default_factory=dict)
+    _company_base: "AppConfig | None" = PrivateAttr(default=None)
+    # On a configuration keys are laid over: the held keys it was last laid
+    # under, the configuration itself, and the result, so each configuration
+    # in use keeps its own.
+    _company_merged: "tuple[Any, AppConfig, AppConfig] | None" = PrivateAttr(default=None)
     _models_by_name: dict[str, ModelConfig] = PrivateAttr(default_factory=dict)
     _tools_by_name: dict[str, ToolConfig] = PrivateAttr(default_factory=dict)
     _tool_groups_by_name: dict[str, ToolGroupConfig] = PrivateAttr(default_factory=dict)
@@ -813,6 +825,33 @@ class AppConfig(BaseModel):
         """
         return self._models_by_name.get(name)
 
+    def rows(self) -> list[ModelConfig]:
+        """The models people can name, in the list's order: every entry but a key's own.
+
+        A model reached through several keys has one entry for each key. The
+        one that carries the model's name is its row; the others are named only
+        in its ``fallbacks``. ``models`` holds them all, the rows first.
+        """
+        return [model for model in self.models if model.name not in self._key_entries]
+
+    def row_of(self, name: str) -> str | None:
+        """The name of the row an entry belongs to; None for a name nothing carries."""
+        if name in self._key_entries:
+            return self._key_entries[name]
+        return name if name in self._models_by_name else None
+
+    def get_row_config(self, name: str) -> ModelConfig | None:
+        """``get_model_config`` for a name people may choose: None for a key's own entry."""
+        return None if name in self._key_entries else self.get_model_config(name)
+
+    def key_of(self, name: str) -> str | None:
+        """The id of the company key an entry calls through; None for the provider's key."""
+        return self._entry_keys.get(name)
+
+    def listed_models(self) -> list[ModelConfig]:
+        """The rows as the lists give them, before any company key joined them."""
+        return list(self.models if self._listed_models is None else self._listed_models)
+
     def get_tool_config(self, name: str) -> ToolConfig | None:
         """Get the tool config by name.
 
@@ -952,9 +991,10 @@ def get_app_config(*, use_runtime_override: bool = True) -> AppConfig:
                 logger.info("Extensions config changed, reloading AppConfig")
             _load_and_cache_app_config(str(resolved_path), extensions_source=current_extensions_source)
         config = _app_config
+    from deerflow.config.company_keys import apply_company_keys
     from deerflow.config.managed_models import merge_managed_models
 
-    return merge_managed_models(config)
+    return apply_company_keys(merge_managed_models(config))
 
 
 def reload_app_config(config_path: str | None = None) -> AppConfig:
@@ -978,6 +1018,7 @@ def reload_app_config(config_path: str | None = None) -> AppConfig:
         The newly loaded AppConfig instance.
     """
     global _app_config_source
+    from deerflow.config.company_keys import apply_company_keys
     from deerflow.config.managed_models import merge_managed_models
 
     with _app_config_lock:
@@ -992,7 +1033,7 @@ def reload_app_config(config_path: str | None = None) -> AppConfig:
         # through ``get_app_config`` -> ``_load_and_cache_app_config`` and must not
         # pin the resolved path.
         _app_config_source = str(_app_config_path) if config_path else None
-    return merge_managed_models(loaded)
+    return apply_company_keys(merge_managed_models(loaded))
 
 
 def agent_connections_enabled() -> bool:

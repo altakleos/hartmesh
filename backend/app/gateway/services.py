@@ -3003,7 +3003,7 @@ async def _start_run(
 
     # Validate model against the allowlist when a model_name is provided.
     if model_name:
-        resolved = app_config.get_model_config(model_name)
+        resolved = app_config.get_row_config(model_name)
         if resolved is None:
             raise HTTPException(
                 status_code=400,

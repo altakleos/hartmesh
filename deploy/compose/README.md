@@ -5653,8 +5653,24 @@ Changing the destination requires a separate key entry.
 The Gateway records the actor and time of each change. Back up the
 database and wrapping secret before upgrading. Rolling back to a schema
 without this store requires the pre-upgrade snapshot once a key or an
-audit event exists. Storing a company key does not yet route model calls
-through it. Existing saved models and provider keys keep their current use.
+audit event exists. Existing saved models and provider keys keep their
+current use.
+
+A company key answers model calls from the next message, with no restart,
+for the models chosen from it. When such a model is already in the model
+list (the same provider and model, or one the provider description maps to
+it), the list still shows it once, with its name and place, and its keys
+are tried in turn: company keys marked to be used first, oldest first; the
+model's own key from the list; the remaining company keys, oldest first. A
+key is tried only when the one before does not answer, and nobody is told
+which key answered. An entry a company key is added to loses any
+`fallbacks` it set: only its own keys stand in. If every key fails, people
+see the same failure as before. A model that is not in the list is shown
+after the others as `{provider}:{model}`, or as `{model}@{digest}` (a short
+hash of the address) for a key at a typed-in address. Calls with a key at a
+typed-in address use only the HTTP clients that refuse private addresses.
+Removing a key applies to the next message; a run under way finishes with
+the key it started with.
 
 ### Operator-managed models
 

@@ -235,7 +235,9 @@ def resolve_transcriber(config: TelegramBotsConfig, *, models: Sequence[ModelCon
     provider = config.voice.provider
     if provider == "off":
         return None
-    models = get_app_config().models if models is None else models
+    # The lists' own rows: a company key's entries, and the rows only a company
+    # key brings, never transcribe.
+    models = get_app_config().listed_models() if models is None else models
     if provider in {"auto", "openai"}:
         for entry in models:
             module, class_name = _class_path(entry.use)

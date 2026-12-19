@@ -89,7 +89,10 @@ def test_store_and_inspect(admin, remote, tmp_path, caplog):
     assert item["added_by_id"] and item["added_by_id"] == events.json()["events"][0]["actor_id"]
     assert all("no-store" in r.headers["cache-control"] and KEY not in r.text for r in [checked, added, listed, events])
     assert KEY not in caplog.text and KEY.encode() not in (tmp_path / "gateway.db").read_bytes()
-    assert admin.get("/api/models").json() == prior
+    # The row of the lists the key reaches is listed once; the model no row is comes after the rows.
+    after = admin.get("/api/models").json()
+    assert after["models"][:-1] == prior["models"] and after["models"][-1]["name"] == "openai:gpt-4.1"
+    assert KEY not in json.dumps(after)
     assert all(request.headers["authorization"] == "Bearer " + KEY for request in remote)
     assert len([r for r in remote if r.method == "POST"]) == 2
     duplicate = admin.post(ROOT, json=ADD)
@@ -267,6 +270,87 @@ def test_current_run_still_uses_the_installed_setting(admin, remote, monkeypatch
     assert admin.post(ROOT, json=ADD).json()["id"]
     run()
     assert seen == ["Bearer " + SEED] * 2
+
+
+def test_the_gateway_holds_the_store_at_start_and_after_each_change(admin, remote, monkeypatch):
+    import asyncio
+
+    from test_provider_keys_routes import SEED
+
+    from app.gateway.provider_keys.company import load
+    from deerflow.config import company_keys
+    from deerflow.models.factory import create_chat_model
+
+    seen = []
+
+    def reply(self, request, **kwargs):
+        seen.append(request.headers["authorization"].removeprefix("Bearer "))
+        output = [{"id": "msg_1", "type": "message", "status": "completed", "role": "assistant", "content": [{"type": "output_text", "text": "OK", "annotations": []}]}]
+        return httpx.Response(200, json={"id": "resp_1", "object": "response", "created_at": 1, "status": "completed", "model": "gpt-6.1-terra", "output": output}, request=request)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", reply)
+
+    def asked():
+        create_chat_model(name="gpt-6.1-terra", app_config=get_app_config(), attach_tracing=False).invoke("sample")
+        return seen[-1]
+
+    added = admin.post(ROOT, json=ADD).json()["id"]
+    assert asked() == SEED
+    # The Gateway knows the key is at its provider's own address.
+    (held,) = company_keys.held().keys
+    assert held.own_address and held.key == KEY and held.models == tuple(IDS)
+    assert admin.put(f"{ROOT}/{added}/first", json={"first": True}).status_code == 200
+    assert asked() == KEY
+    # So the row's own request goes with the key, with no public-address mark.
+    assert get_app_config().get_model_config("gpt-6.1-terra").endpoint_policy is None
+    # A start holds what the store has, and nothing else.
+    company_keys.forget()
+    assert asked() == SEED
+    # The start reads the pack from the configuration it was given, whatever
+    # the process-wide lookup would find (here: nothing).
+    started_with = get_app_config()
+    with monkeypatch.context() as start:
+
+        def no_configuration_file():
+            raise FileNotFoundError("config.yaml")
+
+        start.setattr("app.gateway.provider_keys.company.get_app_config", no_configuration_file)
+        asyncio.run(load(get_session_factory(), started_with))
+    assert asked() == KEY
+    # Without the secret a start still succeeds: no key can be read, none is held or used.
+    monkeypatch.delenv(WRAPPING_KEY_ENV)
+    asyncio.run(load(get_session_factory(), get_app_config()))
+    assert company_keys.held().keys == ()
+    assert asked() == SEED
+    assert admin.delete(f"{ROOT}/{added}").status_code == 200
+    assert company_keys.held().keys == ()
+    assert asked() == SEED
+
+
+def test_a_key_the_secret_cannot_open_is_named_in_the_log(caplog):
+    """A key used first that the secret cannot open gives way to the lists' key, and the log says so without the key."""
+    import logging
+
+    from app.gateway.provider_keys.company import _held
+
+    row = SimpleNamespace(id="kept", sequence=1, provider=None, address="https://llm.example.test/v1", ciphertext=b"sealed", models=[{"id": "m"}], first=True)
+    with caplog.at_level(logging.WARNING, logger="app.gateway.provider_keys.company"):
+        (held,) = _held([row], None, {})
+    assert held.key is None
+    assert "1 of 1 company model keys cannot be opened" in caplog.text
+    assert "sealed" not in caplog.text
+
+
+def test_a_key_is_at_its_providers_own_address_only_there():
+    from app.gateway.provider_keys.company import _own_address
+    from app.gateway.provider_keys.discovery import address
+
+    providers = load_providers(None).providers
+    own = address(providers["openai"].address)
+    assert _own_address(SimpleNamespace(provider="openai", address=own), providers)
+    assert not _own_address(SimpleNamespace(provider="openai", address="https://elsewhere.example.test/v1"), providers)
+    assert not _own_address(SimpleNamespace(provider=None, address=own), providers)
+    assert not _own_address(SimpleNamespace(provider="no-such-provider", address=own), providers)
 
 
 def test_alias_and_path_boundaries(admin, gateway, remote):

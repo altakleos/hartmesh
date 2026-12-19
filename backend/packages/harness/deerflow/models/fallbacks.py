@@ -95,18 +95,21 @@ def _authorized_fallback_names(
     principal = build_principal_from_context(context or {}, default_role=authz_config.default_role)
     allowed: list[str] = []
     for name in names:
+        # Another key of a model is that model: the policy names models people
+        # know, never a key's own entry.
+        target = app_config.row_of(name) or name
         try:
-            decision = provider.authorize(AuthzRequest(principal=principal, resource="model", action="use", target=name))
+            decision = provider.authorize(AuthzRequest(principal=principal, resource="model", action="use", target=target))
             if not isinstance(decision, AuthzDecision):
                 raise TypeError("AuthorizationProvider.authorize must return AuthzDecision")
             if decision.allow:
                 allowed.append(name)
             else:
-                logger.warning("Fallback model '%s' is not authorized for the current role; skipping.", name)
+                logger.warning("Fallback model '%s' is not authorized for the current role; skipping.", target)
         except Exception:
             logger.warning(
                 "Authorization provider failed while checking fallback model '%s'; skipping.",
-                name,
+                target,
             )
     return allowed
 
@@ -207,6 +210,7 @@ def resolve_model_fallbacks(
                 reasoning_effort=reasoning_effort,
                 app_config=app_config,
                 attach_tracing=False,
+                stand_in_for=model_name,
             )
         except Exception:
             logger.warning(

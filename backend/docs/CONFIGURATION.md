@@ -91,6 +91,10 @@ The deadline covers admission waiting only, not the provider's response time.
 
 An explicit `group` shares the budget across model profiles using the same
 provider quota. Omit it for a separate budget per configured model name.
+A company model key at the model's own provider (see
+[Company model keys](#company-model-keys)) is paced by the same settings with a
+budget of its own, in that group or under that name; a key at another provider
+is not paced by them.
 All profiles in a group must have identical settings. The limiter is shared by
 factory-created model instances across threads and event loops, including
 lead agents, subagents and auxiliary models using the standard LangChain
@@ -592,6 +596,43 @@ The existing thread/process locks, atomic writes and Fernet encryption remain;
 SQL does not replicate these files. Anyone able to read both files can decrypt
 the credentials. A missing/wrong key or corrupt catalog fails closed; restore a
 matched backup instead of generating a new key or deleting the encrypted file.
+
+#### Company model keys
+
+An administrator can save the company's own keys through
+`/api/company-model-keys`, each with the models chosen from it. Those keys
+answer model calls; the store in the Gateway's database is read at start and
+again after every change, with no restart. A change applies from the next
+message; a run already under way finishes with the keys it started with. The
+Gateway holds them in its own process, so with more than one Gateway process
+another process sees a change only at its next start.
+
+The entries of `models:` and the saved models stay what people choose from. A
+company key's model is added to every entry with the same `model_provider` and
+`model`, and to every entry the provider description's `same_as` maps it to.
+An entry without `model_provider` is never joined: the key's model is then
+listed as a row of its own.
+The list of models still shows each entry once, with its own name, display
+name and place. A model that matches no entry is listed after them as
+`{model provider}:{model}`. For a key at a typed-in address it is
+`{model}@{digest}`, the digest a short hash of the address: every member
+receives the list, so it never carries the address.
+
+For each entry, company keys marked to be used first are tried first, oldest
+first, then the entry's own key, then the remaining company keys, oldest first.
+A key at the entry's own provider sends the entry's own request with a
+different key; a key at another provider is called the way that provider's
+description says. The next key is tried when the one before does not answer
+after its retries (the provider is unavailable or throttles a burst, or the
+answer is empty; not a refused key, a used-up quota or a request the provider
+rejects). No other model stands in: an entry a company key is added to loses
+the `fallbacks` it set. If every key fails, people see the same failure as
+before, and they are never told which key answered. A key at the entry's own
+provider is paced by the entry's `request_admission`, with a separate budget.
+A key the wrapping secret does not open is skipped, with a warning in the
+Gateway log. Without the wrapping secret no company key is read at all. Where `DEER_FLOW_TENANT_WRITTEN_ENDPOINTS=on`, calls with a key
+at a typed-in address, or one away from its provider's own address, use only
+the HTTP clients that refuse private addresses.
 
 #### MindIE XML tool arguments
 

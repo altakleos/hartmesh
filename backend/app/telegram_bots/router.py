@@ -125,7 +125,7 @@ def telegram_feature(app, config):
         return None
     try:
         settings = load_config(config)
-        transcriber = resolve_transcriber(settings, models=config.models)
+        transcriber = resolve_transcriber(settings, models=config.listed_models())
         provider = getattr(transcriber, "provider", None)
         reason = app.state.telegram_bots.reason()
         return TelegramFeature(enabled=settings.enabled, bots="ready" if reason is None else "unavailable", reason=reason, voice="available" if provider else "unavailable", voice_provider=provider)

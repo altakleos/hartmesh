@@ -117,7 +117,7 @@ def test_explicit_model_denial_never_falls_back(monkeypatch, fail_closed):
 
     provider = SimpleNamespace(authorize=lambda request: AuthzDecision(allow=False))
     monkeypatch.setattr("deerflow.authz.runtime.resolve_authorization_provider", lambda _: provider)
-    config = SimpleNamespace(get_model_config=lambda _: DS, authorization=SimpleNamespace(enabled=True, fail_closed=fail_closed, default_role="user"))
+    config = SimpleNamespace(get_row_config=lambda _: DS, authorization=SimpleNamespace(enabled=True, fail_closed=fail_closed, default_role="user"))
     with pytest.raises(ValueError, match="not available"):
         authorize_selected_model(DS.name, context={"user_id": "alice"}, app_config=config)
 
@@ -130,7 +130,7 @@ def test_provider_failure_retains_configured_policy(monkeypatch, fail_closed):
         raise RuntimeError("offline")
 
     monkeypatch.setattr("deerflow.authz.runtime.resolve_authorization_provider", unavailable)
-    config = SimpleNamespace(get_model_config=lambda _: DS, authorization=SimpleNamespace(enabled=True, fail_closed=fail_closed, default_role="user"))
+    config = SimpleNamespace(get_row_config=lambda _: DS, authorization=SimpleNamespace(enabled=True, fail_closed=fail_closed, default_role="user"))
     if fail_closed:
         with pytest.raises(ValueError, match="authorization is unavailable"):
             authorize_selected_model(DS.name, context={}, app_config=config)

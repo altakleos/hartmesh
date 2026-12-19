@@ -496,6 +496,11 @@ def authorize_model_use(user: User, model_name: str | None, *, is_internal: bool
         if not app_config.models:
             return  # The caller's existing no-model handling remains authoritative.
         model_name = app_config.models[0].name
+    from deerflow.config.app_config import AppConfig
+
+    if isinstance(app_config, AppConfig):
+        # An entry for one key stands for its row: policies name rows only.
+        model_name = app_config.row_of(model_name) or model_name
     detail = f"Model '{model_name}' is not available for your role"
     try:
         provider, principal = resolve_model_authorization(user, is_internal=is_internal)

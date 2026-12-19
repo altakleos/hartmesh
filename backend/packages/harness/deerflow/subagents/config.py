@@ -81,8 +81,9 @@ def resolve_subagent_model_name(config: SubagentConfig, parent_model: str | None
     chosen expressly for a ``task`` call is authorized against the same
     configuration before it is written into ``config.model``, so it is never
     replaced here. Every subagent's model, a batch's included, is chosen here.
+    A company key's own entry is not configured for this: only a model's row is.
     """
-    look_up = getattr(app_config, "get_model_config", None)
+    look_up = getattr(app_config, "get_row_config", None) or getattr(app_config, "get_model_config", None)
 
     def configured(name: str) -> bool:
         return not callable(look_up) or look_up(name) is not None
