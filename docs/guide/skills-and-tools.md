@@ -501,7 +501,7 @@ Image result screening also recognizes Unicode hostname separators (`。`, `．`
 `｡`) as dots, matching IDNA client normalization before classifying local/private
 hosts. Accepted result URLs retain their original spelling.
 
-DDG image search reports timeouts, rate limits, and setup failures as search errors with the original query. `No images found` is reserved for a returned empty result set. The SDK's `No results found.` exception remains a search error because it can also hide an unfinished backend request; this conservatively includes SDK exceptions from genuinely empty searches whose completion cannot be confirmed.
+DDG image search reports timeouts, rate limits, and setup failures as search errors, and the AI reads the fixed image-search-unavailable sentence for them. A returned empty result set, or one with no safe image address, is nothing found: an empty `results` list, not an error. The SDK's `No results found.` exception remains a search error because it can also hide an unfinished backend request; this conservatively includes SDK exceptions from genuinely empty searches whose completion cannot be confirmed.
 
 Stdio MCP servers can set `cwd` in `extensions_config.json` when their entrypoint
 or data files depend on a specific working directory. The setting applies to
@@ -531,8 +531,8 @@ Serper web and image search can use another Serper-compatible provider through
 `SERPER_BASE_URL` and that provider's `SERPER_API_KEY`. Each tool can instead set
 its own `base_url` and `api_key` in `config.yaml`; each request reads them from
 one configuration snapshot. Use an absolute HTTP(S) base URL with a host,
-without `/search`, `/images`, a query string or a fragment. Invalid overrides
-return a configuration error before HTTP; blank environment values keep
+without `/search`, `/images`, a query string or a fragment. An invalid override
+fails the call before HTTP (logged as `misconfigured base_url`); blank environment values keep
 Serper's default unless a tool overrides them. See
 [Serper endpoints](../../backend/docs/CONFIGURATION.md#serper-endpoints) for precedence
 and how the provider receives the API key.
@@ -547,8 +547,9 @@ for validation and query-length limits.
 
 Serper web and image search support opt-in transient recovery with
 `max_retries: 1` (default `0`, maximum `3`) in each tool's configuration.
-`retry_budget_seconds` bounds retry scheduling, not active synchronous requests.
-Budget exhaustion is logged separately while the tool returns the last error.
+`retry_budget_seconds` bounds retry scheduling; the whole call, retries included,
+also ends at the tool's call limit (20 seconds, or its `timeout`), which cancels an
+active request. A call that runs out of retries or time is an ordinary failure.
 Extra requests may consume quota or incur cost. See
 [Serper retries](../../backend/docs/CONFIGURATION.md#serper-retries).
 

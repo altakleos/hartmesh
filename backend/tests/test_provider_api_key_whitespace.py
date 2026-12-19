@@ -18,7 +18,6 @@ the stripped key, and nothing the provider returns or logs may contain the key.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -138,7 +137,7 @@ async def _exa(source: str, backend, monkeypatch) -> str:
     monkeypatch.setattr(tools, "get_app_config", lambda: _app_config({"base_url": backend.url, **({"api_key": RAW_KEY} if source == "config" else {})}))
     if source == "env":
         monkeypatch.setenv("EXA_API_KEY", RAW_KEY)
-    return await _outcome(lambda: asyncio.to_thread(tools.web_search_tool.invoke, {"query": "q"}))
+    return await _outcome(lambda: tools.web_search_tool.ainvoke({"query": "q"}))
 
 
 async def _jina(source: str, backend, monkeypatch) -> str:
@@ -164,7 +163,7 @@ async def _fastcrw(source: str, backend, monkeypatch) -> str:
     monkeypatch.setattr(tools, "get_app_config", lambda: _app_config({"base_url": backend.url, **({"api_key": RAW_KEY} if source == "config" else {})}))
     if source == "env":
         monkeypatch.setenv("CRW_API_KEY", RAW_KEY)
-    return await _outcome(lambda: asyncio.to_thread(tools.web_search_tool.invoke, {"query": "q"}))
+    return await _outcome(lambda: tools.web_search_tool.ainvoke({"query": "q"}))
 
 
 async def _crawl4ai(source: str, backend, monkeypatch) -> str:
@@ -230,9 +229,9 @@ async def test_fastcrw_without_its_own_key_never_sends_the_firecrawl_key(configu
     caplog.set_level(logging.DEBUG)
 
     if tool_name == "web_search":
-        result = await _outcome(lambda: asyncio.to_thread(tools.web_search_tool.invoke, {"query": "q"}))
+        result = await _outcome(lambda: tools.web_search_tool.ainvoke({"query": "q"}))
     else:
-        result = await _outcome(lambda: asyncio.to_thread(tools.web_fetch_tool.invoke, {"url": "https://example.com"}))
+        result = await _outcome(lambda: tools.web_fetch_tool.ainvoke({"url": "https://example.com"}))
 
     assert backend.recorder.headers, f"fastCRW never reached its endpoint; it returned {result!r}"
     assert all("authorization" not in request for request in backend.recorder.headers)

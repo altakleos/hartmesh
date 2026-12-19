@@ -15,7 +15,7 @@ dependencies = [
     # implements, making newer extensions look supported at runtime.
     "deerflow-extension-api==0.2.16",
     "dotenv>=0.9.9",
-    "exa-py>=1.0.0",
+    "exa-py>=2.12.1",
     "httpx>=0.28.0",
     "idna>=3.0",
     "jsonschema>=4.26.0",

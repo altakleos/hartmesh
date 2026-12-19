@@ -367,9 +367,11 @@ def test_empty_domain_filters_preserve_request_and_envelope(monkeypatch, extra) 
 
 
 @pytest.mark.parametrize("extra", [None, {}, {"include_domains": [], "exclude_domains": []}])
-def test_empty_upstream_without_filters_keeps_no_results_error(monkeypatch, extra) -> None:
+def test_empty_upstream_without_filters_is_nothing_found(monkeypatch, extra) -> None:
+    # Nothing found is the tool's own empty shape, never an error: the search
+    # guard reads a reply with an ``error`` key as a failure.
     result, _ = _run_web_search_with_filters(monkeypatch, extra, [])
-    assert result == {"error": "No results found", "query": "news"}
+    assert result == {"query": "news", "total_results": 0, "results": []}
 
 
 @pytest.mark.parametrize("rows", [[], [{"title": "Outside", "href": "https://outside.com"}]])

@@ -1,12 +1,19 @@
 """Offline endpoint configuration contracts for both Serper tools."""
 
+import asyncio
 import json
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from deerflow.community.search_guard import SearchUnavailable
 from deerflow.community.serper import tools
+
+
+def invoke(tool, arguments):
+    """Run an async tool to completion, as the agent does."""
+    return asyncio.run(tool.ainvoke(arguments))
 
 
 @pytest.fixture
@@ -20,9 +27,8 @@ def serper(monkeypatch):
         "images": [{"title": "Image result", "imageUrl": "https://example.com/image.jpg", "thumbnailUrl": "https://example.com/thumb.jpg"}],
     }
     client = MagicMock()
-    post = client.return_value.__enter__.return_value.post
-    post.return_value = response
-    monkeypatch.setattr(tools.httpx, "Client", client)
+    post = client.return_value.__aenter__.return_value.post = AsyncMock(return_value=response)
+    monkeypatch.setattr(tools.httpx, "AsyncClient", client)
     return SimpleNamespace(configs=configs, post=post, client=client)
 
 
@@ -33,7 +39,7 @@ def assert_search(serper, tool_name, endpoint):
     if tool_name == "web_search":
         arguments["time_range"] = "week"
         payload["tbs"] = "qdr:w"
-    result = json.loads(search_tool.invoke(arguments))
+    result = json.loads(invoke(search_tool, arguments))
     assert result["query"] == "test"
     assert result["total_results"] == 1
     serper.post.assert_called_once_with(endpoint, headers={"X-API-KEY": serper.configs[tool_name]["api_key"], "Content-Type": "application/json"}, json=payload)
@@ -119,12 +125,12 @@ def test_invalid_base_url_fails_before_transport_without_exposing_value(serper, 
         monkeypatch.setenv("SERPER_BASE_URL", base_url)
     search_tool = tools.web_search_tool if tool_name == "web_search" else tools.image_search_tool
 
-    result = json.loads(search_tool.invoke({"query": " test "}))
+    with pytest.raises(SearchUnavailable) as caught:
+        invoke(search_tool, {"query": " test "})
 
-    assert "base_url" in result["error"]
-    assert "SERPER_BASE_URL" in result["error"]
-    assert result["query"] == "test"
-    assert "URL_SECRET" not in json.dumps(result)
+    failure = caught.value
+    assert (failure.kind, failure.status) == ("misconfigured", "base_url")
+    assert "URL_SECRET" not in str(failure) + repr(failure.status) + repr(failure.args)
     assert "URL_SECRET" not in caplog.text
     serper.client.assert_not_called()
     serper.post.assert_not_called()

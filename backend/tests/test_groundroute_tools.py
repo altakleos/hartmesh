@@ -1,20 +1,32 @@
 """Unit tests for the GroundRoute community web search + fetch tools."""
 
 import json
+import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
 
+from deerflow.community.search_guard import SearchUnavailable
+from deerflow.community.web_fetch_outcome import FetchRefusal, describe_refusal
 
-@pytest.fixture(autouse=True)
-def reset_api_key_warned():
-    """Reset the per-tool warning set before and after each test."""
-    import deerflow.community.groundroute.tools as gr_mod
 
-    gr_mod._api_key_warned = set()
-    yield
-    gr_mod._api_key_warned = set()
+def _page_failure(url: str) -> str:
+    return describe_refusal(url, FetchRefusal(scope="origin", error_type="no_results", reason="the page could not be read"))
+
+
+def _status_error(status_code: int) -> MagicMock:
+    """A reply whose ``raise_for_status`` raises, carrying the company's own text."""
+    mock_resp = MagicMock()
+    mock_resp.raise_for_status.side_effect = httpx.HTTPStatusError(
+        f"{status_code} company-private-text",
+        request=MagicMock(),
+        response=MagicMock(status_code=status_code, text="company-private-text"),
+    )
+    return mock_resp
+
+
+_STATUS_KINDS = [(401, "refused"), (403, "refused"), (402, "limit"), (429, "limit"), (500, "server"), (503, "server")]
 
 
 @pytest.fixture
@@ -207,7 +219,7 @@ class TestWebSearchTool:
         assert body["max_results"] == 50
 
     @pytest.mark.anyio
-    async def test_empty_results_returns_error_json(self, mock_config_with_key):
+    async def test_empty_results_is_nothing_found(self, mock_config_with_key):
         patcher, _ = _patch_post(_make_search_response({"results": []}))
         try:
             from deerflow.community.groundroute.tools import web_search_tool
@@ -216,60 +228,85 @@ class TestWebSearchTool:
         finally:
             patcher.stop()
 
-        assert parsed["error"] == "No results found"
-        assert parsed["query"] == "no results"
+        assert parsed == []
 
     @pytest.mark.anyio
-    async def test_missing_api_key_returns_error_json(self, mock_config_no_key):
+    async def test_missing_api_key_is_misconfigured(self, mock_config_no_key):
         with patch.dict("os.environ", {}, clear=True):
             from deerflow.community.groundroute.tools import web_search_tool
 
-            parsed = json.loads(await web_search_tool.ainvoke({"query": "test"}))
+            with pytest.raises(SearchUnavailable) as caught:
+                await web_search_tool.ainvoke({"query": "test"})
 
-        assert "error" in parsed
-        assert "GROUNDROUTE_API_KEY" in parsed["error"]
+        assert (caught.value.kind, caught.value.status) == ("misconfigured", "api_key")
 
     @pytest.mark.anyio
-    async def test_missing_api_key_logs_warning_once(self, mock_config_no_key, caplog):
-        import logging
-
+    async def test_missing_api_key_logs_nothing_itself(self, mock_config_no_key, caplog):
+        """The search guard writes the one line for a failure; the provider adds none."""
         with patch.dict("os.environ", {}, clear=True):
+            from deerflow.community.groundroute.tools import web_fetch_tool, web_search_tool
+
+            with caplog.at_level(logging.DEBUG):
+                for call in (
+                    web_search_tool.ainvoke({"query": "q1"}),
+                    web_search_tool.ainvoke({"query": "q2"}),
+                    web_fetch_tool.ainvoke({"url": "https://example.com"}),
+                ):
+                    with pytest.raises(SearchUnavailable):
+                        await call
+
+        assert not [r for r in caplog.records if r.name.startswith("deerflow")]
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize(("status_code", "kind"), _STATUS_KINDS)
+    async def test_http_error_is_unavailable_with_its_status_only(self, mock_config_with_key, status_code, kind):
+        patcher, _ = _patch_post(_status_error(status_code))
+        try:
             from deerflow.community.groundroute.tools import web_search_tool
 
-            with caplog.at_level(logging.WARNING, logger="deerflow.community.groundroute.tools"):
-                await web_search_tool.ainvoke({"query": "q1"})
-                await web_search_tool.ainvoke({"query": "q2"})
+            with pytest.raises(SearchUnavailable) as caught:
+                await web_search_tool.ainvoke({"query": "test"})
+        finally:
+            patcher.stop()
 
-        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
-        assert len(warnings) == 1
+        error = caught.value
+        assert (error.kind, error.status) == (kind, status_code)
+        assert "company-private-text" not in str(error)
+        assert error.__cause__ is None and error.__suppress_context__
 
     @pytest.mark.anyio
-    async def test_http_error_returns_structured_error(self, mock_config_with_key):
+    @pytest.mark.parametrize("failure", [httpx.ConnectTimeout("timeout"), httpx.ReadTimeout("timeout"), httpx.ConnectError("refused company-private-text")])
+    async def test_network_failure_is_no_answer_without_its_text(self, mock_config_with_key, failure):
+        patcher, mock_client_cls = _patch_post(MagicMock())
+        mock_client_cls.return_value.__aenter__.return_value.post.side_effect = failure
+        try:
+            from deerflow.community.groundroute.tools import web_search_tool
+
+            with pytest.raises(SearchUnavailable) as caught:
+                await web_search_tool.ainvoke({"query": "test"})
+        finally:
+            patcher.stop()
+
+        error = caught.value
+        assert (error.kind, error.status) == ("no_answer", None)
+        assert "company-private-text" not in str(error)
+        assert error.__cause__ is None and error.__suppress_context__
+
+    @pytest.mark.anyio
+    async def test_a_reply_that_is_not_json_is_unreadable(self, mock_config_with_key):
         mock_resp = MagicMock()
-        mock_resp.raise_for_status.side_effect = httpx.HTTPStatusError("402", request=MagicMock(), response=MagicMock(status_code=402, text="Payment Required"))
+        mock_resp.json.side_effect = json.JSONDecodeError("company-private-text", "", 0)
         patcher, _ = _patch_post(mock_resp)
         try:
             from deerflow.community.groundroute.tools import web_search_tool
 
-            parsed = json.loads(await web_search_tool.ainvoke({"query": "test"}))
+            with pytest.raises(SearchUnavailable) as caught:
+                await web_search_tool.ainvoke({"query": "test"})
         finally:
             patcher.stop()
 
-        assert "error" in parsed
-        assert "402" in parsed["error"]
-
-    @pytest.mark.anyio
-    async def test_network_exception_returns_error_json(self, mock_config_with_key):
-        patcher, mock_client_cls = _patch_post(MagicMock())
-        mock_client_cls.return_value.__aenter__.return_value.post.side_effect = Exception("timeout")
-        try:
-            from deerflow.community.groundroute.tools import web_search_tool
-
-            parsed = json.loads(await web_search_tool.ainvoke({"query": "test"}))
-        finally:
-            patcher.stop()
-
-        assert "error" in parsed
+        assert (caught.value.kind, caught.value.status) == ("unreadable", None)
+        assert "company-private-text" not in str(caught.value)
 
     @pytest.mark.anyio
     async def test_partial_fields_default_to_empty_string(self, mock_config_with_key):
@@ -323,17 +360,17 @@ class TestWebFetchTool:
         assert call.kwargs["headers"]["Authorization"] == "Bearer fetch-key"
 
     @pytest.mark.anyio
-    async def test_fetch_missing_key_returns_error(self, mock_config_no_key):
+    async def test_fetch_missing_key_is_misconfigured(self, mock_config_no_key):
         with patch.dict("os.environ", {}, clear=True):
             from deerflow.community.groundroute.tools import web_fetch_tool
 
-            parsed = json.loads(await web_fetch_tool.ainvoke({"url": "https://ex.com"}))
+            with pytest.raises(SearchUnavailable) as caught:
+                await web_fetch_tool.ainvoke({"url": "https://ex.com"})
 
-        assert "error" in parsed
-        assert "GROUNDROUTE_API_KEY" in parsed["error"]
+        assert (caught.value.kind, caught.value.status) == ("misconfigured", "api_key")
 
     @pytest.mark.anyio
-    async def test_fetch_no_results_returns_error_string(self, mock_config_with_key):
+    async def test_fetch_no_results_is_the_pages_failure(self, mock_config_with_key):
         patcher, _ = _patch_post(_make_search_response({"results": []}))
         try:
             from deerflow.community.groundroute.tools import web_fetch_tool
@@ -342,7 +379,51 @@ class TestWebFetchTool:
         finally:
             patcher.stop()
 
-        assert result == "Error: No results found"
+        assert result == _page_failure("https://ex.com")
+        assert result.startswith("Error: could not fetch https://ex.com")
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("entry", [{"title": "Page"}, {"title": "Page", "content": "", "snippet": ""}, {"title": "Page", "content": "   "}])
+    async def test_fetch_a_page_with_no_readable_text_is_the_pages_failure(self, mock_config_with_key, entry):
+        patcher, _ = _patch_post(_make_search_response({"results": [entry]}))
+        try:
+            from deerflow.community.groundroute.tools import web_fetch_tool
+
+            result = await web_fetch_tool.ainvoke({"url": "https://ex.com"})
+        finally:
+            patcher.stop()
+
+        assert result == _page_failure("https://ex.com")
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize(("status_code", "kind"), _STATUS_KINDS)
+    async def test_fetch_http_error_is_unavailable_with_its_status_only(self, mock_config_with_key, status_code, kind):
+        patcher, _ = _patch_post(_status_error(status_code))
+        try:
+            from deerflow.community.groundroute.tools import web_fetch_tool
+
+            with pytest.raises(SearchUnavailable) as caught:
+                await web_fetch_tool.ainvoke({"url": "https://ex.com"})
+        finally:
+            patcher.stop()
+
+        assert (caught.value.kind, caught.value.status) == (kind, status_code)
+        assert "company-private-text" not in str(caught.value)
+
+    @pytest.mark.anyio
+    async def test_fetch_network_failure_is_no_answer_without_its_text(self, mock_config_with_key):
+        patcher, mock_client_cls = _patch_post(MagicMock())
+        mock_client_cls.return_value.__aenter__.return_value.post.side_effect = httpx.ConnectError("refused company-private-text")
+        try:
+            from deerflow.community.groundroute.tools import web_fetch_tool
+
+            with pytest.raises(SearchUnavailable) as caught:
+                await web_fetch_tool.ainvoke({"url": "https://ex.com"})
+        finally:
+            patcher.stop()
+
+        assert (caught.value.kind, caught.value.status) == ("no_answer", None)
+        assert "company-private-text" not in str(caught.value)
 
 
 def test_coerce_max_results_inf_falls_back_to_default():

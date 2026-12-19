@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import math
 
 from langchain.tools import tool
 
@@ -12,6 +13,7 @@ from deerflow.community.fetch_signals import (
     truncate_markdown,
 )
 from deerflow.community.jina_ai.jina_client import JinaClient, JinaHTTPFailure
+from deerflow.community.search_guard import call_limit, inner_wait
 from deerflow.community.url_safety import validate_hosted_fetch_url
 from deerflow.config import get_app_config
 from deerflow.utils.readability import ReadabilityExtractor
@@ -30,6 +32,10 @@ def _coerce_bool(value: object, default: bool) -> bool:
         if normalized in {"0", "false", "no", "off"}:
             return False
     return default
+
+
+#: Seconds Jina's own wait for a page ends before the call's limit, for its answer to come back.
+JINA_REPLY_MARGIN_SECONDS = 2.0
 
 
 def _coerce_timeout(value: object, default: int) -> int:
@@ -93,7 +99,12 @@ async def web_fetch_tool(url: str) -> tuple[str, dict | None]:
         trust_env = _coerce_bool(config.model_extra.get("trust_env"), trust_env)
         max_chars = _coerce_max_chars(config.model_extra.get("max_chars"))
         request_options = {key: config.model_extra[key] for key in ("max_retries", "retry_budget_seconds", "max_response_bytes", "request_admission") if key in config.model_extra}
-    html_content = await jina_client.crawl(url, return_format="html", timeout=timeout, proxy=proxy, trust_env=trust_env, **request_options)
+    # ``timeout`` is how long Jina waits for the page, the client's request
+    # timeout and the whole call's limit; Jina's wait ends early enough for its
+    # answer to travel back within the limit.
+    limit = call_limit("web_fetch", config.model_extra if config is not None else None)
+    page_wait = max(1, math.floor(inner_wait(timeout, limit, JINA_REPLY_MARGIN_SECONDS)))
+    html_content = await jina_client.crawl(url, return_format="html", timeout=timeout, proxy=proxy, trust_env=trust_env, page_wait=page_wait, **request_options)
     if isinstance(html_content, JinaHTTPFailure):
         content = str(html_content)
         if html_content.status_code == 401:

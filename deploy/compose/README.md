@@ -5375,17 +5375,32 @@ search, § "Web search"; the Gateway's own fetch, § "Web fetch") by name; when 
 keys provide the same tool, the first fragment in file order wins, which is
 why the files are numbered.
 
-**The keyless search default is best effort, and usually will not work.**
-DuckDuckGo answers an automated search from a server address with a
-human-verification challenge rather than results — measured on a development
-host on 2026-09-17, and a tenant VM is the same class of address. HartMesh
-treats that as what it is: an access control, which it does not solve, evade
-or route around. A declined search fails the turn with one sentence naming the
-missing configuration, so the model stops instead of retrying a tool that
-cannot work and the person is not told the internet is broken. **A tenant that
-needs web search needs a search-provider key**, which replaces the keyless
-default by name and is the supported path. Everything else in the profile —
-uploaded documents, the sandbox, reports — works without one.
+Every `web_search`, `image_search` and `web_fetch`, keyed or keyless, is held
+to one rule by the Gateway when it assembles the tools, whichever company is
+behind it. A refused key, a reached limit, a failing or silent service, or a
+reply it cannot read gives the model one fixed sentence: answer from what it
+already has, say that the web (or the page) could not be checked, do not retry
+this turn. Nothing the company wrote reaches the model, and the Gateway logs one
+line, `<tool> (<provider>) failed: <kind> <status or code>`, without the
+question. A search that finds nothing is not a failure. A search may take 20
+seconds, its own retries included, and a page read 60. The page read runs four
+reads at once in a process, and a read's limit counts from when it has its place;
+`timeout: <seconds>` on the tool entry changes the limit, from 1 to 120, and a value outside that range
+stops the Gateway from starting with an error that names the entry's field.
+The fragments set no `timeout`.
+
+**The keyless search default is best effort.** Without a key, search is the
+profile's own SearXNG (§ "Web search"), which asks public engines from the
+tenant's own address. An engine may refuse that address for a while; HartMesh
+treats a refusal as what it is, an access control, which it does not solve,
+evade or route around. When every source refuses, the search fails: the model
+reads one sentence telling it to answer from what it already knows and to say
+that it could not check the web, rather than an empty result it would read as
+"nothing exists", and the Gateway logs `web_search (SearXNG) failed:
+no_answer; sources: …` with each source and its reason. **A tenant that needs
+dependable web search needs a search-provider key**, which replaces the
+keyless default by name and is the supported path. Everything else in the
+profile — uploaded documents, the sandbox, reports — works without one.
 
 A tenant with **no** model key starts, logs `provider keys found: none`, and
 serves a frontend that reports no model configured (unless an administrator
@@ -5486,13 +5501,27 @@ The engine set is release content, not a tenant setting: `settings.yml` is
 mounted read-only from the bundle and the next upgrade restores it, and no
 `.env` key changes it. An operator who wants different search buys a key.
 
-When SearXNG is down or answers with an error the tool returns one sentence
-the model can act on (answer from what it already knows, tell the person the
-web was not checked, do not retry this turn) rather than an exception. The
-query stays out of the log at every level: the search is a POST, so the
-question never appears in a request line httpx logs at INFO or in any
-access log, and the status-error path logs the status rather than the
-exception text, which would carry the URL. Four searches
+When SearXNG is down, answers with an error, answers what is no search
+reply, or takes longer than the call's limit, the model reads one sentence it
+can act on (answer from what it already knows, tell the person the web was not
+checked, do not retry this turn) rather than an exception. A search that comes
+back empty is told apart by the engines the instance names as not having
+answered on its first page, against the engines it asks for that kind of
+search (its `/config`, kept for five minutes):
+
+| Empty result, and | The model reads | The log |
+| --- | --- | --- |
+| every engine answered | nothing found (`[]`) | nothing |
+| some did not answer | no results, with a note that the search was incomplete | nothing |
+| none of that kind answered | the unavailable sentence | `web_search (SearXNG) failed: no_answer; sources: <engine>: <reason>, …` |
+
+The last line is the same line as an instance that is down, and it is the
+operator's signal: `access denied` and `Suspended: access denied` mean the
+engines refuse this address, and a search-provider key is the remedy. Results
+are results whichever engines were silent. The question stays out of the log
+at every level: the search is a POST, so it never appears in a request line
+httpx logs at INFO or in any access log, and the failure line carries the kind
+and the status, never the exception text, which would carry the URL. Four searches
 per Gateway process run at once: a research fan-out that asked dozens of
 questions in a minute is what gets an address gated. Results are bounded
 before the model sees them: web addresses only, and a title, address and
@@ -5561,7 +5590,9 @@ the checked address with the name on `Host` and on TLS SNI, so the certificate
 is still verified against the name and a resolver that answers differently the
 second time gains nothing; redirects are followed by hand, each hop checked and
 pinned again, eight at most; only HTML, XHTML and plain text are read, to
-2 MiB; one 10 s budget (`timeout` on the tool entry) covers the chain. No
+2 MiB; one 10 s budget (`timeout` on the tool entry, which is also the
+call's limit) covers the chain, ending half a second inside that limit so a
+slow site is reported as the site. No
 cookies, no credentials, no retries. The page is reduced to its article and
 handed to the model as Markdown, 4,096 characters at most, as before.
 

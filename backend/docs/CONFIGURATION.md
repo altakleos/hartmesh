@@ -1077,6 +1077,126 @@ empty or omitted `include_domains`. These filters compose with `max_results`
 and the model's optional `time_range`. The model-visible arguments remain `query`
 and `time_range`; the filters do not apply to `web_fetch` or other search providers.
 
+#### Search and fetch failures and call limits
+
+Tool assembly (`get_available_tools`) wraps every configured tool named
+`web_search`, `image_search` or `web_fetch` in one guard
+(`deerflow/community/search_guard.py`), whichever provider module serves it. A
+provider added later is held to the same rule without a change to it, provided it
+is written as a function tool: a tool class with its own `_run`/`_arun` has nothing
+to wrap, and is left as it is with a warning when the tools are assembled. The
+provider's own code does not hold the rule.
+
+**What the AI reads on a failure.** A failure is any of these: the company refuses
+the key, a limit is reached, its server fails, it does not answer, its reply cannot
+be read, the entry is misconfigured (no key, an invalid domain filter, a refused
+backend address), or the tool raises anything at all. In every case the AI reads
+one fixed sentence and nothing else:
+
+- `web_search`: "Web search is unavailable right now: the search service did not
+  answer. Do not retry it this turn. Answer from what you already know, and tell
+  the person clearly that you could not check the web for this."
+- `image_search`: "Image search is unavailable right now: the search service did
+  not answer. Do not retry it this turn. Continue without reference images, and
+  tell the person you could not look any up."
+- `web_fetch`: "The page could not be read right now: the reading service did not
+  answer. Do not retry it this turn. Answer from what you already have, and tell
+  the person clearly that you could not read the page."
+
+Nothing from the company reaches the AI: no company text, status text, account
+detail or exception text. A tool with `response_format="content_and_artifact"`
+(Jina, Browserless) is judged by its content, and on a failure answers the
+sentence with no artifact.
+
+**What the Gateway logs.** One `ERROR` line per failure, from the logger
+`deerflow.community.search_guard`:
+
+```text
+web_search (serper) failed: refused 401
+web_search (SearXNG) failed: no_answer; sources: google cse: access denied
+```
+
+The form is `<tool> (<label>) failed: <kind>[ <status or code>][; sources: <name>: <reason>, …]`.
+The label is the provider's module (`serper`, `tavily`, …), or `SearXNG` for the
+built-in search. The kind is one of:
+
+- `refused`: the company refuses the key (HTTP 401 or 403).
+- `limit`: a limit is reached (HTTP 402, 429 or 432; for Tavily also 433).
+- `server`: the company's server fails (any other HTTP error status).
+- `unreadable`: the reply cannot be read, or is in no shape a search returns.
+- `no_answer`: no reply came, or the call passed its limit.
+- `misconfigured`: the entry is at fault. The status is the field name, such as
+  `api_key`, `base_url`, `include_domains/exclude_domains` or
+  `base_url/network_isolation_confirmed`.
+- `error`: the tool raised something else. The status is the exception class.
+
+The status is a number such as 401, 429 or 503, or the company's own code, such as
+Tencent's `AuthFailure.SignatureFailure`. The line never carries the question, the
+company's text or a key, and providers no longer log their own failures.
+
+**Nothing found is not a failure.** It is the tool's own empty shape: `[]`, or
+`{"query": …, "total_results": 0, "results": []}` for Serper, Brave, Serply and
+Tencent Cloud WSA. It never has an `error` key. The provider `No results found`,
+`No images found` and `No safe image URLs found` errors are gone for the ten
+converted searches: Serper, Brave, Tavily, GroundRoute, Exa, Firecrawl, fastCRW,
+Serply, Tencent Cloud WSA and the built-in SearXNG.
+
+**What counts as a reply.** A search reply is a JSON list of objects, or a JSON
+object with a `results` list and no `error` key. A fetch reply is non-empty text or
+a typed outcome. Anything else is a failure. A provider that has not been
+converted (Sofya, You.com, Webz, InfoQuest, Jina search, SpecStream and DeepSeek,
+or one outside the bundle) keeps its own replies, such as
+`{"error": "No results found"}` or a format-error JSON, but a search that answers
+one now reaches the AI as the sentence above. A fetch that answers non-empty text, such as
+its own `Error: ...` string, still shows that text. An empty reply, an exception or
+a passed deadline reads as the sentence.
+
+**Page failures of a fetch** (the page refuses, does not exist, or has no readable
+text) are the page's, not the service's. The AI reads the usual refusal,
+`Error: could not fetch <url>: <reason>. Use another source…`, with the reason in
+fixed words and never the company's text.
+
+**The built-in search (SearXNG).** When a search returns no results, the outcome
+depends on page 1's `unresponsive_engines` and on the instance's engine list for
+that category, read from its `/config` and cached for five minutes. If some
+sources did not answer, the reply is `{"results": [], "note": ...}`; the note says
+that finding nothing here does not show that nothing exists, and that the search
+was incomplete. If no source of that category answered, the search failed and the
+log line is the one above, with each silent source and its reason. If the engine
+list cannot be read, the search counts as having some sources silent, never as a
+failure. Results are results, whichever sources were silent. A malformed reply is
+a failure (`unreadable`), not an error JSON.
+
+**Call limits.** Every guarded call runs under a limit and is cancelled when it
+passes: 20 seconds for `web_search` and `image_search`, the provider's own retries
+included, and 60 seconds for `web_fetch`. The `timeout` field of the tool's entry
+(seconds, from 1 to 120) replaces the default for that tool:
+
+```yaml
+tools:
+  - name: web_search
+    group: web
+    use: deerflow.community.serper.tools:web_search_tool
+    timeout: 30
+```
+
+A `timeout` outside 1–120, or one that is not a number, on a `web_search`,
+`image_search` or `web_fetch` entry stops the configuration from loading, so the
+Gateway does not start. The error names the `tools` entry and the rule
+(`timeout must be from 1 to 120 seconds` or `must be a number of seconds`), never
+the entry's values, which hold keys. A `timeout` on any other tool keeps its own
+meaning. A provider's own timeouts and retries run inside the limit and cannot
+extend it; raise `timeout` when a slow provider needs more.
+
+The bundled searches use asynchronous clients, so cancelling a call ends it and
+closes its connection: Serper, Brave, Serply and Tencent Cloud WSA use
+`httpx.AsyncClient`, Exa uses `AsyncExa` and fastCRW uses `AsyncFirecrawlApp`. A
+blocking client added later cannot be ended from outside: the limit answers the AI,
+but the client's thread runs on until the client stops. The default fetch
+(`direct_fetch`) uses its `timeout` as both the site's deadline and the call's
+limit; the site's deadline falls half a second inside the limit, so a slow site is
+still reported as "this site did not answer in time".
+
 #### Hosted reader URLs
 
 GroundRoute, InfoQuest, Jina, Sofya, SpecStream, Tavily, Unbrowse and the
@@ -1116,8 +1236,13 @@ positive number (YAML numbers, not strings or booleans). Invalid values return a
 `Error:` without sending a request. The budget applies only when retries are enabled,
 starts before HTTP client creation, and covers all attempts and waits. Each HTTP
 request timeout is capped by the remaining budget; the outer deadline also bounds
-responses that keep delivering data. The existing `timeout` remains Jina's
-`X-Timeout` header and the per-request HTTP timeout limit.
+responses that keep delivering data. The existing `timeout` sets Jina's
+`X-Timeout` header and the per-request HTTP timeout limit. It is also the limit for
+the whole `web_fetch` call, retries and waits included (60 seconds when unset; see
+[call limits](#search-and-fetch-failures-and-call-limits)), so Jina is asked to wait
+2 seconds less than it, whole seconds and never under half of it (`timeout: 10`
+sends `X-Timeout: 8`), for its answer to come back within the limit. Give it room,
+up to 120, when retries are enabled.
 
 HTTP 502/503/504 and HTTPX connection-establishment errors (`ConnectError`,
 `ConnectTimeout`) are retryable. HTTP 429 is retried **only** with a valid
@@ -1265,8 +1390,8 @@ retry_budget_seconds: 30   # Default 30; finite number >0 and <=300
 ```
 
 Set `max_retries: 1` to enable recovery. Booleans, strings, nulls, out-of-range
-values, and non-finite budgets return a structured configuration error before
-HTTP. The three-retry cap limits additional quota/cost; the 300-second budget
+values, and non-finite budgets fail the call before HTTP (`misconfigured
+max_retries` or `misconfigured retry_budget_seconds` in the log). The three-retry cap limits additional quota/cost; the 300-second budget
 cap limits scheduling waits. No billing or idempotency guarantee is claimed.
 
 Only connection establishment failures (`ConnectError`/`ConnectTimeout`) and
@@ -1280,19 +1405,21 @@ integer seconds or HTTP-date `Retry-After` hints on 429/503 set a minimum wait
 two-digit years resolve to the most recent matching year no more than 50 years
 in the future. Invalid hints leave 503 on local backoff;
 429 stays terminal. A hint or backoff that reaches/exceeds the remaining budget
-returns the last error without another request or a shortened wait.
-Both budget checks log `Serper retry time budget exhausted` at warning level,
-distinguishing budget stops from exhausting all configured attempts without
-changing the returned error.
+ends the call with the last failure, without another request or a shortened wait.
+That stop writes no log line of its own; the failure is logged once, by the
+search guard.
 
 One monotonic scheduling deadline starts before client creation, counting elapsed
 requests and waits; it is checked before waiting and again before a retry.
-It does **not** interrupt active synchronous HTTP requests, response streaming,
-or worker threads. HTTPX's unchanged 30-second timeout applies per network phase,
-so this is **not** a hard end-to-end wall-clock deadline. The initial request is
-always allowed. Payload, API key, domain restrictions and time range stay identical
-across attempts; errors still report the cleaned original query. No refill,
-cache, global limiter or model-level retry is added.
+It does **not** interrupt an active request. The client is asynchronous, and the
+whole call, retries included, runs under the
+[call limit](#search-and-fetch-failures-and-call-limits) (20 seconds, or the
+entry's `timeout`), which cancels an active request and closes its connection.
+That limit is the end-to-end bound; the retry budget can only shorten it. HTTPX's
+unchanged 30-second timeout still applies per network phase inside it. The
+initial request is always allowed. Payload, API key, domain restrictions and time
+range stay identical across attempts. No refill, cache, global limiter or
+model-level retry is added.
 
 #### Serper endpoints
 
@@ -1328,9 +1455,8 @@ reload cannot pair the old provider's endpoint with the new provider's key.
 
 Overrides must be absolute `http://` or `https://` URLs with a host and valid
 port. Query strings and fragments (including empty `?`/`#` markers) are rejected
-before HTTP. Invalid overrides return a configuration error naming
-`base_url`/`SERPER_BASE_URL` without exposing the configured value; they do not
-fall back to another host.
+before HTTP. An invalid override fails the call, logged as `misconfigured
+base_url` without the configured value; it does not fall back to another host.
 
 These are operator-controlled settings, not model-supplied arguments. Choose a
 trusted provider: the key is sent to the configured host in the `X-API-KEY`
@@ -1359,14 +1485,15 @@ tools:
 
 Overrides must be absolute `http://` or `https://` URLs with a host and valid
 port, without a query string or fragment. Surrounding whitespace and trailing
-slashes are removed. An invalid override returns a configuration error that
-does not echo the configured value and does not fall back to another host. The
-key is sent to the configured host in the `x-api-key` header.
+slashes are removed. An invalid override fails the call, logged as
+`misconfigured base_url` without the configured value; it does not fall back to
+another host. The key is sent to the configured host in the `x-api-key` header.
 
 The endpoint fetches pages for `web_fetch` in its own network, so `web_fetch`
 screens a configured base URL like the other delegated fetch backends: a host
 that resolves to a loopback, private or unverifiable address is refused unless
-the tool entry sets `network_isolation_confirmed: true`.
+the tool entry sets `network_isolation_confirmed: true`. A refused backend fails
+the call, logged as `misconfigured base_url/network_isolation_confirmed`.
 
 #### DuckDuckGo source filters
 
@@ -1402,10 +1529,10 @@ request. `max_results` remains the upstream request count; no additional local
 `max_results`, including zero, while an upstream that returns more matching rows
 than requested keeps all of them. `total_results` is the actual filtered count.
 
-With either filter enabled, an empty upstream result or a fully filtered result
-set returns a successful empty envelope. Without filters, an empty upstream
-result keeps the existing `No results found` error. Search failures always stay
-structured errors. Malformed/non-HTTP(S) URLs, userinfo, invalid hosts, and ports
+An empty upstream result, or a result set the filters empty, returns a successful
+empty envelope, never an `error` key. Search failures stay structured errors; under
+the [shared failure rule](#search-and-fetch-failures-and-call-limits) the AI reads the
+fixed unavailable sentence for them. Malformed/non-HTTP(S) URLs, userinfo, invalid hosts, and ports
 that cannot be parsed or exceed 0–65535 are removed only when filtering is
 enabled; omitted/empty-filter request and output behavior remains unchanged.
 These settings do not affect `image_search` or the model-facing tool schema.
@@ -1425,8 +1552,9 @@ tools:
 
 Each optional list accepts at most 10 entries (before deduplication). Omitted or
 empty lists impose no restriction; explicit `null`, non-lists, or any invalid
-entry return a configuration error before HTTP. Validation failures are also
-logged without query or configured domain values. Entries must be domain names:
+entry fail the call before HTTP. The log line is `misconfigured
+include_domains/exclude_domains`, without the query or configured domain values.
+Entries must be domain names:
 no surrounding whitespace, scheme, path, port, wildcard, IP literal or query
 operator. Names are lowercased, one trailing dot is removed, and Python's IDNA
 codec converts Unicode names to ASCII. DNS labels must be 1–63 characters and
@@ -1444,11 +1572,11 @@ The adapter appends Google query operators, for example
 `(news) (site:example.com OR site:example.org) -site:ads.example.com`, in the
 existing Serper `q` field; it sends no provider-specific domain JSON fields.
 After the existing query cleanup, the complete filtered query must fit 500
-characters or the tool returns an error before HTTP. Operators are never
-truncated or dropped. Model-supplied operators can affect upstream retrieval,
-so the local hostname check always enforces the configured scope. The returned
-`query` remains the cleaned original query, without appended restrictions,
-including on provider errors.
+characters or the call fails before HTTP (the same `misconfigured` line).
+Operators are never truncated or dropped. Model-supplied operators can affect
+upstream retrieval, so the local hostname check always enforces the configured
+scope. The returned `query` remains the cleaned original query, without appended
+restrictions.
 
 `time_range` still maps to `tbs`, and `max_results` caps the filtered results.
 `total_results` reports the actual remaining count (zero with `results: []`
@@ -1479,7 +1607,8 @@ tools:
     model: deepseek-flash
     thinking: false
     max_results: 5
-    timeout_seconds: 180
+    timeout: 120           # Call limit in seconds, 1 to 120; the default is 20
+    timeout_seconds: 120
     max_tokens: 8192
 ```
 
@@ -1516,6 +1645,11 @@ source links, while DeepSeek controls how many searches it executes and what
 answer it generates.
 
 `timeout_seconds` bounds the request, including server-side search and reasoning.
+The call is also held to the search
+[call limit](#search-and-fetch-failures-and-call-limits): 20 seconds unless the
+entry's `timeout` raises it, to at most 120. `timeout_seconds` cannot extend the
+call past that limit, so a thinking search that needs longer than 20 seconds needs
+`timeout` as well.
 `max_tokens` bounds generated output, including thinking. Both accept positive
 numeric values or environment-variable strings. Boolean limits are rejected.
 The API key can also be set directly through the tool's `api_key` field.
@@ -1523,7 +1657,10 @@ Configured keys take precedence over `DEEPSEEK_API_KEY`.
 
 DeepSeek decides whether to search. A completed response with no usable public
 sources returns `No results found`. Provider failures, malformed payloads,
-timeouts and output-budget exhaustion return structured errors. A partial
+timeouts and output-budget exhaustion return structured errors. These are
+DeepSeek's own replies; it has not been converted to the
+[shared failure rule](#search-and-fetch-failures-and-call-limits), so the AI reads
+the fixed unavailable sentence for each of them, `No results found` included. A partial
 response with usable sources sets `truncated: true` when it reaches its output
 limit. Cancellation waits for HTTP transport cleanup to complete, including when
 the caller is cancelled repeatedly during client teardown. Requests have no
@@ -1557,7 +1694,9 @@ Checking the submitted URL in the Gateway cannot constrain these later requests.
 For `web_fetch`, and Browserless `web_capture`, DeerFlow therefore refuses to
 delegate to a private, loopback, or otherwise unverifiable backend by default.
 HTTP(S) backend endpoints resolving only to public addresses do not require an
-isolation acknowledgement.
+isolation acknowledgement. For Firecrawl and fastCRW (as for Exa above), a refused
+backend fails the call, logged as `misconfigured base_url/network_isolation_confirmed`;
+Browserless and Crawl4AI keep their own refusal text.
 
 The backend endpoint is the tool's `base_url`. Browserless defaults to
 `http://localhost:3032`, Crawl4AI to `http://localhost:11235`, and Firecrawl to
@@ -1613,7 +1752,12 @@ Zero, negative, and non-finite values fall back to the default with a warning.
 Strings that cannot be parsed as numbers also trigger this fallback. HTTPX can
 time out immediately for non-positive values. It raises an error for NaN and
 applies no deadline for positive infinity. Browserless preserves positive finite
-values in seconds, including very large values.
+values in seconds, including very large values. These rules do not hold for a
+`timeout` on the `web_fetch` entry: it is also the call limit, so a value outside
+1–120 seconds, or one that is not a number, stops the configuration from loading.
+`timeout_s` is not the call limit, and a `web_fetch` call ends at its limit (60
+seconds unless `timeout` says otherwise) whatever `timeout_s` is. See
+[call limits](#search-and-fetch-failures-and-call-limits).
 
 Both `web_fetch` (Browserless provider) and `web_capture` need a running
 Browserless instance. You can point `base_url` at [Browserless Cloud](https://www.browserless.io/)
