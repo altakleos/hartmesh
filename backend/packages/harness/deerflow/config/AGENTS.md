@@ -326,6 +326,10 @@ Keep custom endpoints and unknown IDs unchanged. Real SDK probe, saved-chat and 
 Saved calls still use `managed_model_providers.py`. The parallel descriptors in
 `model_providers/` are checked against every preset. Load them through
 `model_provider_catalog.load_providers` at connection service startup.
+An entry keeps every model it ever had, so a saved key still finds its model's
+values; add models, never drop one. Where an entry and the preset table differ
+on purpose, `TABLE_EXCEPTIONS` in `tests/test_model_provider_catalog.py` names
+the difference. Each bundled row's request and answer: `tests/test_bundled_models_answer.py`.
 Keep provider defaults separate from complete deployment rows. In particular,
 an omitted SDK address and an explicit preset URL may produce different paths.
 Do not pass provider documents to the browser or resolve imports from them.

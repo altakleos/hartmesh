@@ -38,7 +38,11 @@ async def test_batch_keeps_its_construction_snapshot(monkeypatch, _subagent_env,
     monkeypatch.setattr("deerflow.extensions._loaded", a)
     if explicit_snapshot:
         set_loaded_extensions(b)
-    config = SimpleNamespace(tools=[], models=[], acp_agents={}, get_model_config=lambda name: None, authorization=SimpleNamespace(enabled=False), tool_search=SimpleNamespace(enabled=False))
+    # The configuration's one model is the batch's recorded conversation model.
+    from deerflow.config.model_config import ModelConfig
+
+    model = ModelConfig(name="model-a", use="langchain_openai:ChatOpenAI", model="model-a")
+    config = SimpleNamespace(tools=[], models=[model], acp_agents={}, get_model_config=lambda name: model if name == "model-a" else None, authorization=SimpleNamespace(enabled=False), tool_search=SimpleNamespace(enabled=False))
     seen = {}
     captured = {}
     repo = SimpleNamespace(renew_item_lease=AsyncMock(return_value={"valid": True}), finalize_item=AsyncMock(return_value=True))

@@ -96,6 +96,19 @@ def test_assembly_explicit_model_never_uses_default_fallback(model_control_assem
     fallback.assert_not_called()
 
 
+# The context a scheduled task's launch sends carries no model; the agent's own does.
+@pytest.mark.parametrize("context", [{"agent_name": "keeper"}, {"agent_name": "keeper", "non_interactive": True, "user_id": "owner"}], ids=["custom-agent", "scheduled-task"])
+def test_an_agent_naming_a_model_that_went_runs_on_the_default(model_control_assembly, monkeypatch, context):
+    app_config, strict, fallback, model_factory = model_control_assembly
+    monkeypatch.setattr(lead_agent_module, "load_agent_config", lambda *args, **kwargs: AgentConfig(name="keeper", model="gpt-4"))
+
+    lead_agent_module._make_lead_agent({"context": context}, app_config=app_config)
+
+    assert model_factory.call_args.kwargs["name"] == "default"
+    assert fallback.call_args.args == ("default",)
+    strict.assert_not_called()
+
+
 @pytest.mark.parametrize("enabled", [False, True])
 def test_assembly_child_selection_requires_enabled_subagents(model_control_assembly, enabled):
     app_config, strict, fallback, model_factory = model_control_assembly

@@ -419,6 +419,60 @@ async def test_execute_item_marks_real_running_then_persists_terminal_result(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("parent_model", "expected"), [("chosen", "chosen"), (None, "default"), ("went-too", "default")])
+async def test_a_batch_subagent_whose_model_went_runs_as_one_that_names_none(monkeypatch, parent_model, expected) -> None:
+    """A batch replays its stored subagent: a model that went since is its conversation's, or the default."""
+    from deerflow.subagents.config import resolve_subagent_model_name
+
+    result = SimpleNamespace(status=FakeStatus.COMPLETED, result="done", error=None, stop_reason=None, token_usage_records=None)
+    spec = _request().execution_spec
+    execution_spec = {**spec, "subagent_config": {**spec["subagent_config"], "model": "gpt-4"}, "parent_model": parent_model}
+    batch = {"id": "batch-1", "thread_id": "thread-1", "user_id": "user-1", "run_id": "run-1", "execution_spec": execution_spec}
+
+    class Repository:
+        finalized = None
+
+        async def claim_items(self, **_kwargs):
+            return [{"id": "item-1", "item_key": "record-1", "prompt": "Process record 1", "batch": batch}]
+
+        async def mark_item_running(self, *_args, **_kwargs):
+            return True
+
+        async def renew_item_lease(self, *_args, **_kwargs):
+            return {"valid": True, "cancel_requested": False}
+
+        async def finalize_item(self, *_args, **kwargs):
+            Repository.finalized = kwargs
+            return True
+
+    executor_kwargs, assembled = {}, []
+
+    class Executor:
+        def __init__(self, **kwargs) -> None:
+            executor_kwargs.update(kwargs)
+
+        def execute_async(self, _prompt, task_id=None):
+            return "execution-1"
+
+    configured = {"default", "chosen"}
+    app_config = SimpleNamespace(models=[SimpleNamespace(name="default")], get_model_config=lambda name: object() if name in configured else None)
+    monkeypatch.setattr(service_module, "SubagentExecutor", Executor)
+    monkeypatch.setattr(service_module, "SubagentStatus", FakeStatus)
+    monkeypatch.setattr(service_module, "get_background_task_result", lambda _execution_id: result)
+    monkeypatch.setattr(service_module, "cleanup_background_task", lambda _execution_id: None)
+    monkeypatch.setattr("deerflow.tools.get_available_tools", lambda **kwargs: assembled.append(kwargs["model_name"]) or [])
+    service = SubagentBatchService(repository=Repository(), config=SubagentBatchesConfig(), runtime_config=SubagentRuntimeConfig(max_running=1), app_config=app_config)
+
+    await service.run_once(now=service_module.datetime.now(service_module.UTC))
+    await asyncio.gather(*list(service._executions.values()))
+
+    assert assembled == [expected]
+    assert Repository.finalized["succeeded"] is True
+    # The executor chooses its model with the same function and what it was given.
+    assert resolve_subagent_model_name(executor_kwargs["config"], executor_kwargs["parent_model"], app_config=executor_kwargs["app_config"]) == expected
+
+
+@pytest.mark.asyncio
 async def test_execute_item_polls_completion_without_waiting_for_lease_renewal(monkeypatch) -> None:
     result = SimpleNamespace(
         status=FakeStatus.PENDING,

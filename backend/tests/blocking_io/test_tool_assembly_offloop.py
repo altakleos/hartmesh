@@ -160,20 +160,24 @@ async def test_task_tool_assembles_off_loop(monkeypatch, tmp_path):
     assert all(thread is not threading.main_thread() for thread in observed_threads)
 
 
-async def test_task_tool_inherit_app_config_resolves_off_loop(monkeypatch, tmp_path):
-    """task_tool's inherit-path ``get_app_config`` fallback dispatches to a worker thread.
+@pytest.mark.parametrize("subagent_model", ["inherit", "gpt-4"])
+async def test_task_tool_inherit_app_config_resolves_off_loop(monkeypatch, tmp_path, subagent_model):
+    """task_tool's ``get_app_config`` fallback dispatches to a worker thread.
 
     ``get_app_config()`` stats and hashes the config file and revalidates the
-    extensions config on **every** call, so the fallback the inherit branch
-    takes when neither the runtime nor the caller threads an app config must
-    not run it on the loop. The existing ``test_task_tool_assembles_off_loop``
-    cannot cover this: its runtime sets ``metadata.model_name``, so the
-    ``selected_model`` branch replaces ``config`` and the inherit fallback
-    never fires — which is why the gate missed this stall.
+    extensions config on **every** call, so the fallback the task tool takes
+    when neither the runtime nor the caller threads an app config must not
+    run it on the loop. It is taken for an inherit subagent with no parent
+    model, and for a subagent with a model of its own, which is checked
+    against the configured models (here one that went, run on the default).
+    The existing ``test_task_tool_assembles_off_loop`` cannot cover this: its
+    runtime sets ``metadata.model_name``, so the ``selected_model`` branch
+    replaces ``config`` and the fallback never fires — which is why the gate
+    missed this stall.
     """
     (tmp_path / "probe.txt").write_text("probe body", encoding="utf-8")
     observed_threads: list = []
-    fallback_app_config = SimpleNamespace(models=[SimpleNamespace(name="default-model")])
+    fallback_app_config = SimpleNamespace(models=[SimpleNamespace(name="default-model")], get_model_config=lambda name: object() if name == "default-model" else None)
 
     def _blocking_probe_app_config():
         # Real filesystem IO: trips the strict gate when it runs on the loop.
@@ -192,6 +196,7 @@ async def test_task_tool_inherit_app_config_resolves_off_loop(monkeypatch, tmp_p
             name="general-purpose",
             description="General helper",
             system_prompt="Base system prompt",
+            model=subagent_model,
             max_turns=50,
             timeout_seconds=10,
         ),
@@ -230,6 +235,7 @@ async def test_task_tool_inherit_app_config_resolves_off_loop(monkeypatch, tmp_p
     assert all(thread is not threading.main_thread() for thread in observed_threads)
     assert observed_tools_kwargs, "tool assembly must be invoked"
     assert all(kwargs.get("app_config") is fallback_app_config for kwargs in observed_tools_kwargs)
+    assert all(kwargs.get("model_name") == "default-model" for kwargs in observed_tools_kwargs)
 
 
 async def test_batch_item_assembles_off_loop(monkeypatch, tmp_path):

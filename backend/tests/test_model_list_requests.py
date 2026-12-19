@@ -38,8 +38,10 @@ FILLED = {
     # The entry's own address for a class that has its own default: the path
     # differs, the host does not.
     ("deepseek-v4", "url"): ("https://api.deepseek.com/v1/chat/completions", "https://api.deepseek.com/chat/completions"),
-    # The carried entry gives a temperature this row does not.
-    ("kimi-k2.5", "temperature"): (None, 1.0),
+    # The bundle's row gives no thinking and keeps sending what it sent; the
+    # carried entry gives this model the thinking its documentation names, so
+    # a list that names the model asks for it.
+    ("claude-sonnet-5-5", "thinking"): (None, {"type": "adaptive", "display": "summarized"}),
 }
 
 
@@ -113,10 +115,10 @@ def _difference(name, before, after, seen):
     if expected and (before["url"], after["url"]) == expected:
         after["url"] = before["url"]
         seen.add((name, "url"))
-    expected = FILLED.get((name, "temperature"))
-    if expected and after["body"] and (before["body"].get("temperature"), after["body"].get("temperature")) == expected:
-        del after["body"]["temperature"]
-        seen.add((name, "temperature"))
+    for (row, field), expected in FILLED.items():
+        if row == name and field != "url" and after["body"] and (before["body"].get(field), after["body"].get(field)) == expected:
+            del after["body"][field]
+            seen.add((name, field))
     return after
 
 
@@ -136,7 +138,7 @@ def test_bundle_rows_send_the_same_request_in_a_versioned_list(every_setting, ca
     bundle = _render(renderer, env)
     rows = _bundle_rows()
     if not with_provider:
-        rows = [{k: v for k, v in row.items() if k != "model_provider"} for row in rows if row["name"] != "atlascloud-qwen3-thinking"]
+        rows = [{k: v for k, v in row.items() if k != "model_provider"} for row in rows]
     listed = _render(renderer, env, rows, tenant)
     assert list(listed) == [row["name"] for row in rows]
     seen = set()
@@ -151,13 +153,33 @@ def test_bundle_rows_send_the_same_request_in_a_versioned_list(every_setting, ca
 
 def test_a_row_no_entry_fits_is_refused_with_the_reason(every_setting):
     renderer, tenant, env = every_setting
-    (row,) = [{k: v for k, v in r.items() if k != "model_provider"} for r in _bundle_rows() if r["name"] == "atlascloud-qwen3-thinking"]
+    # The bundle's Atlas Cloud row with the class its retired thinking row had:
+    # no carried entry has that class at that address.
+    (row,) = [{k: v for k, v in r.items() if k != "model_provider"} for r in _bundle_rows() if r["name"] == "atlascloud-deepseek-v3.2"]
+    row["use"] = "deerflow.models.patched_openai:PatchedChatOpenAI"
     tenant.write_text(yaml.safe_dump({"format": 2, "models": [row]}))
     with pytest.raises(RenderRefused) as err:
         renderer.render(dict(env, HARTMESH_MODELS_FILE=str(tenant)))
     message = str(err.value)
     assert "models[0]: model_provider" in message and "class and address" in message
-    assert "qwen" not in message and "atlascloud" not in message
+    assert "DeepSeek" not in message and "atlascloud" not in message
+
+
+@pytest.mark.parametrize("with_provider", [True, False])
+def test_a_novita_row_on_the_plain_openai_class_stops_the_render(every_setting, with_provider):
+    renderer, tenant, env = every_setting
+    (row,) = [r for r in _bundle_rows() if r["model_provider"] == "novita"]
+    if not with_provider:
+        del row["model_provider"]
+    row["use"] = "langchain_openai:ChatOpenAI"
+    with pytest.raises(RenderRefused, match="models\\[0\\]"):
+        _render(renderer, env, [row], tenant)
+    # A row found by its class and address names the class; one with its provider may leave it out.
+    if with_provider:
+        del row["use"]
+    else:
+        row["use"] = "deerflow.models.patched_stepfun:PatchedChatStepFun"
+    assert _render(renderer, env, [row], tenant)[row["name"]]["use"] == "deerflow.models.patched_stepfun:PatchedChatStepFun"
 
 
 def test_a_carried_entry_sends_the_key_it_is_given(every_setting, capture, monkeypatch):

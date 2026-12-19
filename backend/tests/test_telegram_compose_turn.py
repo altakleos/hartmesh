@@ -5,6 +5,7 @@ with plain strings and work without a Space, and Telegram could not answer anyon
 on Compose while they all passed. See `_telegram_compose_turn_support.py`.
 """
 
+import json
 import logging
 
 import httpx
@@ -12,7 +13,7 @@ import pytest
 from _config_singleton_guard import restore_config_singletons  # noqa: F401 -- autouse fixture
 from _run_output_capture_test_support import capture_environment as capture_environment
 from _run_output_capture_test_support import output_store as output_store
-from _telegram_compose_turn_support import ProviderWire, anthropic_stream, chat_completions_stream, drive_message, install_provider_wire, produce_file, render_compose_config, responses_stream
+from _telegram_compose_turn_support import ProviderWire, anthropic_stream, chat_completions_stream, drive_message, gemini_stream, install_provider_wire, produce_file, render_compose_config, responses_stream
 from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 
 from app.gateway import chat_files, chat_upload_ingestion
@@ -33,16 +34,12 @@ def nothing_stops_on_the_way(caplog):
     assert not stopped
 
 
-def gpt4_auxiliary():
-    return chat_completions_stream(text_value="A short title")
+def gpt6_auxiliary():
+    return responses_stream(text_value="A short title", identity="resp_aux")
 
 
 def claude_auxiliary():
     return anthropic_stream(text_value="A short title", message_id="msg_aux")
-
-
-def only_responses(document):
-    document["models"] = [model for model in document["models"] if model["name"] == "gpt-5-responses"]
 
 
 async def turn(e, monkeypatch, tmp_path, *, keys, replies, auxiliary, tweak=None, prompts=("What is two plus two?",), document=None):
@@ -55,14 +52,41 @@ async def turn(e, monkeypatch, tmp_path, *, keys, replies, auxiliary, tweak=None
     assert set(facts.runs) == {"success"}
     assert set(facts.turn_runs) == set(facts.run_ids), "A chat's log lines name its run, so the turn has to know it"
     assert not any(FAILURE in (shown or "") for _endpoint, shown in facts.sent), facts.sent
-    facts.lead_bodies = wire.lead_bodies
+    facts.lead_bodies, facts.lead_urls = wire.lead_bodies, wire.lead_urls
     return facts
 
 
 @pytest.mark.asyncio
 async def test_the_default_model_answers(capture_environment, monkeypatch, tmp_path):
-    facts = await turn(capture_environment, monkeypatch, tmp_path, keys=OPENAI, replies=[chat_completions_stream(text_value="Four.")], auxiliary=gpt4_auxiliary())
+    facts = await turn(capture_environment, monkeypatch, tmp_path, keys=OPENAI, replies=[responses_stream(text_value="Four.")], auxiliary=gpt6_auxiliary())
     assert facts.sent == [("sendMessage", "Four.")]
+
+
+# Each bundled file whose model was replaced, alone: its first row is the
+# default, and a turn is answered by it. The stand-in speaks each company's wire.
+ALONE = [
+    ("OPENAI_API_KEY", "gpt-6.1-terra", responses_stream),
+    ("GEMINI_API_KEY", "gemini-3.8-flash", gemini_stream),
+    ("MOONSHOT_API_KEY", "kimi-k3.1-pro", chat_completions_stream),
+    ("NOVITA_API_KEY", "deepseek/deepseek-v4.1-flash", chat_completions_stream),
+    ("ATLASCLOUD_API_KEY", "deepseek-ai/DeepSeek-V3.2-Exp", chat_completions_stream),
+    ("VOLCENGINE_API_KEY", "doubao-seed-2-0-lite-260428", chat_completions_stream),
+    ("MIMO_API_KEY", "mimo-v2.6-pro", chat_completions_stream),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("setting", "model", "stream"), ALONE, ids=[setting for setting, _, _ in ALONE])
+async def test_each_bundled_setting_alone_is_answered_by_its_first_row(capture_environment, monkeypatch, tmp_path, setting, model, stream):
+    if setting == "GEMINI_API_KEY":
+        # Gemini's SDK sends its async calls through aiohttp where that is
+        # installed, and through httpx, where this stand-in listens, where it is
+        # not. It builds the same request either way.
+        monkeypatch.setattr("google.genai._api_client.has_aiohttp", False)
+    facts = await turn(capture_environment, monkeypatch, tmp_path, keys={setting: "synthetic"}, replies=[stream(text_value="Four.")], auxiliary=stream(text_value="A short title"))
+    assert facts.sent == [("sendMessage", "Four.")]
+    body = json.loads(facts.lead_bodies[0])
+    assert model in (body.get("model"), facts.lead_urls[0].split("/models/")[-1].split(":")[0]), facts.lead_urls[0]
 
 
 @pytest.mark.asyncio
@@ -87,9 +111,9 @@ async def test_claude_answers_after_calling_a_tool(capture_environment, monkeypa
 
 
 @pytest.mark.asyncio
-async def test_gpt5_responses_answers_after_calling_a_tool(capture_environment, monkeypatch, tmp_path):
+async def test_gpt6_responses_answers_after_calling_a_tool(capture_environment, monkeypatch, tmp_path):
     replies = [responses_stream(tool=SEARCH), responses_stream(text_value="Found it.", identity="resp_2")]
-    facts = await turn(capture_environment, monkeypatch, tmp_path, keys=OPENAI, tweak=only_responses, replies=replies, auxiliary=gpt4_auxiliary())
+    facts = await turn(capture_environment, monkeypatch, tmp_path, keys=OPENAI, replies=replies, auxiliary=gpt6_auxiliary())
     assert facts.sent == [("sendMessage", "Found it.")]
 
 
@@ -107,8 +131,8 @@ async def test_a_file_sent_to_the_bot_lands_in_the_persons_space_and_the_agent_s
         monkeypatch,
         tmp_path,
         keys=OPENAI,
-        replies=[chat_completions_stream(text_value="Three.")],
-        auxiliary=gpt4_auxiliary(),
+        replies=[responses_stream(text_value="Three.")],
+        auxiliary=gpt6_auxiliary(),
         prompts=("Add these up.",),
         document=("input.csv", b"a,b\n1,2\n"),
     )
@@ -142,8 +166,8 @@ async def test_a_file_that_was_not_saved_is_named_and_the_message_is_still_answe
         monkeypatch,
         tmp_path,
         keys=OPENAI,
-        replies=[chat_completions_stream(text_value="Three.")],
-        auxiliary=gpt4_auxiliary(),
+        replies=[responses_stream(text_value="Three.")],
+        auxiliary=gpt6_auxiliary(),
         prompts=("Add these up.",),
         document=("input.csv", b"a,b\n1,2\n"),
     )
@@ -168,8 +192,8 @@ async def test_a_message_that_waits_for_its_conversation_saves_its_file_once(cap
         monkeypatch,
         tmp_path,
         keys=OPENAI,
-        replies=[chat_completions_stream(text_value="Three.")],
-        auxiliary=gpt4_auxiliary(),
+        replies=[responses_stream(text_value="Three.")],
+        auxiliary=gpt6_auxiliary(),
         prompts=("Add these up.",),
         document=("input.csv", b"a,b\n1,2\n"),
     )

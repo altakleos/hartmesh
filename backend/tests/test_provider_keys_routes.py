@@ -222,7 +222,7 @@ def test_no_route_that_returns_configuration_returns_the_key(gateway, caplog: py
     paths = sorted({route.path for route in gateway.routes if "GET" in getattr(route, "methods", set()) and "{" not in route.path and not route.path.startswith(("/docs", "/redoc", "/openapi"))})
     assert "/api/models" in paths and "/api/provider-keys" in paths
     names = [model["name"] for model in admin.get("/api/models").json()["models"]]
-    assert "gpt-4" in names
+    assert "gpt-6.1-terra" in names
     paths += [f"/api/models/{name}" for name in names]
     answered = {}
     for path in paths:
@@ -231,7 +231,7 @@ def test_no_route_that_returns_configuration_returns_the_key(gateway, caplog: py
         assert SENTINEL not in response.text, path
         assert SEED not in response.text, path
     # The sweep read real answers, not a wall of refusals.
-    assert all(answered[path] == 200 for path in ("/api/models", "/api/models/gpt-4", "/api/provider-keys", "/api/features", "/health")), answered
+    assert all(answered[path] == 200 for path in ("/api/models", "/api/models/gpt-6.1-terra", "/api/provider-keys", "/api/features", "/health")), answered
 
 
 def test_a_person_who_is_not_an_administrator_is_refused_every_route(gateway) -> None:

@@ -12,7 +12,7 @@ import pytest
 from _config_singleton_guard import restore_config_singletons  # noqa: F401 -- autouse fixture
 from _run_output_capture_test_support import capture_environment as capture_environment
 from _run_output_capture_test_support import output_store as output_store
-from _telegram_compose_turn_support import _delivered, chat_completions_stream, install_provider_wire, render_compose_config
+from _telegram_compose_turn_support import CHAT_COMPLETIONS_KEYS, _delivered, chat_completions_stream, install_provider_wire, render_compose_config
 from _telegram_work_worker_support import WorkerProviderWire, installed_worker, propose
 from sqlalchemy import func, select
 from test_telegram_callback_commands import press
@@ -28,7 +28,7 @@ from deerflow.persistence.telegram_bots.model import TelegramCallbackRow, Telegr
 
 @pytest.mark.asyncio
 async def test_default_supervisor_joins_actual_proposal_consent_worker_report_and_sdk(capture_environment, monkeypatch, tmp_path):
-    await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={"OPENAI_API_KEY": "sk-synthetic"})
+    await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys=CHAT_COMPLETIONS_KEYS)
     statement = "The documentation review found no missing steps."
     operation = uuid4().hex
     proposal = ("propose_assignment", {"proposal": {"objective": "Review the guide", "success_criteria": "Report verified gaps"}})

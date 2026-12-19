@@ -16,6 +16,15 @@ EXAMPLE = PROFILE / "examples/product"
 FILES = PROFILE / "providers/models"
 
 
+# Where a carried entry is right and the older table, which a key saved under
+# "Provider keys" is still called through, is not. Any other difference fails.
+TABLE_EXCEPTIONS = {
+    # DeepSeek serves one model under both names, and it sees pictures.
+    ("deepseek", "deepseek-flash"): {"supports_vision": True},
+    ("deepseek", "deepseek-v4-flash"): {"supports_vision": True},
+}
+
+
 def test_all_preset_settings():
     catalog = load_providers(None)
     assert not catalog.problems
@@ -26,11 +35,17 @@ def test_all_preset_settings():
             rhs = node.comparators[0]
             values = getattr(presets, rhs.id) if isinstance(rhs, ast.Name) else ast.literal_eval(rhs)
             ids.update([values] if isinstance(values, str) else values)
+    used = set()
     for old in presets.PROVIDERS:
         if old.endpoint:
             p = catalog.providers[old.id]
             for model in ids:
-                assert p.settings(model, "demo") == presets.resolve_preset_model(old.id, model, "demo")
+                expected = presets.resolve_preset_model(old.id, model, "demo")
+                if (old.id, model) in TABLE_EXCEPTIONS:
+                    expected = {**expected, **TABLE_EXCEPTIONS[old.id, model]}
+                    used.add((old.id, model))
+                assert p.settings(model, "demo") == expected, (old.id, model)
+    assert used == set(TABLE_EXCEPTIONS)
     assert "openai-compatible" not in catalog.providers
 
 
@@ -57,7 +72,7 @@ def test_bundle_bindings():
         for field in ("api_base", "base_url"):
             if field in row:
                 assert (p.address_field, p.address) == (field, row[field])
-        if name in {"gemini", "mimo", "novita", "atlascloud"}:
+        if name in {"openai", "gemini", "moonshot-cn", "mimo", "novita", "atlascloud"}:
             model = next(m for m in p.models if m.id == row["model"])
             assert model.entry == {k: v for k, v in row.items() if k in ENTRY_FIELDS}
 
@@ -92,7 +107,7 @@ def test_implicit_sdk_routes(monkeypatch):
             config = AppConfig(sandbox=SandboxConfig(use="test"), models=[model])
             with pytest.raises(Sent):
                 create_chat_model(name=row["name"], app_config=config, attach_tracing=False).invoke("test")
-    assert paths == ["/v1/chat/completions", "/v1/chat/completions", "/v1/responses", "/v1/chat/completions", "/v1/messages", "/v1/messages", "/v1beta/models/gemini-2.5-pro:generateContent", "/v1/chat/completions", "/chat/completions"]
+    assert paths == ["/v1/responses", "/v1/responses", "/v1/responses", "/v1/responses", "/v1/messages", "/v1/messages", "/v1beta/models/gemini-3.8-flash:generateContent", "/v1/chat/completions", "/chat/completions"]
 
 
 def example():

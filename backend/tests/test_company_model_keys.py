@@ -24,7 +24,7 @@ from deerflow.persistence.personal_access_tokens import PersonalAccessTokenRepos
 ROOT = "/api/company-model-keys"
 KEY = "stand-in-for-testing-only-1234"
 NOTE = "private-detail-from-stand-in"
-IDS = ["gpt-4", "gpt-4.1"]
+IDS = ["gpt-6.1-terra", "gpt-4.1"]
 CANDIDATE = {"provider": "openai", "key": KEY}
 ADD = {**CANDIDATE, "models": IDS}
 SCRIPT = Path(__file__).resolve().parents[2] / "deploy/compose/scripts/ensure-model-secret.py"
@@ -60,6 +60,8 @@ def remote(monkeypatch):
             return httpx.Response(200, json={"data": [{"id": i} for i in IDS + ["skip", "narrow", "$SAMPLE_MODEL", key]]})
         if json.loads(request.content)["model"] == "skip":
             return httpx.Response(403, text=NOTE)
+        if request.url.path.endswith("/responses"):
+            return httpx.Response(200, json={"output": [{"type": "message", "content": [{"type": "output_text", "text": "ok"}]}]})
         return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", reply)
@@ -251,12 +253,15 @@ def test_current_run_still_uses_the_installed_setting(admin, remote, monkeypatch
 
     def reply(self, request, **kwargs):
         seen.append(request.headers["authorization"])
-        return httpx.Response(200, json={"id": "local", "model": "gpt-4", "object": "chat.completion", "created": 1, "choices": [{"index": 0, "message": {"role": "assistant", "content": "OK"}, "finish_reason": "stop"}]}, request=request)
+        # The bundle's first OpenAI row speaks the Responses API.
+        output = [{"id": "msg_1", "type": "message", "status": "completed", "role": "assistant", "content": [{"type": "output_text", "text": "OK", "annotations": []}]}]
+        return httpx.Response(200, json={"id": "resp_1", "object": "response", "created_at": 1, "status": "completed", "model": "gpt-6.1-terra", "output": output}, request=request)
 
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", reply)
 
     def run():
-        assert create_chat_model(name="gpt-4", app_config=get_app_config(), attach_tracing=False).invoke("sample").content == "OK"
+        answer = create_chat_model(name="gpt-6.1-terra", app_config=get_app_config(), attach_tracing=False).invoke("sample")
+        assert "OK" in str(answer.content)
 
     run()
     assert admin.post(ROOT, json=ADD).json()["id"]
@@ -266,10 +271,10 @@ def test_current_run_still_uses_the_installed_setting(admin, remote, monkeypatch
 
 def test_alias_and_path_boundaries(admin, gateway, remote):
     provider = gateway.state.connection_service.model_providers.providers["openai"]
-    provider.same_as["narrow"] = "openai:gpt-4"
+    provider.same_as["narrow"] = "openai:gpt-6.1-terra"
     response = admin.post(ROOT + "/check", json=CANDIDATE)
     choices = {row["id"]: row for row in response.json()["models"]}
-    assert choices["narrow"]["same_as"] == "openai:gpt-4" and choices["narrow"]["offered"]
+    assert choices["narrow"]["same_as"] == "openai:gpt-6.1-terra" and choices["narrow"]["offered"]
     assert choices["gpt-4.1"]["capabilities"]["supports_vision"] is True
     assert KEY not in choices
     provider.same_as["narrow"] = "openai:gpt-4.1"

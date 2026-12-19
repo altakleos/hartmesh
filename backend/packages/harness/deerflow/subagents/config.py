@@ -1,5 +1,6 @@
 """Subagent configuration definitions."""
 
+import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -8,6 +9,8 @@ from deerflow.config.prompt_overlay import PromptOverlay
 
 if TYPE_CHECKING:
     from deerflow.config.app_config import AppConfig
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -67,12 +70,32 @@ def _default_model_name(app_config: "AppConfig") -> str:
 
 
 def resolve_subagent_model_name(config: SubagentConfig, parent_model: str | None, *, app_config: "AppConfig | None" = None) -> str:
-    """Resolve the effective model name a subagent should use."""
+    """Resolve the effective model name a subagent should use.
+
+    A subagent that names no model uses its conversation's model, or the
+    default where there is none or that one is not configured. A configured
+    name that no configured model carries any more, such as a model the
+    operator's list dropped, counts as no name. Each look-up needs
+    ``app_config``; without one that can look models up, a name is returned
+    unchecked. A child model
+    chosen expressly for a ``task`` call is authorized against the same
+    configuration before it is written into ``config.model``, so it is never
+    replaced here. Every subagent's model, a batch's included, is chosen here.
+    """
+    look_up = getattr(app_config, "get_model_config", None)
+
+    def configured(name: str) -> bool:
+        return not callable(look_up) or look_up(name) is not None
+
     if config.model != "inherit":
-        return config.model
+        if configured(config.model):
+            return config.model
+        logger.warning("Subagent '%s': model '%s' is not configured; running it as a subagent that names no model", config.name, config.model)
 
     if parent_model is not None:
-        return parent_model
+        if configured(parent_model):
+            return parent_model
+        logger.warning("Subagent '%s': its conversation's model '%s' is not configured; running it on the default model", config.name, parent_model)
 
     if app_config is None:
         from deerflow.config import get_app_config

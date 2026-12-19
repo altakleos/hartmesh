@@ -182,7 +182,7 @@ async def test_the_products_key_is_used_over_the_environments_and_keeps_winning_
     assert result["action"] == "added"
     assert result["provider"]["source"] == "product"
     assert environ["OPENAI_API_KEY"] == OWN
-    assert _model_keys(_live_config())["gpt-4"] == OWN
+    assert _model_keys(_live_config())["gpt-6.1-terra"] == OWN
 
     # A restart, or a redeploy that rewrote the .env with the seed: a fresh
     # process whose environment carries the seed again, and a base config
@@ -193,7 +193,7 @@ async def test_the_products_key_is_used_over_the_environments_and_keeps_winning_
     restarted = _service(repository, environ)
     assert await restarted.start() is True
     assert environ["OPENAI_API_KEY"] == OWN
-    assert _model_keys(_live_config())["gpt-4"] == OWN
+    assert _model_keys(_live_config())["gpt-6.1-terra"] == OWN
     assert _source(await restarted.status(), "OPENAI_API_KEY") == "product"
 
     # The base file is still what the environment alone renders, so every
@@ -232,7 +232,7 @@ async def test_a_restore_taken_after_the_key_keeps_it_and_one_taken_before_leave
 
     service = await start_on(before_backup)
     assert environ["OPENAI_API_KEY"] == SEED
-    assert _model_keys(_live_config())["gpt-4"] == SEED
+    assert _model_keys(_live_config())["gpt-6.1-terra"] == SEED
     assert _source(await service.status(), "OPENAI_API_KEY") == "environment"
 
 
@@ -256,7 +256,7 @@ async def test_a_key_for_a_provider_that_had_none_brings_its_models_and_a_replac
     # The client the next run builds carries the replacement; nothing is sent anywhere.
     assert _client_key("claude-sonnet-5-5") == NEWER
     await service.put("openai", NEWER, **ADMIN)
-    assert _client_key("gpt-4") == NEWER
+    assert _client_key("gpt-6.1-terra") == NEWER
 
 
 @pytest.mark.asyncio
@@ -283,7 +283,7 @@ async def test_removing_the_products_key_falls_back_to_the_environments_or_to_no
     assert removed["action"] == "removed"
     assert removed["provider"]["source"] == "environment"
     assert environ["OPENAI_API_KEY"] == SEED
-    assert _model_keys(_live_config())["gpt-4"] == SEED
+    assert _model_keys(_live_config())["gpt-6.1-terra"] == SEED
 
     removed = await service.remove("anthropic", **ADMIN)
     assert removed["provider"]["source"] == "none"
@@ -372,7 +372,7 @@ async def test_a_change_the_gateway_cannot_apply_is_not_recorded_and_the_applied
     assert _source(await service.status(), "OPENAI_API_KEY") == "product"
     assert [event["action"] for event in await repository.events()] == ["added"]
     assert environ["OPENAI_API_KEY"] == OWN
-    assert _model_keys(_live_config())["gpt-4"] == OWN
+    assert _model_keys(_live_config())["gpt-6.1-terra"] == OWN
     assert (await service.remove("openai", **ADMIN))["action"] == "removed"
 
 
@@ -393,7 +393,7 @@ async def test_a_change_the_database_does_not_take_puts_the_gateway_back_on_what
     assert environ["DEER_FLOW_CONFIG_PATH"] == str(tmp_path / "home" / "config.yaml")
     assert not (tmp_path / "home" / "config.effective.yaml").exists()
     assert "claude-sonnet-5-5" not in _model_keys(_live_config())
-    assert _model_keys(_live_config())["gpt-4"] == SEED
+    assert _model_keys(_live_config())["gpt-6.1-terra"] == SEED
 
 
 @pytest.mark.asyncio
@@ -435,7 +435,7 @@ async def test_cancellation_during_install_settles_the_change_before_releasing_t
     assert not service._lock.locked()
     expected = SEED if change == "remove" else NEWER
     assert environ["OPENAI_API_KEY"] == expected
-    assert _model_keys(_live_config())["gpt-4"] == expected
+    assert _model_keys(_live_config())["gpt-6.1-terra"] == expected
     stored = await repository.stored()
     if change == "remove":
         assert "OPENAI_API_KEY" not in stored
@@ -473,7 +473,7 @@ async def test_cancellation_at_commit_does_not_restore_stale_configuration(envir
     assert task.cancelled()
     assert not service._lock.locked()
     assert environ["OPENAI_API_KEY"] == OWN
-    assert _model_keys(_live_config())["gpt-4"] == OWN
+    assert _model_keys(_live_config())["gpt-6.1-terra"] == OWN
     stored = await repository.stored()
     assert service._read("OPENAI_API_KEY", stored["OPENAI_API_KEY"].ciphertext).key == OWN
     assert [event["action"] for event in await repository.events()] == ["added"]
@@ -634,7 +634,7 @@ async def test_with_no_usable_wrapping_key_a_stored_key_leaves_its_provider_with
     assert await service.start() is True
 
     assert "OPENAI_API_KEY" not in environ
-    assert "gpt-4" not in _model_keys(_live_config())
+    assert "gpt-6.1-terra" not in _model_keys(_live_config())
     document = await service.status()
     assert (document["wrapping_key"], document["refusal"]["code"]) == (wrapping_key, refusal)
     openai = next(provider for provider in document["providers"] if provider["variable"] == "OPENAI_API_KEY")
@@ -647,7 +647,7 @@ async def test_with_no_usable_wrapping_key_a_stored_key_leaves_its_provider_with
     removed = await service.remove("openai", **ADMIN)
     assert (removed["action"], removed["provider"]["source"]) == ("removed", "environment")
     assert environ["OPENAI_API_KEY"] == SEED
-    assert _model_keys(_live_config())["gpt-4"] == SEED
+    assert _model_keys(_live_config())["gpt-6.1-terra"] == SEED
 
 
 @pytest.mark.asyncio
@@ -664,7 +664,7 @@ async def test_under_a_different_wrapping_key_the_provider_has_no_key_and_never_
     await service.start()
 
     assert "OPENAI_API_KEY" not in environ
-    assert "gpt-4" not in _model_keys(_live_config())
+    assert "gpt-6.1-terra" not in _model_keys(_live_config())
     openai = next(provider for provider in (await service.status())["providers"] if provider["variable"] == "OPENAI_API_KEY")
     assert (openai["source"], openai["product_key"]) == ("none", "unreadable")
 

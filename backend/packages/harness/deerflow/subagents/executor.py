@@ -1082,8 +1082,9 @@ class SubagentExecutor:
         self.parent_model = parent_model
         # Resolve eagerly only when it does not require loading config.yaml; otherwise defer
         # to _create_agent (which already loads app_config) so unit tests can construct
-        # executors without a config file present.
-        if config.model != "inherit" or parent_model is not None or app_config is not None:
+        # executors without a config file present. A configured model is checked
+        # against the configured models, which needs app_config.
+        if app_config is not None or (config.model == "inherit" and parent_model is not None):
             self.model_name: str | None = resolve_subagent_model_name(config, parent_model, app_config=app_config)
         else:
             self.model_name = None
