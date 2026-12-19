@@ -32,10 +32,21 @@ data directory, so clearing afterward would leave `config.json` with a dangling
 keychain reference. The snapshot still supplies the previous OAuth data for
 logout and restores the complete old tree on any switch failure.
 
+### Search and fetch failures
+
+Tool assembly wraps every configured `web_search`, `image_search` and `web_fetch`
+in `community/search_guard.py`: one fixed sentence for any failure, one log line,
+and a limit on every call (20 s for a search, 60 s for a fetch, or the entry's
+`timeout` from 1 to 120 seconds, checked in `config/tool_config.py`). Provider
+code raises `SearchUnavailable` and does not log its own failures. Rules and what a
+new search must do: [community guide](community/AGENTS.md#the-search-guard-search_guardpy).
+
 ### DDG image search
 
 Offload config/DDGS together. Only returned empties mean `No images found`;
 the SDK sentinel can hide timeouts. See `tests/test_image_search_errors.py`.
+These are DDG's own replies: it is not converted to the guard, so the AI reads the
+fixed image-search sentence for every `error` reply, `No images found` included.
 
 ### Browser Automation
 

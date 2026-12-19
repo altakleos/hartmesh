@@ -308,6 +308,17 @@ inline integer assignments. Include Exa and SearXNG in the deferred census;
 pin new-provider copies and docstring false positives with source fixtures.
 This pattern gate does not establish arbitrary provider semantics or change
 deferred providers' validation policy.
+
+Search failure tests: every search the bundle offers has a row in
+`support/search_rows/`. `test_search_failures_read_the_same.py` calls each row
+through the guard against the local stand-in in `support/search_standin.py`, and
+checks that what the AI reads, the stored message, the run's events and the logs
+carry neither the company's text nor the question. `test_search_guard_assembly.py`
+uses `support/raising_search.py` to show that tool assembly alone holds a search
+the product has never seen. `test_search_call_limits.py` pins the limits and the
+`timeout` field. `test_searxng_pinned_sources.py` runs the built-in search's
+outcomes against the pinned SearXNG image, with stand-in sources from
+`support/searxng_pinned`.
 Include You.com in the shared-owner provider checks; it applies its 100-result
 cap after shared normalization. Pin invalid-value defaults and positive count
 bounds through the outbound request in `test_youcom_tools.py`.

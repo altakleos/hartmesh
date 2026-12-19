@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time
 from typing import Any
 
 import httpx
@@ -7,6 +8,10 @@ import httpx
 from deerflow.community.search_time_range import SearchTimeRange
 
 logger = logging.getLogger(__name__)
+
+#: (instance, category, with a time range) -> (good until, engine names)
+_ENGINES_CACHE: dict[tuple[str, str, bool], tuple[float, frozenset[str]]] = {}
+_ENGINES_TTL = 300.0
 
 
 class SearxngResponseError(ValueError):
@@ -40,7 +45,46 @@ class SearxngClient:
         categories: list[str] | None = None,
         time_range: SearchTimeRange | None = None,
     ) -> list[dict[str, Any]]:
-        """Search the web using SearXNG.
+        """Search, returning the rows only. See :meth:`search_with_status`."""
+        rows, _ = await self.search_with_status(query, max_results=max_results, categories=categories, time_range=time_range)
+        return rows
+
+    async def engines(self, category: str, *, time_range: SearchTimeRange | None = None) -> frozenset[str] | None:
+        """The engines the instance asks for ``category``, from its ``/config``; None when unknown.
+
+        With a ``time_range`` only the engines that support one are asked, so
+        only those count. The answer is kept for a few minutes per instance.
+        """
+        key = (self.base_url, category, time_range is not None)
+        now = time.monotonic()
+        cached = _ENGINES_CACHE.get(key)
+        if cached is not None and cached[0] > now:
+            return cached[1]
+        try:
+            async with await asyncio.to_thread(httpx.AsyncClient, timeout=10) as client:
+                resp = await client.get(f"{self.base_url}/config", headers={"Accept": "application/json"})
+                resp.raise_for_status()
+                data = resp.json()
+            names = frozenset(
+                str(engine["name"]) for engine in data["engines"] if isinstance(engine, dict) and engine.get("enabled") and category in (engine.get("categories") or []) and (time_range is None or engine.get("time_range_support"))
+            )
+        except Exception:
+            # Without the list, an empty search cannot be called a failure.
+            return None
+        _ENGINES_CACHE[key] = (now + _ENGINES_TTL, names)
+        return names
+
+    async def search_with_status(
+        self,
+        query: str,
+        max_results: int = 5,
+        categories: list[str] | None = None,
+        time_range: SearchTimeRange | None = None,
+    ) -> tuple[list[dict[str, Any]], list[tuple[str, str]]]:
+        """Search, returning the rows and the engines of the first page that did not answer.
+
+        Each engine is ``(name, reason)`` as the instance gives it; an engine
+        the instance has set aside for a time reads ``Suspended: …``.
 
         Args:
             query: The search query.
@@ -51,14 +95,17 @@ class SearxngClient:
             time_range: Optional relative publication/update window.
 
         Returns:
-            List of search result dictionaries.
+            The search result dictionaries, and the first page's silent engines.
         """
         limit = max_results if isinstance(max_results, int) and max_results > 0 else None
 
         collected: list[dict[str, Any]] = []
         seen: set[str] = set()
+        unresponsive: list[tuple[str, str]] = []
         for pageno in range(1, self._MAX_PAGES + 1):
-            rows = await self._search_page(query, pageno=pageno, categories=categories, time_range=time_range)
+            rows, missing = await self._search_page(query, pageno=pageno, categories=categories, time_range=time_range)
+            if pageno == 1:
+                unresponsive = missing
             if not rows:
                 break
 
@@ -71,14 +118,22 @@ class SearxngClient:
                 collected.append(row)
                 added += 1
                 if limit is not None and len(collected) >= limit:
-                    return collected
+                    return collected, unresponsive
 
             # A page that adds nothing new means the instance is repeating
             # itself or the query is exhausted -- ask for no more.
             if added == 0:
                 break
 
-        return collected
+        return collected, unresponsive
+
+    @staticmethod
+    def _unresponsive(data: dict) -> list[tuple[str, str]]:
+        """The engines the instance names as not having answered, as ``(name, reason)``."""
+        named = data.get("unresponsive_engines")
+        if not isinstance(named, list):
+            return []
+        return [(str(entry[0]), str(entry[1])) for entry in named if isinstance(entry, list | tuple) and len(entry) >= 2]
 
     @staticmethod
     def _response_rows(data: object) -> list[dict[str, Any]]:
@@ -97,13 +152,13 @@ class SearxngClient:
         drifting instance would otherwise shed rows with no trace at all.
         """
         if not isinstance(data, dict):
-            logger.error("SearXNG returned an unexpected payload type: %s", type(data).__name__)
+            logger.debug("SearXNG returned an unexpected payload type: %s", type(data).__name__)
             raise SearxngResponseError("SearXNG returned an unexpected response format")
         results = data.get("results")
         if results is None:
             return []
         if not isinstance(results, list):
-            logger.error("SearXNG returned an unexpected 'results' payload type: %s", type(results).__name__)
+            logger.debug("SearXNG returned an unexpected 'results' payload type: %s", type(results).__name__)
             raise SearxngResponseError("SearXNG returned an unexpected response format")
         usable: list[dict[str, Any]] = []
         for index, row in enumerate(results):
@@ -112,7 +167,7 @@ class SearxngClient:
                 continue
             usable.append(row)
         if results and not usable:
-            logger.error("SearXNG returned 'results' with no usable result objects")
+            logger.debug("SearXNG returned 'results' with no usable result objects")
             raise SearxngResponseError("SearXNG returned an unexpected response format")
         return usable
 
@@ -122,8 +177,12 @@ class SearxngClient:
         pageno: int,
         categories: list[str] | None,
         time_range: SearchTimeRange | None,
-    ) -> list[dict[str, Any]]:
-        """Fetch a single page of results.
+    ) -> tuple[list[dict[str, Any]], list[tuple[str, str]]]:
+        """Fetch a single page of results and the engines that did not answer for it.
+
+        A failure raises as it came (an ``httpx`` error, or
+        :class:`SearxngResponseError` for a body that is no search reply); the
+        search guard turns it into the one sentence and the one log line.
 
         ``limit`` is deliberately not sent: it is not part of the SearXNG search
         API, so an instance ignores it and the caller cannot tell a truncated
@@ -142,37 +201,22 @@ class SearxngClient:
 
         # The query is a person's question; it stays out of the log at every level.
         logger.debug("Searching SearXNG at %s (page %s)", self.base_url, pageno)
-        try:
-            async with await asyncio.to_thread(httpx.AsyncClient, timeout=30) as client:
-                # POST, not GET: SearXNG accepts either, and a GET would put
-                # the person's question in a URL that httpx logs at INFO and
-                # that any proxy or access log would keep. In the body it
-                # stays between the Gateway and the search service.
-                resp = await client.post(
-                    f"{self.base_url}/search",
-                    data=params,
-                    headers={
-                        "User-Agent": "Mozilla/5.0 (compatible; DeerFlow/1.0)",
-                        "Accept": "application/json",
-                    },
-                )
-                resp.raise_for_status()
-                try:
-                    data = resp.json()
-                except ValueError as e:
-                    logger.error("SearXNG returned a response body that is not JSON")
-                    raise SearxngResponseError("SearXNG returned an unexpected response format") from e
-                return self._response_rows(data)
-        except httpx.HTTPStatusError as e:
-            # The exception text carries the request URL, and the URL carries
-            # the query. Log the status alone.
-            logger.error("SearXNG search returned error status %s", e.response.status_code)
-            raise
-        except httpx.RequestError as e:
-            logger.error("SearXNG search request failed: %s", type(e).__name__)
-            raise
-        except SearxngResponseError:
-            raise
-        except Exception as e:
-            logger.error("An unexpected error occurred during SearXNG search: %s", type(e).__name__)
-            raise
+        async with await asyncio.to_thread(httpx.AsyncClient, timeout=30) as client:
+            # POST, not GET: SearXNG accepts either, and a GET would put
+            # the person's question in a URL that httpx logs at INFO and
+            # that any proxy or access log would keep. In the body it
+            # stays between the Gateway and the search service.
+            resp = await client.post(
+                f"{self.base_url}/search",
+                data=params,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (compatible; DeerFlow/1.0)",
+                    "Accept": "application/json",
+                },
+            )
+            resp.raise_for_status()
+            try:
+                data = resp.json()
+            except ValueError as e:
+                raise SearxngResponseError("SearXNG returned an unexpected response format") from e
+            return self._response_rows(data), self._unresponsive(data)

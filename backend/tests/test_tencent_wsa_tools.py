@@ -1,20 +1,33 @@
 """Unit tests for the Tencent Cloud Web Search API community provider."""
 
+import asyncio
 import json
 import logging
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
 
+from deerflow.community.search_guard import UNAVAILABLE_MESSAGES, SearchUnavailable, guard_search_tool
 
-@pytest.fixture(autouse=True)
-def reset_api_key_warned():
-    import deerflow.community.tencent_wsa.tools as wsa
 
-    wsa._api_key_warned = set()
-    yield
-    wsa._api_key_warned = set()
+def _invoke(tool, arguments):
+    """Run an async tool to completion, as the agent does."""
+    return asyncio.run(tool.ainvoke(arguments))
+
+
+def _unavailable(tool, arguments) -> SearchUnavailable:
+    """The failure a call raises; the guard around the tool says it in one fixed sentence."""
+    with pytest.raises(SearchUnavailable) as caught:
+        _invoke(tool, arguments)
+    return caught.value
+
+
+def _nothing_found(query: str, request_id: str | None = None) -> dict:
+    found: dict[str, object] = {"query": query, "total_results": 0, "results": []}
+    if request_id:
+        found["request_id"] = request_id
+    return found
 
 
 def _tool_config(extras: dict | None) -> MagicMock:
@@ -33,10 +46,10 @@ def _response(pages: list[object] | None = None, **extra: object) -> dict:
 
 def _mock_http_client(response: MagicMock):
     client = MagicMock()
-    client.post.return_value = response
+    client.post = AsyncMock(return_value=response)
     context_manager = MagicMock()
-    context_manager.__enter__.return_value = client
-    context_manager.__exit__.return_value = False
+    context_manager.__aenter__ = AsyncMock(return_value=client)
+    context_manager.__aexit__ = AsyncMock(return_value=False)
     return client, context_manager
 
 
@@ -59,19 +72,20 @@ class TestTencentWsaApiKey:
 
             assert _get_api_key() == "environment-key"
 
-    def test_missing_key_returns_a_structured_error(self, monkeypatch):
+    def test_missing_key_is_misconfigured_and_writes_no_log_of_its_own(self, monkeypatch, caplog):
+        """The guard writes the one line for a failure; the provider's once-per-tool warning is gone."""
         monkeypatch.delenv("TENCENTCLOUD_WSA_APIKEY", raising=False)
-        with patch("deerflow.community.tencent_wsa.tools.get_app_config") as get_config:
+        with patch("deerflow.community.tencent_wsa.tools.get_app_config") as get_config, caplog.at_level(logging.DEBUG):
             get_config.return_value.get_tool_config.return_value = _tool_config({})
 
             from deerflow.community.tencent_wsa.tools import web_search_tool
 
-            result = json.loads(web_search_tool.run({"query": "腾讯云"}))
+            first = _unavailable(web_search_tool, {"query": "腾讯云"})
+            second = _unavailable(web_search_tool, {"query": "腾讯云"})
 
-        assert result == {
-            "error": "TENCENTCLOUD_WSA_APIKEY is not configured",
-            "query": "腾讯云",
-        }
+        assert (first.kind, first.status) == ("misconfigured", "api_key")
+        assert (second.kind, second.status) == ("misconfigured", "api_key")
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
 
 class TestTencentWsaSearch:
@@ -99,13 +113,13 @@ class TestTencentWsaSearch:
 
         with (
             patch("deerflow.community.tencent_wsa.tools.get_app_config") as get_config,
-            patch("deerflow.community.tencent_wsa.tools.httpx.Client", return_value=context_manager),
+            patch("deerflow.community.tencent_wsa.tools.httpx.AsyncClient", return_value=context_manager),
         ):
             get_config.return_value.get_tool_config.return_value = _tool_config({"api_key": "test-key", "max_results": 1, "mode": 2})
 
             from deerflow.community.tencent_wsa.tools import web_search_tool
 
-            result = json.loads(web_search_tool.run({"query": "  腾讯云搜索  ", "max_results": 99}))
+            result = json.loads(_invoke(web_search_tool, {"query": "  腾讯云搜索  ", "max_results": 99}))
 
         client.post.assert_called_once_with(
             "https://api.wsa.cloud.tencent.com/SearchPro",
@@ -139,13 +153,13 @@ class TestTencentWsaSearch:
 
         with (
             patch("deerflow.community.tencent_wsa.tools.get_app_config") as get_config,
-            patch("deerflow.community.tencent_wsa.tools.httpx.Client", return_value=context_manager),
+            patch("deerflow.community.tencent_wsa.tools.httpx.AsyncClient", return_value=context_manager),
         ):
             get_config.return_value.get_tool_config.return_value = _tool_config({"api_key": "test-key"})
 
             from deerflow.community.tencent_wsa.tools import web_search_tool
 
-            web_search_tool.run({"query": "腾讯云"})
+            _invoke(web_search_tool, {"query": "腾讯云"})
 
         assert client.post.call_args.kwargs["json"] == {"Query": "腾讯云"}
 
@@ -157,13 +171,13 @@ class TestTencentWsaSearch:
 
         with (
             patch("deerflow.community.tencent_wsa.tools.get_app_config") as get_config,
-            patch("deerflow.community.tencent_wsa.tools.httpx.Client", return_value=context_manager),
+            patch("deerflow.community.tencent_wsa.tools.httpx.AsyncClient", return_value=context_manager),
         ):
             get_config.return_value.get_tool_config.return_value = _tool_config({"api_key": "test-key"})
 
             from deerflow.community.tencent_wsa.tools import web_search_tool
 
-            result = json.loads(web_search_tool.run({"query": "腾讯云", "max_results": 20}))
+            result = json.loads(_invoke(web_search_tool, {"query": "腾讯云", "max_results": 20}))
 
         assert client.post.call_args.kwargs["json"] == {"Query": "腾讯云", "Cnt": 20}
         assert result["total_results"] == 20
@@ -171,15 +185,16 @@ class TestTencentWsaSearch:
     def test_empty_query_does_not_call_paid_api(self):
         with (
             patch("deerflow.community.tencent_wsa.tools.get_app_config") as get_config,
-            patch("deerflow.community.tencent_wsa.tools.httpx.Client") as client,
+            patch("deerflow.community.tencent_wsa.tools.httpx.AsyncClient") as client,
         ):
             get_config.return_value.get_tool_config.return_value = _tool_config({"api_key": "test-key"})
 
             from deerflow.community.tencent_wsa.tools import web_search_tool
 
-            result = json.loads(web_search_tool.run({"query": "  "}))
+            result = json.loads(_invoke(web_search_tool, {"query": "  "}))
 
-        assert result == {"error": "Search query must not be empty", "query": ""}
+        # Nothing was asked, so nothing was found: the search's own empty answer, not a failure.
+        assert result == _nothing_found("")
         client.assert_not_called()
 
     def test_search_skips_malformed_pages_without_losing_valid_results(self):
@@ -189,37 +204,93 @@ class TestTencentWsaSearch:
 
         with (
             patch("deerflow.community.tencent_wsa.tools.get_app_config") as get_config,
-            patch("deerflow.community.tencent_wsa.tools.httpx.Client", return_value=context_manager),
+            patch("deerflow.community.tencent_wsa.tools.httpx.AsyncClient", return_value=context_manager),
         ):
             get_config.return_value.get_tool_config.return_value = _tool_config({"api_key": "test-key"})
 
             from deerflow.community.tencent_wsa.tools import web_search_tool
 
-            result = json.loads(web_search_tool.run({"query": "腾讯云"}))
+            result = json.loads(_invoke(web_search_tool, {"query": "腾讯云"}))
 
         assert result["total_results"] == 1
         assert result["results"][0]["title"] == "有效结果"
 
-    def test_response_error_is_reported_even_with_http_200(self):
+    @pytest.mark.parametrize(
+        ("code", "kind"),
+        [
+            ("RequestLimitExceeded", "limit"),
+            ("LimitExceeded.Quota", "limit"),
+            ("ResourceInsufficient", "limit"),
+            ("AuthFailure.SignatureFailure", "refused"),
+            ("AuthFailure", "refused"),
+            ("UnauthorizedOperation", "refused"),
+            ("InternalError", "server"),
+            ("FailedOperation.SomethingElse", "server"),
+            ("InvalidParameter", "server"),
+        ],
+    )
+    def test_response_error_is_a_failure_even_with_http_200_and_carries_only_its_code(self, code, kind):
+        http_response = MagicMock()
+        http_response.json.return_value = _response(Error={"Code": code, "Message": "do not expose this"})
+        _, context_manager = _mock_http_client(http_response)
+
+        with (
+            patch("deerflow.community.tencent_wsa.tools.get_app_config") as get_config,
+            patch("deerflow.community.tencent_wsa.tools.httpx.AsyncClient", return_value=context_manager),
+        ):
+            get_config.return_value.get_tool_config.return_value = _tool_config({"api_key": "test-key"})
+
+            from deerflow.community.tencent_wsa.tools import web_search_tool
+
+            failure = _unavailable(web_search_tool, {"query": "腾讯云"})
+
+        assert (failure.kind, failure.status) == (kind, code)
+        everything = str(failure) + repr(failure.args) + repr(failure.sources)
+        assert "do not expose this" not in everything
+        assert "request-123" not in everything
+
+    @pytest.mark.parametrize("code", [None, "", 42, "do not expose this", "has spaces and 腾讯", "a" * 81, "1StartsWithDigit", "line\nbreak", ["RequestLimitExceeded"]])
+    def test_response_error_code_that_is_not_code_shaped_is_not_passed_on(self, code):
+        """A ``Code`` that is free text, not an identifier, is the company's text: it reads as an unknown error."""
+        http_response = MagicMock()
+        http_response.json.return_value = _response(Error={"Code": code, "Message": "do not expose this"})
+        _, context_manager = _mock_http_client(http_response)
+
+        with (
+            patch("deerflow.community.tencent_wsa.tools.get_app_config") as get_config,
+            patch("deerflow.community.tencent_wsa.tools.httpx.AsyncClient", return_value=context_manager),
+        ):
+            get_config.return_value.get_tool_config.return_value = _tool_config({"api_key": "test-key"})
+
+            from deerflow.community.tencent_wsa.tools import web_search_tool
+
+            failure = _unavailable(web_search_tool, {"query": "腾讯云"})
+
+        assert (failure.kind, failure.status) == ("server", "UnknownError")
+
+    def test_response_error_reaches_the_ai_and_the_log_as_one_sentence_and_one_code(self, caplog):
+        """Through the guard: the AI reads the fixed sentence, the log the code; neither gets the message or request id."""
         http_response = MagicMock()
         http_response.json.return_value = _response(Error={"Code": "RequestLimitExceeded", "Message": "do not expose this"})
         _, context_manager = _mock_http_client(http_response)
 
         with (
             patch("deerflow.community.tencent_wsa.tools.get_app_config") as get_config,
-            patch("deerflow.community.tencent_wsa.tools.httpx.Client", return_value=context_manager),
+            patch("deerflow.community.tencent_wsa.tools.httpx.AsyncClient", return_value=context_manager),
+            caplog.at_level(logging.DEBUG),
         ):
             get_config.return_value.get_tool_config.return_value = _tool_config({"api_key": "test-key"})
 
             from deerflow.community.tencent_wsa.tools import web_search_tool
 
-            result = json.loads(web_search_tool.run({"query": "腾讯云"}))
+            guarded = guard_search_tool(web_search_tool, "deerflow.community.tencent_wsa.tools:web_search_tool", {})
+            reply = _invoke(guarded, {"query": "腾讯云"})
 
-        assert result == {
-            "error": "Tencent Cloud WSA API error: RequestLimitExceeded",
-            "query": "腾讯云",
-            "request_id": "request-123",
-        }
+        assert reply == UNAVAILABLE_MESSAGES["web_search"]
+        lines = [r for r in caplog.records if r.levelno >= logging.WARNING]
+        assert len(lines) == 1 and "limit RequestLimitExceeded" in lines[0].getMessage()
+        assert "do not expose this" not in caplog.text and "request-123" not in caplog.text and "腾讯云" not in caplog.text
+        assert "do not expose this" not in reply and "request-123" not in reply
 
     def test_http_error_does_not_expose_upstream_body(self):
         response = MagicMock()
@@ -231,44 +302,132 @@ class TestTencentWsaSearch:
 
         with (
             patch("deerflow.community.tencent_wsa.tools.get_app_config") as get_config,
-            patch("deerflow.community.tencent_wsa.tools.httpx.Client", return_value=context_manager),
+            patch("deerflow.community.tencent_wsa.tools.httpx.AsyncClient", return_value=context_manager),
         ):
             get_config.return_value.get_tool_config.return_value = _tool_config({"api_key": "test-key"})
 
             from deerflow.community.tencent_wsa.tools import web_search_tool
 
-            result = json.loads(web_search_tool.run({"query": "腾讯云"}))
+            failure = _unavailable(web_search_tool, {"query": "腾讯云"})
 
-        assert result == {"error": "Tencent Cloud WSA API error: HTTP 503", "query": "腾讯云"}
-        assert "sensitive" not in json.dumps(result)
+        assert (failure.kind, failure.status) == ("server", 503)
+        assert "sensitive" not in str(failure) + repr(failure.args)
         client.post.assert_called_once()
 
-    def test_non_list_pages_returns_unexpected_format_error(self):
+    @pytest.mark.parametrize(("status", "kind"), [(401, "refused"), (403, "refused"), (429, "limit"), (500, "server")])
+    def test_each_http_status_reads_as_its_kind(self, status, kind):
+        response = MagicMock()
+        response.status_code = status
+        http_response = MagicMock()
+        http_response.raise_for_status.side_effect = httpx.HTTPStatusError(str(status), request=MagicMock(), response=response)
+        _, context_manager = _mock_http_client(http_response)
+
+        with (
+            patch("deerflow.community.tencent_wsa.tools.get_app_config") as get_config,
+            patch("deerflow.community.tencent_wsa.tools.httpx.AsyncClient", return_value=context_manager),
+        ):
+            get_config.return_value.get_tool_config.return_value = _tool_config({"api_key": "test-key"})
+
+            from deerflow.community.tencent_wsa.tools import web_search_tool
+
+            failure = _unavailable(web_search_tool, {"query": "腾讯云"})
+
+        assert (failure.kind, failure.status) == (kind, status)
+
+    def test_transport_error_is_no_answer_without_its_text(self):
+        client, context_manager = _mock_http_client(MagicMock())
+        client.post.side_effect = httpx.ConnectError("boom from private-host.invalid")
+
+        with (
+            patch("deerflow.community.tencent_wsa.tools.get_app_config") as get_config,
+            patch("deerflow.community.tencent_wsa.tools.httpx.AsyncClient", return_value=context_manager),
+        ):
+            get_config.return_value.get_tool_config.return_value = _tool_config({"api_key": "test-key"})
+
+            from deerflow.community.tencent_wsa.tools import web_search_tool
+
+            failure = _unavailable(web_search_tool, {"query": "腾讯云"})
+
+        assert (failure.kind, failure.status) == ("no_answer", None)
+        assert "boom" not in str(failure) and "private-host" not in str(failure)
+        assert failure.__cause__ is None
+
+    @pytest.mark.parametrize("body", [["not", "an", "object"], {"no": "Response"}, {"Response": "not-an-object"}])
+    def test_reply_without_a_response_object_is_unreadable(self, body):
+        http_response = MagicMock()
+        http_response.json.return_value = body
+        _, context_manager = _mock_http_client(http_response)
+
+        with (
+            patch("deerflow.community.tencent_wsa.tools.get_app_config") as get_config,
+            patch("deerflow.community.tencent_wsa.tools.httpx.AsyncClient", return_value=context_manager),
+        ):
+            get_config.return_value.get_tool_config.return_value = _tool_config({"api_key": "test-key"})
+
+            from deerflow.community.tencent_wsa.tools import web_search_tool
+
+            failure = _unavailable(web_search_tool, {"query": "腾讯云"})
+
+        assert (failure.kind, failure.status) == ("unreadable", None)
+
+    def test_malformed_json_is_unreadable(self):
+        http_response = MagicMock()
+        http_response.json.side_effect = json.JSONDecodeError("Expecting value", "doc", 0)
+        _, context_manager = _mock_http_client(http_response)
+
+        with (
+            patch("deerflow.community.tencent_wsa.tools.get_app_config") as get_config,
+            patch("deerflow.community.tencent_wsa.tools.httpx.AsyncClient", return_value=context_manager),
+        ):
+            get_config.return_value.get_tool_config.return_value = _tool_config({"api_key": "test-key"})
+
+            from deerflow.community.tencent_wsa.tools import web_search_tool
+
+            failure = _unavailable(web_search_tool, {"query": "腾讯云"})
+
+        assert (failure.kind, failure.status) == ("unreadable", None)
+
+    def test_a_stray_exception_reads_the_fixed_sentence_through_the_guard(self):
+        """The tool no longer turns an exception it did not expect into text; the guard does."""
+        client, context_manager = _mock_http_client(MagicMock())
+        client.post.side_effect = Exception("boom from private-host.invalid")
+
+        with (
+            patch("deerflow.community.tencent_wsa.tools.get_app_config") as get_config,
+            patch("deerflow.community.tencent_wsa.tools.httpx.AsyncClient", return_value=context_manager),
+        ):
+            get_config.return_value.get_tool_config.return_value = _tool_config({"api_key": "test-key"})
+
+            from deerflow.community.tencent_wsa.tools import web_search_tool
+
+            guarded = guard_search_tool(web_search_tool, "deerflow.community.tencent_wsa.tools:web_search_tool", {})
+            reply = _invoke(guarded, {"query": "腾讯云"})
+
+        assert reply == UNAVAILABLE_MESSAGES["web_search"]
+
+    def test_non_list_pages_is_unreadable(self):
         http_response = MagicMock()
         http_response.json.return_value = _response("not-a-list")
         _, context_manager = _mock_http_client(http_response)
 
         with (
             patch("deerflow.community.tencent_wsa.tools.get_app_config") as get_config,
-            patch("deerflow.community.tencent_wsa.tools.httpx.Client", return_value=context_manager),
+            patch("deerflow.community.tencent_wsa.tools.httpx.AsyncClient", return_value=context_manager),
         ):
             get_config.return_value.get_tool_config.return_value = _tool_config({"api_key": "test-key"})
 
             from deerflow.community.tencent_wsa.tools import web_search_tool
 
-            result = json.loads(web_search_tool.run({"query": "腾讯云"}))
+            failure = _unavailable(web_search_tool, {"query": "腾讯云"})
 
-        assert result == {
-            "error": "Tencent Cloud WSA returned an unexpected response format",
-            "query": "腾讯云",
-            "request_id": "request-123",
-        }
+        assert (failure.kind, failure.status) == ("unreadable", None)
+        assert "request-123" not in str(failure) + repr(failure.args)
 
     @pytest.mark.parametrize("pages", [["junk", 3, None], [12345], [[]], [False], ["not-json"]])
-    def test_pages_without_any_usable_objects_return_format_error(self, pages, caplog):
+    def test_pages_without_any_usable_objects_are_unreadable(self, pages, caplog):
         """A non-empty Pages container holding no usable page is malformed, not an empty search.
 
-        Reporting "No results found" for it would tell the agent the query
+        Reading it as nothing found would tell the agent the query
         legitimately matched nothing, hiding a broken upstream payload.
         """
         http_response = MagicMock()
@@ -277,17 +436,18 @@ class TestTencentWsaSearch:
 
         with (
             patch("deerflow.community.tencent_wsa.tools.get_app_config") as get_config,
-            patch("deerflow.community.tencent_wsa.tools.httpx.Client", return_value=context_manager),
-            caplog.at_level(logging.ERROR),
+            patch("deerflow.community.tencent_wsa.tools.httpx.AsyncClient", return_value=context_manager),
+            caplog.at_level(logging.DEBUG),
         ):
             get_config.return_value.get_tool_config.return_value = _tool_config({"api_key": "test-key"})
 
             from deerflow.community.tencent_wsa.tools import web_search_tool
 
-            result = json.loads(web_search_tool.run({"query": "腾讯云"}))
+            failure = _unavailable(web_search_tool, {"query": "腾讯云"})
 
-        assert result["error"] == "Tencent Cloud WSA returned an unexpected response format"
-        assert any("no usable page objects" in r.getMessage() for r in caplog.records if r.levelno == logging.ERROR)
+        assert (failure.kind, failure.status) == ("unreadable", None)
+        # The skipped entries are debug lines; the one line a failure writes is the guard's.
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
     def test_pages_with_some_usable_objects_keep_them(self):
         """One usable page among malformed entries keeps the existing skip-and-keep behavior."""
@@ -297,13 +457,13 @@ class TestTencentWsaSearch:
 
         with (
             patch("deerflow.community.tencent_wsa.tools.get_app_config") as get_config,
-            patch("deerflow.community.tencent_wsa.tools.httpx.Client", return_value=context_manager),
+            patch("deerflow.community.tencent_wsa.tools.httpx.AsyncClient", return_value=context_manager),
         ):
             get_config.return_value.get_tool_config.return_value = _tool_config({"api_key": "test-key"})
 
             from deerflow.community.tencent_wsa.tools import web_search_tool
 
-            result = json.loads(web_search_tool.run({"query": "腾讯云"}))
+            result = json.loads(_invoke(web_search_tool, {"query": "腾讯云"}))
 
         assert result["total_results"] == 1
         assert result["results"][0]["title"] == "Kept"
@@ -317,15 +477,16 @@ class TestTencentWsaSearch:
 
             with (
                 patch("deerflow.community.tencent_wsa.tools.get_app_config") as get_config,
-                patch("deerflow.community.tencent_wsa.tools.httpx.Client", return_value=context_manager),
+                patch("deerflow.community.tencent_wsa.tools.httpx.AsyncClient", return_value=context_manager),
             ):
                 get_config.return_value.get_tool_config.return_value = _tool_config({"api_key": "test-key"})
 
                 from deerflow.community.tencent_wsa.tools import web_search_tool
 
-                result = json.loads(web_search_tool.run({"query": "腾讯云"}))
+                result = json.loads(_invoke(web_search_tool, {"query": "腾讯云"}))
 
-            assert result == {"error": "No results found", "query": "腾讯云", "request_id": "request-123"}
+            # Nothing found is the search's own answer, with the request id it has on any other answer.
+            assert result == _nothing_found("腾讯云", "request-123")
 
 
 class TestTencentWsaConfiguration:
@@ -368,13 +529,13 @@ class TestTencentWsaConfiguration:
 
         with (
             patch("deerflow.community.tencent_wsa.tools.get_app_config") as get_config,
-            patch("deerflow.community.tencent_wsa.tools.httpx.Client", return_value=context_manager),
+            patch("deerflow.community.tencent_wsa.tools.httpx.AsyncClient", return_value=context_manager),
         ):
             get_config.return_value.get_tool_config.return_value = _tool_config({"api_key": "test-key", "max_results": "²"})
 
             from deerflow.community.tencent_wsa.tools import web_search_tool
 
-            result = json.loads(web_search_tool.run({"query": "腾讯云"}))
+            result = json.loads(_invoke(web_search_tool, {"query": "腾讯云"}))
 
         assert "error" not in result
         assert result["query"] == "腾讯云"

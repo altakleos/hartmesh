@@ -20,6 +20,7 @@ from langgraph.types import Command
 
 from deerflow.community.direct_fetch.client import DEFAULT_TIMEOUT_SECONDS, DirectFetchClient, FetchedPage
 from deerflow.community.direct_fetch.extraction import InProcessExtractor
+from deerflow.community.search_guard import call_limit
 from deerflow.community.web_fetch_outcome import FetchRefusal, describe_refusal, refusal_meta, stamped_result, success_meta
 from deerflow.config import get_app_config
 from deerflow.utils.file_io import await_drained
@@ -77,14 +78,25 @@ def _coerce_bool(value: object, default: bool) -> bool:
     return default
 
 
+#: How long before the call's own limit the site's deadline falls, so that a
+#: site that does not answer is reported as that site, not as the fetch failing.
+SITE_DEADLINE_MARGIN_SECONDS = 0.5
+
+
 def _client_from_config(app_config: Any) -> DirectFetchClient:
     timeout = DEFAULT_TIMEOUT_SECONDS
     trust_env = True
+    extra: dict[str, Any] = {}
     config = app_config.get_tool_config("web_fetch")
     if config is not None:
         extra = config.model_extra or {}
         timeout = _coerce_timeout(extra.get("timeout"), timeout)
         trust_env = _coerce_bool(extra.get("trust_env"), trust_env)
+    # The entry's ``timeout`` is also the whole call's limit, which tool
+    # assembly enforces from the moment the call starts: the site's deadline
+    # has to fall inside it to be the one that is reported.
+    limit = call_limit("web_fetch", extra)
+    timeout = min(timeout, max(limit - SITE_DEADLINE_MARGIN_SECONDS, limit / 2))
     return DirectFetchClient(timeout_seconds=timeout, trust_env=trust_env)
 
 

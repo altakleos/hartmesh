@@ -93,7 +93,7 @@ async def image_search_tool(
     - Before generating fashion/clothing: search for style and detail references
 
     The returned image URLs can be used as reference images in image generation to significantly improve quality.
-    An error other than "No images found" means the search failed, not that the query has no matching images.
+    An empty "results" list means the search ran and found no usable image; an error means the search failed.
 
     Args:
         query: Search keywords describing the images you want to find. Be specific for better results (e.g., "Japanese woman street photography 1990s" instead of just "woman").
@@ -133,7 +133,7 @@ async def image_search_tool(
         return json.dumps({"error": f"DuckDuckGo image search failed: {type(exc).__name__}: {exc}", "query": query}, ensure_ascii=False)
 
     if not results:
-        return json.dumps({"error": "No images found", "query": query}, ensure_ascii=False)
+        return json.dumps({"query": query, "total_results": 0, "results": []}, ensure_ascii=False)
 
     normalized_results = []
     for row in results:
@@ -154,7 +154,9 @@ async def image_search_tool(
         )
 
     if not normalized_results:
-        return json.dumps({"error": "No safe image URLs found", "query": query}, ensure_ascii=False)
+        # Nothing usable is nothing found, not a failure: the search guard
+        # reads a reply with an ``error`` key as a failure.
+        return json.dumps({"query": query, "total_results": 0, "results": []}, ensure_ascii=False)
 
     output = {
         "query": query,

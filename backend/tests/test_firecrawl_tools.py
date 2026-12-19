@@ -9,7 +9,14 @@ import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
+import httpx
 import pytest
+from firecrawl.v2.utils.error_handler import BadRequestError, FirecrawlError, InternalServerError, PaymentRequiredError, RateLimitError, RequestTimeoutError, UnauthorizedError, WebsiteNotSupportedError
+
+from deerflow.community.search_guard import SearchUnavailable
+from deerflow.community.web_fetch_outcome import FetchRefusal, describe_refusal
+
+_COMPANY_TEXT = "company-wrote-this"
 
 
 @pytest.fixture
@@ -225,9 +232,12 @@ class TestPerCallClientTeardown:
 
         from deerflow.community.firecrawl.tools import web_search_tool
 
-        result = await web_search_tool.ainvoke({"query": "test query"})
+        with pytest.raises(SearchUnavailable) as caught:
+            await web_search_tool.ainvoke({"query": "test query"})
 
-        assert result == "Error: search failed"
+        # An exception with no status says only that the company failed; its text is not kept.
+        assert (caught.value.kind, caught.value.status) == ("server", None)
+        assert "search failed" not in f"{caught.value!r}"
         client._v2_client.async_http_client.close.assert_awaited_once()
 
     @patch("deerflow.community.firecrawl.tools.AsyncFirecrawlApp")
@@ -242,9 +252,11 @@ class TestPerCallClientTeardown:
 
         from deerflow.community.firecrawl.tools import web_fetch_tool
 
-        result = await web_fetch_tool.ainvoke({"url": "https://example.com"})
+        with pytest.raises(SearchUnavailable) as caught:
+            await web_fetch_tool.ainvoke({"url": "https://example.com"})
 
-        assert result == "Error: scrape failed"
+        assert (caught.value.kind, caught.value.status) == ("server", None)
+        assert "scrape failed" not in f"{caught.value!r}"
         client._v2_client.async_http_client.close.assert_awaited_once()
 
     @patch("deerflow.community.firecrawl.tools.AsyncFirecrawlApp")
@@ -260,11 +272,14 @@ class TestPerCallClientTeardown:
         from deerflow.community.firecrawl.tools import web_fetch_tool
 
         with caplog.at_level(logging.WARNING, logger="deerflow.community.firecrawl.tools"):
-            result = await web_fetch_tool.ainvoke({"url": "https://example.com"})
+            with pytest.raises(SearchUnavailable) as caught:
+                await web_fetch_tool.ainvoke({"url": "https://example.com"})
 
-        assert result == "Error: scrape failed"
+        assert caught.value.kind == "server"
         client._v2_client.async_http_client.close.assert_awaited_once()
-        assert "Failed to close the Firecrawl async HTTP pool" in caplog.text
+        # The teardown failure is named by its class; the exception's own text is not written.
+        assert "Failed to close the Firecrawl async HTTP pool (RuntimeError)" in caplog.text
+        assert "close failed" not in caplog.text
 
     @pytest.mark.anyio
     async def test_teardown_reports_a_pool_without_close(self, caplog):
@@ -442,9 +457,11 @@ class TestFirecrawlBackendIsolation:
 
         from deerflow.community.firecrawl.tools import web_fetch_tool
 
-        result = await web_fetch_tool.ainvoke({"url": "https://example.com"})
+        # The entry is at fault, not the page: no text of the screen reaches the AI, and the SDK is never built.
+        with pytest.raises(SearchUnavailable) as caught:
+            await web_fetch_tool.ainvoke({"url": "https://example.com"})
 
-        assert "network_isolation_confirmed" in result
+        assert (caught.value.kind, caught.value.status) == ("misconfigured", "base_url/network_isolation_confirmed")
         mock_firecrawl_cls.assert_not_called()
 
     @patch("deerflow.community.firecrawl.tools.AsyncFirecrawlApp")
@@ -485,6 +502,132 @@ class TestFirecrawlBackendIsolation:
         result = await web_fetch_tool.ainvoke({"url": "https://example.com"})
 
         assert result == "# T\n\nok"
+
+
+def _failure(error_type, status=None):
+    return error_type(_COMPANY_TEXT, status)
+
+
+# What the SDK raises for the company failing, and what the tools make of it: by the
+# status it carries or its class, never its text.
+_COMPANY_FAILURES = [
+    pytest.param(_failure(BadRequestError, 400), "server", 400, id="bad-request"),
+    pytest.param(_failure(UnauthorizedError, 401), "refused", 401, id="unauthorized"),
+    pytest.param(_failure(PaymentRequiredError, 402), "limit", 402, id="payment-required"),
+    pytest.param(_failure(RequestTimeoutError, 408), "no_answer", 408, id="timeout"),
+    pytest.param(_failure(RateLimitError, 429), "limit", 429, id="rate-limit"),
+    pytest.param(_failure(InternalServerError, 500), "server", 500, id="server-error"),
+    pytest.param(_failure(FirecrawlError, 502), "server", 502, id="bad-gateway"),
+    # ``success: false`` on a 200 reaches the tool as an error whose status is below 400, or as a bare Exception: no status is kept.
+    pytest.param(_failure(FirecrawlError, 200), "server", None, id="success-false-on-200"),
+    pytest.param(Exception(_COMPANY_TEXT), "server", None, id="bare-exception"),
+    pytest.param(httpx.ConnectError(_COMPANY_TEXT), "no_answer", None, id="connect-error"),
+    pytest.param(httpx.ReadTimeout(_COMPANY_TEXT), "no_answer", None, id="read-timeout"),
+    pytest.param(json.JSONDecodeError(_COMPANY_TEXT, "<html>", 0), "unreadable", None, id="not-json"),
+    pytest.param(AttributeError(_COMPANY_TEXT), "unreadable", None, id="body-not-an-object"),
+]
+
+
+class TestFirecrawlFailures:
+    """The company failing is ``SearchUnavailable``; nothing it wrote travels with it."""
+
+    @staticmethod
+    def _client(mock_firecrawl_cls, method, error):
+        client = mock_firecrawl_cls.return_value
+        setattr(client, method, AsyncMock(side_effect=error))
+        client._v2_client.async_http_client.close = AsyncMock()
+        return client
+
+    @staticmethod
+    def _assert_unavailable(caught, kind, status):
+        error = caught.value
+        assert (error.kind, error.status) == (kind, status)
+        assert error.__cause__ is None and (error.__context__ is None or error.__suppress_context__), "the SDK's exception travels on"
+        assert _COMPANY_TEXT not in f"{error!r} {error}"
+
+    @patch("deerflow.community.firecrawl.tools.AsyncFirecrawlApp")
+    @patch("deerflow.community.firecrawl.tools.get_app_config")
+    @pytest.mark.parametrize(("error", "kind", "status"), _COMPANY_FAILURES)
+    @pytest.mark.anyio
+    async def test_search_failure_is_unavailable(self, mock_get_app_config, mock_firecrawl_cls, error, kind, status, caplog):
+        mock_get_app_config.return_value.get_tool_config.return_value = None
+        client = self._client(mock_firecrawl_cls, "search", error)
+
+        from deerflow.community.firecrawl.tools import web_search_tool
+
+        with pytest.raises(SearchUnavailable) as caught:
+            await web_search_tool.ainvoke({"query": "test query"})
+
+        self._assert_unavailable(caught, kind, status)
+        client._v2_client.async_http_client.close.assert_awaited_once()
+        assert _COMPANY_TEXT not in caplog.text and "test query" not in caplog.text
+
+    @patch("deerflow.community.firecrawl.tools.AsyncFirecrawlApp")
+    @patch("deerflow.community.firecrawl.tools.get_app_config")
+    @pytest.mark.usefixtures("public_dns")
+    @pytest.mark.parametrize(("error", "kind", "status"), _COMPANY_FAILURES)
+    @pytest.mark.anyio
+    async def test_fetch_failure_is_unavailable(self, mock_get_app_config, mock_firecrawl_cls, error, kind, status, caplog):
+        mock_get_app_config.return_value.get_tool_config.return_value = None
+        client = self._client(mock_firecrawl_cls, "scrape", error)
+
+        from deerflow.community.firecrawl.tools import web_fetch_tool
+
+        with pytest.raises(SearchUnavailable) as caught:
+            await web_fetch_tool.ainvoke({"url": "https://example.com/page"})
+
+        self._assert_unavailable(caught, kind, status)
+        client._v2_client.async_http_client.close.assert_awaited_once()
+        assert _COMPANY_TEXT not in caplog.text
+
+    @patch("deerflow.community.firecrawl.tools.AsyncFirecrawlApp")
+    @patch("deerflow.community.firecrawl.tools.get_app_config")
+    @pytest.mark.usefixtures("public_dns")
+    @pytest.mark.anyio
+    async def test_fetch_of_a_site_firecrawl_will_not_scrape_is_that_pages_failure(self, mock_get_app_config, mock_firecrawl_cls):
+        # 403 on a scrape is the SDK's WebsiteNotSupportedError: the site refuses, not the account.
+        mock_get_app_config.return_value.get_tool_config.return_value = None
+        client = self._client(mock_firecrawl_cls, "scrape", _failure(WebsiteNotSupportedError, 403))
+
+        from deerflow.community.firecrawl.tools import web_fetch_tool
+
+        result = await web_fetch_tool.ainvoke({"url": "https://example.com/page"})
+
+        assert result == describe_refusal("https://example.com/page", FetchRefusal("origin", "permission", "this site refuses automated readers"))
+        assert _COMPANY_TEXT not in result
+        client._v2_client.async_http_client.close.assert_awaited_once()
+
+    @patch("deerflow.community.firecrawl.tools.AsyncFirecrawlApp")
+    @patch("deerflow.community.firecrawl.tools.get_app_config")
+    @pytest.mark.usefixtures("public_dns")
+    @pytest.mark.parametrize("markdown", ["", None])
+    @pytest.mark.anyio
+    async def test_fetch_of_a_page_with_no_text_is_that_pages_failure(self, mock_get_app_config, mock_firecrawl_cls, markdown):
+        mock_get_app_config.return_value.get_tool_config.return_value = None
+        mock_firecrawl_cls.return_value.scrape = AsyncMock(return_value=MagicMock(markdown=markdown, metadata=None))
+        mock_firecrawl_cls.return_value._v2_client.async_http_client.close = AsyncMock()
+
+        from deerflow.community.firecrawl.tools import web_fetch_tool
+
+        result = await web_fetch_tool.ainvoke({"url": "https://example.com/page"})
+
+        assert result == describe_refusal("https://example.com/page", FetchRefusal("origin", "unsupported", "the page had no readable text"))
+
+    @patch("deerflow.community.firecrawl.tools.get_app_config")
+    @pytest.mark.parametrize(("tool_name", "arguments"), [("web_search_tool", {"query": "test query"}), ("web_fetch_tool", {"url": "https://example.com/page"})])
+    @pytest.mark.usefixtures("public_dns")
+    @pytest.mark.anyio
+    async def test_a_missing_key_for_the_cloud_is_a_misconfigured_entry(self, mock_get_app_config, tool_name, arguments, monkeypatch):
+        # The real SDK refuses its own cloud endpoint without a key when it is built.
+        mock_get_app_config.return_value.get_tool_config.return_value = None
+        monkeypatch.delenv("FIRECRAWL_API_KEY", raising=False)
+
+        from deerflow.community.firecrawl import tools
+
+        with pytest.raises(SearchUnavailable) as caught:
+            await getattr(tools, tool_name).ainvoke(arguments)
+
+        self._assert_unavailable(caught, "misconfigured", "api_key")
 
 
 # `None` is itself a configured value (`max_results:` with nothing after it in YAML), so an absent key

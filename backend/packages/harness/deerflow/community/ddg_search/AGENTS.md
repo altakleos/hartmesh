@@ -2,17 +2,19 @@
 
 Shared provider rules are in the [community guide](../AGENTS.md).
 
-- **A search that matched nothing differs from a search that never ran.** Keep
-  three states distinct: `_search_text` failures return a structured error;
-  without domain filters, an empty upstream result returns `No results found`;
-  with either domain filter enabled, an empty upstream result or a fully
-  filtered result set returns a successful empty envelope. The exact SDK
-  "No results found." sentinel becomes an empty list inside `_search_text`;
+- **A search that matched nothing differs from a search that never ran.**
+  `_search_text` failures return a structured error; an empty upstream result,
+  or a result set the domain filters empty, returns the successful empty
+  envelope (`total_results: 0`, `results: []`), never an `error` key. The exact
+  SDK "No results found." sentinel becomes an empty list inside `_search_text`;
   rate limits, timeouts, blocked HTML, other SDK errors and a missing `ddgs`
   package remain errors.
-- **Keep the exception type and message in the error text.** The tool-result
-  classifier reads them. An outage reported as "No results found" tells the model
-  to rewrite the query, when the right recovery is a retry or a config fix.
+- **Keep the exception type and message in the error text.** It is DDG's own
+  reply, and DDG's own log line carries it. DDG is not converted to
+  `SearchUnavailable`: the search guard in front of the tool shows the AI its fixed
+  unavailable sentence for any reply with an `error` key, so neither the model nor
+  the tool-result classifier reads this text. Nothing found must therefore stay
+  the empty envelope, which passes.
 - **Client construction stays inside the same `try`**, so a proxy or setup
   failure returns the same structured error.
 - **SDK and client error tests replace `sys.modules["ddgs"]` with a fake SDK**

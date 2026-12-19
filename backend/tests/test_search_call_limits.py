@@ -1,0 +1,141 @@
+"""How long one search or page read may take, and the entry field that changes it.
+
+Every configured ``web_search``, ``image_search`` and ``web_fetch`` runs under
+a limit: the entry's ``timeout`` when it has one, otherwise 20 seconds for a
+search (retries included) and 60 for a page read. A ``timeout`` outside 1 to
+120 seconds stops the configuration from loading, so the Gateway does not start
+on it, and the error names the field and the rule but never the entry, which
+holds the key.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+
+import pytest
+import yaml
+from langchain_core.tools import StructuredTool
+from pydantic import ValidationError
+
+from deerflow.community.search_guard import FETCH_UNAVAILABLE_MESSAGE, SEARCH_UNAVAILABLE_MESSAGE, call_limit, guard_search_tool
+from deerflow.config.app_config import AppConfig
+from deerflow.config.tool_config import ToolConfig
+
+pytestmark = pytest.mark.anyio
+
+KEY = "standin-key-tail-9f3e"
+
+
+def test_a_search_may_take_twenty_seconds_and_a_page_read_sixty():
+    assert call_limit("web_search", {}) == 20
+    assert call_limit("image_search", {}) == 20
+    assert call_limit("web_fetch", {}) == 60
+
+
+def test_an_entry_s_own_timeout_is_its_limit():
+    assert call_limit("web_search", {"timeout": 5}) == 5
+    assert call_limit("web_fetch", {"timeout": 90}) == 90
+    assert call_limit("image_search", {"timeout": 1}) == 1
+
+
+BAD = [0, 0.5, 121, -3, "soon", True, None, float("nan"), float("inf"), [5]]
+
+
+@pytest.mark.parametrize("value", BAD, ids=repr)
+@pytest.mark.parametrize("name", ["web_search", "image_search", "web_fetch"])
+def test_a_bad_timeout_stops_the_configuration_naming_the_field(tmp_path, monkeypatch, name, value):
+    monkeypatch.setenv("STANDIN_SEARCH_KEY", KEY)
+    path = tmp_path / "config.yaml"
+    entry = {"name": name, "group": "web", "use": "deerflow.community.serper.tools:web_search_tool", "api_key": "$STANDIN_SEARCH_KEY", "timeout": value}
+    path.write_text(yaml.safe_dump({"sandbox": {"use": "test"}, "tools": [entry]}, allow_unicode=True), encoding="utf-8")
+
+    with pytest.raises(ValidationError) as caught:
+        AppConfig.from_file(str(path))
+
+    assert caught.value.errors()[0]["loc"][:2] == ("tools", 0)
+    assert "timeout must be" in str(caught.value)
+    assert KEY[-6:] not in str(caught.value), "the entry holds the key"
+    assert KEY[-6:] not in repr(caught.value.errors(include_input=False))
+
+
+def test_an_entry_checked_alone_does_not_print_its_key():
+    with pytest.raises(ValidationError) as caught:
+        ToolConfig(name="web_search", group="web", use="x:y", api_key=KEY, timeout=0)
+    assert "timeout must be from 1 to 120 seconds" in str(caught.value)
+    assert KEY[-6:] not in str(caught.value)
+
+
+@pytest.mark.parametrize("value", [1, 7.5, 120, "30"], ids=repr)
+def test_a_timeout_in_range_loads(value):
+    assert ToolConfig(name="web_search", group="web", use="x:y", timeout=value).model_extra["timeout"] == value
+
+
+def test_other_tools_keep_their_own_timeout_meaning():
+    # Only the three guarded tools read ``timeout`` as a call limit.
+    assert ToolConfig(name="bash", group="sandbox", use="x:y", timeout=600).model_extra["timeout"] == 600
+
+
+def _slow(name: str, seconds: float) -> StructuredTool:
+    async def run(query: str = "", url: str = "") -> str:
+        await asyncio.sleep(seconds)
+        return "# A page\n\nIt was read." if name == "web_fetch" else json.dumps([{"title": "T", "url": "https://example.org/t"}])
+
+    return StructuredTool.from_function(coroutine=run, name=name, description="standin")
+
+
+async def test_a_slow_page_within_its_limit_is_still_read():
+    guarded = guard_search_tool(_slow("web_fetch", 1.2), "tests.standin:web_fetch_tool", {"timeout": 3})
+    assert await guarded.ainvoke({"url": "https://example.org/slow"}) == "# A page\n\nIt was read."
+
+
+async def test_a_search_past_its_entry_s_limit_ends_there():
+    guarded = guard_search_tool(_slow("web_search", 10), "tests.standin:web_search_tool", {"timeout": 1})
+    started = time.monotonic()
+    assert await guarded.ainvoke({"query": "q"}) == SEARCH_UNAVAILABLE_MESSAGE
+    assert time.monotonic() - started < 2.5
+
+
+async def test_a_page_read_past_its_limit_says_so():
+    guarded = guard_search_tool(_slow("web_fetch", 10), "tests.standin:web_fetch_tool", {"timeout": 1})
+    assert await guarded.ainvoke({"url": "https://example.org/slow"}) == FETCH_UNAVAILABLE_MESSAGE
+
+
+@pytest.mark.parametrize("timeout", [1, 2])
+async def test_the_default_fetch_still_names_a_slow_site(monkeypatch, timeout):
+    """The default fetch's own deadline is the site's; it answers inside the call's limit.
+
+    With an entry ``timeout`` both the call and the site have one, and the
+    site's must fire first: the slow party is the site, not the fetch service.
+    """
+    import ipaddress
+    from types import SimpleNamespace
+
+    import httpx
+
+    from deerflow.community.direct_fetch import tools as direct_tools
+    from deerflow.config.tool_config import ToolConfig as Entry
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(30)
+        return httpx.Response(200, text="late", request=request)
+
+    async def public(hostname: str):
+        return [ipaddress.ip_address("93.184.216.34")]
+
+    real_client = direct_tools.DirectFetchClient
+
+    def client(**kwargs):
+        return real_client(resolver=public, transport=httpx.MockTransport(slow), **kwargs)
+
+    entry = Entry(name="web_fetch", group="web", use="deerflow.community.direct_fetch.tools:web_fetch_tool", timeout=timeout)
+    monkeypatch.setattr(direct_tools, "DirectFetchClient", client)
+    monkeypatch.setattr(direct_tools, "get_app_config", lambda: SimpleNamespace(get_tool_config=lambda name: entry if name == "web_fetch" else None))
+    guarded = guard_search_tool(direct_tools.web_fetch_tool, entry.use, entry.model_extra)
+
+    started = time.monotonic()
+    outcome = await guarded.ainvoke({"args": {"url": "https://example.org/slow"}, "name": "web_fetch", "type": "tool_call", "id": "call-slow"})
+    content = outcome.update["messages"][0].content if hasattr(outcome, "update") else outcome.content
+    assert "did not answer in time" in str(content), content
+    assert time.monotonic() - started < timeout

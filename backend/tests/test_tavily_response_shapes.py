@@ -2,7 +2,8 @@
 
 These cases drive the real tools and the real AsyncTavilyClient through an offline
 HTTPX MockTransport, so each one exercises the response-decoding path rather than a
-mocked normalizer.
+mocked normalizer. A reply that cannot be read is ``SearchUnavailable("unreadable")``:
+the tool logs nothing itself and nothing of the payload travels with the exception.
 """
 
 import json
@@ -14,10 +15,14 @@ import httpx
 import pytest
 from tavily import AsyncTavilyClient
 
+from deerflow.community.search_guard import SearchUnavailable
+from deerflow.community.web_fetch_outcome import FetchRefusal, describe_refusal
+
 _LOGGER_NAME = "deerflow.community.tavily.tools"
-_FORMAT_ERROR = "Tavily returned an unexpected response format"
 _SEARCH_QUERY = "docs search"
 _FETCH_URL = "https://example.com/docs"
+_PAGE_UNREADABLE = describe_refusal(_FETCH_URL, FetchRefusal("origin", "unknown", "the page could not be read"))
+_PAGE_EMPTY = describe_refusal(_FETCH_URL, FetchRefusal("origin", "unsupported", "the page had no readable text"))
 
 
 @pytest.fixture(autouse=True)
@@ -28,21 +33,23 @@ def app_config(monkeypatch):
     monkeypatch.setattr(tools, "get_app_config", lambda: config)
 
 
-def _transport(payload, status_code=200):
+def _transport(payload, status_code=200, error=None):
     requests = []
 
     def respond(request):
         requests.append(request)
+        if error is not None:
+            raise error
         content = payload if isinstance(payload, str) else json.dumps(payload)
         return httpx.Response(status_code, content=content.encode("utf-8"), headers={"Content-Type": "application/json"})
 
     return httpx.MockTransport(respond), requests
 
 
-async def _invoke(monkeypatch, tool, arguments, payload, status_code=200):
+async def _invoke(monkeypatch, tool, arguments, payload, status_code=200, error=None):
     from deerflow.community.tavily import tools
 
-    transport, requests = _transport(payload, status_code)
+    transport, requests = _transport(payload, status_code, error)
     http_client = httpx.AsyncClient(transport=transport, base_url="https://api.tavily.test")
     client = AsyncTavilyClient(api_key="synthetic-test-key", client=http_client)
     monkeypatch.setattr(tools, "_get_tavily_client", lambda *args, **kwargs: client)
@@ -53,20 +60,20 @@ async def _invoke(monkeypatch, tool, arguments, payload, status_code=200):
     return result, requests
 
 
-async def _invoke_search(monkeypatch, payload, status_code=200):
+async def _invoke_search(monkeypatch, payload, status_code=200, error=None):
     from deerflow.community.tavily.tools import web_search_tool
 
-    return await _invoke(monkeypatch, web_search_tool, {"query": _SEARCH_QUERY}, payload, status_code)
+    return await _invoke(monkeypatch, web_search_tool, {"query": _SEARCH_QUERY}, payload, status_code, error)
 
 
-async def _invoke_fetch(monkeypatch, payload, status_code=200):
+async def _invoke_fetch(monkeypatch, payload, status_code=200, error=None):
     from deerflow.community.tavily.tools import web_fetch_tool
 
-    return await _invoke(monkeypatch, web_fetch_tool, {"url": _FETCH_URL}, payload, status_code)
+    return await _invoke(monkeypatch, web_fetch_tool, {"url": _FETCH_URL}, payload, status_code, error)
 
 
 async def _invoke_with_stubbed_client(monkeypatch, tool_name, method, payload, arguments):
-    """Exercise a top-level shape the real SDK cannot return (it indexes the parsed body)."""
+    """Exercise a top-level shape the real SDK cannot return (it indexes the parsed body, which fails inside it)."""
     from deerflow.community.tavily import tools
 
     client = MagicMock(spec=AsyncTavilyClient)
@@ -86,34 +93,41 @@ def _assert_no_payload_values_leaked(caplog):
     assert "example.com" not in caplog.text
 
 
+async def _assert_unreadable(call, caplog):
+    """The call fails as ``SearchUnavailable("unreadable")``, carrying nothing the reply held, and logs nothing itself."""
+    with pytest.raises(SearchUnavailable) as caught:
+        await call
+    error = caught.value
+    assert (error.kind, error.status) == ("unreadable", None)
+    assert error.__cause__ is None and (error.__context__ is None or error.__suppress_context__), "the SDK's exception travels on"
+    assert "provider-private-payload" not in str(error)
+    assert _error_logs(caplog) == []
+    _assert_no_payload_values_leaked(caplog)
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize("payload", [None, ["provider-private-payload"], "provider-private-payload"])
-async def test_search_non_object_payload_returns_format_error(monkeypatch, payload, caplog):
-    result = await _invoke_with_stubbed_client(monkeypatch, "web_search", "search", payload, {"query": _SEARCH_QUERY})
+async def test_search_non_object_payload_is_unreadable(monkeypatch, payload, caplog):
+    await _assert_unreadable(_invoke_with_stubbed_client(monkeypatch, "web_search", "search", payload, {"query": _SEARCH_QUERY}), caplog)
 
-    assert json.loads(result) == {"error": _FORMAT_ERROR, "query": _SEARCH_QUERY}
-    assert _error_logs(caplog) == [f"Tavily returned unexpected payload type: {type(payload).__name__}"]
-    _assert_no_payload_values_leaked(caplog)
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("body", ['["provider-private-payload"]', '"provider-private-payload"', "null", "<html>provider-private-payload</html>", ""])
+async def test_search_body_the_sdk_cannot_read_is_unreadable(monkeypatch, body, caplog):
+    # The real SDK indexes the parsed body, so a JSON non-object raises from inside it; a body that is not JSON fails in ``.json()``.
+    await _assert_unreadable(_invoke_search(monkeypatch, body), caplog)
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("results", [False, 0, "", "provider-private-payload", {}, {"0": "provider-private-payload"}])
-async def test_search_malformed_results_container_returns_format_error(monkeypatch, results, caplog):
-    result, _ = await _invoke_search(monkeypatch, {"results": results})
-
-    assert json.loads(result) == {"error": _FORMAT_ERROR, "query": _SEARCH_QUERY}
-    assert _error_logs(caplog) == [f"Tavily returned unexpected 'results' payload type: {type(results).__name__}"]
-    _assert_no_payload_values_leaked(caplog)
+async def test_search_malformed_results_container_is_unreadable(monkeypatch, results, caplog):
+    await _assert_unreadable(_invoke_search(monkeypatch, {"results": results}), caplog)
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("results", [[None], [False, 0, "provider-private-payload", []]])
-async def test_search_all_malformed_entries_return_format_error(monkeypatch, results, caplog):
-    result, _ = await _invoke_search(monkeypatch, {"results": results})
-
-    assert json.loads(result) == {"error": _FORMAT_ERROR, "query": _SEARCH_QUERY}
-    assert _error_logs(caplog) == ["Tavily returned 'results' with no usable result objects"]
-    _assert_no_payload_values_leaked(caplog)
+async def test_search_all_malformed_entries_are_unreadable(monkeypatch, results, caplog):
+    await _assert_unreadable(_invoke_search(monkeypatch, {"results": results}), caplog)
 
 
 @pytest.mark.anyio
@@ -178,50 +192,51 @@ async def test_search_valid_payload_keeps_existing_normalization(monkeypatch, ca
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("payload", [None, ["provider-private-payload"], "provider-private-payload"])
-async def test_fetch_non_object_payload_returns_format_error(monkeypatch, payload, caplog):
-    result = await _invoke_with_stubbed_client(monkeypatch, "web_fetch", "extract", payload, {"url": _FETCH_URL})
+async def test_fetch_non_object_payload_is_unreadable(monkeypatch, payload, caplog):
+    await _assert_unreadable(_invoke_with_stubbed_client(monkeypatch, "web_fetch", "extract", payload, {"url": _FETCH_URL}), caplog)
 
-    assert result == "Error: Tavily returned an unexpected response format"
-    assert _error_logs(caplog) == [f"Tavily returned unexpected payload type: {type(payload).__name__}"]
-    _assert_no_payload_values_leaked(caplog)
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("body", ['["provider-private-payload"]', "<html>provider-private-payload</html>"])
+async def test_fetch_body_the_sdk_cannot_read_is_unreadable(monkeypatch, body, caplog):
+    await _assert_unreadable(_invoke_fetch(monkeypatch, body), caplog)
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("failed", [False, 0, "", "provider-private-payload", {"0": "provider-private-payload"}])
-async def test_fetch_malformed_failed_results_container_returns_format_error(monkeypatch, failed, caplog):
-    result, _ = await _invoke_fetch(monkeypatch, {"failed_results": failed})
-
-    assert result == "Error: Tavily returned an unexpected response format"
-    assert _error_logs(caplog) == [f"Tavily returned unexpected 'failed_results' payload type: {type(failed).__name__}"]
-    _assert_no_payload_values_leaked(caplog)
+async def test_fetch_malformed_failed_results_container_is_unreadable(monkeypatch, failed, caplog):
+    await _assert_unreadable(_invoke_fetch(monkeypatch, {"failed_results": failed}), caplog)
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("failed", [[None], [False, "provider-private-payload"]])
-async def test_fetch_failed_results_without_objects_returns_format_error(monkeypatch, failed, caplog):
-    result, _ = await _invoke_fetch(monkeypatch, {"failed_results": failed})
-
-    assert result == "Error: Tavily returned an unexpected response format"
-    assert _error_logs(caplog) == ["Tavily returned 'failed_results' with no usable result objects"]
-    _assert_no_payload_values_leaked(caplog)
+async def test_fetch_failed_results_without_objects_is_unreadable(monkeypatch, failed, caplog):
+    await _assert_unreadable(_invoke_fetch(monkeypatch, {"failed_results": failed}), caplog)
 
 
 @pytest.mark.anyio
-async def test_fetch_failed_result_without_error_returns_generic_error(monkeypatch, caplog):
-    result, _ = await _invoke_fetch(monkeypatch, {"failed_results": [{"url": _FETCH_URL}]})
+@pytest.mark.parametrize("entry", [{"url": _FETCH_URL}, {"url": _FETCH_URL, "error": "provider-private-payload"}], ids=["without-reason", "with-reason"])
+async def test_fetch_failed_result_is_the_pages_failure_in_fixed_words(monkeypatch, entry, caplog):
+    result, _ = await _invoke_fetch(monkeypatch, {"failed_results": [entry]})
 
-    assert result == "Error: Extraction failed"
+    assert result == _PAGE_UNREADABLE
+    assert "provider-private-payload" not in result
+    assert _error_logs(caplog) == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("payload", [{"results": [], "failed_results": []}, {}, {"results": None}], ids=["empty", "missing", "null"])
+async def test_fetch_without_results_is_the_pages_failure_in_fixed_words(monkeypatch, payload, caplog):
+    result, _ = await _invoke_fetch(monkeypatch, payload)
+
+    assert result == _PAGE_EMPTY
     assert _error_logs(caplog) == []
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("results", [False, {}, "provider-private-payload", [None], [False, 0]])
-async def test_fetch_malformed_results_returns_format_error(monkeypatch, results, caplog):
-    result, _ = await _invoke_fetch(monkeypatch, {"failed_results": [], "results": results})
-
-    assert result == "Error: Tavily returned an unexpected response format"
-    assert len(_error_logs(caplog)) == 1
-    _assert_no_payload_values_leaked(caplog)
+async def test_fetch_malformed_results_is_unreadable(monkeypatch, results, caplog):
+    await _assert_unreadable(_invoke_fetch(monkeypatch, {"failed_results": [], "results": results}), caplog)
 
 
 @pytest.mark.anyio
@@ -229,7 +244,7 @@ async def test_fetch_malformed_results_returns_format_error(monkeypatch, results
     ("container", "first", "second", "expected"),
     [
         ("results", {"title": "First", "raw_content": "First content."}, {"title": "Second", "raw_content": "Second content."}, "# First\n\nFirst content."),
-        ("failed_results", {"error": "First failure"}, {"error": "Second failure"}, "Error: First failure"),
+        ("failed_results", {"error": "First failure"}, {"error": "Second failure"}, _PAGE_UNREADABLE),
     ],
 )
 async def test_fetch_mixed_entries_use_first_object_in_order(monkeypatch, container, first, second, expected, caplog):
@@ -238,6 +253,7 @@ async def test_fetch_mixed_entries_use_first_object_in_order(monkeypatch, contai
     result, requests = await _invoke_fetch(monkeypatch, payload)
 
     assert result == expected
+    assert "First failure" not in result and "Second failure" not in result
     assert len(requests) == 1
     assert _error_logs(caplog) == []
 
@@ -295,3 +311,75 @@ async def test_fetch_delegates_public_target_unchanged_without_dns(monkeypatch):
     assert output == "# Report\n\nBody"
     assert [json.loads(req.content)["urls"] for req in requests] == [[target]]
     lookup.assert_not_called()
+
+
+# Tavily's own failures. The SDK raises one ForbiddenError for 403, 432 and 433 and
+# carries the status nowhere, so the tool reads it off the reply to tell a refusal
+# from a reached limit; the company's text must travel nowhere.
+_COMPANY_FAILURES = [
+    pytest.param(400, "server", 400, id="bad-request"),
+    pytest.param(401, "refused", 401, id="invalid-key"),
+    pytest.param(403, "refused", 403, id="forbidden"),
+    pytest.param(429, "limit", 429, id="usage-limit"),
+    pytest.param(432, "limit", 432, id="plan-limit"),
+    pytest.param(433, "limit", 433, id="pay-as-you-go-limit"),
+    pytest.param(500, "server", 500, id="server-error"),
+    pytest.param(503, "server", 503, id="unavailable"),
+]
+_TOOLS = pytest.mark.parametrize("invoke", [_invoke_search, _invoke_fetch], ids=["web_search", "web_fetch"])
+
+
+async def _assert_company_failure(call, kind, status, caplog):
+    with pytest.raises(SearchUnavailable) as caught:
+        await call
+    error = caught.value
+    assert (error.kind, error.status) == (kind, status)
+    assert error.__cause__ is None and (error.__context__ is None or error.__suppress_context__), "the SDK's exception travels on"
+    assert "provider-private-payload" not in f"{error!r} {error}"
+    assert _error_logs(caplog) == []
+    _assert_no_payload_values_leaked(caplog)
+
+
+@pytest.mark.anyio
+@_TOOLS
+@pytest.mark.parametrize(("status_code", "kind", "status"), _COMPANY_FAILURES)
+async def test_a_failing_reply_is_unavailable_by_its_status(monkeypatch, invoke, status_code, kind, status, caplog):
+    body = {"detail": {"error": "provider-private-payload"}}
+
+    await _assert_company_failure(invoke(monkeypatch, body, status_code), kind, status, caplog)
+
+
+@pytest.mark.anyio
+@_TOOLS
+@pytest.mark.parametrize("error", [httpx.ConnectError("provider-private-payload"), httpx.ReadTimeout("provider-private-payload"), httpx.RemoteProtocolError("provider-private-payload")], ids=lambda error: type(error).__name__)
+async def test_a_request_that_gets_no_reply_is_no_answer(monkeypatch, invoke, error, caplog):
+    await _assert_company_failure(invoke(monkeypatch, {}, error=error), "no_answer", None, caplog)
+
+
+_TOOL_CALLS = pytest.mark.parametrize(("tool_name", "arguments"), [("web_search_tool", {"query": _SEARCH_QUERY}), ("web_fetch_tool", {"url": _FETCH_URL})], ids=["web_search", "web_fetch"])
+
+
+@pytest.mark.anyio
+@_TOOL_CALLS
+async def test_a_forbidden_reply_without_a_recorded_status_is_refused(monkeypatch, tool_name, arguments, caplog):
+    # A client double has no HTTP client to watch: the class alone decides.
+    from tavily.errors import ForbiddenError
+
+    from deerflow.community.tavily import tools
+
+    client = MagicMock(spec=AsyncTavilyClient)
+    client.search = AsyncMock(side_effect=ForbiddenError("provider-private-payload"))
+    client.extract = AsyncMock(side_effect=ForbiddenError("provider-private-payload"))
+    monkeypatch.setattr(tools, "_get_tavily_client", lambda *args, **kwargs: client)
+
+    await _assert_company_failure(getattr(tools, tool_name).ainvoke(arguments), "refused", None, caplog)
+
+
+@pytest.mark.anyio
+@_TOOL_CALLS
+async def test_a_missing_key_is_a_misconfigured_entry(monkeypatch, tool_name, arguments, caplog):
+    from deerflow.community.tavily import tools
+
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+
+    await _assert_company_failure(getattr(tools, tool_name).ainvoke(arguments), "misconfigured", "api_key", caplog)

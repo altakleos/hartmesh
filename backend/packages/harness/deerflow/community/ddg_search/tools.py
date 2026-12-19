@@ -225,9 +225,6 @@ def web_search_tool(
         logger.error("DuckDuckGo search failed: %s", e)
         return json.dumps({"error": f"DuckDuckGo search failed: {e}", "query": query}, ensure_ascii=False)
 
-    if not results and not (include or exclude):
-        return json.dumps({"error": "No results found", "query": query}, ensure_ascii=False)
-
     if include or exclude:
         results = [r for r in results if matches_domain_scope(r.get("href", r.get("link")), include, exclude)]
 

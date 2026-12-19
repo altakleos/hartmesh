@@ -1,22 +1,37 @@
 """Unit tests for the Serper community web search tool."""
 
+import asyncio
 import json
 import logging
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
 
+from deerflow.community.search_guard import UNAVAILABLE_MESSAGES, SearchUnavailable, guard_search_tool
+from deerflow.community.serper import tools as serper_tools
+
+
+def _invoke(tool, arguments):
+    """Run an async tool to completion, as the agent does."""
+    return asyncio.run(tool.ainvoke(arguments))
+
+
+def _unavailable(tool, arguments) -> SearchUnavailable:
+    """The failure a call raises; the guard around the tool says it in one fixed sentence."""
+    with pytest.raises(SearchUnavailable) as caught:
+        _invoke(tool, arguments)
+    return caught.value
+
+
+def _nothing_found(query: str) -> dict:
+    return {"query": query, "total_results": 0, "results": []}
+
 
 @pytest.fixture(autouse=True)
-def reset_api_key_warned(monkeypatch):
-    """Reset the module-level warning flag before each test."""
-    import deerflow.community.serper.tools as serper_mod
-
+def no_base_url_override(monkeypatch):
+    """No endpoint override from the environment unless a test sets one."""
     monkeypatch.delenv("SERPER_BASE_URL", raising=False)
-    serper_mod._api_key_warned = set()
-    yield
-    serper_mod._api_key_warned = set()
 
 
 @pytest.fixture
@@ -76,10 +91,9 @@ class TestSerperBaseUrl:
             "organic": [{"title": "Example", "link": "https://example.com", "snippet": "Result"}],
             "images": [{"title": "Example", "imageUrl": "https://example.com/image.jpg"}],
         }
-        with patch("deerflow.community.serper.tools.httpx.Client") as client_class:
-            post = client_class.return_value.__enter__.return_value.post
-            post.return_value = response
-            result = json.loads(getattr(serper_mod, tool_name).invoke({"query": "https://model-input.invalid"}))
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as client_class:
+            post = client_class.return_value.__aenter__.return_value.post = AsyncMock(return_value=response)
+            result = json.loads(_invoke(getattr(serper_mod, tool_name), {"query": "https://model-input.invalid"}))
 
         assert "error" not in result
         post.assert_called_once()
@@ -94,18 +108,17 @@ class TestSerperBaseUrl:
         import deerflow.community.serper.tools as serper_mod
 
         monkeypatch.setenv("SERPER_BASE_URL", "https://first.example/")
-        with patch("deerflow.community.serper.tools.httpx.Client") as client_class:
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as client_class:
             client = MagicMock()
-            client.post.return_value = _make_serper_response([])
+            client.post = AsyncMock(return_value=_make_serper_response([]))
 
-            def enter_client():
+            async def enter_client():
                 monkeypatch.setenv("SERPER_BASE_URL", "https://later.example/")
                 return client
 
-            client_class.return_value.__enter__.side_effect = enter_client
-            data, error = serper_mod._serper_post(f"https://google.serper.dev/{route}", "test-key", "test", 5, time_range="week")
+            client_class.return_value.__aenter__.side_effect = enter_client
+            data = asyncio.run(serper_mod._serper_post(f"https://google.serper.dev/{route}", "test-key", "test", 5, time_range="week"))
 
-        assert error is None
         assert data == {"organic": []}
         assert client.post.call_args.args[0] == f"https://first.example/{route}"
         assert client.post.call_args.kwargs["json"] == {"q": "test", "num": 5, "tbs": "qdr:w"}
@@ -122,12 +135,11 @@ class TestSerperBaseUrl:
             monkeypatch.setattr(caplog.handler, "filters", [*caplog.handler.filters, UrlRedactionFilter()])
 
         monkeypatch.setenv("SERPER_BASE_URL", "https://user:password@proxy.example:8443/api/v1/")
-        with caplog.at_level(logging.DEBUG, logger=serper_mod.__name__), patch("deerflow.community.serper.tools.httpx.Client") as client_class:
-            post = client_class.return_value.__enter__.return_value.post
-            post.return_value = _make_serper_response([])
-            _, error = serper_mod._serper_post(f"https://google.serper.dev/{route}", "test-secret-api-key", "test", 5)
+        with caplog.at_level(logging.DEBUG, logger=serper_mod.__name__), patch("deerflow.community.serper.tools.httpx.AsyncClient") as client_class:
+            post = client_class.return_value.__aenter__.return_value.post = AsyncMock(return_value=_make_serper_response([]))
+            data = asyncio.run(serper_mod._serper_post(f"https://google.serper.dev/{route}", "test-secret-api-key", "test", 5))
 
-        assert error is None
+        assert data == {"organic": []}
         post.assert_called_once()
         assert post.call_args.args[0] == f"https://user:password@proxy.example:8443/api/v1/{route}"
         records = [record for record in caplog.records if "SERPER_BASE_URL" in record.getMessage()]
@@ -275,41 +287,6 @@ class TestCountForRequest:
         assert [record.name for record in caplog.records] == ["deerflow.community.serper.tools"]
 
 
-class TestMissingKeyError:
-    def test_warns_once_per_tool_name(self, caplog):
-        import logging
-
-        import deerflow.community.serper.tools as serper_mod
-
-        with caplog.at_level(logging.WARNING):
-            serper_mod._missing_key_error("q1", "web_search")
-            serper_mod._missing_key_error("q2", "web_search")
-
-        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
-        assert len(warnings) == 1
-        assert "web_search" in warnings[0].getMessage()
-
-    def test_warns_separately_for_each_tool(self, caplog):
-        import logging
-
-        import deerflow.community.serper.tools as serper_mod
-
-        with caplog.at_level(logging.WARNING):
-            serper_mod._missing_key_error("q1", "web_search")
-            serper_mod._missing_key_error("q2", "image_search")
-
-        warned_tools = {r.getMessage() for r in caplog.records if r.levelno == logging.WARNING}
-        assert any("web_search" in m for m in warned_tools)
-        assert any("image_search" in m for m in warned_tools)
-
-    def test_returns_structured_error_json(self):
-        import deerflow.community.serper.tools as serper_mod
-
-        parsed = json.loads(serper_mod._missing_key_error("hello", "web_search"))
-        assert parsed["error"] == "SERPER_API_KEY is not configured"
-        assert parsed["query"] == "hello"
-
-
 class TestSafePublicUrl:
     def test_https_public_hostname_passes(self):
         from deerflow.community.serper.tools import _safe_public_url
@@ -446,12 +423,12 @@ class TestWebSearchTool:
         ]
         mock_resp = _make_serper_response(organic)
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
             from deerflow.community.serper.tools import web_search_tool
 
-            result = web_search_tool.invoke({"query": "python tutorial"})
+            result = _invoke(web_search_tool, {"query": "python tutorial"})
             parsed = json.loads(result)
 
         assert parsed["query"] == "python tutorial"
@@ -468,12 +445,12 @@ class TestWebSearchTool:
         organic = [{"title": f"R{i}", "link": f"https://x.com/{i}", "snippet": f"S{i}"} for i in range(10)]
         mock_resp = _make_serper_response(organic)
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
             from deerflow.community.serper.tools import web_search_tool
 
-            result = web_search_tool.invoke({"query": "test"})
+            result = _invoke(web_search_tool, {"query": "test"})
             parsed = json.loads(result)
 
         assert parsed["total_results"] == 3
@@ -487,13 +464,13 @@ class TestWebSearchTool:
         organic = [{"title": f"R{i}", "link": f"https://x.com/{i}", "snippet": f"S{i}"} for i in range(10)]
         mock_resp = _make_serper_response(organic)
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_post = mock_client_cls.return_value.__enter__.return_value.post
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_post = mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock()
             mock_post.return_value = mock_resp
 
             from deerflow.community.serper.tools import web_search_tool
 
-            result = web_search_tool.invoke({"query": "test"})
+            result = _invoke(web_search_tool, {"query": "test"})
             parsed = json.loads(result)
 
         assert parsed["total_results"] == 5
@@ -507,13 +484,13 @@ class TestWebSearchTool:
         organic = [{"title": f"R{i}", "link": f"https://x.com/{i}", "snippet": f"S{i}"} for i in range(20)]
         mock_resp = _make_serper_response(organic)
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_post = mock_client_cls.return_value.__enter__.return_value.post
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_post = mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock()
             mock_post.return_value = mock_resp
 
             from deerflow.community.serper.tools import web_search_tool
 
-            result = web_search_tool.invoke({"query": "test"})
+            result = _invoke(web_search_tool, {"query": "test"})
             parsed = json.loads(result)
 
         assert parsed["total_results"] == 10
@@ -526,12 +503,12 @@ class TestWebSearchTool:
         mock_resp = _make_serper_response(organic)
 
         with patch.dict("os.environ", {"SERPER_API_KEY": "env-key"}):
-            with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-                mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+            with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+                mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
                 from deerflow.community.serper.tools import web_search_tool
 
-                result = web_search_tool.invoke({"query": "test", "max_results": 2})
+                result = _invoke(web_search_tool, {"query": "test", "max_results": 2})
                 parsed = json.loads(result)
 
         assert parsed["total_results"] == 2
@@ -546,33 +523,30 @@ class TestWebSearchTool:
             organic = [{"title": f"R{i}", "link": f"https://x.com/{i}", "snippet": f"S{i}"} for i in range(10)]
             mock_resp = _make_serper_response(organic)
 
-            with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-                mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+            with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+                mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
                 from deerflow.community.serper.tools import web_search_tool
 
-                result = web_search_tool.invoke({"query": "test", "max_results": 8})
+                result = _invoke(web_search_tool, {"query": "test", "max_results": 8})
                 parsed = json.loads(result)
 
         assert parsed["total_results"] == 3
 
-    def test_empty_organic_returns_error_json(self, mock_config_with_key):
-        """Empty organic list returns structured error, matching ddg_search convention."""
+    def test_empty_organic_is_nothing_found_not_a_failure(self, mock_config_with_key):
+        """An empty organic list is the search's own empty answer, with no error key."""
         mock_resp = _make_serper_response([])
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
             from deerflow.community.serper.tools import web_search_tool
 
-            result = web_search_tool.invoke({"query": "no results"})
-            parsed = json.loads(result)
+            result = _invoke(web_search_tool, {"query": "no results"})
 
-        assert "error" in parsed
-        assert parsed["error"] == "No results found"
-        assert parsed["query"] == "no results"
+        assert json.loads(result) == _nothing_found("no results")
 
-    def test_missing_api_key_returns_error_json(self, mock_config_no_key):
+    def test_missing_api_key_is_misconfigured(self, mock_config_no_key):
         with patch.dict("os.environ", {}, clear=True):
             import os
 
@@ -580,15 +554,12 @@ class TestWebSearchTool:
 
             from deerflow.community.serper.tools import web_search_tool
 
-            result = web_search_tool.invoke({"query": "test"})
-            parsed = json.loads(result)
+            failure = _unavailable(web_search_tool, {"query": "test"})
 
-        assert "error" in parsed
-        assert "SERPER_API_KEY" in parsed["error"]
+        assert (failure.kind, failure.status) == ("misconfigured", "api_key")
 
-    def test_missing_api_key_logs_warning_once(self, mock_config_no_key, caplog):
-        import logging
-
+    def test_missing_api_key_writes_no_log_of_its_own(self, mock_config_no_key, caplog):
+        """The guard writes the one line for a failure; the provider's once-per-tool warning is gone."""
         with patch.dict("os.environ", {}, clear=True):
             import os
 
@@ -596,68 +567,80 @@ class TestWebSearchTool:
 
             from deerflow.community.serper.tools import web_search_tool
 
-            with caplog.at_level(logging.WARNING, logger="deerflow.community.serper.tools"):
-                web_search_tool.invoke({"query": "q1"})
-                web_search_tool.invoke({"query": "q2"})
+            with caplog.at_level(logging.DEBUG, logger="deerflow.community.serper.tools"):
+                first = _unavailable(web_search_tool, {"query": "q1"})
+                second = _unavailable(web_search_tool, {"query": "q2"})
 
-        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
-        assert len(warnings) == 1
+        assert (first.kind, second.kind) == ("misconfigured", "misconfigured")
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
-    def test_http_error_returns_structured_error(self, mock_config_with_key):
+    def test_http_error_is_refused_with_its_status(self, mock_config_with_key):
         mock_error_response = MagicMock()
         mock_error_response.status_code = 403
         mock_error_response.text = "Forbidden"
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.side_effect = httpx.HTTPStatusError("403", request=MagicMock(), response=mock_error_response)
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(side_effect=httpx.HTTPStatusError("403", request=MagicMock(), response=mock_error_response))
 
             from deerflow.community.serper.tools import web_search_tool
 
-            result = web_search_tool.invoke({"query": "test"})
-            parsed = json.loads(result)
+            failure = _unavailable(web_search_tool, {"query": "test"})
 
-        assert "error" in parsed
-        assert "403" in parsed["error"]
+        assert (failure.kind, failure.status) == ("refused", 403)
+        assert "Forbidden" not in str(failure)
 
-    def test_network_exception_returns_error_json(self, mock_config_with_key):
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.side_effect = Exception("timeout")
+    def test_network_exception_is_no_answer(self, mock_config_with_key):
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(side_effect=httpx.ConnectError("timeout from private-host.invalid"))
 
             from deerflow.community.serper.tools import web_search_tool
 
-            result = web_search_tool.invoke({"query": "test"})
-            parsed = json.loads(result)
+            failure = _unavailable(web_search_tool, {"query": "test"})
 
-        assert "error" in parsed
+        assert (failure.kind, failure.status) == ("no_answer", None)
+        assert "private-host" not in str(failure) and failure.__cause__ is None and failure.__suppress_context__
 
-    def test_http_status_error_from_response_returns_structured_error(self, mock_config_with_key):
+    def test_http_status_error_from_response_is_unavailable_with_its_status(self, mock_config_with_key):
         mock_error_response = MagicMock()
         mock_error_response.status_code = 403
         mock_error_response.text = "Forbidden"
         mock_error_response.raise_for_status.side_effect = httpx.HTTPStatusError("403", request=MagicMock(), response=mock_error_response)
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_error_response
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_error_response)
 
             from deerflow.community.serper.tools import web_search_tool
 
-            result = web_search_tool.invoke({"query": "test"})
-            parsed = json.loads(result)
+            failure = _unavailable(web_search_tool, {"query": "test"})
 
-        assert "error" in parsed
-        assert "403" in parsed["error"]
+        assert (failure.kind, failure.status) == ("refused", 403)
+
+    @pytest.mark.parametrize(("status", "kind"), [(401, "refused"), (429, "limit"), (500, "server"), (503, "server")])
+    def test_each_status_reads_as_its_kind(self, mock_config_with_key, status, kind):
+        error_response = MagicMock()
+        error_response.status_code = status
+        error_response.raise_for_status.side_effect = httpx.HTTPStatusError(str(status), request=MagicMock(), response=error_response)
+
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=error_response)
+
+            from deerflow.community.serper.tools import web_search_tool
+
+            failure = _unavailable(web_search_tool, {"query": "test"})
+
+        assert (failure.kind, failure.status) == (kind, status)
 
     def test_sends_correct_headers_and_payload(self, mock_config_with_key):
         organic = [{"title": "T", "link": "https://x.com", "snippet": "S"}]
         mock_resp = _make_serper_response(organic)
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_post = mock_client_cls.return_value.__enter__.return_value.post
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_post = mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock()
             mock_post.return_value = mock_resp
 
             from deerflow.community.serper.tools import web_search_tool
 
-            web_search_tool.invoke({"query": "hello world"})
+            _invoke(web_search_tool, {"query": "hello world"})
 
             call_kwargs = mock_post.call_args
             headers = call_kwargs.kwargs["headers"]
@@ -674,13 +657,13 @@ class TestWebSearchTool:
                 organic = [{"title": "T", "link": "https://x.com", "snippet": "S"}]
                 mock_resp = _make_serper_response(organic)
 
-                with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-                    mock_post = mock_client_cls.return_value.__enter__.return_value.post
+                with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+                    mock_post = mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock()
                     mock_post.return_value = mock_resp
 
                     from deerflow.community.serper.tools import web_search_tool
 
-                    web_search_tool.invoke({"query": "env key test"})
+                    _invoke(web_search_tool, {"query": "env key test"})
                     headers = mock_post.call_args.kwargs["headers"]
 
                 assert headers["X-API-KEY"] == "env-only-key"
@@ -690,61 +673,57 @@ class TestWebSearchTool:
         organic = [{}]
         mock_resp = _make_serper_response(organic)
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
             from deerflow.community.serper.tools import web_search_tool
 
-            result = web_search_tool.invoke({"query": "test"})
+            result = _invoke(web_search_tool, {"query": "test"})
             parsed = json.loads(result)
 
         assert parsed["results"][0] == {"title": "", "url": "", "content": ""}
 
-    def test_malformed_json_response_returns_error(self, mock_config_with_key):
+    def test_malformed_json_response_is_unreadable(self, mock_config_with_key):
         mock_resp = MagicMock()
         mock_resp.json.side_effect = json.JSONDecodeError(" Expecting value", "doc", 0)
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
             from deerflow.community.serper.tools import web_search_tool
 
-            result = web_search_tool.invoke({"query": "test"})
-            parsed = json.loads(result)
+            failure = _unavailable(web_search_tool, {"query": "test"})
 
-        assert "error" in parsed
+        assert (failure.kind, failure.status) == ("unreadable", None)
 
-    def test_non_dict_json_response_returns_error(self, mock_config_with_key):
+    def test_non_dict_json_response_is_unreadable(self, mock_config_with_key):
         """A valid but non-dict payload (e.g. a list) must not crash the tool."""
         mock_resp = MagicMock()
         mock_resp.json.return_value = ["unexpected", "list"]
         mock_resp.raise_for_status = MagicMock()
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
             from deerflow.community.serper.tools import web_search_tool
 
-            result = web_search_tool.invoke({"query": "test"})
-            parsed = json.loads(result)
+            failure = _unavailable(web_search_tool, {"query": "test"})
 
-        assert "error" in parsed
-        assert parsed["query"] == "test"
+        assert (failure.kind, failure.status) == ("unreadable", None)
 
-    def test_non_list_organic_returns_error(self, mock_config_with_key):
+    def test_non_list_organic_is_unreadable(self, mock_config_with_key):
         mock_resp = MagicMock()
         mock_resp.json.return_value = {"organic": {"unexpected": "dict"}}
         mock_resp.raise_for_status = MagicMock()
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
             from deerflow.community.serper.tools import web_search_tool
 
-            result = web_search_tool.invoke({"query": "test"})
-            parsed = json.loads(result)
+            failure = _unavailable(web_search_tool, {"query": "test"})
 
-        assert parsed["error"] == "Serper returned an unexpected response format"
+        assert (failure.kind, failure.status) == ("unreadable", None)
 
     def test_null_organic_field_is_treated_as_no_results(self, mock_config_with_key):
         """A null-typed field (some APIs use it for "no results") is not a format error."""
@@ -752,73 +731,79 @@ class TestWebSearchTool:
         mock_resp.json.return_value = {"organic": None}
         mock_resp.raise_for_status = MagicMock()
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
             from deerflow.community.serper.tools import web_search_tool
 
-            result = web_search_tool.invoke({"query": "test"})
-            parsed = json.loads(result)
+            result = _invoke(web_search_tool, {"query": "test"})
 
-        assert parsed["error"] == "No results found"
+        assert json.loads(result) == _nothing_found("test")
 
     def test_non_dict_organic_items_are_ignored(self, mock_config_with_key):
         mock_resp = _make_serper_response(["bad", {"title": "T", "link": "https://x.com", "snippet": "S"}])
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
             from deerflow.community.serper.tools import web_search_tool
 
-            result = web_search_tool.invoke({"query": "test"})
+            result = _invoke(web_search_tool, {"query": "test"})
             parsed = json.loads(result)
 
         assert parsed["total_results"] == 1
         assert parsed["results"][0]["title"] == "T"
 
-    def test_organic_with_no_usable_objects_returns_error(self, mock_config_with_key):
+    def test_organic_with_no_usable_objects_is_unreadable(self, mock_config_with_key):
         """A populated container holding nothing usable is malformed, not an empty search.
 
-        Mirrors groundroute/tavily: reporting "No results found" would tell the
+        Mirrors groundroute/tavily: reporting nothing found would tell the
         agent the query legitimately matched nothing.
         """
         mock_resp = _make_serper_response(["bad", 3, None, ["nested"]])
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
             from deerflow.community.serper.tools import web_search_tool
 
-            result = web_search_tool.invoke({"query": "test"})
-            parsed = json.loads(result)
+            failure = _unavailable(web_search_tool, {"query": "test"})
 
-        assert parsed["error"] == "Serper returned an unexpected response format"
-        assert parsed["query"] == "test"
+        assert (failure.kind, failure.status) == ("unreadable", None)
 
-    def test_timeout_returns_error(self, mock_config_with_key):
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.side_effect = httpx.TimeoutException("Read timed out")
+    def test_timeout_is_no_answer_without_its_text(self, mock_config_with_key):
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(side_effect=httpx.TimeoutException("Read timed out"))
 
             from deerflow.community.serper.tools import web_search_tool
 
-            result = web_search_tool.invoke({"query": "test"})
-            parsed = json.loads(result)
+            failure = _unavailable(web_search_tool, {"query": "test"})
 
-        assert "error" in parsed
-        assert "timed out" in parsed["error"].lower()
+        assert (failure.kind, failure.status) == ("no_answer", None)
+        assert "timed out" not in str(failure).lower()
+
+    def test_a_stray_exception_reads_the_fixed_sentence_through_the_guard(self, mock_config_with_key):
+        """The tool no longer turns an exception it did not expect into text; the guard does."""
+        guarded = guard_search_tool(serper_tools.web_search_tool, "deerflow.community.serper.tools:web_search_tool", {})
+
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(side_effect=Exception("timeout from private-host.invalid"))
+            reply = _invoke(guarded, {"query": "test"})
+
+        assert reply == UNAVAILABLE_MESSAGES["web_search"]
 
     def test_long_query_is_truncated(self, mock_config_with_key):
         organic = [{"title": "T", "link": "https://x.com", "snippet": "S"}]
         mock_resp = _make_serper_response(organic)
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_post = mock_client_cls.return_value.__enter__.return_value.post
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_post = mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock()
             mock_post.return_value = mock_resp
 
             from deerflow.community.serper.tools import web_search_tool
 
             long_query = "a" * 1000
-            web_search_tool.invoke({"query": long_query})
+            _invoke(web_search_tool, {"query": long_query})
             payload = mock_post.call_args.kwargs["json"]
 
         assert payload["q"] == "a" * 500
@@ -827,13 +812,13 @@ class TestWebSearchTool:
         organic = [{"title": "T", "link": "https://x.com", "snippet": "S"}]
         mock_resp = _make_serper_response(organic)
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_post = mock_client_cls.return_value.__enter__.return_value.post
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_post = mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock()
             mock_post.return_value = mock_resp
 
             from deerflow.community.serper.tools import web_search_tool
 
-            web_search_tool.invoke({"query": "  hello world  "})
+            _invoke(web_search_tool, {"query": "  hello world  "})
             payload = mock_post.call_args.kwargs["json"]
 
         assert payload["q"] == "hello world"
@@ -857,12 +842,12 @@ class TestImageSearchTool:
         ]
         mock_resp = _make_serper_images_response(images)
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
             from deerflow.community.serper.tools import image_search_tool
 
-            result = image_search_tool.invoke({"query": "cat photo"})
+            result = _invoke(image_search_tool, {"query": "cat photo"})
             parsed = json.loads(result)
 
         assert parsed["query"] == "cat photo"
@@ -877,13 +862,13 @@ class TestImageSearchTool:
         images = [{"title": "T", "imageUrl": "https://x.com/i.jpg", "thumbnailUrl": "https://x.com/t.jpg"}]
         mock_resp = _make_serper_images_response(images)
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_post = mock_client_cls.return_value.__enter__.return_value.post
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_post = mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock()
             mock_post.return_value = mock_resp
 
             from deerflow.community.serper.tools import image_search_tool
 
-            image_search_tool.invoke({"query": "hello world"})
+            _invoke(image_search_tool, {"query": "hello world"})
 
             call_args = mock_post.call_args
             endpoint = call_args.args[0]
@@ -899,12 +884,12 @@ class TestImageSearchTool:
         images = [{"title": "Only thumb", "thumbnailUrl": "https://x.com/thumb.jpg"}]
         mock_resp = _make_serper_images_response(images)
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
             from deerflow.community.serper.tools import image_search_tool
 
-            result = image_search_tool.invoke({"query": "test"})
+            result = _invoke(image_search_tool, {"query": "test"})
             parsed = json.loads(result)
 
         assert parsed["results"][0]["image_url"] == "https://x.com/thumb.jpg"
@@ -914,12 +899,12 @@ class TestImageSearchTool:
         images = [{"title": "Only image", "imageUrl": "https://x.com/full.jpg"}]
         mock_resp = _make_serper_images_response(images)
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
             from deerflow.community.serper.tools import image_search_tool
 
-            result = image_search_tool.invoke({"query": "test"})
+            result = _invoke(image_search_tool, {"query": "test"})
             parsed = json.loads(result)
 
         assert parsed["results"][0]["image_url"] == "https://x.com/full.jpg"
@@ -930,12 +915,12 @@ class TestImageSearchTool:
         images = [{"title": "T", "imageUrl": "http://10.0.0.1/full.jpg", "thumbnailUrl": "https://example.com/t.jpg"}]
         mock_resp = _make_serper_images_response(images)
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
             from deerflow.community.serper.tools import image_search_tool
 
-            result = image_search_tool.invoke({"query": "test"})
+            result = _invoke(image_search_tool, {"query": "test"})
             parsed = json.loads(result)
 
         # The high-res field stays empty rather than masquerading as the preview.
@@ -947,12 +932,12 @@ class TestImageSearchTool:
         images = [{"title": "T", "imageUrl": "https://example.com/full.jpg", "thumbnailUrl": "http://127.0.0.1/t.jpg"}]
         mock_resp = _make_serper_images_response(images)
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
             from deerflow.community.serper.tools import image_search_tool
 
-            result = image_search_tool.invoke({"query": "test"})
+            result = _invoke(image_search_tool, {"query": "test"})
             parsed = json.loads(result)
 
         assert parsed["results"][0]["image_url"] == "https://example.com/full.jpg"
@@ -966,12 +951,12 @@ class TestImageSearchTool:
         images = [{"title": f"I{i}", "imageUrl": f"https://x.com/{i}.jpg"} for i in range(10)]
         mock_resp = _make_serper_images_response(images)
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
             from deerflow.community.serper.tools import image_search_tool
 
-            result = image_search_tool.invoke({"query": "test"})
+            result = _invoke(image_search_tool, {"query": "test"})
             parsed = json.loads(result)
 
         assert parsed["total_results"] == 3
@@ -985,50 +970,45 @@ class TestImageSearchTool:
         images = [{"title": f"I{i}", "imageUrl": f"https://x.com/{i}.jpg"} for i in range(20)]
         mock_resp = _make_serper_images_response(images)
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_post = mock_client_cls.return_value.__enter__.return_value.post
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_post = mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock()
             mock_post.return_value = mock_resp
 
             from deerflow.community.serper.tools import image_search_tool
 
-            result = image_search_tool.invoke({"query": "test"})
+            result = _invoke(image_search_tool, {"query": "test"})
             parsed = json.loads(result)
 
         assert parsed["total_results"] == 10
         assert len(parsed["results"]) == 10
         assert mock_post.call_args.kwargs["json"]["num"] == 10
 
-    def test_empty_images_returns_error_json(self, mock_config_with_key):
+    def test_empty_images_is_nothing_found_not_a_failure(self, mock_config_with_key):
         mock_resp = _make_serper_images_response([])
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
             from deerflow.community.serper.tools import image_search_tool
 
-            result = image_search_tool.invoke({"query": "no results"})
-            parsed = json.loads(result)
+            result = _invoke(image_search_tool, {"query": "no results"})
 
-        assert "error" in parsed
-        assert parsed["error"] == "No images found"
-        assert parsed["query"] == "no results"
+        assert json.loads(result) == _nothing_found("no results")
 
-    def test_images_with_no_usable_objects_returns_error(self, mock_config_with_key):
+    def test_images_with_no_usable_objects_is_unreadable(self, mock_config_with_key):
         """Same containment rule on the images container, which shares the helper."""
         mock_resp = _make_serper_images_response(["https://x/y.png", 7])
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
             from deerflow.community.serper.tools import image_search_tool
 
-            result = image_search_tool.invoke({"query": "no results"})
-            parsed = json.loads(result)
+            failure = _unavailable(image_search_tool, {"query": "no results"})
 
-        assert parsed["error"] == "Serper returned an unexpected response format"
-        assert parsed["query"] == "no results"
+        assert (failure.kind, failure.status) == ("unreadable", None)
 
-    def test_missing_api_key_returns_error_json(self, mock_config_no_key):
+    def test_missing_api_key_is_misconfigured(self, mock_config_no_key):
         with patch.dict("os.environ", {}, clear=True):
             import os
 
@@ -1036,38 +1016,45 @@ class TestImageSearchTool:
 
             from deerflow.community.serper.tools import image_search_tool
 
-            result = image_search_tool.invoke({"query": "test"})
-            parsed = json.loads(result)
+            failure = _unavailable(image_search_tool, {"query": "test"})
 
-        assert "error" in parsed
-        assert "SERPER_API_KEY" in parsed["error"]
+        assert (failure.kind, failure.status) == ("misconfigured", "api_key")
 
-    def test_http_error_returns_structured_error(self, mock_config_with_key):
+    def test_http_error_is_refused_with_its_status(self, mock_config_with_key):
         mock_error_response = MagicMock()
         mock_error_response.status_code = 403
         mock_error_response.text = "Forbidden"
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.side_effect = httpx.HTTPStatusError("403", request=MagicMock(), response=mock_error_response)
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(side_effect=httpx.HTTPStatusError("403", request=MagicMock(), response=mock_error_response))
 
             from deerflow.community.serper.tools import image_search_tool
 
-            result = image_search_tool.invoke({"query": "test"})
-            parsed = json.loads(result)
+            failure = _unavailable(image_search_tool, {"query": "test"})
 
-        assert "error" in parsed
-        assert "403" in parsed["error"]
+        assert (failure.kind, failure.status) == ("refused", 403)
+        assert "Forbidden" not in str(failure)
 
-    def test_network_exception_returns_error_json(self, mock_config_with_key):
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.side_effect = Exception("timeout")
+    def test_network_exception_is_no_answer(self, mock_config_with_key):
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(side_effect=httpx.ConnectError("timeout from private-host.invalid"))
 
             from deerflow.community.serper.tools import image_search_tool
 
-            result = image_search_tool.invoke({"query": "test"})
-            parsed = json.loads(result)
+            failure = _unavailable(image_search_tool, {"query": "test"})
 
-        assert "error" in parsed
+        assert (failure.kind, failure.status) == ("no_answer", None)
+        assert "private-host" not in str(failure)
+
+    def test_a_stray_exception_reads_the_fixed_sentence_through_the_guard(self, mock_config_with_key):
+        """The tool no longer turns an exception it did not expect into text; the guard does."""
+        guarded = guard_search_tool(serper_tools.image_search_tool, "deerflow.community.serper.tools:image_search_tool", {})
+
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(side_effect=Exception("timeout from private-host.invalid"))
+            reply = _invoke(guarded, {"query": "test"})
+
+        assert reply == UNAVAILABLE_MESSAGES["image_search"]
 
     def test_uses_env_key_when_config_absent(self):
         with patch("deerflow.community.serper.tools.get_app_config") as mock:
@@ -1076,13 +1063,13 @@ class TestImageSearchTool:
                 images = [{"title": "T", "imageUrl": "https://x.com/i.jpg"}]
                 mock_resp = _make_serper_images_response(images)
 
-                with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-                    mock_post = mock_client_cls.return_value.__enter__.return_value.post
+                with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+                    mock_post = mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock()
                     mock_post.return_value = mock_resp
 
                     from deerflow.community.serper.tools import image_search_tool
 
-                    image_search_tool.invoke({"query": "env key test"})
+                    _invoke(image_search_tool, {"query": "env key test"})
                     headers = mock_post.call_args.kwargs["headers"]
 
                 assert headers["X-API-KEY"] == "env-only-key"
@@ -1093,12 +1080,12 @@ class TestImageSearchTool:
         mock_resp = _make_serper_images_response(images)
 
         with patch.dict("os.environ", {"SERPER_API_KEY": "env-key"}):
-            with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-                mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+            with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+                mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
                 from deerflow.community.serper.tools import image_search_tool
 
-                result = image_search_tool.invoke({"query": "test", "max_results": 2})
+                result = _invoke(image_search_tool, {"query": "test", "max_results": 2})
                 parsed = json.loads(result)
 
         assert parsed["total_results"] == 2
@@ -1113,19 +1100,18 @@ class TestImageSearchTool:
             images = [{"title": f"I{i}", "imageUrl": f"https://x.com/{i}.jpg"} for i in range(10)]
             mock_resp = _make_serper_images_response(images)
 
-            with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-                mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+            with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+                mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
                 from deerflow.community.serper.tools import image_search_tool
 
-                result = image_search_tool.invoke({"query": "test", "max_results": 8})
+                result = _invoke(image_search_tool, {"query": "test", "max_results": 8})
                 parsed = json.loads(result)
 
         assert parsed["total_results"] == 3
 
-    def test_missing_api_key_logs_warning_once(self, mock_config_no_key, caplog):
-        import logging
-
+    def test_missing_api_key_writes_no_log_of_its_own(self, mock_config_no_key, caplog):
+        """The guard writes the one line for a failure; the provider's once-per-tool warning is gone."""
         with patch.dict("os.environ", {}, clear=True):
             import os
 
@@ -1133,58 +1119,54 @@ class TestImageSearchTool:
 
             from deerflow.community.serper.tools import image_search_tool
 
-            with caplog.at_level(logging.WARNING, logger="deerflow.community.serper.tools"):
-                image_search_tool.invoke({"query": "q1"})
-                image_search_tool.invoke({"query": "q2"})
+            with caplog.at_level(logging.DEBUG, logger="deerflow.community.serper.tools"):
+                first = _unavailable(image_search_tool, {"query": "q1"})
+                second = _unavailable(image_search_tool, {"query": "q2"})
 
-        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
-        assert len(warnings) == 1
+        assert (first.kind, second.kind) == ("misconfigured", "misconfigured")
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
-    def test_malformed_json_response_returns_error(self, mock_config_with_key):
+    def test_malformed_json_response_is_unreadable(self, mock_config_with_key):
         mock_resp = MagicMock()
         mock_resp.json.side_effect = json.JSONDecodeError(" Expecting value", "doc", 0)
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
             from deerflow.community.serper.tools import image_search_tool
 
-            result = image_search_tool.invoke({"query": "test"})
-            parsed = json.loads(result)
+            failure = _unavailable(image_search_tool, {"query": "test"})
 
-        assert "error" in parsed
+        assert (failure.kind, failure.status) == ("unreadable", None)
 
-    def test_non_dict_json_response_returns_error(self, mock_config_with_key):
+    def test_non_dict_json_response_is_unreadable(self, mock_config_with_key):
         """A valid but non-dict payload (e.g. a list) must not crash the tool."""
         mock_resp = MagicMock()
         mock_resp.json.return_value = ["unexpected", "list"]
         mock_resp.raise_for_status = MagicMock()
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
             from deerflow.community.serper.tools import image_search_tool
 
-            result = image_search_tool.invoke({"query": "test"})
-            parsed = json.loads(result)
+            failure = _unavailable(image_search_tool, {"query": "test"})
 
-        assert "error" in parsed
-        assert parsed["query"] == "test"
+        assert (failure.kind, failure.status) == ("unreadable", None)
 
-    def test_non_list_images_returns_error(self, mock_config_with_key):
+    def test_non_list_images_is_unreadable(self, mock_config_with_key):
         mock_resp = MagicMock()
         mock_resp.json.return_value = {"images": {"unexpected": "dict"}}
         mock_resp.raise_for_status = MagicMock()
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
             from deerflow.community.serper.tools import image_search_tool
 
-            result = image_search_tool.invoke({"query": "test"})
-            parsed = json.loads(result)
+            failure = _unavailable(image_search_tool, {"query": "test"})
 
-        assert parsed["error"] == "Serper returned an unexpected response format"
+        assert (failure.kind, failure.status) == ("unreadable", None)
 
     def test_null_images_field_is_treated_as_no_results(self, mock_config_with_key):
         """A null-typed images field is "no images", not a malformed payload."""
@@ -1192,55 +1174,51 @@ class TestImageSearchTool:
         mock_resp.json.return_value = {"images": None}
         mock_resp.raise_for_status = MagicMock()
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
-            from deerflow.community.serper.tools import image_search_tool
+            result = _invoke(serper_tools.image_search_tool, {"query": "test"})
 
-            result = image_search_tool.invoke({"query": "test"})
-            parsed = json.loads(result)
-
-        assert parsed["error"] == "No images found"
+        assert json.loads(result) == _nothing_found("test")
 
     def test_non_dict_image_items_are_ignored(self, mock_config_with_key):
         images = ["bad", {"title": "T", "imageUrl": "https://x.com/i.jpg"}]
         mock_resp = _make_serper_images_response(images)
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
             from deerflow.community.serper.tools import image_search_tool
 
-            result = image_search_tool.invoke({"query": "test"})
+            result = _invoke(image_search_tool, {"query": "test"})
             parsed = json.loads(result)
 
         assert parsed["total_results"] == 1
         assert parsed["results"][0]["image_url"] == "https://x.com/i.jpg"
 
-    def test_timeout_returns_error(self, mock_config_with_key):
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.side_effect = httpx.TimeoutException("Read timed out")
+    def test_timeout_is_no_answer_without_its_text(self, mock_config_with_key):
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(side_effect=httpx.TimeoutException("Read timed out"))
 
             from deerflow.community.serper.tools import image_search_tool
 
-            result = image_search_tool.invoke({"query": "test"})
-            parsed = json.loads(result)
+            failure = _unavailable(image_search_tool, {"query": "test"})
 
-        assert "error" in parsed
-        assert "timed out" in parsed["error"].lower()
+        assert (failure.kind, failure.status) == ("no_answer", None)
+        assert "timed out" not in str(failure).lower()
 
     def test_long_query_is_truncated(self, mock_config_with_key):
         images = [{"title": "T", "imageUrl": "https://x.com/i.jpg"}]
         mock_resp = _make_serper_images_response(images)
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_post = mock_client_cls.return_value.__enter__.return_value.post
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_post = mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock()
             mock_post.return_value = mock_resp
 
             from deerflow.community.serper.tools import image_search_tool
 
             long_query = "a" * 1000
-            image_search_tool.invoke({"query": long_query})
+            _invoke(image_search_tool, {"query": long_query})
             payload = mock_post.call_args.kwargs["json"]
 
         assert payload["q"] == "a" * 500
@@ -1249,32 +1227,30 @@ class TestImageSearchTool:
         images = [{"title": "T", "imageUrl": "https://x.com/i.jpg"}]
         mock_resp = _make_serper_images_response(images)
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_post = mock_client_cls.return_value.__enter__.return_value.post
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_post = mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock()
             mock_post.return_value = mock_resp
 
             from deerflow.community.serper.tools import image_search_tool
 
-            image_search_tool.invoke({"query": "  cat photo  "})
+            _invoke(image_search_tool, {"query": "  cat photo  "})
             payload = mock_post.call_args.kwargs["json"]
 
         assert payload["q"] == "cat photo"
 
-    def test_partial_fields_in_image_result_returns_error(self, mock_config_with_key):
+    def test_partial_fields_in_image_result_is_nothing_found(self, mock_config_with_key):
         """Missing image URLs should not be reported as usable results."""
         images = [{}]
         mock_resp = _make_serper_images_response(images)
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
             from deerflow.community.serper.tools import image_search_tool
 
-            result = image_search_tool.invoke({"query": "test"})
-            parsed = json.loads(result)
+            result = _invoke(image_search_tool, {"query": "test"})
 
-        assert parsed["error"] == "No safe image URLs found"
-        assert parsed["query"] == "test"
+        assert json.loads(result) == _nothing_found("test")
 
     def test_unsafe_image_urls_are_filtered(self, mock_config_with_key):
         images = [
@@ -1284,12 +1260,12 @@ class TestImageSearchTool:
         ]
         mock_resp = _make_serper_images_response(images)
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
             from deerflow.community.serper.tools import image_search_tool
 
-            result = image_search_tool.invoke({"query": "test"})
+            result = _invoke(image_search_tool, {"query": "test"})
             parsed = json.loads(result)
 
         assert parsed["total_results"] == 1
@@ -1298,23 +1274,21 @@ class TestImageSearchTool:
         assert parsed["results"][0]["thumbnail_url"] == "http://example.com/t.jpg"
         assert parsed["results"][0]["source_url"] == ""
 
-    def test_all_unsafe_image_urls_return_error(self, mock_config_with_key):
+    def test_all_unsafe_image_urls_are_nothing_found(self, mock_config_with_key):
         images = [
             {"title": "Local", "imageUrl": "file:///etc/passwd", "thumbnailUrl": "http://127.0.0.1/thumb.jpg"},
             {"title": "Private", "imageUrl": "http://10.0.0.1/image.jpg", "thumbnailUrl": "data:image/png;base64,abc"},
         ]
         mock_resp = _make_serper_images_response(images)
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
             from deerflow.community.serper.tools import image_search_tool
 
-            result = image_search_tool.invoke({"query": "test"})
-            parsed = json.loads(result)
+            result = _invoke(image_search_tool, {"query": "test"})
 
-        assert parsed["error"] == "No safe image URLs found"
-        assert parsed["query"] == "test"
+        assert json.loads(result) == _nothing_found("test")
 
     def test_unsafe_image_urls_do_not_consume_result_limit(self, mock_config_with_key):
         mock_config_with_key.return_value.get_tool_config.return_value.model_extra = {
@@ -1327,12 +1301,12 @@ class TestImageSearchTool:
         ]
         mock_resp = _make_serper_images_response(images)
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as mock_client_cls:
-            mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as mock_client_cls:
+            mock_client_cls.return_value.__aenter__.return_value.post = AsyncMock(return_value=mock_resp)
 
             from deerflow.community.serper.tools import image_search_tool
 
-            result = image_search_tool.invoke({"query": "test"})
+            result = _invoke(image_search_tool, {"query": "test"})
             parsed = json.loads(result)
 
         assert parsed["total_results"] == 1
@@ -1351,10 +1325,9 @@ class TestSearchTimeRange:
     def test_forwards_native_time_filter(self, mock_config_with_key, time_range, expected_tbs):
         from deerflow.community.serper.tools import web_search_tool
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as client:
-            post = client.return_value.__enter__.return_value.post
-            post.return_value = _make_serper_response([{"title": "Recent result", "link": "https://example.com", "snippet": "Recent content"}])
-            result = json.loads(web_search_tool.invoke({"query": " recent releases ", "time_range": time_range}))
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as client:
+            post = client.return_value.__aenter__.return_value.post = AsyncMock(return_value=_make_serper_response([{"title": "Recent result", "link": "https://example.com", "snippet": "Recent content"}]))
+            result = json.loads(_invoke(web_search_tool, {"query": " recent releases ", "time_range": time_range}))
 
         assert post.call_args.args == ("https://google.serper.dev/search",)
         assert post.call_args.kwargs["json"] == {"q": "recent releases", "num": 5, "tbs": expected_tbs}
@@ -1364,10 +1337,9 @@ class TestSearchTimeRange:
     def test_omitted_or_null_keeps_original_request(self, mock_config_with_key, arguments):
         from deerflow.community.serper.tools import web_search_tool
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as client:
-            post = client.return_value.__enter__.return_value.post
-            post.return_value = _make_serper_response([])
-            web_search_tool.invoke(arguments)
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as client:
+            post = client.return_value.__aenter__.return_value.post = AsyncMock(return_value=_make_serper_response([]))
+            _invoke(web_search_tool, arguments)
 
         assert post.call_args.kwargs["json"] == {"q": "releases", "num": 5}
 
@@ -1377,10 +1349,10 @@ class TestSearchTimeRange:
 
         from deerflow.community.serper.tools import web_search_tool
 
-        with patch("deerflow.community.serper.tools.httpx.Client") as client:
-            client.return_value.__enter__.return_value.post.return_value = _make_serper_response([])
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as client:
+            client.return_value.__aenter__.return_value.post = AsyncMock(return_value=_make_serper_response([]))
             with pytest.raises(ValidationError):
-                web_search_tool.invoke({"query": "releases", "time_range": time_range})
+                _invoke(web_search_tool, {"query": "releases", "time_range": time_range})
             client.assert_not_called()
 
     def test_tool_schema_advertises_optional_shared_values(self):
@@ -1397,10 +1369,9 @@ class TestSearchTimeRange:
         from deerflow.community.serper.tools import image_search_tool
 
         assert "time_range" not in image_search_tool.args_schema.model_json_schema()["properties"]
-        with patch("deerflow.community.serper.tools.httpx.Client") as client:
-            post = client.return_value.__enter__.return_value.post
-            post.return_value = _make_serper_images_response([])
-            image_search_tool.invoke({"query": "landscape"})
+        with patch("deerflow.community.serper.tools.httpx.AsyncClient") as client:
+            post = client.return_value.__aenter__.return_value.post = AsyncMock(return_value=_make_serper_images_response([]))
+            _invoke(image_search_tool, {"query": "landscape"})
 
         assert post.call_args.args == ("https://google.serper.dev/images",)
         assert post.call_args.kwargs["json"] == {"q": "landscape", "num": 5}

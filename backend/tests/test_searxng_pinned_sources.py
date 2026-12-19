@@ -1,0 +1,145 @@
+"""The built-in search tells its four outcomes apart, against the image the bundle pins.
+
+The instance's sources are replaced by local stand-ins inside its own container
+(``support/searxng_pinned``). In one instance, in order: every source answers
+with nothing; one answers with results while the others refuse; one answers with
+nothing while two refuse (now set aside); all refuse; all refuse again at once,
+so that the instance names them as set aside. Each outcome is checked for web
+and for images, through the guard tool assembly puts around the search.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import shutil
+import subprocess
+import time
+import uuid
+from pathlib import Path
+from types import SimpleNamespace
+
+import httpx
+import pytest
+import yaml
+
+from deerflow.community.search_guard import IMAGE_SEARCH_UNAVAILABLE_MESSAGE, SEARCH_UNAVAILABLE_MESSAGE, guard_search_tool
+from deerflow.community.searxng import tools as searxng_tools
+from deerflow.config.tool_config import ToolConfig
+from deerflow.reflection import resolve_variable
+
+ROOT = Path(__file__).resolve().parents[2]
+SUPPORT = Path(__file__).resolve().parent / "support" / "searxng_pinned"
+DOCKER = shutil.which("docker")
+SOURCE_PORT = 18931
+WEB = ("wa", "wb", "wc")
+IMAGES = ("ia", "ib", "ic")
+USES = {"web_search": "deerflow.community.searxng.tools:web_search_tool", "image_search": "deerflow.community.searxng.tools:image_search_tool"}
+
+pytestmark = [pytest.mark.anyio, pytest.mark.skipif(DOCKER is None, reason="no docker client installed")]
+
+
+def _pinned_image() -> str:
+    compose = yaml.safe_load((ROOT / "deploy" / "compose" / "compose.yaml").read_text(encoding="utf-8"))
+    return compose["services"]["searxng"]["image"]
+
+
+def _settings() -> dict:
+    def engine(name: str, category: str) -> dict:
+        return {"name": f"standin {name}", "engine": "standin_engine", "shortcut": name, "categories": [category], "search_url": f"http://127.0.0.1:{SOURCE_PORT}/{name}", "enable_http": True, "disabled": False}
+
+    return {
+        "use_default_settings": {"engines": {"keep_only": []}},
+        "general": {"instance_name": "standin", "enable_metrics": False},
+        "server": {"limiter": False, "image_proxy": False, "secret_key": uuid.uuid4().hex},
+        "search": {"formats": ["html", "json"]},
+        "outgoing": {"request_timeout": 3.0},
+        "engines": [engine(name, "general") for name in WEB] + [engine(name, "images") for name in IMAGES],
+    }
+
+
+def _docker(*args: str, check: bool = True) -> str:
+    done = subprocess.run([DOCKER, *args], capture_output=True, text=True, timeout=180, check=False)
+    if check and done.returncode != 0:
+        raise AssertionError(f"docker {args[0]} failed: {done.stderr.strip()[-400:]}")
+    return done.stdout.strip()
+
+
+@pytest.fixture(scope="module")
+def instance(tmp_path_factory):
+    work = tmp_path_factory.mktemp("searxng-pinned")
+    (work / "settings.yml").write_text(yaml.safe_dump(_settings()), encoding="utf-8")
+    shutil.copy(SUPPORT / "sources.py", work / "sources.py")
+    (work / "modes.json").write_text("{}", encoding="utf-8")
+    for path in work.iterdir():
+        path.chmod(0o644)
+    work.chmod(0o755)
+    name = f"standin-searxng-{uuid.uuid4().hex[:8]}"
+    _docker(
+        "run", "-d", "--rm", "--name", name, "-p", "127.0.0.1::8080",
+        "-v", f"{work / 'settings.yml'}:/etc/searxng/settings.yml:ro",
+        "-v", f"{SUPPORT / 'standin_engine.py'}:/usr/local/searxng/searx/engines/standin_engine.py:ro",
+        "-v", f"{work}:/standin:ro",
+        _pinned_image(),
+    )  # fmt: skip
+    try:
+        port = _docker("port", name, "8080/tcp").splitlines()[0].rsplit(":", 1)[1]
+        base = f"http://127.0.0.1:{port}"
+        _docker("exec", "-d", name, "python3", "/standin/sources.py", str(SOURCE_PORT))
+        deadline = time.monotonic() + 90
+        while True:
+            try:
+                if httpx.get(f"{base}/healthz", timeout=2).status_code == 200:
+                    break
+            except httpx.HTTPError:
+                pass
+            if time.monotonic() > deadline:
+                raise AssertionError("the pinned SearXNG did not start: " + _docker("logs", name, check=False)[-400:])
+            time.sleep(0.5)
+        yield SimpleNamespace(base=base, modes=work / "modes.json")
+    finally:
+        _docker("stop", name, check=False)
+
+
+async def _ask(monkeypatch, instance, tool: str, modes: dict[str, str]):
+    instance.modes.write_text(json.dumps(modes), encoding="utf-8")
+    entry = ToolConfig(name=tool, group="web", use=USES[tool], base_url=instance.base)
+    monkeypatch.setattr(searxng_tools, "get_app_config", lambda: SimpleNamespace(get_tool_config=lambda name: entry if name == tool else None))
+    guarded = guard_search_tool(resolve_variable(USES[tool], object), USES[tool], entry.model_extra)
+    return await guarded.ainvoke({"query": "standin question"})
+
+
+def _all(names: tuple[str, ...], mode: str, **override: str) -> dict[str, str]:
+    return {**{name: mode for name in names}, **override}
+
+
+async def test_the_four_outcomes_against_the_pinned_image(monkeypatch, caplog, instance):
+    caplog.set_level(logging.ERROR, logger="deerflow.community.search_guard")
+
+    # Every source answers, with nothing: nothing found.
+    assert json.loads(await _ask(monkeypatch, instance, "web_search", _all(WEB, "empty"))) == []
+    images = json.loads(await _ask(monkeypatch, instance, "image_search", _all(IMAGES, "empty")))
+    assert images["results"] == [] and images["note"] != searxng_tools.SOME_SOURCES_SILENT_NOTE
+
+    # One answers with results while the others refuse: its results.
+    web = json.loads(await _ask(monkeypatch, instance, "web_search", _all(WEB, "refuse", wa="results")))
+    assert [row["url"] for row in web] == ["https://example.org/wa"]
+    images = json.loads(await _ask(monkeypatch, instance, "image_search", _all(IMAGES, "refuse", ia="results")))
+    assert [row["image_url"] for row in images["results"]] == ["https://example.org/ia.png"]
+
+    # One answers with nothing while two refuse (now set aside): an empty result that says so.
+    for tool, names in (("web_search", WEB), ("image_search", IMAGES)):
+        reply = json.loads(await _ask(monkeypatch, instance, tool, _all(names, "refuse", **{names[0]: "empty"})))
+        assert reply == {"results": [], "note": searxng_tools.SOME_SOURCES_SILENT_NOTE}, tool
+    assert not caplog.records
+
+    # All refuse, and again at once: a failure, logged with each source and its reason.
+    for attempt in ("first", "again"):
+        caplog.clear()
+        assert await _ask(monkeypatch, instance, "web_search", _all(WEB, "refuse")) == SEARCH_UNAVAILABLE_MESSAGE, attempt
+        assert await _ask(monkeypatch, instance, "image_search", _all(IMAGES, "refuse")) == IMAGE_SEARCH_UNAVAILABLE_MESSAGE, attempt
+        web_line, image_line = (record.getMessage() for record in caplog.records)
+        assert web_line.startswith("web_search (SearXNG) failed: no_answer; sources: ") and all(f"standin {name}: " in web_line for name in WEB)
+        assert image_line.startswith("image_search (SearXNG) failed: no_answer; sources: ") and all(f"standin {name}: " in image_line for name in IMAGES)
+    # Asked again at once, the instance names every source as set aside.
+    assert web_line.count("Suspended") == len(WEB) and image_line.count("Suspended") == len(IMAGES)
