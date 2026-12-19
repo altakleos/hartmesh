@@ -6,7 +6,7 @@
   "use": "langchain_google_genai:ChatGoogleGenerativeAI",
   "address": "https://generativelanguage.googleapis.com/v1beta",
   "address_field": null,
-  "key_field": "gemini_api_key",
+  "key_field": "api_key",
   "entry": {},
   "key": {
     "settings": [

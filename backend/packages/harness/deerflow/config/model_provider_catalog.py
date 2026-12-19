@@ -164,7 +164,10 @@ class Provider(_Options):
     use: _Text
     address: _Text
     address_field: Literal["base_url", "api_base"] | None
-    key_field: Literal["api_key", "gemini_api_key"]
+    # Every installed adapter reads its key from ``api_key``. Google's client
+    # takes it as an alias of its own field and ignores ``gemini_api_key``,
+    # falling back to the process environment, so that name is never valid.
+    key_field: Literal["api_key"]
     key: _Key
     listing: _Listing = Field(alias="list")
     passes_on: bool
@@ -198,14 +201,6 @@ class Provider(_Options):
             raise ValueError("unknown adapter")
         return v
 
-    @field_validator("key_field")
-    @classmethod
-    def check_key(cls, value, info):
-        expected = "gemini_api_key" if info.data.get("use") == "langchain_google_genai:ChatGoogleGenerativeAI" else "api_key"
-        if value != expected:
-            raise ValueError("incompatible key field")
-        return value
-
     @field_validator("models")
     @classmethod
     def distinct(cls, v):
@@ -222,16 +217,24 @@ class Provider(_Options):
 
 
 def classify(provider: Provider | None, status: int, body: Any, message: str, *, on_model=True):
-    if not provider or not any(provider.signs.values()):
-        if status == 401:
-            return ("key_refused", "key")
-        if status == 404 and on_model:
-            return ("model_gone", "model")
-        return None
-    for reason, rules in provider.signs.items():
+    """Return ``(state, of)`` for a failed call, or None to leave it to the client's own errors.
+
+    An entry's signs decide for the kinds it writes. For a kind it writes none
+    of, the general rule holds: HTTP 401 refuses the key and HTTP 404 on a
+    model says the model is gone. Nothing general stands for a reached limit,
+    and HTTP 403 alone is never a state. A gone model is always of the model.
+    """
+    signs = provider.signs if provider else {}
+    for reason, rules in signs.items():
+        if reason == "model_gone" and not on_model:
+            continue
         for rule in rules:
             if rule.matches(status, body, message):
-                return reason, rule.of
+                return reason, "model" if reason == "model_gone" else rule.of
+    if status == 401 and not signs.get("key_refused"):
+        return ("key_refused", "key")
+    if status == 404 and on_model and not signs.get("model_gone"):
+        return ("model_gone", "model")
     return None
 
 

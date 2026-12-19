@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import typing
 from pathlib import Path
 
 import yaml
@@ -44,6 +45,110 @@ _SDK_ADDRESSES = {
     "langchain_google_genai:ChatGoogleGenerativeAI": "https://generativelanguage.googleapis.com/v1beta",
 }
 _ADDRESS_FIELDS = {"api_base", "base_url", "openai_api_base"}
+# Earlier names a row may give its key under, by client class. A versioned
+# list takes them as ``api_key``, the one field every installed class reads.
+_KEY_ALIASES = {"langchain_google_genai:ChatGoogleGenerativeAI": ("gemini_api_key", "google_api_key")}
+# What a row says of thinking is one statement: where it gives any of these,
+# none is taken from its model provider's entry.
+THINKING = frozenset({"supports_thinking", "supports_reasoning_effort", "reasoning", "when_thinking_enabled", "when_thinking_disabled", "thinking"})
+_TEMPLATES = ("when_thinking_enabled", "when_thinking_disabled")
+
+
+def _aliases(use):
+    return _KEY_ALIASES.get(use, ()) if isinstance(use, str) else ()
+
+
+# Client settings that can send a request, or the key it carries, somewhere
+# other than the model provider's address: another endpoint or proxy, client
+# options, or Google's Vertex mode with its project, location and credentials
+# (where Google's client also reads its key from the process environment).
+_ADDRESSING = re.compile(r"url|endpoint|host|api_base|client_options|client_args|http_client|proxy|vertex|credential|project|location|region", re.I)
+
+
+def _subclass(use, base):
+    """Whether class *use* derives from *base*; None when *use* cannot be loaded."""
+    from deerflow.reflection import resolve_class
+
+    try:
+        found = resolve_class(use)
+    except Exception:  # noqa: BLE001 - any failure to load means it is not installed
+        return None
+    try:
+        return issubclass(found, resolve_class(base))
+    except Exception:  # noqa: BLE001 - a provider class that cannot be loaded admits nothing
+        return False
+
+
+def _client_fields(use):
+    """The names and aliases of a client class's fields: what LangChain lifts out of ``model_kwargs``."""
+    from langchain_core.utils.utils import get_pydantic_field_names
+
+    from deerflow.reflection import resolve_class
+
+    try:
+        return frozenset(get_pydantic_field_names(resolve_class(use)))
+    except Exception:  # noqa: BLE001 - checked for loading already; nothing is lifted from a class that will not build
+        return frozenset()
+
+
+def _key_fields(use):
+    """The names and aliases of a client class's fields that hold a key (typed ``SecretStr``)."""
+    from pydantic import SecretStr
+
+    from deerflow.reflection import resolve_class
+
+    def holds(annotation):
+        return annotation is SecretStr or any(holds(a) for a in typing.get_args(annotation) if not isinstance(a, list))
+
+    try:
+        fields = resolve_class(use).model_fields.items()
+    except Exception:  # noqa: BLE001 - checked for loading already
+        return frozenset()
+    return frozenset(n for name, info in fields if holds(info.annotation) for n in (name, info.alias) if n)
+
+
+def _reaching(values, lifted):
+    """Yield ``(place, field)`` for each key of a row that reaches the client's constructor.
+
+    The row's own fields other than the schema's; each thinking template's,
+    which the factory merges into the settings; the key the effort path of
+    ``reasoning`` writes the requested effort at; and, from ``model_kwargs``
+    at any of these, the keys the client takes as its own fields (*lifted*).
+    """
+    declared = _vocabulary() - PASS_THROUGH
+    yield from (("", k) for k in values if isinstance(k, str) and k not in declared)
+    groups = [("", values)] + [(f"{t}.", values[t]) for t in _TEMPLATES if isinstance(values.get(t), dict)]
+    for prefix, group in groups:
+        if prefix:
+            yield from ((prefix, k) for k in group if isinstance(k, str))
+        kwargs = group.get("model_kwargs")
+        if isinstance(kwargs, dict):
+            yield from ((f"{prefix}model_kwargs.", k) for k in kwargs if isinstance(k, str) and k in lifted)
+    reasoning = values.get("reasoning")
+    effort = reasoning.get("effort") if isinstance(reasoning, dict) else None
+    path = effort.get("path") if isinstance(effort, dict) else None
+    if isinstance(path, str):
+        head, _, rest = path.partition(".")
+        yield "reasoning.effort.path.", head
+        inner = rest.partition(".")[0]
+        if head == "model_kwargs" and inner in lifted:
+            yield "reasoning.effort.path.model_kwargs.", inner
+
+
+def _vocabulary():
+    """Field names a fault may print: the schema's own, and DeerFlow's pass-through settings."""
+    from deerflow.config.model_config import ModelConfig
+
+    return frozenset(ModelConfig.model_fields) | PASS_THROUGH
+
+
+PASS_THROUGH = frozenset(
+    {
+        *("api_key", "gemini_api_key", "google_api_key", "extra_body", "model_kwargs", "default_headers", "default_query"),
+        *("base_url", "api_base", "openai_api_base", "openai_proxy", "anthropic_api_url", "client_options", "client_args"),
+        *("vertexai", "project", "location", "credentials"),
+    }
+)
 
 
 def _infer(row, providers):
@@ -79,22 +184,60 @@ def _entry(raw, providers):
         raise ListFault("expected a model")
     values = dict(raw)
     ref = values.pop("api_key", None)
-    if not all(_name(values.get(k)) for k in ("name", "model")) or ("display_name" in values and not _name(values["display_name"])) or ("model_provider" in values and "display_name" not in values):
-        raise ListFault("invalid model fields or unexpected reference")
+    for field in ("name", "model", "display_name"):
+        if (field in values or field != "display_name") and not _name(values.get(field)):
+            raise ListFault(f"{field}: expected a name without surrounding spaces or a leading $")
+    if "model_provider" in values and "display_name" not in values:
+        raise ListFault("display_name: required beside model_provider")
     pid = values.get("model_provider")
-    provider = providers.get(pid) if isinstance(pid, str) else _infer(values, providers) if "model_provider" not in values else None
+    if "model_provider" in values and not isinstance(pid, str):
+        raise ListFault("model_provider: expected the id of a model provider")
+    provider = providers.get(pid) if pid is not None else _infer(values, providers)
     if provider is None:
-        raise ListFault("model_provider: unknown provider")
-    if pid is None and ref is None and provider.key_field != "api_key" and "api_key" not in raw:
-        ref = values.pop(provider.key_field, None)
+        raise ListFault("model_provider: no such model provider" if pid is not None else "model_provider: no model provider has this class and address")
+    for alias in _aliases(values.get("use", provider.use)):
+        if alias in values:
+            if ref is not None:
+                raise ListFault(f"{alias}: a second key field")
+            ref = values.pop(alias)
     if not isinstance(ref, str) or not ref.startswith("$") or ref[1:] not in provider.key.settings:
         raise ListFault("api_key: setting not permitted")
     values["model_provider"] = provider.id
-    if any(k != provider.address_field or values[k] != provider.address for k in values.keys() & _ADDRESS_FIELDS):
-        raise ListFault("address differs from provider")
-    if not _literal(values) or provider.key_field in values:
-        raise ListFault("unexpected key field")
+    # The key goes wherever the row's class sends it. A class of the row's
+    # own must send to the model provider's address: a subclass of its class
+    # that reads the same address field, and never in place of a class that
+    # knows its address itself. Any other field that can move a client
+    # elsewhere is refused unless it is the provider's own address.
+    use = values.get("use", provider.use)
+    if use != provider.use:
+        family = _subclass(use, provider.use)
+        if family is None:
+            raise ListFault("use: not an installed client class")
+        if provider.address_field is None or not family:
+            raise ListFault("use: this class would not send to the model provider's address")
+    # The row's key is the setting in its own ``api_key``, taken out above;
+    # a key field anywhere else would replace it, or blank it so the client
+    # reads one from the process environment.
+    lifted, keys = _client_fields(use), _key_fields(use)
+    for place, field in sorted(_reaching(values, lifted)):
+        named = field if field in _vocabulary() or field in lifted else "(key)"
+        if field in keys:
+            raise ListFault(f"{place}{named}: a key is given only as the row's api_key")
+        if field not in _ADDRESS_FIELDS and not _ADDRESSING.search(field):
+            continue
+        if not place and field == provider.address_field and values[field] == provider.address:
+            continue
+        raise ListFault(f"{place}{named}: could send the request away from the model provider's address")
+    for field, value in values.items():
+        if not isinstance(field, str):
+            raise ListFault("(key): expected a field name")
+        if not _literal(value):
+            # Name only a field of the schema: any other key is operator-typed.
+            raise ListFault(f"{field if field in _vocabulary() else '(key)'}: a setting may be named only in api_key")
     row = provider.settings(values["model"], ref)
+    if values.keys() & THINKING:
+        for field in THINKING:
+            row.pop(field, None)
     row.update(values)
     return row, ref[1:]
 
@@ -130,7 +273,7 @@ def resolve_lists(inputs, fragments, environ, validate):
             p = _infer(row, providers)
             if p and "model_provider" not in row:
                 row["model_provider"] = p.id
-            ref = row.get("api_key", row.get(p.key_field) if p else None)
+            ref = next((row[k] for k in ("api_key", *_aliases(row.get("use"))) if k in row), None)
             setting = ref[1:] if isinstance(ref, str) and re.fullmatch(r"\$[A-Za-z_][A-Za-z0-9_]*", ref) else None
             records[i] = (row, setting, "customer", "")
     elif shared is None and customer is None:
@@ -138,6 +281,11 @@ def resolve_lists(inputs, fragments, environ, validate):
             for raw in fragment.models:
                 records[len(records)] = (dict(raw), fragment.env, "bundle", "")
     else:
+        # A missing ``models`` lays nothing over the other list; with no list
+        # under it the installation would start without a single model.
+        # ``models: []`` remains the way to ask for none.
+        if customer is not None and not any("models" in doc for doc in (shared, customer) if isinstance(doc, dict)):
+            faults.append("customer models.yaml: models: neither this file nor the pack's list has models")
         for level, doc in (("pack", shared), ("customer", customer)):
             if doc is None:
                 continue
@@ -161,7 +309,7 @@ def resolve_lists(inputs, fragments, environ, validate):
                         validate(row)
                         name = row["name"]
                         if name in seen:
-                            raise ListFault("duplicate name")
+                            raise ListFault("name: an earlier row of this file has the same name")
                         seen.add(name)
                         action = ("replaces" if name in records else "new") if local else ""
                         records[name] = (row, setting, level, action)

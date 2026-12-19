@@ -1,10 +1,9 @@
 """Inspect the running model order or preview a customer file without applying it."""
 
-import json
+import asyncio
 import os
 from pathlib import Path
 
-import httpx
 import yaml
 from sqlalchemy import select
 
@@ -23,6 +22,11 @@ class CommandFault(ValueError):
 
 def describe(policy):
     lines = [policy["mode"], "default: " + str(policy["default"] or "none")]
+    requested = policy.get("requested_default")
+    if requested and requested != policy["default"]:
+        row = next((r for r in policy["rows"] if r["name"] == requested), None)
+        why = f" ({row['setting']} is not set)" if row and row["setting"] and not row["available"] else ""
+        lines.append(f"the lists' default {requested} is left out{why}; " + (f"{policy['default']} is the default in its place" if policy["default"] else "no model is the default in its place"))
     if policy["customer"]:
         lines.append("Provider keys: changes unavailable while the customer file is installed")
     for row in policy["rows"]:
@@ -38,29 +42,17 @@ def describe(policy):
 
 
 def reach(provider, key):
-    mode = provider.listing.key_in
-    headers = {"Accept-Encoding": "identity"}
-    if mode == "bearer":
-        headers["Authorization"] = "Bearer " + key
-    else:
-        headers[mode] = key
-        if mode == "x-api-key":
-            headers["anthropic-version"] = "2023-06-01"
-    group, item = provider.listing.ids.split("[].")
-    url = provider.address.rstrip("/") + provider.listing.path
-    with httpx.Client(follow_redirects=False, timeout=15) as client, client.stream("GET", url, headers=headers) as response:
-        if response.status_code != 200 or response.headers.get("content-encoding", "identity") != "identity":
-            raise CommandFault("listing failed")
-        body = bytearray()
-        for chunk in response.iter_bytes():
-            body.extend(chunk)
-            if len(body) > 1024 * 1024:
-                raise CommandFault("listing too large")
+    """Every identifier the key lists, through the listing an administrator's key check uses.
 
-    records = json.loads(body)[group]
-    if not isinstance(records, list):
-        raise CommandFault("invalid listing")
-    return sorted({r[item] for r in records if isinstance(r, dict) and isinstance(r.get(item), str) and r[item].isprintable() and 0 < len(r[item]) <= 200 and key not in r[item]})
+    That listing follows every page and drops Google's ``models/`` prefix,
+    so each printed identifier can be pasted into a row's ``model``.
+    """
+    from app.gateway.provider_keys.discovery import Destination, ProbeError, address
+
+    try:
+        return sorted(asyncio.run(Destination(provider, address(provider.address)).discover(key)))
+    except ProbeError as exc:
+        raise CommandFault("listing failed: " + str(exc)) from None
 
 
 def _apply_saved_keys(profile, env, setting=None):
