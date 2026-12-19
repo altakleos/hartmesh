@@ -1,31 +1,44 @@
 """Offline source-selection contract; no real Serper requests."""
 
+import asyncio
 import json
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
 
+from deerflow.community.search_guard import SearchUnavailable
 from deerflow.community.serper import tools
 
 
 @pytest.fixture
 def search(monkeypatch):
-    post = MagicMock()
-    response = post.return_value
+    response = MagicMock()
     response.json.return_value = {"organic": []}
+    post = AsyncMock(return_value=response)
     client = MagicMock()
-    client.return_value.__enter__.return_value.post = post
-    monkeypatch.setattr(tools.httpx, "Client", client)
+    client.return_value.__aenter__.return_value.post = post
+    monkeypatch.setattr(tools.httpx, "AsyncClient", client)
 
-    def run(config=None, urls=(), query="news", **arguments):
+    def call(config, urls, query, arguments):
         extra = {"api_key": "dummy", **(config or {})}
         monkeypatch.setattr(tools, "get_app_config", lambda: SimpleNamespace(get_tool_config=lambda _: SimpleNamespace(model_extra=extra)))
         response.json.return_value = {"organic": [{"link": url} for url in urls]}
-        return json.loads(tools.web_search_tool.invoke({"query": query, **arguments}))
+        return asyncio.run(tools.web_search_tool.ainvoke({"query": query, **arguments}))
+
+    def run(config=None, urls=(), query="news", **arguments):
+        return json.loads(call(config, urls, query, arguments))
+
+    def failure(config=None, urls=(), query="news", **arguments):
+        """The failure a call raises: the guard around the tool turns it into the one fixed sentence."""
+        with pytest.raises(SearchUnavailable) as caught:
+            call(config, urls, query, arguments)
+        return caught.value
 
     run.post = post
     run.client = client
+    run.failure = failure
     return run
 
 
@@ -65,9 +78,10 @@ def test_empty_preserves_behavior(search, config):
     ],
 )
 def test_invalid_fails_before_transport(search, field, value):
-    result = search({field: value}, ["https://example.com"])
-    assert "error" in result
-    assert field in result["error"]
+    failure = search.failure({field: value}, ["https://example.com"])
+    # Both filters share one status: it names the fields, never the value.
+    assert (failure.kind, failure.status) == ("misconfigured", "include_domains/exclude_domains")
+    assert field in failure.status
     search.client.assert_not_called()
 
 
@@ -128,14 +142,14 @@ def test_query_length_boundary(search):
     assert result["query"] == query
     assert len(search.post.call_args.kwargs["json"]["q"]) == 500
     search.client.reset_mock()
-    result = search({"include_domains": ["example.com"]}, query=query + "x")
-    assert "error" in result
+    failure = search.failure({"include_domains": ["example.com"]}, query=query + "x")
+    assert failure.kind == "misconfigured"
     search.client.assert_not_called()
 
 
 def test_filters_alone_exceed_query_budget(search):
-    result = search({"include_domains": ["a" * 60 + f".{i}.com" for i in range(10)]})
-    assert "error" in result
+    failure = search.failure({"include_domains": ["a" * 60 + f".{i}.com" for i in range(10)]})
+    assert failure.kind == "misconfigured"
     search.client.assert_not_called()
 
 
@@ -147,9 +161,10 @@ def test_filtered_empty_and_schema(search):
 
 
 def test_image_search_ignores_domain_settings(search):
-    search({"include_domains": "invalid"})
+    # The web search refuses this setting; the same entry's image search never reads it.
+    assert search.failure({"include_domains": "invalid"}).kind == "misconfigured"
     search.post.reset_mock()
-    tools.image_search_tool.invoke({"query": "images"})
+    asyncio.run(tools.image_search_tool.ainvoke({"query": "images"}))
     assert search.post.call_args.kwargs["json"] == {"q": "images", "num": 5}
 
 
@@ -163,15 +178,17 @@ def test_empty_provider_response_and_recency(search, time_range, tbs):
         assert "tbs" not in payload
 
 
-def test_provider_error_preserves_original_query(search):
-    search.post.side_effect = RuntimeError("provider unavailable")
-    result = search({"include_domains": ["example.com"]}, query=" news ")
-    assert result == {"query": "news", "error": "provider unavailable"}
+def test_provider_error_with_filters_is_no_answer_without_its_text(search):
+    search.post.side_effect = httpx.ConnectError("provider unavailable")
+    failure = search.failure({"include_domains": ["example.com"]}, query=" news ")
+    assert (failure.kind, failure.status) == ("no_answer", None)
+    assert "provider unavailable" not in str(failure)
+    assert "news" not in str(failure)
 
 
 @pytest.mark.parametrize("domain", ["example.com..", "xn--.com", "a" * 63 + "." + "b" * 63 + "." + "c" * 63 + "." + "d" * 62])
 def test_invalid_domain_boundaries(search, domain):
-    assert "error" in search({"include_domains": [domain]})
+    assert search.failure({"include_domains": [domain]}).kind == "misconfigured"
     search.client.assert_not_called()
 
 
@@ -186,19 +203,21 @@ def test_maximum_domain_length(search):
     [
         ({"include_domains": "private.example"}, "private-search-text", "include_domains"),
         ({"exclude_domains": ["https://private.example/secret"]}, "private-search-text", "exclude_domains"),
-        ({"include_domains": ["example.com"]}, "private-search-text" * 40, "500 characters"),
+        # Too long once the filters are added: the status says the filters made it so, not the text.
+        ({"include_domains": ["example.com"]}, "private-search-text" * 40, "domain_filters_length"),
     ],
 )
-def test_domain_validation_errors_are_logged_without_input_values(search, caplog, config, query, error_fragment):
-    with caplog.at_level("ERROR", logger=tools.__name__):
-        result = search(config, query=query)
-    assert error_fragment in result["error"]
+def test_domain_validation_failures_name_the_field_without_input_values(search, caplog, config, query, error_fragment):
+    """The failure carries the field name and nothing else; the provider writes no log line, the guard writes the one."""
+    with caplog.at_level("DEBUG", logger=tools.__name__):
+        failure = search.failure(config, query=query)
+    assert failure.kind == "misconfigured"
+    assert error_fragment in failure.status
     search.client.assert_not_called()
-    assert len(caplog.records) == 1
-    assert caplog.records[0].levelname == "ERROR"
-    assert error_fragment in caplog.text
-    assert "private.example" not in caplog.text
-    assert "private-search-text" not in caplog.text
+    assert not caplog.records
+    for text in (str(failure), repr(failure.status), caplog.text):
+        assert "private.example" not in text
+        assert "private-search-text" not in text
 
 
 def test_valid_domain_settings_do_not_log_errors(search, caplog):

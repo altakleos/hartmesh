@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 import httpx
 import pytest
 
+from deerflow.community.search_guard import SearchUnavailable, guard_search_tool
 from deerflow.community.searxng import tools
 from deerflow.community.searxng.searxng_client import SearxngClient, SearxngResponseError
 
@@ -17,6 +18,23 @@ class AsyncMock(MagicMock):
 
     async def __call__(self, *args, **kwargs):
         return super().__call__(*args, **kwargs)
+
+
+_USES = {
+    "web_search": "deerflow.community.searxng.tools:web_search_tool",
+    "image_search": "deerflow.community.searxng.tools:image_search_tool",
+}
+_GUARD_LOGGER = "deerflow.community.search_guard"
+
+
+def _guarded(tool):
+    """The tool as tool assembly serves it: a failure it raises reads as the fixed sentence."""
+    return guard_search_tool(tool, _USES[tool.name], {})
+
+
+def _guard_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """The failure lines the guard wrote, which are the only ones a failed search leaves."""
+    return [record.getMessage() for record in caplog.records if record.name == _GUARD_LOGGER and record.levelno >= logging.ERROR]
 
 
 @contextmanager
@@ -283,11 +301,9 @@ class TestSearxngClient:
         tell the agent the query legitimately matched nothing -- and indexing the
         raw payload first leaked an AttributeError/TypeError instead.
 
-        The raise must come from the dedicated ``except SearxngResponseError``
-        clause, not the generic ``except Exception`` below: the generic branch
-        logs "An unexpected error occurred" at ERROR for every contained page
-        before re-raising, so without this assertion the clause can be deleted
-        with the whole file still green.
+        The client raises it as it came and logs no failure of its own: the
+        search guard writes the one line, with the status. A client that logged
+        here too would leave two lines for one failure.
         """
         with patch("deerflow.community.searxng.searxng_client.httpx.AsyncClient") as mock_cls:
             mock_ctx = MagicMock()
@@ -304,7 +320,7 @@ class TestSearxngClient:
                 with pytest.raises(SearxngResponseError):
                     await client.search("test query")
 
-        assert "An unexpected error occurred" not in caplog.text
+        assert [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR] == []
 
     async def test_search_keeps_valid_rows_from_a_mixed_page(self):
         """Non-object entries in an otherwise valid page are skipped in order.
@@ -373,10 +389,13 @@ class TestSearxngTools:
     async def test_web_search_tool_success(self, mock_get_client):
         """web_search_tool returns JSON results."""
         mock_client = MagicMock()
-        mock_client.search = AsyncMock(
-            return_value=[
-                {"title": "Result 1", "url": "https://example.com/1", "content": "Desc 1"},
-            ]
+        mock_client.search_with_status = AsyncMock(
+            return_value=(
+                [
+                    {"title": "Result 1", "url": "https://example.com/1", "content": "Desc 1"},
+                ],
+                [],
+            )
         )
         mock_get_client.return_value = mock_client
 
@@ -388,39 +407,78 @@ class TestSearxngTools:
         assert data[0]["title"] == "Result 1"
 
     @patch("deerflow.community.searxng.tools._get_searxng_client")
-    async def test_web_search_tool_error(self, mock_get_client):
-        """A failure comes back as the fixed sentence, never as the exception or the query."""
+    async def test_web_search_tool_error(self, mock_get_client, caplog):
+        """A failure comes back as the fixed sentence, never as the exception or the query.
+
+        The tool lets an exception it did not expect propagate; the guard turns
+        it into the sentence and logs the exception's type, not its text.
+        """
         mock_client = MagicMock()
-        mock_client.search = AsyncMock(side_effect=Exception("API error"))
+        mock_client.search_with_status = AsyncMock(side_effect=Exception("API error"))
         mock_get_client.return_value = mock_client
 
         with patch("deerflow.community.searxng.tools._get_tool_config", return_value=None):
-            result = await tools.web_search_tool.ainvoke("test query")
+            with caplog.at_level(logging.DEBUG):
+                result = await _guarded(tools.web_search_tool).ainvoke("test query")
 
         assert result == tools.SEARCH_UNAVAILABLE_MESSAGE
         assert "API error" not in result and "test query" not in result
+        assert _guard_lines(caplog) == ["web_search (SearXNG) failed: error Exception"]
+        assert "API error" not in caplog.text and "test query" not in caplog.text
+
+    @pytest.mark.parametrize(
+        ("failure", "kind", "status"),
+        [
+            (httpx.HTTPStatusError("401 Unauthorized", request=MagicMock(), response=httpx.Response(401)), "refused", 401),
+            (httpx.HTTPStatusError("429 Too Many Requests", request=MagicMock(), response=httpx.Response(429)), "limit", 429),
+            (httpx.HTTPStatusError("503 Service Unavailable", request=MagicMock(), response=httpx.Response(503)), "server", 503),
+            (httpx.ConnectError("Connection refused"), "no_answer", None),
+            (SearxngResponseError("SearXNG returned an unexpected response format"), "unreadable", None),
+        ],
+        ids=["refused", "limit", "server", "no-answer", "unreadable"],
+    )
+    @patch("deerflow.community.searxng.tools._get_searxng_client")
+    async def test_web_search_tool_raises_each_failure_as_its_kind(self, mock_get_client, failure, kind, status):
+        """The tool names the failure by kind and status, and carries none of the exception's text.
+
+        ``SearxngResponseError`` is a ``ValueError``: it must be routed to
+        ``unreadable`` by name, because left alone it would reach the guard as a
+        stray exception and be logged as ``error SearxngResponseError``.
+        """
+        mock_client = MagicMock()
+        mock_client.search_with_status = AsyncMock(side_effect=failure)
+        mock_get_client.return_value = mock_client
+
+        with patch("deerflow.community.searxng.tools._get_tool_config", return_value=None):
+            with pytest.raises(SearchUnavailable) as raised:
+                await tools.web_search_tool.ainvoke("test query")
+
+        assert (raised.value.kind, raised.value.status) == (kind, status)
+        assert raised.value.sources == ()
+        assert str(raised.value) == kind
+        assert raised.value.__cause__ is None and raised.value.__suppress_context__
 
     @patch("deerflow.community.searxng.tools._get_searxng_client")
     async def test_web_search_tool_with_max_results(self, mock_get_client):
         """web_search_tool respects max_results config."""
         mock_client = MagicMock()
         # Return 10 results; the tool should slice to max_results=3
-        mock_client.search = AsyncMock(return_value=[{"title": f"Result {i}", "url": f"https://example.com/{i}", "content": f"Desc {i}"} for i in range(10)])
+        mock_client.search_with_status = AsyncMock(return_value=([{"title": f"Result {i}", "url": f"https://example.com/{i}", "content": f"Desc {i}"} for i in range(10)], []))
         mock_get_client.return_value = mock_client
 
         with patch("deerflow.community.searxng.tools._get_tool_config", return_value={"max_results": "3"}):
             await tools.web_search_tool.ainvoke("test query")
 
         # Verify that search was called with max_results=3 (coerced from string)
-        mock_client.search.assert_called_once()
-        call_kwargs = mock_client.search.call_args.kwargs
+        mock_client.search_with_status.assert_called_once()
+        call_kwargs = mock_client.search_with_status.call_args.kwargs
         assert call_kwargs["max_results"] == 3
 
     @patch("deerflow.community.searxng.tools._get_searxng_client")
     async def test_web_search_tool_unparseable_max_results_uses_default(self, mock_get_client):
         """A max_results the config cannot give as a number falls back to the default."""
         mock_client = MagicMock()
-        mock_client.search = AsyncMock(return_value=[])
+        mock_client.search_with_status = AsyncMock(return_value=([], []))
         mock_get_client.return_value = mock_client
 
         # ``max_results:`` left blank in config.yaml loads as None; a word is a
@@ -431,29 +489,32 @@ class TestSearxngTools:
                 result = await tools.web_search_tool.ainvoke("test query")
 
             assert "error" not in json.loads(result), f"max_results={raw!r} failed the whole call"
-            mock_client.search.assert_called_once_with("test query", max_results=5)
-            mock_client.search.reset_mock()
+            mock_client.search_with_status.assert_called_once_with("test query", max_results=5, categories=None, time_range=None)
+            mock_client.search_with_status.reset_mock()
 
     @patch("deerflow.community.searxng.tools._get_searxng_client")
     async def test_web_search_tool_forwards_time_range(self, mock_get_client):
         """web_search_tool forwards the requested relative time range."""
         mock_client = MagicMock()
-        mock_client.search = AsyncMock(return_value=[])
+        mock_client.search_with_status = AsyncMock(return_value=([], []))
         mock_get_client.return_value = mock_client
 
         with patch("deerflow.community.searxng.tools._get_tool_config", return_value=None):
             await tools.web_search_tool.ainvoke({"query": "latest release", "time_range": "week"})
 
-        mock_client.search.assert_called_once_with("latest release", max_results=5, time_range="week")
+        mock_client.search_with_status.assert_called_once_with("latest release", max_results=5, categories=None, time_range="week")
 
     @patch("deerflow.community.searxng.tools._get_searxng_client")
     async def test_web_search_tool_inf_max_results_falls_back_to_default(self, mock_get_client):
         """A YAML `.inf` max_results must fall back to the default, not error out."""
         mock_client = MagicMock()
-        mock_client.search = AsyncMock(
-            return_value=[
-                {"title": "Result 1", "url": "https://example.com/1", "content": "Desc 1"},
-            ]
+        mock_client.search_with_status = AsyncMock(
+            return_value=(
+                [
+                    {"title": "Result 1", "url": "https://example.com/1", "content": "Desc 1"},
+                ],
+                [],
+            )
         )
         mock_get_client.return_value = mock_client
 
@@ -465,14 +526,16 @@ class TestSearxngTools:
 
         data = json.loads(result)
         assert "error" not in data
-        assert mock_client.search.call_args.kwargs["max_results"] == 5
+        assert mock_client.search_with_status.call_args.kwargs["max_results"] == 5
 
-    async def test_web_search_tool_reports_a_format_error_for_a_malformed_page(self):
-        """The agent sees the provider's format error, not a raw Python error.
+    async def test_web_search_tool_reads_the_fixed_sentence_for_a_malformed_page(self, caplog):
+        """A page that parses but holds no usable entry is an unreadable reply, said as the sentence.
 
-        The page parses but holds no usable entry, so the tool must answer with
-        the provider's format error. Pre-fix, indexing the raw payload leaked an
-        AttributeError/TypeError into the model-visible result instead.
+        The agent reads the fixed sentence, not a raw Python error and not a
+        format-error JSON echoing the query; the operator's log line names the
+        kind as ``unreadable``, not as a stray exception. Pre-fix, indexing the
+        raw payload leaked an AttributeError/TypeError into the model-visible
+        result instead.
         """
         with patch("deerflow.community.searxng.searxng_client.httpx.AsyncClient") as mock_cls:
             mock_ctx = MagicMock()
@@ -485,11 +548,13 @@ class TestSearxngTools:
             mock_ctx.post = AsyncMock(return_value=mock_resp)
 
             with patch("deerflow.community.searxng.tools._get_tool_config", return_value=None):
-                result = await tools.web_search_tool.ainvoke("test query")
+                with caplog.at_level(logging.DEBUG):
+                    result = await _guarded(tools.web_search_tool).ainvoke("test query")
 
-        data = json.loads(result)
-        assert data["error"] == "SearXNG returned an unexpected response format"
-        assert data["query"] == "test query"
+        assert result == tools.SEARCH_UNAVAILABLE_MESSAGE
+        assert "unexpected response format" not in result and "test query" not in result
+        assert _guard_lines(caplog) == ["web_search (SearXNG) failed: unreadable"]
+        assert "test query" not in caplog.text
 
     async def test_web_search_tool_keeps_the_valid_rows_of_a_mixed_page(self):
         """A page with usable rows still answers with those rows."""
@@ -515,46 +580,102 @@ class TestSearxngTools:
         assert [row["title"] for row in data] == ["Result 1"]
 
     @patch("deerflow.community.searxng.tools._get_searxng_client")
-    async def test_web_search_tool_keeps_other_failures_as_their_own_errors(self, mock_get_client):
-        """Transport and configuration failures keep their existing error text."""
+    async def test_web_search_tool_keeps_other_failures_as_their_own_kind(self, mock_get_client, caplog):
+        """A transport failure is its own kind in the log, and is not the unreadable-reply kind."""
         mock_client = MagicMock()
-        mock_client.search = AsyncMock(side_effect=httpx.RequestError("Connection refused"))
+        mock_client.search_with_status = AsyncMock(side_effect=httpx.RequestError("Connection refused"))
         mock_get_client.return_value = mock_client
 
         with patch("deerflow.community.searxng.tools._get_tool_config", return_value=None):
-            result = await tools.web_search_tool.ainvoke("test query")
+            with caplog.at_level(logging.DEBUG):
+                result = await _guarded(tools.web_search_tool).ainvoke("test query")
 
         # HartMesh answers a service failure with one fixed sentence instead of
         # an error JSON echoing the query; it is still not the format error.
         assert result == tools.SEARCH_UNAVAILABLE_MESSAGE
         assert "unexpected response format" not in result
-        assert mock_client.search.call_args.kwargs["max_results"] == 5
+        assert _guard_lines(caplog) == ["web_search (SearXNG) failed: no_answer"]
+        assert mock_client.search_with_status.call_args.kwargs["max_results"] == 5
 
+    @pytest.mark.parametrize(
+        ("tool_name", "category"),
+        [("web_search", "general"), ("image_search", "images")],
+    )
     @patch("deerflow.community.searxng.tools._get_searxng_client")
-    async def test_web_search_tool_routes_the_format_error_before_the_generic_handler(self, mock_get_client, caplog):
-        """The format-error reply comes from its own handler, not the generic one.
+    async def test_no_rows_and_some_engines_silent_says_the_search_was_incomplete(self, mock_get_client, tool_name, category, caplog):
+        """Nothing found, with some engines silent, is not an outage and not proof of absence.
 
-        ``SearxngResponseError`` is a ``ValueError`` whose message is already the
-        format-error string, so a generic ``except Exception`` would swallow it.
-        What distinguishes the two paths is the log line: the generic branch
-        records ``web_search (SearXNG) failed: ...`` and answers with the fixed
-        unavailable sentence instead.
-        Without this assertion the dedicated handler could be deleted (or the
-        exception message changed) with every test still green.
+        Another engine of the category did answer, so the call is a search that
+        found nothing; the model is told some sources were silent so it does
+        not read the empty list as "nothing exists".
         """
         mock_client = MagicMock()
-        mock_client.search = AsyncMock(side_effect=SearxngResponseError("SearXNG returned an unexpected response format"))
+        mock_client.search_with_status = AsyncMock(return_value=([], [("duckduckgo", "CAPTCHA")]))
+        mock_client.engines = AsyncMock(return_value=frozenset({"duckduckgo", "brave"}))
+        mock_get_client.return_value = mock_client
+
+        tool = getattr(tools, f"{tool_name}_tool")
+        with patch("deerflow.community.searxng.tools._get_tool_config", return_value=None):
+            with caplog.at_level(logging.DEBUG):
+                result = await _guarded(tool).ainvoke({"query": "test query"})
+
+        assert json.loads(result) == {"results": [], "note": tools.SOME_SOURCES_SILENT_NOTE}
+        mock_client.engines.assert_called_once_with(category, time_range=None)
+        assert _guard_lines(caplog) == []
+
+    @pytest.mark.parametrize(
+        ("tool_name", "category", "sentence"),
+        [
+            ("web_search", "general", tools.SEARCH_UNAVAILABLE_MESSAGE),
+            ("image_search", "images", tools.IMAGE_SEARCH_UNAVAILABLE_MESSAGE),
+        ],
+    )
+    @patch("deerflow.community.searxng.tools._get_searxng_client")
+    async def test_no_rows_and_every_engine_silent_is_a_failure_naming_each_engine(self, mock_get_client, tool_name, category, sentence, caplog):
+        """When every engine of the category failed to answer, nothing was searched.
+
+        The model reads the fixed sentence, and the operator's one log line
+        names each engine with the reason the instance gave for it.
+        """
+        silent = [("duckduckgo", "CAPTCHA"), ("brave", "Suspended: too many requests")]
+        mock_client = MagicMock()
+        mock_client.search_with_status = AsyncMock(return_value=([], silent))
+        mock_client.engines = AsyncMock(return_value=frozenset({"duckduckgo", "brave"}))
+        mock_get_client.return_value = mock_client
+
+        tool = getattr(tools, f"{tool_name}_tool")
+        with patch("deerflow.community.searxng.tools._get_tool_config", return_value=None):
+            with pytest.raises(SearchUnavailable) as raised:
+                await tool.ainvoke({"query": "test query"})
+            with caplog.at_level(logging.DEBUG):
+                result = await _guarded(tool).ainvoke({"query": "test query"})
+
+        assert (raised.value.kind, raised.value.status, raised.value.sources) == ("no_answer", None, tuple(silent))
+        assert result == sentence
+        assert _guard_lines(caplog) == [f"{tool_name} (SearXNG) failed: no_answer; sources: duckduckgo: CAPTCHA, brave: Suspended: too many requests"]
+        assert "test query" not in caplog.text
+        mock_client.engines.assert_called_with(category, time_range=None)
+
+    @pytest.mark.parametrize("asked", [None, frozenset()], ids=["unknown", "empty"])
+    @patch("deerflow.community.searxng.tools._get_searxng_client")
+    async def test_no_rows_with_an_unknown_engine_list_is_the_note_not_a_failure(self, mock_get_client, asked, caplog):
+        """Without the instance's engine list, silence is no proof that every engine failed.
+
+        ``/config`` unreachable (``None``) or listing no engine for the category
+        leaves the tool unable to say all were silent, so an empty search stays
+        a search that found nothing, with the note.
+        """
+        mock_client = MagicMock()
+        mock_client.search_with_status = AsyncMock(return_value=([], [("duckduckgo", "CAPTCHA")]))
+        mock_client.engines = AsyncMock(return_value=asked)
         mock_get_client.return_value = mock_client
 
         with patch("deerflow.community.searxng.tools._get_tool_config", return_value=None):
-            with caplog.at_level(logging.ERROR, logger="deerflow.community.searxng.tools"):
-                result = await tools.web_search_tool.ainvoke("test query")
+            with caplog.at_level(logging.DEBUG):
+                result = await _guarded(tools.web_search_tool).ainvoke({"query": "test query"})
 
-        data = json.loads(result)
-        assert data["error"] == "SearXNG returned an unexpected response format"
-        assert data["query"] == "test query"
-        assert result != tools.SEARCH_UNAVAILABLE_MESSAGE
-        assert "web_search (SearXNG) failed" not in caplog.text
+        assert json.loads(result) == {"results": [], "note": tools.SOME_SOURCES_SILENT_NOTE}
+        assert _guard_lines(caplog) == []
 
 
 @pytest.mark.asyncio
@@ -569,10 +690,10 @@ async def test_a_search_that_cannot_be_served_tells_the_model_what_to_do() -> No
 
     with patch("deerflow.community.searxng.tools._get_tool_config", return_value={}), patch("deerflow.community.searxng.tools._get_searxng_client") as client_factory:
         client = MagicMock()
-        client.search = AsyncMock(side_effect=ConnectionError("refused"))
+        client.search_with_status = AsyncMock(side_effect=httpx.ConnectError("refused"))
         client_factory.return_value = client
 
-        result = await tools.web_search_tool.ainvoke({"query": "VAT rate Germany 2026"})
+        result = await _guarded(tools.web_search_tool).ainvoke({"query": "VAT rate Germany 2026"})
 
     assert result == tools.SEARCH_UNAVAILABLE_MESSAGE
     assert "VAT rate" not in result, "the query never comes back through the failure path"
@@ -584,7 +705,7 @@ async def test_a_search_that_cannot_be_served_tells_the_model_what_to_do() -> No
 async def test_a_served_search_still_returns_its_results() -> None:
     with patch("deerflow.community.searxng.tools._get_tool_config", return_value={}), patch("deerflow.community.searxng.tools._get_searxng_client") as client_factory:
         client = MagicMock()
-        client.search = AsyncMock(return_value=[{"title": "Paris", "url": "https://example.org/paris", "content": "Capital of France"}])
+        client.search_with_status = AsyncMock(return_value=([{"title": "Paris", "url": "https://example.org/paris", "content": "Capital of France"}], []))
         client_factory.return_value = client
 
         result = await tools.web_search_tool.ainvoke({"query": "capital of France"})
@@ -609,7 +730,9 @@ async def test_an_error_status_is_logged_without_the_query(caplog: pytest.LogCap
     """An httpx status error's text is the request URL, and the URL carries ``q=``.
 
     A SearXNG that answers 503 under load must not leave every question a
-    tenant asked in the Gateway's error log.
+    tenant asked in the Gateway's error log. The tool reads the status off the
+    error and the guard writes it as the one line; no log record at any level,
+    from any logger, carries the question.
     """
 
     import httpx
@@ -619,19 +742,20 @@ async def test_an_error_status_is_logged_without_the_query(caplog: pytest.LogCap
     def client_with_transport(**kwargs):
         return real_async_client(transport=_mock_transport(503), **kwargs)
 
-    with patch("deerflow.community.searxng.searxng_client.httpx.AsyncClient", side_effect=client_with_transport):
-        client = SearxngClient(base_url="http://searxng:8080")
-        with caplog.at_level("DEBUG", logger="deerflow.community.searxng"):
-            with pytest.raises(httpx.HTTPStatusError):
-                await client.search("VAT rate Germany 2026 secret client name")
+    with patch("deerflow.community.searxng.tools._get_tool_config", return_value={"base_url": "http://searxng:8080"}), patch("deerflow.community.searxng.searxng_client.httpx.AsyncClient", side_effect=client_with_transport):
+        with caplog.at_level("DEBUG"):
+            result = await _guarded(tools.web_search_tool).ainvoke({"query": "VAT rate Germany 2026 secret client name"})
 
+    assert result == tools.SEARCH_UNAVAILABLE_MESSAGE
     logged = "\n".join(record.getMessage() for record in caplog.records)
-    assert "VAT rate" not in logged and "secret+client" not in logged and "q=" not in logged, logged
-    assert "503" in logged, "the operator still learns what the service answered"
+    assert "VAT rate" not in logged and "secret+client" not in logged and "secret client" not in logged and "q=" not in logged, logged
+    assert _guard_lines(caplog) == ["web_search (SearXNG) failed: server 503"], "the operator still learns what the service answered"
 
 
 @pytest.mark.asyncio
 async def test_a_connection_failure_is_logged_by_type_only(caplog: pytest.LogCaptureFixture) -> None:
+    """The log says what kind of failure it was (no answer), never the exception's text or the question."""
+
     import httpx
 
     def refuse(request: httpx.Request) -> httpx.Response:
@@ -642,15 +766,15 @@ async def test_a_connection_failure_is_logged_by_type_only(caplog: pytest.LogCap
     def client_with_transport(**kwargs):
         return real_async_client(transport=httpx.MockTransport(refuse), **kwargs)
 
-    with patch("deerflow.community.searxng.searxng_client.httpx.AsyncClient", side_effect=client_with_transport):
-        client = SearxngClient(base_url="http://searxng:8080")
-        with caplog.at_level("DEBUG", logger="deerflow.community.searxng"):
-            with pytest.raises(httpx.RequestError):
-                await client.search("who is my competitor")
+    with patch("deerflow.community.searxng.tools._get_tool_config", return_value={"base_url": "http://searxng:8080"}), patch("deerflow.community.searxng.searxng_client.httpx.AsyncClient", side_effect=client_with_transport):
+        with caplog.at_level("DEBUG"):
+            result = await _guarded(tools.web_search_tool).ainvoke({"query": "who is my competitor"})
 
+    assert result == tools.SEARCH_UNAVAILABLE_MESSAGE
     logged = "\n".join(record.getMessage() for record in caplog.records)
     assert "competitor" not in logged, logged
-    assert "ConnectError" in logged, logged
+    assert "All connection attempts failed" not in logged, "the exception's text is never logged"
+    assert _guard_lines(caplog) == ["web_search (SearXNG) failed: no_answer"], logged
 
 
 def test_results_reaching_the_model_are_web_addresses_with_bounded_fields() -> None:
@@ -691,11 +815,11 @@ async def test_searches_in_flight_per_process_are_bounded() -> None:
         started.set()
         await asyncio.sleep(0.02)
         in_flight -= 1
-        return []
+        return [], []
 
     with patch("deerflow.community.searxng.tools._get_tool_config", return_value={}), patch("deerflow.community.searxng.tools._get_searxng_client") as client_factory:
         client = MagicMock()
-        client.search = slow_search
+        client.search_with_status = slow_search
         client_factory.return_value = client
         await asyncio.gather(*(tools.web_search_tool.ainvoke({"query": f"q{i}"}) for i in range(3 * tools.CONCURRENT_SEARCHES)))
 
@@ -739,19 +863,22 @@ async def test_image_search_asks_the_images_category_and_returns_usable_addresse
 
     with patch("deerflow.community.searxng.tools._get_tool_config", return_value={"max_results": 3}), patch("deerflow.community.searxng.tools._get_searxng_client") as client_factory:
         client = MagicMock()
-        client.search = AsyncMock(
-            return_value=[
-                {"title": "A", "img_src": "https://example.org/a.jpg", "thumbnail_src": "https://example.org/a-t.jpg", "url": "https://example.org/a"},
-                # No direct image address: useless to the caller, dropped.
-                {"title": "B", "url": "https://example.org/b"},
-                {"title": "C", "img_src": "https://example.org/c.jpg", "url": "https://example.org/c"},
-            ]
+        client.search_with_status = AsyncMock(
+            return_value=(
+                [
+                    {"title": "A", "img_src": "https://example.org/a.jpg", "thumbnail_src": "https://example.org/a-t.jpg", "url": "https://example.org/a"},
+                    # No direct image address: useless to the caller, dropped.
+                    {"title": "B", "url": "https://example.org/b"},
+                    {"title": "C", "img_src": "https://example.org/c.jpg", "url": "https://example.org/c"},
+                ],
+                [],
+            )
         )
         client_factory.return_value = client
 
         result = await tools.image_search_tool.ainvoke({"query": "espresso machine stainless steel"})
 
-    client.search.assert_called_once_with("espresso machine stainless steel", max_results=3, categories=["images"])
+    client.search_with_status.assert_called_once_with("espresso machine stainless steel", max_results=3, categories=["images"], time_range=None)
     payload = json.loads(result)
     assert [item["image_url"] for item in payload["results"]] == ["https://example.org/a.jpg", "https://example.org/c.jpg"]
     assert payload["results"][1]["thumbnail_url"] == "", "a thumbnail is optional; a missing one is not a broken address"
@@ -764,22 +891,22 @@ async def test_image_search_never_exceeds_the_deployment_s_limit() -> None:
 
     with patch("deerflow.community.searxng.tools._get_tool_config", return_value={"max_results": 5}), patch("deerflow.community.searxng.tools._get_searxng_client") as client_factory:
         client = MagicMock()
-        client.search = AsyncMock(return_value=[])
+        client.search_with_status = AsyncMock(return_value=([], []))
         client_factory.return_value = client
 
         await tools.image_search_tool.ainvoke({"query": "anything", "max_results": 50})
 
-    assert client.search.call_args.kwargs["max_results"] == 5
+    assert client.search_with_status.call_args.kwargs["max_results"] == 5
 
 
 @pytest.mark.asyncio
 async def test_a_down_service_tells_the_image_caller_to_continue_without_references() -> None:
     with patch("deerflow.community.searxng.tools._get_tool_config", return_value={}), patch("deerflow.community.searxng.tools._get_searxng_client") as client_factory:
         client = MagicMock()
-        client.search = AsyncMock(side_effect=ConnectionError("refused"))
+        client.search_with_status = AsyncMock(side_effect=httpx.ConnectError("refused"))
         client_factory.return_value = client
 
-        result = await tools.image_search_tool.ainvoke({"query": "portrait reference 1990s"})
+        result = await _guarded(tools.image_search_tool).ainvoke({"query": "portrait reference 1990s"})
 
     assert result == tools.IMAGE_SEARCH_UNAVAILABLE_MESSAGE
     assert "portrait reference" not in result
@@ -792,7 +919,7 @@ async def test_an_answered_image_search_with_nothing_usable_is_not_an_outage() -
 
     with patch("deerflow.community.searxng.tools._get_tool_config", return_value={}), patch("deerflow.community.searxng.tools._get_searxng_client") as client_factory:
         client = MagicMock()
-        client.search = AsyncMock(return_value=[{"title": "no address", "url": "https://example.org/x"}])
+        client.search_with_status = AsyncMock(return_value=([{"title": "no address", "url": "https://example.org/x"}], []))
         client_factory.return_value = client
 
         result = await tools.image_search_tool.ainvoke({"query": "obscure subject"})

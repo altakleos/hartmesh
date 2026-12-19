@@ -1,8 +1,10 @@
 """Web search tool powered by Tencent Cloud Web Search API (WSA)."""
 
+import asyncio
 import json
 import logging
 import os
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -10,6 +12,7 @@ import httpx
 from langchain.tools import tool
 
 from deerflow.community.provider_credentials import resolve_api_key
+from deerflow.community.search_guard import Kind, SearchUnavailable, kind_for_status
 from deerflow.community.url_safety import safe_public_result_url
 from deerflow.config import get_app_config
 
@@ -21,7 +24,13 @@ _DEFAULT_MAX_RESULTS = 5
 _DEFAULT_API_RESULT_COUNT = 10
 _MAX_RESULTS = 50
 _REQUEST_TIMEOUT_S = 30.0
-_api_key_warned: set[str] = set()
+# Tencent Cloud error codes are dotted identifiers such as ``AuthFailure.SignatureFailure``.
+_ERROR_CODE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,79}")
+# What the log says when the company's error carries no code of that shape.
+_UNKNOWN_ERROR_CODE = "UnknownError"
+# Code family (the part before the first dot) -> kind. Anything else is the company's own fault.
+_REFUSED_CODE_FAMILIES = frozenset({"AuthFailure", "UnauthorizedOperation"})
+_LIMIT_CODE_FAMILIES = frozenset({"RequestLimitExceeded", "LimitExceeded", "ResourceInsufficient"})
 
 
 def _get_tool_extras(tool_name: str) -> Mapping[str, Any]:
@@ -102,11 +111,16 @@ def _request_count(max_results: int) -> int | None:
     return ((max_results + _DEFAULT_API_RESULT_COUNT - 1) // _DEFAULT_API_RESULT_COUNT) * _DEFAULT_API_RESULT_COUNT
 
 
-def _error(message: str, query: str, *, request_id: str | None = None) -> str:
-    result: dict[str, str] = {"error": message, "query": query}
+def _output(query: str, results: list[dict[str, Any]], request_id: str | None) -> str:
+    """The search's own answer: results, or none when it found nothing."""
+    output: dict[str, object] = {
+        "query": query,
+        "total_results": len(results),
+        "results": results,
+    }
     if request_id:
-        result["request_id"] = request_id
-    return json.dumps(result, ensure_ascii=False)
+        output["request_id"] = request_id
+    return json.dumps(output, indent=2, ensure_ascii=False)
 
 
 def _request_id(response: Mapping[str, Any]) -> str | None:
@@ -114,21 +128,37 @@ def _request_id(response: Mapping[str, Any]) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _missing_key_error(query: str, tool_name: str) -> str:
-    if tool_name not in _api_key_warned:
-        _api_key_warned.add(tool_name)
-        logger.warning(
-            "Tencent Cloud WSA API key is not set for '%s'. Set %s in the environment or provide api_key in config.yaml.",
-            tool_name,
-            _API_KEY_ENV,
-        )
-    return _error(f"{_API_KEY_ENV} is not configured", query)
+def _error_code(api_error: Mapping[str, Any]) -> str:
+    """The company's error code, if it is shaped like one. Never its message."""
+    code = api_error.get("Code")
+    if isinstance(code, str) and _ERROR_CODE_RE.fullmatch(code):
+        return code
+    return _UNKNOWN_ERROR_CODE
 
 
-def _search(api_key: str, payload: dict[str, object], query: str) -> tuple[dict[str, Any] | None, str | None]:
+def _kind_for_code(code: str) -> Kind:
+    """The kind of failure a Tencent Cloud error code means, by its family (``AuthFailure.SignatureFailure`` -> ``AuthFailure``)."""
+    family = code.split(".", 1)[0]
+    if family in _REFUSED_CODE_FAMILIES:
+        return "refused"
+    if family in _LIMIT_CODE_FAMILIES:
+        return "limit"
+    return "server"
+
+
+async def _search(api_key: str, payload: dict[str, object]) -> dict[str, Any]:
+    """Send one search and return its JSON object.
+
+    The whole call runs under the search guard's limit, which cancels it and so
+    closes its connection.
+
+    Raises :class:`SearchUnavailable` when Tencent Cloud refuses, fails, does
+    not answer or answers what is not a JSON object; nothing it wrote is kept.
+    """
     try:
-        with httpx.Client(timeout=_REQUEST_TIMEOUT_S) as client:
-            response = client.post(
+        # The client's TLS setup reads certificate files: build it off the loop.
+        async with await asyncio.to_thread(httpx.AsyncClient, timeout=_REQUEST_TIMEOUT_S) as client:
+            response = await client.post(
                 _SEARCH_ENDPOINT,
                 headers={
                     "Authorization": f"Bearer {api_key}",
@@ -136,47 +166,45 @@ def _search(api_key: str, payload: dict[str, object], query: str) -> tuple[dict[
                 },
                 json=payload,
             )
-        response.raise_for_status()
+            response.raise_for_status()
         data = response.json()
     except httpx.HTTPStatusError as exc:
-        logger.error("Tencent Cloud WSA API returned HTTP %s", exc.response.status_code)
-        return None, _error(f"Tencent Cloud WSA API error: HTTP {exc.response.status_code}", query)
-    except httpx.HTTPError as exc:
-        logger.error("Tencent Cloud WSA request failed: %s", exc)
-        return None, _error("Tencent Cloud WSA request failed", query)
+        raise SearchUnavailable(kind_for_status(exc.response.status_code), exc.response.status_code) from None
+    except httpx.RequestError:
+        raise SearchUnavailable("no_answer") from None
     except (TypeError, ValueError):
-        logger.error("Tencent Cloud WSA returned an invalid JSON response")
-        return None, _error("Tencent Cloud WSA returned an invalid JSON response", query)
+        raise SearchUnavailable("unreadable") from None
 
     if not isinstance(data, dict):
-        logger.error("Tencent Cloud WSA returned an unexpected payload type: %s", type(data).__name__)
-        return None, _error("Tencent Cloud WSA returned an unexpected response format", query)
-    return data, None
+        raise SearchUnavailable("unreadable")
+    return data
 
 
-def _get_response(data: dict[str, Any], query: str) -> tuple[dict[str, Any] | None, str | None, str | None]:
+def _get_response(data: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+    """Return the ``Response`` object and its request id, or raise for an error the company reports.
+
+    Tencent Cloud reports an API error as ``Response.Error`` even with HTTP 200.
+    Only its ``Code`` is kept, as the failure's status: the message and the
+    request id are the company's text and stay out of the failure.
+    """
     response = data.get("Response")
     if not isinstance(response, dict):
-        logger.error("Tencent Cloud WSA response did not contain a Response object")
-        return None, None, _error("Tencent Cloud WSA returned an unexpected response format", query)
+        raise SearchUnavailable("unreadable")
 
-    request_id = _request_id(response)
     api_error = response.get("Error")
     if isinstance(api_error, dict):
-        code = api_error.get("Code")
-        code = code if isinstance(code, str) and code else "UnknownError"
-        logger.error("Tencent Cloud WSA API returned error code %s (request_id=%s)", code, request_id)
-        return None, request_id, _error(f"Tencent Cloud WSA API error: {code}", query, request_id=request_id)
-    return response, request_id, None
+        code = _error_code(api_error)
+        raise SearchUnavailable(_kind_for_code(code), code)
+    return response, _request_id(response)
 
 
-def _parse_results(response: dict[str, Any], *, max_results: int) -> list[dict[str, Any]] | None:
-    """Return the result rows of a WSA response, or None if malformed.
+def _parse_results(response: dict[str, Any], *, max_results: int) -> list[dict[str, Any]]:
+    """Return the result rows of a WSA response.
 
     A missing or null ``Pages`` is an empty search. A non-list container, or a
-    non-empty container holding no usable page, is malformed: the caller
-    reports the provider's format error rather than "No results found", which
-    would tell the agent the query legitimately matched nothing — the
+    non-empty container holding no usable page, is malformed: it raises
+    ``SearchUnavailable("unreadable")`` rather than reading as nothing found,
+    which would tell the agent the query legitimately matched nothing — the
     containment rule the sibling providers already apply (brave, groundroute,
     tavily, sofya). Individual malformed entries in an otherwise valid
     container are still skipped so the valid rows survive.
@@ -185,16 +213,17 @@ def _parse_results(response: dict[str, Any], *, max_results: int) -> list[dict[s
     if pages is None:
         return []
     if not isinstance(pages, list):
-        logger.error("Tencent Cloud WSA returned non-list Pages value")
-        return None
+        raise SearchUnavailable("unreadable")
 
     results: list[dict[str, Any]] = []
     for page in pages:
+        # The skips below are debug lines: when they end in a failure the
+        # search guard writes the one line for it.
         if isinstance(page, str):
             try:
                 page_data = json.loads(page)
             except json.JSONDecodeError:
-                logger.warning("Skipping malformed Tencent Cloud WSA page entry")
+                logger.debug("Skipping malformed Tencent Cloud WSA page entry")
                 continue
         elif isinstance(page, dict):
             # The documented schema is a JSON-string array. Accepting an object
@@ -202,11 +231,11 @@ def _parse_results(response: dict[str, Any], *, max_results: int) -> list[dict[s
             # representation change.
             page_data = page
         else:
-            logger.warning("Skipping Tencent Cloud WSA page entry of type %s", type(page).__name__)
+            logger.debug("Skipping Tencent Cloud WSA page entry of type %s", type(page).__name__)
             continue
 
         if not isinstance(page_data, dict):
-            logger.warning("Skipping Tencent Cloud WSA page entry that is not an object")
+            logger.debug("Skipping Tencent Cloud WSA page entry that is not an object")
             continue
 
         title = page_data.get("title")
@@ -225,13 +254,12 @@ def _parse_results(response: dict[str, Any], *, max_results: int) -> list[dict[s
         if len(results) >= max_results:
             break
     if pages and not results:
-        logger.error("Tencent Cloud WSA returned 'Pages' with no usable page objects")
-        return None
+        raise SearchUnavailable("unreadable")
     return results
 
 
 @tool("web_search", parse_docstring=True)
-def web_search_tool(query: str, max_results: int = _DEFAULT_MAX_RESULTS) -> str:
+async def web_search_tool(query: str, max_results: int = _DEFAULT_MAX_RESULTS) -> str:
     """Search the web using Tencent Cloud Web Search API.
 
     Args:
@@ -239,17 +267,19 @@ def web_search_tool(query: str, max_results: int = _DEFAULT_MAX_RESULTS) -> str:
         max_results: Maximum number of search results to return. Default is 5.
     """
 
-    extras = _get_tool_extras("web_search")
+    # Config resolution stats and hashes files: read it off the event loop.
+    extras = await asyncio.to_thread(_get_tool_extras, "web_search")
     if "max_results" in extras:
         max_results = extras["max_results"]
     max_results = _coerce_max_results(max_results)
     query = query.strip()
     if not query:
-        return _error("Search query must not be empty", query)
+        # Nothing to look for, so nothing is asked of the paid API.
+        return _output(query, [], None)
 
     api_key = _get_api_key("web_search", extras=extras)
     if not api_key:
-        return _missing_key_error(query, "web_search")
+        raise SearchUnavailable("misconfigured", "api_key")
 
     payload: dict[str, object] = {"Query": query}
     mode = _get_mode(extras=extras)
@@ -259,27 +289,7 @@ def web_search_tool(query: str, max_results: int = _DEFAULT_MAX_RESULTS) -> str:
     if request_count is not None:
         payload["Cnt"] = request_count
 
-    data, error_json = _search(api_key, payload, query)
-    if error_json is not None:
-        return error_json
-    assert data is not None
-
-    response, request_id, error_json = _get_response(data, query)
-    if error_json is not None:
-        return error_json
-    assert response is not None
-
+    data = await _search(api_key, payload)
+    response, request_id = _get_response(data)
     results = _parse_results(response, max_results=max_results)
-    if results is None:
-        return _error("Tencent Cloud WSA returned an unexpected response format", query, request_id=request_id)
-    if not results:
-        return _error("No results found", query, request_id=request_id)
-
-    output: dict[str, object] = {
-        "query": query,
-        "total_results": len(results),
-        "results": results,
-    }
-    if request_id:
-        output["request_id"] = request_id
-    return json.dumps(output, indent=2, ensure_ascii=False)
+    return _output(query, results, request_id)

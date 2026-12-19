@@ -1,7 +1,7 @@
 """Offline recovery through production tools and real HTTPX transports."""
 
+import asyncio
 import json
-import logging
 import time
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from deerflow.community.search_guard import SearchUnavailable
 from deerflow.community.serper import tools
 
 
@@ -19,13 +20,15 @@ def search(request, monkeypatch):
     requests = []
     transports = []
     clock = SimpleNamespace(now=0.0, wall=1700000000.0, waits=[], elapsed=0.0, oversleep=0.0, jitter=1.0, ranges=[])
-    real_client = httpx.Client
+    real_client = httpx.AsyncClient
 
-    def sleep(delay):
+    async def sleep(delay):
         clock.waits.append(delay)
         clock.now += delay + clock.oversleep
 
-    monkeypatch.setattr(tools, "time", SimpleNamespace(monotonic=lambda: clock.now, time=lambda: clock.wall, sleep=sleep), raising=False)
+    monkeypatch.setattr(tools, "time", SimpleNamespace(monotonic=lambda: clock.now, time=lambda: clock.wall), raising=False)
+    # Only the tool module's view of asyncio changes: its retry sleep is ours, its off-loop reads stay real.
+    monkeypatch.setattr(tools, "asyncio", SimpleNamespace(sleep=sleep, to_thread=asyncio.to_thread), raising=False)
 
     def uniform(low, high):
         clock.ranges.append((low, high))
@@ -36,9 +39,9 @@ def search(request, monkeypatch):
     class Transport(httpx.MockTransport):
         closed = False
 
-        def close(self):
+        async def aclose(self):
             self.closed = True
-            super().close()
+            await super().aclose()
 
     def run(outcomes, options=None, configured=True, direct=False):
         extra = {"api_key": "dummy-key", **(options or {})}
@@ -66,19 +69,28 @@ def search(request, monkeypatch):
             clients.append(result)
             return result
 
-        monkeypatch.setattr(tools.httpx, "Client", client)
-        if direct:
-            data, error = tools._serper_post("https://google.serper.dev/search", "dummy-key", "news", 5, **(options or {}))
-            result = json.loads(error) if error else data
-        else:
-            arguments = {"query": " news "}
-            if name == "web_search":
-                arguments["time_range"] = "week"
-            result = json.loads(getattr(tools, name + "_tool").invoke(arguments))
-        assert all(client.is_closed for client in clients)
-        assert all(transport.closed for transport in transports)
+        monkeypatch.setattr(tools.httpx, "AsyncClient", client)
+        try:
+            if direct:
+                result = asyncio.run(tools._serper_post("https://google.serper.dev/search", "dummy-key", "news", 5, **(options or {})))
+            else:
+                arguments = {"query": " news "}
+                if name == "web_search":
+                    arguments["time_range"] = "week"
+                result = json.loads(asyncio.run(getattr(tools, name + "_tool").ainvoke(arguments)))
+        finally:
+            # A failed call closes its client and transport as surely as a working one.
+            assert all(client.is_closed for client in clients)
+            assert all(transport.closed for transport in transports)
         return result
 
+    def failure(*args, **kwargs):
+        """The failure a call raises: the guard around the tool turns it into the one fixed sentence."""
+        with pytest.raises(SearchUnavailable) as caught:
+            run(*args, **kwargs)
+        return caught.value
+
+    run.failure = failure
     run.requests = requests
     run.clients = clients
     run.clock = clock
@@ -108,9 +120,10 @@ def test_transient_recovers(search, outcome):
 
 
 @pytest.mark.parametrize("configured", [True, False])
-@pytest.mark.parametrize("outcome", [503, (429, "0"), httpx.ConnectTimeout("connect")])
-def test_default_single_attempt(search, configured, outcome):
-    assert "error" in search([outcome, 200], configured=configured)
+@pytest.mark.parametrize("outcome,failed", [(503, ("server", 503)), ((429, "0"), ("limit", 429)), (httpx.ConnectTimeout("connect"), ("no_answer", None))])
+def test_default_single_attempt(search, configured, outcome, failed):
+    failure = search.failure([outcome, 200], configured=configured)
+    assert (failure.kind, failure.status) == failed
     assert len(search.requests) == 1
     assert search.clock.waits == []
 
@@ -121,21 +134,39 @@ def test_helper_recovery(search):
 
 
 def test_exhaustion(search, caplog):
-    assert search([503], {"max_retries": 3}) == {"query": "news", "error": "Serper API error: HTTP 503"}
+    failure = search.failure([503], {"max_retries": 3})
+    assert (failure.kind, failure.status) == ("server", 503)
     assert len(search.requests) == 4
     assert search.clock.waits == [0.5, 1.0, 2.0]
-    assert "retry time budget exhausted" not in caplog.text
+    # Exhausting the retries is the guard's one line, not a second line from the tool.
+    assert not caplog.records
 
 
-@pytest.mark.parametrize("outcome", [400, 401, 403, 429, 500, "bad-json", httpx.ReadTimeout("read"), httpx.WriteTimeout("write"), httpx.ReadError("read"), httpx.PoolTimeout("pool")])
-def test_terminal(search, outcome):
-    assert "error" in search([outcome, 200], {"max_retries": 3})
+@pytest.mark.parametrize(
+    "outcome,failed",
+    [
+        (400, ("server", 400)),
+        (401, ("refused", 401)),
+        (403, ("refused", 403)),
+        (429, ("limit", 429)),
+        (500, ("server", 500)),
+        ("bad-json", ("unreadable", None)),
+        (httpx.ReadTimeout("read"), ("no_answer", None)),
+        (httpx.WriteTimeout("write"), ("no_answer", None)),
+        (httpx.ReadError("read"), ("no_answer", None)),
+        (httpx.PoolTimeout("pool"), ("no_answer", None)),
+    ],
+)
+def test_terminal(search, outcome, failed):
+    failure = search.failure([outcome, 200], {"max_retries": 3})
+    assert (failure.kind, failure.status) == failed
     assert len(search.requests) == 1
 
 
 @pytest.mark.parametrize("field,value", [("max_retries", v) for v in [-1, 4, True, 1.0, "1", None]] + [("retry_budget_seconds", v) for v in [0, -1, True, "1", None, float("nan"), float("inf"), 301]])
 def test_invalid_configuration(search, field, value):
-    assert field in search([200], {field: value})["error"]
+    failure = search.failure([200], {field: value})
+    assert (failure.kind, failure.status) == ("misconfigured", field)
     assert not search.requests
     assert not search.clients
 
@@ -150,15 +181,19 @@ def test_valid_hints(search, status, hint, delay):
 @pytest.mark.parametrize("hint", ["", "-1", "1.5", "NaN", "inf", "tomorrow", "1, 2"])
 @pytest.mark.parametrize("status", [429, 503])
 def test_invalid_hints(search, hint, status):
-    result = search([(status, hint), 200], {"max_retries": 1})
+    if status == 429:
+        failure = search.failure([(status, hint), 200], {"max_retries": 1})
+        assert (failure.kind, failure.status) == ("limit", 429)
+    else:
+        assert "error" not in search([(status, hint), 200], {"max_retries": 1})
     assert len(search.requests) == (1 if status == 429 else 2)
-    assert ("error" in result) == (status == 429)
 
 
-@pytest.mark.parametrize("status", [429, 503])
+@pytest.mark.parametrize("status,kind", [(429, "limit"), (503, "server")])
 @pytest.mark.parametrize("hint", ["31", "9" * 5000, "Tue, 14 Nov 2023 22:14:00 GMT"])
-def test_hint_exceeds_budget(search, status, hint):
-    assert "error" in search([(status, hint), 200], {"max_retries": 1})
+def test_hint_exceeds_budget(search, status, kind, hint):
+    failure = search.failure([(status, hint), 200], {"max_retries": 1})
+    assert (failure.kind, failure.status) == (kind, status)
     assert len(search.requests) == 1
     assert search.clock.waits == []
 
@@ -166,33 +201,30 @@ def test_hint_exceeds_budget(search, status, hint):
 @pytest.mark.parametrize("elapsed,budget,attempts,waits", [(0, 1.5, 2, [0.5]), (1, 2, 2, [0.5]), (2, 1, 1, [])])
 def test_single_deadline(search, elapsed, budget, attempts, waits):
     search.clock.elapsed = elapsed
-    assert "error" in search([503], {"max_retries": 3, "retry_budget_seconds": budget})
+    failure = search.failure([503], {"max_retries": 3, "retry_budget_seconds": budget})
+    assert (failure.kind, failure.status) == ("server", 503)
     assert len(search.requests) == attempts
     assert search.clock.waits == waits
 
 
 def test_oversleep_prevents_request(search):
     search.clock.oversleep = 2
-    assert "error" in search([503, 200], {"max_retries": 1, "retry_budget_seconds": 1})
+    failure = search.failure([503, 200], {"max_retries": 1, "retry_budget_seconds": 1})
+    assert (failure.kind, failure.status) == ("server", 503)
     assert len(search.requests) == 1
 
 
-@pytest.mark.parametrize("outcome", [503, (429, "0"), httpx.ConnectTimeout("connect")])
-@pytest.mark.parametrize("budget,oversleep,stage,waits", [(0.5, 0, "before backoff", []), (1, 2, "after backoff", [0.5])])
-def test_budget_exhaustion_diagnostic(search, caplog, outcome, budget, oversleep, stage, waits):
+@pytest.mark.parametrize("outcome,failed", [(503, ("server", 503)), ((429, "0"), ("limit", 429)), (httpx.ConnectTimeout("connect"), ("no_answer", None))])
+@pytest.mark.parametrize("budget,oversleep,waits", [(0.5, 0, []), (1, 2, [0.5])], ids=["before-backoff", "after-backoff"])
+def test_budget_exhaustion_raises_the_last_failure_and_logs_nothing(search, caplog, outcome, failed, budget, oversleep, waits):
+    """The budget stops the retries and the last failure stands; the one log line is the guard's, not the tool's."""
     search.clock.oversleep = oversleep
-    result = search([outcome, 200], {"max_retries": 1, "retry_budget_seconds": budget})
-    status = outcome[0] if isinstance(outcome, tuple) else outcome
-    last_error = "connect" if isinstance(outcome, Exception) else f"Serper API error: HTTP {status}"
-    assert result == {"error": last_error, "query": "news"}
+    failure = search.failure([outcome, 200], {"max_retries": 1, "retry_budget_seconds": budget})
+    assert (failure.kind, failure.status) == failed
     assert len(search.requests) == 1
     assert search.clock.waits == waits
-    diagnostics = [record for record in caplog.records if record.name == tools.logger.name and "retry time budget exhausted" in record.getMessage()]
-    assert len(diagnostics) == 1
-    assert diagnostics[0].levelno == logging.WARNING
-    assert stage in diagnostics[0].getMessage()
-    assert "dummy-key" not in diagnostics[0].getMessage()
-    assert "news" not in diagnostics[0].getMessage()
+    assert not caplog.records
+    assert "dummy-key" not in caplog.text and "news" not in caplog.text
 
 
 def test_preserves_request_and_filters(search):
@@ -219,10 +251,10 @@ def test_retry_keeps_configured_endpoint_and_key_through_reload(search, monkeypa
         monkeypatch.setenv("SERPER_BASE_URL", "https://fallback.example")
     else:
         monkeypatch.setenv("SERPER_BASE_URL", " https://first.example/api/// ")
-    original_sleep = tools.time.sleep
+    original_sleep = tools.asyncio.sleep
 
-    def reload_during_backoff(delay):
-        original_sleep(delay)
+    async def reload_during_backoff(delay):
+        await original_sleep(delay)
         monkeypatch.setenv("SERPER_BASE_URL", "https://second.example/api")
         monkeypatch.setenv("SERPER_API_KEY", "second-provider-key")
 
@@ -231,7 +263,7 @@ def test_retry_keeps_configured_endpoint_and_key_through_reload(search, monkeypa
 
         monkeypatch.setattr(tools, "get_app_config", reloaded_config)
 
-    monkeypatch.setattr(tools.time, "sleep", reload_during_backoff)
+    monkeypatch.setattr(tools.asyncio, "sleep", reload_during_backoff)
     result = search([503, 200], options)
 
     assert "error" not in result
@@ -242,27 +274,29 @@ def test_retry_keeps_configured_endpoint_and_key_through_reload(search, monkeypa
     assert search.requests[0].content == search.requests[1].content
 
 
-def test_filtered_error_keeps_original_query(search):
-    result = search([503], {"max_retries": 1, "include_domains": ["example.com"]})
-    assert result == {"query": "news", "error": "Serper API error: HTTP 503"}
+def test_filtered_failure_reads_the_last_status_and_no_query(search):
+    failure = search.failure([503], {"max_retries": 1, "include_domains": ["example.com"]})
+    assert (failure.kind, failure.status) == ("server", 503)
+    assert "news" not in str(failure) + repr(failure.args)
     assert len(search.requests) == 2
 
 
 @pytest.mark.parametrize("options", [{"max_retries": 0}, {"retry_budget_seconds": 1}])
 def test_budget_does_not_enable_retries(search, options):
-    assert "error" in search([503, 200], options)
+    assert search.failure([503, 200], options).status == 503
     assert len(search.requests) == 1
 
 
 def test_jitter_lower_bound(search):
     search.clock.jitter = 0
-    search([503], {"max_retries": 3})
+    search.failure([503], {"max_retries": 3})
     assert search.clock.waits == [0.25, 0.5, 1.0]
     assert search.clock.ranges == [(0.25, 0.5), (0.5, 1), (1, 2)]
 
 
 def test_direct_invalid_options(search):
-    assert "max_retries" in search([200], {"max_retries": True}, direct=True)["error"]
+    failure = search.failure([200], {"max_retries": True}, direct=True)
+    assert (failure.kind, failure.status) == ("misconfigured", "max_retries")
     assert not search.clients
 
 
@@ -273,13 +307,15 @@ def test_tool_schemas_unchanged():
 
 @pytest.mark.parametrize("outcome", [httpx.ConnectError("connect"), httpx.ConnectTimeout("connect")])
 def test_connection_exhaustion(search, outcome):
-    assert search([outcome], {"max_retries": 1}) == {"error": "connect", "query": "news"}
+    failure = search.failure([outcome], {"max_retries": 1})
+    assert (failure.kind, failure.status) == ("no_answer", None)
+    assert "connect" not in str(failure)
     assert len(search.requests) == 2
 
 
 def test_last_status_on_budget_exhaustion(search):
-    result = search([503, (429, "30"), 200], {"max_retries": 3})
-    assert result == {"error": "Serper API error: HTTP 429", "query": "news"}
+    failure = search.failure([503, (429, "30"), 200], {"max_retries": 3})
+    assert (failure.kind, failure.status) == ("limit", 429)
     assert len(search.requests) == 2
     assert search.clock.waits == [0.5]
 
@@ -322,19 +358,19 @@ def test_asctime_hint_uses_utc_and_server_floor(search, non_utc_timezone, status
 def test_rfc850_hint_year_window_and_scheduling(search, status, hint, resolved):
     floor = max(0.0, resolved.timestamp() - search.clock.wall)
     assert tools._retry_after(httpx.Response(status, headers={"Retry-After": hint})) == floor
-    result = search([(status, hint), 200], {"max_retries": 1})
     if floor >= 30:
-        assert result == {"error": f"Serper API error: HTTP {status}", "query": "news"}
+        failure = search.failure([(status, hint), 200], {"max_retries": 1})
+        assert (failure.kind, failure.status) == ("limit" if status == 429 else "server", status)
         assert len(search.requests) == 1
         assert search.clock.waits == []
     else:
-        assert "error" not in result
+        assert "error" not in search([(status, hint), 200], {"max_retries": 1})
         assert len(search.requests) == 2
         assert search.clock.waits == [max(0.5, floor)]
 
 
 @pytest.mark.parametrize("hint", ["Wed, 21 Oct 2015 07:28:00 +0100", "Wed, 21 Oct 2015 07:28:00 UTC", "Wed, 21 Oct 2015 07:28 GMT"])
 def test_email_dates_do_not_enable_429_retry(search, hint):
-    result = search([(429, hint), 200], {"max_retries": 1})
-    assert "error" in result
+    failure = search.failure([(429, hint), 200], {"max_retries": 1})
+    assert (failure.kind, failure.status) == ("limit", 429)
     assert len(search.requests) == 1

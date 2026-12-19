@@ -78,7 +78,7 @@ async def test_image_search_preserves_genuinely_empty_results(monkeypatch):
 
     output = json.loads(await tools.image_search_tool.ainvoke({"query": "a cat"}))
 
-    assert output == {"error": "No images found", "query": "a cat"}
+    assert output == {"query": "a cat", "total_results": 0, "results": []}
 
 
 @pytest.mark.parametrize("backend_outcome", ["empty", "timeout", "late-timeout"])

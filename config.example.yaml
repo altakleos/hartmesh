@@ -1109,6 +1109,7 @@ tools:
   #   thinking: false               # true enables multi-step thinking search
   #   max_results: 5                # Returned sources, capped at 50
   #   timeout_seconds: 180          # Includes server-side search and reasoning
+  #   timeout: 120                  # The whole call's limit (1-120 s; a search's default is 20)
   #   max_tokens: 8192
 
   # Web search tool (uses Exa, requires EXA_API_KEY)
@@ -1358,7 +1359,8 @@ tools:
   # - name: web_fetch
   #   group: web
   #   use: deerflow.community.infoquest.tools:web_fetch_tool
-  #   # Overall timeout for the entire crawling process (in seconds). Set to positive value to enable, -1 to disable
+  #   # Limit for the whole call, from 1 to 120 seconds (60 when unset); InfoQuest's crawl is
+  #   # asked to end 2 seconds sooner. -1 is refused.
   #   timeout: 10
   #   # Waiting time after page loading (in seconds). Set to positive value to enable, -1 to disable
   #   fetch_time: 10

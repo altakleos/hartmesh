@@ -1,5 +1,6 @@
 """Image search must keep config file reads off the agent event loop."""
 
+import json
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -30,6 +31,6 @@ async def test_image_search_config_lookup_does_not_block_loop(monkeypatch) -> No
 
     result = await tools.image_search_tool.ainvoke({"query": "a cat"})
 
-    assert '"error": "No images found"' in result
+    assert json.loads(result)["results"] == []
     assert observed_threads, "search must run"
     assert all(thread is not threading.main_thread() for thread in observed_threads)

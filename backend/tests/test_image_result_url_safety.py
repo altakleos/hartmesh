@@ -74,8 +74,8 @@ def _stub_tavily(module, url):
 
 def _stub_exa(module, url):
     client = MagicMock()
-    client.search.return_value = SimpleNamespace(results=[SimpleNamespace(title="t", url=url, highlights=["c"])])
-    return [patch.object(module, "_get_exa_client", return_value=client)], _sync(module.web_search_tool)
+    client.search = AsyncMock(return_value=SimpleNamespace(results=[SimpleNamespace(title="t", url=url, highlights=["c"])]))
+    return [patch.object(module, "_open_exa", new=AsyncMock(return_value=client)), patch.object(module, "_aclose", new=AsyncMock())], _async(module.web_search_tool)
 
 
 def _stub_youcom(module, url):
@@ -85,7 +85,7 @@ def _stub_youcom(module, url):
 
 def _stub_tencent_wsa(module, url):
     data = {"Response": {"Pages": [json.dumps({"title": "t", "url": url, "content": "c"})]}}
-    return [patch.object(module, "_get_api_key", return_value="k"), patch.object(module, "_search", return_value=(data, None))], _sync(module.web_search_tool)
+    return [patch.object(module, "_get_api_key", return_value="k"), patch.object(module, "_search", new=AsyncMock(return_value=data))], _async(module.web_search_tool)
 
 
 def _stub_specstream(module, url):
@@ -95,7 +95,7 @@ def _stub_specstream(module, url):
 
 def _stub_serply(module, url):
     data = {"results": [{"title": "t", "link": url, "description": "c"}]}
-    return [patch.object(module, "_get_api_key", return_value="k"), patch.object(module, "_serply_get", return_value=(data, None))], _sync(module.web_search_tool)
+    return [patch.object(module, "_get_api_key", return_value="k"), patch.object(module, "_serply_get", new=AsyncMock(return_value=data))], _async(module.web_search_tool)
 
 
 def _stub_groundroute(module, url):
@@ -129,8 +129,8 @@ def _sdk_search_result(url):
 
 def _stub_fastcrw(module, url):
     client = MagicMock()
-    client.search.return_value = _sdk_search_result(url)
-    return [patch.object(module, "_get_fastcrw_client", return_value=client)], _sync(module.web_search_tool)
+    client.search = AsyncMock(return_value=_sdk_search_result(url))
+    return [patch.object(module, "_open_fastcrw_client", new=AsyncMock(return_value=client)), patch.object(module, "_aclose_fastcrw_client", new=AsyncMock())], _async(module.web_search_tool)
 
 
 def _stub_firecrawl(module, url):
@@ -142,18 +142,18 @@ def _stub_firecrawl(module, url):
 
 def _stub_searxng(module, url):
     client = MagicMock()
-    client.search = AsyncMock(return_value=[{"title": "t", "url": url, "content": "c"}])
+    client.search_with_status = AsyncMock(return_value=([{"title": "t", "url": url, "content": "c"}], []))
     return [patch.object(module, "_get_searxng_client", return_value=client)], _async(module.web_search_tool)
 
 
 def _stub_brave(module, url):
     data = {"web": {"results": [{"title": "t", "url": url, "description": "c"}]}}
-    return [patch.object(module, "_get_api_key", return_value="k"), patch.object(module, "_brave_get", return_value=(data, None))], _sync(module.web_search_tool)
+    return [patch.object(module, "_get_api_key", return_value="k"), patch.object(module, "_brave_get", new=AsyncMock(return_value=data))], _async(module.web_search_tool)
 
 
 def _stub_serper(module, url):
     data = {"organic": [{"title": "t", "link": url, "snippet": "c"}]}
-    return [patch.object(module, "_get_api_key", return_value="k"), patch.object(module, "_serper_post", return_value=(data, None))], _sync(module.web_search_tool)
+    return [patch.object(module, "_get_api_key", return_value="k"), patch.object(module, "_serper_post", new=AsyncMock(return_value=data))], _async(module.web_search_tool)
 
 
 def _stub_webz(module, url):
