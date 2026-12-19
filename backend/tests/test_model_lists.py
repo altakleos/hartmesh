@@ -17,6 +17,7 @@ from app.connections import cli
 from app.connections.store import ConnectionStore
 from app.gateway.provider_keys.cipher import WRAPPING_KEY_ENV, ProviderKeyCipher
 from app.gateway.provider_keys.profile import ProfileRenderer, RenderRefused
+from deerflow.persistence.company_models import CompanyModelKey
 from deerflow.persistence.provider_keys import ProviderKeyRow
 
 
@@ -28,6 +29,7 @@ def row(name, **kwargs):
 def key_store(tmp_path, monkeypatch):
     engine = create_engine(f"sqlite:///{tmp_path / 'deerflow.db'}")
     ProviderKeyRow.__table__.create(engine)
+    CompanyModelKey.__table__.create(engine)
     store = ConnectionStore(sessionmaker(engine), None, None)
     monkeypatch.setattr(cli, "_load_service", lambda: SimpleNamespace(store=store, close=engine.dispose))
     yield store
@@ -284,3 +286,14 @@ def test_legacy_native_key_fields(site, key_field):
         row = next(r for r in doc["model_policy"]["rows"] if r["name"] == "native")
         assert row["setting"] == "GEMINI_API_KEY"
         assert row["provider"] == "gemini"
+
+
+def test_command_lists_company_key_labels(site, key_store, monkeypatch, capsys):
+    from datetime import UTC, datetime
+
+    monkeypatch.delenv(WRAPPING_KEY_ENV, raising=False)
+    with key_store.transaction(write=True) as session:
+        session.add(CompanyModelKey(id="one", provider="openai", address="https://api.openai.com/v1", ciphertext="wrapped-data", last_four="abcd", added_at=datetime.now(UTC), added_by="admin", models=[], first=False, version=1))
+    assert cli.main(["models"]) == 0
+    report = capsys.readouterr().out
+    assert WRAPPING_KEY_ENV in report and "openai" in report and "abcd" in report and "wrapped-data" not in report

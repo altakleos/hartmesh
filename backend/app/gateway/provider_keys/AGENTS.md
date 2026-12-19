@@ -13,3 +13,9 @@ Log mutation and rollback failures inside the drained operation so a cancelled
 caller cannot hide them. Log exception types only; exception text may contain
 credentials. Provider-key tests use explicit worker and commit barriers against
 the real renderer, config loader, and SQLite repository.
+
+The company model store uses a separate encryption label. Bind ciphertext
+to the immutable ID and destination. Finish all remote calls before taking
+the database lock, recheck the version and duplicates under it, and commit
+the change and its event together. Use the public-only client for every
+discovery or test, including addresses supplied by administrators.

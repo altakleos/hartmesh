@@ -1022,8 +1022,11 @@ async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGen
         app.state.provider_keys_applied = False
         provider_keys_sf = get_session_factory()
         if provider_keys_sf is not None:
+            from app.gateway.provider_keys.company import rewrap
             from app.gateway.provider_keys.service import ProviderKeyService
             from deerflow.persistence.provider_keys import ProviderKeyRepository
+
+            await rewrap(provider_keys_sf)
 
             app.state.provider_keys = ProviderKeyService.from_environ(ProviderKeyRepository(provider_keys_sf))
             if app.state.provider_keys is not None and await app.state.provider_keys.start():

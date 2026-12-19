@@ -5577,6 +5577,45 @@ otherwise have no ceiling at all.
 allowlist (§ "`SANDBOX_EGRESS=allowlist` (the default)") does not govern it, and a site that gates
 that address gates it for every tenant behind it.
 
+### Preparing the company model key store on upgrade
+
+Before the first start of an upgraded installation, preserve any existing
+`HARTMESH_PROVIDER_KEYS_SECRET`, including a value supplied separately from
+the data disk. Pass that same value to the upgrade and future Compose
+commands. Do not generate a new one to replace a lost value. Restore the
+original from your secret backup.
+
+On a host without an existing wrapping secret, run the following as the
+owner of the installation environment file, while other writers are stopped.
+Include this step in the host upgrade procedure before `up`.
+
+```sh
+python3 /opt/hartmesh/scripts/ensure-model-secret.py /srv/hartmesh/.env
+```
+
+The helper leaves an existing secret alone. Otherwise it restricts the
+file to its owner and appends a generated value without printing it.
+Protect this file like the database, keep a separate secure backup of
+the secret and preserve the setting on subsequent environment renders.
+Keeping the secret off the disk and injecting it into Compose is preferable.
+If the file cannot be updated, supply the secret directly to Compose.
+Without it the company key store refuses additions. Run `cn models` to
+check readiness and inspect key labels without exposing the values.
+
+The new administrator API at `/api/company-model-keys` supports discovery,
+model selection, priority changes, replacement and removal. It accepts
+only interactive administrator sessions. Checks and changes that inspect a
+provider share five listing attempts per minute across the installation.
+Check an address carefully before submitting a key. The address must be
+a public HTTPS base URL for a service that understands OpenAI chat requests.
+Changing the destination requires a separate key entry.
+
+The Gateway records the actor and time of each change. Back up the
+database and wrapping secret before upgrading. Rolling back to a schema
+without this store requires the pre-upgrade snapshot once a key or an
+audit event exists. Storing a company key does not yet route model calls
+through it. Existing saved models and provider keys keep their current use.
+
 ### Operator-managed models
 
 #### Shared models and customer overrides
