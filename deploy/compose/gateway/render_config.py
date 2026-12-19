@@ -1073,7 +1073,7 @@ def render(
         vocabulary = frozenset(ModelConfig.model_fields) | PASS_THROUGH
         _credential_problems(entry, (), issues, lambda path: _schema_location(path, vocabulary))
         if issues:
-            raise ListFault(f"{', '.join(sorted(set(issues)))}: a credential field must name a setting")
+            raise ListFault(f"{', '.join(sorted(set(issues)))}: a credential is given only as the row's api_key")
         if _client_problem(entry["use"]):
             raise ListFault("use: not an installed client class")
 

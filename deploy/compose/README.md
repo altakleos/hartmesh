@@ -5680,7 +5680,10 @@ the same places a row may not give a key field of its client (such as
 setting its own `api_key` names. A row whose class and address match no provider
 description, and that names none, is refused. These rules hold for rows of
 a `format: 2` file; a file of the earlier form is the whole list and its
-rows may point anywhere, as before.
+rows may point anywhere, as before. They govern where the Gateway sends a
+request and its key. A setting that asks the model provider itself to reach
+another service, such as an MCP server address in a tool definition, is sent
+as written.
 
 A refused row is reported by file, position, field name and broken rule;
 the report leaves out the values written in the file, and a key it cannot
