@@ -96,7 +96,7 @@ def authorize_selected_model(model_name: str, *, context: Any, app_config: Any) 
     Run off-loop: provider resolution and authorization can perform blocking I/O.
     Explicit denials reject; provider failures retain the deployment's policy.
     """
-    if app_config.get_model_config(model_name) is None:
+    if app_config.get_row_config(model_name) is None:
         raise ValueError("The selected model is not configured.")
     authz = getattr(app_config, "authorization", None)
     if authz is None or authz.enabled is not True:

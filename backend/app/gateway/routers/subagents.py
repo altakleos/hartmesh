@@ -84,7 +84,7 @@ class ManagedSubagentUpdateRequest(BaseModel):
 def _validate_model(model: str, app_config) -> None:
     if model == "inherit":
         return
-    if app_config.get_model_config(model) is None:
+    if app_config.get_row_config(model) is None:
         raise HTTPException(status_code=422, detail=f"Unknown model '{model}'. Use 'inherit' or a configured model name.")
 
 

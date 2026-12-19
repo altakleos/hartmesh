@@ -236,7 +236,8 @@ def _resolve_model_name(requested_model_name: str | None = None, *, app_config: 
     if default_model_name is None:
         raise ValueError("No chat models are configured. Please configure at least one model in config.yaml.")
 
-    if requested_model_name and app_config.get_model_config(requested_model_name):
+    # A key's own entry is not a model anyone can ask for: it counts as unknown.
+    if requested_model_name and app_config.get_row_config(requested_model_name):
         return requested_model_name
 
     if requested_model_name and requested_model_name != default_model_name:
@@ -276,7 +277,7 @@ def _authorize_model_name(
         return model_name
 
     principal = build_principal_from_context(context, default_role=authz_config.default_role)
-    all_names = [m.name for m in app_config.models]
+    all_names = [m.name for m in app_config.rows()]
 
     # Check the resolved model against the action-scoped ``model:use`` policy.
     # This aligns with the Gateway ``get_model`` route, which also checks
@@ -1467,7 +1468,9 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig, 
         {
             "agent_name": agent_name or "default",
             "model_name": model_name or "default",
-            "model_fallbacks": [fallback.name for fallback in model_fallbacks] or None,
+            # Other models that may answer, by the names people know: the run's
+            # own model through another key is the same model, not a stand-in.
+            "model_fallbacks": [name for name in dict.fromkeys(resolved_app_config.row_of(fallback.name) or fallback.name for fallback in model_fallbacks) if name != model_name] or None,
             "thinking_enabled": thinking_enabled,
             "reasoning_effort": reasoning_effort,
             "is_plan_mode": is_plan_mode,

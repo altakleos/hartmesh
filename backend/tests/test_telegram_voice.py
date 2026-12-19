@@ -77,7 +77,7 @@ def _isolated(monkeypatch):
 @pytest.fixture
 def models(monkeypatch):
     entries = []
-    monkeypatch.setattr(voice, "get_app_config", lambda: SimpleNamespace(models=entries))
+    monkeypatch.setattr(voice, "get_app_config", lambda: SimpleNamespace(models=entries, listed_models=lambda: list(entries)))
     return entries
 
 

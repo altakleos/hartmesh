@@ -3994,7 +3994,8 @@ def test_task_tool_forwards_execution_only_knowledge_scope(monkeypatch):
 @pytest.mark.parametrize("status", [FakeSubagentStatus.COMPLETED, FakeSubagentStatus.FAILED, FakeSubagentStatus.CANCELLED, FakeSubagentStatus.TIMED_OUT])
 def test_one_task_model_is_local_and_used_before_tool_assembly(monkeypatch, status):
     parent = _make_subagent_config()
-    app_config = SimpleNamespace(get_model_config=lambda name: object() if name == "child-B" else None)
+    lookup = lambda name: object() if name == "child-B" else None  # noqa: E731
+    app_config = SimpleNamespace(get_model_config=lookup, get_row_config=lookup)
     runtime = _make_runtime(app_config=app_config)
     seen = {}
 
@@ -4023,7 +4024,7 @@ def test_one_task_model_is_local_and_used_before_tool_assembly(monkeypatch, stat
 
 
 def test_unknown_task_model_rejects_before_assembly(monkeypatch):
-    config = SimpleNamespace(get_model_config=lambda _: None)
+    config = SimpleNamespace(get_model_config=lambda _: None, get_row_config=lambda _: None)
     runtime = _make_runtime(app_config=config)
     monkeypatch.setattr(task_tool_module, "get_available_subagent_names", lambda **kwargs: ["general-purpose"])
     monkeypatch.setattr(task_tool_module, "get_subagent_config", lambda *args, **kwargs: _make_subagent_config())
@@ -4037,7 +4038,7 @@ def test_unknown_task_model_rejects_before_assembly(monkeypatch):
 
 def test_parallel_task_choices_do_not_mutate_parent_or_shared_config(monkeypatch):
     shared = _make_subagent_config()
-    runtime = _make_runtime(app_config=SimpleNamespace(get_model_config=lambda _: object()))
+    runtime = _make_runtime(app_config=SimpleNamespace(get_model_config=lambda _: object(), get_row_config=lambda _: object()))
     seen = []
 
     class Executor:

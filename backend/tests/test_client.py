@@ -58,6 +58,9 @@ def mock_app_config():
 
     config = MagicMock()
     config.models = [model]
+    # With no company key every model is a row: the row views follow what a test sets.
+    config.rows.side_effect = lambda: config.models
+    config.get_row_config.side_effect = lambda name: config.get_model_config(name)
     config.token_usage.enabled = False
     config.skills.deferred_discovery = False
     config.skills.container_path = "/mnt/skills"
@@ -2249,6 +2252,7 @@ class TestEnsureAgent:
 
     def test_reuses_agent_same_config(self, client):
         """_ensure_agent does not recreate if config key unchanged."""
+        from deerflow.config import company_keys
         from deerflow.runtime.user_context import get_effective_user_id
 
         mock_agent = MagicMock()
@@ -2271,6 +2275,7 @@ class TestEnsureAgent:
             None,
             False,
             False,
+            company_keys.held(),
         )
 
         client._agent_cache = _CachedAgent(key, mock_agent, None)

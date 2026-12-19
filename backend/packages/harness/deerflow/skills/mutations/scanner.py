@@ -35,7 +35,13 @@ class CandidateScanner:
     def _policy(config):
         # Credentials never enter the returned value. Model configuration and
         # explicit code-policy versions invalidate approvals after changes.
-        models = [model.model_dump(mode="json", exclude={"api_key"}) for model in config.models]
+        # The rows people know, as the lists give them: which key is asked
+        # first, or a key added to a row, undoes no approval. A row only a
+        # company key brings counts by its name.
+        listed = config.listed_models()
+        models = [model.model_dump(mode="json", exclude={"api_key"}) for model in listed]
+        known = {model.name for model in listed}
+        models.extend({"name": model.name} for model in config.rows() if model.name not in known)
         policy = [CHECK_POLICY_VERSION, PARSER_VERSION, config.skill_scan.enabled, config.skill_evolution.moderation_model_name, models]
         return hashlib.sha256(json.dumps(policy, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 

@@ -159,7 +159,7 @@ def update_agent(
     # Reject an unknown ``model`` *before* touching the filesystem. Otherwise
     # ``_resolve_model_name`` silently falls back to the default at runtime
     # and the user sees confusing repeated warnings on every later turn.
-    if model is not None and get_app_config().get_model_config(model) is None:
+    if model is not None and get_app_config().get_row_config(model) is None:
         return _err(f"Unknown model '{model}'. Pass a model name that exists in config.yaml's models section.")
 
     # SQL definitions are already owner-scoped; the importer leaves their
