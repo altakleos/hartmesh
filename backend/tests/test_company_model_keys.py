@@ -306,7 +306,16 @@ def test_the_gateway_holds_the_store_at_start_and_after_each_change(admin, remot
     # A start holds what the store has, and nothing else.
     company_keys.forget()
     assert asked() == SEED
-    asyncio.run(load(get_session_factory(), get_app_config()))
+    # The start reads the pack from the configuration it was given, whatever
+    # the process-wide lookup would find (here: nothing).
+    started_with = get_app_config()
+    with monkeypatch.context() as start:
+
+        def no_configuration_file():
+            raise FileNotFoundError("config.yaml")
+
+        start.setattr("app.gateway.provider_keys.company.get_app_config", no_configuration_file)
+        asyncio.run(load(get_session_factory(), started_with))
     assert asked() == KEY
     # Without the secret a start still succeeds: no key can be read, none is held or used.
     monkeypatch.delenv(WRAPPING_KEY_ENV)

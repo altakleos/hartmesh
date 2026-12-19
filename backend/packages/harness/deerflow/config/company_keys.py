@@ -126,8 +126,9 @@ def apply_company_keys(config: AppConfig) -> AppConfig:
         return cached[2]
     try:
         result = _merge(base, snapshot)
-    except Exception:
-        logger.exception("The company's keys could not be added to the models of the lists; the lists answer alone.")
+    except Exception as error:
+        # The error's type only: its text can quote an entry, key included.
+        logger.error("The company's keys could not be added to the models of the lists (%s); the lists answer alone.", type(error).__name__)
         result = base
     base._company_merged = (snapshot, base, result)
     return result
@@ -322,6 +323,9 @@ def _merge(base: AppConfig, snapshot: Held) -> AppConfig:
     result._key_entries = key_rows
     result._entry_keys = entry_keys
     result._company_base = base
+    # The copy carried the base's cache, which holds the result before this
+    # one: dropped, so a removed key's secret is not kept alive by its successor.
+    result._company_merged = None
     return result
 
 

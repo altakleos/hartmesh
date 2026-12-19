@@ -630,7 +630,7 @@ the `fallbacks` it set. If every key fails, people see the same failure as
 before, and they are never told which key answered. A key at the entry's own
 provider is paced by the entry's `request_admission`, with a separate budget.
 A key the wrapping secret does not open is skipped, with a warning in the
-Gateway log. Where `DEER_FLOW_TENANT_WRITTEN_ENDPOINTS=on`, calls with a key
+Gateway log. Without the wrapping secret no company key is read at all. Where `DEER_FLOW_TENANT_WRITTEN_ENDPOINTS=on`, calls with a key
 at a typed-in address, or one away from its provider's own address, use only
 the HTTP clients that refuse private addresses.
 

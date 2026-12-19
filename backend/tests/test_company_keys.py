@@ -225,9 +225,12 @@ def test_each_model_is_listed_once(lists, monkeypatch):
     # Both rows that are one model keep the names and words people know.
     by_name = {model["name"]: model for model in listed.json()["models"]}
     assert by_name["large"]["display_name"] == "Large Test Model" and by_name["large-precise"]["display_name"] == "Large Test Model, precise"
-    # A relayed model's identifier holds "/", and its row is found by name.
+    # A relayed model's identifier holds "/", and its row is found by name;
+    # the list's own address with a slash still leads to the list.
     with models_route(monkeypatch) as client:
         assert client.get("/api/models/relay:vendor/other").status_code == 200
+        redirected = client.get("/api/models/", follow_redirects=False)
+        assert redirected.status_code == 307 and redirected.headers["location"].endswith("/api/models")
 
 
 def test_a_model_at_a_typed_in_address_is_named_without_it(lists, monkeypatch):
@@ -345,9 +348,23 @@ def test_each_configuration_keeps_its_own_result(lists):
     assert get_app_config() is current
 
 
+def test_a_result_keeps_no_earlier_one(lists):
+    """A key removed or replaced leaves memory with the result that held it."""
+    lists.hold(key("one", 1, "gpt-4.1", secret="removed-secret-one"))
+    first = get_app_config()
+    lists.hold(key("two", 2, "gpt-4.1"))
+    second = get_app_config()
+    lists.hold(key("three", 3, "gpt-4.1"))
+    third = get_app_config()
+    assert len({id(first), id(second), id(third)}) == 3
+    for result in (first, second, third):
+        assert result._company_merged is None
+    assert third._company_base._company_merged[2] is third
+
+
 def test_a_merge_that_fails_leaves_the_lists(lists, monkeypatch, caplog):
     def broken(base, snapshot):
-        raise RuntimeError("merge failed")
+        raise RuntimeError("merge failed near sk-tail-of-a-key")
 
     monkeypatch.setattr(company_keys, "_merge", broken)
     lists.hold(key("one", 1, "gpt-4.1", first=True))
@@ -357,6 +374,8 @@ def test_a_merge_that_fails_leaves_the_lists(lists, monkeypatch, caplog):
     assert [model.name for model in config.models] == ["large", "large-precise", "small"]
     assert config.get_model_config("large").model_extra["api_key"] == PROVIDER_KEY
     assert caplog.text.count("could not be added") == 1
+    # An error's text can quote an entry with its key: only its type is logged.
+    assert "RuntimeError" in caplog.text and "sk-tail-of-a-key" not in caplog.text
 
 
 def test_at_most_eight_keys_stand_in_for_a_model(lists, caplog):

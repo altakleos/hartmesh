@@ -3,6 +3,7 @@ import logging
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from app.gateway.authz import (
@@ -220,6 +221,12 @@ async def list_models(
         models=models,
         token_usage=TokenUsageResponse(enabled=config.token_usage.enabled),
     )
+
+
+@router.get("/models/", include_in_schema=False)
+async def list_models_with_slash(request: Request) -> RedirectResponse:
+    """The list, as before model names could hold "/": the path below would take this one."""
+    return RedirectResponse(url=str(request.url.replace(path=request.url.path.rstrip("/"))), status_code=307)
 
 
 @router.get(
