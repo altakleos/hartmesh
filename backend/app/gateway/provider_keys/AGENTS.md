@@ -19,3 +19,7 @@ to the immutable ID and destination. Finish all remote calls before taking
 the database lock, recheck the version and duplicates under it, and commit
 the change and its event together. Use the public-only client for every
 discovery or test, including addresses supplied by administrators.
+
+Revision `0068_company_model_keys` adds empty company key, audit and rate
+limit tables after the batch retry generation. Downgrade refuses to discard
+keys or audit records. Restore a pre-upgrade backup in that case.

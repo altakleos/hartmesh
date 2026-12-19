@@ -1,7 +1,3 @@
-Revision `0068_company_model_keys` adds empty company key, audit and rate
-limit tables after the batch retry generation. Downgrade refuses to discard
-keys or audit records. Restore a pre-upgrade backup in that case.
-
 `0067_batch_item_retry_generation` follows `0066_brief_changed_at`. A nullable
 BIGINT tracks explicit item retries. Drain old writers before upgrading.
 Downgrade refuses paused dependency failures, then drops the column natively
