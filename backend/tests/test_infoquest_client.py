@@ -182,7 +182,8 @@ class TestInfoQuestClient:
 
         assert client.search_time_range == 24
         assert client.fetch_time == 10
-        assert client.fetch_timeout == 30
+        # The entry's 30 s is also the call's limit: the crawl ends 2 s sooner.
+        assert client.fetch_timeout == 28
         assert client.fetch_navigation_timeout == 60
         assert client.image_search_time_range == 7
         assert client.image_size == "l"

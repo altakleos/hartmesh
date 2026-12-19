@@ -4,16 +4,45 @@ import json
 import logging
 import os
 
+import httpx
 from firecrawl import AsyncFirecrawlApp
 from langchain.tools import tool
 
 from deerflow.community.provider_credentials import resolve_api_key
+from deerflow.community.search_guard import SearchUnavailable, kind_for_status
 from deerflow.community.search_max_results import DEFAULT_MAX_RESULTS, coerce_max_results
 from deerflow.community.url_safety import safe_public_result_url, validate_delegated_backend_url, validate_public_http_url
+from deerflow.community.web_fetch_outcome import FetchRefusal, describe_refusal
 from deerflow.config import get_app_config
 from deerflow.utils.file_io import await_drained
 
 logger = logging.getLogger(__name__)
+
+# What the AI reads when the company reports a page it could not scrape.
+_SITE_REFUSED = FetchRefusal("origin", "permission", "this site refuses automated readers")
+_PAGE_EMPTY = FetchRefusal("origin", "unsupported", "the page had no readable text")
+
+
+def _unavailable(error: Exception) -> SearchUnavailable:
+    """What a Firecrawl SDK exception means, by the status it carries or its class, never its text.
+
+    The SDK's own errors carry the HTTP status they were raised for; a transport
+    failure is an ``httpx`` error once its three retries are used up; a reply it
+    cannot decode fails as the language's own error. A bare ``Exception`` (a 200
+    that says ``success: false``) carries no status: the company failed.
+    """
+    if isinstance(error, httpx.RequestError):
+        return SearchUnavailable("no_answer")
+    status = getattr(error, "status_code", None)
+    if status is None:
+        status = getattr(getattr(error, "response", None), "status_code", None)
+    if isinstance(status, int) and not isinstance(status, bool) and status >= 400:
+        # 408 is Firecrawl's own timeout: it did not answer in time.
+        return SearchUnavailable("no_answer" if status == 408 else kind_for_status(status), status)
+    if status is None and isinstance(error, ValueError | TypeError | AttributeError | KeyError):
+        # A body that is not JSON, or JSON the SDK cannot read into its types.
+        return SearchUnavailable("unreadable")
+    return SearchUnavailable("server")
 
 
 async def _aclose_firecrawl_client(client: AsyncFirecrawlApp) -> None:
@@ -36,8 +65,9 @@ async def _aclose_firecrawl_client(client: AsyncFirecrawlApp) -> None:
         result = close()
         if inspect.isawaitable(result):
             await result
-    except Exception:
-        logger.warning("Failed to close the Firecrawl async HTTP pool", exc_info=True)
+    except Exception as exc:
+        # The class only: teardown must not write exception text into the log.
+        logger.warning("Failed to close the Firecrawl async HTTP pool (%s)", type(exc).__name__)
 
 
 def _get_tool_config_extra(tool_name: str) -> dict:
@@ -94,7 +124,11 @@ def _get_firecrawl_client(
     kwargs = {"api_key": api_key or ""}
     if api_url:
         kwargs["api_url"] = api_url
-    return AsyncFirecrawlApp(**kwargs)  # type: ignore[arg-type]
+    try:
+        return AsyncFirecrawlApp(**kwargs)  # type: ignore[arg-type]
+    except ValueError:
+        # The SDK's one check on construction: Firecrawl's own cloud needs a key.
+        raise SearchUnavailable("misconfigured", "api_key") from None
 
 
 async def _get_firecrawl_client_async(
@@ -135,7 +169,10 @@ async def web_search_tool(query: str) -> str:
         max_results = coerce_max_results(cfg.get("max_results", DEFAULT_MAX_RESULTS), provider="Firecrawl", logger=logger)
 
         client = await _get_firecrawl_client_async("web_search", cfg=cfg)
-        result = await client.search(query, limit=max_results)
+        try:
+            result = await client.search(query, limit=max_results)
+        except Exception as error:
+            raise _unavailable(error) from None
 
         # result.web contains list of SearchResultWeb objects
         web_results = result.web or []
@@ -149,8 +186,6 @@ async def web_search_tool(query: str) -> str:
         ]
         json_results = json.dumps(normalized_results, indent=2, ensure_ascii=False)
         return json_results
-    except Exception as e:
-        return f"Error: {str(e)}"
     finally:
         if client is not None:
             await _aclose_firecrawl_client(client)
@@ -179,18 +214,23 @@ async def web_fetch_tool(url: str) -> str:
         if api_url is not None:
             backend_error = await asyncio.to_thread(_validate_backend_base_url, cfg, api_url)
             if backend_error:
-                return backend_error
+                # The entry's own fault, not the page's: the screen's text stays out of the AI's reach.
+                raise SearchUnavailable("misconfigured", "base_url/network_isolation_confirmed")
         client = await _get_firecrawl_client_async("web_fetch", cfg=cfg, api_url=api_url)
-        result = await client.scrape(url, formats=["markdown"])
+        try:
+            result = await client.scrape(url, formats=["markdown"])
+        except Exception as error:
+            # Firecrawl answers 403 for a site it does not scrape: that is the page's refusal.
+            if getattr(error, "status_code", None) == 403:
+                return describe_refusal(url, _SITE_REFUSED)
+            raise _unavailable(error) from None
 
         markdown_content = result.markdown or ""
         metadata = result.metadata
         title = metadata.title if metadata and metadata.title else "Untitled"
 
         if not markdown_content:
-            return "Error: No content found"
-    except Exception as e:
-        return f"Error: {str(e)}"
+            return describe_refusal(url, _PAGE_EMPTY)
     finally:
         if client is not None:
             await _aclose_firecrawl_client(client)

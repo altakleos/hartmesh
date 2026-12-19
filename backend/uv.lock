@@ -1123,7 +1123,7 @@ requires-dist = [
     { name = "dotenv", specifier = ">=0.9.9" },
     { name = "duckdb", specifier = ">=1.4.4" },
     { name = "e2b-code-interpreter", specifier = ">=2.8.0" },
-    { name = "exa-py", specifier = ">=1.0.0" },
+    { name = "exa-py", specifier = ">=2.12.1" },
     { name = "firecrawl-py", specifier = ">=1.15.0" },
     { name = "html5lib", specifier = ">=1.1" },
     { name = "httpx", specifier = ">=0.28.0" },

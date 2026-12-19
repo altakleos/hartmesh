@@ -22,6 +22,7 @@ The probes below assert the whole fix:
   client factory is what catches that partial regression.
 """
 
+import json
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -30,6 +31,7 @@ import httpx
 import pytest
 
 from deerflow.community.groundroute import tools as groundroute_tools
+from deerflow.community.web_fetch_outcome import FetchRefusal, describe_refusal
 
 pytestmark = pytest.mark.asyncio
 
@@ -65,6 +67,7 @@ def _patch_transport(monkeypatch, request_threads: list[int], clients: list[str]
             AsyncClient=async_client,
             Client=sync_client,
             HTTPStatusError=httpx.HTTPStatusError,
+            RequestError=httpx.RequestError,
         ),
     )
 
@@ -86,7 +89,7 @@ async def test_groundroute_search_request_runs_on_the_event_loop(monkeypatch) ->
 
     result = await groundroute_tools.web_search_tool.ainvoke({"query": "vector databases"})
 
-    assert '"error": "No results found"' in result
+    assert json.loads(result) == [], "an empty reply is nothing found, not a failure"
     assert request_threads, "the request must reach the transport"
     assert all(thread == loop_thread for thread in request_threads)
     assert clients == ["AsyncClient"], "the request must go out through the async client"
@@ -102,7 +105,7 @@ async def test_groundroute_fetch_request_runs_on_the_event_loop(monkeypatch) -> 
 
     result = await groundroute_tools.web_fetch_tool.ainvoke({"url": "https://example.com/report"})
 
-    assert "Error: No results found" == result
+    assert result == describe_refusal("https://example.com/report", FetchRefusal(scope="origin", error_type="no_results", reason="the page could not be read"))
     assert request_threads, "the request must reach the transport"
     assert all(thread == loop_thread for thread in request_threads)
     assert clients == ["AsyncClient"], "the request must go out through the async client"
@@ -127,7 +130,7 @@ async def test_groundroute_config_lookup_does_not_block_loop(monkeypatch) -> Non
 
     result = await groundroute_tools.web_search_tool.ainvoke({"query": "vector databases"})
 
-    assert '"error": "No results found"' in result
+    assert json.loads(result) == []
     assert config_threads, "config lookup must run"
     assert all(thread != loop_thread for thread in config_threads)
     assert clients == ["AsyncClient"], "the request must go out through the async client"

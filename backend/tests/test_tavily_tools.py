@@ -6,8 +6,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from langchain_core.utils.function_calling import convert_to_openai_tool
-from tavily import AsyncTavilyClient
+from tavily import AsyncTavilyClient, InvalidAPIKeyError, UsageLimitExceededError
+from tavily.errors import TimeoutError as TavilyTimeout
 
+from deerflow.community.search_guard import SearchUnavailable
 from deerflow.community.tavily.tools import web_fetch_tool, web_search_tool
 from deerflow.config.tool_config import ToolConfig
 
@@ -36,6 +38,35 @@ async def test_tool_closes_sdk_client_on_every_request_outcome(monkeypatch, oper
             else:
                 with pytest.raises(RuntimeError if outcome == "error" else asyncio.CancelledError):
                     await tool.ainvoke(arguments)
+        assert client._client.is_closed
+    finally:
+        await client.close()
+
+
+@pytest.mark.parametrize(
+    ("operation", "error", "kind", "status"),
+    [
+        ("search", UsageLimitExceededError("company-wrote-this"), "limit", 429),
+        ("extract", InvalidAPIKeyError("company-wrote-this"), "refused", 401),
+        ("search", TavilyTimeout(60), "no_answer", None),
+    ],
+)
+@pytest.mark.anyio
+async def test_tool_maps_sdk_exceptions_by_class_and_closes_the_client(monkeypatch, operation, error, kind, status) -> None:
+    client = AsyncTavilyClient(api_key="test-key")
+    monkeypatch.setattr(client, operation, AsyncMock(side_effect=error))
+    tool = web_search_tool if operation == "search" else web_fetch_tool
+    arguments = {"query": "documentation"} if operation == "search" else {"url": "https://example.com/report"}
+    try:
+        with (
+            patch("deerflow.community.tavily.tools._get_tavily_client", return_value=client),
+            patch("deerflow.community.tavily.tools.get_app_config") as config,
+        ):
+            config.return_value.get_tool_config.return_value = None
+            with pytest.raises(SearchUnavailable) as caught:
+                await tool.ainvoke(arguments)
+        assert (caught.value.kind, caught.value.status) == (kind, status)
+        assert "company-wrote-this" not in f"{caught.value!r}"
         assert client._client.is_closed
     finally:
         await client.close()
@@ -218,18 +249,20 @@ async def test_web_fetch_preserves_content_limit_without_title() -> None:
 
 
 @pytest.mark.parametrize(
-    ("response", "expected"),
+    ("response", "reason"),
     [
-        ({"failed_results": [{"error": "Extraction failed"}]}, "Error: Extraction failed"),
-        ({"results": [], "failed_results": []}, "Error: No results found"),
+        ({"failed_results": [{"error": "company-wrote-this"}]}, "the page could not be read"),
+        ({"results": [], "failed_results": []}, "the page had no readable text"),
     ],
 )
 @pytest.mark.anyio
-async def test_web_fetch_preserves_unsuccessful_extract_results(response, expected) -> None:
+async def test_web_fetch_reports_unsuccessful_extract_results_in_fixed_words(response, reason) -> None:
     client = MagicMock(spec=AsyncTavilyClient)
     client.extract = AsyncMock(return_value=response)
 
     with patch("deerflow.community.tavily.tools._get_tavily_client", return_value=client):
         output = await web_fetch_tool.ainvoke({"url": "https://example.com/report"})
 
-    assert output == expected
+    assert output.startswith("Error: could not fetch https://example.com/report: ")
+    assert reason in output
+    assert "company-wrote-this" not in output

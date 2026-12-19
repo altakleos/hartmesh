@@ -196,7 +196,9 @@ config: |
   # default in values.yaml enables the sandbox tools + web tools (web_search,
   # web_fetch, image_search - no API key); when you override `config:`, copy
   # them in. Full list in values.yaml / config.example.yaml. The web tools need
-  # outbound egress from the gateway pod.
+  # outbound egress from the gateway pod. Each web call ends at a limit (20 s for
+  # search, 60 s for fetch) that `timeout` on the entry (1 to 120 s) replaces, so
+  # the `timeout: 10` on web_fetch below also caps the whole fetch at 10 s.
   tool_groups:
     - name: web
     - name: file:read

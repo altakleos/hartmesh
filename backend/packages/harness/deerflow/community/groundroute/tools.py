@@ -25,7 +25,9 @@ import httpx
 from langchain.tools import tool
 
 from deerflow.community.provider_credentials import resolve_api_key
+from deerflow.community.search_guard import SearchUnavailable, kind_for_status
 from deerflow.community.url_safety import safe_public_result_url, validate_hosted_fetch_url
+from deerflow.community.web_fetch_outcome import FetchRefusal, describe_refusal
 from deerflow.config import get_app_config
 
 logger = logging.getLogger(__name__)
@@ -36,8 +38,6 @@ _DEFAULT_MAX_RESULTS = 5
 _MAX_RESULTS_CAP = 50
 _TIMEOUT_S = 30.0
 _FETCH_SNIPPET_LIMIT = 4096
-# Warn at most once per tool ("web_search" / "web_fetch") about a missing key.
-_api_key_warned: set[str] = set()
 
 
 def _resolve_tool_settings(tool_name: str) -> tuple[str | None, object]:
@@ -72,53 +72,55 @@ def _coerce_max_results(value: object, *, default: int = _DEFAULT_MAX_RESULTS) -
     return max(1, min(coerced, _MAX_RESULTS_CAP))
 
 
-def _missing_key_error(tool_name: str, **context: str) -> str:
-    if tool_name not in _api_key_warned:
-        _api_key_warned.add(tool_name)
-        logger.warning(
-            "GroundRoute API key is not set for '%s'. Set GROUNDROUTE_API_KEY in your environment or provide api_key in config.yaml. Get a free key at https://groundroute.ai/keys",
-            tool_name,
-        )
-    return json.dumps({"error": "GROUNDROUTE_API_KEY is not configured", **context}, ensure_ascii=False)
+def _nothing_found() -> str:
+    """The company answered and had nothing: its own answer, an empty list, not a failure."""
+    return json.dumps([])
 
 
-def _unexpected_format_error(query: str) -> str:
-    return json.dumps({"error": "GroundRoute returned an unexpected response format", "query": query}, ensure_ascii=False)
-
-
-def _response_results(data: object) -> list[dict] | None:
-    """Return the result objects of a GroundRoute response, or None if malformed.
+def _response_results(data: object) -> list[dict]:
+    """Return the result objects of a GroundRoute response.
 
     A missing or null ``results`` is an empty search. A non-list container, or a
-    non-empty list holding no objects, is malformed: the caller reports a format
-    error rather than "No results found", which would tell the agent the query
+    non-empty list holding no objects, is malformed and raises
+    :class:`SearchUnavailable`, which would otherwise tell the agent the query
     legitimately matched nothing.
     """
     if not isinstance(data, dict):
-        logger.error("GroundRoute returned unexpected payload type: %s", type(data).__name__)
-        return None
+        raise SearchUnavailable("unreadable")
     results = data.get("results")
     if results is None:
         return []
     if not isinstance(results, list):
-        logger.error("GroundRoute returned unexpected 'results' payload type: %s", type(results).__name__)
-        return None
+        raise SearchUnavailable("unreadable")
     usable = [item for item in results if isinstance(item, dict)]
     if results and not usable:
-        logger.error("GroundRoute returned 'results' with no usable result objects")
-        return None
+        raise SearchUnavailable("unreadable")
     return usable
 
 
 async def _post_search(api_key: str, body: dict) -> dict:
-    async with await asyncio.to_thread(httpx.AsyncClient, timeout=_TIMEOUT_S) as client:
-        response = await client.post(
-            _GROUNDROUTE_ENDPOINT,
-            json=body,
-            headers={"Authorization": f"Bearer {api_key}"},
-        )
-    response.raise_for_status()
-    return response.json()
+    """POST to GroundRoute and return its JSON reply.
+
+    The call runs under the search guard's limit, which cancels it and so closes
+    its connection. Every failure is a :class:`SearchUnavailable` carrying a kind
+    and a status only: nothing GroundRoute wrote, and no exception text.
+    """
+    try:
+        # The client's TLS setup reads certificate files: build it off the loop.
+        async with await asyncio.to_thread(httpx.AsyncClient, timeout=_TIMEOUT_S) as client:
+            response = await client.post(
+                _GROUNDROUTE_ENDPOINT,
+                json=body,
+                headers={"Authorization": f"Bearer {api_key}"},
+            )
+        response.raise_for_status()
+        return response.json()
+    except httpx.HTTPStatusError as e:
+        raise SearchUnavailable(kind_for_status(e.response.status_code), e.response.status_code) from None
+    except httpx.RequestError:
+        raise SearchUnavailable("no_answer") from None
+    except ValueError:
+        raise SearchUnavailable("unreadable") from None
 
 
 @tool("web_search", parse_docstring=True)
@@ -140,25 +142,13 @@ async def web_search_tool(query: str, max_results: int | None = None) -> str:
     count = _DEFAULT_MAX_RESULTS if max_results is None else _coerce_max_results(max_results)
 
     if not api_key:
-        return _missing_key_error("web_search", query=query)
+        raise SearchUnavailable("misconfigured", "api_key")
 
-    try:
-        data = await _post_search(api_key, {"query": query, "max_results": count})
-    except httpx.HTTPStatusError as e:
-        logger.error("GroundRoute API returned HTTP %s: %s", e.response.status_code, e.response.text)
-        return json.dumps(
-            {"error": f"GroundRoute API error: HTTP {e.response.status_code}", "query": query},
-            ensure_ascii=False,
-        )
-    except Exception as e:
-        logger.error("GroundRoute search failed: %s: %s", type(e).__name__, e)
-        return json.dumps({"error": str(e), "query": query}, ensure_ascii=False)
+    data = await _post_search(api_key, {"query": query, "max_results": count})
 
     results = _response_results(data)
-    if results is None:
-        return _unexpected_format_error(query)
     if not results:
-        return json.dumps({"error": "No results found", "query": query}, ensure_ascii=False)
+        return _nothing_found()
 
     normalized_results = [
         {
@@ -188,25 +178,16 @@ async def web_fetch_tool(url: str) -> str:
         return target_error
     api_key, _ = await asyncio.to_thread(_resolve_tool_settings, "web_fetch")
     if not api_key:
-        return _missing_key_error("web_fetch", url=url)
+        raise SearchUnavailable("misconfigured", "api_key")
 
-    try:
-        data = await _post_search(api_key, {"query": url, "mode": "page", "max_results": 1})
-    except httpx.HTTPStatusError as e:
-        logger.error("GroundRoute fetch returned HTTP %s: %s", e.response.status_code, e.response.text)
-        return f"Error: GroundRoute API error: HTTP {e.response.status_code}"
-    except Exception as e:
-        logger.error("GroundRoute fetch failed: %s: %s", type(e).__name__, e)
-        return f"Error: {e}"
+    data = await _post_search(api_key, {"query": url, "mode": "page", "max_results": 1})
 
     results = _response_results(data)
-    if results is None:
-        return "Error: GroundRoute returned an unexpected response format"
-    if not results:
-        return "Error: No results found"
-
-    result = results[0]
+    result = results[0] if results else {}
     content = result.get("content") or result.get("snippet") or ""
     content = content if isinstance(content, str) else str(content)
+    if not content.strip():
+        # GroundRoute answered and had no text for this page: the page's failure, in fixed words.
+        return describe_refusal(url, FetchRefusal(scope="origin", error_type="no_results", reason="the page could not be read"))
     title = result.get("title") or ""
     return f"# {title}\n\n{content[:_FETCH_SNIPPET_LIMIT]}"

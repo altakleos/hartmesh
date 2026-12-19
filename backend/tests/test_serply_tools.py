@@ -1,21 +1,24 @@
 """Unit tests for the Serply community web search tool."""
 
+import asyncio
 import json
 import logging
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
 
+from deerflow.community.search_guard import UNAVAILABLE_MESSAGES, SearchUnavailable, guard_search_tool
 
-@pytest.fixture(autouse=True)
-def reset_api_key_warned():
-    """Reset the module-level warning flag before each test."""
-    import deerflow.community.serply.tools as serply_mod
 
-    serply_mod._api_key_warned = set()
-    yield
-    serply_mod._api_key_warned = set()
+def _serve(mock_client, response=None, error=None) -> AsyncMock:
+    """Make the patched ``httpx.AsyncClient`` answer ``get`` with ``response``, or raise ``error``; return ``get``."""
+    get = mock_client.return_value.__aenter__.return_value.get = AsyncMock(return_value=response, side_effect=error)
+    return get
+
+
+def _nothing_found(query: str) -> dict:
+    return {"query": query, "total_results": 0, "results": []}
 
 
 def _patch_config(extra: dict | None):
@@ -56,10 +59,21 @@ def _search_rows(n: int) -> list[dict]:
     return [{"title": f"Result {i}", "link": f"https://example.com/{i}", "description": f"Snippet {i}", "position": i} for i in range(1, n + 1)]
 
 
-def _run(query: str = "test query", max_results: int = 5) -> dict:
+def _call(query: str, max_results: int) -> str:
     from deerflow.community.serply.tools import web_search_tool
 
-    return json.loads(web_search_tool.invoke({"query": query, "max_results": max_results}))
+    return asyncio.run(web_search_tool.ainvoke({"query": query, "max_results": max_results}))
+
+
+def _run(query: str = "test query", max_results: int = 5) -> dict:
+    return json.loads(_call(query, max_results))
+
+
+def _fails(query: str = "test query", max_results: int = 5) -> SearchUnavailable:
+    """The failure a call raises; the guard around the tool says it in one fixed sentence."""
+    with pytest.raises(SearchUnavailable) as caught:
+        _call(query, max_results)
+    return caught.value
 
 
 class TestGetApiKey:
@@ -144,8 +158,8 @@ class TestCoerceVertical:
 
 class TestWebSearchTool:
     def test_basic_search_returns_normalized_results(self, mock_config_with_key):
-        with patch("deerflow.community.serply.tools.httpx.Client") as mock_client:
-            mock_client.return_value.__enter__.return_value.get.return_value = _make_response({"results": _search_rows(2)})
+        with patch("deerflow.community.serply.tools.httpx.AsyncClient") as mock_client:
+            _serve(mock_client, _make_response({"results": _search_rows(2)}))
             result = _run("test query")
 
         assert result["query"] == "test query"
@@ -153,9 +167,8 @@ class TestWebSearchTool:
         assert result["results"][0] == {"title": "Result 1", "url": "https://example.com/1", "content": "Snippet 1"}
 
     def test_sends_correct_headers_and_params(self, mock_config_with_key):
-        with patch("deerflow.community.serply.tools.httpx.Client") as mock_client:
-            mock_get = mock_client.return_value.__enter__.return_value.get
-            mock_get.return_value = _make_response({"results": _search_rows(1)})
+        with patch("deerflow.community.serply.tools.httpx.AsyncClient") as mock_client:
+            mock_get = _serve(mock_client, _make_response({"results": _search_rows(1)}))
             _run("  padded query  ")
 
         args, kwargs = mock_get.call_args
@@ -167,9 +180,8 @@ class TestWebSearchTool:
     def test_config_max_results_overrides_parameter(self):
         patcher, _ = _patch_config({"api_key": "k", "max_results": 2})
         try:
-            with patch("deerflow.community.serply.tools.httpx.Client") as mock_client:
-                mock_get = mock_client.return_value.__enter__.return_value.get
-                mock_get.return_value = _make_response({"results": _search_rows(5)})
+            with patch("deerflow.community.serply.tools.httpx.AsyncClient") as mock_client:
+                mock_get = _serve(mock_client, _make_response({"results": _search_rows(5)}))
                 result = _run("q", max_results=5)
         finally:
             patcher.stop()
@@ -180,9 +192,8 @@ class TestWebSearchTool:
     def test_passes_through_locale_params_from_config(self):
         patcher, _ = _patch_config({"api_key": "k", "gl": "fr", "hl": "fr", "ignored": "x"})
         try:
-            with patch("deerflow.community.serply.tools.httpx.Client") as mock_client:
-                mock_get = mock_client.return_value.__enter__.return_value.get
-                mock_get.return_value = _make_response({"results": _search_rows(1)})
+            with patch("deerflow.community.serply.tools.httpx.AsyncClient") as mock_client:
+                mock_get = _serve(mock_client, _make_response({"results": _search_rows(1)}))
                 _run("q")
         finally:
             patcher.stop()
@@ -205,9 +216,8 @@ class TestWebSearchTool:
         ]
         patcher, _ = _patch_config({"api_key": "k", "max_results": 3, "vertical": "news"})
         try:
-            with patch("deerflow.community.serply.tools.httpx.Client") as mock_client:
-                mock_get = mock_client.return_value.__enter__.return_value.get
-                mock_get.return_value = _make_response({"entries": entries})
+            with patch("deerflow.community.serply.tools.httpx.AsyncClient") as mock_client:
+                mock_get = _serve(mock_client, _make_response({"entries": entries}))
                 result = _run("q")
         finally:
             patcher.stop()
@@ -236,9 +246,8 @@ class TestWebSearchTool:
         ]
         patcher, _ = _patch_config({"api_key": "k", "vertical": "scholar"})
         try:
-            with patch("deerflow.community.serply.tools.httpx.Client") as mock_client:
-                mock_get = mock_client.return_value.__enter__.return_value.get
-                mock_get.return_value = _make_response({"articles": articles})
+            with patch("deerflow.community.serply.tools.httpx.AsyncClient") as mock_client:
+                mock_get = _serve(mock_client, _make_response({"articles": articles}))
                 result = _run("transformers")
         finally:
             patcher.stop()
@@ -249,46 +258,49 @@ class TestWebSearchTool:
         assert result["results"][0]["pdf_url"] == "https://arxiv.org/pdf/1706.03762"
         assert result["results"][1] == {"title": "No metadata", "url": "https://example.org/paper", "content": "", "authors": [], "cited_by": 0, "pdf_url": ""}
 
-    def test_empty_results_returns_error_json(self, mock_config_with_key):
-        with patch("deerflow.community.serply.tools.httpx.Client") as mock_client:
-            mock_client.return_value.__enter__.return_value.get.return_value = _make_response({"results": []})
-            assert _run("nothing") == {"error": "No results found", "query": "nothing"}
+    def test_empty_results_is_nothing_found_not_a_failure(self, mock_config_with_key):
+        with patch("deerflow.community.serply.tools.httpx.AsyncClient") as mock_client:
+            _serve(mock_client, _make_response({"results": []}))
+            assert _run("nothing") == _nothing_found("nothing")
 
     def test_missing_results_key_is_treated_as_no_results(self, mock_config_with_key):
-        with patch("deerflow.community.serply.tools.httpx.Client") as mock_client:
-            mock_client.return_value.__enter__.return_value.get.return_value = _make_response({"results": None})
-            assert _run("nothing")["error"] == "No results found"
+        with patch("deerflow.community.serply.tools.httpx.AsyncClient") as mock_client:
+            _serve(mock_client, _make_response({"results": None}))
+            assert _run("nothing") == _nothing_found("nothing")
 
-    def test_unexpected_payload_shape_returns_error_json(self, mock_config_with_key):
-        with patch("deerflow.community.serply.tools.httpx.Client") as mock_client:
-            mock_client.return_value.__enter__.return_value.get.return_value = _make_response({"results": "not-a-list"})
-            assert "unexpected response format" in _run("q")["error"]
+    def test_unexpected_payload_shape_is_unreadable(self, mock_config_with_key):
+        with patch("deerflow.community.serply.tools.httpx.AsyncClient") as mock_client:
+            _serve(mock_client, _make_response({"results": "not-a-list"}))
+            failure = _fails("q")
+        assert (failure.kind, failure.status) == ("unreadable", None)
 
-        with patch("deerflow.community.serply.tools.httpx.Client") as mock_client:
-            mock_client.return_value.__enter__.return_value.get.return_value = _make_response(["not", "a", "dict"])
-            assert "unexpected response format" in _run("q")["error"]
+        with patch("deerflow.community.serply.tools.httpx.AsyncClient") as mock_client:
+            _serve(mock_client, _make_response(["not", "a", "dict"]))
+            failure = _fails("q")
+        assert (failure.kind, failure.status) == ("unreadable", None)
 
     @pytest.mark.parametrize("rows", [["junk", "more junk"], [None, None], [1, 2], [[]], [False]])
-    def test_rows_without_any_objects_return_format_error(self, mock_config_with_key, rows, caplog):
+    def test_rows_without_any_objects_are_unreadable(self, mock_config_with_key, rows, caplog):
         """A non-empty rows container holding no objects is malformed, not an empty search.
 
-        Reporting "No results found" for it would tell the agent the query
+        Reading it as nothing found would tell the agent the query
         legitimately matched nothing, hiding a broken upstream payload.
         """
-        with patch("deerflow.community.serply.tools.httpx.Client") as mock_client:
-            mock_client.return_value.__enter__.return_value.get.return_value = _make_response({"results": rows})
+        with patch("deerflow.community.serply.tools.httpx.AsyncClient") as mock_client:
+            _serve(mock_client, _make_response({"results": rows}))
 
-            with caplog.at_level(logging.ERROR):
-                result = _run("q")
+            with caplog.at_level(logging.DEBUG):
+                failure = _fails("q")
 
-        assert "unexpected response format" in result["error"]
-        assert any("no usable result objects" in r.getMessage() for r in caplog.records if r.levelno == logging.ERROR)
+        assert (failure.kind, failure.status) == ("unreadable", None)
+        # The guard writes the one line for the failure; the provider writes none.
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
     def test_mixed_rows_keep_the_object_entries(self, mock_config_with_key):
         rows = ["junk", {"title": "Kept", "link": "https://example.com/kept", "description": "Body"}, 7]
 
-        with patch("deerflow.community.serply.tools.httpx.Client") as mock_client:
-            mock_client.return_value.__enter__.return_value.get.return_value = _make_response({"results": rows})
+        with patch("deerflow.community.serply.tools.httpx.AsyncClient") as mock_client:
+            _serve(mock_client, _make_response({"results": rows}))
             result = _run("q")
 
         assert result["total_results"] == 1
@@ -298,17 +310,17 @@ class TestWebSearchTool:
         ("vertical", "rows_key"),
         [("news", "entries"), ("scholar", "articles")],
     )
-    def test_vertical_rows_without_any_objects_return_format_error(self, vertical, rows_key):
+    def test_vertical_rows_without_any_objects_are_unreadable(self, vertical, rows_key):
         """The news and scholar verticals share the helper, so they contain malformed rows too."""
         patcher, _ = _patch_config({"api_key": "test-serply-key", "max_results": 5, "vertical": vertical})
         try:
-            with patch("deerflow.community.serply.tools.httpx.Client") as mock_client:
-                mock_client.return_value.__enter__.return_value.get.return_value = _make_response({rows_key: ["junk", 3]})
-                result = _run("q")
+            with patch("deerflow.community.serply.tools.httpx.AsyncClient") as mock_client:
+                _serve(mock_client, _make_response({rows_key: ["junk", 3]}))
+                failure = _fails("q")
         finally:
             patcher.stop()
 
-        assert "unexpected response format" in result["error"]
+        assert (failure.kind, failure.status) == ("unreadable", None)
 
     @pytest.mark.parametrize(
         ("vertical", "rows_key"),
@@ -318,49 +330,81 @@ class TestWebSearchTool:
         """A missing or empty vertical container stays a legitimate empty search."""
         patcher, _ = _patch_config({"api_key": "test-serply-key", "max_results": 5, "vertical": vertical})
         try:
-            with patch("deerflow.community.serply.tools.httpx.Client") as mock_client:
-                mock_client.return_value.__enter__.return_value.get.return_value = _make_response({rows_key: []})
-                assert _run("nothing")["error"] == "No results found"
+            with patch("deerflow.community.serply.tools.httpx.AsyncClient") as mock_client:
+                _serve(mock_client, _make_response({rows_key: []}))
+                assert _run("nothing") == _nothing_found("nothing")
 
-            with patch("deerflow.community.serply.tools.httpx.Client") as mock_client:
-                mock_client.return_value.__enter__.return_value.get.return_value = _make_response({})
-                assert _run("nothing")["error"] == "No results found"
+            with patch("deerflow.community.serply.tools.httpx.AsyncClient") as mock_client:
+                _serve(mock_client, _make_response({}))
+                assert _run("nothing") == _nothing_found("nothing")
         finally:
             patcher.stop()
 
-    def test_missing_api_key_returns_error_json_and_warns_once(self, mock_config_no_key, caplog):
-        with patch.dict("os.environ", {}, clear=True), caplog.at_level(logging.WARNING):
-            first = _run("q")
-            second = _run("q")
+    def test_missing_api_key_is_misconfigured_and_writes_no_log_of_its_own(self, mock_config_no_key, caplog):
+        """The guard writes the one line for a failure; the provider's once-per-tool warning is gone."""
+        with patch.dict("os.environ", {}, clear=True), caplog.at_level(logging.DEBUG):
+            first = _fails("q")
+            second = _fails("q")
 
-        assert first == {"error": "SERPLY_API_KEY is not configured", "query": "q"}
-        assert second == first
-        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
-        assert len(warnings) == 1
-        assert "SERPLY_API_KEY" in warnings[0].getMessage()
+        assert (first.kind, first.status) == ("misconfigured", "api_key")
+        assert (second.kind, second.status) == ("misconfigured", "api_key")
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
-    def test_http_error_returns_structured_error(self, mock_config_with_key):
+    def test_http_error_is_refused_with_its_status(self, mock_config_with_key):
         mock_resp = MagicMock()
         mock_resp.status_code = 403
         mock_resp.text = "Forbidden"
         mock_resp.raise_for_status.side_effect = httpx.HTTPStatusError("403", request=MagicMock(), response=mock_resp)
-        with patch("deerflow.community.serply.tools.httpx.Client") as mock_client:
-            mock_client.return_value.__enter__.return_value.get.return_value = mock_resp
-            result = _run("q")
+        with patch("deerflow.community.serply.tools.httpx.AsyncClient") as mock_client:
+            _serve(mock_client, mock_resp)
+            failure = _fails("q")
 
-        assert result == {"error": "Serply API error: HTTP 403", "query": "q"}
+        assert (failure.kind, failure.status) == ("refused", 403)
+        assert "Forbidden" not in str(failure)
 
-    def test_network_exception_returns_error_json(self, mock_config_with_key):
-        with patch("deerflow.community.serply.tools.httpx.Client") as mock_client:
-            mock_client.return_value.__enter__.return_value.get.side_effect = httpx.ConnectError("boom")
-            result = _run("q")
+    @pytest.mark.parametrize(("status", "kind"), [(401, "refused"), (429, "limit"), (500, "server"), (503, "server")])
+    def test_each_status_reads_as_its_kind(self, mock_config_with_key, status, kind):
+        mock_resp = MagicMock()
+        mock_resp.status_code = status
+        mock_resp.raise_for_status.side_effect = httpx.HTTPStatusError(str(status), request=MagicMock(), response=mock_resp)
+        with patch("deerflow.community.serply.tools.httpx.AsyncClient") as mock_client:
+            _serve(mock_client, mock_resp)
+            failure = _fails("q")
 
-        assert result == {"error": "boom", "query": "q"}
+        assert (failure.kind, failure.status) == (kind, status)
+
+    def test_network_exception_is_no_answer_without_its_text(self, mock_config_with_key):
+        with patch("deerflow.community.serply.tools.httpx.AsyncClient") as mock_client:
+            _serve(mock_client, error=httpx.ConnectError("boom from private-host.invalid"))
+            failure = _fails("q")
+
+        assert (failure.kind, failure.status) == ("no_answer", None)
+        assert "boom" not in str(failure) and "private-host" not in str(failure)
+        assert failure.__cause__ is None
+
+    def test_malformed_json_is_unreadable(self, mock_config_with_key):
+        mock_resp = MagicMock()
+        mock_resp.json.side_effect = json.JSONDecodeError("Expecting value", "doc", 0)
+        with patch("deerflow.community.serply.tools.httpx.AsyncClient") as mock_client:
+            _serve(mock_client, mock_resp)
+            failure = _fails("q")
+
+        assert (failure.kind, failure.status) == ("unreadable", None)
+
+    def test_a_stray_exception_reads_the_fixed_sentence_through_the_guard(self, mock_config_with_key):
+        """The tool no longer turns an exception it did not expect into text; the guard does."""
+        from deerflow.community.serply.tools import web_search_tool
+
+        guarded = guard_search_tool(web_search_tool, "deerflow.community.serply.tools:web_search_tool", {})
+        with patch("deerflow.community.serply.tools.httpx.AsyncClient") as mock_client:
+            _serve(mock_client, error=Exception("boom from private-host.invalid"))
+            reply = asyncio.run(guarded.ainvoke({"query": "q"}))
+
+        assert reply == UNAVAILABLE_MESSAGES["web_search"]
 
     def test_long_query_is_truncated(self, mock_config_with_key):
-        with patch("deerflow.community.serply.tools.httpx.Client") as mock_client:
-            mock_get = mock_client.return_value.__enter__.return_value.get
-            mock_get.return_value = _make_response({"results": _search_rows(1)})
+        with patch("deerflow.community.serply.tools.httpx.AsyncClient") as mock_client:
+            mock_get = _serve(mock_client, _make_response({"results": _search_rows(1)}))
             _run("x" * 600)
 
         assert len(mock_get.call_args.kwargs["params"]["q"]) == 500
@@ -369,9 +413,8 @@ class TestWebSearchTool:
         patcher, _ = _patch_config(None)
         try:
             with patch.dict("os.environ", {"SERPLY_API_KEY": "env-key"}):
-                with patch("deerflow.community.serply.tools.httpx.Client") as mock_client:
-                    mock_get = mock_client.return_value.__enter__.return_value.get
-                    mock_get.return_value = _make_response({"results": _search_rows(1)})
+                with patch("deerflow.community.serply.tools.httpx.AsyncClient") as mock_client:
+                    mock_get = _serve(mock_client, _make_response({"results": _search_rows(1)}))
                     result = _run("q")
         finally:
             patcher.stop()

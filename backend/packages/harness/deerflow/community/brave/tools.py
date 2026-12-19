@@ -10,14 +10,17 @@ DDGS aggregator), this provider calls the official Brave Search API directly,
 giving structured results, authenticated quota, and a documented SLA.
 """
 
+import asyncio
 import json
 import logging
 import os
+from collections.abc import Mapping
 
 import httpx
 from langchain.tools import tool
 
 from deerflow.community.provider_credentials import resolve_api_key
+from deerflow.community.search_guard import SearchUnavailable, kind_for_status
 from deerflow.community.search_time_range import BRAVE_FRESHNESS_BY_TIME_RANGE, SearchTimeRange
 from deerflow.community.url_safety import safe_public_result_url as _safe_public_url
 from deerflow.config import get_app_config
@@ -31,13 +34,14 @@ _DEFAULT_MAX_RESULTS = 5
 _BRAVE_WEB_MAX_COUNT = 20
 # Brave Image Search supports larger batches than web search.
 _BRAVE_IMAGE_MAX_COUNT = 200
-_api_key_warned: set[str] = set()
 
 
-def _get_api_key(tool_name: str = "web_search") -> str | None:
-    config = get_app_config().get_tool_config(tool_name)
-    configured = resolve_api_key((config.model_extra or {}).get("api_key")) if config is not None else None
-    return configured or resolve_api_key(os.getenv("BRAVE_SEARCH_API_KEY"))
+def _get_api_key(tool_name: str = "web_search", *, extras: Mapping[str, object] | None = None) -> str | None:
+    """Resolve a key using captured tool settings, then the environment."""
+    if extras is None:
+        config = get_app_config().get_tool_config(tool_name)
+        extras = (config.model_extra or {}) if config is not None else {}
+    return resolve_api_key(extras.get("api_key")) or resolve_api_key(os.getenv("BRAVE_SEARCH_API_KEY"))
 
 
 def _coerce_max_results(
@@ -66,64 +70,54 @@ def _clean_query(query: str, *, max_length: int = 400) -> str:
     return query
 
 
-def _missing_key_error(query: str, tool_name: str) -> str:
-    if tool_name not in _api_key_warned:
-        _api_key_warned.add(tool_name)
-        logger.warning(
-            "Brave Search API key is not set for '%s'. Set BRAVE_SEARCH_API_KEY in your environment or provide api_key in config.yaml. Sign up at https://brave.com/search/api/",
-            tool_name,
-        )
-    return json.dumps(
-        {"error": "BRAVE_SEARCH_API_KEY is not configured", "query": query},
-        ensure_ascii=False,
-    )
-
-
-def _unexpected_format_error(query: str, *, service_name: str = "Brave Search") -> str:
-    return json.dumps(
-        {"error": f"{service_name} returned an unexpected response format", "query": query},
-        ensure_ascii=False,
-    )
+def _nothing_found(query: str) -> str:
+    """The company answered and had nothing: its own answer, not a failure."""
+    return json.dumps({"query": query, "total_results": 0, "results": []}, ensure_ascii=False)
 
 
 def _is_url_present(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
-def _brave_get(
-    endpoint: str,
-    api_key: str,
-    query: str,
-    params: dict[str, object],
-    *,
-    service_name: str,
-) -> tuple[dict | None, str | None]:
+async def _brave_get(endpoint: str, api_key: str, params: dict[str, object]) -> dict:
+    """Send a GET request to a Brave endpoint and return its JSON object.
+
+    The question travels in the URL's query string, so nothing here may name
+    the URL, and no exception text may travel on: every failure is a
+    :class:`SearchUnavailable` that carries a kind and a status only. The whole
+    call runs under the search guard's limit, which cancels it and so closes
+    its connection.
+
+    Raises :class:`SearchUnavailable` when Brave refuses, fails, does not
+    answer or answers what is not a JSON object.
+    """
     headers = {
         "X-Subscription-Token": api_key,
         "Accept": "application/json",
     }
     try:
-        with httpx.Client(timeout=30) as client:
-            response = client.get(endpoint, headers=headers, params=params)
+        # The client's TLS setup reads certificate files: build it off the loop.
+        async with await asyncio.to_thread(httpx.AsyncClient, timeout=30) as client:
+            response = await client.get(endpoint, headers=headers, params=params)
         response.raise_for_status()
         data = response.json()
-        if not isinstance(data, dict):
-            logger.error("%s returned an unexpected payload type: %s", service_name, type(data).__name__)
-            return None, _unexpected_format_error(query, service_name=service_name)
-        return data, None
     except httpx.HTTPStatusError as e:
-        logger.error("%s API returned HTTP %s: %s", service_name, e.response.status_code, e.response.text)
-        return None, json.dumps(
-            {"error": f"{service_name} API error: HTTP {e.response.status_code}", "query": query},
-            ensure_ascii=False,
-        )
-    except Exception as e:
-        logger.error("%s request failed: %s: %s", service_name, type(e).__name__, e)
-        return None, json.dumps({"error": str(e), "query": query}, ensure_ascii=False)
+        raise SearchUnavailable(kind_for_status(e.response.status_code), e.response.status_code) from None
+    except httpx.RequestError:
+        raise SearchUnavailable("no_answer") from None
+    except ValueError:
+        raise SearchUnavailable("unreadable") from None
+    if not isinstance(data, dict):
+        raise SearchUnavailable("unreadable")
+    return data
+
+
+def _read_config(tool_name: str):
+    return get_app_config().get_tool_config(tool_name)
 
 
 @tool("web_search", parse_docstring=True)
-def web_search_tool(query: str, max_results: int = 5, time_range: SearchTimeRange | None = None) -> str:
+async def web_search_tool(query: str, max_results: int = 5, time_range: SearchTimeRange | None = None) -> str:
     """Search the web for information using Brave Search.
 
     Args:
@@ -131,39 +125,37 @@ def web_search_tool(query: str, max_results: int = 5, time_range: SearchTimeRang
         max_results: Maximum number of search results to return. Default is 5.
         time_range: Optional relative publication/update window. Use only when the request requires recent results.
     """
-    config = get_app_config().get_tool_config("web_search")
-    if config is not None and "max_results" in (config.model_extra or {}):
-        max_results = config.model_extra["max_results"]
+    # Config resolution stats and hashes files: read it off the event loop.
+    config = await asyncio.to_thread(_read_config, "web_search")
+    extra = (config.model_extra or {}) if config is not None else {}
+    if "max_results" in extra:
+        max_results = extra["max_results"]
 
     count = _coerce_max_results(max_results, max_allowed=_BRAVE_WEB_MAX_COUNT)
     query = _clean_query(query)
 
-    api_key = _get_api_key("web_search")
+    api_key = _get_api_key("web_search", extras=extra)
     if not api_key:
-        return _missing_key_error(query, "web_search")
+        raise SearchUnavailable("misconfigured", "api_key")
 
     params = {"q": query, "count": count, "text_decorations": False}
     if time_range is not None:
         params["freshness"] = BRAVE_FRESHNESS_BY_TIME_RANGE[time_range]
 
-    data, error_json = _brave_get(_BRAVE_WEB_ENDPOINT, api_key, query, params, service_name="Brave Search")
-    if error_json is not None:
-        return error_json
+    data = await _brave_get(_BRAVE_WEB_ENDPOINT, api_key, params)
 
     web = data.get("web")
     if web is None:
         web = {}
     if not isinstance(web, dict):
-        logger.error("Brave Search returned unexpected 'web' payload type: %s", type(web).__name__)
-        return _unexpected_format_error(query)
+        raise SearchUnavailable("unreadable")
     web_results = web.get("results")
     if web_results is None:
         web_results = []
     if not isinstance(web_results, list):
-        logger.error("Brave Search returned unexpected 'web.results' payload type: %s", type(web_results).__name__)
-        return _unexpected_format_error(query)
+        raise SearchUnavailable("unreadable")
     if not web_results:
-        return json.dumps({"error": "No results found", "query": query}, ensure_ascii=False)
+        return _nothing_found(query)
 
     normalized_results = [
         {
@@ -175,8 +167,8 @@ def web_search_tool(query: str, max_results: int = 5, time_range: SearchTimeRang
         if isinstance(r, dict)
     ]
     if not normalized_results:
-        logger.error("Brave Search returned 'web.results' with no usable result objects")
-        return _unexpected_format_error(query)
+        # A populated list holding no objects is malformed, not an empty search.
+        raise SearchUnavailable("unreadable")
 
     output = {
         "query": query,
@@ -187,7 +179,7 @@ def web_search_tool(query: str, max_results: int = 5, time_range: SearchTimeRang
 
 
 @tool("image_search", parse_docstring=True)
-def image_search_tool(query: str, max_results: int = 5) -> str:
+async def image_search_tool(query: str, max_results: int = 5) -> str:
     """Search for images online using Brave Image Search. Use this tool BEFORE image generation to find reference images for characters, portraits, objects, scenes, or any content requiring visual accuracy.
 
     The returned image URLs can be used as reference images in image generation to significantly improve quality.
@@ -196,40 +188,35 @@ def image_search_tool(query: str, max_results: int = 5) -> str:
         query: Search keywords describing the images you want to find. Be specific for better results.
         max_results: Maximum number of images to return. Default is 5, capped at 200.
     """
-    config = get_app_config().get_tool_config("image_search")
+    # Config resolution stats and hashes files: read it off the event loop.
+    config = await asyncio.to_thread(_read_config, "image_search")
     extra = (config.model_extra or {}) if config is not None else {}
     if "max_results" in extra:
         max_results = extra["max_results"]
     count = _coerce_max_results(max_results, max_allowed=_BRAVE_IMAGE_MAX_COUNT)
     query = _clean_query(query)
 
-    api_key = _get_api_key("image_search")
+    api_key = _get_api_key("image_search", extras=extra)
     if not api_key:
-        return _missing_key_error(query, "image_search")
+        raise SearchUnavailable("misconfigured", "api_key")
 
     params: dict[str, object] = {"q": query, "count": count}
     for key in ("country", "search_lang", "safesearch", "spellcheck"):
         if key in extra:
             params[key] = extra[key]
 
-    data, error_json = _brave_get(
-        _BRAVE_IMAGES_ENDPOINT,
-        api_key,
-        query,
-        params,
-        service_name="Brave Image Search",
-    )
-    if error_json is not None:
-        return error_json
+    data = await _brave_get(_BRAVE_IMAGES_ENDPOINT, api_key, params)
 
     images = data.get("results")
     if images is None:
         images = []
     if not isinstance(images, list):
-        logger.error("Brave Image Search returned unexpected 'results' payload type: %s", type(images).__name__)
-        return _unexpected_format_error(query, service_name="Brave Image Search")
+        raise SearchUnavailable("unreadable")
     if not images:
-        return json.dumps({"error": "No images found", "query": query}, ensure_ascii=False)
+        return _nothing_found(query)
+    if not any(isinstance(item, dict) for item in images):
+        # A populated list holding no objects is malformed, not an empty search.
+        raise SearchUnavailable("unreadable")
 
     normalized_results = []
     for item in images:
@@ -282,7 +269,7 @@ def image_search_tool(query: str, max_results: int = 5) -> str:
             break
 
     if not normalized_results:
-        return json.dumps({"error": "No safe image URLs found", "query": query}, ensure_ascii=False)
+        return _nothing_found(query)
 
     output = {
         "query": query,
