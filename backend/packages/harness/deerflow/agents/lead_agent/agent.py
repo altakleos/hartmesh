@@ -236,7 +236,7 @@ def _resolve_model_name(requested_model_name: str | None = None, *, app_config: 
     if default_model_name is None:
         raise ValueError("No chat models are configured. Please configure at least one model in config.yaml.")
 
-    # A key's own entry is not a model anyone can ask for: it counts as unknown.
+    # Nobody can ask for the entry of a single key: such a name counts as unknown.
     if requested_model_name and app_config.get_row_config(requested_model_name):
         return requested_model_name
 

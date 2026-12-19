@@ -167,7 +167,7 @@ def _provider_entry(provider: Provider, key: CompanyKey, model_id: str) -> dict[
 
 
 def address_row_name(address: str, model_id: str) -> str:
-    """The name of a model only a key at an administrator's address brings.
+    """The row name for a model that only a key at a typed-in address offers.
 
     Everyone is sent the names of the models, so the name carries the
     model's identifier and a short digest of the address, never the address.

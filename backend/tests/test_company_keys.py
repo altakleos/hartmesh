@@ -231,7 +231,7 @@ def test_each_model_is_listed_once(lists, monkeypatch):
 
 
 def test_a_model_at_a_typed_in_address_is_named_without_it(lists, monkeypatch):
-    """Every member is sent the list, so a row a key at an administrator's address brings never names the address."""
+    """Every member is sent the list, so the row for a model from a typed-in address never names the address."""
     address = "https://llm.internal-name.example.test/v1"
     lists.hold(key("typed", 1, "house-model", provider=None, address=address))
     (row,) = [model for model in get_app_config().rows() if model.name.startswith("house-model")]

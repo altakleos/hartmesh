@@ -200,8 +200,8 @@ class HostModelInvoker:
             raise ModelInvocationUnauthorized("Model role is not granted to this extension")
         name = self._grant.roles[role]
         # The company's keys as they are now, over the configuration this host
-        # started with: a key removed is not used by the next call. A key's own
-        # entry is not a model a grant can name.
+        # started with: a key removed is not used by the next call. A grant
+        # cannot name the entry of a single key.
         app_config = apply_company_keys(self._app_config)
         if app_config.get_row_config(name) is None:
             raise ModelInvocationUnavailable("Configured model is unavailable")

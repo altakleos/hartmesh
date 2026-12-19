@@ -499,7 +499,7 @@ def authorize_model_use(user: User, model_name: str | None, *, is_internal: bool
     from deerflow.config.app_config import AppConfig
 
     if isinstance(app_config, AppConfig):
-        # A key's own entry is its model: the policy names the models people know.
+        # An entry for one key stands for its row: policies name rows only.
         model_name = app_config.row_of(model_name) or model_name
     detail = f"Model '{model_name}' is not available for your role"
     try:

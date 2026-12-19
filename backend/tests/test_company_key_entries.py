@@ -1,4 +1,4 @@
-"""A company key's own entry is no model anyone lists or names; what goes by a model goes by its row.
+"""Nobody lists or names the entry of a single company key; what goes by a model goes by its row.
 
 The configuration is the product's own, built from a configuration file with
 the company's keys held as the Gateway holds them (see ``test_company_keys``).
@@ -203,7 +203,7 @@ def test_pacing_is_by_key(lists, pacing):  # noqa: F811
     lists.path.write_text(text.replace("    fallbacks: [small]\n", f"    fallbacks: [small]\n    request_admission:\n      {pacing}\n"), encoding="utf-8")
 
     def limiter(name):
-        # A key's own entry is built as the stand-in it only ever is.
+        # The entry of a single key is built as what it only ever is: a stand-in.
         return create_chat_model(name, app_config=get_app_config(), attach_tracing=False, stand_in_for="large").rate_limiter
 
     with patch.object(request_admission, "_registry", {}):
