@@ -203,3 +203,25 @@ async def test_without_a_timeout_the_default_is_the_limit(monkeypatch, name):
     reply = await guarded.ainvoke({"url": "https://example.org/x"} if name == "web_fetch" else {"query": "q"})
     assert reply == (FETCH_UNAVAILABLE_MESSAGE if name == "web_fetch" else SEARCH_UNAVAILABLE_MESSAGE)
     assert 0.9 <= time.monotonic() - started < 2.5
+
+
+@pytest.mark.parametrize(("extra", "sent"), [({"timeout": 10}, 8), ({"timeout": 30}, 28), ({}, 10)])
+async def test_jinas_own_wait_ends_before_the_call(monkeypatch, extra, sent):
+    """Jina's ``timeout`` is its wait for the page and the call's limit; its wait ends first."""
+    from types import SimpleNamespace
+
+    from deerflow.community.jina_ai import tools as jina_tools
+    from deerflow.config.tool_config import ToolConfig as Entry
+
+    seen = []
+
+    async def crawl(self, url, *, timeout, **kwargs):
+        seen.append(timeout)
+        return "<html><body><p>A page that took its time.</p></body></html>"
+
+    entry = Entry(name="web_fetch", group="web", use="deerflow.community.jina_ai.tools:web_fetch_tool", **extra)
+    monkeypatch.setattr(jina_tools.JinaClient, "crawl", crawl)
+    monkeypatch.setattr(jina_tools, "get_app_config", lambda: SimpleNamespace(get_tool_config=lambda name: entry))
+    guarded = guard_search_tool(jina_tools.web_fetch_tool, entry.use, entry.model_extra)
+    await guarded.ainvoke({"url": "https://example.org/a"})
+    assert seen == [sent]

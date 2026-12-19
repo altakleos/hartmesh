@@ -1234,11 +1234,13 @@ positive number (YAML numbers, not strings or booleans). Invalid values return a
 `Error:` without sending a request. The budget applies only when retries are enabled,
 starts before HTTP client creation, and covers all attempts and waits. Each HTTP
 request timeout is capped by the remaining budget; the outer deadline also bounds
-responses that keep delivering data. The existing `timeout` remains Jina's
+responses that keep delivering data. The existing `timeout` sets Jina's
 `X-Timeout` header and the per-request HTTP timeout limit. It is also the limit for
 the whole `web_fetch` call, retries and waits included (60 seconds when unset; see
-[call limits](#search-and-fetch-failures-and-call-limits)), so give it room, up to
-120, when retries are enabled.
+[call limits](#search-and-fetch-failures-and-call-limits)), so Jina is asked to wait
+2 seconds less than it, whole seconds and never under half of it (`timeout: 10`
+sends `X-Timeout: 8`), for its answer to come back within the limit. Give it room,
+up to 120, when retries are enabled.
 
 HTTP 502/503/504 and HTTPX connection-establishment errors (`ConnectError`,
 `ConnectTimeout`) are retryable. HTTP 429 is retried **only** with a valid

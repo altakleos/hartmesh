@@ -30,6 +30,7 @@ class Answer:
     status: int
     body: Any = b""
     content_type: str = "application/json"
+    headers: tuple[tuple[str, str], ...] = ()
 
 
 STALL = "stall"
@@ -109,7 +110,8 @@ class SearchStandIn:
                         await asyncio.sleep(0.05)
                 assert isinstance(answer, Answer)
                 body = answer.body if isinstance(answer.body, bytes) else json.dumps(answer.body).encode("utf-8")
-                writer.write(f"HTTP/1.1 {answer.status} X\r\nContent-Type: {answer.content_type}\r\nContent-Length: {len(body)}\r\n\r\n".encode("ascii") + body)
+                extra = "".join(f"{name}: {value}\r\n" for name, value in answer.headers)
+                writer.write(f"HTTP/1.1 {answer.status} X\r\nContent-Type: {answer.content_type}\r\n{extra}Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body)
                 await writer.drain()
         except (ConnectionError, asyncio.CancelledError):
             return

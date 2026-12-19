@@ -36,7 +36,7 @@ from deerflow.config.tool_config import GUARDED_TOOLS, timeout_problem
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["GUARDED_TOOLS", "SearchUnavailable", "call_admitted", "call_answered", "call_waiting", "guard_search_tool", "kind_for_status"]
+__all__ = ["GUARDED_TOOLS", "SearchUnavailable", "call_admitted", "call_answered", "call_remaining", "call_waiting", "guard_search_tool", "inner_wait", "kind_for_status"]
 
 #: Seconds a call may take, its own retries included, unless its entry says otherwise.
 DEFAULT_LIMITS = {"web_search": 20.0, "image_search": 20.0, "web_fetch": 60.0}
@@ -110,8 +110,9 @@ def call_waiting() -> None:
     """Say the call is about to wait for one of this process's places: the limit stops.
 
     The wait is bounded without it, since every call holding a place is itself
-    held to its limit. Pair it with :func:`call_admitted`. Outside a guarded
-    call it does nothing.
+    held to its limit (the default fetch's page reduction after
+    :func:`call_answered` is bounded by the page's size instead). Pair it with
+    :func:`call_admitted`. Outside a guarded call it does nothing.
     """
     current = _CALL.get()
     if current is not None:
@@ -142,6 +143,29 @@ def call_answered() -> None:
     current = _CALL.get()
     if current is not None:
         current[0].reschedule(None)
+
+
+def call_remaining() -> float | None:
+    """Seconds left of the guarded call under way, or None outside one or while it is paused.
+
+    A search that would sleep before a retry asks this, so that a wait past the
+    end of the call is reported as what it is (a limit reached) at once.
+    """
+    current = _CALL.get()
+    if current is None:
+        return None
+    when = current[0].when()
+    return None if when is None else when - asyncio.get_running_loop().time()
+
+
+def inner_wait(seconds: float, limit: float, margin: float) -> float:
+    """A provider's own wait inside a call held to ``limit``.
+
+    It ends ``margin`` before the limit (never below half of it), so that the
+    provider's own answer, such as "this site did not answer in time", comes back
+    before the limit replaces it with the unavailable sentence.
+    """
+    return min(seconds, max(limit - margin, limit / 2))
 
 
 def _log_failure(label: str, kind: str, status: int | str | None = None, sources: Sequence[tuple[str, str]] = ()) -> None:

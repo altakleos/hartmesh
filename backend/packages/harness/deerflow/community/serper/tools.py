@@ -23,7 +23,7 @@ from langchain.tools import tool
 
 from deerflow.community.provider_credentials import resolve_api_key
 from deerflow.community.search_filters import domain_list, matches_domain_scope
-from deerflow.community.search_guard import SearchUnavailable, kind_for_status
+from deerflow.community.search_guard import SearchUnavailable, call_remaining, kind_for_status
 from deerflow.community.search_max_results import coerce_max_results
 from deerflow.community.search_time_range import SearchTimeRange
 from deerflow.community.url_safety import safe_public_result_url as _safe_public_url
@@ -250,7 +250,8 @@ async def _serper_post(
                     # Equal jitter retains exponential pacing even for Retry-After: 0.
                     backoff = min(0.5 * 2**attempt, 2.0)
                     delay = max(random.uniform(backoff / 2, backoff), hint or 0.0)
-                    if delay >= deadline - time.monotonic():
+                    remaining = call_remaining()
+                    if delay >= deadline - time.monotonic() or (remaining is not None and delay >= remaining):
                         raise
                     await asyncio.sleep(delay)
                     if time.monotonic() >= deadline:

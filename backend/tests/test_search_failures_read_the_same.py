@@ -174,3 +174,18 @@ async def test_a_call_ends_at_its_limit_and_leaves_nothing(monkeypatch, caplog, 
     waves = -(-10 // row.places) if row.places else 1
     assert 0.9 * waves <= elapsed < waves + 1.5, elapsed
     assert not _threads_in(row.provider), "a thread of the search runs on"
+
+
+async def test_a_retry_wait_past_the_limit_is_logged_as_the_limit(monkeypatch, caplog):
+    """Serper asked to wait longer than the call has left gives up at once, and says why."""
+    (row,) = [row for row in ROWS if row.provider == "serper"]
+    caplog.set_level(logging.ERROR, logger="deerflow.community.search_guard")
+    async with SearchStandIn() as standin:
+        guarded = _install(monkeypatch, row, "web_search", standin.base, timeout=2, max_retries=1)
+        standin.answer = Answer(429, failure_body(), headers=(("Retry-After", "5"),))
+        started = time.monotonic()
+        message, _ = await _call(guarded, row, "web_search")
+        elapsed = time.monotonic() - started
+    assert _content(message) == UNAVAILABLE_MESSAGES["web_search"]
+    assert elapsed < 1.5, elapsed
+    assert [record.getMessage() for record in caplog.records] == ["web_search (serper) failed: limit 429"]

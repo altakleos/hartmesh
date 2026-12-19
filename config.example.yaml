@@ -1359,7 +1359,7 @@ tools:
   # - name: web_fetch
   #   group: web
   #   use: deerflow.community.infoquest.tools:web_fetch_tool
-  #   # Overall timeout for the entire crawling process (in seconds). Set to positive value to enable, -1 to disable
+  #   # Limit for the whole call, from 1 to 120 seconds (60 when unset). -1 is refused.
   #   timeout: 10
   #   # Waiting time after page loading (in seconds). Set to positive value to enable, -1 to disable
   #   fetch_time: 10

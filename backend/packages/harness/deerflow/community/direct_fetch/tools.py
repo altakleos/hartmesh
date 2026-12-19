@@ -20,7 +20,7 @@ from langgraph.types import Command
 
 from deerflow.community.direct_fetch.client import DEFAULT_TIMEOUT_SECONDS, DirectFetchClient, FetchedPage
 from deerflow.community.direct_fetch.extraction import InProcessExtractor
-from deerflow.community.search_guard import call_admitted, call_answered, call_limit, call_waiting
+from deerflow.community.search_guard import call_admitted, call_answered, call_limit, call_waiting, inner_wait
 from deerflow.community.web_fetch_outcome import FetchRefusal, describe_refusal, refusal_meta, stamped_result, success_meta
 from deerflow.config import get_app_config
 from deerflow.utils.file_io import await_drained
@@ -96,7 +96,7 @@ def _client_from_config(app_config: Any) -> DirectFetchClient:
     # assembly enforces from the moment the call starts: the site's deadline
     # has to fall inside it to be the one that is reported.
     limit = call_limit("web_fetch", extra)
-    timeout = min(timeout, max(limit - SITE_DEADLINE_MARGIN_SECONDS, limit / 2))
+    timeout = inner_wait(timeout, limit, SITE_DEADLINE_MARGIN_SECONDS)
     return DirectFetchClient(timeout_seconds=timeout, trust_env=trust_env)
 
 

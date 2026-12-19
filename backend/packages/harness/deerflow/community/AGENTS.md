@@ -71,10 +71,16 @@ guard shows the AI the sentence for a search reply with an `error` key, and a
 fetch that answers non-empty `Error: ...` text still shows that text. Nothing
 found must still be its empty shape, as DuckDuckGo's web and image search now are.
 
-A tool that lets only so many calls run at once calls `call_admitted()` once it
-has its place, so the wait is not taken from the call's limit; a fetch that
-reduces a page in a worker thread calls `call_answered()` before it does, since
-cancellation could not stop that thread anyway.
+A tool that lets only so many calls run at once calls `call_waiting()` before it
+waits for its place and `call_admitted()` once it has it: the limit pauses for the
+wait and restarts whole, so a queued call can take longer in all. The wait stays
+bounded because every holder of a place is itself held to its limit, except for
+the default fetch's page reduction: after `call_answered()` it runs without one,
+as it did before the guard, bounded by the page's size, since cancellation could
+not stop its worker thread anyway. A provider whose own wait shares the entry's
+`timeout` (the default fetch's site deadline, Jina's `X-Timeout`) ends it before
+the limit with `inner_wait()`, so its own answer comes back first, and a retry
+sleep longer than `call_remaining()` gives up at once as a reached limit.
 
 A new search provider must:
 

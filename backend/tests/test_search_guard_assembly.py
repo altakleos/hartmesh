@@ -8,9 +8,12 @@ that names it and carries neither.
 
 from __future__ import annotations
 
+import json
 import logging
 
 import pytest
+from langchain_core.runnables import RunnableConfig
+from langchain_core.tools import tool
 from support.raising_search import SECRET
 
 from deerflow.community.search_guard import FETCH_UNAVAILABLE_MESSAGE, IMAGE_SEARCH_UNAVAILABLE_MESSAGE, SEARCH_UNAVAILABLE_MESSAGE
@@ -96,3 +99,21 @@ async def test_an_unknown_search_that_finds_nothing_is_not_a_failure(caplog):
     (tool,) = [tool for tool in get_available_tools(groups=["web"], include_mcp=False, include_upload_tool=False, app_config=config) if tool.name == "web_search"]
     assert await tool.ainvoke({"query": QUESTION}) == "[]"
     assert not [record for record in caplog.records if record.levelno >= logging.WARNING]
+
+
+async def test_a_guarded_search_still_receives_the_run_config():
+    """LangChain passes ``config`` only to a function that names it; the guard must still name it."""
+    from deerflow.community.search_guard import guard_search_tool
+
+    @tool("web_search", parse_docstring=True)
+    async def needs_config(query: str, config: RunnableConfig) -> str:
+        """Search with the run's settings.
+
+        Args:
+            query: What to look for.
+        """
+        return json.dumps([{"title": config["configurable"]["seen"], "url": "https://example.org/c", "content": query}])
+
+    guarded = guard_search_tool(needs_config, "tests.inline:needs_config", {})
+    reply = await guarded.ainvoke({"query": "q"}, config={"configurable": {"seen": "the run's own"}})
+    assert json.loads(reply)[0]["title"] == "the run's own"
