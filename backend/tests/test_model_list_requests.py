@@ -165,6 +165,23 @@ def test_a_row_no_entry_fits_is_refused_with_the_reason(every_setting):
     assert "DeepSeek" not in message and "atlascloud" not in message
 
 
+@pytest.mark.parametrize("with_provider", [True, False])
+def test_a_novita_row_on_the_plain_openai_class_stops_the_render(every_setting, with_provider):
+    renderer, tenant, env = every_setting
+    (row,) = [r for r in _bundle_rows() if r["model_provider"] == "novita"]
+    if not with_provider:
+        del row["model_provider"]
+    row["use"] = "langchain_openai:ChatOpenAI"
+    with pytest.raises(RenderRefused, match="models\\[0\\]"):
+        _render(renderer, env, [row], tenant)
+    # A row found by its class and address names the class; one with its provider may leave it out.
+    if with_provider:
+        del row["use"]
+    else:
+        row["use"] = "deerflow.models.patched_stepfun:PatchedChatStepFun"
+    assert _render(renderer, env, [row], tenant)[row["name"]]["use"] == "deerflow.models.patched_stepfun:PatchedChatStepFun"
+
+
 def test_a_carried_entry_sends_the_key_it_is_given(every_setting, capture, monkeypatch):
     _, _, env = every_setting
     monkeypatch.setenv("GOOGLE_API_KEY", "bundle-google")

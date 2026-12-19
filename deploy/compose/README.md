@@ -5740,13 +5740,15 @@ a role allowed only old names may use none of the new ones, and a deny list
 of old names denies none of them. Until you do, a conversation, a custom agent or a scheduled task that names an
 old model is answered by the default model. A subagent set to one uses its
 conversation's model, or the default where there is none or that one went too,
-and the Gateway logs a warning. A model someone chose expressly for a run or
-for a subagent is refused, as for any model that is not configured. A key
-saved under **Provider keys** for an earlier model is called as before.
+and the Gateway logs a warning. A model someone chooses expressly for a new
+run or for a subagent is refused, as for any model that is not configured. A
+batch submitted before the upgrade runs its remaining items as such a subagent
+does. A key saved under **Provider keys** for an earlier model is called as
+before.
 
 A model list or `HARTMESH_MODELS_FILE` supplies its own rows, and the bundle's
-rows are not among them: nothing above changes them, and `default` or
-`leave_out` there names that file's own rows. A row whose `model` is one of
+rows are not among them: nothing above changes them, and `default` and
+`leave_out` name only rows of these lists. A row whose `model` is one of
 the shut-down models above keeps asking for it, and its company refuses it.
 Change that row's `model`, and its values if the new model needs others.
 
@@ -5757,13 +5759,15 @@ that way must answer `/responses`. Through a `format: 2` list,
 gives. The Volcengine and MiMo replacements carry no thinking switch yet, and
 `doubao-seed-2.0-lite` no picture setting, which the rows they replace had: no
 provider description has values for these models, so they think as their
-companies do by default, and Doubao is not sent pictures. Novita's provider description and rows use
-`PatchedChatStepFun`, the client for OpenAI-style requests that also sends a
-model's earlier reasoning back with its tool calls and sends a token cap as
-`max_tokens`. In a `format: 2` list, a Novita row names that class
-or leaves `use` out; a row that names `langchain_openai:ChatOpenAI` at
-Novita's address is refused. Novita may pass a conversation on to the company
-whose model it serves.
+companies do by default, and Doubao is not sent pictures.
+
+Novita's provider description and rows use `PatchedChatStepFun`, the client
+for OpenAI-style requests that also sends a model's earlier reasoning back
+with its tool calls and sends a token cap as `max_tokens`. In a `format: 2`
+list, a Novita row names that class, or gives `model_provider: novita` and
+leaves `use` out. A row that names `langchain_openai:ChatOpenAI` at Novita's
+address refuses to render and the Gateway does not start. Novita may pass a
+conversation on to the company whose model it serves.
 
 #### Earlier files without a format number
 
