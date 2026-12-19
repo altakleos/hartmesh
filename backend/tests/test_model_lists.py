@@ -293,7 +293,9 @@ def test_command_lists_company_key_labels(site, key_store, monkeypatch, capsys):
 
     monkeypatch.delenv(WRAPPING_KEY_ENV, raising=False)
     with key_store.transaction(write=True) as session:
-        session.add(CompanyModelKey(id="one", provider="openai", address="https://api.openai.com/v1", ciphertext="wrapped-data", last_four="abcd", added_at=datetime.now(UTC), added_by="admin", models=[], first=False, version=1))
+        session.add(
+            CompanyModelKey(id="one", provider="openai", address="https://api.openai.com/v1", ciphertext="wrapped-data", last_four="abcd", added_at=datetime.now(UTC), added_by_id="one", added_by="admin", models=[], first=False, version=1)
+        )
     assert cli.main(["models"]) == 0
     report = capsys.readouterr().out
     assert WRAPPING_KEY_ENV in report and "openai" in report and "abcd" in report and "wrapped-data" not in report

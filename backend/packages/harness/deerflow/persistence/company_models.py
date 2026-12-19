@@ -16,6 +16,7 @@ class CompanyModelKey(Base):
     address: Mapped[str] = mapped_column(sa.Text)
     ciphertext: Mapped[str] = mapped_column(sa.Text)
     last_four: Mapped[str | None] = mapped_column(sa.String(4))
+    added_by_id: Mapped[str] = mapped_column(sa.String(64))
     added_by: Mapped[str] = mapped_column(sa.String(320))
     added_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
     models: Mapped[list[dict]] = mapped_column(sa.JSON)
@@ -31,6 +32,7 @@ class CompanyModelEvent(Base):
     sequence: Mapped[int] = mapped_column(primary_key=True)
     key_id: Mapped[str] = mapped_column(sa.String(36))
     action: Mapped[str] = mapped_column(sa.String(24))
+    actor_id: Mapped[str] = mapped_column(sa.String(64))
     actor: Mapped[str] = mapped_column(sa.String(320))
     occurred_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
 

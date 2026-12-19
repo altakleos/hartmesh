@@ -17,7 +17,7 @@ def test_upgrade_downgrade(template):
     db.downgrade(PREVIOUS)
     assert db.contents() == before
     db.upgrade(CURRENT)
-    db.write("INSERT INTO company_model_events (key_id, action, actor, occurred_at) VALUES ('one', 'added', 'admin', CURRENT_TIMESTAMP)")
+    db.write("INSERT INTO company_model_events (key_id, action, actor_id, actor, occurred_at) VALUES ('one', 'added', 'one', 'admin', CURRENT_TIMESTAMP)")
     with pytest.raises(Exception, match="company model"):
         db.downgrade(PREVIOUS)
     assert db.execute("SELECT key_id FROM company_model_events") == [("one",)]

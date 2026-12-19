@@ -27,6 +27,7 @@ def upgrade():
             sa.Column("address", sa.Text, nullable=False),
             sa.Column("ciphertext", sa.Text, nullable=False),
             sa.Column("last_four", sa.String(4)),
+            sa.Column("added_by_id", sa.String(64), nullable=False),
             sa.Column("added_by", sa.String(320), nullable=False),
             sa.Column("added_at", sa.DateTime(timezone=True), nullable=False),
             sa.Column("models", sa.JSON, nullable=False),
@@ -39,6 +40,7 @@ def upgrade():
             sa.Column("sequence", sa.Integer, primary_key=True),
             sa.Column("key_id", sa.String(36), nullable=False),
             sa.Column("action", sa.String(24), nullable=False),
+            sa.Column("actor_id", sa.String(64), nullable=False),
             sa.Column("actor", sa.String(320), nullable=False),
             sa.Column("occurred_at", sa.DateTime(timezone=True), nullable=False),
         )

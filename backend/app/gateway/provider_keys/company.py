@@ -1,6 +1,7 @@
 """Encrypted company model keys. Network requests finish before taking a writer lock."""
 
 import os
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -11,6 +12,12 @@ from deerflow.persistence.company_models import CompanyModelCheck, CompanyModelE
 from deerflow.persistence.readers import reader_session
 
 LABEL = b"hartmesh-company-models/v1"
+
+
+@dataclass(frozen=True)
+class Actor:
+    id: str
+    label: str
 
 
 class Conflict(Exception):
@@ -43,6 +50,7 @@ def describe(row, wrapper):
         provider=row.provider,
         address=row.address if row.provider is None else None,
         last_four=row.last_four,
+        added_by_id=row.added_by_id,
         added_by=row.added_by,
         added_at=row.added_at.replace(tzinfo=UTC),
         first=row.first,
@@ -80,7 +88,7 @@ async def keys(sessions):
 async def events(sessions):
     async with reader_session(sessions) as db:
         records = await db.scalars(select(CompanyModelEvent).order_by(CompanyModelEvent.sequence.desc()).limit(200))
-        return [dict(id=row.key_id, actor=row.actor, action=row.action, occurred_at=row.occurred_at.replace(tzinfo=UTC)) for row in records]
+        return [dict(id=row.key_id, actor_id=row.actor_id, actor=row.actor, action=row.action, occurred_at=row.occurred_at.replace(tzinfo=UTC)) for row in records]
 
 
 async def rewrap(sessions):
@@ -96,7 +104,7 @@ async def rewrap(sessions):
 
 
 def new_key(provider, address, actor, first):
-    return CompanyModelKey(id=str(uuid4()), provider=provider, address=address, added_by=actor, added_at=datetime.now(UTC), models=[], first=first, version=0)
+    return CompanyModelKey(id=str(uuid4()), provider=provider, address=address, added_by_id=actor.id, added_by=actor.label, added_at=datetime.now(UTC), models=[], first=first, version=0)
 
 
 async def change(sessions, original, actor, action, *, key=None, models=None, first=None):
@@ -112,7 +120,10 @@ async def change(sessions, original, actor, action, *, key=None, models=None, fi
         if key is not None:
             if not wrapper:
                 raise Conflict("secret")
-            for other in await db.scalars(select(CompanyModelKey).where(CompanyModelKey.provider == row.provider, CompanyModelKey.address == row.address)):
+            query = select(CompanyModelKey).where(CompanyModelKey.provider == row.provider)
+            if row.provider is None:
+                query = query.where(CompanyModelKey.address == row.address)
+            for other in await db.scalars(query):
                 value = read_key(other, wrapper)
                 if value and value.key == key:
                     raise Conflict("duplicate")
@@ -128,5 +139,5 @@ async def change(sessions, original, actor, action, *, key=None, models=None, fi
             row.version += 1
             db.add(row)
         await db.flush()
-        db.add(CompanyModelEvent(key_id=row.id, action=action, actor=actor, occurred_at=datetime.now(UTC)))
+        db.add(CompanyModelEvent(key_id=row.id, action=action, actor_id=actor.id, actor=actor.label, occurred_at=datetime.now(UTC)))
         return row.id

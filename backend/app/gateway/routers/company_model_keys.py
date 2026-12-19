@@ -17,6 +17,7 @@ from deerflow.config.app_config import get_app_config
 from deerflow.config.model_provider_catalog import load_providers
 from deerflow.persistence.engine import get_session_factory
 
+TEST_WINDOW = 90
 PREFIX = "/api/company-model-keys"
 ERRORS = {
     **MESSAGES,
@@ -57,7 +58,7 @@ def refuse(code, status=422):
 async def _admin(request: Request):
     user = await require_admin_user(request, detail="Only administrators can manage model keys.")
     try:
-        yield getattr(user, "display_name", None) or getattr(user, "email", None) or str(user.id)
+        yield company.Actor(str(user.id), getattr(user, "display_name", None) or getattr(user, "email", None) or str(user.id))
     except company.Conflict as exc:
         refuse(str(exc), 429 if str(exc) == "busy" else 409)
     except ProbeError as exc:
@@ -131,7 +132,7 @@ async def _destination(request, data):
         if not isinstance(name, str) or name not in catalog.providers:
             refuse("invalid")
         provider = catalog.providers[name]
-        return Destination(provider, address(provider.address))
+        return Destination(provider, address(provider.address), catalog.providers)
     if not isinstance(data["address"], str) or len(data["address"]) > 2048 or not data["address"].isprintable():
         refuse("address")
     return Destination(None, address(data["address"]))
@@ -161,13 +162,25 @@ def _open(row):
 def _choices(dest, ids):
     provider = dest.provider
     known = {m.id: m for m in provider.models} if provider else {}
-    active = {(getattr(m, "model_provider", None), m.model) for m in get_app_config().models}
+
+    def canonical(source, model_id):
+        resolved = dest.catalog.get(source)
+        alias = resolved.same_as.get(model_id) if resolved else None
+        return tuple(alias.split(":", 1)) if alias else (source, model_id)
+
+    active = {canonical(getattr(m, "model_provider", None), m.model) for m in get_app_config().models}
     result = []
+    targets = {p.id: {m.id: m for m in p.models} for p in dest.catalog.values()}
     for name in ids:
-        model = known.get(name)
         alias = provider.same_as.get(name) if provider else None
-        offered = bool(provider and ((provider.id, name) in active or alias and tuple(alias.split(":", 1)) in active))
-        fields = {**provider.entry, **model.entry} if model else {}
+        identity = canonical(provider.id if provider else None, name)
+        offered = bool(provider and identity in active)
+        owner = provider
+        model = known.get(name)
+        if alias and not model:
+            owner = dest.catalog.get(identity[0])
+            model = targets.get(identity[0], {}).get(identity[1])
+        fields = {**owner.entry, **model.entry} if model else {}
         capabilities = {k: v for k, v in fields.items() if k.startswith("supports_") or k in {"reasoning", "context_window", "max_tokens"}}
         result.append(dict(id=name, name=model.name if model else None, capabilities=capabilities, same_as=alias, offered=offered))
     return {"models": result}
@@ -176,7 +189,7 @@ def _choices(dest, ids):
 async def _test(dest, key, names):
     results = []
     try:
-        async with asyncio.timeout(90):
+        async with asyncio.timeout(TEST_WINDOW):
             for name in names:
                 try:
                     await dest.test(key, name)
@@ -184,7 +197,7 @@ async def _test(dest, key, names):
                 except ProbeError as exc:
                     results.append({"id": name, "ok": False, "code": exc.code, "message": str(exc)})
     except TimeoutError:
-        refuse("timeout")
+        results.extend({"id": name, "ok": False, "code": "timeout", "message": MESSAGES["timeout"]} for name in names[len(results) :])
     return results
 
 
@@ -219,7 +232,7 @@ async def discover(key_id: str, request: Request):
 async def _candidate(dest, key):
     wrapper = company.cipher()
     for row in await company.keys(_sessions()):
-        if row.address == dest.base and row.provider == (dest.provider.id if dest.provider else None):
+        if row.provider == (dest.provider.id if dest.provider else None) and (row.provider or row.address == dest.base):
             opened = company.read_key(row, wrapper)
             if opened and opened.key == key:
                 refuse("duplicate", 409)
