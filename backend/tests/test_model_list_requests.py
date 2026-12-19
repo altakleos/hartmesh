@@ -345,8 +345,10 @@ def _movers(provider, use, where):
     model = provider.models[0].id if provider.models else "sample"
     row = dict(provider.settings(model, "row-key"), name="sweep", model=model, use=use)
     home = where(row)
-    # Say only whether each key header holds the row's key, never what it holds.
-    assert home and home[3] and set(home[3].values()) <= {"row-key", "Bearer row-key"}, (use, home and {h: v in ("row-key", "Bearer row-key") for h, v in home[3].items()})
+    # Computed before the assert, so that a failure shows only whether each
+    # key header holds the row's key, never what it holds.
+    holds = {h: v in ("row-key", "Bearer row-key") for h, v in home[3].items()} if home and len(home) == 6 else {}
+    assert holds and all(holds.values()), (use, holds)
     found = {}
     for field in sorted(get_names(use)):
         if field == "model_kwargs":
