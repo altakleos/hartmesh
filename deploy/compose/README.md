@@ -5665,12 +5665,18 @@ does not give them. Thinking is one exception: where a row gives any of
 `when_thinking_enabled`, `when_thinking_disabled` or `thinking`, none of
 these is taken from the description. So a row copied from the bundle or from
 an earlier file keeps the thinking it had, and a row for a model the
-description does not know can say how that model thinks. A row whose class and address match no provider description, and
+description does not know can say how that model thinks. A row may name
+its own `use` only where the provider description gives an address field
+and the class is a subclass of the description's, so the key still goes to
+that address; a row that sets another address, endpoint or proxy field is
+refused. A row whose class and address match no provider description, and
 that names none, is refused.
 
 A refused row is reported by file, position, field name and broken rule;
-the report leaves out the values written in the file. A customer file with `format: 2` and no `models` is
-refused when the pack has no list either; write `models: []` for no models.
+the report leaves out the values written in the file, and a key it cannot
+tell from typed text is shown as `(key)`. A customer file with `format: 2`
+and no `models` is refused when the pack's list has no `models` either, or
+there is no pack list; write `models: []` for no models.
 
 In the customer file, repeat a name to replace its entire row in place.
 Additional names follow the shared rows. Only this file can set
@@ -5689,10 +5695,12 @@ provider capabilities and timing sources. Run
 candidate beside that snapshot. The command does not apply the candidate.
 Use `cn models reach HARBOR_ACCESS_KEY` to list remote model identifiers
 with an environment setting used by the installation. This contacts the
-configured provider through the public network only, follows every page,
-and prints identifiers that can be pasted into a row's `model` unchanged
-(Google's `models/` prefix is removed). It does not display the key. Restart the Gateway
-after editing either file. Restarting interrupts active work.
+configured provider directly, through the same checks as an administrator's
+key check: public addresses only, no `HTTPS_PROXY`, at most 20 pages and
+2,000 identifiers. It follows every page and prints identifiers that can be
+pasted into a row's `model` unchanged (Google's `models/` prefix is
+removed). It does not display the key. Restart the Gateway after editing
+either file. Restarting interrupts active work.
 
 #### Earlier files without a format number
 

@@ -56,6 +56,28 @@ def _aliases(use):
     return _KEY_ALIASES.get(use, ()) if isinstance(use, str) else ()
 
 
+_ADDRESSING = re.compile(r"url|endpoint|host|api_base|client_options|proxy", re.I)
+
+
+def _subclass(use, base):
+    from deerflow.reflection import resolve_class
+
+    try:
+        return isinstance(use, str) and issubclass(resolve_class(use), resolve_class(base))
+    except Exception:  # noqa: BLE001 - a class that cannot be loaded is not the provider's
+        return False
+
+
+def _vocabulary():
+    """Field names a fault may print: the schema's own, and DeerFlow's pass-through settings."""
+    from deerflow.config.model_config import ModelConfig
+
+    return frozenset(ModelConfig.model_fields) | PASS_THROUGH
+
+
+PASS_THROUGH = frozenset({"api_key", "gemini_api_key", "google_api_key", "extra_body", "model_kwargs", "default_headers", "default_query", "base_url", "api_base", "openai_api_base", "openai_proxy", "anthropic_api_url", "client_options"})
+
+
 def _infer(row, providers):
     fields = row.keys() & _ADDRESS_FIELDS
     use = row.get("use")
@@ -103,15 +125,28 @@ def _entry(raw, providers):
     for alias in _aliases(values.get("use", provider.use)):
         if alias in values:
             if ref is not None:
-                raise ListFault(f"{alias}: a second key field beside api_key")
+                raise ListFault(f"{alias}: a second key field")
             ref = values.pop(alias)
     if not isinstance(ref, str) or not ref.startswith("$") or ref[1:] not in provider.key.settings:
         raise ListFault("api_key: setting not permitted")
     values["model_provider"] = provider.id
-    if any(k != provider.address_field or values[k] != provider.address for k in values.keys() & _ADDRESS_FIELDS):
-        raise ListFault("address differs from provider")
-    if not _literal(values):
-        raise ListFault("a setting is named outside api_key")
+    # The key goes wherever the row's class sends it. A class of the row's
+    # own must send to the model provider's address: a subclass of its class
+    # that reads the same address field, and never in place of a class that
+    # knows its address itself. Any other field that can move a client
+    # elsewhere is refused unless it is the provider's own address.
+    use = values.get("use", provider.use)
+    if use != provider.use and (provider.address_field is None or not _subclass(use, provider.use)):
+        raise ListFault("use: this class would not send to the model provider's address")
+    for field in sorted(k for k in values if isinstance(k, str) and (k in _ADDRESS_FIELDS or _ADDRESSING.search(k))):
+        if field != provider.address_field or values[field] != provider.address:
+            raise ListFault(f"{field if field in _vocabulary() else '(key)'}: address differs from the model provider's")
+    for field, value in values.items():
+        if not isinstance(field, str):
+            raise ListFault("(key): expected a field name")
+        if not _literal(value):
+            # Name only a field of the schema: any other key is operator-typed.
+            raise ListFault(f"{field if field in _vocabulary() else '(key)'}: a setting may be named only in api_key")
     row = provider.settings(values["model"], ref)
     if values.keys() & THINKING:
         for field in THINKING:
@@ -187,7 +222,7 @@ def resolve_lists(inputs, fragments, environ, validate):
                         validate(row)
                         name = row["name"]
                         if name in seen:
-                            raise ListFault("duplicate name")
+                            raise ListFault("name: an earlier row of this file has the same name")
                         seen.add(name)
                         action = ("replaces" if name in records else "new") if local else ""
                         records[name] = (row, setting, level, action)

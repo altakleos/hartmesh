@@ -80,7 +80,7 @@ import os
 import re
 import sys
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
@@ -327,7 +327,7 @@ def _safe_location(path: tuple[object, ...]) -> str:
     return "".join(rendered) or "the document root"
 
 
-def _credential_problems(value: object, path: tuple[object, ...], problems: list[str]) -> None:
+def _credential_problems(value: object, path: tuple[object, ...], problems: list[str], locate: Callable[[tuple[object, ...]], str] = _safe_location) -> None:
     """Collect the paths of credential fields that are not ``$NAME`` references.
 
     Only paths are collected. The contract this profile documents is that a
@@ -335,7 +335,9 @@ def _credential_problems(value: object, path: tuple[object, ...], problems: list
     operator file, not in the generated config.yaml, not in a refusal and not
     in the journal -- so a value that breaks the rule must not travel in the
     diagnostic that reports it either. A credential field is never descended
-    into, for the same reason.
+    into, for the same reason. *locate* prints a path; the default prints the
+    template's top-level key, so a caller walking one operator row passes a
+    locator that knows that row's own vocabulary instead.
     """
 
     if isinstance(value, Mapping):
@@ -345,12 +347,12 @@ def _credential_problems(value: object, path: tuple[object, ...], problems: list
                 # An absent credential is the documented way to configure a
                 # client that needs none; null is the same statement in YAML.
                 if item is not None and not (isinstance(item, str) and _VARIABLE.fullmatch(item)):
-                    problems.append(_safe_location(child))
+                    problems.append(locate(child))
                 continue
-            _credential_problems(item, child, problems)
+            _credential_problems(item, child, problems, locate)
     elif isinstance(value, list):
         for index, item in enumerate(value):
-            _credential_problems(item, (*path, index), problems)
+            _credential_problems(item, (*path, index), problems, locate)
 
 
 def _schema_location(loc: tuple[object, ...], declared: frozenset[str]) -> str:
@@ -386,31 +388,52 @@ def _schema_problem(error: Mapping[str, Any], declared: frozenset[str]) -> str:
     for form in (rejected if isinstance(rejected, str) else None, repr(rejected)):
         if form and len(form) > 1 and form in detail:
             detail = ""
-    # A model-level validator rejects the whole entry and may quote one of
-    # its values, such as an effort path, in the middle of its rule. Every
-    # text value the entry holds is taken out of the message, so the rule
-    # stays and nothing typed is repeated. Keys are left: a key a model
-    # validator names is a field of the schema, and an unknown key never
-    # reaches the location (``_schema_location``).
-    for text in sorted(_typed_texts(rejected), key=len, reverse=True):
-        detail = re.sub(rf"(?<!\w){re.escape(text)}(?!\w)", "…", detail)
     category = str(error.get("type") or "invalid")
+    # A custom validator may quote any value of what it rejected, raw, as its
+    # repr or inside a mapping, and the whole entry when it is a model-level
+    # rule. No pattern of what was typed can find every form, so a custom
+    # message is printed only as one of the schema's known rules, rebuilt
+    # from fixed words; any other is dropped and the location and category
+    # stand alone.
+    if category in {"value_error", "assertion_error"}:
+        detail = _known_rule(detail)
     return f"{location}: {category}" + (f" ({detail})" if detail else "")
 
 
-def _typed_texts(value: object, depth: int = 0) -> set[str]:
-    if depth > 32:
-        return set()
-    if isinstance(value, str):
-        return {value} if len(value) > 1 else set()
-    if isinstance(value, Mapping):
-        found: set[str] = set()
-        for item in value.values():
-            found |= _typed_texts(item, depth + 1)
-        return found
-    if isinstance(value, (list, tuple)):
-        return set().union(*(_typed_texts(item, depth + 1) for item in value)) if value else set()
-    return set()
+_SOURCE = r"(when_thinking_enabled|when_thinking_disabled|thinking)"
+# ``ModelConfig``'s own rules (deerflow/config/model_config.py), each with only
+# the schema's words kept. A rule added there prints no detail until it is
+# added here.
+_KNOWN_RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
+    (re.compile(pattern, re.S), rule)
+    for pattern, rule in (
+        (r"effort path .* would replace the whole .* mapping; .*", "the effort path must name a key inside a mapping"),
+        (r"effort value .* is not a valid token", "an effort value is not a valid token"),
+        (r"effort values must be unique", "effort values must be unique"),
+        (r"effort default .* is not one of the declared values .*", "the effort default is not one of the declared values"),
+        (r"effort alias .* is already a declared value; .*", "an effort alias is already a declared value"),
+        (r"effort alias .* does not target a declared value", "an effort alias does not target a declared value"),
+        (r"on_disable_request: reject is only meaningful when thinking is required", r"\g<0>"),
+        (r"fallback model names must be non-empty strings", r"\g<0>"),
+        (r"fallback model names must be unique", r"\g<0>"),
+        (r"fallbacks must not include the model itself", r"\g<0>"),
+        (r"reasoning\.thinking: (required|unsupported) cannot be combined with (when_thinking_disabled|when_thinking_enabled|the thinking shortcut)", r"\g<0>"),
+        (r"supports_thinking=(True|False) contradicts reasoning\.thinking: (unsupported|optional|required); .*", r"supports_thinking=\1 contradicts reasoning.thinking: \2; drop the legacy flag or fix the contract"),
+        (r"supports_reasoning_effort=(True|False) contradicts the reasoning\.effort contract; .*", r"supports_reasoning_effort=\1 contradicts the reasoning.effort contract; drop the legacy flag or fix the contract"),
+        (_SOURCE + r" reasoning_effort is set, but the reasoning contract declares no effort control", r"\g<0>"),
+        (_SOURCE + r" reasoning_effort conflicts with reasoning\.effort\.path=.*", r"\1 reasoning_effort conflicts with reasoning.effort.path; remove the legacy key"),
+        (_SOURCE + r" .* is set, but the reasoning contract declares no effort control", r"\1 sets the effort path, but the reasoning contract declares no effort control"),
+        (_SOURCE + r" .* is not one of the contract's accepted values .*", r"\1 sets an effort that is not one of the contract's accepted values"),
+    )
+)
+
+
+def _known_rule(message: str) -> str:
+    message = message.removeprefix("Value error, ").removeprefix("Assertion failed, ")
+    for pattern, rule in _KNOWN_RULES:
+        if match := pattern.fullmatch(message):
+            return match.expand(rule)
+    return ""
 
 
 def _validate_model_schema(entry: Mapping[str, Any], where: str) -> None:
@@ -1041,9 +1064,15 @@ def render(
         if problems:
             raise ListFault("; ".join(problems))
         issues = []
-        _credential_problems(entry, (), issues)
+        # A row's own keys are typed by the operator: only the schema's fields
+        # and the key fields a row may give are named, anything else is (key).
+        from deerflow.config.model_config import ModelConfig
+        from deerflow.config.model_lists import PASS_THROUGH
+
+        vocabulary = frozenset(ModelConfig.model_fields) | PASS_THROUGH
+        _credential_problems(entry, (), issues, lambda path: _schema_location(path, vocabulary))
         if issues:
-            raise ListFault(f"{', '.join(issues)}: a credential field must name a setting")
+            raise ListFault(f"{', '.join(sorted(set(issues)))}: a credential field must name a setting")
         if _client_problem(entry["use"]):
             raise ListFault("use: not an installed client class")
 

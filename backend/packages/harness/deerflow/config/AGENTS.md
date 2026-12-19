@@ -291,9 +291,13 @@ A row's thinking fields (`model_lists.THINKING`) replace the provider entry's
 as one group; other fields fill in field by field. Every provider entry's
 `key_field` is `api_key`; a Google row's `gemini_api_key` or `google_api_key`
 is read as `api_key` in versioned lists and left as written in earlier files.
-Row faults reuse the renderer's schema problems, which strip typed values.
-`classify` applies an entry's signs, then the general 401/404 rules for each
-kind the entry writes none of. `cn models reach` lists through
+Row faults reuse the renderer's schema problems. A custom validator message is
+printed only through the renderer's `_KNOWN_RULES`; add a new `ModelConfig`
+rule there or it prints no detail. Only schema and `PASS_THROUGH` names print.
+A row's own `use` must be its provider's class, or a subclass where the
+provider has an address field; other addressing fields must equal the
+provider's address. `classify` applies an entry's signs (`model_gone` only on
+a model call), then the general 401/404 rules for each kind it has none of. `cn models reach` lists through
 `provider_keys.discovery.Destination.discover`, the public-only paginated
 listing administrators' key checks use.
 

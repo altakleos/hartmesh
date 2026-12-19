@@ -341,6 +341,9 @@ def test_command_lists_company_key_labels(site, key_store, monkeypatch, capsys):
     assert WRAPPING_KEY_ENV in report and "openai" in report and "abcd" in report and "wrapped-data" not in report
 
 
+EFFORT = {"thinking": "optional", "effort": {"values": ["low"], "path": "extra_body.thinking.effort"}}
+
+
 @pytest.mark.parametrize(
     "fields,field,rule",
     [
@@ -349,6 +352,11 @@ def test_command_lists_company_key_labels(site, key_store, monkeypatch, capsys):
         ({"reasoning": {"thinking": "optional", "effort": {"values": ["low"], "path": "extra_body.marker"}}, "when_thinking_enabled": {"reasoning_effort": "low"}}, "(entry)", "conflicts with reasoning.effort.path"),
         ({"supports_thinking": True, "reasoning": {"thinking": "unsupported"}}, "(entry)", "value_error"),
         ({"display_name": " marker-value"}, "display_name", "expected a name"),
+        *(({"reasoning": EFFORT, "when_thinking_enabled": {"extra_body": {"thinking": {"effort": value}}}}, "(entry)", "value_error") for value in ("marker\nvalue", "marker\\value", "marker'value", {"markerkey": 1}, ["marker"])),
+        ({"marker-sk_key": "marker-literal"}, "(key)", "a credential field must name a setting"),
+        ({"markertop": {"x_token": "marker-literal"}}, "(key)", "a credential field must name a setting"),
+        ({"extra_body": {"marker": "$OTHER_SETTING"}}, "extra_body", "a setting may be named only in api_key"),
+        ({"markerfield": "$OTHER_SETTING"}, "(key)", "a setting may be named only in api_key"),
     ],
 )
 def test_a_wrong_field_is_named_with_its_rule(site, capsys, fields, field, rule):

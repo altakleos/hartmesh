@@ -226,6 +226,8 @@ def classify(provider: Provider | None, status: int, body: Any, message: str, *,
     """
     signs = provider.signs if provider else {}
     for reason, rules in signs.items():
+        if reason == "model_gone" and not on_model:
+            continue
         for rule in rules:
             if rule.matches(status, body, message):
                 return reason, "model" if reason == "model_gone" else rule.of

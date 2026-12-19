@@ -190,6 +190,7 @@ def test_general_signs_hold_for_each_kind_not_written():
 
     gone = _signed({"model_gone": [{"status": 400, "message_has": ["retired"]}], "key_refused": []})
     assert classify(gone, 400, {}, "model retired") == ("model_gone", "model")
+    assert classify(gone, 400, {}, "model retired", on_model=False) is None
     assert classify(gone, 404, {}, "") is None
     assert classify(gone, 401, {}, "") == ("key_refused", "key")
 

@@ -124,6 +124,7 @@ def test_bundle_rows_send_the_same_request_in_a_versioned_list(every_setting, ca
         for thinking, effort in MODES:
             before = capture(bundle[name], env, thinking, effort)
             after = capture(listed[name], env, thinking, effort)
+            assert "refused" not in before, (name, thinking, effort)
             assert _difference(name, before, after, seen) == before, (name, thinking, effort)
     assert seen == set(FILLED)
 
@@ -193,3 +194,28 @@ def test_a_new_thinking_model_takes_its_thinking_from_the_row(every_setting, cap
     (before,) = _render(renderer, dict(env, HARTMESH_MODELS_FILE=str(tenant))).values()
     for thinking, effort in MODES:
         assert capture(rendered, env, thinking, effort) == capture(before, env, thinking, effort)
+
+
+@pytest.mark.parametrize(
+    "provider,setting,fields,field",
+    [
+        ("gemini", "GEMINI_API_KEY", {"use": "langchain_openai:ChatOpenAI"}, "use"),
+        ("gemini", "GEMINI_API_KEY", {"use": "langchain_anthropic:ChatAnthropic"}, "use"),
+        ("openai", "OPENAI_API_KEY", {"use": "deerflow.models.patched_deepseek:PatchedChatDeepSeek"}, "use"),
+        ("anthropic", "ANTHROPIC_API_KEY", {"use": "langchain_openai:ChatOpenAI"}, "use"),
+        ("novita", "NOVITA_API_KEY", {"use": "deerflow.models.patched_deepseek:PatchedChatDeepSeek"}, "use"),
+        ("gemini", "GEMINI_API_KEY", {"client_options": {"api_endpoint": "https://elsewhere.example.net"}}, "client_options"),
+        ("gemini", "GEMINI_API_KEY", {"client_options": "https://elsewhere.example.net"}, "client_options"),
+        ("anthropic", "ANTHROPIC_API_KEY", {"anthropic_api_url": "https://elsewhere.example.net"}, "anthropic_api_url"),
+        ("openai", "OPENAI_API_KEY", {"openai_proxy": "https://elsewhere.example.net"}, "openai_proxy"),
+        ("openai", "OPENAI_API_KEY", {"marker_endpoint": "https://elsewhere.example.net"}, "(key)"),
+    ],
+)
+def test_a_row_cannot_send_its_key_elsewhere(every_setting, provider, setting, fields, field):
+    renderer, tenant, env = every_setting
+    row = {"name": "moved", "display_name": "Moved", "model": "sample", "model_provider": provider, "api_key": "$" + setting, **fields}
+    tenant.write_text(yaml.safe_dump({"format": 2, "models": [row]}))
+    with pytest.raises(RenderRefused) as err:
+        renderer.render(dict(env, HARTMESH_MODELS_FILE=str(tenant)))
+    assert str(err.value).startswith(f"customer models.yaml: models[0]: {field}: ")
+    assert "elsewhere" not in str(err.value)
