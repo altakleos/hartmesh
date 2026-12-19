@@ -610,6 +610,8 @@ another process sees a change only at its next start.
 The entries of `models:` and the saved models stay what people choose from. A
 company key's model is added to every entry with the same `model_provider` and
 `model`, and to every entry the provider description's `same_as` maps it to.
+An entry without `model_provider` is never joined: the key's model is then
+listed as a row of its own.
 The list of models still shows each entry once, with its own name, display
 name and place. A model that matches no entry is listed after them as
 `{model provider}:{model}`. For a key at a typed-in address it is
