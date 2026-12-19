@@ -72,7 +72,7 @@ def test_bundle_bindings():
         for field in ("api_base", "base_url"):
             if field in row:
                 assert (p.address_field, p.address) == (field, row[field])
-        if name in {"gemini", "mimo", "novita", "atlascloud"}:
+        if name in {"openai", "gemini", "moonshot-cn", "mimo", "novita", "atlascloud"}:
             model = next(m for m in p.models if m.id == row["model"])
             assert model.entry == {k: v for k, v in row.items() if k in ENTRY_FIELDS}
 

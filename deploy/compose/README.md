@@ -5715,10 +5715,12 @@ pasted into a row's `model` unchanged (Google's `models/` prefix is
 removed). It does not display the key. Restart the Gateway after editing
 either file. Restarting interrupts active work.
 
-#### Bundled models replaced in 2.2.0+hartmesh.114
+#### Bundled models replaced in 2.2.0+hartmesh.130
 
 The companies shut these models down, or now serve them under a new name, so
-the bundle's rows changed. An old name is not given to the new model:
+the bundle's rows changed. These rows are what an installation offers when
+neither a model list nor `HARTMESH_MODELS_FILE` supplies its models. An old
+name is not given to the new model:
 
 | File | Name that went | Takes its place |
 | --- | --- | --- |
@@ -5731,25 +5733,36 @@ the bundle's rows changed. An old name is not given to the new model:
 | `90-novita.yaml` | `novita-deepseek-v3.2` | `novita-deepseek-v4.1-flash` |
 | `95-atlascloud.yaml` | `atlascloud-qwen3-thinking` | none: `atlascloud-deepseek-v3.2` stays |
 
-Write the new name wherever you named an old one:
-
-- in a role that allows or denies models by name;
-- in a model file: a `format: 2` list's `default`, `leave_out`, or a row that
-  repeats a bundled name;
-- in a custom agent's or a subagent's model.
-
-Until you do, a conversation, a custom agent or a scheduled task that names an
+Where the bundle supplies the models, write the new name in a custom agent's
+or a subagent's model that named an old one, and in a role's model allow or
+deny list where `authorization` is turned on (this profile leaves it off):
+a role allowed only old names may use none of the new ones, and a deny list
+of old names denies none of them. Until you do, a conversation, a custom agent or a scheduled task that names an
 old model is answered by the default model. A subagent set to one uses its
 conversation's model, or the default where there is none or that one went too,
 and the Gateway logs a warning. A model someone chose expressly for a run or
 for a subagent is refused, as for any model that is not configured. A key
 saved under **Provider keys** for an earlier model is called as before.
 
+A model list or `HARTMESH_MODELS_FILE` supplies its own rows, and the bundle's
+rows are not among them: nothing above changes them, and `default` or
+`leave_out` there names that file's own rows. A row whose `model` is one of
+the shut-down models above keeps asking for it, and its company refuses it.
+Change that row's `model`, and its values if the new model needs others.
+
 The new OpenAI rows set no address, so `OPENAI_BASE_URL` still redirects them.
-Through a `format: 2` list, `claude-sonnet-5-5` now gets the adaptive thinking
-its provider description gives. Novita's rows use `PatchedChatStepFun`, the
-client for OpenAI-style requests that also sends a model's earlier reasoning
-back with its tool calls. Novita may pass a conversation on to the company
+They speak the Responses API, as `gpt-5-responses` did, so a service reached
+that way must answer `/responses`. Through a `format: 2` list,
+`claude-sonnet-5-5` now gets the adaptive thinking its provider description
+gives. The Volcengine and MiMo replacements carry no thinking switch yet, and
+`doubao-seed-2.0-lite` no picture setting, which the rows they replace had: no
+provider description has values for these models, so they think as their
+companies do by default, and Doubao is not sent pictures. Novita's provider description and rows use
+`PatchedChatStepFun`, the client for OpenAI-style requests that also sends a
+model's earlier reasoning back with its tool calls and sends a token cap as
+`max_tokens`. In a `format: 2` list, a Novita row names that class
+or leaves `use` out; a row that names `langchain_openai:ChatOpenAI` at
+Novita's address is refused. Novita may pass a conversation on to the company
 whose model it serves.
 
 #### Earlier files without a format number
