@@ -5329,7 +5329,9 @@ folder, up to 1 MiB and 64 to 4096 pixels per side.
   adapter's address argument (`base_url`, `api_base` or null for SDK routing)
   and key argument, which is `api_key` for every supported adapter (Google's
   adapter ignores `gemini_api_key` and would read the process environment
-  instead). In `key.settings` list environment variable names only.
+  instead). The bundled Gemini row sends `GEMINI_API_KEY`, even where
+  `GOOGLE_API_KEY` is also set; earlier releases sent `GOOGLE_API_KEY` then.
+  In `key.settings` list environment variable names only.
   Never put credentials here. Prefix hints, bilingual help and an optional
   HTTPS account link assist administrators.
 * For listing, give a relative path beginning with a single slash, a header
