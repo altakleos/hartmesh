@@ -287,6 +287,15 @@ Keep `model_provider` out of SDK constructor settings and assembly parameters.
 The profile renderer pins the source documents when stored keys are applied.
 Only the operator check reads a candidate. The CLI reads `model_policy` from
 the effective or base render and never prints environment values.
+A row's thinking fields (`model_lists.THINKING`) replace the provider entry's
+as one group; other fields fill in field by field. Every provider entry's
+`key_field` is `api_key`; a Google row's `gemini_api_key` or `google_api_key`
+is read as `api_key` in versioned lists and left as written in earlier files.
+Row faults reuse the renderer's schema problems, which strip typed values.
+`classify` applies an entry's signs, then the general 401/404 rules for each
+kind the entry writes none of. `cn models reach` lists through
+`provider_keys.discovery.Destination.discover`, the public-only paginated
+listing administrators' key checks use.
 
 ### Web model provider presets
 

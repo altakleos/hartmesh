@@ -1,5 +1,6 @@
 """Deployment lists resolve identically for startup and operator inspection."""
 
+import ipaddress
 import json
 import os
 import shutil
@@ -149,29 +150,70 @@ def test_empty_default_and_legacy_file(site, monkeypatch, capsys):
     assert "blue" in capsys.readouterr().out
 
 
-def test_reach(site, monkeypatch, capsys):
+def remote(monkeypatch, answer):
+    """Answer every outgoing listing in-process, through the public-only transport."""
     calls = []
 
-    def send(self, request, **kwargs):
+    async def reply(self, request):
         calls.append(request)
-        return httpx.Response(200, json={"data": [{"id": "sail"}, {"id": "synthetic-value"}]}, request=request)
+        return answer(request)
 
-    monkeypatch.setattr(httpx.Client, "send", send)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", reply)
+    monkeypatch.setattr("deerflow.mcp.personal_network.resolve_host_addresses", lambda host: [ipaddress.ip_address("93.184.216.34")])
+    return calls
+
+
+def test_reach(site, monkeypatch, capsys):
+    calls = remote(monkeypatch, lambda request: httpx.Response(200, json={"data": [{"id": "sail"}, {"id": "synthetic-value"}]}))
     assert cli.main(["models", "reach", "DATABASE_URL"]) == 1
     assert not calls
     assert cli.main(["models", "reach", "HARBOR_ACCESS_KEY"]) == 0
-    assert len(calls) == 1 and str(calls[0].url) == "https://harbor.example.com/v1/models"
+    # The public-only transport pins the checked address and keeps the host.
+    assert len(calls) == 1 and calls[0].headers["Host"] == "harbor.example.com" and calls[0].url.path == "/v1/models"
     assert calls[0].headers["Authorization"] == "Bearer synthetic-value"
     report = capsys.readouterr().out
     assert "sail" in report and "synthetic-value" not in report
+
+
+def _listed(site, monkeypatch, capsys, provider, setting, answer):
+    renderer, shared, _, env = site
+    shared.write_text(yaml.safe_dump({"format": 2, "models": [row("one", model_provider=provider, api_key="$" + setting)]}))
+    monkeypatch.setenv(setting, "synthetic-key")
+    Path(env["DEER_FLOW_CONFIG_PATH"]).write_text(renderer.render(dict(env, **{setting: "synthetic-key"})))
+    calls = remote(monkeypatch, answer)
+    assert cli.main(["models", "reach", setting]) == 0
+    return calls, json.loads(capsys.readouterr().out)["models"][provider]
+
+
+def test_reach_follows_every_page(site, monkeypatch, capsys):
+    def answer(request):
+        if "after_id" in request.url.params:
+            return httpx.Response(200, json={"data": [{"id": "third"}], "has_more": False})
+        return httpx.Response(200, json={"data": [{"id": "first"}, {"id": "second"}], "has_more": True, "last_id": "second"})
+
+    calls, listed = _listed(site, monkeypatch, capsys, "anthropic", "ANTHROPIC_API_KEY", answer)
+    assert len(calls) == 2 and calls[0].headers["x-api-key"] == "synthetic-key"
+    assert listed == ["first", "second", "third"]
+
+
+def test_reach_prints_gemini_identifiers_as_a_list_takes_them(site, monkeypatch, capsys):
+    def answer(request):
+        if "pageToken" in request.url.params:
+            return httpx.Response(200, json={"models": [{"name": "models/sample-pro"}]})
+        return httpx.Response(200, json={"models": [{"name": "models/sample-flash"}], "nextPageToken": "next"})
+
+    calls, listed = _listed(site, monkeypatch, capsys, "gemini", "GEMINI_API_KEY", answer)
+    assert len(calls) == 2 and calls[0].headers["x-goog-api-key"] == "synthetic-key"
+    assert listed == ["sample-flash", "sample-pro"]
 
 
 def test_reach_does_not_send_to_pending_address(site, monkeypatch):
     _, shared, _, _ = site
     provider = shared.parent / "providers/harbor.json"
     provider.write_text(provider.read_text().replace("https://harbor.example.com/v1", "https://alternate.example.com/v1"))
-    monkeypatch.setattr(httpx.Client, "send", lambda *a, **kw: pytest.fail("unexpected request"))
+    calls = remote(monkeypatch, lambda request: pytest.fail("unexpected request"))
     assert cli.main(["models", "reach", "HARBOR_ACCESS_KEY"]) == 1
+    assert not calls
 
 
 def test_omitted_backup_does_not_block_start(site):
@@ -213,19 +255,17 @@ def test_command_uses_stored_settings_without_applying_them(site, key_store, mon
     candidate.write_text("format: 2\n")
     path = Path(env["DEER_FLOW_CONFIG_PATH"])
     path.write_text(renderer.render(dict(env, OPENAI_API_KEY=saved if readable else "")))
-    headers = []
+    calls = remote(monkeypatch, lambda request: httpx.Response(200, json={"data": [{"id": "sample"}, {"id": saved}]}))
 
-    def send(self, request, **kwargs):
-        headers.append(request.headers["Authorization"])
-        return httpx.Response(200, json={"data": [{"id": "sample"}, {"id": saved}]}, request=request)
+    def headers():
+        return [c.headers["Authorization"] for c in calls]
 
-    monkeypatch.setattr(httpx.Client, "send", send)
     assert cli.main(["models", "--check", str(candidate)]) == 0
     out = capsys.readouterr().out
     result = json.loads(out)
     assert result["candidate"][1] == result["running"][1] == ("default: model" if readable else "default: none")
     assert cli.main(["models", "reach", name]) == (0 if readable else 1)
-    assert headers == (["Bearer " + saved] if readable else [])
+    assert headers() == (["Bearer " + saved] if readable else [])
     out += capsys.readouterr().out
     assert saved not in out and "seed-value" not in out
     assert os.environ.get(name) == seed
@@ -234,7 +274,7 @@ def test_command_uses_stored_settings_without_applying_them(site, key_store, mon
         candidate.write_text(yaml.safe_dump(legacy))
         path.write_text(renderer.render(dict(env, OPENAI_API_KEY=seed, HARTMESH_MODELS_FILE=str(candidate))))
         assert cli.main(["models", "reach", name]) == 0
-        assert headers[-1] == "Bearer " + seed
+        assert headers()[-1] == "Bearer " + seed
 
 
 def test_native_sdk_address_on_migration(site, monkeypatch, capsys):
@@ -249,7 +289,7 @@ def test_native_sdk_address_on_migration(site, monkeypatch, capsys):
     preview = json.loads(capsys.readouterr().out)["candidate"]
     assert any("blue" in line for line in preview) and any("plain" in line for line in preview)
     candidate.write_text(yaml.safe_dump({"format": 2, "models": [dict(legacy, base_url="https://other.example.com")]}))
-    with pytest.raises(RenderRefused, match="unknown provider"):
+    with pytest.raises(RenderRefused, match="no model provider has this class and address"):
         renderer.render(env)
 
 
@@ -275,7 +315,7 @@ def test_preview_from_separate_process(site, key_store, tmp_path):
     assert "local-test-value" not in process.stdout + process.stderr
 
 
-@pytest.mark.parametrize("key_field", ["api_key", "gemini_api_key"])
+@pytest.mark.parametrize("key_field", ["api_key", "gemini_api_key", "google_api_key"])
 def test_legacy_native_key_fields(site, key_field):
     renderer, _, candidate, env = site
     model = {"use": "langchain_google_genai:ChatGoogleGenerativeAI", "name": "native", "model": "native", key_field: "$GEMINI_API_KEY"}
@@ -299,3 +339,55 @@ def test_command_lists_company_key_labels(site, key_store, monkeypatch, capsys):
     assert cli.main(["models"]) == 0
     report = capsys.readouterr().out
     assert WRAPPING_KEY_ENV in report and "openai" in report and "abcd" in report and "wrapped-data" not in report
+
+
+@pytest.mark.parametrize(
+    "fields,field,rule",
+    [
+        ({"supports_vision": "marker-value"}, "supports_vision", "bool_parsing"),
+        ({"context_window": "marker-value"}, "context_window", "int_parsing"),
+        ({"reasoning": {"thinking": "optional", "effort": {"values": ["low"], "path": "extra_body.marker"}}, "when_thinking_enabled": {"reasoning_effort": "low"}}, "(entry)", "conflicts with reasoning.effort.path"),
+        ({"supports_thinking": True, "reasoning": {"thinking": "unsupported"}}, "(entry)", "value_error"),
+        ({"display_name": " marker-value"}, "display_name", "expected a name"),
+    ],
+)
+def test_a_wrong_field_is_named_with_its_rule(site, capsys, fields, field, rule):
+    renderer, _, tenant, env = site
+    tenant.write_text(yaml.safe_dump({"format": 2, "models": [row("sample", **fields)]}))
+    with pytest.raises(RenderRefused) as err:
+        renderer.render(dict(env, HARTMESH_MODELS_FILE=str(tenant)))
+    (line,) = str(err.value).splitlines()
+    assert line.startswith("customer models.yaml: models[0]: " + field) and rule in line
+    assert "marker" not in line and "invalid model" not in line
+    assert cli.main(["models", "--check", str(tenant)]) == 1
+    report = capsys.readouterr().out
+    assert field in report and rule in report and "marker" not in report
+
+
+def test_a_default_left_out_is_said(site, monkeypatch, capsys):
+    renderer, shared, tenant, env = site
+    shared.write_text(yaml.safe_dump({"format": 2, "models": [row("blue"), row("gray", api_key="$ORCHARD_ACCESS_KEY", model_provider="orchard")], "default": "gray"}))
+    said = "the lists' default gray is left out (ORCHARD_ACCESS_KEY is not set); blue is the default in its place"
+    Path(env["DEER_FLOW_CONFIG_PATH"]).write_text(renderer.render(env))
+    assert cli.main(["models"]) == 0
+    assert said in json.loads(capsys.readouterr().out)["running"]
+    shared.write_text(yaml.safe_dump({"format": 2, "models": [row("blue"), row("gray", api_key="$ORCHARD_ACCESS_KEY", model_provider="orchard")]}))
+    Path(env["DEER_FLOW_CONFIG_PATH"]).write_text(renderer.render(env))
+    tenant.write_text(yaml.safe_dump({"format": 2, "default": "gray"}))
+    assert cli.main(["models", "--check", str(tenant)]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert said in report["candidate"] and not any("left out;" in line or "is left out (" in line for line in report["running"])
+
+
+def test_a_versioned_file_without_models_needs_a_list_under_it(site, capsys):
+    renderer, shared, tenant, env = site
+    shared.unlink()
+    tenant.write_text("format: 2\ndefault: sample\n")
+    with pytest.raises(RenderRefused) as err:
+        renderer.render(dict(env, HARTMESH_MODELS_FILE=str(tenant)))
+    assert "customer models.yaml: models: neither this file nor the pack's list has models" in str(err.value)
+    assert cli.main(["models", "--check", str(tenant)]) == 1
+    assert "neither this file nor the pack's list has models" in capsys.readouterr().out
+    tenant.write_text("format: 2\nmodels: []\n")
+    doc = yaml.safe_load(renderer.render(dict(env, HARTMESH_MODELS_FILE=str(tenant))))
+    assert doc["models"] == [] and doc["model_policy"]["default"] is None

@@ -44,6 +44,16 @@ _SDK_ADDRESSES = {
     "langchain_google_genai:ChatGoogleGenerativeAI": "https://generativelanguage.googleapis.com/v1beta",
 }
 _ADDRESS_FIELDS = {"api_base", "base_url", "openai_api_base"}
+# Earlier names a row may give its key under, by client class. A versioned
+# list takes them as ``api_key``, the one field every installed class reads.
+_KEY_ALIASES = {"langchain_google_genai:ChatGoogleGenerativeAI": ("gemini_api_key", "google_api_key")}
+# What a row says of thinking is one statement: where it gives any of these,
+# none is taken from its model provider's entry.
+THINKING = frozenset({"supports_thinking", "supports_reasoning_effort", "reasoning", "when_thinking_enabled", "when_thinking_disabled", "thinking"})
+
+
+def _aliases(use):
+    return _KEY_ALIASES.get(use, ()) if isinstance(use, str) else ()
 
 
 def _infer(row, providers):
@@ -79,22 +89,33 @@ def _entry(raw, providers):
         raise ListFault("expected a model")
     values = dict(raw)
     ref = values.pop("api_key", None)
-    if not all(_name(values.get(k)) for k in ("name", "model")) or ("display_name" in values and not _name(values["display_name"])) or ("model_provider" in values and "display_name" not in values):
-        raise ListFault("invalid model fields or unexpected reference")
+    for field in ("name", "model", "display_name"):
+        if (field in values or field != "display_name") and not _name(values.get(field)):
+            raise ListFault(f"{field}: expected a name without surrounding spaces or a leading $")
+    if "model_provider" in values and "display_name" not in values:
+        raise ListFault("display_name: required beside model_provider")
     pid = values.get("model_provider")
-    provider = providers.get(pid) if isinstance(pid, str) else _infer(values, providers) if "model_provider" not in values else None
+    if "model_provider" in values and not isinstance(pid, str):
+        raise ListFault("model_provider: expected the id of a model provider")
+    provider = providers.get(pid) if pid is not None else _infer(values, providers)
     if provider is None:
-        raise ListFault("model_provider: unknown provider")
-    if pid is None and ref is None and provider.key_field != "api_key" and "api_key" not in raw:
-        ref = values.pop(provider.key_field, None)
+        raise ListFault("model_provider: no such model provider" if pid is not None else "model_provider: no model provider has this class and address")
+    for alias in _aliases(values.get("use", provider.use)):
+        if alias in values:
+            if ref is not None:
+                raise ListFault(f"{alias}: a second key field beside api_key")
+            ref = values.pop(alias)
     if not isinstance(ref, str) or not ref.startswith("$") or ref[1:] not in provider.key.settings:
         raise ListFault("api_key: setting not permitted")
     values["model_provider"] = provider.id
     if any(k != provider.address_field or values[k] != provider.address for k in values.keys() & _ADDRESS_FIELDS):
         raise ListFault("address differs from provider")
-    if not _literal(values) or provider.key_field in values:
-        raise ListFault("unexpected key field")
+    if not _literal(values):
+        raise ListFault("a setting is named outside api_key")
     row = provider.settings(values["model"], ref)
+    if values.keys() & THINKING:
+        for field in THINKING:
+            row.pop(field, None)
     row.update(values)
     return row, ref[1:]
 
@@ -130,7 +151,7 @@ def resolve_lists(inputs, fragments, environ, validate):
             p = _infer(row, providers)
             if p and "model_provider" not in row:
                 row["model_provider"] = p.id
-            ref = row.get("api_key", row.get(p.key_field) if p else None)
+            ref = next((row[k] for k in ("api_key", *_aliases(row.get("use"))) if k in row), None)
             setting = ref[1:] if isinstance(ref, str) and re.fullmatch(r"\$[A-Za-z_][A-Za-z0-9_]*", ref) else None
             records[i] = (row, setting, "customer", "")
     elif shared is None and customer is None:
@@ -138,6 +159,11 @@ def resolve_lists(inputs, fragments, environ, validate):
             for raw in fragment.models:
                 records[len(records)] = (dict(raw), fragment.env, "bundle", "")
     else:
+        # A missing ``models`` lays nothing over the other list; with no list
+        # under it the installation would start without a single model.
+        # ``models: []`` remains the way to ask for none.
+        if customer is not None and not any("models" in doc for doc in (shared, customer) if isinstance(doc, dict)):
+            faults.append("customer models.yaml: models: neither this file nor the pack's list has models")
         for level, doc in (("pack", shared), ("customer", customer)):
             if doc is None:
                 continue

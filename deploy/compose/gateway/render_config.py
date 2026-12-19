@@ -386,8 +386,31 @@ def _schema_problem(error: Mapping[str, Any], declared: frozenset[str]) -> str:
     for form in (rejected if isinstance(rejected, str) else None, repr(rejected)):
         if form and len(form) > 1 and form in detail:
             detail = ""
+    # A model-level validator rejects the whole entry and may quote one of
+    # its values, such as an effort path, in the middle of its rule. Every
+    # text value the entry holds is taken out of the message, so the rule
+    # stays and nothing typed is repeated. Keys are left: a key a model
+    # validator names is a field of the schema, and an unknown key never
+    # reaches the location (``_schema_location``).
+    for text in sorted(_typed_texts(rejected), key=len, reverse=True):
+        detail = re.sub(rf"(?<!\w){re.escape(text)}(?!\w)", "…", detail)
     category = str(error.get("type") or "invalid")
     return f"{location}: {category}" + (f" ({detail})" if detail else "")
+
+
+def _typed_texts(value: object, depth: int = 0) -> set[str]:
+    if depth > 32:
+        return set()
+    if isinstance(value, str):
+        return {value} if len(value) > 1 else set()
+    if isinstance(value, Mapping):
+        found: set[str] = set()
+        for item in value.values():
+            found |= _typed_texts(item, depth + 1)
+        return found
+    if isinstance(value, (list, tuple)):
+        return set().union(*(_typed_texts(item, depth + 1) for item in value)) if value else set()
+    return set()
 
 
 def _validate_model_schema(entry: Mapping[str, Any], where: str) -> None:
@@ -400,6 +423,14 @@ def _validate_model_schema(entry: Mapping[str, Any], where: str) -> None:
     validation step has no business doing.
     """
 
+    problems = _model_schema_problems(entry)
+    if problems:
+        raise RenderError(f"{where} is not a model the Gateway will load: {'; '.join(problems)}")
+
+
+def _model_schema_problems(entry: Mapping[str, Any]) -> list[str]:
+    """Each field ``ModelConfig`` refuses, with its rule and never its value."""
+
     from pydantic import ValidationError
 
     from deerflow.config.model_config import ModelConfig
@@ -408,10 +439,10 @@ def _validate_model_schema(entry: Mapping[str, Any], where: str) -> None:
     try:
         ModelConfig.model_validate(dict(entry))
     except ValidationError as exc:
-        problems = sorted({_schema_problem(error, declared) for error in exc.errors()})
-        raise RenderError(f"{where} is not a model the Gateway will load: {'; '.join(problems)}") from None
+        return sorted({_schema_problem(error, declared) for error in exc.errors()})
     except (TypeError, ValueError):
-        raise RenderError(f"{where} is not a model the Gateway will load: the entry is not a mapping of fields") from None
+        return ["the entry is not a mapping of fields"]
+    return []
 
 
 def load_operator_models(environ: Mapping[str, str]) -> Mapping[str, Any] | None:
@@ -1005,11 +1036,16 @@ def render(
     from deerflow.config.model_lists import ListFault, resolve_lists
 
     def validate(entry):
-        _validate_model_schema(entry, "entry")
+        # The same field and rule a file of the earlier form is told.
+        problems = _model_schema_problems(entry)
+        if problems:
+            raise ListFault("; ".join(problems))
         issues = []
         _credential_problems(entry, (), issues)
-        if issues or _client_problem(entry["use"]):
-            raise ListFault("invalid credentials or adapter")
+        if issues:
+            raise ListFault(f"{', '.join(issues)}: a credential field must name a setting")
+        if _client_problem(entry["use"]):
+            raise ListFault("use: not an installed client class")
 
     try:
         active, policy = resolve_lists(inputs or model_inputs(document, environ), fragments, environ, validate)

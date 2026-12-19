@@ -5327,7 +5327,9 @@ folder, up to 1 MiB and 64 to 4096 pixels per side.
   form, or null for an untested provider. Set `passes_on` for a relay.
 * Choose a supported chat adapter in `use`. Give the HTTPS API root, the
   adapter's address argument (`base_url`, `api_base` or null for SDK routing)
-  and key argument. In `key.settings` list environment variable names only.
+  and key argument, which is `api_key` for every supported adapter (Google's
+  adapter ignores `gemini_api_key` and would read the process environment
+  instead). In `key.settings` list environment variable names only.
   Never put credentials here. Prefix hints, bilingual help and an optional
   HTTPS account link assist administrators.
 * For listing, give a relative path beginning with a single slash, a header
@@ -5339,8 +5341,13 @@ folder, up to 1 MiB and 64 to 4096 pixels per side.
   a colon and the remote model ID.
 * A failure rule matches an HTTP status and, when supplied, an exact JSON
   field and one of its values, and a substring of the message. Supply rules
-  only for observed failures. An empty rule set recognises authentication
-  refusal on 401 and missing models on 404 during a model call.
+  only for observed failures. Where a description has no rule of one of
+  the three kinds, the built-in one applies: 401 is a refused key and 404
+  during a model call is a missing model. A rule written for a reached
+  limit leaves both in place; a rule written for a refused key replaces the
+  401 rule only. Nothing general means a reached limit, and 403 alone is
+  never one of the three. A missing model is always of that model with
+  that key, whatever the rule's `of` says.
 
 Only administrator sessions can read `GET /api/provider-keys/catalog` and its
 picture URLs. The server keeps adapter settings and failure rules private.
@@ -5645,7 +5652,25 @@ try_again:
 
 The setting must be listed in the provider description. Leave its value
 in the deployment environment. If empty, that row is omitted. The first
-available row takes over if the selected default drops out.
+available row takes over if the selected default drops out, and `cn models`
+and `--check` say which default was left out and which model took its place.
+
+Give the key as `api_key`. A row for Google's adapter may still give it as
+`gemini_api_key` or `google_api_key`; a versioned list takes either as
+`api_key`, the field the adapter reads.
+
+A row's other fields are taken from its provider description where the row
+does not give them. Thinking is one exception: where a row gives any of
+`supports_thinking`, `supports_reasoning_effort`, `reasoning`,
+`when_thinking_enabled`, `when_thinking_disabled` or `thinking`, none of
+these is taken from the description. So a row copied from the bundle or from
+an earlier file keeps the thinking it had, and a row for a model the
+description does not know can say how that model thinks. A row whose class and address match no provider description, and
+that names none, is refused.
+
+A refused row is reported by file, position, field name and broken rule;
+the report leaves out the values written in the file. A customer file with `format: 2` and no `models` is
+refused when the pack has no list either; write `models: []` for no models.
 
 In the customer file, repeat a name to replace its entire row in place.
 Additional names follow the shared rows. Only this file can set
@@ -5664,7 +5689,9 @@ provider capabilities and timing sources. Run
 candidate beside that snapshot. The command does not apply the candidate.
 Use `cn models reach HARBOR_ACCESS_KEY` to list remote model identifiers
 with an environment setting used by the installation. This contacts the
-configured provider. It does not display the key. Restart the Gateway
+configured provider through the public network only, follows every page,
+and prints identifiers that can be pasted into a row's `model` unchanged
+(Google's `models/` prefix is removed). It does not display the key. Restart the Gateway
 after editing either file. Restarting interrupts active work.
 
 #### Earlier files without a format number

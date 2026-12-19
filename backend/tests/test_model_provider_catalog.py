@@ -168,6 +168,32 @@ def test_signs():
             assert classify(other, status, {}, "") is None
 
 
+def _signed(signs):
+    from deerflow.config.model_provider_catalog import Provider
+
+    return Provider.model_validate({**example(), "signs": signs})
+
+
+def test_general_signs_hold_for_each_kind_not_written():
+    limit = _signed({"limit_reached": [{"status": 429, "where": "error.code", "is": ["spent"]}]})
+    assert classify(limit, 429, {"error": {"code": "spent"}}, "") == ("limit_reached", "key")
+    assert classify(limit, 401, {}, "") == ("key_refused", "key")
+    assert classify(limit, 404, {}, "") == ("model_gone", "model")
+    assert classify(limit, 404, {}, "", on_model=False) is None
+    for status in (403, 429, 402):
+        assert classify(limit, status, {}, "") is None
+
+    refused = _signed({"key_refused": [{"status": 400, "message_has": ["revoked"]}]})
+    assert classify(refused, 400, {}, "key revoked") == ("key_refused", "key")
+    assert classify(refused, 401, {}, "") is None
+    assert classify(refused, 404, {}, "") == ("model_gone", "model")
+
+    gone = _signed({"model_gone": [{"status": 400, "message_has": ["retired"]}], "key_refused": []})
+    assert classify(gone, 400, {}, "model retired") == ("model_gone", "model")
+    assert classify(gone, 404, {}, "") is None
+    assert classify(gone, 401, {}, "") == ("key_refused", "key")
+
+
 def test_invalid_replacement_restores_alias_target(tmp_path):
     folder = tmp_path / "models/providers"
     folder.mkdir(parents=True)
