@@ -94,8 +94,9 @@ def _reaching(values, lifted):
     """Yield ``(place, field)`` for each key of a row that reaches the client's constructor.
 
     The row's own fields other than the schema's; each thinking template's,
-    which the factory merges into the settings; and, from ``model_kwargs`` at
-    either level, the keys the client takes as its own fields (*lifted*).
+    which the factory merges into the settings; the key the effort path of
+    ``reasoning`` writes the requested effort at; and, from ``model_kwargs``
+    at any of these, the keys the client takes as its own fields (*lifted*).
     """
     declared = _vocabulary() - PASS_THROUGH
     yield from (("", k) for k in values if isinstance(k, str) and k not in declared)
@@ -106,6 +107,15 @@ def _reaching(values, lifted):
         kwargs = group.get("model_kwargs")
         if isinstance(kwargs, dict):
             yield from ((f"{prefix}model_kwargs.", k) for k in kwargs if isinstance(k, str) and k in lifted)
+    reasoning = values.get("reasoning")
+    effort = reasoning.get("effort") if isinstance(reasoning, dict) else None
+    path = effort.get("path") if isinstance(effort, dict) else None
+    if isinstance(path, str):
+        head, _, rest = path.partition(".")
+        yield "reasoning.effort.path.", head
+        inner = rest.partition(".")[0]
+        if head == "model_kwargs" and inner in lifted:
+            yield "reasoning.effort.path.model_kwargs.", inner
 
 
 def _vocabulary():

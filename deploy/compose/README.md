@@ -5671,8 +5671,8 @@ and the class is a subclass of the description's, so the key still goes to
 that address. A row is refused if it sets another address, endpoint, proxy
 or client option, or Google's Vertex settings (`vertexai`, `project`,
 `location`, `credentials`). This applies to the row's own fields, to both
-thinking templates, and to the keys of `model_kwargs` that the client takes
-as its own fields. A row whose class and address match no provider
+thinking templates, to the setting a `reasoning` effort `path` writes, and
+to the keys of `model_kwargs` that the client takes as its own fields. A row whose class and address match no provider
 description, and that names none, is refused. These rules hold for rows of
 a `format: 2` file; a file of the earlier form is the whole list and its
 rows may point anywhere, as before.

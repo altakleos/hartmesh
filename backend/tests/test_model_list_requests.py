@@ -252,6 +252,9 @@ CHANNELS = {
     "when_thinking_disabled.": lambda f, v: {"when_thinking_disabled": {f: v}},
     "when_thinking_enabled.model_kwargs.": lambda f, v: {"supports_thinking": True, "when_thinking_enabled": {"model_kwargs": {f: v}}},
     "when_thinking_disabled.model_kwargs.": lambda f, v: {"when_thinking_disabled": {"model_kwargs": {f: v}}},
+    # The factory writes a requested effort at the contract's path.
+    "reasoning.effort.path.": lambda f, v: {"reasoning": {"thinking": "optional", "effort": {"values": ["true"], "default": "true", "path": f}}},
+    "reasoning.effort.path.model_kwargs.": lambda f, v: {"reasoning": {"thinking": "optional", "effort": {"values": ["true"], "default": "true", "path": f"model_kwargs.{f}"}}},
 }
 CATALOGUE = {}
 for _provider in load_providers(None).providers.values():
@@ -260,10 +263,12 @@ for _provider in load_providers(None).providers.values():
 
 
 def _classes(provider):
-    """The provider's class and, where it has an address field, DeerFlow's subclasses of it."""
+    """The provider's class and DeerFlow's subclasses of it.
+
+    A row names a subclass only where the provider has an address field; the
+    factory may also choose one by model name (a Gemini model), so each is swept.
+    """
     yield provider.use
-    if provider.address_field is None:
-        return
     import deerflow.models
 
     for module in pkgutil.iter_modules(deerflow.models.__path__):
@@ -360,7 +365,7 @@ def test_no_setting_that_moves_a_request_is_taken_from_a_row(destination, use):
         for field, value in movers.items():
             for place, put in CHANNELS.items():
                 raw = {"name": "sweep", "display_name": "Sweep", "model": "sample", "model_provider": provider.id, "api_key": f"${setting}", **put(field, value)}
-                if cls != provider.use:
+                if cls != provider.use and provider.address_field is not None:
                     raw["use"] = cls
                 try:
                     _entry(raw, load_providers(None).providers)

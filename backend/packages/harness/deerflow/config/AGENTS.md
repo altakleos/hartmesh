@@ -296,8 +296,9 @@ printed only through the renderer's `_KNOWN_RULES`; add a new `ModelConfig`
 rule there or it prints no detail. Only schema and `PASS_THROUGH` names print.
 A row's own `use` must be its provider's class, or a subclass where the
 provider has an address field. `model_lists._reaching` yields every key that
-reaches the client's constructor: top-level, both thinking templates, and
-`model_kwargs` keys the class lifts. Those matching `_ADDRESSING` must be the
+reaches the client's constructor: top-level, both thinking templates, the
+effort path's target, and `model_kwargs` keys the class lifts. A new factory
+writer of row-chosen keys must be added there and to the sweep's `CHANNELS`. Those matching `_ADDRESSING` must be the
 top-level provider address field holding its address. Keep `_ADDRESSING`
 covering what moves a request: `test_no_setting_that_moves_a_request_is_taken_from_a_row`
 builds each catalogue class with each field set and fails on a new one. `classify` applies an entry's signs (`model_gone` only on
