@@ -223,7 +223,8 @@ async def list_models(
 
 
 @router.get(
-    "/models/{model_name}",
+    # A path: a model's name may hold "/", as a relayed model's identifier does.
+    "/models/{model_name:path}",
     response_model=ModelResponse,
     summary="Get Model Details",
     description="Retrieve detailed information about a specific AI model by its name.",

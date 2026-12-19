@@ -1,4 +1,4 @@
-"""One model of the lists, answered through the provider's key and the company's own keys.
+"""One listed model, asked with the provider's key and with the company's own keys.
 
 Every configuration here is built by the product's own ``get_app_config()`` from
 a configuration file, with the company's keys held as the Gateway holds them.
@@ -45,8 +45,8 @@ llm_call:
   burst_retry_base_delay_ms: 0
 models:
   - name: large
-    display_name: Example Large
-    description: The large example model.
+    display_name: Large Test Model
+    description: The larger of the test models.
     aliases: [big]
     model_provider: openai
     use: langchain_openai:ChatOpenAI
@@ -56,7 +56,7 @@ models:
     timeout: 5
     fallbacks: [small]
   - name: large-precise
-    display_name: Example Large, precise
+    display_name: Large Test Model, precise
     model_provider: openai
     use: langchain_openai:ChatOpenAI
     model: gpt-4.1
@@ -64,7 +64,7 @@ models:
     api_key: {PROVIDER_KEY}
     max_retries: 0
   - name: small
-    display_name: Example Small
+    display_name: Small Test Model
     model_provider: openai
     use: langchain_openai:ChatOpenAI
     model: gpt-4.1-mini
@@ -224,7 +224,24 @@ def test_each_model_is_listed_once(lists, monkeypatch):
     assert [model["name"] for model in listed.json()["models"]] == expected
     # Both rows that are one model keep the names and words people know.
     by_name = {model["name"]: model for model in listed.json()["models"]}
-    assert by_name["large"]["display_name"] == "Example Large" and by_name["large-precise"]["display_name"] == "Example Large, precise"
+    assert by_name["large"]["display_name"] == "Large Test Model" and by_name["large-precise"]["display_name"] == "Large Test Model, precise"
+    # A relayed model's identifier holds "/", and its row is found by name.
+    with models_route(monkeypatch) as client:
+        assert client.get("/api/models/relay:vendor/other").status_code == 200
+
+
+def test_a_model_at_a_typed_in_address_is_named_without_it(lists, monkeypatch):
+    """Every member is sent the list, so a row a key at an administrator's address brings never names the address."""
+    address = "https://llm.internal-name.example.test/v1"
+    lists.hold(key("typed", 1, "house-model", provider=None, address=address))
+    (row,) = [model for model in get_app_config().rows() if model.name.startswith("house-model")]
+    assert row.name == company_keys.address_row_name(address, "house-model")
+    assert row.name.startswith("house-model@") and "internal-name" not in row.name
+    # Another address with the same identifier is another model.
+    assert company_keys.address_row_name("https://other.example.test/v1", "house-model") != row.name
+    with models_route(monkeypatch) as client:
+        listed = client.get("/api/models").json()["models"]
+    assert "internal-name" not in json.dumps(listed)
 
 
 def test_a_relayed_model_joins_both_rows_that_are_it(lists, stand_in):
@@ -310,3 +327,42 @@ def test_a_removed_key_stops_at_the_next_message(lists, stand_in):
     assert ask(agent("large")) == ANSWER
     assert keys_asked(stand_in) == [PROVIDER_KEY]
     assert get_app_config().get_model_config("large~one") is None
+
+
+def test_each_configuration_keeps_its_own_result(lists):
+    """A run's or an extension's configuration and the process's own never undo each other's merge."""
+    from deerflow.config.authorization_config import AuthorizationConfig
+
+    lists.hold(key("one", 1, "gpt-4.1", first=True))
+    current = get_app_config()
+    base = current._company_base
+    # Another configuration, copied from the same one, with its private fields.
+    other = base.model_copy(update={"authorization": AuthorizationConfig(enabled=True)})
+    merged = company_keys.apply_company_keys(other)
+    assert merged.authorization.enabled and merged.get_model_config("large").model_extra["api_key"] == "one-stand-in"
+    assert get_app_config() is current
+    assert company_keys.apply_company_keys(other) is merged
+    assert get_app_config() is current
+
+
+def test_a_merge_that_fails_leaves_the_lists(lists, monkeypatch, caplog):
+    def broken(base, snapshot):
+        raise RuntimeError("merge failed")
+
+    monkeypatch.setattr(company_keys, "_merge", broken)
+    lists.hold(key("one", 1, "gpt-4.1", first=True))
+    with caplog.at_level("ERROR", logger="deerflow.config.company_keys"):
+        config = get_app_config()
+        assert get_app_config() is config
+    assert [model.name for model in config.models] == ["large", "large-precise", "small"]
+    assert config.get_model_config("large").model_extra["api_key"] == PROVIDER_KEY
+    assert caplog.text.count("could not be added") == 1
+
+
+def test_at_most_eight_keys_stand_in_for_a_model(lists, caplog):
+    lists.hold(*(key(f"k{n}", n, "gpt-4.1", first=True) for n in range(1, 11)))
+    with caplog.at_level("WARNING", logger="deerflow.config.company_keys"):
+        row = get_app_config().get_model_config("large")
+    assert row.model_extra["api_key"] == "k1-stand-in"
+    assert row.fallbacks == [f"large~k{n}" for n in range(2, 10)]
+    assert "the last 2 are not used" in caplog.text

@@ -318,6 +318,32 @@ def test_the_gateway_holds_the_store_at_start_and_after_each_change(admin, remot
     assert asked() == SEED
 
 
+def test_a_key_the_secret_cannot_open_is_named_in_the_log(caplog):
+    """A key used first that the secret cannot open gives way to the lists' key, and the log says so without the key."""
+    import logging
+
+    from app.gateway.provider_keys.company import _held
+
+    row = SimpleNamespace(id="kept", sequence=1, provider=None, address="https://llm.example.test/v1", ciphertext=b"sealed", models=[{"id": "m"}], first=True)
+    with caplog.at_level(logging.WARNING, logger="app.gateway.provider_keys.company"):
+        (held,) = _held([row], None, {})
+    assert held.key is None
+    assert "1 of 1 company model keys cannot be opened" in caplog.text
+    assert "sealed" not in caplog.text
+
+
+def test_a_key_is_at_its_providers_own_address_only_there():
+    from app.gateway.provider_keys.company import _own_address
+    from app.gateway.provider_keys.discovery import address
+
+    providers = load_providers(None).providers
+    own = address(providers["openai"].address)
+    assert _own_address(SimpleNamespace(provider="openai", address=own), providers)
+    assert not _own_address(SimpleNamespace(provider="openai", address="https://elsewhere.example.test/v1"), providers)
+    assert not _own_address(SimpleNamespace(provider=None, address=own), providers)
+    assert not _own_address(SimpleNamespace(provider="no-such-provider", address=own), providers)
+
+
 def test_alias_and_path_boundaries(admin, gateway, remote):
     provider = gateway.state.connection_service.model_providers.providers["openai"]
     provider.same_as["narrow"] = "openai:gpt-6.1-terra"

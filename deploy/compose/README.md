@@ -5664,12 +5664,13 @@ are tried in turn: company keys marked to be used first, oldest first; the
 model's own key from the list; the remaining company keys, oldest first. A
 key is tried only when the one before does not answer, and nobody is told
 which key answered. An entry a company key is added to loses any
-`fallbacks` it set: only its own keys stand in. When none of them answers,
-the message ends as before. A model that is not in the list is shown after
-the others as `{provider}:{model}`, or `{address}:{model}` for a key at an
-address. A key at an address an administrator typed in is called only
-through the clients for public addresses. Removing a key applies to the
-next message; a run under way finishes with the key it started with.
+`fallbacks` it set: only its own keys stand in. If every key fails, people
+see the same failure as before. A model that is not in the list is shown
+after the others as `{provider}:{model}`, or as `{model}@{digest}` (a short
+hash of the address) for a key at a typed-in address. Calls with a key at a
+typed-in address use only the HTTP clients that refuse private addresses.
+Removing a key applies to the next message; a run under way finishes with
+the key it started with.
 
 ### Operator-managed models
 

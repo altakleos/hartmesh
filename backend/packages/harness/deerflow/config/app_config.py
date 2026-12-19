@@ -499,6 +499,10 @@ class AppConfig(BaseModel):
     _key_entries: dict[str, str] = PrivateAttr(default_factory=dict)
     _entry_keys: dict[str, str] = PrivateAttr(default_factory=dict)
     _company_base: "AppConfig | None" = PrivateAttr(default=None)
+    # On a configuration keys are laid over: the held keys it was last laid
+    # under, the configuration itself, and the result, so each configuration
+    # in use keeps its own.
+    _company_merged: "tuple[Any, AppConfig, AppConfig] | None" = PrivateAttr(default=None)
     _models_by_name: dict[str, ModelConfig] = PrivateAttr(default_factory=dict)
     _tools_by_name: dict[str, ToolConfig] = PrivateAttr(default_factory=dict)
     _tool_groups_by_name: dict[str, ToolGroupConfig] = PrivateAttr(default_factory=dict)

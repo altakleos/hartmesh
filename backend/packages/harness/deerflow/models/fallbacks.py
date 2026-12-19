@@ -210,6 +210,7 @@ def resolve_model_fallbacks(
                 reasoning_effort=reasoning_effort,
                 app_config=app_config,
                 attach_tracing=False,
+                stand_in_for=model_name,
             )
         except Exception:
             logger.warning(

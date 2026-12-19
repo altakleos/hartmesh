@@ -4978,9 +4978,9 @@ def _serialize_preview_chunk(chunk, *, mode, output_capture=None):
 
 
 # DeerFlow's notice that a run moved to another entry of its model's chain. It
-# names entries, which may be one model's other keys, and nobody is told when
-# the model they chose answered through another key: it is never sent to a
-# person's stream or replay buffer, a subagent's included, and never stored.
+# names entries, which may be one model's other keys, and which key replied is
+# kept from the person who chose the model: the event never reaches a person's
+# stream or replay buffer, a subagent's included, and is never stored.
 _WITHHELD_CUSTOM_EVENTS = frozenset({"llm_model_fallback"})
 
 

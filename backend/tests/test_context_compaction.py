@@ -332,10 +332,12 @@ async def test_compact_thread_context_raises_on_summary_generation_failure(monke
 
 def _model_app_config(*names):
     models = [SimpleNamespace(name=n) for n in names]
-    return SimpleNamespace(
-        models=models,
-        get_model_config=lambda n: next((m for m in models if m.name == n), None),
-    )
+
+    def find(n):
+        return next((m for m in models if m.name == n), None)
+
+    # Every model here is a row people can name.
+    return SimpleNamespace(models=models, get_model_config=find, get_row_config=find)
 
 
 @pytest.mark.asyncio

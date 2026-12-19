@@ -140,7 +140,7 @@ async def _aresolve_thread_model_name(
         configured_model = getattr(agent_config, "model", None)
         if configured_model:
             candidate = configured_model
-    if candidate and app_config.get_model_config(candidate):
+    if candidate and app_config.get_row_config(candidate):
         return candidate
     return default
 

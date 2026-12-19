@@ -35,7 +35,7 @@ def retried(lists):  # noqa: F811 - the imported fixture
     return lists
 
 
-def run(name: str):
+def run(name: str, modes=("values", "messages-tuple", "custom")):
     graph = agent(name)
     bridge = _RecordingStreamBridge()
     events = MemoryRunEventStore()
@@ -51,7 +51,7 @@ def run(name: str):
             agent_factory=lambda config: graph,
             graph_input={"messages": [HumanMessage(content="hello")]},
             config={"configurable": {"thread_id": THREAD}},
-            stream_modes=["values", "messages-tuple", "custom"],
+            stream_modes=list(modes),
             stream_subgraphs=False,
         )
         return record
@@ -101,6 +101,16 @@ def test_a_person_is_not_told_another_key_answered(retried, stand_in):  # noqa: 
     # The retry notice comes again for the second key, the same words, naming no key.
     assert custom(failed.published, "llm_retry") == retries_before * 2
     assert_withheld(failed)
+
+
+def test_a_run_streaming_custom_events_alone_is_not_told_either(retried, stand_in):  # noqa: F811
+    stand_in.refused = {PROVIDER_KEY}
+    retried.hold(key("one", 1, "gpt-4.1"))
+    answered = run("large", modes=["custom"])
+    assert answered.status == RunStatus.success
+    assert keys_asked(stand_in) == [PROVIDER_KEY, PROVIDER_KEY, "one-stand-in"]
+    assert custom(answered.published, "llm_retry")
+    assert_withheld(answered)
 
 
 @pytest.mark.asyncio

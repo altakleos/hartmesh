@@ -2338,8 +2338,8 @@ The [company model key store](deploy/compose/README.md#preparing-the-company-mod
 lets administrators check and save credentials through a session-only API.
 Prepare the wrapping secret before upgrading. The operator command also
 shows which company keys are present. A company key answers for the models
-chosen from it: a model of the list is still listed once and is asked through
-its keys in turn, and a model no row is joins the list after the rows.
+chosen from it: a model already in the list is still listed once and is asked
+through its keys in turn, and any other model is added after the list.
 
 Operators can inspect [model provider descriptions](deploy/compose/README.md#model-provider-catalogue) with `cn pack`. Adding a description does not change which models answer.
 

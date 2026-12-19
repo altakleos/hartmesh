@@ -1,4 +1,4 @@
-"""Company keys at a typed-in address go through the clients for public addresses.
+"""Company keys at a typed-in address are called only by clients that refuse private addresses.
 
 Such keys get ``endpoint_policy: public``. With tenant-written endpoints on,
 that routes each model call through clients that check the address on every
@@ -28,7 +28,7 @@ def test_a_written_address_that_redirects_is_refused_at_the_call(provider, stubs
     written = CompanyKey(id="written", sequence=1, provider=provider, address=service.base_url(), key=KEY, models=(MODEL_ID,), own_address=False)
     company_keys.hold([written], load_providers(None).providers, version=1)
 
-    name = f"{provider or service.base_url()}:{MODEL_ID}"
+    name = f"{provider}:{MODEL_ID}" if provider else company_keys.address_row_name(service.base_url(), MODEL_ID)
     assert get_app_config().get_model_config(name).endpoint_policy == "public"
     model = create_chat_model(name, attach_tracing=False, max_retries=0, timeout=5)
     for call in _calls(model):

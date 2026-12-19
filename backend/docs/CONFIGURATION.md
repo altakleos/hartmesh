@@ -612,7 +612,9 @@ company key's model is added to every entry with the same `model_provider` and
 `model`, and to every entry the provider description's `same_as` maps it to.
 The list of models still shows each entry once, with its own name, display
 name and place. A model that matches no entry is listed after them as
-`{model provider}:{model}` (for a key at an address: `{address}:{model}`).
+`{model provider}:{model}`. For a key at a typed-in address it is
+`{model}@{digest}`, the digest a short hash of the address: every member
+receives the list, so it never carries the address.
 
 For each entry, company keys marked to be used first are tried first, oldest
 first, then the entry's own key, then the remaining company keys, oldest first.
@@ -622,13 +624,13 @@ description says. The next key is tried when the one before does not answer
 after its retries (the provider is unavailable or throttles a burst, or the
 answer is empty; not a refused key, a used-up quota or a request the provider
 rejects). No other model stands in: an entry a company key is added to loses
-the `fallbacks` it set. When none of the keys answers, the message ends as it
-did before, and people are not told which key answered. A key at the entry's
-own provider is paced by the entry's `request_admission`, with a separate
-budget. A key that can no longer be read is not used. Where
-`DEER_FLOW_TENANT_WRITTEN_ENDPOINTS=on`, a key at an address an administrator
-typed in, or not at its provider's own address, is called only through the
-clients for public addresses.
+the `fallbacks` it set. If every key fails, people see the same failure as
+before, and they are never told which key answered. A key at the entry's own
+provider is paced by the entry's `request_admission`, with a separate budget.
+A key the wrapping secret does not open is skipped, with a warning in the
+Gateway log. Where `DEER_FLOW_TENANT_WRITTEN_ENDPOINTS=on`, calls with a key
+at a typed-in address, or one away from its provider's own address, use only
+the HTTP clients that refuse private addresses.
 
 #### MindIE XML tool arguments
 

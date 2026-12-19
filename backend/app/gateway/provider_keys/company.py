@@ -1,6 +1,7 @@
 """Encrypted company model keys. Network requests finish before taking a writer lock."""
 
 import asyncio
+import logging
 import os
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -15,6 +16,8 @@ from deerflow.config.app_config import get_app_config
 from deerflow.config.model_provider_catalog import load_providers
 from deerflow.persistence.company_models import CompanyModelCheck, CompanyModelEvent, CompanyModelKey
 from deerflow.persistence.readers import reader_session
+
+logger = logging.getLogger(__name__)
 
 LABEL = b"hartmesh-company-models/v1"
 
@@ -144,6 +147,11 @@ def _held(rows, wrapper, providers):
                 own_address=_own_address(row, providers),
             )
         )
+    unread = sum(1 for key in keys if key.key is None)
+    if unread:
+        # A key marked to be used first would otherwise give way to the
+        # lists' own key without a word: say so, never what the key is.
+        logger.warning("%d of %d company model keys cannot be opened with the wrapping secret and are not used; the models' other keys answer.", unread, len(keys))
     return keys
 
 

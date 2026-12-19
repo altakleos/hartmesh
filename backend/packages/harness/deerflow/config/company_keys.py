@@ -6,22 +6,22 @@ source of truth. The harness never reads the store and never imports the
 Gateway. The keys are held in this process only.
 
 ``apply_company_keys`` lays the held keys over the configuration the lists
-gave, whose entries are the rows people choose from. A key's model belongs to
-a row with the same model provider and identifier, or to a row the catalogue's
-``same_as`` maps it to, and adds a key to that row. A model that belongs to no
-row is appended as ``{model provider}:{identifier}`` (for an address key,
-``{address}:{identifier}``), after the lists' rows, in the order the keys were
-added.
+gave, whose entries are the rows people choose from. A key's model joins each
+row whose ``model_provider`` and ``model`` match it, directly or through the
+catalogue's ``same_as``, as one more key of that row. A model no row matches
+becomes a new row, ``{model provider}:{identifier}`` (for an address key, see
+``address_row_name``), placed after every listed row by key sequence.
 
 Every key of a row gets its own entry. The row's name goes to the key asked
-first, and that entry's ``fallbacks`` name the row's other keys in order, at
-most 8, so no other model stands in for a row that has company keys. The
+first, and that entry's ``fallbacks`` list the remaining keys, at most 8, so
+no other model stands in for a row that has company keys. The
 order: company keys marked to be used first, oldest first; the row's own key
 from the lists; the remaining company keys, oldest first.
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import threading
 from collections.abc import Iterable, Mapping
@@ -52,7 +52,7 @@ class CompanyKey:
     sequence: int
     provider: str | None
     address: str
-    # None: the key can no longer be read, and reaches no entry.
+    # None: the wrapping secret does not open it, so it makes no entry.
     key: str | None = field(repr=False)
     models: tuple[str, ...] = ()
     first: bool = False
@@ -72,8 +72,6 @@ class Held:
 
 _lock = threading.Lock()
 _held = Held()
-# (configuration the keys were laid over, what was held, the result)
-_cache: tuple[Any, Held, Any] | None = None
 
 
 def hold(keys: Iterable[CompanyKey], providers: Mapping[str, Provider], *, version: int) -> bool:
@@ -97,10 +95,9 @@ def held() -> Held:
 
 def forget() -> None:
     """Hold nothing, whatever was held: a Gateway start reads the store afresh."""
-    global _held, _cache
+    global _held
     with _lock:
         _held = Held()
-        _cache = None
 
 
 def apply_company_keys(config: AppConfig) -> AppConfig:
@@ -109,9 +106,11 @@ def apply_company_keys(config: AppConfig) -> AppConfig:
     Given a configuration this built, it builds again from the one beneath with
     what is held now. With no key that reaches a model it returns that
     configuration itself. A new snapshot is returned for every change, so a run
-    keeps the one it started with.
+    keeps the one it started with. Each configuration keeps the last result
+    built from it, so configurations in use side by side never undo each
+    other's. A merge that fails leaves the lists as they are, with an error
+    in the log, until what is held changes.
     """
-    global _cache
     from deerflow.config.app_config import AppConfig
 
     if not isinstance(config, AppConfig):
@@ -120,13 +119,17 @@ def apply_company_keys(config: AppConfig) -> AppConfig:
     snapshot = _held
     if not any(key.key is not None and key.models for key in snapshot.keys):
         return base
-    with _lock:
-        cached = _cache
-    if cached is not None and cached[0] is base and cached[1] is snapshot:
+    cached = base._company_merged
+    # A copy of a configuration carries its private fields: the result is
+    # this one's only when it was built from this very configuration.
+    if cached is not None and cached[0] is snapshot and cached[1] is base:
         return cached[2]
-    result = _merge(base, snapshot)
-    with _lock:
-        _cache = (base, snapshot, result)
+    try:
+        result = _merge(base, snapshot)
+    except Exception:
+        logger.exception("The company's keys could not be added to the models of the lists; the lists answer alone.")
+        result = base
+    base._company_merged = (snapshot, base, result)
     return result
 
 
@@ -143,7 +146,7 @@ def _has_key(row: ModelConfig) -> bool:
 
 
 def _with_key(row: ModelConfig, secret: str) -> dict[str, Any]:
-    """The row's own entry with its key changed and nothing else."""
+    """A copy of the row's entry in which only the key differs."""
     values = row.model_dump(exclude_unset=True)
     for name in _key_fields(row.use):
         values.pop(name, None)
@@ -161,6 +164,15 @@ def _provider_entry(provider: Provider, key: CompanyKey, model_id: str) -> dict[
         values[provider.address_field] = key.address
         values["endpoint_policy"] = "public"
     return {**values, "model": model_id, "model_provider": provider.id}
+
+
+def address_row_name(address: str, model_id: str) -> str:
+    """The name of a model only a key at an administrator's address brings.
+
+    Everyone is sent the names of the models, so the name carries the
+    model's identifier and a short digest of the address, never the address.
+    """
+    return f"{model_id}@{hashlib.sha256(address.encode()).hexdigest()[:8]}"
 
 
 def _address_entry(key: CompanyKey, model_id: str) -> dict[str, Any]:
@@ -229,7 +241,7 @@ def _merge(base: AppConfig, snapshot: Held) -> AppConfig:
                 continue
             if identity is None:
                 group: tuple[str | None, ...] = ("", key.address, model_id)
-                name = f"{key.address}:{model_id}"
+                name = address_row_name(key.address, model_id)
                 values = _address_entry(key, model_id)
             elif provider is None:
                 logger.warning("A company key names a model provider this installation does not have; its models are not offered.")
@@ -270,7 +282,9 @@ def _merge(base: AppConfig, snapshot: Held) -> AppConfig:
                 continue
             taken.add(name)
             named.append((name, suffix, key, values))
-        named = named[: MAX_FALLBACKS + 1]
+        if len(named) > MAX_FALLBACKS + 1:
+            logger.warning("%s has more keys than can stand in for it; the last %d are not used.", row.name, len(named) - MAX_FALLBACKS - 1)
+            named = named[: MAX_FALLBACKS + 1]
         fallbacks = [name for name, *_ in named[1:]]
         built = []
         for position, (name, _, key, values) in enumerate(named):

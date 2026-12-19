@@ -193,16 +193,18 @@ def test_voice_notes(held):
     assert isinstance(transcriber, voice.OpenAITranscriber) and transcriber.api_key == PROVIDER_KEY
 
 
-def test_pacing_is_by_key(lists):  # noqa: F811
-    """Adding a key to a paced model builds without error, and every key has a budget of its own in any order."""
+@pytest.mark.parametrize("pacing", ["requests_per_minute: 60", "requests_per_minute: 60\n      group: shared-quota"])
+def test_pacing_is_by_key(lists, pacing):  # noqa: F811
+    """Adding a key to a paced model builds without error, and every key has a budget of its own in any order, in a group too."""
     from deerflow.models import request_admission
     from deerflow.models.factory import create_chat_model
 
     text = lists.path.read_text(encoding="utf-8")
-    lists.path.write_text(text.replace("    fallbacks: [small]\n", "    fallbacks: [small]\n    request_admission:\n      requests_per_minute: 60\n"), encoding="utf-8")
+    lists.path.write_text(text.replace("    fallbacks: [small]\n", f"    fallbacks: [small]\n    request_admission:\n      {pacing}\n"), encoding="utf-8")
 
     def limiter(name):
-        return create_chat_model(name, app_config=get_app_config(), attach_tracing=False).rate_limiter
+        # A key's own entry is built as the stand-in it only ever is.
+        return create_chat_model(name, app_config=get_app_config(), attach_tracing=False, stand_in_for="large").rate_limiter
 
     with patch.object(request_admission, "_registry", {}):
         provider = limiter("large")
@@ -236,6 +238,81 @@ def test_a_stand_in_is_authorised_by_its_row(held, monkeypatch):
     assert checked == ["large", "large"]
 
 
+def test_a_keys_own_entry_is_built_only_as_its_rows_stand_in(held):
+    """No name a caller chooses picks one key: whatever route takes a model name, the factory refuses it."""
+    from deerflow.models.factory import create_chat_model
+
+    for entry in held.entries:
+        row = held.config.row_of(entry)
+        with pytest.raises(ValueError, match="not found"):
+            create_chat_model(entry, app_config=held.config, attach_tracing=False)
+        with pytest.raises(ValueError, match="not found"):
+            create_chat_model(entry, app_config=held.config, attach_tracing=False, stand_in_for="small")
+        assert create_chat_model(entry, app_config=held.config, attach_tracing=False, stand_in_for=row) is not None
+
+
+@pytest.fixture
+def denied_large(held, monkeypatch):
+    """The suggestions route, for a role that may use every model but ``large``."""
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
+
+    from app.gateway import authz
+    from app.gateway.deps import get_config
+    from app.gateway.routers import suggestions
+    from deerflow.authz.rbac import RbacAuthorizationProvider
+    from deerflow.config.authorization_config import AuthorizationConfig
+    from deerflow.utils import oneshot_llm
+
+    config = held.config.model_copy(update={"authorization": AuthorizationConfig(enabled=True, fail_closed=True)})
+    for attr in ("_models_by_name", "_managed_model_names", "_listed_models", "_key_entries", "_entry_keys", "_company_base"):
+        setattr(config, attr, getattr(held.config, attr))
+    user = SimpleNamespace(id="user-123", system_role="user", oauth_provider=None, oauth_id=None)
+    provider = RbacAuthorizationProvider(roles={"user": {"models": {"allow": "*", "deny": ["large"]}}})
+    monkeypatch.setattr(authz, "_get_route_authorization_config", lambda: config.authorization)
+    monkeypatch.setattr(authz, "_get_cached_route_provider", lambda _config: provider)
+    built = []
+
+    def create_model(**kwargs):
+        built.append(kwargs["name"])
+        return SimpleNamespace(ainvoke=AsyncMock(return_value=SimpleNamespace(content='["What next?"]')))
+
+    monkeypatch.setattr(oneshot_llm, "create_chat_model", create_model)
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def authenticate(request: Request, call_next):
+        request.state.user = user
+        request.state.auth_source = "session"
+        request.state.auth = authz.AuthContext(user, ["threads:read", "runs:create"])
+        return await call_next(request)
+
+    app.state.thread_store = SimpleNamespace(check_access=AsyncMock(return_value=True))
+    app.dependency_overrides[get_config] = lambda: config
+    app.include_router(suggestions.router)
+    with TestClient(app) as client:
+        yield SimpleNamespace(client=client, built=built, entries=held.entries)
+
+
+def test_a_denied_model_is_denied_by_every_name(denied_large):
+    def suggest(name):
+        return denied_large.client.post("/api/threads/thread-1/suggestions", json={"messages": [{"role": "user", "content": "Hello"}], "model_name": name})
+
+    assert suggest("small").status_code == 200
+    assert denied_large.built == ["small"]
+    for name in ["large", *(entry for entry in denied_large.entries if entry.startswith("large~"))]:
+        assert suggest(name).status_code == 403, name
+    assert denied_large.built == ["small"]
+
+
+def test_manual_compaction_runs_a_row(held):
+    from deerflow.runtime.context_compaction import _aresolve_thread_model_name
+
+    for entry in held.entries:
+        assert asyncio.run(_aresolve_thread_model_name(entry, None, None, held.config)) == "large"
+    assert asyncio.run(_aresolve_thread_model_name("large-precise", None, None, held.config)) == "large-precise"
+
+
 def test_run_metadata_names_rows(held, monkeypatch):
     import deerflow.tools as tools_module
     from deerflow.agents.lead_agent import agent as lead_agent_module
@@ -252,6 +329,11 @@ def test_run_metadata_names_rows(held, monkeypatch):
     # Its own model through other keys is the same model, not a stand-in.
     assert config["metadata"]["model_fallbacks"] is None
     assert "~" not in repr(config["metadata"])
+    # A row with no company key keeps the other model its list names, by its row's name.
+    held.hold(key("one", 1, "gpt-4.1-mini", first=True))
+    config = {"configurable": {"model_name": "large"}}
+    lead_agent_module._make_lead_agent(config, app_config=get_app_config())
+    assert config["metadata"]["model_fallbacks"] == ["small"]
 
 
 def test_the_embedded_clients_graph_follows_the_keys(held):
@@ -297,9 +379,9 @@ def test_approvals_survive_a_key_and_a_switch(lists):  # noqa: F811
     assert scanner.policy_version_sync() == approved
     lists.hold(key("one", 1, "gpt-4.1", first=True), key("two", 2, "gpt-4.1"))
     assert scanner.policy_version_sync() == approved
-    # A model only a company key brings is a row people know, by its name.
+    # A key that also brings a model no row has undoes no approval either.
     lists.hold(key("one", 1, "gpt-4.1", "gpt-4.1-nano", first=True))
-    with_new_row = scanner.policy_version_sync()
-    assert with_new_row != approved
+    assert "openai:gpt-4.1-nano" in [model.name for model in get_app_config().rows()]
+    assert scanner.policy_version_sync() == approved
     lists.hold(key("one", 1, "gpt-4.1", "gpt-4.1-nano"), key("two", 2, "gpt-4.1-nano", first=True))
-    assert scanner.policy_version_sync() == with_new_row
+    assert scanner.policy_version_sync() == approved

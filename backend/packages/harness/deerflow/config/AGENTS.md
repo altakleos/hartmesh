@@ -288,15 +288,16 @@ next start (the Compose profile runs one).
 
 `get_app_config()` and `reload_app_config()` end with `apply_company_keys`, after
 managed models. It returns the configuration beneath when no readable key has a
-model, and otherwise a new snapshot, cached on (that configuration, the held
-tuple), so a run keeps the one it started with. The entries it was given are the
-rows. A key's model is added to every row with the same `model_provider` and
-identifier after `model_provider_catalog.canonical` (`same_as`). At the row's own
+model, and otherwise a new snapshot, cached on that configuration per held
+tuple, so a run keeps the one it started with; a merge that raises is logged and
+yields the lists unchanged. The entries it was given are the rows. A key's model
+joins every row whose `model_provider` and `model` match it after
+`model_provider_catalog.canonical` (`same_as`). At the row's own
 provider and address the key's entry copies the row's entry and swaps the key
 fields; elsewhere it is `Provider.settings` of the key's provider. A model that
-matches no row becomes a row `{provider}:{identifier}` (for an address key,
-`{address}:{identifier}`, the address as the store keeps it) after the lists'
-rows, in the order keys were added. Each key a row has is an entry, ordered:
+matches no row becomes a new row `{provider}:{identifier}` (for an address key,
+`address_row_name`: `{identifier}@{digest of the address}`), placed after all
+listed rows by key sequence. Each key a row has is an entry, ordered:
 keys marked `first` by sequence, the row's own key (none when the row's key is
 empty), the remaining keys by sequence. The first carries the row's name, display name, description and
 aliases; the others are `{row}~{key id}` and `{row}~provider`, with no aliases or
@@ -310,8 +311,9 @@ Code that lists models or accepts a model's name uses `rows()` and
 stand-in chain names. `row_of()` maps an entry to its row and `key_of()` to its
 company key (None for the row's own key): pacing is keyed by both, stand-ins are
 authorised by the row, and run metadata names rows. `listed_models()` is the rows
-as the lists gave them: the skill check hashes those (plus the names of rows only a
-key brings), and voice notes and the saved-models catalogue read them. Tests:
+as the lists gave them: the skill check hashes only those, and voice notes and
+the saved-models catalogue read them. `create_chat_model` builds a key entry only
+with `stand_in_for` its row (the stand-in chain). Tests:
 `tests/test_company_keys.py`, `tests/test_company_key_entries.py`.
 
 The tenant bundle's optional `provider.json` supplies `display_name` and an
