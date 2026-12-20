@@ -183,11 +183,12 @@ No discovery pattern, time threshold or PR label can opt a module out.
    notice case essential.
 2. After a full run, use **Unit Tests** on the same revision with
    `telegram_pilot=true`. This standalone comparison cannot qualify a merge.
-   Collect all 16 unit XML files from each run. Check that the pilot runs
+   Collect every unit XML file from each run (each of the 16 shards writes
+   one per process). Check that the pilot runs
    the full set minus only the reviewed cases, including all remaining SQL
-   variants, and investigate any failures or new skips. Pytest collects the
-   modules before exact item deselection, then balances all remaining cases
-   across the same 16 workers.
+   variants, and investigate any failures or new skips. Both runs give each
+   test file to the same one of the 16 shards. A shard collects its own
+   modules, then deselects the exact items.
 3. For each set of XML files, run
    `python3 -I scripts/telegram_ci.py --junit path/to/backend-unit-shard-*.xml`.
    Budget essential Telegram tests at most half the summed time of the
@@ -208,7 +209,7 @@ the 16 JUnit files contained 73,588 cases. Modules named
 `tests.test_telegram_*` contributed 13,031 cases and 14,350 of 20,831 recorded
 seconds (68.9%). These times exclude collection, runner wait and other jobs.
 Sum seconds across shards to compare shares. Each shard reports its counts
-and time. For an aggregate, use the 16 XML files from the same attempt.
+and time. For an aggregate, use every shard's XML files from the same attempt.
 
 ```sh
 python3 -I scripts/pr_ci_report.py --junit path/to/results/backend-unit-shard-*.xml

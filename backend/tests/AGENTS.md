@@ -42,8 +42,8 @@ Subsystem coverage below applies to affected contracts, not every edit. Reuse
 unchanged passing checks; preserve native/Compose restrictions and required CI
 qualification.
 
-CI shards print each running case and dump Python-thread stacks after 120 seconds
-without ending the test. `gh run view --log` stops at the first line over 64 KiB, so give a
+Four pytest processes share a CI unit shard:
+[rules](../../CONTRIBUTING.md#test-and-diagnostics-notes). `gh run view --log` stops at the first line over 64 KiB, so give a
 huge parametrized value an `id=`, and inspect raw run-log ZIP step files before assessing
 missing results.
 

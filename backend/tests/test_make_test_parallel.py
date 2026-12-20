@@ -33,7 +33,7 @@ import time
 from pathlib import Path
 
 args = sys.argv[1:]
-group = args[args.index('--group') + 1] if '--group' in args else '0'
+group = args[args.index('--file-shard') + 1].partition('/')[0] if '--file-shard' in args else '0'
 Path(f'{group}.started').write_text(json.dumps(args), encoding='utf-8')
 if group == '0':
     sys.exit(0)
@@ -65,7 +65,7 @@ def run_make(project: Path, *args: str, fail_group: str = "", parallel: bool = T
     }
     # Make exports command-line variables to pytest. This copied project must
     # exercise its own defaults, not the outer test runner's shard/job settings.
-    for name in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "TEST_JOBS", "SPLITS", "GROUP", "DURATIONS_FILE"):
+    for name in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "TEST_JOBS", "TEST_WORKERS", "TEST_OUTPUT", "SPLITS", "GROUP", "DURATIONS_FILE"):
         env.pop(name, None)
     return subprocess.run([MAKE, *args], cwd=project, env=env, capture_output=True, text=True, encoding="utf-8", check=False, timeout=30)
 
@@ -82,9 +82,11 @@ def test_make_test_runs_all_four_shards_and_reports_any_failure(test_project: Pa
         assert args[:3] == ["run", "pytest", "-m"]
         assert args[args.index("-m") + 1] == "not live and not bundled_extension and not benchmark"
         assert "--ignore=tests/blocking_io" in args
-        assert args[args.index("--splits") + 1] == "4"
-        assert args[args.index("--group") + 1] == str(group)
-        assert args[args.index("--splitting-algorithm") + 1] == "least_duration"
+        assert args[args.index("--file-shard") + 1] == f"{group}/4"
+        assert "--durations-path=.test_durations" in args
+        # Four shards already run at once here. Several processes inside a shard are for CI.
+        assert "tests/support/shard_workers.py" not in args
+        assert "--splits" not in args and "--group" not in args
         assert "--store-durations" not in args
 
 
@@ -93,6 +95,47 @@ def test_ci_can_still_run_one_shard(test_project: Path) -> None:
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert {path.stem for path in test_project.glob("*.finished")} == {"2"}
+
+
+def test_ci_can_run_one_shard_as_several_processes_that_each_hold_a_fixed_part(test_project: Path) -> None:
+    result = run_make(test_project, "test-shard", "SPLITS=16", "GROUP=2", "TEST_WORKERS=4", parallel=False)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    # The stand-in for uv records the one command that starts the four processes.
+    args = json.loads((test_project / "0.started").read_text(encoding="utf-8"))
+    assert args[: args.index("--")] == ["run", "python", "tests/support/shard_workers.py", "--shard", "2/16", "--workers", "4", "--output", "test-results", "--name", "backend-unit-shard-2"]
+    selection = args[args.index("--") + 1 :]
+    assert selection[:2] == ["-m", "not live and not bundled_extension and not benchmark"]
+    assert "--ignore=tests/blocking_io" in selection and "--durations-path=.test_durations" in selection and "tests/" in selection
+    # Each process is given its own part of the shard by the command it starts under.
+    assert "--file-shard" not in selection and "-n" not in selection and "--dist" not in selection
+
+
+def test_the_documented_command_for_one_ci_process_differs_from_that_process_only_in_the_files_that_run_alone(test_project: Path) -> None:
+    from support import shard_workers
+
+    documented = "make test-shard SPLITS=64 GROUP=$((4*(n-1)+w))"
+    assert documented in (BACKEND_ROOT.parent / "CONTRIBUTING.md").read_text(encoding="utf-8")
+
+    # Shard 4 of 16, process 3.
+    assert run_make(test_project, "test-shard", "SPLITS=64", "GROUP=15", parallel=False).returncode == 0
+    by_hand = json.loads((test_project / "15.started").read_text(encoding="utf-8"))
+    assert run_make(test_project, "test-shard", "SPLITS=16", "GROUP=4", "TEST_WORKERS=4", parallel=False).returncode == 0
+    launcher = json.loads((test_project / "0.started").read_text(encoding="utf-8"))
+    process = shard_workers.Worker("worker 3 of 4", shard_workers.worker_shard("4/16", 4, 3), 3, "unit-3", "skip").command(Path("out"), launcher[launcher.index("--") + 1 :])
+
+    # The plan is made from these arguments, so one that differs would name other files.
+    assert by_hand[:2] == ["run", "pytest"] and process[1:3] == ["-m", "pytest"]
+    assert sorted(process[3:]) == sorted([*by_hand[2:], "--alone-files", "skip", "--junitxml=out/unit-3.xml"])
+
+
+def test_make_test_keeps_one_process_a_shard_when_asked_for_several(test_project: Path) -> None:
+    # Its four shards run at once, and the processes of two shards would be given the same databases.
+    result = run_make(test_project, "test", "TEST_WORKERS=4")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert {path.stem for path in test_project.glob("*.finished")} == {"1", "2", "3", "4"}
+    assert not (test_project / "0.started").exists()
 
 
 def test_make_test_can_limit_concurrency(test_project: Path) -> None:

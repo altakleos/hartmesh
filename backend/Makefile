@@ -27,7 +27,7 @@ test:
 	$(MAKE) --no-print-directory -k -j$(TEST_JOBS) $(TEST_SHARD_TARGETS)
 
 $(TEST_SHARD_TARGETS):
-	$(MAKE) --no-print-directory test-shard SPLITS=4 GROUP=$(patsubst test-shard-%,%,$@)
+	$(MAKE) --no-print-directory test-shard SPLITS=4 GROUP=$(patsubst test-shard-%,%,$@) TEST_WORKERS=0
 
 test-live:
 	DEER_FLOW_RUN_LIVE_TESTS=1 PYTHONPATH=. PYTHONIOENCODING=utf-8 PYTHONUTF8=1 uv run pytest -m live tests/ -v -s
@@ -39,22 +39,40 @@ test-blocking-io:
 
 # Run the backend unit-test suite as one shard of a parallel CI split.
 #   SPLITS = total number of shards; GROUP = 1-based shard index.
-# Duration-aware: `least_duration` balances the shards by real wall-clock cost
-# read from .test_durations. Shards only READ that file (no --store-durations),
-# so concurrent CI jobs cannot race writes on it. Refresh timings when measured
-# imbalance warrants it; reuse existing qualified timings where available.
-# Full regeneration is explicit maintenance, not a per-change prerequisite.
+# Duration-aware: `--file-shard` (tests/support/file_shards.py) cuts the test
+# files, in path order, into shards weighed by their recorded wall-clock cost in
+# .test_durations, and a shard collects only its own files. Shards only READ that
+# file (no --store-durations), so concurrent CI jobs cannot race writes on it.
+# Refresh timings when measured imbalance warrants it; reuse existing qualified
+# timings where available. Full regeneration is explicit maintenance, not a
+# per-change prerequisite.
 # `make test-shard SPLITS=4 GROUP=2` runs shard 2 of 4; a bare `make test-shard`
 # runs the whole offline suite as a single split; `make test` runs all four shards.
+# TEST_WORKERS=4 runs the shard as four pytest processes at once
+# (tests/support/shard_workers.py). Each holds a fixed quarter of the shard's
+# files in path order, has its own PostgreSQL and Redis databases
+# (tests/support/worker_services.py), and writes its log and JUnit report to
+# TEST_OUTPUT. A fifth process then runs the shard's files that
+# tests/alone_files.txt lists. The unit-test workflow sets 4, for a runner's four
+# cores; `make test` already runs four shards at once and always runs each as
+# one process.
 # Print the running case and dump stalled Python-thread stacks without ending
 # the test; the CI job deadline remains the execution limit.
 SPLITS ?= 1
 GROUP ?= 1
 DURATIONS_FILE ?= .test_durations
+TEST_WORKERS ?= 0
+TEST_OUTPUT ?= test-results
+TEST_SHARD_SELECT = -m "not live and not bundled_extension and not benchmark" --ignore=tests/blocking_io
+TEST_SHARD_RUN = --durations-path=$(DURATIONS_FILE) tests/ -v -o faulthandler_timeout=120
 test-shard:
 	@test -f "$(DURATIONS_FILE)" || \
 		(echo "error: $(DURATIONS_FILE) is missing; run 'make test-shard-durations' to regenerate the duration baseline" >&2; exit 1)
-	PYTHONPATH=. PYTHONIOENCODING=utf-8 PYTHONUTF8=1 uv run pytest -m "not live and not bundled_extension and not benchmark" --ignore=tests/blocking_io --splits $(SPLITS) --group $(GROUP) --splitting-algorithm least_duration --durations-path=$(DURATIONS_FILE) tests/ -v -o faulthandler_timeout=120
+ifeq ($(TEST_WORKERS),0)
+	PYTHONPATH=. PYTHONIOENCODING=utf-8 PYTHONUTF8=1 uv run pytest $(TEST_SHARD_SELECT) --file-shard $(GROUP)/$(SPLITS) $(TEST_SHARD_RUN)
+else
+	PYTHONPATH=. PYTHONIOENCODING=utf-8 PYTHONUTF8=1 uv run python tests/support/shard_workers.py --shard $(GROUP)/$(SPLITS) --workers $(TEST_WORKERS) --output "$(TEST_OUTPUT)" --name backend-unit-shard-$(GROUP) -- $(TEST_SHARD_SELECT) $(TEST_SHARD_RUN)
+endif
 
 # Regenerate .test_durations from the full offline (non-live, non-blocking-I/O)
 # suite so duration-aware sharding reflects real wall-clock cost. Use when

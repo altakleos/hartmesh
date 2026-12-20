@@ -114,9 +114,13 @@ def _assert_collection_skipped(result: subprocess.CompletedProcess[str], reason:
 
 @functools.cache
 def _dry_run_make_target(target: str, *extra: str) -> str:
+    # The suite itself runs below `make test-shard ...`, and make hands its
+    # command-line variables down. This reads the Makefile's own defaults.
+    env = {name: value for name, value in os.environ.items() if name not in {"MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "TEST_JOBS", "TEST_WORKERS", "TEST_OUTPUT", "SPLITS", "GROUP", "DURATIONS_FILE"}}
     result = subprocess.run(
         ["make", "-n", target, *extra],
         cwd=BACKEND_ROOT,
+        env=env,
         capture_output=True,
         text=True,
         check=False,
@@ -257,21 +261,31 @@ def test_ci_unit_test_workflow_runs_duration_aware_shards() -> None:
     # Validate complete group coverage and the caller together, so changing
     # parallelism cannot silently omit groups or retain an old split count.
     calls = [step["run"] for step in job["steps"] if step.get("run", "").startswith("make test-shard")]
-    assert calls == ["make test-shard SPLITS=${{ strategy.job-total }} GROUP=${{ matrix.shard }}"]
+    assert calls == ["make test-shard SPLITS=${{ strategy.job-total }} GROUP=${{ matrix.shard }} TEST_WORKERS=4"]
 
     # The sharded command must select the offline suite and balance the shards by
     # real wall-clock cost (duration-aware), not fall back to an even split.
-    command = _dry_run_make_target("test-shard", f"SPLITS={count}", "GROUP=2")
+    command = _dry_run_make_target("test-shard", f"SPLITS={count}", "GROUP=2", "TEST_WORKERS=4")
 
-    assert f"--splits {count}" in command
-    assert "--group 2" in command
-    assert 'pytest -m "not live and not bundled_extension and not benchmark"' in command
+    # Each of a hosted runner's four cores runs a fixed part of the shard as an ordinary pytest process.
+    assert f'python tests/support/shard_workers.py --shard 2/{count} --workers 4 --output "test-results" --name backend-unit-shard-2 -- ' in command
+    assert '-m "not live and not bundled_extension and not benchmark"' in command
     assert "--ignore=tests/blocking_io" in command
-    assert "--splitting-algorithm least_duration" in command
     assert "--durations-path=.test_durations" in command
+    # A shard collects only its own files; pytest-split would collect them all first.
+    # Files are never handed out while the run is under way, so a process always holds the same ones.
+    assert "--splits" not in command and "--splitting-algorithm" not in command and "--dist" not in command
+    single = _dry_run_make_target("test-shard", f"SPLITS={count}", "GROUP=2")
+    assert 'pytest -m "not live and not bundled_extension and not benchmark"' in single
+    assert f"--file-shard 2/{count}" in single and "shard_workers" not in single
+    # Every worker writes its own report, and the job hands all of them on.
+    env = next(step["env"] for step in job["steps"] if step.get("run", "").startswith("make test-shard"))
+    assert "--junitxml" not in env.get("PYTEST_ADDOPTS", "")
+    upload = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/upload-artifact"))
+    assert upload["with"]["path"] == "backend/test-results/backend-unit-shard-${{ matrix.shard }}-*"
 
-    # The repo must ship a duration baseline. Without it pytest-split silently
-    # degrades to an even (count-based) split, so this is a fail-closed contract.
+    # The repo must ship a duration baseline. A shard refuses to run without it
+    # instead of degrading to an even (count-based) split: a fail-closed contract.
     assert (BACKEND_ROOT / ".test_durations").exists()
 
     # The full-suite entry point stays offline-only.

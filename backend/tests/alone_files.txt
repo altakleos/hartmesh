@@ -1,0 +1,20 @@
+# Test files a CI unit shard runs after its four processes, in a process of their
+# own (tests/support/file_shards.py). One path a line, from backend/, in path
+# order. List a file only with the failure it shows beside busy neighbours, and
+# remove it when that is fixed.
+
+# MemoryUpdateQueue.flush_sync returns unfinished when a timer starts the work just
+# after it looked for a busy worker. Locally, beside four busy processes, this failed
+# 16 of 100 runs of
+# test_passive_capture_and_compaction_flush_use_instance_storage, and none alone.
+tests/test_agent_instance_memory.py
+
+# With four processes on the runner's four cores, the retried /runs/stream request
+# of test_stream_idempotent_retry_disconnect_keeps_original_run did not end within
+# the test's 30 seconds after its client left (unit-test run 50586336241).
+tests/test_runtime_lifecycle_e2e.py
+
+# The same early return of MemoryUpdateQueue.flush_sync failed unit-test run
+# 50607185654, and locally 26 of 300 beside four busy processes and 1 of 300 alone:
+# test_the_step_after_a_run_and_the_flush_before_summarizing_are_told_the_synths_brief
+tests/test_synth_memory.py

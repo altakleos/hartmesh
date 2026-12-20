@@ -70,6 +70,7 @@ config.yaml.bak
 /frontend/playwright-report/
 /frontend-hm/test-results/
 /frontend-hm/playwright-report/
+/backend/test-results/
 .gstack/
 .worktrees
 

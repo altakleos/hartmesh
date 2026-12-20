@@ -19,6 +19,13 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
+from support.file_shards import pytest_addoption, pytest_configure, pytest_ignore_collect, pytest_report_header  # noqa: E402, F401
+from support.worker_services import isolate_worker_services  # noqa: E402
+
+# One of several pytest processes on a machine moves to its own PostgreSQL and
+# Redis databases here, before any test module reads a service address.
+isolate_worker_services()
+
 # Break the circular import chain that exists in production code:
 #   deerflow.subagents.__init__
 #     -> .executor (SubagentExecutor, SubagentResult)
