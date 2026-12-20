@@ -368,9 +368,16 @@ def _merge(base: AppConfig, snapshot: Held) -> AppConfig:
     key_entries: list[ModelConfig] = []
     key_rows: dict[str, str] = {}
     entry_keys: dict[str, str] = {}
+    row_models: dict[str, str] = {}
 
     def build(row: _Row) -> ModelConfig:
-        line = row.line()
+        line = _buildable(row.name, row.line())
+        if row.template is not None and all(key is None for _, key, _ in line):
+            # Every company key of the row was dropped: it is the row the lists give.
+            return row.template
+        # What people are sent as the row's model: the lists' own value, or the
+        # canonical one for a row only keys bring; never the first key's.
+        row_models[row.name] = row.template.model if row.template is not None else canonical(providers, line[0][1].provider, line[0][2]["model"])[1]
         named = [(row.name, *line[0])]
         for suffix, key, values in line[1:]:
             name = f"{row.name}~{suffix}"
@@ -429,6 +436,7 @@ def _merge(base: AppConfig, snapshot: Held) -> AppConfig:
     result._listed_models = listed
     result._key_entries = key_rows
     result._entry_keys = entry_keys
+    result._row_models = row_models
     result._company_base = base
     # The copy carried the base's cache, which holds the result before this
     # one: dropped, so a removed key's secret is not kept alive by its successor.
@@ -443,3 +451,25 @@ def _display_name(providers: Mapping[str, Provider], identity: tuple[str | None,
             if model.id == mid:
                 return model.name
     return model_id
+
+
+def _buildable(row: str, line: list[tuple[str, CompanyKey | None, dict[str, Any]]]) -> list[tuple[str, CompanyKey | None, dict[str, Any]]]:
+    """The line without the company keys whose entry the model factory would refuse; all of it when nothing else is left.
+
+    The row is then asked through what remains, as when an undecryptable key
+    is skipped. The provider's own entry is never checked. If every entry of
+    the line is a refused key, nothing is dropped: the model keeps its keys
+    and its calls keep failing.
+    """
+    from deerflow.models.factory import build_refusal
+
+    refusals = [None if key is None else build_refusal({**values, "name": row}) for _, key, values in line]
+    kept = [item for item, refusal in zip(line, refusals, strict=True) if refusal is None]
+    for (_, key, _), refusal in zip(line, refusals, strict=True):
+        if key is not None and refusal is not None:
+            # Logged: provider, key id and error kind. Never the secret.
+            if kept:
+                logger.warning("A company key cannot be used for %s and is dropped: %s key %s (%s).", row, key.provider or "address", key.id, refusal)
+            else:
+                logger.warning("A company key cannot be used for %s, which has no other key: %s key %s (%s).", row, key.provider or "address", key.id, refusal)
+    return kept or line

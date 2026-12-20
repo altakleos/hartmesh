@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { StrictMode } from "react";
 
@@ -355,6 +356,25 @@ describe("the Provider keys section", () => {
       expect(container.textContent).not.toContain(KEY);
     },
   );
+
+  it("gives only the day a key was changed when nobody is recorded as changing it", async () => {
+    installGateway({
+      ...MANAGED,
+      providers: [
+        {
+          ...provider("openai", "OPENAI_API_KEY", "models", "product", "set"),
+          changed_by: "",
+        },
+        provider("tavily", "TAVILY_API_KEY", "tools", "none"),
+      ],
+    });
+    renderPage();
+    const openai = await screen.findByTestId("provider-key-openai");
+    const day = new Date("2026-09-23T10:00:00+00:00").toLocaleString();
+    expect(within(openai).getByText(/^Changed /).textContent).toBe(
+      `Changed ${day}`,
+    );
+  });
 
   it("says why keys cannot be set, that a saved key is intact, and still lets one be removed", async () => {
     installGateway({

@@ -2850,6 +2850,7 @@ export interface Translations {
       renderRefused: string;
       removeConfirm: string;
       changed: string;
+      changedOn: string;
       set: string;
       replace: string;
       remove: string;

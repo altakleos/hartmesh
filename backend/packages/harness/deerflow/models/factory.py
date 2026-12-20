@@ -1,11 +1,12 @@
 import copy
+import functools
 import logging
 import os
 
 from langchain.chat_models import BaseChatModel
 from langchain_openai import ChatOpenAI
 from langchain_openai.chat_models.base import BaseChatOpenAI
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError, create_model
 
 from deerflow.community.endpoint_policy import tenant_written
 from deerflow.config import get_app_config
@@ -380,9 +381,7 @@ def _use_public_endpoint_clients(model_class, effective_model_settings: dict) ->
     does not take the two HTTP clients is not built on a tenant-written
     deployment. The error names no address.
     """
-    known = getattr(model_class, "model_fields", None) or {}
-    if not {"http_client", "http_async_client"} <= set(known):
-        raise ValueError("This model cannot use the deployment's HTTP clients, so it is not available on this deployment")
+    known = _require_deployment_clients(model_class)
     from deerflow.mcp.personal_network import public_endpoint_model_clients
 
     for ready_made in ("client", "async_client", "root_client", "root_async_client"):
@@ -390,6 +389,14 @@ def _use_public_endpoint_clients(model_class, effective_model_settings: dict) ->
     if "openai_proxy" in known:
         effective_model_settings["openai_proxy"] = None
     effective_model_settings["http_client"], effective_model_settings["http_async_client"] = public_endpoint_model_clients()
+
+
+def _require_deployment_clients(model_class) -> dict:
+    """The class's fields, when it takes the deployment's two HTTP clients; else the error that names no address."""
+    known = getattr(model_class, "model_fields", None) or {}
+    if not {"http_client", "http_async_client"} <= set(known):
+        raise ValueError("This model cannot use the deployment's HTTP clients, so it is not available on this deployment")
+    return known
 
 
 def _build_error_summary(exc: Exception) -> str:
@@ -591,6 +598,79 @@ def _apply_openai_responses_api_default(model_class: type, model_settings_from_c
     )
 
 
+def _model_class(use: str) -> type[BaseChatModel]:
+    """The class a profile's ``use`` names, with DeerFlow's guarded client in place of the plain one."""
+    model_class = resolve_class(use, BaseChatModel)
+    if use == "langchain_openai:ChatOpenAI" and model_class is ChatOpenAI:
+        model_class = GuardedChatOpenAI
+    if use == "langchain_deepseek:ChatDeepSeek":
+        from langchain_deepseek import ChatDeepSeek
+
+        from deerflow.models.patched_deepseek import GuardedChatDeepSeek
+
+        if model_class is ChatDeepSeek:
+            model_class = GuardedChatDeepSeek
+    return model_class
+
+
+def _profile_settings(model_config) -> dict:
+    """The constructor settings a profile gives, before a call's own."""
+    settings = model_config.model_dump(exclude_none=True, exclude=set(_MODEL_METADATA_FIELDS))
+    if isinstance(model_config.reasoning, bool | str):
+        # Before the capability contract, ``reasoning`` was an unrestricted
+        # provider kwarg. ChatOllama uses the boolean form and, for gpt-oss
+        # style models, the ``low|medium|high`` level string; keep forwarding
+        # both on the legacy path even though contract metadata is excluded
+        # above.
+        settings["reasoning"] = model_config.reasoning
+    return settings
+
+
+@functools.cache
+def _constructor_fields(model_class: type) -> type[BaseModel] | None:
+    """A model with *model_class*'s fields and none of its validators; None when one cannot be made.
+
+    It checks what the constructor checks of each value (its type, its bounds,
+    a field that must be given) without the class's own validators, which
+    build the client that calls the model.
+    """
+    try:
+        fields = {name: (info.annotation, info) for name, info in model_class.model_fields.items()}
+        return create_model(f"{model_class.__name__}Settings", __config__=ConfigDict(**{**model_class.model_config, "extra": "ignore"}), **fields)
+    except Exception:
+        logger.debug("The settings of %s cannot be checked before it is built", getattr(model_class, "__name__", "?"), exc_info=True)
+        return None
+
+
+def build_refusal(entry: dict) -> str | None:
+    """Why ``create_chat_model`` would refuse *entry* before any call, or None; found without building it.
+
+    The entry must be a valid profile whose class resolves; the pacing and
+    public-address rules apply; and the settings the constructor would get
+    must pass its validation of each field. No client is constructed and
+    nothing is opened, read or connected; only the first time a class is
+    named is its module imported, as for any model the factory builds, so a
+    caller on an event loop warms that in a worker thread. What depends on a
+    call (thinking, effort, a caller's settings) is not checked. The answer
+    is the error's kind, with the fields it names, never what they hold.
+    """
+    from deerflow.config.model_config import ModelConfig
+
+    try:
+        model_config = ModelConfig.model_validate(entry)
+        model_class = _model_class(model_config.use)
+        if model_config.request_admission is not None and "rate_limiter" in (model_config.model_extra or {}):
+            raise ValueError("request_admission cannot be combined with a custom rate_limiter")
+        if tenant_written() and model_config.endpoint_policy == "public":
+            _require_deployment_clients(model_class)
+        fields = _constructor_fields(model_class)
+        if fields is not None:
+            fields.model_validate(_profile_settings(model_config))
+    except Exception as exc:
+        return _build_error_summary(exc)
+    return None
+
+
 def create_chat_model(
     name: str | None = None,
     thinking_enabled: bool = False,
@@ -640,24 +720,8 @@ def create_chat_model(
         model_config = None
     if model_config is None:
         raise ValueError(f"Model {name} not found in config") from None
-    model_class = resolve_class(model_config.use, BaseChatModel)
-    if model_config.use == "langchain_openai:ChatOpenAI" and model_class is ChatOpenAI:
-        model_class = GuardedChatOpenAI
-    if model_config.use == "langchain_deepseek:ChatDeepSeek":
-        from langchain_deepseek import ChatDeepSeek
-
-        from deerflow.models.patched_deepseek import GuardedChatDeepSeek
-
-        if model_class is ChatDeepSeek:
-            model_class = GuardedChatDeepSeek
-    model_settings_from_config = model_config.model_dump(exclude_none=True, exclude=set(_MODEL_METADATA_FIELDS))
-    if isinstance(model_config.reasoning, bool | str):
-        # Before the capability contract, ``reasoning`` was an unrestricted
-        # provider kwarg. ChatOllama uses the boolean form and, for gpt-oss
-        # style models, the ``low|medium|high`` level string; keep forwarding
-        # both on the legacy path even though contract metadata is excluded
-        # above.
-        model_settings_from_config["reasoning"] = model_config.reasoning
+    model_class = _model_class(model_config.use)
+    model_settings_from_config = _profile_settings(model_config)
     # Layer per-caller sampling overrides (e.g. a custom agent's temperature /
     # max_tokens) on top of the profile. Ignore None so an unset override never
     # clobbers a configured profile value. Applied here — before the thinking

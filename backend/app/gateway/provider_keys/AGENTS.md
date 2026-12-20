@@ -34,7 +34,7 @@ keys or audit records. Restore a pre-upgrade backup in that case.
 
 ## Moving saved keys and models (`move.py`)
 
-`start_key_stores` runs at Gateway start, before the config is used:
+`start_key_stores` runs at start, before the config is used:
 `rewrap`, `reopen_moved_keys`, `move_saved_keys`, `load`, the service's
 `start`; it says whether to reread the config. The move takes model keys
 saved under Provider keys and saved models (`catalog.enc`) to
@@ -53,7 +53,7 @@ saved under Provider keys and saved models (`catalog.enc`) to
   earlier-form customer file. A value another setting holds stays put
   (`_held_back`; reopen puts it back). An unreadable key stays sealed, marked,
   until a secret opens it; while it or a company key no secret opens is left
-  (`unopened`, `shut`; also `cn models`) saved models stay in the file.
+  (`unopened`, `shut`) saved models stay in the file.
 - A saved model keeps its name, place and `runtime_config()` fields, minus the
   key (`test_moved_saved_model_requests.py`); `company.join` keeps one copy.
 - Without `HARTMESH_PROVIDER_KEYS_SECRET` nothing moves or is added.
@@ -76,4 +76,4 @@ these writes only where it leaves the keys to the provider (earlier form, or
 answer `409 saved_models_moved`.
 
 Rollback is the pre-upgrade backup. `cn models`
-reports the move and what is left; its rows and `reach` read a setting's key.
+reports the move and what is left, with why (`unmoved`); its rows and `reach` read a setting's key.

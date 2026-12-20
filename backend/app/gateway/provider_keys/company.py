@@ -206,9 +206,14 @@ def detach(db, row):
     return moved
 
 
+def pack_providers(path):
+    """What ``load_providers`` reads at *path*: for ``cn models``, which loads no configuration."""
+    return load_providers(path).providers
+
+
 def _providers(config=None):
     """The model providers of the installed pack, as the key routes read them."""
-    return load_providers((config or get_app_config()).product_pack.path).providers
+    return pack_providers((config or get_app_config()).product_pack.path)
 
 
 def _own_address(row, providers):
@@ -277,6 +282,9 @@ async def load(sessions, config):
         version = await db.scalar(select(func.max(CompanyModelEvent.sequence))) or 0
         rows = list(await db.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence)))
     company_keys.hold(_held(rows, wrapper, providers), providers, version=version)
+    # The first merge can import a model client's module; done in a worker
+    # thread, so the event loop never waits for it.
+    await asyncio.to_thread(company_keys.apply_company_keys, config)
 
 
 async def change(sessions, original, actor, action, *, key=None, models=None, first=None):
@@ -324,4 +332,17 @@ async def change(sessions, original, actor, action, *, key=None, models=None, fi
         held = _held(await db.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence)), wrapper, providers)
         changed = row.id
     company_keys.hold(held, providers, version=event.sequence)
+    await warm()
     return changed
+
+
+async def warm():
+    """As at a start: the first merge after a stored change runs off the event loop.
+
+    The change stands either way: a configuration that no longer loads fails
+    the next read as it would have, not the change.
+    """
+    try:
+        await asyncio.to_thread(get_app_config)
+    except Exception as exc:  # noqa: BLE001 - whatever failed, the change is already stored
+        logger.debug("company keys: the first merge after a change failed (%s); the next read tries again", type(exc).__name__)

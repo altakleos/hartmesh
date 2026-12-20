@@ -71,10 +71,11 @@ class ModelResponse(BaseModel):
     reasoning: ReasoningCapabilitiesResponse = Field(..., description="Normalized reasoning capability contract")
 
 
-def _model_response(model: ModelConfig) -> ModelResponse:
+def _model_response(model: ModelConfig, config: AppConfig) -> ModelResponse:
     return ModelResponse(
         name=model.name,
-        model=model.model,
+        # The row's own identifier, whichever of its keys is asked first.
+        model=config.row_model_id(model.name) or model.model,
         display_name=model.display_name,
         description=model.description,
         provider=model._managed_provider,
@@ -216,7 +217,7 @@ async def list_models(
                     logger.warning("Authorization provider failed while filtering models", exc_info=True)
                     visible_models = [] if fail_closed else rows
 
-    models = [_model_response(model) for model in visible_models]
+    models = [_model_response(model, config) for model in visible_models]
     return ModelsListResponse(
         models=models,
         token_usage=TokenUsageResponse(enabled=config.token_usage.enabled),
@@ -275,4 +276,4 @@ async def get_model(
     if user is not None:
         await asyncio.to_thread(authorize_model_use, user, model_name, is_internal=_is_internal_caller(request, user), app_config=config)
 
-    return _model_response(model)
+    return _model_response(model, config)

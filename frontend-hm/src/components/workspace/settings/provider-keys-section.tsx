@@ -545,9 +545,15 @@ function ProviderKeyControls() {
             </div>
             {stored && provider.changed_at && (
               <div className="text-muted-foreground text-xs">
-                {copy.changed
-                  .replace("{date}", formatWhen(provider.changed_at))
-                  .replace("{who}", provider.changed_by ?? "")}
+                {/* A key moved from a saved model names nobody: the day alone. */}
+                {provider.changed_by
+                  ? copy.changed
+                      .replace("{date}", formatWhen(provider.changed_at))
+                      .replace("{who}", provider.changed_by)
+                  : copy.changedOn.replace(
+                      "{date}",
+                      formatWhen(provider.changed_at),
+                    )}
               </div>
             )}
             {provider.product_key === "unreadable" && (

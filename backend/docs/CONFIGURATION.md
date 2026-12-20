@@ -627,7 +627,9 @@ company key's model is added to every entry with the same `model_provider` and
 An entry without `model_provider` is never joined: the key's model is then
 listed as a row of its own.
 The list of models still shows each entry once, with its own name, display
-name and place. A model that matches no entry is listed after them as
+name and place, and with the `model` identifier the entry gives, whichever
+key is tried first (for a model no entry has, its own provider's identifier,
+not a relaying provider's). A model that matches no entry is listed after them as
 `{model provider}:{model}`. For a key at a typed-in address it is
 `{model}@{digest}`, the digest a short hash of the address: every member
 receives the list, so it never carries the address.
@@ -636,7 +638,9 @@ For each entry, company keys marked to be used first are tried first, oldest
 first, then the entry's own key, then the remaining company keys, oldest first.
 A key at the entry's own provider sends the entry's own request with a
 different key; a key at another provider is called the way that provider's
-description says. The next key is tried when the one before does not answer
+description says. A custom agent's own `temperature` and `max_tokens` apply
+to each of the entry's keys; a different model in `fallbacks` gets neither.
+The next key is tried when the one before does not answer
 after its retries (the provider is unavailable or throttles a burst, or the
 answer is empty; not a refused key, a used-up quota or a request the provider
 rejects). No other model stands in: an entry a company key is added to loses
@@ -644,7 +648,13 @@ the `fallbacks` it set. If every key fails, people see the same failure as
 before, and they are never told which key answered. A key at the entry's own
 provider is paced by the entry's `request_admission`, with a separate budget.
 A key the wrapping secret does not open is skipped, with a warning in the
-Gateway log. Without the wrapping secret no company key is read at all. Where `DEER_FLOW_TENANT_WRITTEN_ENDPOINTS=on`, calls with a key
+Gateway log. So is a key the model factory would refuse to build before any
+call: for example, where `DEER_FLOW_TENANT_WRITTEN_ENDPOINTS=on`, an Anthropic
+key at a typed-in address, since Anthropic's client cannot take the HTTP clients
+described below. A warning in the log carries that key's provider and id
+(not its secret), and the entry's other keys answer. When an entry has no other way
+to call its model, the refused keys are all kept: the model stays in the list
+and its calls go on failing. Without the wrapping secret no company key is read at all. Where `DEER_FLOW_TENANT_WRITTEN_ENDPOINTS=on`, calls with a key
 at a typed-in address, or one away from its provider's own address, use only
 the HTTP clients that refuse private addresses.
 
@@ -737,9 +747,17 @@ record in `company_model_events`) and its record of moved models
 moved again at the next upgrade, over any change made since to those models'
 keys, so whoever downgrades anyway deletes that file first once the move has
 committed.
-`cn models` says so under `company_keys` once a key has moved, and says what has
-not moved yet and why, or that a saved-models file left on disk is no longer
-served. A row that the company's key for its setting carries says
+`cn models` says so under `company_keys` once a key has moved. It lists each
+key saved under Provider keys and each saved model not moved, one line each
+with why: its model provider is not in the catalogue, another setting's company
+key already holds its value, this release cannot build it, the secret is not
+set, a key neither secret opens holds the saved models, the saved-models file
+cannot be read, or the Gateway log explains it. Search keys and dropped models
+are not listed. Otherwise it says that a saved-models file left on disk is no
+longer served. A custom model saved with no key shows `no key` and no
+characters. A moved key's `added_by` is who saved it under Provider keys; a
+saved model's key gives none, and the move's own name appears only in the
+keys' history (`company_model_events`). A row that the company's key for its setting carries says
 so, and `cn models reach SETTING` lists what that key reaches.
 
 #### MindIE XML tool arguments

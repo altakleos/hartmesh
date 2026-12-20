@@ -1446,6 +1446,8 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig, 
         context=cfg,
         thinking_enabled=thinking_enabled,
         reasoning_effort=reasoning_effort,
+        # The agent's own settings, as the model gets them below, for every key of that model.
+        model_overrides=agent_model_overrides,
     )
 
     logger.info(

@@ -69,12 +69,13 @@ from deerflow.config import company_keys
 from deerflow.config.managed_models import ManagedModelStore
 from deerflow.config.saved_model_kinds import ADDRESS
 from deerflow.persistence.company_models import CompanyModelEvent, CompanyModelKey, CompanyMovedModel
-from deerflow.persistence.provider_keys import ProviderKeyRepository, ProviderKeyRow
+from deerflow.persistence.provider_keys import ProviderKeyEventRow, ProviderKeyRepository, ProviderKeyRow
 
 logger = logging.getLogger(__name__)
 
 MOVED = "moved"
-# Who the record of the move names: no administrator made it.
+# Who the keys' history (``company_model_events``) names for the move: no
+# administrator made it. A moved key's ``added_by`` is who saved it, or "".
 MOVER = Actor("gateway-move", "Moved from an earlier release")
 
 
@@ -91,7 +92,9 @@ class _Moving:
     first: bool = False
     models: list[dict[str, Any]] = field(default_factory=list)
     added_at: datetime | None = None
-    added_by: str | None = None
+    # The administrator who saved the key, as "Provider keys" recorded them; "" for nobody (a saved model).
+    added_by: str = ""
+    added_by_id: str = ""
     # A saved model's (name, revision): recorded once written, skipped after.
     record: tuple[str, str | None] | None = None
 
@@ -163,26 +166,33 @@ def _drop(store: ManagedModelStore, taken: set[tuple[str, str | None]]) -> bool:
         return False
 
 
-def _settings(renderer: ProfileRenderer, environ: Mapping[str, str], stored: Mapping[str, Any], catalog: Mapping[str, Any], old: ProviderKeyCipher) -> tuple[list[_Moving], dict[str, str]]:
-    """The keys saved under "Provider keys" for a model provider's setting, and each moved setting's ciphertext as read."""
-    variables = [provider.variable for provider in renderer.providers if provider.kind == "models" and provider.variable in stored]
-    if not variables:
-        return [], {}
+# Why a key saved under "Provider keys", or a saved model, is still where the
+# earlier release kept it, as ``cn models`` lists it (``unmoved``).
+NO_PROVIDER = "this installation lacks a model provider its rows name"
+NO_PROVIDER_MODEL = "it names a model provider this installation does not have"
+UNBUILT = "this release cannot build it"
+HELD = "another setting's company key already holds its value"
+NO_SECRET = f"{WRAPPING_KEY_ENV} is not set, and the Gateway start after it is set moves it"
+SHUT = "a key neither secret opens holds the saved models in their file"
+UNREADABLE = "the saved-models file cannot be read"
+NEXT_START = "the Gateway moves it when it starts; if it could not, its log says why"
+
+
+def _model_variables(renderer: ProfileRenderer, stored: Mapping[str, Any]) -> list[str]:
+    return [provider.variable for provider in renderer.providers if provider.kind == "models" and provider.variable in stored]
+
+
+def _places(renderer: ProfileRenderer, environ: Mapping[str, str], variables: list[str], catalog: Mapping[str, Any]) -> tuple[dict[str, list[tuple[str, str, list[dict[str, Any]]]]], list[str]]:
+    """Each setting's (provider, address, rows) at every model provider its rows name, and the settings whose rows name one this installation does not have."""
     # The rows each setting brought, as the earlier release rendered them with
     # its stored keys; none where it did not apply them.
     layered = renderer.pin_model_inputs(environ)
     rows = setting_rows(renderer, environ, variables, applying=layered or renderer.operator_models_file(environ) is None)
-    movings: list[_Moving] = []
-    moved: dict[str, str] = {}
+    places: dict[str, list[tuple[str, str, list[dict[str, Any]]]]] = {}
+    undescribed: list[str] = []
     for variable in variables:
-        saved = stored[variable]
-        try:
-            key = old.unwrap(variable, saved.ciphertext).key
-        except UnreadableProviderKey:
-            key = None
-        models = rows[variable]
         found = []
-        for provider_id, named in models.items():
+        for provider_id, named in rows[variable].items():
             provider = catalog.get(provider_id)
             try:
                 where = address(provider.address) if provider is not None else None
@@ -190,14 +200,51 @@ def _settings(renderer: ProfileRenderer, environ: Mapping[str, str], stored: Map
                 where = None
             if where is None:
                 break
-            seeded = bool(environ.get(variable, "").strip())
-            found.append(_Moving(provider_id, where, key, None if key is not None else saved.ciphertext, variable, seeded, named, saved.changed_at, saved.changed_by))
-        if found and len(found) == len(models):
-            movings.extend(found)
-            moved[variable] = saved.ciphertext
+            found.append((provider_id, where, named))
+        if found and len(found) == len(rows[variable]):
+            places[variable] = found
         else:
-            logger.warning("provider keys: the key saved for %s names no model provider this installation has, so it stays where it is", variable)
+            undescribed.append(variable)
+    return places, undescribed
+
+
+def _settings(places: Mapping[str, list[tuple[str, str, list[dict[str, Any]]]]], environ: Mapping[str, str], stored: Mapping[str, Any], old: ProviderKeyCipher, setters: Mapping[str, str]) -> tuple[list[_Moving], dict[str, str]]:
+    """The keys saved under "Provider keys" for the settings in *places*, and each one's ciphertext as read."""
+    movings: list[_Moving] = []
+    moved: dict[str, str] = {}
+    for variable, found in places.items():
+        saved = stored[variable]
+        try:
+            key = old.unwrap(variable, saved.ciphertext).key
+        except UnreadableProviderKey:
+            key = None
+        seeded = bool(environ.get(variable, "").strip())
+        for provider_id, where, named in found:
+            movings.append(
+                _Moving(
+                    provider_id,
+                    where,
+                    key,
+                    None if key is not None else saved.ciphertext,
+                    variable,
+                    seeded,
+                    named,
+                    added_at=saved.changed_at,
+                    added_by=saved.changed_by or "",
+                    added_by_id=setters.get(variable, ""),
+                )
+            )
+        moved[variable] = saved.ciphertext
     return movings, moved
+
+
+async def _setters(sessions, variables: list[str]) -> dict[str, str]:
+    """The account that last saved each setting's key under "Provider keys", from that store's history (``provider_key_events``)."""
+    if not variables:
+        return {}
+    async with sessions() as db:
+        query = select(ProviderKeyEventRow.variable, ProviderKeyEventRow.actor_id).where(ProviderKeyEventRow.variable.in_(variables), ProviderKeyEventRow.action.in_(("added", "replaced"))).order_by(ProviderKeyEventRow.occurred_at)
+        return {variable: actor_id for variable, actor_id in await db.execute(query)}
 
 
 def dropped(model) -> bool:
@@ -218,17 +265,28 @@ def _saved_models(store: ManagedModelStore, catalog: Mapping[str, Any]) -> tuple
     except ValueError:
         logger.error("saved models: the saved models cannot be read, so they stay where they are")
         return [], None
-    movings: list[_Moving] = []
-    taken: set[tuple[str, str | None]] = set()
-    for place, model in enumerate(records):
+    movings, taken, staying = _sort_saved(records, catalog)
+    for model in records:
         if dropped(model):
             logger.warning("saved models: %s is disabled and has no key, so it is dropped", model.name)
+    for name, reason in staying:
+        logger.warning("saved models: %s stays where it is: %s", name, reason)
+    return movings, taken
+
+
+def _sort_saved(records: list, catalog: Mapping[str, Any]) -> tuple[list[_Moving], set[tuple[str, str | None]], list[tuple[str, str]]]:
+    """The keys of the saved models, the (name, revision) of each taken from the file, and each one that stays with why."""
+    movings: list[_Moving] = []
+    taken: set[tuple[str, str | None]] = set()
+    staying: list[tuple[str, str]] = []
+    for place, model in enumerate(records):
+        if dropped(model):
             taken.add((model.name, model.revision))
             continue
         try:
             runtime = model.runtime_config()
-        except ValueError as exc:
-            logger.warning("saved models: %s cannot be built by this release (%s), so it stays where it is", model.name, type(exc).__name__)
+        except ValueError:
+            staying.append((model.name, UNBUILT))
             continue
         entry = runtime.model_dump(mode="json", exclude_unset=True)
         key = entry.pop("api_key")
@@ -252,11 +310,11 @@ def _saved_models(store: ManagedModelStore, catalog: Mapping[str, Any]) -> tuple
             except ProbeError:
                 where = None
             if where is None:
-                logger.warning("saved models: %s names a model provider this installation does not have, so it stays where it is", model.name)
+                staying.append((model.name, NO_PROVIDER_MODEL))
                 continue
         movings.append(_Moving(provider_id, where, key, models=[named], record=(model.name, model.revision)))
         taken.add((model.name, model.revision))
-    return movings, taken
+    return movings, taken, staying
 
 
 def _equal(rows: list[CompanyModelKey], moving: _Moving, wrapper: ProviderKeyCipher) -> CompanyModelKey | None:
@@ -345,15 +403,15 @@ async def _write(sessions, movings: list[_Moving], settings: Mapping[str, str], 
                     rows.append(row)
                     changed[current.id] = current
                 _seal(row, moving, wrapper)
-                row.added_by_id, row.added_by, row.added_at = MOVER.id, moving.added_by or MOVER.label, moving.added_at or now
+                row.added_by_id, row.added_by, row.added_at = moving.added_by_id, moving.added_by, moving.added_at or now
                 changed[row.id] = row
             elif row is None:
                 row = CompanyModelKey(
                     id=str(uuid4()),
                     provider=moving.provider,
                     address=moving.address,
-                    added_by_id=MOVER.id,
-                    added_by=moving.added_by or MOVER.label,
+                    added_by_id=moving.added_by_id,
+                    added_by=moving.added_by,
                     added_at=moving.added_at or now,
                     models=[],
                     first=moving.first,
@@ -426,6 +484,48 @@ async def _model_settings_left(sessions, renderer: ProfileRenderer | None) -> li
         return []
     model_settings = {provider.variable for provider in renderer.providers if provider.kind == "models"}
     return sorted(variable for variable in await ProviderKeyRepository(sessions).stored() if variable in model_settings)
+
+
+def unmoved(renderer, environ, stored, catalog, rows, wrapper, records, recorded, waiting: bool) -> list[tuple[str, str]]:
+    """Each model key and saved model an earlier release saved that is still where it saved it, with why: for ``cn models``.
+
+    By the move's own decisions. *stored* maps each ``provider_keys`` setting
+    to its row and *rows* are the company's keys; *records* are the
+    saved-models file's entries (None when it cannot be read), *recorded* the
+    (name, revision) of those moved, and *waiting* whether a key no secret
+    opens holds the saved models in their file. A search key is no model key,
+    and a dropped saved model is not left: neither is listed.
+    """
+    left: list[tuple[str, str]] = []
+    variables = _model_variables(renderer, stored)
+    if variables:
+        try:
+            places, undescribed = _places(renderer, environ, variables, catalog)
+        except Exception:  # noqa: BLE001 - the move fails on it too, and its log says why
+            places, undescribed = {}, []
+        held: set[str] = set()
+        try:
+            old = ProviderKeyCipher.from_environ(environ)
+        except WrappingKeyInvalid:
+            old = None
+        if wrapper is not None and old is not None and places:
+            held = _held_back(rows, _settings(places, environ, stored, old, {})[0], wrapper)
+        for variable in variables:
+            reason = NO_PROVIDER if variable in undescribed else NO_SECRET if wrapper is None else HELD if variable in held else NEXT_START
+            left.append((f"the key saved under Provider keys for {variable}", reason))
+    if records is None:
+        left.append(("the saved models", UNREADABLE))
+    elif records:
+        try:
+            why = dict(_sort_saved(records, catalog)[2])
+        except Exception:  # noqa: BLE001 - as above
+            why = {}
+        for model in records:
+            if dropped(model) or (model.name, model.revision) in recorded:
+                continue
+            reason = why.get(model.name) or (NO_SECRET if wrapper is None else SHUT if waiting else NEXT_START)
+            left.append((f"saved model {model.name}", reason))
+    return left
 
 
 async def reopen_moved_keys(sessions, *, environ: Mapping[str, str] | None = None) -> int:
@@ -510,7 +610,14 @@ async def move_saved_keys(sessions, config, *, environ: MutableMapping[str, str]
     try:
         stored = await ProviderKeyRepository(sessions).stored()
         old = ProviderKeyCipher.from_environ(environ)
-        movings, settings = (await asyncio.to_thread(_settings, renderer, environ, stored, catalog, old)) if left else ([], {})
+        movings: list[_Moving] = []
+        settings: dict[str, str] = {}
+        if left:
+            places, undescribed = await asyncio.to_thread(_places, renderer, environ, _model_variables(renderer, stored), catalog)
+            for variable in undescribed:
+                logger.warning("provider keys: the key saved for %s names no model provider this installation has, so it stays where it is", variable)
+            setters = await _setters(sessions, list(places))
+            movings, settings = await asyncio.to_thread(_settings, places, environ, stored, old, setters)
         waiting: list[str] = []
         closed_places: list[str] = []
         if await asyncio.to_thread(store.path.exists):

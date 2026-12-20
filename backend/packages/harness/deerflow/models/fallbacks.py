@@ -15,8 +15,10 @@ Fallbacks are a provider-level availability measure, not a quality ranking:
 
 * The fallback inherits the run's resolved thinking and reasoning-effort
   request (its own contract normalizes what it cannot honor).
-* The primary profile's per-agent sampling overrides are **not** applied: they
-  were authored for the primary model and may be invalid on another provider.
+* The primary profile's per-agent sampling overrides are **not** applied to
+  another model: they were authored for the primary model and may be invalid
+  on another provider. An entry of the same model through another key (whose
+  ``row_of`` is the primary's) is that model, so it gets them.
 * Authorization is re-checked per name with the same ``model:use`` contract the
   primary passed. An unauthorized entry is skipped, never used as a bypass.
 
@@ -164,6 +166,7 @@ def resolve_model_fallbacks(
     authorization_provider: Any = None,
     thinking_enabled: bool = False,
     reasoning_effort: str | None = None,
+    model_overrides: Mapping[str, Any] | None = None,
 ) -> tuple[ModelFallback, ...]:
     """Return the usable fallback chain for ``model_name``, in declared order.
 
@@ -172,6 +175,10 @@ def resolve_model_fallbacks(
     hand-built config can still reach here). A model that cannot be constructed
     for this run — for example a reasoning request its contract rejects — is
     skipped rather than failing the whole run at assembly.
+
+    ``model_overrides`` are the caller's settings for the primary (a custom
+    agent's ``temperature`` and ``max_tokens``). They go to each entry that is
+    the same model through another key, never to another model.
     """
     primary = app_config.get_model_config(model_name)
     if primary is None or not getattr(primary, "fallbacks", None):
@@ -203,6 +210,8 @@ def resolve_model_fallbacks(
         config = app_config.get_model_config(name)
         if config is None:
             continue
+        # An entry of the primary's own row is the primary's model, so the caller's settings hold for it.
+        overrides = dict(model_overrides) if model_overrides and app_config.row_of(name) == app_config.row_of(model_name) else None
         try:
             model = create_chat_model(
                 name=name,
@@ -211,6 +220,7 @@ def resolve_model_fallbacks(
                 app_config=app_config,
                 attach_tracing=False,
                 stand_in_for=model_name,
+                **({"model_overrides": overrides} if overrides else {}),
             )
         except Exception:
             logger.warning(
@@ -220,7 +230,7 @@ def resolve_model_fallbacks(
             )
             continue
         window = getattr(config, "context_window", None)
-        output_cap = getattr(config, "max_tokens", None)
+        output_cap = (overrides or {}).get("max_tokens") or getattr(config, "max_tokens", None)
         vision = getattr(config, "supports_vision", None)
         fallbacks.append(
             ModelFallback(

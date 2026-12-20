@@ -494,10 +494,12 @@ class AppConfig(BaseModel):
     # Set by ``company_keys.apply_company_keys`` on the snapshot it builds: the
     # rows as the lists gave them before company keys joined; each entry that is
     # not a row, by the name of its row; each entry that calls through a company
-    # key, by that key's id; and the snapshot the keys were merged into.
+    # key, by that key's id; the model identifier people are sent for each row
+    # keys joined; and the snapshot the keys were merged into.
     _listed_models: list[ModelConfig] | None = PrivateAttr(default=None)
     _key_entries: dict[str, str] = PrivateAttr(default_factory=dict)
     _entry_keys: dict[str, str] = PrivateAttr(default_factory=dict)
+    _row_models: dict[str, str] = PrivateAttr(default_factory=dict)
     _company_base: "AppConfig | None" = PrivateAttr(default=None)
     # On a configuration keys are laid over: the held keys it was last laid
     # under, the configuration itself, and the result, so each configuration
@@ -847,6 +849,16 @@ class AppConfig(BaseModel):
     def key_of(self, name: str) -> str | None:
         """The id of the company key an entry calls through; None for the provider's key."""
         return self._entry_keys.get(name)
+
+    def row_model_id(self, name: str) -> str | None:
+        """The model identifier people are sent for a row; None for a name that is not a row.
+
+        A row's entry calls the key asked first, with that key's identifier for
+        the model. People are sent the lists' own ``model`` for the row or, for
+        a row only keys bring, the canonical identifier at its model provider.
+        """
+        row = self.get_row_config(name)
+        return None if row is None else self._row_models.get(name, row.model)
 
     def listed_models(self) -> list[ModelConfig]:
         """The rows as the lists give them, before any company key joined them."""

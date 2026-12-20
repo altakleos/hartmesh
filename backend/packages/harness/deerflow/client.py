@@ -43,7 +43,7 @@ from deerflow.agents.thread_state import get_thread_state_schema, normalize_midd
 from deerflow.authz.principal import build_principal_from_context
 from deerflow.config import company_keys
 from deerflow.config.agents_config import AGENT_NAME_PATTERN, AgentConfig, load_agent_config
-from deerflow.config.app_config import get_app_config, reload_app_config
+from deerflow.config.app_config import AppConfig, get_app_config, reload_app_config
 from deerflow.config.company_keys import apply_company_keys
 from deerflow.config.extensions_config import (
     ExtensionsConfig,
@@ -612,6 +612,8 @@ class DeerFlowClient:
             context=cfg,
             thinking_enabled=thinking_enabled,
             reasoning_effort=reasoning_effort,
+            # The agent's own settings, as the model gets them below, for every key of that model.
+            model_overrides=agent_model_overrides,
         )
 
         # attach_tracing=False because ``stream()`` injects tracing
@@ -1543,7 +1545,7 @@ class DeerFlowClient:
             "models": [
                 {
                     "name": model.name,
-                    "model": getattr(model, "model", None),
+                    "model": self._row_model_id(model),
                     "display_name": getattr(model, "display_name", None),
                     "description": getattr(model, "description", None),
                     "supports_thinking": getattr(model, "supports_thinking", False),
@@ -1624,6 +1626,12 @@ class DeerFlowClient:
         manager = get_memory_manager()
         return manager.import_memory(memory_data, user_id=get_effective_user_id(), **self._memory_scope_kwargs(manager))
 
+    def _row_model_id(self, model) -> str | None:
+        """The model identifier the Gateway sends for a row, whichever of its keys is asked first."""
+        if isinstance(self._app_config, AppConfig):
+            return self._app_config.row_model_id(model.name)
+        return getattr(model, "model", None)
+
     def get_model(self, name: str) -> dict | None:
         """Get a specific model's configuration by name.
 
@@ -1640,7 +1648,7 @@ class DeerFlowClient:
             return None
         return {
             "name": model.name,
-            "model": getattr(model, "model", None),
+            "model": self._row_model_id(model),
             "display_name": getattr(model, "display_name", None),
             "description": getattr(model, "description", None),
             "supports_thinking": getattr(model, "supports_thinking", False),

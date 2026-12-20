@@ -325,8 +325,13 @@ company key (None for the row's own key): pacing is keyed by both, stand-ins are
 authorised by the row, and run metadata names rows. `listed_models()` is the rows
 as the lists gave them: the skill check hashes only those, and voice notes and
 the saved-models catalogue read them. `create_chat_model` builds a key entry only
-with `stand_in_for` its row (the stand-in chain). Tests:
-`tests/test_company_keys.py`, `tests/test_company_key_entries.py`.
+with `stand_in_for` its row (the stand-in chain). `resolve_model_fallbacks` gives
+a custom agent's `model_overrides` to entries of the asked row only. `_buildable`
+drops, and logs, each company key whose entry `factory.build_refusal` names (no
+constructor, no I/O); a row it would empty keeps its keys. The check may import a
+client module, so the Gateway merges once in a worker thread after each `hold`. Lists send
+`row_model_id()`, the lists' (or canonical) identifier. Tests: `tests/test_company_keys.py`,
+`tests/test_company_key_entries.py`, `tests/test_company_key_rows.py`.
 
 The tenant bundle's optional `provider.json` supplies `display_name` and an
 HTTPS `support_url`, separate from customer `brand.json`. Invalid fields degrade

@@ -5685,10 +5685,12 @@ from the configuration, the Gateway moves into the company model key store:
   also has a key for the setting, the company key is marked used first, the
   order the earlier release applied. An earlier-form `HARTMESH_MODELS_FILE`
   never applied stored keys, so under one the company key carries no rows.
+  The company key names the administrator who saved it as its adder.
   Search keys stay where they are;
 - each saved model (`/api/managed-models`): it keeps its name, its place
   and every setting it was saved with, so people's and agents' chosen
-  models still name it. A disabled saved model remains disabled and unlisted;
+  models still name it. Its company key names no adder, as the earlier
+  release recorded none. A disabled saved model remains disabled and unlisted;
   a disabled preset model saved with no key is dropped, as there is no key to
   move (a disabled `openai-compatible` model moves, still disabled);
 - a key the current secret cannot decrypt: it is kept and marked, and is not used;
@@ -5767,10 +5769,13 @@ Whoever downgrades anyway deletes `home/managed-models/catalog.enc` first once
 the move has committed.
 
 **`cn models`** shows the result under `company_keys`: each key with the
-setting it came from, any key the current secret cannot decrypt, what has not
-moved yet and why (no secret, a Provider key or company key neither secret
-decrypts, or a move the Gateway log explains), a saved-models file the move
-left on disk that is no longer served, and, once a key has moved, that this
+setting it came from (`no key` for a custom model saved with none), any key
+the current secret cannot decrypt, each key saved under Provider keys and each
+saved model not moved, with why (its model provider is not in the catalogue,
+another setting's company key holds its value, this release cannot build it,
+no secret, a Provider key or company key neither secret decrypts, a
+saved-models file that cannot be read, or a move the Gateway log explains), a
+saved-models file the move left on disk that is no longer served, and, once a key has moved, that this
 installation no longer keeps what the move took in the form the earlier
 release stored it in, and the copy taken before the upgrade does. A row that the company's key for its setting carries says so,
 and `cn models reach SETTING` lists what that key reaches. A row a later

@@ -3410,6 +3410,7 @@ export function createZhCN(product: string): Translations {
         removeConfirm:
           "移除 {provider} 密钥？密钥无法再次显示，以后要使用需要重新粘贴。",
         changed: "{who} 于 {date} 修改",
+        changedOn: "于 {date} 修改",
         set: "添加密钥",
         replace: "替换密钥",
         remove: "移除",
