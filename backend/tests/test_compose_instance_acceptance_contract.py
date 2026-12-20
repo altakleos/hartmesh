@@ -311,8 +311,9 @@ def test_source_lanes_run_on_separate_stacks_and_release_keeps_one_evidence_bund
     assert order.index(bootstrap) < order.index(seed["name"]) < order.index(shared["name"]) < order.index(home["name"]) < order.index(manager["name"]) < order.index(shutdown)
     assert seed["if"] == "endsWith(matrix.lane, '-recovery')"
     assert seed["run"].index("::" + STORAGE_TESTS[0]) < seed["run"].index("::" + STORAGE_TESTS[12])
-    # The manager cases copy from the administrator's own Space, which the
-    # Shared case's chat creates in the release run. Their own lane chats first.
+    # The manager cases copy from the administrator's own Space. Their lane
+    # first runs the ordinary chat case, which waits until that Space exists,
+    # as the Shared case's chat does before them in the release run.
     assert seed["env"]["LANE"] == "${{ matrix.lane }}"
     chat = seed["run"].index("::" + STORAGE_TESTS[1])
     assert seed["run"].index('if [ "$LANE" = manager-recovery ]; then') < chat < seed["run"].index("::" + STORAGE_TESTS[12])

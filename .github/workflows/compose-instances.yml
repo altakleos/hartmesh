@@ -537,8 +537,9 @@ jobs:
         run: |
           # Home and manager recovery use the synth created by the employee fixture.
           seed=(tests/test_compose_instance_acceptance.py::test_pool_verifies_inside_the_gateway_container_without_host_image_path)
-          # The manager cases copy from the administrator's own Space, which a
-          # chat of the administrator creates. Elsewhere the Shared case's chat does.
+          # The manager cases copy from the administrator's own Space. The
+          # ordinary chat case waits until it exists, as the Shared case's chat
+          # does before them in the release run.
           if [ "$LANE" = manager-recovery ]; then
             seed+=(tests/test_compose_instance_acceptance.py::test_ordinary_chat_works_with_storage_spaces_on)
           fi
