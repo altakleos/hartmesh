@@ -66,8 +66,8 @@ verifies GitHub metadata with read-only access. Require one merged PR and
 a successful first attempt from this repository. Compare both parents in
 order and the Git tree with the temporary merge revision. Recompute scope,
 verify the called revisions and check every applicable job being reused,
-including collection, all 16 unit shards and six strict I/O shards when
-backend is selected, or collection and the six unit shards of the
+including collection, all 24 unit shards and six strict I/O shards when
+backend is selected, or collection and the nine unit shards of the
 [reduced backend run](#telegram-test-selection). A queue admission cannot
 prove integration. Logs and artifacts cannot supply this proof. A unit job
 that passed after it retried a test by itself counts as passed.
@@ -169,7 +169,7 @@ For the same changes the base policy can also select the **reduced backend
 run**, on the pull request and the merge group alike. A change made only of
 product UI source reaches a backend test only when the test reads the checkout
 outside `backend/`. The run therefore keeps every non-Telegram unit test and
-the four Telegram modules that look there themselves, on six shards, and leaves
+the four Telegram modules that look there themselves, on nine shards, and leaves
 out the other Telegram modules and the strict I/O suite, none of whose tests
 reads `frontend-hm`. The Telegram modules were 14,350 of 20,831 recorded
 seconds in the run cited below. `backend/tests/test_telegram_ci.py` fails
@@ -229,11 +229,11 @@ No discovery pattern, time threshold or PR label can opt a module out.
    notice case essential.
 2. After a full run, use **Unit Tests** on the same revision with
    `telegram_pilot=true`. This standalone comparison cannot qualify a merge.
-   Collect every unit XML file from each run (each of the 16 shards writes
+   Collect every unit XML file from each run (each of the 24 shards writes
    one per process). Check that the pilot runs
    the full set minus only the reviewed cases, including all remaining SQL
    variants, and investigate any failures or new skips. Both runs give each
-   test file to the same one of the 16 shards. A shard collects its own
+   test file to the same one of the 24 shards. A shard collects its own
    modules, then deselects the exact items.
 3. For each set of XML files, run
    `python3 -I scripts/telegram_ci.py --junit path/to/backend-unit-shard-*.xml`.
