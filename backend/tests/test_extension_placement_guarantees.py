@@ -208,11 +208,12 @@ def test_tool_visible_sees_the_final_result():
 
 def test_model_logical_is_outer_of_the_retry_loop():
     """One logical decision must stay one event across provider retries."""
-    from deerflow.agents.middlewares.llm_error_handling_middleware import LLMErrorHandlingMiddleware
+    from deerflow.agents.middlewares.model_switch_middleware import ModelSwitchMiddleware
 
     stack = _stack_with(MiddlewarePlacement(_Probe("logical"), Placement.MODEL_LOGICAL))
     logical = _index_of_probe(stack, "logical")
-    retry = next(index for index, m in enumerate(stack) if isinstance(_unwrap(m), LLMErrorHandlingMiddleware))
+    # The product's handler: DeerFlow's retry middleware, subclassed.
+    retry = next(index for index, m in enumerate(stack) if type(_unwrap(m)) is ModelSwitchMiddleware)
     assert logical < retry, "MODEL_LOGICAL must be outer of the retry middleware"
 
 

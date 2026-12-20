@@ -439,3 +439,26 @@ avoiding another HTTP/SQL read inside its borrowed writer. Primary, controls and
 trailer commit or roll back together. Form steps never create another trailer.
 Every trailer send still rereads the original run, even after the question was
 answered. Existing document-1 questions retain their original behavior.
+
+## Failed model calls
+
+A run that ended on a failed model call gets the sentence the web shows for it,
+with Try again, and for now the same sentence for an administrator. `classify_run`
+takes it from the run's recorded facts, never from its text:
+
+- `stop_reason` `model_refused` (limits and refused keys) is `error.model_unanswered`.
+- An error run that would be `error.generic` is read once more by
+  `read_error_evidence`: an instance's host facts first, then, when the run has no
+  `stop_reason`, the facade's `get_run_model_failure`, which reads the run's
+  `run.error` events through the strict events read
+  ([channel execution](channel-execution.md#strict-reads)). Only wording rides on
+  that read, so a failed one is logged and keeps `error.generic`.
+- `ModelFailure` evidence carries the class: `rejected_request` is
+  `error.model_rejected`, whose `{model}` value `failure_values` takes from the
+  evidence; every other class is `error.model_unanswered`.
+- Disagreeing events, a rejection without a model's name, or an error no model
+  call caused keep `error.generic`.
+
+The saved proof keeps the facts alone, and the name rides in the reply's values. A
+reply saved as `error.model_refused` by an earlier release still validates against a
+`model_refused` row and still renders; no new reply is planned with that key.

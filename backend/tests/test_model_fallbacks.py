@@ -197,7 +197,7 @@ def test_policy_hash_follows_a_backup_setting_change(built_models: list[tuple[st
 
 
 def test_middleware_builder_carries_the_resolved_chain() -> None:
-    from deerflow.agents.middlewares.llm_error_handling_middleware import LLMErrorHandlingMiddleware
+    from deerflow.agents.middlewares.model_switch_middleware import ModelSwitchMiddleware
     from deerflow.agents.middlewares.tool_error_handling_middleware import build_lead_runtime_middlewares
 
     fallback = ModelFallback(name="backup-a", model=object())
@@ -207,7 +207,7 @@ def test_middleware_builder_carries_the_resolved_chain() -> None:
         primary_model_name="primary",
     )
 
-    errors = next(middleware for middleware in middlewares if isinstance(middleware, LLMErrorHandlingMiddleware))
+    errors = next(middleware for middleware in middlewares if type(middleware) is ModelSwitchMiddleware)
     assert errors.fallback_models == (fallback,)
     assert errors.primary_model_name == "primary"
 
@@ -227,7 +227,7 @@ def test_model_config_rejects_local_fallback_mistakes(fallbacks: list[str]) -> N
 
 
 def test_subagent_builder_names_the_primary_and_carries_the_chain() -> None:
-    from deerflow.agents.middlewares.llm_error_handling_middleware import LLMErrorHandlingMiddleware
+    from deerflow.agents.middlewares.model_switch_middleware import ModelSwitchMiddleware
     from deerflow.agents.middlewares.tool_error_handling_middleware import build_subagent_runtime_middlewares
 
     fallback = ModelFallback(name="backup-a", model=object())
@@ -237,7 +237,7 @@ def test_subagent_builder_names_the_primary_and_carries_the_chain() -> None:
         model_fallbacks=(fallback,),
     )
 
-    errors = next(middleware for middleware in middlewares if isinstance(middleware, LLMErrorHandlingMiddleware))
+    errors = next(middleware for middleware in middlewares if type(middleware) is ModelSwitchMiddleware)
     assert errors.fallback_models == (fallback,)
     assert errors.primary_model_name == "primary"
 

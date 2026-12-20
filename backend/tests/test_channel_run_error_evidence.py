@@ -187,3 +187,94 @@ async def test_retirement_during_final_stream_close_cannot_release_evidence():
         release.set()
         await asyncio.gather(task, return_exceptions=True)
         await owner.stop()
+
+
+def failed_call(content, seq=1, **metadata):
+    return {"seq": seq, "event_type": "run.error", "category": "error", "content": content, "metadata": {"error_type": "ModelCallFailed", **metadata}}
+
+
+def model_failure_setup(events, *, status="error", acknowledged=True):
+    reads = []
+
+    async def respond(request):
+        reads.append((request.url.path, dict(request.url.params)))
+        if request.url.path.endswith("/events"):
+            return httpx.Response(200, headers=ACK if acknowledged else {}, json=events)
+        return httpx.Response(200, headers=ACK, json=row(status=status, metadata={"channel_turn_id": PUBLICATION}))
+
+    owner = GatewayClientOwner(gateway_url="https://gateway.example", langgraph_url="https://runtime.example/api", transport=httpx.MockTransport(respond))
+    scope = ChannelExecutionScope(PUBLICATION, "human", "connection", "chat", "thread", owner.endpoint_id, "lead_agent", None)
+    return ChannelExecutionFacade(owner, scope=scope, admission=Admission()), owner, scope, reads
+
+
+@pytest.mark.parametrize(
+    "events, facts, model",
+    [
+        ([failed_call("limit_reached")], {"name": "ModelFailure", "reason": "limit_reached", "cause": None, "status": None}, None),
+        # An error that escaped records it once per chain it passed through.
+        ([failed_call("did_not_answer"), failed_call("did_not_answer", seq=2)], {"name": "ModelFailure", "reason": "did_not_answer", "cause": None, "status": None}, None),
+        ([failed_call("rejected_request", model="Signed Model")], {"name": "ModelFailure", "reason": "rejected_request", "cause": None, "status": None}, "Signed Model"),
+    ],
+)
+async def test_a_failed_model_call_is_read_by_its_class_from_the_runs_own_events(events, facts, model):
+    from app.channels.run_errors import run_error_model, saved_run_error, validate_run_error, validate_saved_run_error
+
+    client, owner, scope, reads = model_failure_setup(events)
+    try:
+        evidence = await client.get_run_model_failure("run")
+        assert validate_run_error(evidence, scope, "run") == facts
+        assert run_error_model(evidence, scope, "run") == model
+        # What is saved is the class alone: the model's name rides in the reply's own values.
+        assert validate_saved_run_error(saved_run_error(evidence, scope, "run"), scope, "run") == facts
+        events_read = [params for path, params in reads if path.endswith("/events")]
+        assert events_read == [{"event_types": "run.error", "limit": "64"}]
+        assert len(reads) == 3, "The run is read before and after its events"
+    finally:
+        await owner.stop()
+
+
+@pytest.mark.parametrize(
+    "events",
+    [
+        [],
+        # Something other than a model call failed.
+        [{**failed_call("boom"), "metadata": {"error_type": "ValueError"}}],
+        [failed_call("limit_reached"), {**failed_call("boom", seq=2), "metadata": {"error_type": "ValueError"}}],
+        [failed_call("not-a-class")],
+        [failed_call("limit_reached"), failed_call("did_not_answer", seq=2)],
+        # A rejection is told only with its model's name.
+        [failed_call("rejected_request")],
+        [failed_call("rejected_request", model="x" * 300)],
+    ],
+)
+async def test_anything_but_one_agreed_model_failure_establishes_nothing(events):
+    client, owner, _, _ = model_failure_setup(events)
+    try:
+        assert await client.get_run_model_failure("run") is None
+    finally:
+        await owner.stop()
+
+
+@pytest.mark.parametrize("status", ["running", "success", "interrupted"])
+async def test_a_run_that_did_not_fail_reads_no_events(status):
+    client, owner, _, reads = model_failure_setup([failed_call("limit_reached")], status=status)
+    try:
+        assert await client.get_run_model_failure("run") is None
+        assert not [path for path, _ in reads if path.endswith("/events")]
+    finally:
+        await owner.stop()
+
+
+@pytest.mark.parametrize("change", ["unacknowledged", "foreign-row", "out-of-order"])
+async def test_an_unproven_events_answer_refuses(change):
+    events = [failed_call("limit_reached"), failed_call("limit_reached", seq=2)]
+    if change == "foreign-row":
+        events[1] = {**events[1], "event_type": "llm.error"}
+    if change == "out-of-order":
+        events[1] = {**events[1], "seq": 1}
+    client, owner, _, _ = model_failure_setup(events, acknowledged=change != "unacknowledged")
+    try:
+        with pytest.raises(ChannelExecutionProtocolError):
+            await client.get_run_model_failure("run")
+    finally:
+        await owner.stop()

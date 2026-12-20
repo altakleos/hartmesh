@@ -501,6 +501,37 @@ error is logged and must not change the call, the staged events' existing fields
 accounting. The contract lists the optional keys in `contracts/run_event_stream_contract.json`.
 Retries are not distinguishable from first attempts.
 
+**A failed call's record holds no provider text** (`runtime/journal.py`): `llm.error`'s
+content is one public class (`did_not_answer`, `limit_reached`, `key_refused`,
+`no_longer_offered`, `rejected_request`), with the HTTP status in `status_code`, never the
+error's text, which can quote the call's key. Around each attempt the model
+handler names the called entry's model provider in `call_failures.CALLED_PROVIDER`;
+`on_chat_model_start` keeps it for the call, and the class comes from that provider's
+signs, as the handler reads them (`class_from: signs`). A call made outside the handler,
+or whose entry names no provider this Gateway holds, is read by the general rules and
+HTTP status alone (`class_from: general_rules`). The provider id stays in the process:
+not in model metadata, which LangGraph's `messages` stream forwards whole and which
+would tell a person which key's provider answered, and in no event.
+`run.error` records a failed
+model call that escaped the run by the same class: the journal keeps the class each
+`llm.error` read beside the error; the worker records and streams its
+sentence (`models/call_failures.py`) and logs its status and code without a traceback.
+Only a graph that lacks the model handler lets such a call escape (the lead agent,
+subagents and the embedded client all build it); LangGraph then still stores the
+exception's `repr` in the checkpoint's pending writes.
+A run that ends on the handler's failure message records `run.error` too
+(`RunJournal.record_model_failure`, from the worker's fallback branch): the class the
+message carries (`error_reason`), not each call's, with `error_type` `ModelCallFailed`
+and, for `rejected_request`, the model its sentence names (the message's
+`error_model`). An escaped error's `run.error` is marked alike, so a chat app reads
+either by class through its strict events read.
+The events route gives `llm.error`'s `provider` and the provider's model id only to an
+administrator's own session (`is_admin_user`); for any other session
+`call_failures.person_view_of_run_events` drops `provider` and turns `model` into the
+row's name (`AppConfig.row_of` over every entry, each key's included, by model id; left
+out when no single row has it), after `redact_metadata_secrets`. Add further
+person-view rules there.
+
 **LLM response callback coalescing** (`runtime/journal.py`): a provider may fire
 `on_llm_end` twice for one LangChain run id, first without usage (or with all token
 counts zero) and immediately again with usage populated. The first callback's generation

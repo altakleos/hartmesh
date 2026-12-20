@@ -164,6 +164,13 @@ async def test_gateway_rejects_activated_database_with_downgraded_event_backend(
     async def noop(*args):
         pass
 
+    async def no_key_stores(*_args, **_kwargs):
+        return None, False
+
+    # This test asserts the fencing refusal only. Its configuration is a bare
+    # namespace with no product pack, which the key stores read at every start,
+    # so they are left out.
+    monkeypatch.setattr("app.gateway.provider_keys.move.start_key_stores", no_key_stores)
     monkeypatch.setattr("deerflow.runtime.checkpointer.async_provider.make_checkpointer", resource)
     monkeypatch.setattr("deerflow.runtime.make_stream_bridge", resource)
     monkeypatch.setattr("deerflow.runtime.make_store", resource)

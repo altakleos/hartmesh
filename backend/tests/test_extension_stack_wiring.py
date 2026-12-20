@@ -142,7 +142,8 @@ def test_tool_visible_lands_at_the_outermost_position():
 def test_model_logical_lands_outside_the_retry_middleware():
     stack = _lead_stack(_extensions(MiddlewarePlacement(_Probe("decision"), Placement.MODEL_LOGICAL)))
     tags = _tags(stack)
-    assert tags.index("decision") < tags.index("LLMErrorHandlingMiddleware")
+    # The product's handler is DeerFlow's retry middleware, subclassed.
+    assert tags.index("decision") < tags.index("ModelSwitchMiddleware")
 
 
 def test_tool_raw_lands_inside_tool_error_handling():

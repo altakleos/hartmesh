@@ -20,6 +20,7 @@ from deerflow.agents.middlewares.model_response import has_tool_call_intent
 from deerflow.agents.middlewares.pii_redaction_middleware import redact_texts
 from deerflow.config.title_config import get_title_config
 from deerflow.models import create_chat_model
+from deerflow.models.call_failures import log_failed_call
 from deerflow.utils.assembly_io import run_assembly
 from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, get_original_user_content_text
 
@@ -413,8 +414,9 @@ class TitleMiddleware(AgentMiddleware[TitleMiddlewareState]):
             title = self._parse_title(response.content)
             if title:
                 return {"title": title}
-        except Exception:
-            logger.debug("Failed to generate async title; falling back to local title", exc_info=True)
+        except Exception as exc:
+            # A model provider's text can quote the call's key: its status and code alone.
+            log_failed_call(logger, logging.DEBUG, "Failed to generate async title; falling back to local title", exc)
         return {"title": self._fallback_title(user_msg)}
 
     @override

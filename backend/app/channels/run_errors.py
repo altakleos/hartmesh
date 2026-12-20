@@ -23,12 +23,24 @@ def error_facts(value):
     return result
 
 
+# ``name`` of the facts read from a run's recorded failed model call; ``reason`` is the call's class.
+MODEL_FAILURE = "ModelFailure"
+_MODEL_NAME_LIMIT = 200
+
+
+def model_name(value):
+    """A model's display name as a reply may give it, or None."""
+    return value if type(value) is str and 0 < len(value) <= _MODEL_NAME_LIMIT and value.isprintable() and value.strip() == value else None
+
+
 @dataclass(frozen=True, init=False)
 class RunErrorEvidence:
     _issuer: object
     _scope: ChannelExecutionScope
     _run_id: str
     _facts: tuple
+    # The model a rejected call's sentence names; never saved with the facts.
+    _model: str | None
 
     def __copy__(self):
         return self
@@ -37,12 +49,12 @@ class RunErrorEvidence:
         return self
 
 
-def _issue_run_error(scope, run_id, facts):
+def _issue_run_error(scope, run_id, facts, *, model=None):
     """Trusted facade only, after scoped replay and terminal-row revalidation."""
-    if type(scope) is not ChannelExecutionScope or type(facts) is not dict or error_facts(facts) != facts:
+    if type(scope) is not ChannelExecutionScope or type(facts) is not dict or error_facts(facts) != facts or model is not None and model_name(model) is None:
         raise ChannelExecutionProtocolError()
     result = object.__new__(RunErrorEvidence)
-    for key, value in {"_issuer": _ISSUER, "_scope": scope, "_run_id": run_id, "_facts": tuple(facts.items())}.items():
+    for key, value in {"_issuer": _ISSUER, "_scope": scope, "_run_id": run_id, "_facts": tuple(facts.items()), "_model": model}.items():
         object.__setattr__(result, key, value)
     return result
 
@@ -51,6 +63,12 @@ def validate_run_error(value, scope, run_id):
     if type(value) is not RunErrorEvidence or getattr(value, "_issuer", None) is not _ISSUER or value._scope != scope or value._run_id != run_id:
         raise ChannelExecutionProtocolError()
     return dict(value._facts)
+
+
+def run_error_model(value, scope, run_id):
+    """The model the evidence's sentence names, if it names one."""
+    validate_run_error(value, scope, run_id)
+    return value._model
 
 
 def saved_run_error(value, scope, run_id):

@@ -22,7 +22,7 @@ STAGE_ONE_KEYS = frozenset(
     update.refused edit.ignored token.pasted token.pasted_kept clarify.options clarify.more_choices clarify.answer_line
     clarify.other_prompt clarify.form_field clarify.form_yes clarify.form_no clarify.form_done clarify.form_review clarify.form_answer
     net.ask_plain net.allowed net.kept net.cancelled net.stale new.confirm_plain new.done new.kept new.in_topic new.files_full
-    cmd.unknown cmd.agent cmd.skill_off cmd.skill_unavailable cmd.skill_failed stranger.waiting error.model_refused settings.state_basic link.conflict
+    cmd.unknown cmd.agent cmd.skill_off cmd.skill_unavailable cmd.skill_failed stranger.waiting error.model_refused error.model_unanswered error.model_rejected settings.state_basic link.conflict
     link.conflict_over.plain link.conflict_over.chat link.conflict_over.agent link.conflict_over.custom_agent link.limited link.back_online link.removed access.off
     access.back custom_agent.deleted unavailable.ask_admin unavailable.next unavailable.reference
     stale.other_person stale.not_waiting tap.failed form.required delivery.failed delivery.gone prompt.closed prompt.unavailable
@@ -311,6 +311,12 @@ def test_first_keys_are_exact_fixed_notice_subset():
             "delivery.failed",
         }
     )
+
+
+def test_a_failed_model_call_reads_as_the_products_own_sentence():
+    from deerflow.models.call_failures import NOT_ACCEPTED, UNANSWERED
+
+    assert (catalog("en")["error.model_unanswered"], catalog("en")["error.model_rejected"]) == (UNANSWERED, NOT_ACCEPTED)
 
 
 def test_no_text_sends_a_user_to_the_provider():

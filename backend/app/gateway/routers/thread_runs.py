@@ -32,7 +32,17 @@ from app.gateway.agent_conversations import require_conversation
 from app.gateway.artifact_archive import ArtifactArchiveError, ArtifactArchiveResult, build_artifact_archive
 from app.gateway.authz import require_cancel_permission_if, require_permission
 from app.gateway.channel_execution import ChannelExecutionProofError
-from app.gateway.channel_execution_reads import ChannelReadDenied, ChannelReadMissing, channel_lookup_unavailable, channel_read_headers, channel_read_scope, strict_channel_read, validate_channel_messages, validate_channel_record
+from app.gateway.channel_execution_reads import (
+    ChannelReadDenied,
+    ChannelReadMissing,
+    channel_lookup_unavailable,
+    channel_read_headers,
+    channel_read_scope,
+    strict_channel_read,
+    validate_channel_messages,
+    validate_channel_record,
+    validate_channel_run_errors,
+)
 from app.gateway.checkpoint_lineage import (
     CheckpointLineageError,
     CheckpointLineageTimeoutError,
@@ -64,7 +74,7 @@ from app.gateway.conversation_reader import (
 from app.gateway.conversation_reader import (
     scan_visible_thread_messages as _scan_visible_thread_messages,
 )
-from app.gateway.deps import get_current_user, get_feedback_repo, get_run_event_store, get_run_manager, get_run_store, get_stream_bridge
+from app.gateway.deps import get_current_user, get_feedback_repo, get_run_event_store, get_run_manager, get_run_store, get_stream_bridge, is_admin_user
 from app.gateway.hidden_context import hide_context
 from app.gateway.internal_auth import INTERNAL_SYSTEM_ROLE, get_trusted_internal_owner_user_id
 from app.gateway.message_senders import require_own_turn
@@ -157,6 +167,8 @@ _MISSING_REGENERATE_BASE_DETAIL = "Could not find an addressable checkpoint befo
 _UNSAFE_REGENERATE_LINEAGE_DETAIL = "Could not safely resolve the checkpoint before the target user message"
 THREAD_MESSAGE_LEGACY_SCAN_BATCH = 201
 MAX_EVENT_TYPE_FILTERS = 100
+# The most ``run.error`` events a chat app's strict read returns: one per chain an escaping error passed through.
+CHANNEL_RUN_ERROR_LIMIT = 64
 _LEGACY_IDEMPOTENCY_REQUEST_KEY = "idempotency_request"
 
 
@@ -2176,7 +2188,7 @@ async def create_run_artifact_archive(
     )
 
 
-@router.get("/{thread_id}/runs/{run_id}/events")
+@router.get("/{thread_id}/runs/{run_id}/events", response_model=list[dict])
 @require_permission("runs", "read", owner_check=True)
 async def list_run_events(
     thread_id: ThreadId,
@@ -2186,12 +2198,32 @@ async def list_run_events(
     task_id: str | None = Query(default=None),
     limit: int = Query(default=500, ge=1, le=2000),
     after_seq: int | None = Query(default=None, ge=1),
-) -> list[dict]:
+) -> list[dict] | Response:
     """Return the full event stream for a run (debug/audit).
 
     ``task_id`` + ``after_seq`` let the subtask card page through one subagent
     task's persisted steps without the run-wide ``limit`` truncating the tail (#3779).
+    A chat app's strict read gets its own run's ``run.error`` events alone.
     """
+    if strict_channel_read(request):
+        if event_types != "run.error" or task_id is not None or after_seq is not None or limit > CHANNEL_RUN_ERROR_LIMIT:
+            raise HTTPException(status_code=422, detail="A channel reads only a run's run.error events")
+        async with channel_read_scope(request, thread_id) as owner:
+            try:
+                record = await get_run_manager(request).get(run_id, user_id=owner, require_store=True, raise_on_store_error=True)
+                if record is None:
+                    raise ChannelReadMissing()
+                validate_channel_record(record, owner=owner, thread_id=thread_id)
+                if record.run_id != run_id:
+                    raise ChannelExecutionProofError()
+                rows = await await_drained(get_run_event_store(request).list_events(thread_id, run_id, event_types=["run.error"], limit=limit))
+                validate_channel_run_errors(rows, owner=owner, thread_id=thread_id, run_id=run_id, limit=limit)
+                kept = ("seq", "event_type", "category", "content", "metadata")
+                return JSONResponse([{key: row[key] for key in kept} for row in rows], headers=channel_read_headers())
+            except (ChannelReadDenied, ChannelReadMissing):
+                raise
+            except Exception:
+                raise channel_lookup_unavailable() from None
     await _require_run_visible_to_scope(run_id, thread_id, request)
     user_id = await _run_scope_user_id(request, thread_id)
     event_store = get_run_event_store(request)
@@ -2219,7 +2251,7 @@ async def list_run_events(
         after_seq=after_seq,
         user_id=user_id,
     )
-    return [
+    events = [
         {
             **event,
             "metadata": redact_metadata_secrets(event.get("metadata")),
@@ -2228,6 +2260,17 @@ async def list_run_events(
         else event
         for event in events
     ]
+    if any(isinstance(event, dict) and event.get("event_type") == "llm.error" for event in events) and not await is_admin_user(request):
+        # Only an administrator's own session reads which model provider a failed call went to.
+        from deerflow.config.app_config import get_app_config
+        from deerflow.models.call_failures import person_view_of_run_events
+
+        try:
+            app_config = await asyncio.to_thread(get_app_config)
+        except Exception:
+            app_config = None  # No rows to name, so no model is named either.
+        events = person_view_of_run_events(events, app_config)
+    return events
 
 
 @router.get("/{thread_id}/runs/{run_id}/workspace-changes")

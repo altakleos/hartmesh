@@ -8,6 +8,7 @@ import deerflow.utils.llm_text as llm_text
 from app.gateway.authz import _is_internal_caller, authorize_model_use, require_permission
 from app.gateway.deps import get_config, get_current_user_from_request
 from deerflow.config.app_config import AppConfig
+from deerflow.models.call_failures import log_failed_call
 from deerflow.utils.oneshot_llm import run_oneshot_llm
 
 logger = logging.getLogger(__name__)
@@ -102,7 +103,8 @@ async def polish_input(
         )
         rewritten = _clean_rewritten_text(raw)
     except Exception as exc:
-        logger.exception("Failed to polish input: thread_id=%s err=%s", body.thread_id, exc)
+        # A provider's error is logged by its status and code alone: its text can quote the call's key.
+        log_failed_call(logger, logging.ERROR, "Failed to polish input: thread_id=%s", exc, body.thread_id)
         raise HTTPException(status_code=503, detail="Failed to polish input") from exc
 
     if not rewritten:

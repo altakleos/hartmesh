@@ -160,6 +160,36 @@ async def test_strict_sql_error_has_no_ack_and_restores_both_route_and_caller_co
 
 
 @pytest.mark.asyncio
+async def test_a_strict_events_read_gives_the_raw_owners_run_errors_alone(sql_read_environment):
+    """A chat app reads how its own run failed, and nothing else of the run's events."""
+    e = sql_read_environment
+    recorded = (
+        (RAW_OWNER, "run.error", "error", "limit_reached"),
+        (RAW_OWNER, "llm.error", "trace", "limit_reached"),
+        (str(e.alias.id), "run.error", "error", "alias-owned"),
+        ("foreign-owner", "run.error", "error", "foreign-owned"),
+    )
+    for owner, event_type, category, content in recorded:
+        token = set_current_user(SimpleNamespace(id=owner))
+        try:
+            await e.events.put(thread_id=e.thread_id, run_id=e.run_id, category=category, event_type=event_type, content=content, metadata={"error_type": "ModelCallFailed"})
+        finally:
+            reset_current_user(token)
+    path = f"/api/threads/{e.thread_id}/runs/{e.run_id}/events"
+
+    response = await e.client.get(path, params={"event_types": "run.error", "limit": 64})
+
+    assert response.status_code == 200 and response.headers.get(CHANNEL_EXECUTION_RESPONSE_HEADER) == "1"
+    assert [(row["event_type"], row["content"], row["metadata"]) for row in response.json()] == [("run.error", "limit_reached", {"error_type": "ModelCallFailed"})]
+    assert e.gate.sql_owners[-1] == RAW_OWNER
+    for params in ({"limit": 64}, {"event_types": "run.error,llm.error", "limit": 64}, {"event_types": "run.error"}, {"event_types": "run.error", "limit": 64, "after_seq": 1}):
+        refused = await e.client.get(path, params=params)
+        assert refused.status_code == 422 and CHANNEL_EXECUTION_RESPONSE_HEADER not in refused.headers, params
+    missing = await e.client.get(f"/api/threads/{e.thread_id}/runs/another-run/events", params={"event_types": "run.error", "limit": 64})
+    assert missing.status_code == 404 and missing.headers.get(CHANNEL_EXECUTION_RESPONSE_HEADER) == "1"
+
+
+@pytest.mark.asyncio
 async def test_cancelled_strict_sql_read_restores_scope_after_the_actual_driver_query(sql_read_environment):
     e = sql_read_environment
     e.gate.mode = "cancel"

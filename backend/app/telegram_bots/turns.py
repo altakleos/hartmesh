@@ -1102,6 +1102,10 @@ class ChatTurns:
             refusal = turn.rechecked_refusal
         if type(refusal) is RecheckedCreationRefusal:
             source["values"].update(validate_rechecked_refusal(refusal, channel_execution_scope(turn.record)).values)
+        if run is not None and key == "error.model_rejected":
+            from app.telegram_bots.errors import failure_values
+
+            source["values"].update(failure_values(run, channel_execution_scope(turn.record)))
         on_web = key == "answer.on_web"
         return await self.services.outbox.plan_publication_outcome(
             turn.record,

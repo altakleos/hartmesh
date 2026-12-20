@@ -129,6 +129,18 @@ before acknowledgement. This proves a supported source lookup, not final-output
 completeness. The facade also checks the acknowledgement and exact receipt scope;
 absence or ambiguity permits further reads, never a second creating POST.
 
+The run-events endpoint's strict read serves one query alone: `event_types=run.error`
+with a `limit` of at most 64, no `task_id` and no `after_seq`; anything else returns
+422 without acknowledgement. It checks the run as the message read does, and each
+row's thread, run, owner when present, increasing sequence, event type, `error`
+category, string content and metadata, then returns sequence, type, category,
+content and metadata. The facade's `get_run_model_failure` reads it only for an
+error-status run of its own publication and rereads the run afterwards. Evidence
+comes only when every row records the same class with `error_type`
+`ModelCallFailed`, and a `rejected_request` names its model. It is issued as
+`ModelFailure` facts with the class as `reason`; the model's name stays on the
+evidence and is never saved with the facts.
+
 Output negotiation adds no database migration or configuration setting.
 
 ## Output and inventory negotiation

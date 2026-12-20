@@ -193,7 +193,10 @@ class OutboxItem:
 _TURN_OUTCOME_KEYS = frozenset(
     {
         "error.generic",
+        # Saved by earlier releases for limits and refused keys; still read, never planned.
         "error.model_refused",
+        "error.model_unanswered",
+        "error.model_rejected",
         "answer.on_web",
         "busy.cancelled",
         "stop.answer",
@@ -319,7 +322,8 @@ def validate_publication_outcome(item: OutboxItem) -> PublicationOutcomeBasis:
         elif proof.get("kind") == "run" and set(proof) in ({"kind", "row"}, {"kind", "row", "error"}):
             run = ValidatedRun(MappingProxyType(proof["row"]), receipt_from_run_kwargs(proof["row"].get("kwargs")))
             classified = classify_saved_run(run, execution, proof["error"]) if "error" in proof else classify_run(run, execution)
-            if classified is None or source["key"] != classified.text_key and not (classified.retry_later and source["key"] in {"busy.gave_up", "busy.cancelled"}):
+            former = source["key"] == "error.model_refused" and classified is not None and classified.text_key == "error.model_unanswered" and "error" not in proof
+            if classified is None or source["key"] != classified.text_key and not former and not (classified.retry_later and source["key"] in {"busy.gave_up", "busy.cancelled"}):
                 raise ValueError
         elif proof.get("kind") == "undeliverable" and set(proof) == {"kind", "row"}:
             # The run succeeded, and what it produced cannot be carried by a chat.

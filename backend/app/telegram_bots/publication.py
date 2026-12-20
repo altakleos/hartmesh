@@ -834,7 +834,7 @@ class PublicationCoordinator:
 
     async def _close_run(self, record, link, run, guard, *, answered, facade=None):
         """A finished run that cannot be delivered ends in what it was: its answer on the web, or a way to try again."""
-        from app.telegram_bots.errors import classify_run, read_error_evidence
+        from app.telegram_bots.errors import classify_run, failure_values, read_error_evidence
 
         if facade is not None:
             run = await read_error_evidence(run, channel_execution_scope(record), facade)
@@ -842,6 +842,8 @@ class PublicationCoordinator:
         on_web = failure is None and answered
         key = "answer.on_web" if on_web else "error.generic" if failure is None else "busy.gave_up" if failure.retry_later else failure.text_key
         source = await fixed_source(self.host, link, key)
+        if key == "error.model_rejected":
+            source["values"].update(failure_values(run, channel_execution_scope(record)))
         identity = await self.outbox.plan_publication_outcome(
             record,
             run=run,

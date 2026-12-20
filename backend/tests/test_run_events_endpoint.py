@@ -49,6 +49,7 @@ async def test_list_run_events_forwards_task_id_and_after_seq():
         app = FakeApp()
         _deerflow_test_bypass_auth = True
         cookies: dict = {}
+        headers: dict = {}
 
     result = await list_run_events(
         thread_id="t1",
@@ -95,6 +96,7 @@ async def test_list_run_events_redacts_historical_run_start_metadata():
         app = FakeApp()
         _deerflow_test_bypass_auth = True
         cookies: dict = {}
+        headers: dict = {}
 
     events = await list_run_events(
         thread_id="legacy-thread",
@@ -112,6 +114,47 @@ async def test_list_run_events_redacts_historical_run_start_metadata():
     }
     assert stored_row["metadata"]["auth_token"] == "legacy-secret"
     assert events[0] is not stored_row
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "role, auth_source, reads_provider",
+    [("user", None, False), ("admin", None, True), ("admin", "pat", False)],
+    ids=["person", "administrator", "administrators-token"],
+)
+async def test_a_failed_calls_provider_is_read_by_an_administrators_session_alone(monkeypatch, role, auth_source, reads_provider):
+    """A person reads the row's name as the model and no provider; the stored event keeps both."""
+    from app.gateway.routers import thread_runs
+
+    stored = {"seq": 2, "event_type": "llm.error", "content": "limit_reached", "metadata": {"caller": "lead_agent", "provider": "openai", "model": "model-a", "status_code": 429}}
+    unlisted = {"seq": 3, "event_type": "llm.error", "content": "did_not_answer", "metadata": {"provider": "openai", "model": "model-q"}}
+    answered = {"seq": 4, "event_type": "llm.ai.response", "content": {}, "metadata": {"provider": "openai", "model": "model-a"}}
+
+    class FakeStore:
+        async def list_events(self, thread_id, run_id, *, event_types=None, task_id=None, limit=500, after_seq=None, user_id=None):
+            return [stored, unlisted, answered]
+
+    class FakeRequest:
+        app = SimpleNamespace(state=SimpleNamespace(run_event_store=FakeStore()))
+        state = SimpleNamespace(auth_source=auth_source, user=SimpleNamespace(id="owner-1", system_role=role))
+        _deerflow_test_bypass_auth = True
+        cookies: dict = {}
+        headers: dict = {}
+
+    entries = [SimpleNamespace(name="signed-model", model="model-a"), SimpleNamespace(name="plain-model", model="model-b")]
+    monkeypatch.setattr("deerflow.config.app_config.get_app_config", lambda: SimpleNamespace(models=entries, row_of=lambda name: name))
+
+    events = await thread_runs.list_run_events(thread_id="t1", run_id="r1", request=FakeRequest(), event_types=None, task_id=None, limit=500, after_seq=None)
+
+    if reads_provider:
+        assert [event["metadata"] for event in events[:2]] == [stored["metadata"], unlisted["metadata"]]
+    else:
+        assert events[0]["metadata"] == {"caller": "lead_agent", "model": "signed-model", "status_code": 429}
+        # No single listed row offers the model under that id: no model is named.
+        assert events[1]["metadata"] == {}
+    # Only a failed call's record changes; the stored events stay as they are.
+    assert events[2]["metadata"] == answered["metadata"]
+    assert stored["metadata"] == {"caller": "lead_agent", "provider": "openai", "model": "model-a", "status_code": 429}
 
 
 @pytest.mark.parametrize("run_id", ["run.1", "a%20b", "%2e%2e"])
@@ -179,6 +222,7 @@ async def test_effective_memory_flows_from_injection_to_the_existing_debug_api()
         app = FakeApp()
         _deerflow_test_bypass_auth = True
         cookies: dict = {}
+        headers: dict = {}
 
     events = await list_run_events(
         thread_id="t1",
@@ -232,6 +276,7 @@ async def test_list_run_events_bounds_event_type_filter_cardinality(count: int) 
         app = FakeApp()
         _deerflow_test_bypass_auth = True
         cookies: dict = {}
+        headers: dict = {}
 
     event_types = ",".join(f"type-{i}" for i in range(count))
     kwargs = {
@@ -277,6 +322,7 @@ async def _event_type_filter_reaches_store(event_types: str | None) -> object:
         app = FakeApp()
         _deerflow_test_bypass_auth = True
         cookies: dict = {}
+        headers: dict = {}
 
     await list_run_events(
         thread_id="t1",

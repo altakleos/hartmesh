@@ -104,7 +104,9 @@ async def test_llm_error_is_recorded_with_status():
     assert event["metadata"]["status"] == "error"
     assert event["metadata"]["caller_category"] == "middleware"
     assert event["metadata"]["request_chars"] == 3
-    assert event["content"] == "boom"
+    # The class, never the error's text.
+    assert event["content"] == "did_not_answer"
+    assert (event["metadata"]["status_code"], event["metadata"]["class_from"]) == (None, "general_rules")
 
 
 @pytest.mark.anyio

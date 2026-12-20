@@ -158,14 +158,15 @@
     {
       "event_type": "run.error",
       "category": "error",
-      "producer": "RunJournal.on_chain_error()",
+      "producer": "RunJournal.on_chain_error() and RunJournal.record_model_failure()",
       "content_schema": {"type": "string"},
       "metadata_schema": {
         "type": "object",
         "required": ["error_type"],
-        "properties": {"error_type": {"type": "string"}},
+        "properties": {"error_type": {"type": "string"}, "model": {"type": "string"}},
         "additionalProperties": true
-      }
+      },
+      "notes": "With error_type ModelCallFailed the content is the class of the run's failed model call, the class its failure message carries, and model is the display name a rejected_request's sentence names. record_model_failure() records it when the run ends on the model handler's failure message; on_chain_error() records it once per chain an escaping model error passed through. A chat app's strict channel read of the run's events returns these events alone."
     },
     {
       "event_type": "llm.human.input",
@@ -253,7 +254,7 @@
       "event_type": "llm.error",
       "category": "trace",
       "producer": "RunJournal.on_llm_error()",
-      "content_schema": {"type": "string"},
+      "content_schema": {"type": "string", "enum": ["did_not_answer", "limit_reached", "key_refused", "no_longer_offered", "rejected_request"]},
       "metadata_schema": {
         "type": "object",
         "properties": {
@@ -266,6 +267,8 @@
           "status": {"const": "error"},
           "stop_reason": {"type": "null"},
           "error_type": {"type": "string"},
+          "status_code": {"type": ["integer", "null"]},
+          "class_from": {"enum": ["signs", "general_rules"]},
           "request_chars": {"type": "integer", "minimum": 0},
           "request_message_chars": {"type": "integer", "minimum": 0},
           "request_tools_chars": {"type": ["integer", "null"], "minimum": 0},
@@ -273,7 +276,8 @@
           "request_started_at": {"type": "string"}
         },
         "additionalProperties": true
-      }
+      },
+      "notes": "Stored as written. GET /threads/{thread_id}/runs/{run_id}/events gives provider and the provider's model id to an administrator's own session alone; any other session reads no provider, and model is the name of the row whose entries, each key's included, call the model under that id, left out when no single row does."
     },
     {
       "event_type": "context:memory",

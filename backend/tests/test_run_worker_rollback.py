@@ -1927,7 +1927,16 @@ async def test_run_agent_overrides_spoofed_pre_existing_message_ids_without_snap
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("reason, stop_reason", [("transient", None), ("quota", "model_refused"), ("auth", "model_refused")])
+@pytest.mark.parametrize(
+    "reason, stop_reason",
+    [
+        ("did_not_answer", None),
+        ("rejected_request", None),
+        ("no_longer_offered", None),
+        ("limit_reached", "model_refused"),
+        ("key_refused", "model_refused"),
+    ],
+)
 @pytest.mark.parametrize("stream_modes", [["values"], ["values", "updates"]])
 async def test_run_agent_marks_llm_error_fallback_as_error_status(reason, stop_reason, stream_modes):
     run_manager = RunManager()

@@ -153,18 +153,18 @@ def test_build_subagent_runtime_middlewares_threads_app_config_to_llm_middleware
     class FakeSandboxAuditMiddleware(FakeMiddleware):
         pass
 
-    class FakeLLMErrorHandlingMiddleware:
-        def __init__(self, *, app_config):
+    class FakeModelSwitchMiddleware:
+        def __init__(self, *, app_config, asked_model=None):
             captured["app_config"] = app_config
 
     app_config = _make_app_config()
 
     monkeypatch.setitem(
         sys.modules,
-        "deerflow.agents.middlewares.llm_error_handling_middleware",
+        "deerflow.agents.middlewares.model_switch_middleware",
         _module(
-            "deerflow.agents.middlewares.llm_error_handling_middleware",
-            LLMErrorHandlingMiddleware=FakeLLMErrorHandlingMiddleware,
+            "deerflow.agents.middlewares.model_switch_middleware",
+            ModelSwitchMiddleware=FakeModelSwitchMiddleware,
         ),
     )
     monkeypatch.setitem(
@@ -203,7 +203,7 @@ def test_build_subagent_runtime_middlewares_threads_app_config_to_llm_middleware
 
     assert captured["app_config"] is app_config
     # 10 baseline (InputSanitization, KnowledgeScope, ToolOutputBudget, ToolResultSanitization,
-    # ThreadData, Sandbox, DanglingToolCall, LLMErrorHandling, SandboxAudit,
+    # ThreadData, Sandbox, DanglingToolCall, ModelSwitch, SandboxAudit,
     # ToolErrorHandling)
     # + 1 ReadBeforeWriteMiddleware + 1 LoopDetectionMiddleware
     # + 1 TokenBudgetMiddleware (subagents.token_budget enabled by default, #3875 Phase 2)
@@ -555,7 +555,7 @@ def test_build_lead_runtime_middlewares_chain_order_matches_agents_md():
     """
     from deerflow.agents.middlewares.dangling_tool_call_middleware import DanglingToolCallMiddleware
     from deerflow.agents.middlewares.input_sanitization_middleware import InputSanitizationMiddleware
-    from deerflow.agents.middlewares.llm_error_handling_middleware import LLMErrorHandlingMiddleware
+    from deerflow.agents.middlewares.model_switch_middleware import ModelSwitchMiddleware
     from deerflow.agents.middlewares.read_before_write_middleware import ReadBeforeWriteMiddleware
     from deerflow.agents.middlewares.sandbox_audit_middleware import SandboxAuditMiddleware
     from deerflow.agents.middlewares.thread_data_middleware import ThreadDataMiddleware
@@ -582,7 +582,7 @@ def test_build_lead_runtime_middlewares_chain_order_matches_agents_md():
         ("UploadsMiddleware", UploadsMiddleware),
         ("SandboxMiddleware", SandboxMiddleware),
         ("DanglingToolCallMiddleware", DanglingToolCallMiddleware),
-        ("LLMErrorHandlingMiddleware", LLMErrorHandlingMiddleware),
+        ("ModelSwitchMiddleware", ModelSwitchMiddleware),
         ("SandboxAuditMiddleware", SandboxAuditMiddleware),
         ("ReadBeforeWriteMiddleware", ReadBeforeWriteMiddleware),
         ("ToolErrorHandlingMiddleware", ToolErrorHandlingMiddleware),

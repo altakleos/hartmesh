@@ -154,6 +154,14 @@ def _make_llm_error_handling_middleware():
     return LLMErrorHandlingMiddleware(app_config=AppConfig(sandbox=SandboxConfig(use="test")))
 
 
+def _make_model_switch_middleware():
+    from deerflow.agents.middlewares.model_switch_middleware import ModelSwitchMiddleware
+    from deerflow.config.app_config import AppConfig
+    from deerflow.config.sandbox_config import SandboxConfig
+
+    return ModelSwitchMiddleware(app_config=AppConfig(sandbox=SandboxConfig(use="test")), asked_model="primary")
+
+
 def _make_model_length_finish_reason_middleware():
     from deerflow.agents.middlewares.model_length_finish_reason_middleware import ModelLengthFinishReasonMiddleware
 
@@ -244,6 +252,8 @@ _MIDDLEWARE_DECLARATIONS = [
     ("deerflow.agents.middlewares.subagent_limit_middleware", "SubagentLimitMiddleware", _make_subagent_limit_middleware),
     ("deerflow.agents.middlewares.terminal_response_middleware", "TerminalResponseMiddleware", _make_terminal_response_middleware),
     ("deerflow.agents.middlewares.llm_error_handling_middleware", "LLMErrorHandlingMiddleware", _make_llm_error_handling_middleware),
+    # The product's handler keeps DeerFlow's policy: the asked row does not enter it.
+    ("deerflow.agents.middlewares.model_switch_middleware", "ModelSwitchMiddleware", _make_model_switch_middleware),
     (
         "deerflow.agents.middlewares.model_length_finish_reason_middleware",
         "ModelLengthFinishReasonMiddleware",

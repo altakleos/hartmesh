@@ -38,6 +38,7 @@ from typing import Any
 from deerflow.agents.middlewares.model_length_termination_detectors import default_detectors
 from deerflow.config.paths import Paths
 from deerflow.config.projects_config import ProjectsConfig
+from deerflow.models.call_failures import log_failed_call
 from deerflow.persistence.projects.sql import ProjectDocumentRepository
 from deerflow.projects.documents import auto_convert_documents_enabled, read_document_text_window, read_text_serving_path
 from deerflow.runtime.user_context import reset_current_user, set_current_user
@@ -297,9 +298,10 @@ class SummaryGenerator:
                 await self._run_job(*job)
             except asyncio.CancelledError:
                 raise
-            except Exception:
+            except Exception as exc:
                 self._metrics["failed"] += 1
-                logger.warning("Summary generation failed for document %s", job[0], exc_info=True)
+                # A provider's error is logged by its status and code alone: its text can quote the call's key.
+                log_failed_call(logger, logging.WARNING, "Summary generation failed for document %s", exc, job[0])
             finally:
                 self._queue.task_done()
 
@@ -354,9 +356,9 @@ class SummaryGenerator:
                 if asyncio.current_task().cancelling():
                     raise asyncio.CancelledError
                 return
-            except Exception:
+            except Exception as exc:
                 self._metrics["failed"] += 1
-                logger.warning("Summary model call failed for document %s", document_id, exc_info=True)
+                log_failed_call(logger, logging.WARNING, "Summary model call failed for document %s", exc, document_id)
                 return
         except asyncio.CancelledError:
             # Worker shutdown mid-wait: the shield would otherwise leave the

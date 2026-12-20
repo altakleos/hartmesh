@@ -339,6 +339,8 @@ def test_the_gateway_holds_the_store_at_start_and_after_each_change(admin, remot
     asyncio.run(load(get_session_factory(), get_app_config()))
     assert company_keys.held().keys == ()
     assert asked() == SEED
+    # The model providers are held alone: the model handler reads its signs from their entries.
+    assert set(company_keys.held().providers) == set(load_providers(get_app_config().product_pack.path).providers)
     assert admin.delete(f"{ROOT}/{added}").status_code == 200
     assert company_keys.held().keys == ()
     assert asked() == SEED
