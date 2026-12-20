@@ -111,20 +111,22 @@ def test_ci_can_run_one_shard_as_several_processes_that_each_hold_a_fixed_part(t
     assert "--file-shard" not in selection and "-n" not in selection and "--dist" not in selection
 
 
-def test_the_documented_command_for_one_ci_process_selects_what_that_process_selected(test_project: Path) -> None:
+def test_the_documented_command_for_one_ci_process_differs_from_that_process_only_in_the_files_that_run_alone(test_project: Path) -> None:
+    from support import shard_workers
+
     documented = "make test-shard SPLITS=64 GROUP=$((4*(n-1)+w))"
     assert documented in (BACKEND_ROOT.parent / "CONTRIBUTING.md").read_text(encoding="utf-8")
 
     # Shard 4 of 16, process 3.
     assert run_make(test_project, "test-shard", "SPLITS=64", "GROUP=15", parallel=False).returncode == 0
-    alone = json.loads((test_project / "15.started").read_text(encoding="utf-8"))
+    by_hand = json.loads((test_project / "15.started").read_text(encoding="utf-8"))
     assert run_make(test_project, "test-shard", "SPLITS=16", "GROUP=4", "TEST_WORKERS=4", parallel=False).returncode == 0
     launcher = json.loads((test_project / "0.started").read_text(encoding="utf-8"))
+    process = shard_workers.Worker("worker 3 of 4", shard_workers.worker_shard("4/16", 4, 3), 3, "unit-3", "skip").command(Path("out"), launcher[launcher.index("--") + 1 :])
 
     # The plan is made from these arguments, so one that differs would name other files.
-    shard = alone.index("--file-shard")
-    assert alone[:2] == ["run", "pytest"] and alone[shard : shard + 2] == ["--file-shard", "15/64"]
-    assert alone[2:shard] + alone[shard + 2 :] == launcher[launcher.index("--") + 1 :]
+    assert by_hand[:2] == ["run", "pytest"] and process[1:3] == ["-m", "pytest"]
+    assert sorted(process[3:]) == sorted([*by_hand[2:], "--alone-files", "skip", "--junitxml=out/unit-3.xml"])
 
 
 def test_make_test_keeps_one_process_a_shard_when_asked_for_several(test_project: Path) -> None:

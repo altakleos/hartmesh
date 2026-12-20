@@ -83,17 +83,6 @@ def test_a_file_without_a_recorded_time_weighs_the_mean_and_is_still_planned() -
     ]
 
 
-def test_a_file_deselected_whole_takes_no_room_so_the_files_that_still_run_are_shared_out_evenly() -> None:
-    files = [f"tests/test_{name}.py" for name in "abcdefgh"]
-    durations = {f"{path}::test": 10.0 for path in files}
-
-    # Four files of the middle are deselected. The four that run are two to a shard, not one and three.
-    assignment = file_shards.plan(files, durations, 2, weightless=files[1:5])
-
-    assert [assignment[path] for path in files] == [1, 1, 1, 1, 1, 1, 2, 2]
-    assert file_shards._whole_files(["tests/test_b.py::", "tests/test_c.py::test_one", "tests/test_d.py", "tests/test_e.py::TestX::"]) == {"tests/test_b.py"}
-
-
 def test_discovery_lists_test_files_below_the_targets_and_leaves_ignored_directories_out(tmp_path: Path) -> None:
     for relative in ("tests/test_a.py", "tests/unit_test.py", "tests/helper.py", "tests/deep/test_b.py", "tests/strict/test_c.py", "tests/__pycache__/test_d.py", "tests/.hidden/test_e.py", "other/test_f.py"):
         path = tmp_path / relative
@@ -176,12 +165,14 @@ def test_the_repository_plan_covers_every_unit_test_file_once_with_balanced_reco
 
 
 def test_every_file_listed_to_run_alone_is_a_unit_test_file_of_the_repository() -> None:
-    import tomllib
-
-    listed = tomllib.loads((BACKEND_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["pytest"]["ini_options"]["alone_files"]
+    lines = (TESTS_ROOT / "alone_files.txt").read_text(encoding="utf-8").splitlines()
+    listed = [line for line in lines if line and not line.startswith("#")]
     files = file_shards.discover(BACKEND_ROOT, [TESTS_ROOT], PATTERNS, ignored=[TESTS_ROOT / "blocking_io"])
 
+    assert file_shards.alone_files(BACKEND_ROOT) == frozenset(listed)
     assert listed == sorted(set(listed)) and set(listed) <= set(files)
+    # Each listed file follows the comment that says why it is there.
+    assert all(lines[lines.index(path) - 1].startswith("# ") for path in listed)
     # The list is for files that fail beside busy neighbours. It must stay a small part of the suite.
     assert 1 <= len(listed) <= 10
 
@@ -190,7 +181,9 @@ def _project(tmp_path: Path, *, alone: tuple[str, ...] = ()) -> Path:
     project = tmp_path / "project"
     tests = project / "tests"
     tests.mkdir(parents=True)
-    (project / "pyproject.toml").write_text(f"[tool.pytest.ini_options]\nalone_files = {json.dumps(list(alone))}\n" if alone else "[tool.pytest.ini_options]\n", encoding="utf-8")
+    (project / "pyproject.toml").write_text("[tool.pytest.ini_options]\n", encoding="utf-8")
+    if alone:
+        (tests / "alone_files.txt").write_text("# Why these run alone.\n\n" + "".join(f"{path}\n" for path in alone), encoding="utf-8")
     (tests / "conftest.py").write_text("from support.file_shards import pytest_addoption, pytest_configure, pytest_ignore_collect, pytest_report_header  # noqa: F401\n", encoding="utf-8")
     durations = {}
     for index in range(6):

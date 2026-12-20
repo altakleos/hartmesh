@@ -52,8 +52,8 @@ test-blocking-io:
 # (tests/support/shard_workers.py). Each holds a fixed quarter of the shard's
 # files in path order, has its own PostgreSQL and Redis databases
 # (tests/support/worker_services.py), and writes its log and JUnit report to
-# TEST_OUTPUT. A fifth process then runs the shard's files that pyproject.toml
-# lists in alone_files. The unit-test workflow sets 4, for a runner's four
+# TEST_OUTPUT. A fifth process then runs the shard's files that
+# tests/alone_files.txt lists. The unit-test workflow sets 4, for a runner's four
 # cores; `make test` already runs four shards at once and always runs each as
 # one process.
 # Print the running case and dump stalled Python-thread stacks without ending

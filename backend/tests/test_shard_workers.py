@@ -34,7 +34,8 @@ def _project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, files: int = 8,
     tests = project / "tests"
     tests.mkdir(parents=True)
     (tmp_path / "seen").mkdir()
-    (project / "pyproject.toml").write_text(f"[tool.pytest.ini_options]\nalone_files = {json.dumps(list(alone))}\n", encoding="utf-8")
+    (project / "pyproject.toml").write_text("[tool.pytest.ini_options]\n", encoding="utf-8")
+    (tests / "alone_files.txt").write_text("".join(f"{path}\n" for path in alone), encoding="utf-8")
     (tests / "conftest.py").write_text("from support.file_shards import pytest_addoption, pytest_configure, pytest_ignore_collect, pytest_report_header  # noqa: F401\n", encoding="utf-8")
     for index in range(files):
         (tests / f"test_m{index}.py").write_text(CASE.format(outcome=index != failing), encoding="utf-8")
@@ -213,6 +214,8 @@ def test_a_stopped_launcher_ends_its_workers_and_prints_what_they_wrote(tmp_path
             assert launcher.poll() is None and time.monotonic() < deadline, "the workers never started their tests"
             time.sleep(0.05)
         pids = [int((tmp_path / "seen" / f"pid{index}").read_text(encoding="utf-8")) for index in (0, 1)]
+        # Asked twice, as a caller that follows an interrupt with a termination does.
+        launcher.send_signal(signal.SIGINT)
         launcher.send_signal(signal.SIGTERM)
         printed, _ = launcher.communicate(timeout=60)
     finally:

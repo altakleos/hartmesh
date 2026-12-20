@@ -96,14 +96,6 @@ markers = [
     "bundled_extension: behavior tests owned by a bundled extension example; excluded from the core shards and run by the bundled extension CI job",
     "benchmark: tests for offline benchmark scripts under backend/scripts/benchmark/; excluded from the core shards and run by the benchmark CI job",
 ]
-# Files a CI unit shard runs after its four processes, in a process of their own
-# (tests/support/file_shards.py). List a file only with the failure it shows
-# beside busy neighbours, and remove it when that is fixed.
-# - test_runtime_lifecycle_e2e.py: with the runner's cores busy, a /runs/stream
-#   handler whose client left can stay open past the test's 30 second limit.
-alone_files = [
-    "tests/test_runtime_lifecycle_e2e.py",
-]
 
 [tool.uv]
 index-url = "https://pypi.org/simple"

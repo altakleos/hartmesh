@@ -27,8 +27,9 @@ from pathlib import Path
 
 # pytest's exit code for a process that selected no test.
 NOTHING_SELECTED = 5
-# How long a process may take to end after it was asked to stop.
-STOP_GRACE = 20.0
+# How long a process may take to end after it was asked to stop. Short, so the
+# logs are still printed when a kill follows the request within ten seconds.
+STOP_GRACE = 5.0
 
 
 class Stopped(BaseException):
@@ -157,6 +158,9 @@ def run(shard: str, workers: int, output: Path, name: str, pytest_args: Sequence
 
 
 def _raise_stopped(_signal: int, _frame: object) -> None:
+    # A second request must not interrupt ending the processes and printing their logs.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
     raise Stopped
 
 

@@ -82,7 +82,7 @@ make test               # four offline workers; excludes bundled examples
 make test-bundled-extensions # optional example behavior, separate CI gate
 make test-live          # live tests (real APIs)
 make test-blocking-io   # all strict tests; CI: six duration-balanced shards
-make test-shard SPLITS=4 GROUP=2  # CI: SPLITS=16 TEST_WORKERS=4
+make test-shard SPLITS=4 GROUP=2  # CI adds TEST_WORKERS=4
 make test-shard-durations  # refresh baseline
 make lint               # ruff lint
 make format             # ruff format
