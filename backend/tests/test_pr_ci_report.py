@@ -129,6 +129,19 @@ def test_admission_cannot_inflate_success_or_hide_group_retries(report, capsys):
     assert "- Queue gate" not in result
 
 
+def test_the_queue_watcher_is_not_a_dependency_of_the_gate(report, capsys):
+    workflow = yaml.safe_load((ROOT / ".github/workflows/pr-gate.yml").read_text(encoding="utf-8"))
+    assert workflow["jobs"]["fail-fast"]["name"] in report.AGGREGATES
+    run = {"id": 1, "event": "merge_group", "run_attempt": 1, "conclusion": "success", "created_at": "2026-12-01T00:00:00+00:00", "updated_at": "2026-12-01T00:31:00+00:00"}
+    times = {"created_at": "2026-12-01T00:00:00+00:00", "conclusion": "success", "steps": []}
+    jobs = [
+        {"name": "lint / lint-backend", "started_at": "2026-12-01T00:03:00+00:00", "completed_at": "2026-12-01T00:30:00+00:00"} | times,
+        {"name": "Stop at the first failed job", "started_at": "2026-12-01T00:20:00+00:00", "completed_at": "2026-12-01T00:30:10+00:00"} | times,
+    ]
+    report.summarize([run], lambda endpoint: {"jobs": jobs, "total_count": 2}, "owner/repo")
+    assert "first-pass successes | 3.0 min" in capsys.readouterr().out
+
+
 def test_weekly_inventory_includes_both_events(report, monkeypatch):
     events = []
 

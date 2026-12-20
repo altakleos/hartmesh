@@ -391,11 +391,14 @@ optional broad local run need not delay publication; retain its ownership,
 report failures and drain owned work.
 
 Mark a PR ready for review to start checks. With the main merge queue
-active, **Queue gate** checks guidance, labels and applicable lint/build
-before admission. Choose **Merge when ready** to enter the queue. The
-integrated revision must then pass every applicable check. A green admission
-alone cannot merge. Without the queue the strict **PR gate** runs the same
-qualification on the up-to-date PR. Drafts produce neither required context.
+active, **Queue gate** checks guidance, labels and the backend lint before
+admission, in about a minute. The frontend lint, types and build take three
+more and report beside it as **Pull request lint**, which admission does not
+wait for. Choose **Merge when ready** to enter the queue. The integrated
+revision must then pass every applicable check, the frontend job included, and
+leaves the queue at its first failed job. A green admission alone cannot
+merge. Without the queue the strict **PR gate** runs the same qualification on
+the up-to-date PR. Drafts produce neither required context.
 
 The target branch's policy selects checks from the complete Git diff, including
 deletions and both sides of renames. Allowlisted docs require guidance and
@@ -408,8 +411,13 @@ Policy changes exercise every check. See the
 main result verification, weekly reporting and rollback.
 
 [Telegram test selection](docs/plans/2026-12-12-pr-merge-time.md#telegram-test-selection)
-can shorten the queued backend suite for unrelated frontend changes. Keep
-new authorization, SQL isolation, concurrency and recovery safeguards in
+can shorten the backend suite for a change made only of product UI source:
+six unit shards without the Telegram behaviour modules, and no strict I/O.
+Such a change also does not wait for the Compose lanes, which start the
+released UI image in the queue; Docker acceptance drives the change itself.
+A Telegram test module that reads the checkout outside `backend/` belongs in
+`REPOSITORY_READERS` of `scripts/telegram_ci.py`, which keeps it in that run.
+Keep new authorization, SQL isolation, concurrency and recovery safeguards in
 essential modules. All local tests and scheduled backend regression retain
 the complete matrix.
 
@@ -516,7 +524,8 @@ runner's, and your own `--junitxml` path.
 `cd backend && make test-shard SPLITS=64 GROUP=$((4*(n-1)+w))` is the short form for
 shard `n` process `w`: the same files in the same order, and with them any of that
 quarter's files that CI runs alone. A failure caused by an earlier file repeats. A
-failure caused by timing may not.
+failure caused by timing may not. The reduced run of a product UI change has six shards of
+other files: use the printed command, which carries the files it leaves out.
 
 The job log prints a line a minute naming the test each process is on, and each
 process's whole log once all are done. The logs and JUnit files are also uploaded. A

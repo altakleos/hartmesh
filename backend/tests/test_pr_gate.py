@@ -1,5 +1,8 @@
 import importlib.util
 import json
+import os
+import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -29,6 +32,193 @@ def test_docs_gate_requires_lint_and_rejects_unexpected_skips(gate):
             gate.check_results(lanes, {"example.yml"}, actual)
 
 
+def test_the_reduced_backend_run_requires_the_unit_tests_and_no_strict_io(gate):
+    lanes = dict.fromkeys(("backend", "compose", "frontend", "docker"), "true") | {"specialized": '["e2e-tests.yml"]', "backend_repository": "true"}
+    manifest = {"e2e-tests.yml", "windows.yml"}
+    expected = gate.expected_results(lanes, manifest)
+    assert expected["backend-unit-tests"] == expected["lint"] == expected["e2e-tests"] == "success"
+    assert expected["backend-blocking-io-tests"] == expected["windows"] == "skipped"
+    passed = {name: {"result": result} for name, result in expected.items()}
+    gate.check_results(lanes, manifest, passed)
+    # Strict I/O that ran anyway, or unit tests that did not, is not the plan the gate was given.
+    for job, result in (("backend-blocking-io-tests", "success"), ("backend-unit-tests", "skipped"), ("backend-unit-tests", "failure")):
+        with pytest.raises(ValueError):
+            gate.check_results(lanes, manifest, passed | {job: {"result": result}})
+    # Without the reduction, or with the repository variable off, strict I/O is required again.
+    for value in ("false", "", None):
+        full = gate.expected_results({key: item for key, item in (lanes | {"backend_repository": value}).items() if item is not None}, manifest)
+        assert full["backend-blocking-io-tests"] == "success"
+    for overrides in ({"backend_repository": "yes"}, {"backend_repository": "true", "backend": "false"}):
+        with pytest.raises(ValueError):
+            gate.expected_results(lanes | overrides, manifest)
+
+
+def test_a_product_ui_source_change_does_not_wait_for_compose_and_still_needs_docker_acceptance(gate):
+    outputs = yaml.safe_load((ROOT / ".github/workflows/pr-check-scope.yml").read_text(encoding="utf-8"))["jobs"]["scope"]["outputs"]
+    # The switch of the reduced backend run decides it. Without the switch, or without a
+    # plan, the value is the plan's own, and an empty one still selects Compose below.
+    assert outputs["compose"] == "${{ steps.plan.outputs.backend_repository == 'true' && vars.HARTMESH_BACKEND_REPOSITORY == 'v1' && 'false' || steps.plan.outputs.compose }}"
+    assert outputs["docker"] == "${{ steps.plan.outputs.docker }}"
+    jobs = yaml.safe_load((ROOT / ".github/workflows/pr-gate.yml").read_text(encoding="utf-8"))["jobs"]
+    assert jobs["compose-instances"]["if"] == "needs.scope.outputs.compose != 'false'"
+    assert jobs["docker-acceptance"]["if"] == "needs.scope.outputs.docker != 'false'"
+
+    lanes = {"backend": "true", "compose": "false", "frontend": "true", "docker": "true", "specialized": "[]", "backend_repository": "true"}
+    expected = gate.expected_results(lanes, set())
+    assert expected["compose-instances"] == "skipped"
+    assert expected["docker-acceptance"] == expected["storage-init-memory"] == expected["frontend-unit-tests"] == expected["backend-unit-tests"] == "success"
+    ran = {name: {"result": result} for name, result in expected.items()}
+    gate.check_results(lanes, set(), ran)
+    with pytest.raises(ValueError, match="docker-acceptance"):
+        gate.check_results(lanes, set(), ran | {"docker-acceptance": {"result": "skipped"}})
+
+
+def test_the_queued_compose_lanes_never_read_the_product_ui_source():
+    """Why a product UI source change may skip them: they start the released UI image."""
+    workflow = yaml.safe_load((ROOT / ".github/workflows/compose-instances.yml").read_text(encoding="utf-8"))
+    queued, dispatched = [], []
+    for job in workflow["jobs"].values():
+        for step in job.get("steps", []):
+            text = "\n".join(str(step.get(key) or "") for key in ("run", "with", "env", "uses"))
+            only_by_hand = str(step.get("if") or "").startswith("github.event_name == 'workflow_dispatch' && ")
+            (dispatched if only_by_hand else queued).append(text)
+    assert queued and any("frontend-hm" in text for text in dispatched)
+    # What every step gets: the settings of the workflow and its jobs.
+    queued += [str(scope.get("env")) for scope in (workflow, *workflow["jobs"].values())]
+    assert not [text for text in queued if "frontend-hm" in text or "frontend_hm" in text]
+    # The test files and scripts those steps run, and the helpers beside the tests, do not read it either.
+    modules = {name for text in queued for name in re.findall(r"tests/(test_compose_\w+\.py)", text)}
+    scripts = {name for text in queued for name in re.findall(r"docker/acceptance/(\w+\.py)", text)}
+    assert "test_compose_instance_acceptance.py" in modules and "provider.py" in scripts
+    tests = ROOT / "backend/tests"
+    for path in [*(tests / name for name in sorted(modules)), *sorted(tests.glob("_compose*.py")), *(ROOT / "docker/acceptance" / name for name in sorted(scripts))]:
+        assert not re.search(r"frontend[-_]hm", path.read_text(encoding="utf-8")), path.name
+    # The backend image they build takes named directories, not the whole checkout, and the bundle names the UI by digest.
+    dockerfile = (ROOT / "backend/Dockerfile").read_text(encoding="utf-8")
+    assert not re.search(r"frontend[-_]hm", dockerfile)
+    assert re.findall(r"^COPY (?!--from=)(\S+)", dockerfile, re.MULTILINE) == ["backend", "skills/public"]
+    bundle = (ROOT / "deploy/compose/compose.yaml").read_text(encoding="utf-8")
+    assert len(re.findall(r"image: ghcr\.io/[\w./-]+/hartmesh-frontend@sha256:[0-9a-f]{64}\n", bundle)) == 1
+    assert not re.search(r"^\s+build:", bundle, re.MULTILINE)
+
+
+def test_queue_admission_does_not_wait_for_the_frontend_job_and_the_queue_requires_it():
+    def workflow(name):
+        return yaml.load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+
+    lint = workflow("pr-gate.yml")["jobs"]["lint"]["with"]
+    assert lint["frontend_build"] == "${{ needs.scope.outputs.admission != 'true' }}"
+    assert "guidance" not in lint
+    # The same job formats, lints and type checks the product UI, unless the policy selects no frontend.
+    assert lint["frontend"] == "${{ needs.scope.outputs.frontend != 'false' }}"
+    called = workflow("lint-check.yml")
+    inputs = called["on"]["workflow_call"]["inputs"]
+    assert inputs["guidance"]["default"] == inputs["frontend_build"]["default"] == "true"
+    jobs = called["jobs"]
+    assert jobs["agent-guidance"]["if"] == jobs["label-declarations"]["if"] == "github.event_name == 'push' || inputs.guidance"
+    assert jobs["lint-backend"]["if"] == "github.event_name == 'push' || inputs.backend"
+    assert jobs["lint-frontend"]["if"] == "github.event_name == 'push' || inputs.frontend_build"
+    # The job admission leaves out still reports on the pull request, where no rule requires it.
+    beside = workflow("pr-lint.yml")
+    assert set(beside["on"]) == {"pull_request"} and beside["permissions"] == {"contents": "read"}
+    assert beside["jobs"].keys() == {"lint"}
+    assert beside["jobs"]["lint"]["uses"] == "./.github/workflows/lint-check.yml"
+    assert beside["jobs"]["lint"]["with"] == {"guidance": "false", "backend": "false"}
+    assert beside["name"] != workflow("pr-gate.yml")["name"]
+    assert beside["on"]["pull_request"]["types"] == ["opened", "synchronize", "reopened", "ready_for_review", "converted_to_draft"]
+    assert beside["jobs"]["lint"]["if"] == "github.event.pull_request.draft == false"
+    # A newer push ends this run and no other workflow's.
+    assert beside["concurrency"] == {"group": "pr-lint-${{ github.event.pull_request.number }}", "cancel-in-progress": "true"}
+
+
+def test_a_queue_entry_leaves_at_its_first_failed_job():
+    workflow = yaml.load((ROOT / ".github/workflows/pr-gate.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    watcher = workflow["jobs"]["fail-fast"]
+    # Pull request runs keep every result. Only the queue, which builds one entry at a time, stops early.
+    assert watcher["if"] == "github.event_name == 'merge_group'"
+    assert watcher["needs"] == "scope" and "uses" not in watcher
+    assert watcher["permissions"] == {"actions": "write"}
+    # A broken watcher must not cost main the reuse of a run whose gate passed.
+    assert watcher["continue-on-error"] == "true"
+    assert workflow["permissions"] == {"contents": "read", "packages": "read", "attestations": "read"}
+    assert "fail-fast" not in workflow["jobs"]["gate"]["needs"]
+    (step,) = watcher["steps"]
+    assert step["env"]["SELF"] == watcher["name"] and "uses" not in step
+    assert "actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" in step["run"]
+    assert 'gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"' in step["run"]
+    # The cancelled run fails the required check, which runs whatever happens to the others.
+    gate = workflow["jobs"]["gate"]
+    assert gate["if"].startswith("always() &&") and "contains(needs.*.result, 'cancelled')" in gate["steps"][0]["if"]
+    # The watcher knows the gate by its name in the queue.
+    assert f"'merge_group' || needs.scope.outputs.queue == 'true') && '{step['env']['GATE']}'" in gate["name"]
+
+
+def watch(tmp_path, looks, *, cancel=(0,)):
+    """Run the watcher's own script against scripted job lists. Returns the process, looks taken and cancel calls."""
+    workflow = yaml.load((ROOT / ".github/workflows/pr-gate.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    (step,) = workflow["jobs"]["fail-fast"]["steps"]
+    state = tmp_path / "state"
+    state.mkdir()
+    for index, rows in enumerate(looks, 1):
+        text = None if rows is None else "".join("\t".join(row) + "\n" for row in rows)
+        (state / f"look-{index}{'.fails' if text is None else ''}").write_text(text or "", encoding="utf-8")
+    (state / "cancel").write_text(" ".join(map(str, cancel)), encoding="utf-8")
+    fake = tmp_path / "bin/gh"
+    fake.parent.mkdir()
+    fake.write_text(
+        """#!/usr/bin/env bash
+count() { local n; n=$(cat "$STATE/$1" 2>/dev/null || echo 0); echo $((n + 1)) | tee "$STATE/$1"; }
+if [[ "$*" == *"/cancel"* ]]; then
+  n=$(count cancels); read -ra codes < "$STATE/cancel"; exit "${codes[n - 1]:-0}"
+fi
+n=$(count looks)
+[[ -e "$STATE/look-$n" ]] || exit 1
+cat "$STATE/look-$n"
+""",
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    env = {**os.environ, **step["env"], "PATH": f"{fake.parent}:{os.environ['PATH']}", "STATE": str(state), "INTERVAL": "0", "GITHUB_STEP_SUMMARY": str(tmp_path / "summary")}
+    env |= {"GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1"}
+    result = subprocess.run(["bash", "-e", "-c", step["run"]], env=env, capture_output=True, text=True, timeout=60, check=False)
+
+    def counted(name):
+        return int((state / name).read_text()) if (state / name).exists() else 0
+
+    return result, counted("looks"), counted("cancels")
+
+
+SELF = ("Stop at the first failed job", "in_progress", "")
+PASSED = ("lint / lint-backend", "completed", "success")
+RUNNING = ("backend-unit-tests / backend-unit-tests (1)", "in_progress", "")
+
+
+def test_the_watcher_ends_as_soon_as_the_gate_job_exists(tmp_path):
+    # The gate is created when every other job is done. A watcher that outlives the gate keeps
+    # the run open, and main then finds no completed run to reuse.
+    skipped = ("compose-instances", "completed", "skipped")
+    result, looks, cancels = watch(tmp_path, [[SELF, PASSED], [SELF, PASSED, skipped, RUNNING], [SELF, PASSED, ("Queue gate", "queued", "")], [SELF]])
+    assert (result.returncode, looks, cancels) == (0, 3, 0), result.stderr
+
+
+@pytest.mark.parametrize("conclusion", ["failure", "cancelled", "timed_out", "startup_failure"])
+def test_the_watcher_cancels_the_run_once_at_the_first_failed_job(tmp_path, conclusion):
+    result, looks, cancels = watch(tmp_path, [[SELF, PASSED, RUNNING], [SELF, RUNNING, ("docker-acceptance / x", "completed", conclusion)], [SELF]])
+    assert (result.returncode, looks, cancels) == (0, 2, 1), result.stderr
+    assert f"docker-acceptance / x ({conclusion})" in (tmp_path / "summary").read_text(encoding="utf-8")
+
+
+def test_the_watcher_tries_again_after_an_error_and_gives_up_when_errors_persist(tmp_path):
+    failed = [SELF, RUNNING, ("lint / lint-backend", "completed", "failure")]
+    (tmp_path / "a").mkdir()
+    result, looks, cancels = watch(tmp_path / "a", [None, failed, failed, [SELF]], cancel=(1, 0))
+    assert (result.returncode, looks, cancels) == (0, 3, 2), result.stderr
+    (tmp_path / "b").mkdir()
+    result, looks, cancels = watch(tmp_path / "b", [None] * 40)
+    # A watcher that cannot see the jobs must not hold a runner, or fail a run that passed.
+    assert (result.returncode, cancels) == (0, 0) and looks < 40
+
+
 def test_full_gate_rejects_missing_jobs_or_invalid_scope(gate):
     lanes = dict.fromkeys(("backend", "compose", "frontend", "docker"), "true") | {"specialized": '["*"]'}
     expected = gate.expected_results(lanes, {"windows.yml"})
@@ -50,11 +240,11 @@ def test_gate_accounts_for_every_selected_workflow(gate):
     assert "github.event_name == 'merge_group' || needs.scope.outputs.queue == 'true'" in final["name"]
     assert "&& 'Queue gate' || 'PR gate'" in final["name"]
     assert "needs.scope.outputs.lint_backend" in jobs["lint"]["with"]["backend"]
-    assert "needs.scope.outputs.lint_frontend" in jobs["lint"]["with"]["frontend"]
     assert final["if"].startswith("always() &&")
     assert "needs.scope.result != 'success'" in final["steps"][0]["if"]
     assert 'git show "$BASE_SHA:scripts/check_pr_results.py"' in final["steps"][-1]["run"]
-    assert set(final["needs"]) == jobs.keys() - {"gate"}
+    # The watcher can only cancel the run. The gate does not wait for it.
+    assert set(final["needs"]) == jobs.keys() - {"gate", "fail-fast"}
     lanes = dict.fromkeys(("backend", "compose", "frontend", "docker"), "true") | {"specialized": '["*"]'}
     assert gate.expected_results(lanes, set(manifest)).keys() == set(final["needs"])
     for name in manifest:

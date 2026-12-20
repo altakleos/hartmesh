@@ -8,10 +8,19 @@ on:
       telegram_essential:
         type: boolean
         default: false
+      # A product UI source change: six shards without the Telegram behaviour
+      # modules. Only the trusted base policy can ask for it.
+      repository_only:
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       telegram_pilot:
         description: Run the essential Telegram subset for comparison only
+        type: boolean
+        default: false
+      repository_only:
+        description: Run six shards without the Telegram behaviour modules, for comparison only
         type: boolean
         default: false
 
@@ -76,7 +85,9 @@ jobs:
       # without cancelling its peers.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        # The plan leaves out the files a run ignores, so six shards of the
+        # reduced selection weigh about what sixteen of the whole suite do.
+        shard: ${{ fromJSON(inputs.repository_only && '[1, 2, 3, 4, 5, 6]' || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]') }}
 
     services:
       postgres:
@@ -129,14 +140,25 @@ jobs:
       - name: Select essential Telegram coverage
         id: telegram
         if: >-
+          !inputs.repository_only && (
           (github.event_name == 'merge_group' && inputs.telegram_essential) ||
-          (github.event_name == 'workflow_dispatch' && inputs.telegram_pilot)
+          (github.event_name == 'workflow_dispatch' && inputs.telegram_pilot))
         run: |
           options=$(python3 -I scripts/telegram_ci.py --options)
           echo "options=$options" >> "$GITHUB_OUTPUT"
           if [[ -n "$options" ]]; then
             echo 'Essential Telegram coverage. All other backend tests remain selected.' >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      # A failed selection fails the job: it never falls back to an empty one.
+      - name: Select the backend tests that read the repository
+        id: repository
+        if: inputs.repository_only
+        run: |
+          options=$(python3 -I scripts/telegram_ci.py --options repository)
+          [[ -n "$options" ]]
+          echo "options=$options" >> "$GITHUB_OUTPUT"
+          echo 'Telegram behaviour modules left out. All other backend unit tests remain selected.' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run unit tests of backend (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
         working-directory: backend
@@ -147,7 +169,7 @@ jobs:
           # exercised in CI.
           DEERFLOW_TEST_WORKFLOW_POSTGRES: ${{ env.TEST_POSTGRES_URI }}
           DEDUPE_TEST_POSTGRES_URL: ${{ env.TEST_POSTGRES_URI }}
-          PYTEST_ADDOPTS: ${{ steps.telegram.outputs.options }}
+          PYTEST_ADDOPTS: ${{ steps.telegram.outputs.options }}${{ steps.repository.outputs.options }}
         # Four pytest processes, one per runner core, then one for the files
         # that run alone. Each writes its own log and JUnit report to
         # backend/test-results as backend-unit-shard-N-W, the last as

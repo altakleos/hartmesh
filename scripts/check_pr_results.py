@@ -19,6 +19,15 @@ def expected_results(scope, manifest):
             raise ValueError(f"Missing or invalid scope for {key}")
         for job in jobs:
             expected[job] = "success" if scope[key] == "true" else "skipped"
+    # A change with no backend path runs the unit tests that can read the
+    # repository. Strict I/O has none, so it is not selected.
+    repository = scope.get("backend_repository") or "false"
+    if repository not in {"true", "false"}:
+        raise ValueError("Invalid scope for backend_repository")
+    if repository == "true":
+        if scope["backend"] != "true":
+            raise ValueError("backend_repository requires the backend unit tests")
+        expected["backend-blocking-io-tests"] = "skipped"
     selected = json.loads(scope["specialized"])
     if not isinstance(selected, list) or not all(
         isinstance(name, str) for name in selected

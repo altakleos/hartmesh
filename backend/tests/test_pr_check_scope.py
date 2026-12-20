@@ -328,7 +328,10 @@ def test_more_ui_paths_remain_observation_only(repo, tmp_path, source, lane):
     head = commit(repo)
     required = classify(repo, base, head)
     assert all(required[c] for c in COMPONENTS)
-    assert workflow_outputs(repo, tmp_path, event="pull_request", base=base, head=head) == {**required, "preview": lane}
+    # Omitting every backend check is still only observed. The required plan
+    # can ask for the backend tests that read the repository.
+    assert required.pop("repository_only") is True
+    assert workflow_outputs(repo, tmp_path, event="pull_request", base=base, head=head) == {**required, "backend_repository": True, "preview": lane}
 
 
 def test_group_after_failed_predecessor_uses_rebuilt_commit(repo, tmp_path):
@@ -351,7 +354,8 @@ def test_only_pull_requests_can_use_queue_admission(repo, tmp_path, event):
     head = commit(repo)
     actual = workflow_outputs(repo, tmp_path, event=event, base=base, head=head, queue="true")
     if event == "pull_request":
-        assert actual == {**dict.fromkeys(COMPONENTS, False), "specialized": [], "admission": "true", "lint_backend": True, "lint_frontend": True}
+        # Admission waits for the backend lint. The frontend job reports beside it.
+        assert actual == {**dict.fromkeys(COMPONENTS, False), "specialized": [], "admission": "true", "lint_backend": True}
     else:
         assert actual == {**dict.fromkeys(COMPONENTS, True), "specialized": ["replay-e2e.yml"]}
 
@@ -404,9 +408,34 @@ def test_only_the_integrated_unrelated_frontend_delta_can_reduce_telegram(repo, 
     head = commit(repo)
     actual = workflow_outputs(repo, tmp_path, event="merge_group", base=base, head=head)
     assert actual.pop("telegram_essential") is True
+    assert actual.pop("backend_repository") is True
     assert actual == {**dict.fromkeys(COMPONENTS, True), "specialized": ["e2e-tests.yml", "replay-e2e.yml"], "preview": "integration"}
-    assert "telegram_essential" not in workflow_outputs(repo, tmp_path, event="pull_request", base=base, head=head)
-    assert "telegram_essential" not in workflow_outputs(repo, tmp_path, event="merge_group", base=base, head=head, checkout="failure")
+    requested = workflow_outputs(repo, tmp_path, event="pull_request", base=base, head=head)
+    assert "telegram_essential" not in requested
+    # The backend tests that read the repository are the same for a pull request
+    # and its queue entry, and the main-branch reuse check plans without an event.
+    assert requested["backend_repository"] is True
+    assert classify(repo, base, head) == {**dict.fromkeys(COMPONENTS, True), "specialized": ["e2e-tests.yml", "replay-e2e.yml"], "repository_only": True}
+    unchecked = workflow_outputs(repo, tmp_path, event="merge_group", base=base, head=head, checkout="failure")
+    assert "telegram_essential" not in unchecked and "backend_repository" not in unchecked
+
+
+@pytest.mark.parametrize("value", ['"true"', "1", "null", "[]"])
+def test_a_selection_the_workflow_cannot_read_runs_every_check(repo, tmp_path, value):
+    plan = '{"backend":true,"frontend":true,"compose":true,"docker":true,"specialized":["e2e-tests.yml"],"repository_only":' + value + "}"
+    write(repo, "scripts/pr_check_scope.py", f"print({plan!r})\n")
+    base = commit(repo)
+    write(repo, "frontend-hm/src/components/workspace/instances/execution-notice.tsx")
+    assert workflow_outputs(repo, tmp_path, event="merge_group", base=base, head=commit(repo)) == FULL
+
+
+def test_a_plan_without_backend_tests_cannot_ask_for_the_reduced_backend_run(repo, tmp_path):
+    plan = '{"backend":false,"frontend":true,"compose":true,"docker":true,"specialized":["e2e-tests.yml"],"repository_only":true}'
+    write(repo, "scripts/pr_check_scope.py", f"print({plan!r})\n")
+    base = commit(repo)
+    write(repo, "frontend-hm/src/components/workspace/instances/execution-notice.tsx")
+    actual = workflow_outputs(repo, tmp_path, event="merge_group", base=base, head=commit(repo))
+    assert actual == {"backend": False, "frontend": True, "compose": True, "docker": True, "specialized": ["e2e-tests.yml"]}
 
 
 @pytest.mark.parametrize(
@@ -435,7 +464,7 @@ def test_mixed_or_sensitive_changes_keep_all_telegram_tests(repo, tmp_path, path
     (repo / path).unlink()
     write(repo, "frontend-hm/src/components/workspace/messages/new.tsx")
     actual = workflow_outputs(repo, tmp_path, event="merge_group", base=base, head=commit(repo))
-    assert actual["backend"] is True and "telegram_essential" not in actual
+    assert actual["backend"] is True and "telegram_essential" not in actual and "backend_repository" not in actual
 
 
 @pytest.mark.parametrize("path", ["frontend-hm/tests/e2e/telegram-bots.spec.ts", "frontend-hm/src/core/i18n/locales/en-US.ts"])
@@ -444,7 +473,7 @@ def test_even_otherwise_narrow_paths_run_backend_for_direct_telegram_changes(rep
     base = commit(repo)
     write(repo, path, "const labels = {};\n")
     result = classify(repo, base, commit(repo))
-    assert result["backend"] and "telegram_essential" not in result
+    assert result["backend"] and "telegram_essential" not in result and "repository_only" not in result
 
 
 @pytest.mark.parametrize(
@@ -462,7 +491,7 @@ def test_shared_integrations_and_sensitive_paths_stay_full(repo, tmp_path, path,
     base = commit(repo)
     write(repo, path, header + "\n label: 'new'\n")
     actual = workflow_outputs(repo, tmp_path, event="merge_group", base=base, head=commit(repo))
-    assert actual["backend"] is True and "telegram_essential" not in actual
+    assert actual["backend"] is True and "telegram_essential" not in actual and "backend_repository" not in actual
 
 
 def test_unrelated_changes_with_frontend_guidance_are_eligible_but_a_later_backend_change_is_not(repo, tmp_path):
@@ -471,6 +500,8 @@ def test_unrelated_changes_with_frontend_guidance_are_eligible_but_a_later_backe
     base = commit(repo)
     write(repo, "frontend-hm/src/AGENTS.md", "See /telegram/ for the bot UI.\nAnother rule.\n")
     write(repo, "frontend-hm/src/components/workspace/scheduled-task-notices.tsx")
-    assert workflow_outputs(repo, tmp_path, event="merge_group", base=base, head=commit(repo))["telegram_essential"] is True
+    eligible = workflow_outputs(repo, tmp_path, event="merge_group", base=base, head=commit(repo))
+    assert eligible["telegram_essential"] is True and eligible["backend_repository"] is True
     write(repo, "backend/app/gateway/middleware.py")
-    assert "telegram_essential" not in workflow_outputs(repo, tmp_path, event="merge_group", base=base, head=commit(repo))
+    mixed = workflow_outputs(repo, tmp_path, event="merge_group", base=base, head=commit(repo))
+    assert "telegram_essential" not in mixed and "backend_repository" not in mixed

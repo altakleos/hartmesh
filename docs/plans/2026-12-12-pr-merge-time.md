@@ -67,8 +67,9 @@ a successful first attempt from this repository. Compare both parents in
 order and the Git tree with the temporary merge revision. Recompute scope,
 verify the called revisions and check every applicable job being reused,
 including collection, all 16 unit shards and six strict I/O shards when
-backend is selected. A queue admission cannot prove integration. Logs and
-artifacts cannot supply this proof.
+backend is selected, or collection and the six unit shards of the
+[reduced backend run](#telegram-test-selection). A queue admission cannot
+prove integration. Logs and artifacts cannot supply this proof.
 
 A read-only replay qualified eight of twelve merges through #758. Missing
 evidence, retries, forced or direct pushes, different trees, changed scripts
@@ -114,8 +115,13 @@ See [GitHub's merge queue semantics](https://docs.github.com/en/repositories/con
    ```
 
 3. Follow the queue entry to its **Pull request checks** run. The event is
-   `merge_group`. A failed candidate leaves the queue. Inspect that run,
-   resolve the failure and renew review for any changed head before requeueing.
+   `merge_group`. A failed candidate leaves the queue at its first failed
+   job: **Stop at the first failed job** cancels the rest of the run, so the
+   other jobs show as cancelled and only the one it names needs reading.
+   That job holds one runner while the others run, and ends when the gate
+   job appears.
+   Inspect that run, resolve the failure and renew review for any changed
+   head before requeueing.
 4. After merge, inspect **Main checks and backend regression** for that commit.
    Its evidence job links the integrated run when verification succeeds.
    An independent **Compose instances** run is expected.
@@ -126,6 +132,15 @@ classifies the combined delta from its own event base and runs the required
 suites. Validate the checkout SHA and base ancestry. A failed predecessor
 requires a new candidate. Never use an admission as a group result.
 Measure admission latency separately in the weekly report.
+
+Admission runs scope, guidance, labels and the backend lint. In the 40 most
+recent admission runs before this change the median run took 4.3 minutes. The
+frontend lint, types and build job took 2.3 to 4.0 of them in 39 runs, and in
+38 runs no other job took more than half a minute. That job now reports as
+**Pull request lint** beside admission and stays required on the integrated
+revision. A frontend lint failure therefore reaches
+the queue instead of stopping at admission, where the first failed job ends
+the entry.
 
 ### Roll back if qualification fails
 
@@ -145,9 +160,39 @@ Reassess capacity after measuring the reduced workload.
 ## Telegram test selection
 
 The base policy can recommend essential Telegram coverage on the **integrated
-merge group** when a frontend change still needs backend checks. It never
-reduces strict I/O, browser, Compose or any non-Telegram suite. Existing
+merge group** when a frontend change still needs backend checks. That choice
+leaves strict I/O, browser, Compose and every non-Telegram suite whole. Existing
 qualified UI and docs paths still have their own separate selection rules.
+
+For the same changes the base policy can also select the **reduced backend
+run**, on the pull request and the merge group alike. A change made only of
+product UI source reaches a backend test only when the test reads the checkout
+outside `backend/`. The run therefore keeps every non-Telegram unit test and
+the four Telegram modules that look there themselves, on six shards, and leaves
+out the other Telegram modules and the strict I/O suite, none of whose tests
+reads `frontend-hm`. The Telegram modules were 14,350 of 20,831 recorded
+seconds in the run cited below. `backend/tests/test_telegram_ci.py` fails
+when a Telegram module that reads the checkout is missing from
+`REPOSITORY_READERS`, or when a strict I/O test starts reading `frontend-hm`.
+
+The same changes do not wait for the Compose lanes. In a merge group those
+lanes start the bundle with the released UI image that
+`deploy/compose/compose.yaml` names by digest; only a manual run builds the
+UI from the commit. For a change of product UI source they therefore run the
+same backend and the same UI as the entry before it, for about 28 minutes.
+Production Docker acceptance builds both images from the commit and drives
+them in a browser, and stays, as do backend lint, the browser suites and
+every other selected check. Compose still starts on `main` after each merge,
+where a newer merge cancels an unfinished run.
+`backend/tests/test_pr_gate.py` fails when a Compose step that runs in the
+queue, a test file it runs, or the backend image starts reading
+`frontend-hm`.
+
+Set the repository variable `HARTMESH_BACKEND_REPOSITORY` to `v1` to switch
+both on, and remove it to give those changes every backend test and the
+Compose lanes again. Main accepts either set of backend jobs as proof of
+such a merge. To compare on one revision, run **Unit Tests** with
+`repository_only=true`.
 
 - **Essential** keeps all modules by default. Examples include account binding
   and erasure, route and grant changes, migrations, competing writers, delivery

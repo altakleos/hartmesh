@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import functools
+import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -253,10 +255,21 @@ def test_ci_unit_test_workflow_runs_duration_aware_shards() -> None:
     job = workflow["jobs"]["backend-unit-tests"]
     matrix = job["strategy"]["matrix"]
     assert set(matrix) == {"shard"}
-    shards = matrix["shard"]
+    # A product UI source change runs fewer shards of fewer files. Every other caller runs the whole suite.
+    lists = re.fullmatch(r"\$\{\{ fromJSON\(inputs\.repository_only && '(\[[0-9, ]+\])' \|\| '(\[[0-9, ]+\])'\) \}\}", matrix["shard"])
+    assert lists, matrix["shard"]
+    reduced, shards = (json.loads(text) for text in lists.groups())
     count = len(shards)
     assert count >= 2 and all(type(shard) is int for shard in shards)
     assert sorted(shards) == list(range(1, count + 1))
+    assert 2 <= len(reduced) < count and reduced == list(range(1, len(reduced) + 1))
+    for trigger in ("workflow_call", "workflow_dispatch"):
+        assert workflow[True][trigger]["inputs"]["repository_only"]["default"] is False
+    # The reduced selection is made once per job by the reviewed script, and a job that cannot make it fails.
+    selection = next(step for step in job["steps"] if step.get("id") == "repository")
+    assert selection["if"] == "inputs.repository_only"
+    assert "python3 -I scripts/telegram_ci.py --options repository" in selection["run"] and '[[ -n "$options" ]]' in selection["run"]
+    assert "!inputs.repository_only" in next(step for step in job["steps"] if step.get("id") == "telegram")["if"]
 
     # Validate complete group coverage and the caller together, so changing
     # parallelism cannot silently omit groups or retain an old split count.
@@ -280,7 +293,7 @@ def test_ci_unit_test_workflow_runs_duration_aware_shards() -> None:
     assert f"--file-shard 2/{count}" in single and "shard_workers" not in single
     # Every worker writes its own report, and the job hands all of them on.
     env = next(step["env"] for step in job["steps"] if step.get("run", "").startswith("make test-shard"))
-    assert "--junitxml" not in env.get("PYTEST_ADDOPTS", "")
+    assert env["PYTEST_ADDOPTS"] == "${{ steps.telegram.outputs.options }}${{ steps.repository.outputs.options }}"
     upload = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/upload-artifact"))
     assert upload["with"]["path"] == "backend/test-results/backend-unit-shard-${{ matrix.shard }}-*"
 

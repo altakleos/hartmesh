@@ -11,12 +11,22 @@ on:
       frontend:
         type: boolean
         default: true
+      # Queue admission leaves the three-minute frontend job to "Pull request
+      # lint", which runs beside it and holds nothing. The queue run requires
+      # every job here on the integrated revision.
+      guidance:
+        type: boolean
+        default: true
+      frontend_build:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 jobs:
   agent-guidance:
+    if: github.event_name == 'push' || inputs.guidance
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -45,6 +55,7 @@ jobs:
           --github-annotations
 
   label-declarations:
+    if: github.event_name == 'push' || inputs.guidance
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -88,6 +99,7 @@ jobs:
         run: make lint
 
   lint-frontend:
+    if: github.event_name == 'push' || inputs.frontend_build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6

@@ -1,0 +1,25 @@
+name: Pull request lint
+
+# The frontend lint, build and hydration check for a pull request. Queue
+# admission does not wait for this run, and no rule requires it. The queue run
+# requires the same job on the integrated revision.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+
+concurrency:
+  group: pr-lint-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    if: github.event.pull_request.draft == false
+    uses: ./.github/workflows/lint-check.yml
+    with:
+      # Admission already ran guidance, labels and the backend lint.
+      guidance: false
+      backend: false

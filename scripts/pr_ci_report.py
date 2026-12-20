@@ -30,6 +30,8 @@ OMITTED = {
 AGGREGATES = {
     "PR gate",
     "Queue gate",
+    # Watches the queue run and proves nothing itself.
+    "Stop at the first failed job",
     "compose-instances / Compose acceptance result",
     "backend-blocking-io-tests / backend-blocking-io",
 }
@@ -116,7 +118,8 @@ def summarize(runs, api, repository):
                 work = [
                     j
                     for j in jobs
-                    if j["name"] not in {"PR gate", "Queue gate"}
+                    if j["name"]
+                    not in {"PR gate", "Queue gate", "Stop at the first failed job"}
                     and j["conclusion"] == "success"
                 ]
                 if work:

@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from collections import Counter
 
 # Pin the actual job names, including every matrix entry. A new shard or a
@@ -16,6 +17,13 @@ BACKEND = {
     "backend-blocking-io-tests": [
         "backend-blocking-io",
         *(f"backend-blocking-io ({n})" for n in range(1, 7)),
+    ],
+}
+# A product UI source change: six unit shards and no strict I/O suite.
+REPOSITORY = {
+    "backend-unit-tests": [
+        "default-install-collection",
+        *(f"backend-unit-tests ({n})" for n in range(1, 7)),
     ],
 }
 DOCKER = {
@@ -46,12 +54,12 @@ SPECIALIZED = {
 RUNS = "actions/workflows/pr-gate.yml/runs"
 
 
-def selected_jobs(scope):
+def selected_jobs(scope, reduced=False):
     lint = ["agent-guidance", "label-declarations"]
     selected = {"scope": ["Classify PR paths"], "lint": lint}
     if scope["backend"]:
         lint.append("lint-backend")
-        selected.update(BACKEND)
+        selected.update(REPOSITORY if reduced else BACKEND)
     if scope["frontend"]:
         lint.append("lint-frontend")
         selected["frontend-unit-tests"] = ["frontend-unit-tests"]
@@ -61,6 +69,19 @@ def selected_jobs(scope):
         if scope["specialized"] == ["*"] or workflow + ".yml" in scope["specialized"]:
             selected[workflow] = jobs
     return selected
+
+
+def selections(scope):
+    """Every complete set of jobs for this scope.
+
+    The repository variable chooses between the reduced backend run and every
+    backend test for a product UI source change, so a queue run with either
+    set tested the merge.
+    """
+    full = selected_jobs(scope)
+    if scope["backend"] and scope.get("repository_only") is True:
+        return [selected_jobs(scope, reduced=True), full]
+    return [full]
 
 
 def candidate(api, head, number):
@@ -84,6 +105,20 @@ def candidate(api, head, number):
     return None
 
 
+def closed(run, api):
+    """The run once it has closed, or as last seen after a minute and a half.
+
+    The queue merges when the gate job passes. The run closes after its last
+    job, some seconds later, and has no conclusion until then.
+    """
+    for _ in range(9):
+        if run["status"] == "completed":
+            break
+        time.sleep(10)
+        run = api(f"actions/runs/{run['id']}")
+    return run
+
+
 def verified_run(*, repository, before, after, parents, tree, scope, api):
     """Only a merged PR and a complete first attempt on the same tree qualify."""
     if len(parents) != 2 or parents[0] != before:
@@ -105,7 +140,10 @@ def verified_run(*, repository, before, after, parents, tree, scope, api):
     match = candidate(api, head, pull["number"])
     if not match:
         return None
-    run, event, run_head, ref, gate = match
+    run, *rest = match
+    run = closed(run, api)
+    match = (run, *rest)
+    event, run_head, ref, gate = rest
     if not (
         run["event"] == event
         and run["path"] == ".github/workflows/pr-gate.yml"
@@ -117,9 +155,16 @@ def verified_run(*, repository, before, after, parents, tree, scope, api):
         and type(run["id"]) is int
     ):
         return None
+    for selected in selections(scope):
+        if complete_run(repository, parents, tree, api, match, selected):
+            return run["id"]
+    return None
 
+
+def complete_run(repository, parents, tree, api, match, selected):
+    """Every selected job ran once on the merged tree and passed."""
+    run, event, run_head, ref, gate = match
     # All selected jobs must use the same temporary revision as the scope.
-    selected = selected_jobs(scope)
     paths = {"scope": "pr-check-scope", "lint": "lint-check"}
     sha = None
     for key in selected:
