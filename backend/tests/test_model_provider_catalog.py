@@ -1,6 +1,5 @@
 """Provider data must preserve the existing saved and bundled model calls."""
 
-import ast
 import json
 from pathlib import Path
 
@@ -8,7 +7,6 @@ import httpx
 import pytest
 import yaml
 
-from deerflow.config import managed_model_providers as presets
 from deerflow.config.model_provider_catalog import ENTRY_FIELDS, classify, load_providers
 
 PROFILE = Path(__file__).resolve().parents[2] / "deploy/compose"
@@ -16,36 +14,13 @@ EXAMPLE = PROFILE / "examples/product"
 FILES = PROFILE / "providers/models"
 
 
-# Where a carried entry is right and the older table, which a key saved under
-# "Provider keys" is still called through, is not. Any other difference fails.
-TABLE_EXCEPTIONS = {
-    # DeepSeek serves one model under both names, and it sees pictures.
-    ("deepseek", "deepseek-flash"): {"supports_vision": True},
-    ("deepseek", "deepseek-v4-flash"): {"supports_vision": True},
-}
-
-
-def test_all_preset_settings():
+def test_the_bundled_entries_load_unverified():
+    # What a saved model is called with from these entries is pinned case by
+    # case in test_saved_model_requests; what an earlier release knew beyond
+    # them, in test_saved_model_kinds.
     catalog = load_providers(None)
     assert not catalog.problems
     assert all(not p.verified for p in catalog.providers.values())
-    ids = {"unlisted"}
-    for node in ast.walk(ast.parse(Path(presets.__file__).read_text(encoding="utf-8"))):
-        if isinstance(node, ast.Compare) and isinstance(node.left, ast.Name) and node.left.id == "model":
-            rhs = node.comparators[0]
-            values = getattr(presets, rhs.id) if isinstance(rhs, ast.Name) else ast.literal_eval(rhs)
-            ids.update([values] if isinstance(values, str) else values)
-    used = set()
-    for old in presets.PROVIDERS:
-        if old.endpoint:
-            p = catalog.providers[old.id]
-            for model in ids:
-                expected = presets.resolve_preset_model(old.id, model, "demo")
-                if (old.id, model) in TABLE_EXCEPTIONS:
-                    expected = {**expected, **TABLE_EXCEPTIONS[old.id, model]}
-                    used.add((old.id, model))
-                assert p.settings(model, "demo") == expected, (old.id, model)
-    assert used == set(TABLE_EXCEPTIONS)
     assert "openai-compatible" not in catalog.providers
 
 

@@ -20,9 +20,12 @@ from langchain_core.messages.ai import UsageMetadata, add_usage, subtract_usage
 from langchain_core.outputs import ChatGenerationChunk, ChatResult
 from langchain_deepseek import ChatDeepSeek
 
-from deerflow.config.managed_model_providers import MOONSHOT_K31_MODELS
 from deerflow.models.assistant_payload_replay import restore_assistant_payloads, restore_reasoning_content
 from deerflow.models.openai_response import OpenAIEmptyChoicesMixin
+
+# Kimi K3.1 models, which supply their own sampling and take no thinking switch
+# at the address of a model provider whose entry lists them.
+MOONSHOT_K31_MODELS = frozenset({"kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"})
 
 
 class _StreamUsage:
@@ -51,14 +54,21 @@ _active_stream_usage: ContextVar[_StreamUsage | None] = ContextVar("deepseek_str
 
 
 def _is_moonshot_k31_request(api_base: str | None, payload: dict[str, Any]) -> bool:
-    """Match the official endpoint and model that the SDK will actually send."""
+    """Match the official endpoint and model that the SDK will actually send.
+
+    The endpoint is the address of the bundled entry (``model_providers/``)
+    that lists the model; the client has no configuration to read a pack's from.
+    """
     extra_body = payload.get("extra_body")
     model = extra_body.get("model", payload.get("model")) if isinstance(extra_body, Mapping) else payload.get("model")
     if not isinstance(model, str) or model not in MOONSHOT_K31_MODELS:
         return False
+    # Imported here: the catalogue reads the service pack, whose package imports the models.
+    from deerflow.config.model_provider_catalog import addresses_of, origin
+
     try:
-        endpoint = urlsplit(api_base or "")
-        return endpoint.scheme == "https" and endpoint.hostname == "api.moonshot.cn" and endpoint.port in (None, 443) and endpoint.path.rstrip("/") == "/v1"
+        path = urlsplit(api_base or "").path.rstrip("/")
+        return any(origin(api_base or "") == origin(address) and path == urlsplit(address).path.rstrip("/") for address in addresses_of(model))
     except ValueError:
         return False
 

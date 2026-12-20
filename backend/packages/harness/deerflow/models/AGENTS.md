@@ -259,20 +259,22 @@ returned AppConfig: runtime-scoped and explicitly injected configurations remain
 authoritative. `_managed_model_names` is private source metadata, not provider kwargs.
 Direct `AppConfig.from_file()` continues to read only operator configuration.
 
-`config/managed_model_providers.py` is the sole registry for provider IDs, labels,
-endpoints, protocols, authentication parameter mappings, adapters and request
-defaults. Capability rules match exact verified model IDs; unknown preset IDs
-have an unsupported-thinking contract, no vision and no inferred context window. Verified DeepSeek presets declare an effort vocabulary of `low`/`medium`/`high`/`max`/`xhigh` (default `low`) and alias the generic `minimal` preset onto `low`, so a saved per-agent `minimal` default serializes as a value the official endpoint accepts (issue #4514).
+A saved model's provider label, address, adapter, key field, listing and
+defaults come from its entry in `config/model_providers/`; `config/saved_model_kinds.json`
+adds what the saving release knew (the offered kinds, exact model IDs, fields
+never sent, the check's forced tool). Any other ID, one an entry learned later
+included, has an unsupported-thinking contract, no vision and no inferred context window. Verified DeepSeek presets declare an effort vocabulary of `low`/`medium`/`high`/`max`/`xhigh` (default `low`) and alias the generic `minimal` preset onto `low`, so a saved per-agent `minimal` default serializes as a value the official endpoint accepts (issue #4514).
 Preset drafts cannot supply endpoints or adapter paths. Legacy custom
-`openai-compatible` records retain endpoint-based official DeepSeek detection;
+`openai-compatible` records retain endpoint-based official DeepSeek detection
+(the data's `own_addresses`);
 never infer that adapter from a model-name substring. Reads do not migrate the
 catalog. New names are allocated under the existing catalog lock with bounded
 ASCII slugs and random suffixes; edits preserve names and references.
 
 Moonshot's two exact K3.1 Pro IDs use required thinking, `dialect=none`, preserved
 history and native `low/high/max` effort (default `max`, no aliases). The shared
-DeepSeek adapter gates final request normalization on the official Moonshot
-endpoint and effective request model, including an `extra_body.model` override.
+DeepSeek adapter gates final request normalization on the address of the
+release's entry that lists the effective request model, including an `extra_body.model` override.
 Omit the unsupported `thinking` switch and fixed sampling keys at both payload
 levels without mutating caller mappings; the SDK merges `extra_body` last.
 Keep K2.5, unknown IDs and other endpoints unchanged. Offline SDK coverage:

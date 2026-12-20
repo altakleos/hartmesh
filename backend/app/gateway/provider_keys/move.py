@@ -67,6 +67,7 @@ from app.gateway.provider_keys.profile import ProfileRenderer
 from app.gateway.provider_keys.service import CONFIG_PATH_ENV, ProviderKeyService, setting_rows
 from deerflow.config import company_keys
 from deerflow.config.managed_models import ManagedModelStore
+from deerflow.config.saved_model_kinds import ADDRESS
 from deerflow.persistence.company_models import CompanyModelEvent, CompanyModelKey, CompanyMovedModel
 from deerflow.persistence.provider_keys import ProviderKeyRepository, ProviderKeyRow
 
@@ -205,7 +206,7 @@ def dropped(model) -> bool:
     The move writes nothing for it and takes it out with the file. A
     disabled ``openai-compatible`` model moves, with its off mark.
     """
-    return not model.enabled and model.provider != "openai-compatible" and not (model.api_key and model.api_key.get_secret_value())
+    return not model.enabled and model.provider != ADDRESS and not (model.api_key and model.api_key.get_secret_value())
 
 
 def _saved_models(store: ManagedModelStore, catalog: Mapping[str, Any]) -> tuple[list[_Moving], set[tuple[str, str | None]] | None]:
@@ -235,7 +236,7 @@ def _saved_models(store: ManagedModelStore, catalog: Mapping[str, Any]) -> tuple
         named: dict[str, Any] = {"id": model.model, "name": model.name, "entry": entry, "place": place}
         if not model.enabled:
             named["off"] = True
-        if model.provider == "openai-compatible":
+        if model.provider == ADDRESS:
             provider_id = None
             try:
                 where = address(model.base_url)

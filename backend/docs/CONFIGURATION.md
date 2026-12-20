@@ -372,8 +372,12 @@ are restricted to request effort parameters (`reasoning_effort`,
 `extra_body.reasoning_effort`, `output_config.effort`, `effort`); they cannot address
 SDK credentials, endpoints or adapter fields. Operator YAML contracts are unchanged.
 
-Provider routing has one backend owner,
-`packages/harness/deerflow/config/managed_model_providers.py`. The admin-only
+Provider routing is data: each model provider's bundled entry in
+`packages/harness/deerflow/config/model_providers/`, and
+`packages/harness/deerflow/config/saved_model_kinds.json` for what the release
+that saved a model knew beyond those entries. A saved model gets its entry's
+request for its model ID only if `saved_model_kinds.json` lists that ID for its
+kind; any other ID gets the provider's bare request. The admin-only
 `GET /api/managed-models/providers` returns IDs, labels and form requirements,
 without maintaining another endpoint map in the frontend. The initial presets
 are:

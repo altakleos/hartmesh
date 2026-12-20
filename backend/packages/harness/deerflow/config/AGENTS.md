@@ -271,9 +271,9 @@ The file-backed singleton entrypoints additionally merge administrator-managed s
 models from the encrypted runtime-home catalog. YAML entries win name conflicts;
 managed changes create new effective snapshots and do not alter an active runtime
 or an explicitly injected AppConfig. See `../models/AGENTS.md` for storage and reload
-boundaries. `managed_model_providers.py` derives provider defaults from validated
-endpoints; `ManagedModel.runtime_config()` combines them with profile fields and
-marks a custom model `endpoint_policy: public` (see `../models/AGENTS.md`).
+boundaries. `ManagedModel.runtime_config()` builds a saved model from the entry
+in `model_providers/` and `saved_model_kinds.json`, adds profile fields and marks a
+custom model `endpoint_policy: public` (see `../models/AGENTS.md`).
 `AppConfig.from_file()` remains YAML-only.
 
 ### Company keys
@@ -361,27 +361,43 @@ listing administrators' key checks use.
 
 ### Web model provider presets
 
-The five exact OpenAI GPT-6 IDs in `OPENAI_GPT6_MODELS` explicitly select Responses:
+The five exact OpenAI GPT-6 IDs (`factory.OPENAI_GPT6_MODELS`) explicitly select Responses:
 their preset supplies `base_url`, which intentionally bypasses the factory's
 fallback routing. Astra and 6.1 Sol require thinking; Terra, Sol and Luna can
 disable it with `none`. For optional presets, the enable template defaults to
 `medium` and the disabled template's `none` takes precedence over request effort.
 Explicit reasoning overrides discard incompatible preset effort values while
 preserving non-effort templates and provider-owned Responses routing. Translate
-saved effort paths to ChatOpenAI's `reasoning_effort` on a runtime copy, leaving
+saved effort paths of a Responses preset to ChatOpenAI's `reasoning_effort` on a runtime copy, leaving
 encrypted records unchanged. After resolving effort and caller overrides, omit
-temperature, top_p and top_logprobs for these official presets unless effort is
-`none`; preserve sampling for that disabled mode and other providers.
+temperature, top_p and top_logprobs for these IDs at the exact address of the
+release's entry that lists them (`model_provider_catalog.addresses_of`; a pack
+does not move it, as saved models keep that address) unless effort is `none`;
+preserve sampling otherwise.
 Keep custom endpoints and unknown IDs unchanged. Real SDK probe, saved-chat and tool-follow-up coverage:
 `tests/test_managed_openai_gpt6.py`.
 
-Saved calls still use `managed_model_providers.py`. The parallel descriptors in
-`model_providers/` are checked against every preset. Load them through
+`tests/test_no_model_provider_table.py` fails on any string or bytes literal in
+`backend/app` or `backend/packages` that, case ignored and without backslashes,
+equals a bundled entry's or saved kind's id or name or an entry host's label,
+contains an entry's host, or whose host part is a domain an entry's host ends
+with or has an entry host's label before its top-level domain (`api.moonshot.ai`).
+The uses it allowlists by file, function or class, and count remain: voice notes'
+speech-to-text services, the `anthropic` thinking dialect, client default
+addresses, LangChain tags, the memory extractor's default, the DeepSeek search
+tool's endpoint and name, the InfoQuest endpoints, the sandbox image's registry
+and a request default.
+Saved calls read the entries in `model_providers/` and `saved_model_kinds.json`
+(`saved_model_kinds.py`, read on import): the kinds an earlier release
+offered, the IDs it knew at each (any other keeps the entry's bare call), fields
+it never sent (`left_out`), `forced_tool`, and the address kind's `own_addresses`.
+It pins what saved models send (`tests/test_saved_model_requests.py`); never
+change it to follow the entries. The models an entry lists, with that file, now
+decide how saved models are called: a broken or missing file, or a model ID the
+file lists removed from its entry, stops the Gateway. Load entries through
 `model_provider_catalog.load_providers` at connection service startup.
 An entry keeps every model it ever had, so a saved key still finds its model's
-values; add models, never drop one. Where an entry and the preset table differ
-on purpose, `TABLE_EXCEPTIONS` in `tests/test_model_provider_catalog.py` names
-the difference. Each bundled row's request and answer: `tests/test_bundled_models_answer.py`.
+values; add models, never drop one. Each bundled row's request and answer: `tests/test_bundled_models_answer.py`.
 Keep provider defaults separate from complete deployment rows. In particular,
 an omitted SDK address and an explicit preset URL may produce different paths.
 Do not pass provider documents to the browser or resolve imports from them.

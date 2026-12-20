@@ -10,10 +10,10 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from langchain_core.messages import HumanMessage
 from pydantic import SecretStr, ValidationError
+from test_saved_model_requests import PROVIDER_IDS
 
 from app.gateway.routers import managed_models as router
 from deerflow.config.app_config import AppConfig, get_app_config, reset_app_config, set_app_config
-from deerflow.config.managed_model_providers import PROVIDERS
 from deerflow.config.managed_models import ManagedModel, ManagedModelInputError, ManagedModelStore, merge_managed_models
 from deerflow.models.factory import create_chat_model
 
@@ -153,7 +153,7 @@ def test_preset_overrides_and_injected_config_remain_authoritative(store):
 async def test_provider_metadata_requires_admin():
     catalog = await router.list_model_providers(_ADMIN)
     assert {"id": "stepfun", "display_name": "StepFun", "requires_api_key": True, "custom_endpoint": False} in catalog["providers"]
-    assert {p["id"] for p in catalog["providers"]} == {p.id for p in PROVIDERS}
+    assert [p["id"] for p in catalog["providers"]] == list(PROVIDER_IDS)
     assert all(set(p) == {"id", "display_name", "requires_api_key", "custom_endpoint"} for p in catalog["providers"])
     with pytest.raises(HTTPException) as exc:
         await router.list_model_providers(SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(system_role="user"))))
@@ -220,7 +220,7 @@ def wire(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("provider", [p.id for p in PROVIDERS if p.endpoint])
+@pytest.mark.parametrize("provider", [p for p in PROVIDER_IDS if p != "openai-compatible"])
 async def test_probe_and_chat_share_real_sdk_protocol_and_auth(store, wire, provider):
     profile = ManagedModel(provider=provider, model="unlisted-model", api_key="secret-test-key")
     result = await router.test_model(_ADMIN, router.SaveModelRequest(config=profile))
