@@ -1349,6 +1349,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.check:
         print(f"render_config: {args.template} renders ({summary})")
         print(theme_line)
+        # Told here, before a start, and not at every start: the field changes nothing.
+        unread = import_module("deerflow.config.model_lists").unread_fallbacks
+        for name in policy.get("unread_fallbacks", ()):
+            print(f"render_config: note: {unread(name)}")
         return 0
     args.output.parent.mkdir(parents=True, exist_ok=True)
     handle = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=args.output.parent, prefix=".config.yaml.", delete=False)

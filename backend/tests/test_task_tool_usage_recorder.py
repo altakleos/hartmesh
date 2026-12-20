@@ -89,3 +89,28 @@ def test_find_usage_recorder_returns_none_when_config_not_dict():
     """Defensive: a runtime without a dict-shaped config should not raise."""
     runtime = SimpleNamespace(config="not-a-dict")
     assert _find_usage_recorder(runtime) is None
+
+
+def test_a_subagents_stand_in_is_stored_once_in_its_parents_run_events():
+    """Another model answered inside a subagent: the parent run's events say so, with the subagent's task id."""
+    import asyncio
+
+    from deerflow.runtime.events.store.memory import MemoryRunEventStore
+    from deerflow.runtime.journal import RunJournal
+    from deerflow.tools.builtins.task_tool import _report_subagent_usage
+
+    store = MemoryRunEventStore()
+    journal = RunJournal("r-parent", "t-parent", store, flush_threshold=100)
+    told = {"asked": "Asked Model", "answered": "Other Model", "reason": "limit_reached", "message_id": "lc_run--m1", "type": "llm.stand_in"}
+    result = SimpleNamespace(task_id="execution-1", external_task_id="call-1", token_usage_records=[], usage_reported=False, stand_ins=[told])
+
+    # Reported at each poll that sees the task end, and once more by the final report: stored once.
+    _report_subagent_usage(_make_runtime([_OtherHandler(), journal]), result)
+    _report_subagent_usage(_make_runtime([journal]), result, final=True)
+    asyncio.run(journal.flush())
+    events = asyncio.run(store.list_events("t-parent", "r-parent"))
+
+    (event,) = [event for event in events if event["event_type"] == "llm.stand_in"]
+    assert event["content"] == {"asked": "Asked Model", "answered": "Other Model", "reason": "limit_reached", "message_id": "lc_run--m1"}
+    assert event["metadata"]["task_id"] == "call-1"
+    assert event["category"] == "trace"

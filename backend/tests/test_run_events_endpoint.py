@@ -180,6 +180,41 @@ def test_run_scoped_reads_of_a_noncanonical_run_id_on_jsonl_match_the_memory_sto
     assert (jsonl.status_code, jsonl.json()) == (200, memory.json())
 
 
+@pytest.mark.parametrize(("role", "failures_listed"), [("user", ["did_not_answer"]), ("admin", ["limit_reached", "did_not_answer"])])
+def test_a_failure_marked_for_administrators_is_listed_to_them_alone(role, failures_listed):
+    """A person reads nothing of a key the journal marked; an administrator reads it, and both read the rest."""
+    import asyncio
+    from uuid import uuid4
+
+    from _router_auth_helpers import make_authed_test_app
+    from fastapi.testclient import TestClient
+
+    from app.gateway.auth.models import User
+    from app.gateway.routers import thread_runs
+
+    store = MemoryRunEventStore()
+
+    async def record() -> None:
+        await store.put(thread_id="t1", run_id="r1", event_type="llm.error", category="trace", content="limit_reached", metadata={"provider": "signed", "model": "model-asked", "administrators_only": True})
+        await store.put(thread_id="t1", run_id="r1", event_type="llm.error", category="trace", content="did_not_answer", metadata={"provider": "signed", "model": "model-asked"})
+        await store.put(thread_id="t1", run_id="r1", event_type="llm.ai.response", category="message", content={"type": "ai", "content": "hello"})
+
+    asyncio.run(record())
+    app = make_authed_test_app(user_factory=lambda: User(email="person@example.com", password_hash="x", system_role=role, id=uuid4()))
+    app.include_router(thread_runs.router)
+    app.state.run_event_store = store
+
+    with TestClient(app) as client:
+        listed = client.get("/api/threads/t1/runs/r1/events").json()
+        asked_for = client.get("/api/threads/t1/runs/r1/events", params={"event_types": "llm.error"}).json()
+
+    assert [event["content"] for event in listed if event["event_type"] == "llm.error"] == failures_listed
+    assert "llm.ai.response" in [event["event_type"] for event in listed]
+    assert [event["content"] for event in asked_for] == failures_listed
+    # The store keeps the failure for the journal whoever reads.
+    assert [event["event_type"] for event in asyncio.run(store.list_events("t1", "r1"))] == ["llm.error", "llm.error", "llm.ai.response"]
+
+
 @pytest.mark.anyio
 async def test_effective_memory_flows_from_injection_to_the_existing_debug_api():
     """The production run-events route is the field-level consumer for M1.

@@ -13,7 +13,7 @@ from app.gateway.provider_keys.cipher import PREVIOUS_WRAPPING_KEY_ENV, Provider
 from app.gateway.provider_keys.profile import ProfileRenderer, RenderRefused
 from app.gateway.provider_keys.service import CONFIG_PATH_ENV, EFFECTIVE_CONFIG_NAME, ProviderKeyService
 from deerflow.config.managed_models import NO_KEY, ManagedModelStore
-from deerflow.config.model_lists import provider_stamp
+from deerflow.config.model_lists import provider_stamp, unread_fallbacks
 from deerflow.config.model_provider_catalog import load_providers
 from deerflow.persistence.company_models import CompanyModelEvent, CompanyModelKey, CompanyMovedModel
 from deerflow.persistence.provider_keys import ProviderKeyRow
@@ -57,6 +57,7 @@ def describe(policy, carried=None):
         else:
             state = f"left out: {setting} is not set"
         lines.append(f"{row['name']} ({row['source']} {row['action']}) {state}")
+    lines.extend(unread_fallbacks(name) for name in policy.get("unread_fallbacks", ()))
     for entry in policy["providers"]:
         name, recognised = entry["id"], entry["limit"]
         lines.append(f"{name}: " + ("limit recognised" if recognised else "limit not recognised"))

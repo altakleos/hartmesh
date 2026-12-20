@@ -21,6 +21,14 @@ class SubagentTokenCollector(BaseCallbackHandler):
         self.caller = caller
         self._records: list[dict[str, int | str | None]] = []
         self._counted_run_ids: set[str] = set()
+        # Each time another model answered for the one the subagent asked: the event's fields, for the parent's run events.
+        self.stand_ins: list[dict[str, Any]] = []
+
+    def on_custom_event(self, name: str, data: Any, **kwargs: Any) -> None:
+        from deerflow.runtime.events.catalog import LLM_STAND_IN_EVENT
+
+        if name == LLM_STAND_IN_EVENT.event_type and isinstance(data, Mapping):
+            self.stand_ins.append({field: data.get(field) for field in ("asked", "answered", "reason", "message_id")})
 
     def on_llm_end(
         self,

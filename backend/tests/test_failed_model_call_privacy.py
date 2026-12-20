@@ -143,9 +143,9 @@ FAILURES = {
 @pytest.mark.parametrize("kind", list(FAILURES))
 def test_a_run_whose_keys_all_fail_keeps_the_providers_words_private(rows, kind, caplog, real_executor):  # noqa: F811 - the imported fixture
     failure, cls, sentence, stop_reason, status, code = FAILURES[kind]
+    # The row alone, so its two keys are every entry that can answer.
+    rows.configure(timeout=0.3 if failure is None else 5, only="signed-model")
     rows.hold(key("co", 1))
-    if failure is None:
-        rows.configure(timeout=0.3)
     for sent in (SIGNED_KEY, secret("co")):
         if failure is None:
             rows.stand_in.silent(sent)
@@ -189,6 +189,29 @@ def test_a_run_whose_keys_all_fail_keeps_the_providers_words_private(rows, kind,
     assert_logs_clean([record for record in caplog.records if record not in handler_lines], words_allowed=False, status="", code=None)
 
 
+def test_a_run_another_model_answered_keeps_the_providers_words_private(rows, caplog):  # noqa: F811
+    """The event that another model answered names the two models, never what the first one's company said."""
+    rows.hold(key("co", 1))
+    for sent in (SIGNED_KEY, secret("co")):
+        rows.stand_in.fail(sent, **LIMIT_SIGN)
+    caplog.set_level(logging.DEBUG)
+
+    ran = run(graph("signed-model"))
+
+    assert ran.record.status == RunStatus.success
+    (event,) = [event for event in ran.events._events[THREAD] if event["event_type"] == "llm.stand_in"]
+    assert event["content"] == {"asked": "Signed Model", "answered": "Plain Model", "reason": "limit_reached", "message_id": ran.last["id"]}
+    assert [payload for kind, payload in ran.published if kind == "custom" and payload.get("type") == "llm.stand_in"]
+    assert_absent("the stream", ran.published)
+    assert_absent("the run's events", ran.events._events)
+    assert_absent("the run record", vars(ran.record))
+    assert_absent("the stored thread state", (ran.saver.storage, ran.saver.writes, ran.saver.blobs))
+    handler_lines = [record for record in caplog.records if record.name.endswith("model_switch_middleware")]
+    assert handler_lines
+    assert_logs_clean(handler_lines, words_allowed=True, status="429", code="spend_limit_reached")
+    assert_logs_clean([record for record in caplog.records if record not in handler_lines], words_allowed=False, status="", code=None)
+
+
 @pytest.mark.parametrize("line", ["stand-in", "another-companys-key", "keys-alone"])
 def test_a_person_reads_each_failed_calls_row_by_name_and_no_provider(rows, line):  # noqa: F811
     """What the run-events route gives a session other than an administrator's, read from a real run's events."""
@@ -198,7 +221,6 @@ def test_a_person_reads_each_failed_calls_row_by_name_and_no_provider(rows, line
 
     rejection = {"status": 400, "body": provider_message(MARKER, code="bad_request")}
     if line == "stand-in":
-        rows.configure(signed_falls_back=True)
         rows.stand_in.fail(SIGNED_KEY, **LIMIT_SIGN)
         rows.stand_in.fail(PLAIN_KEY, **rejection)
         asked, named, ids = "signed-model", ["signed-model", "plain-model"], {"model-a", "model-b"}
@@ -218,8 +240,13 @@ def test_a_person_reads_each_failed_calls_row_by_name_and_no_provider(rows, line
 
     stored = [event for event in ran.events._events[THREAD] if event["event_type"] == "llm.error"]
     viewed = person_view_of_run_events(stored, get_app_config())
-    # Every call of one row is named by that row, whichever key made it and under whichever id.
-    assert [event["metadata"].get("model") for event in viewed] == (named or [asked] * len(stored))
+    # A call made while another key of its row was next is an administrator's to read alone.
+    shown = [event for event in stored if not event["metadata"].get("administrators_only")]
+    assert [event["metadata"].get("model") for event in viewed] == (named or [asked] * len(shown))
+    # Every call of one row is named by that row, whichever key made it and under whichever id: read
+    # here with the marks taken off, so each key's id is named.
+    unmarked = [{**event, "metadata": {k: v for k, v in event["metadata"].items() if k != "administrators_only"}} for event in stored]
+    assert [event["metadata"].get("model") for event in person_view_of_run_events(unmarked, get_app_config())] == (named or [asked] * len(stored))
     assert {event["metadata"]["model"] for event in stored} == ids
     assert not [event for event in viewed if "provider" in event["metadata"]]
     # The stored events keep both.
@@ -231,12 +258,11 @@ def test_a_stand_ins_rejection_after_the_asked_row_failed_ends_the_run_by_the_as
     """The run, its record and its ``run.error`` carry the asked row's own class, and its stop reason follows."""
     rejection = {"status": 400, "body": provider_message(MARKER, code="bad_request")}
     if asked_row == "limit":
-        rows.configure(signed_falls_back=True)
         rows.stand_in.fail(SIGNED_KEY, **LIMIT_SIGN)
         rows.stand_in.fail(PLAIN_KEY, **rejection)
         asked, cls, stop_reason = "signed-model", "limit_reached", "model_refused"
     else:
-        rows.configure(retries=2, plain_falls_back=True)
+        rows.configure(retries=2)
         rows.stand_in.fail(PLAIN_KEY, status=503, body=None)
         rows.stand_in.fail(SIGNED_KEY, **rejection)
         asked, cls, stop_reason = "plain-model", "did_not_answer", None

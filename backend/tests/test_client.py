@@ -1889,6 +1889,24 @@ class TestEnsureAgent:
 
         assert mock_apply_prompt.call_args.kwargs["bash_available"] is expected
 
+    @pytest.mark.parametrize(("line", "retries_kept"), [([SimpleNamespace(name="other")], False), ([], True)], ids=["with-a-stand-in", "alone"])
+    def test_builds_the_model_without_its_clients_retries_when_a_stand_in_may_answer(self, client, line, retries_kept):
+        config = client._get_runnable_config("t1")
+
+        with (
+            patch("deerflow.client.create_chat_model") as mock_create_chat_model,
+            patch("deerflow.models.fallbacks.resolve_model_fallbacks", return_value=line),
+            patch("deerflow.client.create_agent", return_value=MagicMock()),
+            patch("deerflow.client.build_middlewares", return_value=[]),
+            patch("deerflow.client.apply_prompt_template", return_value="prompt"),
+            patch("deerflow.client.get_enabled_skills_for_config", return_value=[]),
+            patch.object(client, "_get_tools", return_value=[]),
+            patch("deerflow.runtime.checkpointer.get_checkpointer", return_value=None),
+        ):
+            client._ensure_agent(config, context={"user_id": "owner-1"})
+
+        assert mock_create_chat_model.call_args.kwargs.get("client_retries", True) is retries_kept
+
     def test_reuses_named_agent_config_on_cached_agent_fast_path(self, client):
         client._agent_name = "stateful-agent"
         config = client._get_runnable_config("t1")
@@ -5239,6 +5257,32 @@ class TestStreamHardening:
             provider.release.assert_called_once_with("shared")
         finally:
             reset_sandbox_provider()
+
+    @pytest.mark.parametrize("ending", ["read to the end", "closed half read"])
+    def test_an_embedded_run_forgets_what_its_model_calls_found_when_it_ends(self, client, ending):
+        from deerflow.models import run_findings
+
+        runs: list[str] = []
+
+        def finding_stream(state, *, config, context, stream_mode):
+            del state, config, stream_mode
+            runs.append(context["run_id"])
+            run_findings.findings_for(context["run_id"]).found_key(("company", "k"), "limit_reached")
+            yield "values", {"messages": []}
+            yield "values", {"messages": []}
+
+        agent = MagicMock()
+        agent.stream.side_effect = finding_stream
+        with patch.object(client, "_ensure_agent", return_value=(agent, None)):
+            stream = client.stream("hi", thread_id="t-findings")
+            assert next(stream).type == "values"
+            assert runs and runs[0] in run_findings.tracked_runs()
+            if ending == "closed half read":
+                stream.close()
+            else:
+                list(stream)
+
+        assert runs[0] not in run_findings.tracked_runs()
 
     def test_messages_without_id(self, client):
         """Messages without id attribute are emitted without crashing."""

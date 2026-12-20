@@ -2043,6 +2043,7 @@ class TestAsyncExecutionPath:
         class Collector:
             def __init__(self, caller):
                 self.records = []
+                self.stand_ins = []
                 collectors.append(self)
 
             def snapshot_records(self):

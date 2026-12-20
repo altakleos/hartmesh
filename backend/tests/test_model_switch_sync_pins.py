@@ -14,7 +14,9 @@ the others.
 
 The class copies neither of DeerFlow's call loops: it overrides the methods
 they call. The last tests break if a sync renames such a method, drops one of
-the arguments the class hands it, or takes its call out of a loop.
+the arguments the class hands it, or takes its call out of a loop, and when
+DeerFlow's reading of ``Retry-After`` no longer reads the headers the class
+keeps.
 """
 
 from __future__ import annotations
@@ -291,13 +293,25 @@ OVERRIDDEN = {
     "_build_circuit_breaker_message": [],
     "_emit_fallback_event": ["request", "to_model", "reason", "from_model"],
     "_aemit_fallback_event": ["request", "to_model", "reason", "from_model"],
+    "_activate_next_fallback": ["request", "state", "reason"],
+    "_build_retry_delay_ms": ["prev_delay_ms", "exc", "reason"],
     "wrap_model_call": ["request", "handler"],
     "awrap_model_call": ["request", "handler"],
 }
 # Each DeerFlow method the class calls without overriding it.
 CALLED: dict[str, list[str]] = {}
 # What each of DeerFlow's two call loops must still call, or the class is bypassed.
-LOOP_CALLS = ("_bounded_model_call", "_classify_error", "_max_attempts_for", "_can_fallback", "_build_user_fallback_message", "_build_error_fallback_message", "_build_circuit_breaker_message")
+LOOP_CALLS = (
+    "_bounded_model_call",
+    "_classify_error",
+    "_max_attempts_for",
+    "_build_retry_delay_ms",
+    "_can_fallback",
+    "_activate_next_fallback",
+    "_build_user_fallback_message",
+    "_build_error_fallback_message",
+    "_build_circuit_breaker_message",
+)
 # The class's own public methods: ``ask`` is called by the product's lead agent after DeerFlow's builder.
 OWN: frozenset[str] = frozenset({"ask"})
 
@@ -324,6 +338,15 @@ def test_the_4xx_statuses_that_refuse_nothing_are_those_deerflow_retries():
     from deerflow.models.call_failures import RETRIED_4XX
 
     assert RETRIED_4XX == {status for status in deerflow._RETRIABLE_STATUS_CODES if 400 <= status < 500}
+
+
+def test_deerflows_reading_of_a_wait_keeps_its_name_and_reads_the_kept_headers():
+    """The class reads how long a model provider asks to be waited for with DeerFlow's own reading."""
+    from deerflow.agents.middlewares import llm_error_handling_middleware
+    from deerflow.models.call_failures import Failure, ModelCallFailed
+
+    failed = ModelCallFailed(entry="large", asked=True, model="Large", failure=Failure(status=429), deerflow=(True, "transient"), attempts=3, headers={"Retry-After": "3600"})
+    assert llm_error_handling_middleware._extract_retry_after_ms(failed) == 3_600_000
 
 
 @pytest.mark.parametrize("loop", ["wrap_model_call", "awrap_model_call"])

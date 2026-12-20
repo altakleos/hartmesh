@@ -717,6 +717,7 @@ def _report_usage_records(recorder: Any, result: Any, *, final: bool = False) ->
     (which pins the run's journal and event store for the cleaner's whole
     poll budget otherwise).
     """
+    _report_stand_ins(recorder, result)
     if not final and getattr(result, "usage_reported", True):
         return
     records = getattr(result, "token_usage_records", None) or []
@@ -730,6 +731,23 @@ def _report_usage_records(recorder: Any, result: Any, *, final: bool = False) ->
         result.usage_reported = True
     except Exception:
         logger.warning("Failed to report subagent token usage", exc_info=True)
+
+
+def _report_stand_ins(recorder: Any, result: Any) -> None:
+    """Store in the parent run's events each time another model answered inside the subagent (never raises).
+
+    The subagent's own events reach only its collector, so its run journal
+    never sees them. The journal stores each one once, by task and message,
+    however often a report repeats.
+    """
+    stand_ins = getattr(result, "stand_ins", None)
+    record = getattr(recorder, "record_subagent_stand_ins", None)
+    if not stand_ins or not callable(record):
+        return
+    try:
+        record(list(stand_ins), task_id=getattr(result, "external_task_id", None) or getattr(result, "task_id", None))
+    except Exception:
+        logger.warning("Failed to store a subagent's stand-in in its parent run", exc_info=True)
 
 
 def _report_subagent_usage(runtime: Any, result: Any, *, final: bool = False) -> None:

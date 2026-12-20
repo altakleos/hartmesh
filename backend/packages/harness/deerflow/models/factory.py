@@ -468,6 +468,44 @@ def _warn_unknown_model_settings(model_class, model_name: str, model_settings_fr
 _DEFAULT_STREAM_CHUNK_TIMEOUT_SECONDS: float = 240.0
 
 
+def _may_build(config: AppConfig, name: str, stand_in_for: str | None) -> bool:
+    """Whether *name* may be built: a row asked for by name, or a place in the line of *stand_in_for*.
+
+    A key's own entry is built for its row, or when it stands in the line;
+    another model's entry only when the asked model's line holds it.
+    """
+    if config.row_of(name) in (name, stand_in_for):
+        return True
+    asked = config.get_model_config(stand_in_for) if stand_in_for else None
+    return asked is not None and name in asked.fallbacks
+
+
+def _is_google(model_class: type) -> bool:
+    return any(base.__name__ == "ChatGoogleGenerativeAI" and base.__module__.startswith("langchain_google_genai") for base in getattr(model_class, "__mro__", ()))
+
+
+def _client_retries_off(model_class: type, settings: dict, kwargs: dict) -> None:
+    """Set the client to make a single attempt per call, so DeerFlow's handler sees each failed call.
+
+    OpenAI's and Anthropic's clients count retries after the first attempt (0
+    is none). Google's counts attempts, the first included, and reads 0 as its
+    own default: one attempt is 1. A class with a retry loop of its own
+    (``retry_max_attempts``: ``ClaudeChatModel``, ``CodexChatModel``) gets
+    ``retry_max_attempts=1``.
+    """
+    fields = getattr(model_class, "model_fields", {})
+    if "retry_max_attempts" in fields:
+        for source in (settings, kwargs):
+            source.pop("retry_max_attempts", None)
+        settings["retry_max_attempts"] = 1
+    if "max_retries" not in fields:
+        return
+    for source in (settings, kwargs):
+        source.pop("max_retries", None)
+        source.pop("retries", None)
+    settings["max_retries"] = 1 if _is_google(model_class) else 0
+
+
 def _apply_stream_chunk_timeout_default(model_class: type, model_settings_from_config: dict) -> None:
     """Inject a generous ``stream_chunk_timeout`` for OpenAI-compatible clients.
 
@@ -679,6 +717,7 @@ def create_chat_model(
     attach_tracing: bool = True,
     model_overrides: dict | None = None,
     stand_in_for: str | None = None,
+    client_retries: bool = True,
     **kwargs,
 ) -> BaseChatModel:
     """Create a chat model instance from the config.
@@ -707,7 +746,12 @@ def create_chat_model(
         stand_in_for: The model whose stand-in is built. Only then is a key's
             own entry (a name only some model's ``fallbacks`` carry) built, and
             only as a stand-in for that model: a name a caller chose never picks
-            one key or passes the policy of the model it belongs to.
+            one key or passes the policy of the model it belongs to. Another
+            model's entry is built for it only when that model's ``fallbacks``
+            name the entry.
+        client_retries: False makes the client try each call once, so every
+            failure reaches DeerFlow's handler at once (see
+            ``_client_retries_off``).
 
     Returns:
         A chat model instance.
@@ -716,7 +760,7 @@ def create_chat_model(
     if name is None:
         name = config.models[0].name
     model_config = config.get_model_config(name)
-    if model_config is not None and isinstance(config, AppConfig) and config.row_of(name) not in (name, stand_in_for):
+    if model_config is not None and isinstance(config, AppConfig) and not _may_build(config, name, stand_in_for):
         model_config = None
     if model_config is None:
         raise ValueError(f"Model {name} not found in config") from None
@@ -851,6 +895,9 @@ def create_chat_model(
         if "max_retries" in model_class.model_fields:
             kwargs.pop("max_retries", None)
             model_settings_from_config["max_retries"] = 0
+
+    if not client_retries:
+        _client_retries_off(model_class, model_settings_from_config, kwargs)
 
     _warn_unknown_model_settings(model_class, name, model_settings_from_config)
 

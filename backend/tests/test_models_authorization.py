@@ -819,6 +819,14 @@ def _stub_client_assembly(monkeypatch) -> dict[str, str]:
         "deerflow.authz.skill_filter.resolve_authorization_provider",
         lambda config: RbacAuthorizationProvider(roles={"user": {"skills": {"allow": "*"}}}),
     )
+    # Every model with others in the list now has a line of stand-ins, filtered by
+    # ``model:use`` in ``models.fallbacks``: route it at the provider the test gave the gate.
+    from deerflow.agents.lead_agent import agent as lead_agent
+
+    monkeypatch.setattr(
+        "deerflow.models.fallbacks.resolve_authorization_provider",
+        lambda config: lead_agent.resolve_authorization_provider(config),
+    )
     return captured
 
 

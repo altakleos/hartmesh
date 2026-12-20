@@ -852,6 +852,25 @@ def test_operator_fallbacks_resolve_across_models(render_config, catalog, tmp_pa
     assert rendered["models"][0]["fallbacks"] == [ACME_REASONER["name"]]
 
 
+def test_check_names_each_entry_whose_fallbacks_go_unread_and_still_passes(render_config, tmp_path, monkeypatch, capsys):
+    primary = dict(ACME_CHAT, fallbacks=[ACME_REASONER["name"]])
+    path = _write_models(tmp_path, _operator_document(primary, ACME_REASONER))
+    for name, value in _base_environ(ACME_API_KEY="private-value", **{MODELS_ENV: str(path)}).items():
+        monkeypatch.setenv(name, value)
+    argv = ["--template", str(TEMPLATE), "--catalog", str(CATALOG), "--check"]
+
+    assert render_config.main(argv) == 0
+    out = capsys.readouterr()
+    said = [line for line in (out.out + out.err).splitlines() if "fallbacks" in line]
+    assert len(said) == 1 and ACME_CHAT["name"] in said[0] and ACME_REASONER["name"] not in said[0]
+    assert "private-value" not in out.out + out.err
+    # A file without the field is told nothing of it.
+    path.write_text(_operator_document(ACME_CHAT, ACME_REASONER), encoding="utf-8")
+    assert render_config.main(argv) == 0
+    out = capsys.readouterr()
+    assert "fallbacks" not in out.out + out.err
+
+
 @pytest.mark.parametrize("chain", [["missing-model"], [ACME_CHAT["name"]], [ACME_REASONER["name"]] * 2, [f"backup-{i}" for i in range(9)]])
 def test_invalid_operator_fallbacks_stop_rendering(render_config, catalog, tmp_path, chain):
     primary = dict(ACME_CHAT, fallbacks=chain)

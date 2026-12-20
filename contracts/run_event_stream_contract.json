@@ -269,6 +269,7 @@
           "error_type": {"type": "string"},
           "status_code": {"type": ["integer", "null"]},
           "class_from": {"enum": ["signs", "general_rules"]},
+          "administrators_only": {"const": true, "description": "Present when the next place in line was another of that model's keys, whichever model it was: the run's event list leaves it out for a person."},
           "request_chars": {"type": "integer", "minimum": 0},
           "request_message_chars": {"type": "integer", "minimum": 0},
           "request_tools_chars": {"type": ["integer", "null"], "minimum": 0},
@@ -278,6 +279,24 @@
         "additionalProperties": true
       },
       "notes": "Stored as written. GET /threads/{thread_id}/runs/{run_id}/events gives provider and the provider's model id to an administrator's own session alone; any other session reads no provider, and model is the name of the row whose entries, each key's included, call the model under that id, left out when no single row does."
+    },
+    {
+      "event_type": "llm.stand_in",
+      "category": "trace",
+      "producer": "RunJournal.on_custom_event()",
+      "content_description": "Another model answered for the one asked: both by the names people know them, the class of the asked model's last failure, and the id of the answer's message. No entry, key, model provider or address is named.",
+      "content_schema": {
+        "type": "object",
+        "required": ["asked", "answered", "reason", "message_id"],
+        "properties": {
+          "asked": {"type": "string"},
+          "answered": {"type": "string"},
+          "reason": {"enum": ["did_not_answer", "limit_reached", "key_refused", "no_longer_offered", "rejected_request"]},
+          "message_id": {"type": "string"}
+        },
+        "additionalProperties": false
+      },
+      "metadata_schema": {"type": "object", "additionalProperties": true}
     },
     {
       "event_type": "context:memory",

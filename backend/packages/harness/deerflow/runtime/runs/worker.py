@@ -1371,6 +1371,10 @@ async def _run_agent_measured(bridge: StreamBridge, run_manager: RunManager, rec
         try:
             await _run_agent(bridge, run_manager, record, progress=progress, **kwargs)
         finally:
+            # What the run found out about keys, models and addresses lasts as long as the run.
+            from deerflow.models.run_findings import release_findings
+
+            release_findings(record.run_id)
             execution = getattr(kwargs.get("ctx"), "agent_execution", None)
             residents = getattr(execution.authority.instances, "residents", None) if execution is not None else None
             if residents is not None:

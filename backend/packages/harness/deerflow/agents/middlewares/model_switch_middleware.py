@@ -7,38 +7,62 @@ DeerFlow's file keeps its loops:
 - ``_bounded_model_call_sync`` / ``_bounded_model_call`` match each failed
   call against its model provider's entry (``deerflow.models.call_failures``),
   log one line scrubbed of the call's key, and raise ``ModelCallFailed`` in
-  place of the client's error;
+  place of the client's error. A place ruled out by the run's findings is
+  not called. At an address that went silent, and while a place is left
+  after it, a call has ``FIRST_PIECE_SECONDS`` from its pacing slot to send a
+  piece with content (``_FirstPiece``); without one it is cut off, and after
+  it the row's own time limit is the only one;
 - ``_classify_error`` gives a sign a reason that moves straight to the next
   entry, and an unsigned refusal a reason that ends the call. A
   rejection (400, 413, 422) is the asked model's and ends the call when an
   asked row's key at that row's listed provider made it; any other entry's
   rejection, a different company's key joined by ``same_as`` included,
   asks the next;
-- ``_max_attempts_for`` keeps DeerFlow's attempts for the original error;
+- ``_max_attempts_for`` keeps DeerFlow's attempts for the original error,
+  fewer when another place is left to ask (see ``_switch_attempts``);
+- ``_build_retry_delay_ms`` waits at most ``LAST_WAIT_MS`` when nothing else can answer;
 - ``_can_fallback`` lets those reasons switch;
-- the fallback notices emit nothing: an answer through a row's other key is
-  the row's answer;
+- ``_activate_next_fallback`` counts the place that last failed and passes
+  over those the findings rule out;
+- DeerFlow's fallback notices emit nothing. When another model answered, the
+  product's own event (``LLM_STAND_IN_EVENT``) names both models by the names
+  people know, why, and the id of the reply's message;
+  an answer through a row's other key is the row's answer and tells nothing;
 - every failed message says one of three sentences and carries a public
   class, never the model provider's words.
 
 ``wrap_model_call`` / ``awrap_model_call`` only open a record of what one call
 meets along its line (``_Line``), which picks a stand-in rejection's sentence,
-then run DeerFlow's loop.
+and keep the place that answered where the hooks can find it, keep the run's
+findings from being dropped while the call lasts, run DeerFlow's loop, then
+emit the event.
+
+What a run found (``deerflow.models.run_findings``) lasts the whole run, its
+subagents included, and is released by the worker when the run ends.
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+import threading
+import uuid
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
 from langchain.agents.middleware.types import ModelCallResult, ModelRequest, ModelResponse
+from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, BaseCallbackHandler, BaseCallbackManager
+from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
+from langchain_core.runnables.config import var_child_runnable_config
 from langgraph.errors import GraphBubbleUp
 
-from deerflow.agents.middlewares.llm_error_handling_middleware import LLMErrorHandlingMiddleware, _extract_status_code
+from deerflow.agents.middlewares.llm_error_handling_middleware import LLMErrorHandlingMiddleware, _extract_retry_after_ms, _extract_status_code
+from deerflow.agents.middlewares.model_response import last_ai_message
 from deerflow.config.app_config import AppConfig
 from deerflow.models.call_failures import (
     CALLED_PROVIDER,
@@ -46,7 +70,9 @@ from deerflow.models.call_failures import (
     ERROR_MODEL_KEY,
     ERROR_TYPE,
     REJECTED_STATUSES,
+    SAME_MODEL_NEXT,
     UNANSWERED,
+    Failure,
     ModelCallFailed,
     describe,
     headers_of,
@@ -63,7 +89,11 @@ from deerflow.models.call_failures import (
     silence_alone,
     traceback_for,
 )
+from deerflow.models.request_admission import RequestAdmission, slot_taken
 from deerflow.models.response_errors import EmptyModelResponseError
+from deerflow.models.run_findings import RunFindings, findings_for, reading, was_released
+from deerflow.runtime.events.catalog import LLM_STAND_IN_EVENT
+from deerflow.utils.custom_events import aemit_custom_event, emit_custom_event
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +103,20 @@ _REJECTED_BY_STAND_IN = "rejected_by_stand_in"
 # An unsigned refusal: the next entry may share the refused key, so the call ends there.
 _REFUSED_NO_SIGN = "refused_no_sign"
 _SWITCHES = frozenset({"transient", "burst_rate", "empty_response", *_SWITCH_AT_ONCE, _REJECTED_BY_STAND_IN})
+# DeerFlow's reasons for a call that brought no answer back.
+_NOT_ANSWERED = frozenset({"transient", "burst_rate", "empty_response"})
+
+# Once an address went silent, a later call there with a place behind it is cut off unless a piece
+# with content (text, reasoning or a tool call) comes within this many seconds of its pacing slot.
+FIRST_PIECE_SECONDS = 30.0
+# With another place left, a model that asks to be waited for longer than this is not waited for.
+LONG_WAIT_MS = 10_000
+# With no place left, DeerFlow's wait before trying again is at most this.
+LAST_WAIT_MS = 30_000
+# How many rows an address may lose to no answer before each further row there is tried once.
+CROWDED_ADDRESS = 2
+# Sync calls cut off but still running in their threads: past this many, sync calls are not watched.
+MAX_CUT_SYNC_CALLS = 4
 
 
 @dataclass
@@ -85,7 +129,8 @@ class _Line:
     sign, a refusal, an empty answer), or was passed over (its breaker open,
     or a stand-in the run had already moved to), no model could answer, and
     the message carries the class of the asked model's own last failure: what
-    the line moved on from, or ``did_not_answer`` when the line holds none.
+    the line moved on from; when the line holds none, what the asked model
+    left the run with in an earlier call; else ``did_not_answer``.
     """
 
     # The model the first rejection came from, once one did: the rejection told when every place rejected.
@@ -98,6 +143,25 @@ class _Line:
 
 
 _LINE: ContextVar[_Line | None] = ContextVar("model_switch_line", default=None)
+# The places whose call returned in the call in progress (position, entry), the last one the answer given.
+_ANSWERED: ContextVar[list[tuple[int | None, str | None]] | None] = ContextVar("model_switch_answered", default=None)
+# The place whose call failed last in the call in progress, and its row, taken once by ``_activate_next_fallback``:
+# DeerFlow also moves past stand-ins whose circuit is open, which were never called.
+_LAST_FAILED: ContextVar[list[tuple[_Place, str]] | None] = ContextVar("model_switch_last_failed", default=None)
+# What the call in progress found, for a run with no run id and a context that cannot hold it.
+_CALL_FINDINGS: ContextVar[RunFindings | None] = ContextVar("model_switch_call_findings", default=None)
+# Sync calls cut off whose threads still run; guarded by ``_CUT_LOCK``.
+_cut_sync_calls = 0
+_CUT_LOCK = threading.Lock()
+
+
+@dataclass(frozen=True)
+class _Place:
+    """What the run's findings are kept by, for one entry the handler may call."""
+
+    key: Any
+    address: str
+    model: str
 
 
 class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
@@ -114,6 +178,9 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
         self._switch_rows = {name: row_facts(app_config, name) for name in names if isinstance(name, str) and name}
         # Each row's listed provider, read when a call through the row fails.
         self._switch_owners: dict[str, str | None] = {}
+        # And the key it calls through, its address and its model, for what the run finds.
+        self._switch_places = {name: _place_of(app_config, name) for name in self._switch_rows}
+        self._direct_findings = RunFindings()
 
     def ask(self, model: str) -> None:
         """Name the row the run asked for, when its builder was not told it.
@@ -125,47 +192,103 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
         self.asked_model = model
         if model not in self._switch_rows:
             self._switch_rows[model] = row_facts(self._switch_app_config, model)
+            self._switch_places[model] = _place_of(self._switch_app_config, model)
 
     # --- One call ------------------------------------------------------------
 
     def wrap_model_call(self, request: ModelRequest, handler: Callable[[ModelRequest], ModelResponse]) -> ModelCallResult:
-        token = _LINE.set(_Line())
-        try:
-            return super().wrap_model_call(request, handler)
-        finally:
-            _LINE.reset(token)
+        answered: list[tuple[int | None, str | None]] = []
+        with self._switch_call(request, answered):
+            result = super().wrap_model_call(request, handler)
+        payload = self._switch_stand_in_event(request, result, answered[-1] if answered else None)
+        if payload is not None:
+            try:
+                from langgraph.config import get_stream_writer
+
+                emit_custom_event(payload, writer=get_stream_writer())
+            except GraphBubbleUp:
+                raise
+            except Exception:
+                logger.debug("Could not emit the event that another model answered", exc_info=True)
+        return result
 
     async def awrap_model_call(self, request: ModelRequest, handler: Callable[[ModelRequest], Awaitable[ModelResponse]]) -> ModelCallResult:
-        token = _LINE.set(_Line())
+        answered: list[tuple[int | None, str | None]] = []
+        with self._switch_call(request, answered):
+            result = await super().awrap_model_call(request, handler)
+        payload = self._switch_stand_in_event(request, result, answered[-1] if answered else None)
+        if payload is not None:
+            try:
+                from langgraph.config import get_stream_writer
+
+                await aemit_custom_event(payload, writer=get_stream_writer())
+            except GraphBubbleUp:
+                raise
+            except Exception:
+                logger.debug("Could not emit the event that another model answered", exc_info=True)
+        return result
+
+    @contextmanager
+    def _switch_call(self, request: ModelRequest, answered: list[tuple[int | None, str | None]]) -> Iterator[None]:
+        """What one model call keeps for its hooks, the run's findings pinned while it lasts."""
+        tokens = (
+            (_LINE, _LINE.set(_Line())),
+            (_ANSWERED, _ANSWERED.set(answered)),
+            (_LAST_FAILED, _LAST_FAILED.set([])),
+            (_CALL_FINDINGS, _CALL_FINDINGS.set(RunFindings())),
+        )
         try:
-            return await super().awrap_model_call(request, handler)
+            with reading(self._switch_run_id(request)):
+                yield
         finally:
-            _LINE.reset(token)
+            for var, token in reversed(tokens):
+                var.reset(token)
 
     def _bounded_model_call_sync(self, request: ModelRequest, handler: Callable[[ModelRequest], ModelResponse]) -> ModelResponse:
-        # The run's journal reads a failed attempt by the called entry's signs.
+        passed = self._switch_passed_over(request)
+        if passed is not None:
+            raise passed from None
+        if self._switch_watched(request, async_api=False):
+            # The clock starts inside DeerFlow's admission and after the pacing slot: neither wait is silence.
+            handler = _first_piece_sync(handler, FIRST_PIECE_SECONDS)
+        # The run's journal reads a failed attempt by the called entry's signs, and whom to show it.
         token = CALLED_PROVIDER.set(self._switch_row(self._switch_called(request)[1])[0])
+        same = SAME_MODEL_NEXT.set(self._switch_same_model_next(request))
         try:
-            return super()._bounded_model_call_sync(request, handler)
+            response = super()._bounded_model_call_sync(request, handler)
         except GraphBubbleUp:
             raise
         except Exception as exc:
             failed = self._switch_read(request, exc)
+        else:
+            self._switch_answered(request)
+            return response
         finally:
+            SAME_MODEL_NEXT.reset(same)
             CALLED_PROVIDER.reset(token)
         # Raised outside the except block, so the client's error is neither its cause nor its context;
         # from None, so no error a caller is handling (another provider's answer, say) prints with it.
         raise failed from None
 
     async def _bounded_model_call(self, request: ModelRequest, handler: Callable[[ModelRequest], Awaitable[ModelResponse]]) -> ModelResponse:
+        passed = self._switch_passed_over(request)
+        if passed is not None:
+            raise passed from None
+        if self._switch_watched(request, async_api=True):
+            handler = _first_piece_async(handler, FIRST_PIECE_SECONDS)
         token = CALLED_PROVIDER.set(self._switch_row(self._switch_called(request)[1])[0])
+        same = SAME_MODEL_NEXT.set(self._switch_same_model_next(request))
         try:
-            return await super()._bounded_model_call(request, handler)
+            response = await super()._bounded_model_call(request, handler)
         except GraphBubbleUp:
             raise
         except Exception as exc:
             failed = self._switch_read(request, exc)
+        else:
+            self._switch_answered(request)
+            return response
         finally:
+            SAME_MODEL_NEXT.reset(same)
             CALLED_PROVIDER.reset(token)
         raise failed from None
 
@@ -189,13 +312,35 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
 
     def _max_attempts_for(self, exc: BaseException, reason: str = "transient") -> int:
         if isinstance(exc, ModelCallFailed):
-            # DeerFlow's budget for the client's own error, read before it was dropped.
+            # DeerFlow's budget for the client's own error, read before it was dropped (see ``_switch_attempts``).
             return exc.attempts
         return super()._max_attempts_for(exc, reason)
+
+    def _build_retry_delay_ms(self, prev_delay_ms: int | None, exc: BaseException, reason: str = "transient") -> int:
+        delay = super()._build_retry_delay_ms(prev_delay_ms, exc, reason)
+        if isinstance(exc, ModelCallFailed) and not exc.stand_in_left:
+            # Nothing else can answer: wait, but not for longer than a person waits.
+            return min(delay, LAST_WAIT_MS)
+        return delay
 
     @staticmethod
     def _can_fallback(reason: str) -> bool:
         return reason in _SWITCHES
+
+    def _activate_next_fallback(self, request: ModelRequest, state: Any, *, reason: str) -> tuple[ModelRequest, str] | None:
+        findings = self._switch_findings(request)
+        # The place whose call failed, taken once: when DeerFlow moves on again past an open circuit,
+        # ``state.active`` names a place never called.
+        holder = _LAST_FAILED.get()
+        failed = holder.pop() if holder else None
+        if failed is not None and reason in _NOT_ANSWERED:
+            findings.gave_up(failed[0].address, failed[1])
+        for fallback in self.fallback_models:
+            name = getattr(fallback, "name", None)
+            if isinstance(name, str) and name not in state.tried and self._switch_ruled_out(findings, name) is not None:
+                logger.info("%s is not asked: what it calls through was found unable to answer earlier in this run.", name)
+                state.tried.add(name)
+        return super()._activate_next_fallback(request, state, reason=reason)
 
     def _emit_fallback_event(self, request: ModelRequest, to_model: str, reason: str, *, from_model: str | None = None) -> None:
         return None
@@ -239,23 +384,27 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
     # --- The product's own ----------------------------------------------------
 
     def _switch_read(self, request: ModelRequest, exc: BaseException) -> ModelCallFailed:
-        """Read one failed call, log it once without the key, and return the error raised in its place."""
+        """Read one failed call, record what it shows, log it once without the key, and return the error raised in its place."""
         called = getattr(request, "model", None)
         position, entry = self._switch_called(request)
-        asked_entry = self.asked_model or self.primary_model_name
         provider_id, model, row = self._switch_row(entry)
-        # Only the asked row's entries whose key is at the row's listed provider make the asked model's
-        # call, whose rejection ends the message. ``same_as`` can join a different company's key to the
-        # row; that company's rules for a message are its own, so its call is a stand-in's wherever it
-        # comes in the line.
-        if row is None:
-            asked = position is None
-        else:
-            asked = row == self._switch_row(asked_entry)[2] and provider_id == self._switch_own_provider(row)
+        asked = self._switch_is_asked(position, entry)
         secrets = secrets_of(called)
         failure = read_failure(exc, provider_named(provider_id), secrets=secrets)
         deerflow = super()._classify_error(exc)
-        left = len(self.fallback_models) > (0 if position is None else position + 1)
+        findings = self._switch_findings(request)
+        place = self._switch_places.get(entry) if entry else None
+        if place is not None:
+            self._switch_record(findings, place, failure)
+        holder = _LAST_FAILED.get()
+        if holder is not None:
+            holder[:] = [(place, row)] if place is not None and row is not None else []
+        if self._switch_same_row(position, entry):
+            findings.left(row, public_class(failure, deerflow))
+        if asked:
+            # The asked model's own call, its listed provider's; a same_as key is treated like another model.
+            findings.asked_failed(row, public_class(failure, deerflow))
+        left = self._switch_left(findings, position)
         if is_provider_failure(failure):
             told, frames = describe(failure), ""
             if silence_alone(failure):
@@ -283,14 +432,17 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
                 "yes" if left else "no",
                 traceback_for(exc, printable, *secrets),
             )
-        told = self._switch_told(position, asked, public_class(failure, deerflow), model)
+        # What the asked model left the run with in an earlier call, through a key at its own provider as
+        # ``_Line.asked`` counts it, for a line that holds none of its failures.
+        left_with = findings.asked_class(self._switch_row(self.asked_model or self.primary_model_name)[2])
+        told = self._switch_told(position, asked, public_class(failure, deerflow), model, left_with=left_with)
         return ModelCallFailed(
             entry=entry,
             asked=asked,
             model=model,
             failure=failure,
             deerflow=deerflow,
-            attempts=super()._max_attempts_for(exc, deerflow[1]),
+            attempts=self._switch_attempts(exc, failure, deerflow, place, findings, left=left),
             # DeerFlow reads its retry wait and its shared 429 wait from these, as from the client's error.
             headers=headers_of(exc),
             status_code=_extract_status_code(exc),
@@ -299,10 +451,11 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
         )
 
     @staticmethod
-    def _switch_told(position: int | None, asked: bool, cls: str, model: str | None) -> tuple[str, str | None] | None:
+    def _switch_told(position: int | None, asked: bool, cls: str, model: str | None, *, left_with: str | None = None) -> tuple[str, str | None] | None:
         """The class and the model this failure's message tells in place of its own, or None to tell its own.
 
-        Both follow what the call's line met before this failure.
+        Both follow what the call's line met before this failure. When the line holds no failure of
+        the asked model (the run moved to a stand-in in an earlier call), *left_with* is its class.
         """
         line = _LINE.get()
         if line is None:
@@ -323,7 +476,7 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
             line.rejected, line.first = True, model
         if line.otherwise:
             # No model can answer: a rejection's class would say the message was at fault.
-            return line.asked or "did_not_answer", None
+            return line.asked or left_with or "did_not_answer", None
         return "rejected_request", line.first
 
     def _switch_called(self, request: ModelRequest) -> tuple[int | None, str | None]:
@@ -349,6 +502,444 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
             self._switch_owners[row] = row_provider(self._switch_app_config, row)
         return self._switch_owners[row]
 
+    def _switch_same_row(self, position: int | None, entry: str | None) -> bool:
+        """Whether the entry calls through the asked row: its answer is that row's, and its failure that row's reason."""
+        row = self._switch_row(entry)[2]
+        return position is None or (row is not None and row == self._switch_row(self.asked_model or self.primary_model_name)[2])
+
+    def _switch_is_asked(self, position: int | None, entry: str | None) -> bool:
+        """Whether the entry makes the asked model's call, whose rejection ends the message."""
+        provider_id, _, row = self._switch_row(entry)
+        # Only the asked row's entries whose key is at the row's listed provider make the asked model's
+        # call, whose rejection ends the message. ``same_as`` can join a different company's key to the
+        # row; that company's rules for a message are its own, so its call is a stand-in's wherever it
+        # comes in the line.
+        if row is None:
+            return position is None
+        return row == self._switch_row(self.asked_model or self.primary_model_name)[2] and provider_id == self._switch_own_provider(row)
+
+    def _switch_attempts(self, exc: BaseException, failure: Failure, deerflow: tuple[bool, str], place: _Place | None, findings: RunFindings, *, left: bool) -> int:
+        """How many attempts the failed entry gets: DeerFlow's, or one when waiting longer is not worth it.
+
+        One when another place is left and the call went silent, or the model
+        provider asks to be waited for longer than ``LONG_WAIT_MS``; and one
+        when two models at the entry's address were already given up.
+        """
+        if left and (failure.silent or (_extract_retry_after_ms(exc) or 0) > LONG_WAIT_MS):
+            return 1
+        if place is not None and findings.no_answer[place.address] >= CROWDED_ADDRESS:
+            return 1
+        return super()._max_attempts_for(exc, deerflow[1])
+
+    def _switch_record(self, findings: RunFindings, place: _Place, failure: Failure) -> None:
+        """Keep what a failed call shows about its key, its model and its address, for the rest of the run."""
+        if failure.of == "key" and failure.sign in ("limit_reached", "key_refused"):
+            findings.found_key(place.key, failure.sign)
+        elif failure.sign in _SWITCH_AT_ONCE and failure.of == "model":
+            findings.found_model(place.key, place.model, failure.sign)
+        if failure.silent:
+            findings.found_silent(place.address)
+
+    def _switch_passed_over(self, request: ModelRequest) -> ModelCallFailed | None:
+        """The error raised in place of a call the run's findings rule out, or None to make the call."""
+        position, entry = self._switch_called(request)
+        findings = self._switch_findings(request)
+        cls = self._switch_ruled_out(findings, entry)
+        if cls is None:
+            return None
+        holder = _LAST_FAILED.get()
+        if holder:
+            # Not called: no earlier failure is this one.
+            holder.clear()
+        asked = self._switch_is_asked(position, entry)
+        if self._switch_same_row(position, entry):
+            findings.left(self._switch_row(entry)[2], cls)
+        if asked:
+            findings.asked_failed(self._switch_row(entry)[2], cls)
+        logger.info("%s is not asked: what it calls through was found unable to answer earlier in this run (%s).", entry, cls)
+        return ModelCallFailed(
+            entry=entry,
+            asked=asked,
+            model=self._switch_display_name(entry),
+            failure=Failure(sign=cls, of="key"),
+            deerflow=(False, cls),
+            attempts=1,
+            stand_in_left=self._switch_left(findings, position),
+        )
+
+    def _switch_ruled_out(self, findings: RunFindings, entry: str | None) -> str | None:
+        place = self._switch_places.get(entry) if entry else None
+        return findings.ruled_out(place.key, place.model) if place is not None else None
+
+    def _switch_left(self, findings: RunFindings, position: int | None) -> bool:
+        """Whether a place is left to ask after the one at *position*: one the run's findings do not rule out."""
+        rest = self.fallback_models if position is None else self.fallback_models[position + 1 :]
+        return any(self._switch_ruled_out(findings, getattr(fallback, "name", None)) is None for fallback in rest)
+
+    def _switch_same_model_next(self, request: ModelRequest) -> bool:
+        """Whether the next place left after the called one is another of the called row's keys, for any row.
+
+        Decided before the call, so its failure is marked when written: an answer through that next
+        key is that row's own, and the person then reads nothing of the key before it.
+        """
+        position, entry = self._switch_called(request)
+        row = self._switch_row(entry)[2]
+        if row is None:
+            return False
+        findings = self._switch_findings(request)
+        start = 0 if position is None else position + 1
+        for index in range(start, len(self.fallback_models)):
+            name = getattr(self.fallback_models[index], "name", None)
+            if self._switch_ruled_out(findings, name) is None:
+                return self._switch_row(name)[2] == row
+        return False
+
+    def _switch_answered(self, request: ModelRequest) -> None:
+        """Note the place whose call returned, for the event after DeerFlow's loop."""
+        answered = _ANSWERED.get()
+        if answered is not None:
+            answered.append(self._switch_called(request))
+
+    def _switch_watched(self, request: ModelRequest, *, async_api: bool) -> bool:
+        """Whether the call must send its first piece within the limit.
+
+        Only at an address that went silent in this run, and only while a
+        place is left after this one: with none left, cutting the call would
+        leave the person nothing, so only the row's own time limit applies.
+        The model asked as well as a stand-in. A client that cannot stream
+        sends its whole answer at once, so it is never watched; nor is a sync
+        call while ``MAX_CUT_SYNC_CALLS`` calls cut off still run in their
+        threads.
+        """
+        position, entry = self._switch_called(request)
+        place = self._switch_places.get(entry or "")
+        findings = self._switch_findings(request)
+        if place is None or place.address not in findings.silent or not self._switch_left(findings, position):
+            return False
+        if not async_api and _cut_sync_calls >= MAX_CUT_SYNC_CALLS:
+            logger.info("%s is given its own time limit: %d calls cut off earlier are still running.", entry, _cut_sync_calls)
+            return False
+        return _streams(getattr(request, "model", None), tools=bool(getattr(request, "tools", None)), async_api=async_api)
+
+    def _switch_run_id(self, request: ModelRequest) -> str | None:
+        context = getattr(getattr(request, "runtime", None), "context", None)
+        run_id = context.get("run_id") if isinstance(context, dict) else getattr(context, "run_id", None)
+        return run_id if isinstance(run_id, str) and run_id else None
+
+    def _switch_findings(self, request: ModelRequest) -> RunFindings:
+        runtime = getattr(request, "runtime", None)
+        if runtime is None:
+            return self._direct_findings
+        context = getattr(runtime, "context", None)
+        kept = context if isinstance(context, dict) else None
+        run_id = self._switch_run_id(request)
+        if kept is None and (run_id is None or was_released(run_id)):
+            # Nowhere to keep them for the run: they last this model call.
+            return _CALL_FINDINGS.get() or RunFindings()
+        return findings_for(run_id, kept)
+
     def _switch_display_name(self, entry: str | None) -> str | None:
         """The display name of the row an entry belongs to, or the row's name."""
         return self._switch_row(entry)[1]
+
+    def _switch_stand_in_event(self, request: ModelRequest, result: ModelCallResult, answered: tuple[int | None, str | None] | None) -> dict[str, Any] | None:
+        """The event that another model answered, or None: the row asked answered, or nothing did.
+
+        *answered* is the place whose call returned last, as ``_switch_called`` gives it.
+        """
+        if answered is None:
+            return None
+        position, entry = answered
+        if entry is None or self._switch_same_row(position, entry):
+            return None
+        message = last_ai_message(result)
+        if message is None or (message.additional_kwargs or {}).get("deerflow_error_fallback"):
+            return None
+        if not message.id:
+            message.id = f"lc_run--{uuid.uuid4()}"
+        asked = self.asked_model or self.primary_model_name
+        return {
+            "type": LLM_STAND_IN_EVENT.event_type,
+            "asked": self._switch_display_name(asked),
+            "answered": self._switch_display_name(entry),
+            "reason": self._switch_findings(request).reason_left(self._switch_row(asked)[2]) or "did_not_answer",
+            "message_id": message.id,
+        }
+
+
+def _place_of(app_config: Any, name: str) -> _Place:
+    """The key, address and model of the entry *name*, from the merged configuration."""
+    key_ref_of = getattr(app_config, "key_ref_of", None)
+    address_of = getattr(app_config, "address_of", None)
+    model_id_of = getattr(app_config, "model_id_of", None)
+    # An entry the merge did not see is its own key: what is found through it holds for it alone.
+    key = (key_ref_of(name) if callable(key_ref_of) else None) or ("entry", name)
+    address = address_of(name) if callable(address_of) else name
+    model = model_id_of(name) if callable(model_id_of) else name
+    return _Place(key=key, address=address, model=model)
+
+
+# --- Watching for a first piece ---------------------------------------------------
+
+
+class FirstPieceMissing(TimeoutError):
+    """A call at an address that went silent sent no piece of its answer within the limit: it is read as silence."""
+
+
+def _streams(model: Any, *, tools: bool, async_api: bool) -> bool:
+    """Whether *model* sends its answer in pieces when a streaming handler watches it, as LangChain decides it."""
+    if not isinstance(model, BaseChatModel):
+        return False
+    kind = type(model)
+    sync = kind._stream is not BaseChatModel._stream
+    if not (sync or (async_api and kind._astream is not BaseChatModel._astream)):
+        return False
+    disabled = getattr(model, "disable_streaming", False)
+    if disabled is True or (disabled == "tool_calling" and tools):
+        return False
+    return not ("streaming" in model.model_fields_set and getattr(model, "streaming", None) is False)
+
+
+class _FirstPiece(BaseCallbackHandler):
+    """Watches one model call until its answer's first piece arrives.
+
+    Having ``tap_output_iter`` and ``tap_output_aiter`` makes it a streaming
+    handler, so LangChain asks the model for its answer in pieces whatever the
+    caller asked. First among the call's handlers: once the call is cut off,
+    its next piece raises here (``raise_error``), which ends the call before
+    any other handler, such as the run's stream, sees that piece.
+    """
+
+    run_inline = True
+    raise_error = True
+
+    def __init__(self, on_first: Callable[[], None]) -> None:
+        self._on_first = on_first
+        self._lock = threading.Lock()
+        self.arrived = False
+        self._cut = False
+        # The model call's run id and its parent's, so a call cut off can still be closed in the run's records.
+        self.call: tuple[Any, Any] | None = None
+
+    def on_chat_model_start(self, serialized: Any, messages: Any, *, run_id: Any, parent_run_id: Any = None, **kwargs: Any) -> None:
+        self.call = (run_id, parent_run_id)
+
+    def on_llm_start(self, serialized: Any, prompts: Any, *, run_id: Any, parent_run_id: Any = None, **kwargs: Any) -> None:
+        self.call = (run_id, parent_run_id)
+
+    def tap_output_iter(self, run_id: Any, output: Iterator[Any]) -> Iterator[Any]:
+        return output
+
+    def tap_output_aiter(self, run_id: Any, output: Any) -> Any:
+        return output
+
+    def cut_off(self) -> bool:
+        """End the call at its next chunk; False when a piece came first."""
+        with self._lock:
+            if self.arrived:
+                return False
+            self._cut = True
+            return True
+
+    def _chunk(self, carries_content: bool) -> None:
+        """A chunk of the answer arrived: once cut off, any chunk ends the call; only one with content is a start."""
+        with self._lock:
+            if self._cut:
+                raise FirstPieceMissing("the call was cut off before its first piece")
+            if not carries_content:
+                return
+            first, self.arrived = not self.arrived, True
+        if first:
+            self._on_first()
+
+    def on_llm_new_token(self, token: str, *, chunk: Any = None, **kwargs: Any) -> None:
+        self._chunk(bool(token) or _carries_content(chunk))
+
+    def on_stream_event(self, event: Any, **kwargs: Any) -> None:
+        self._chunk(_carries_content(event))
+
+
+# Fields of a content block or a stream delta that say what it is, not what it holds.
+_BLOCK_LABELS = frozenset({"type", "index", "id", "encoding", "extras"})
+
+
+def _filled(value: Any) -> bool:
+    if isinstance(value, str):
+        return bool(value)
+    if isinstance(value, Mapping):
+        return any(_filled(item) for name, item in value.items() if name not in _BLOCK_LABELS)
+    if isinstance(value, (list, tuple)):
+        return any(_filled(item) for item in value)
+    return value is not None and value is not False
+
+
+def _carries_content(piece: Any) -> bool:
+    """Whether a streamed chunk holds text, reasoning or a tool call's piece, not only a role or a block's opening.
+
+    *piece* is the chunk ``on_llm_new_token`` is given (a generation chunk or
+    a message chunk), or the event ``on_stream_event`` is given.
+    """
+    if piece is None:
+        return False
+    if isinstance(piece, Mapping):
+        kind = piece.get("event")
+        if kind == "content-block-delta":
+            return _filled(piece.get("delta"))
+        if kind in ("content-block-start", "content-block-finish"):
+            return _filled(piece.get("content"))
+        return False
+    message = getattr(piece, "message", piece)
+    if _filled(getattr(message, "content", None)) or getattr(message, "tool_call_chunks", None) or getattr(message, "tool_calls", None):
+        return True
+    extra = getattr(message, "additional_kwargs", None) or {}
+    return any(_filled(extra.get(name)) for name in ("reasoning_content", "reasoning", "thinking", "function_call", "tool_calls"))
+
+
+@contextmanager
+def _watching(watcher: _FirstPiece) -> Iterator[list[Any]]:
+    """Put *watcher* first among the callbacks the model call inherits from the node it runs in; yield the others."""
+    config = var_child_runnable_config.get() or {}
+    callbacks = config.get("callbacks")
+    if isinstance(callbacks, BaseCallbackManager):
+        manager: Any = callbacks.copy()
+        others = list(manager.handlers)
+        manager.handlers = [watcher, *manager.handlers]
+        manager.inheritable_handlers = [watcher, *manager.inheritable_handlers]
+    else:
+        others = list(callbacks or ())
+        manager = [watcher, *others]
+    token = var_child_runnable_config.set({**config, "callbacks": manager})
+    try:
+        yield others
+    finally:
+        var_child_runnable_config.reset(token)
+
+
+async def _close_cut_call(watcher: _FirstPiece, handlers: list[Any], error: BaseException) -> None:
+    """Tell the run's handlers that the call cut off failed: a cancelled call tells them nothing itself."""
+    if watcher.call is None:
+        return
+    run_id, parent_run_id = watcher.call
+    try:
+        await AsyncCallbackManagerForLLMRun(run_id=run_id, handlers=handlers, inheritable_handlers=[], parent_run_id=parent_run_id).on_llm_error(error)
+    except Exception:
+        logger.debug("Could not record the call cut off before its first piece", exc_info=True)
+
+
+def _pacing_of(request: ModelRequest) -> RequestAdmission | None:
+    """The pacing the model of *request* waits on inside its call, when it has one."""
+    pacing = getattr(getattr(request, "model", None), "rate_limiter", None)
+    return pacing if isinstance(pacing, RequestAdmission) else None
+
+
+def _first_piece_async(handler: Callable[[ModelRequest], Awaitable[ModelResponse]], seconds: float) -> Callable[[ModelRequest], Awaitable[ModelResponse]]:
+    """*handler*, cancelled unless the answer's first piece comes within *seconds* of its pacing slot; after it, no limit of its own."""
+
+    async def call(request: ModelRequest) -> ModelResponse:
+        pacing = _pacing_of(request)
+        if pacing is None:
+            return await timed(request)
+        # The slot first, then the clock: the model's own acquire inside the call uses this slot.
+        await pacing.aacquire(blocking=True)
+        with slot_taken(pacing):
+            return await timed(request)
+
+    async def timed(request: ModelRequest) -> ModelResponse:
+        loop = asyncio.get_running_loop()
+        limit = asyncio.timeout(seconds)
+        inside = False
+
+        def lift() -> None:
+            # Too late once the limit fired or the call returned: nothing to lift.
+            if inside and not limit.expired():
+                limit.reschedule(None)
+
+        def on_first() -> None:
+            try:
+                running = asyncio.get_running_loop()
+            except RuntimeError:
+                running = None
+            if running is loop:
+                lift()
+            else:
+                loop.call_soon_threadsafe(lift)
+
+        watcher = _FirstPiece(on_first)
+        others: list[Any] = []
+        try:
+            async with limit:
+                inside = True
+                try:
+                    with _watching(watcher) as others:
+                        return await handler(request)
+                finally:
+                    inside = False
+        except TimeoutError:
+            if limit.expired() and not watcher.arrived:
+                missing = FirstPieceMissing(f"no piece of the answer within {seconds}s")
+                await _close_cut_call(watcher, others, missing)
+                raise missing from None
+            raise
+
+    return call
+
+
+def _first_piece_sync(handler: Callable[[ModelRequest], ModelResponse], seconds: float) -> Callable[[ModelRequest], ModelResponse]:
+    """*handler* in a thread, given up unless the answer's first piece comes within *seconds* of its pacing slot.
+
+    A synchronous call cannot be cancelled: one given up keeps running on its
+    own thread; its next chunk ends it (``_FirstPiece.cut_off``), or else its
+    client's own time limit does. It holds no slot of DeerFlow's process limit
+    meanwhile; ``_cut_sync_calls`` counts such threads, and past
+    ``MAX_CUT_SYNC_CALLS`` sync calls are not watched.
+    """
+
+    def call(request: ModelRequest) -> ModelResponse:
+        pacing = _pacing_of(request)
+        if pacing is None:
+            return timed(request)
+        # The slot first, then the clock; set before the thread copies the context, so its call uses this slot.
+        pacing.acquire(blocking=True)
+        with slot_taken(pacing):
+            return timed(request)
+
+    def timed(request: ModelRequest) -> ModelResponse:
+        global _cut_sync_calls
+        woken = threading.Event()
+        finished = threading.Event()
+        outcome: dict[str, Any] = {}
+        watcher = _FirstPiece(woken.set)
+        context = contextvars.copy_context()
+        abandoned = threading.Event()
+
+        def attempt() -> ModelResponse:
+            with _watching(watcher):
+                return handler(request)
+
+        def run() -> None:
+            global _cut_sync_calls
+            try:
+                outcome["response"] = context.run(attempt)
+            except BaseException as exc:  # noqa: BLE001 - handed back to the caller's thread
+                outcome["error"] = exc
+            finally:
+                with _CUT_LOCK:
+                    finished.set()
+                    if abandoned.is_set():
+                        _cut_sync_calls -= 1
+                woken.set()
+
+        threading.Thread(target=run, name="model-call-first-piece", daemon=True).start()
+        woken.wait(seconds)
+        if not finished.is_set() and watcher.cut_off():
+            with _CUT_LOCK:
+                if not finished.is_set():
+                    abandoned.set()
+                    _cut_sync_calls += 1
+            raise FirstPieceMissing(f"no piece of the answer within {seconds}s")
+        finished.wait()
+        if "error" in outcome:
+            raise outcome["error"]
+        return outcome["response"]
+
+    return call

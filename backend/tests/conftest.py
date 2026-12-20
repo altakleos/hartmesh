@@ -122,6 +122,20 @@ def _forget_company_keys():
 
 
 @pytest.fixture(autouse=True)
+def _forget_run_findings():
+    """What runs found is process-global and kept by run id: a test that reuses an id sees nothing of another's."""
+    from deerflow.models import run_findings
+
+    with run_findings._registry_lock:
+        run_findings._registry.clear()
+        run_findings._released.clear()
+    yield
+    with run_findings._registry_lock:
+        run_findings._registry.clear()
+        run_findings._released.clear()
+
+
+@pytest.fixture(autouse=True)
 def _reset_skill_storage_singleton():
     """Reset the SkillStorage singleton between tests to prevent cross-test contamination."""
     try:
