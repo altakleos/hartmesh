@@ -74,12 +74,27 @@ release versions, deployment defaults and merge checks.
    finish when cleanup precedes its first read. Retest those paths when
    their source commits arrive.
 
-7. **Read large search results on a fresh thread.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-first-search).
+7. **Read large search results on a fresh thread.** [Pull request and checks](https://github.com/altakleos/hartmesh/pull/828).
    Based on `a9320dcc5290047705c8ae153acb0fa6a8c152be`, after [#826](https://github.com/altakleos/hartmesh/pull/826).
    This row 3 follow-up keeps the checkpoint at `f064b3f42f336dc316eeac2d0b1579047a90d0c2`.
    With unmounted AIO storage, read back the full result through the authorized
    sandbox even when search runs first. Denial must leave no host file or link.
    Check cold starts, read-only contexts and lease release in both tool paths.
+
+8. **Keep DingTalk setup responsive.** [Pull request and checks](https://github.com/altakleos/hartmesh/pull/829).
+   Based on `7982f7ee302e3f795da303b2e658e30370a429b9`, after [#828](https://github.com/altakleos/hartmesh/pull/828).
+   Reconciled with HartMesh `a2705b859c74db03893e750a07678a3c749ad16c`
+   to retain direct-message handling and the separate model fallback port.
+   Row 12 advances the checkpoint to `fb5fe8d6fdce18cec7db7eace9a05927897b55b4`.
+   The reference frontend stays at tree `c6da477a36058cf7b11cb2e399659472809cb67c`.
+   Load origin trust certificates on a worker before opening an HTTP client.
+   A TLS connection to an HTTPS proxy may still read its separate trust store
+   on the event loop. Revisit that handshake if the transport exposes a way
+   to offload it while retaining environment proxy and bypass rules.
+   Exercise direct and group replies, stream setup, token renewal, downloads
+   and uploads. Cancelling setup must leave no open client. Uploading a file
+   must preserve its media type without consulting the host MIME registry
+   on the event loop.
 
 ## Early port beyond the fixed target
 
@@ -171,7 +186,7 @@ revocation, cancellation and settlement before enabling them.
 | 9 | `76fe45720` | Adapt | Resolve relative or invalid report bases in the sandboxed preview and handle target-only bases. Keep existing content restrictions and omit upstream authenticated asset inlining. |
 | 10 | `3d02b936e` | Adapt | Emit a replay gap on a valid cursor after in-memory cleanup, including a completed run reloaded from durable storage. Keep active streams on their original worker. |
 | 11 | `f064b3f42` | Adapt | Reject input aliases, including changes during formatting or opening. Check the opened report before truncation to preserve access rules on shared storage. |
-| 12 | `fb5fe8d6f` | Adopt | Load DingTalk TLS trust and resolve multipart media types off the event loop with cancellation-safe setup. |
+| 12 | `fb5fe8d6f` | Adopt | Load origin TLS trust off the event loop during DingTalk client setup. Preserve cancellation safety and specify the upload content type explicitly. |
 | 13 | `f590e4d08` | Adapt | Keep durable context updates in server-owned checkpoint data with stable prompt prefixes. Preserve authentic sender, task, approval and receipt attribution and exclude internal messages from history. |
 | 14 | `ace0aa938` | Adopt | Fail empty skill benchmark runs without publishing misleading reports and compare shared evaluations on equal terms. |
 | 15 | `e6ef3da06` | Adopt | Drop unsupported GPT-6 sampling parameters across official OpenAI routes and preserve compatible endpoints and disabled reasoning. |
