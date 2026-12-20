@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 import yaml
-from sqlalchemy import select
+from sqlalchemy import inspect, select
 
 from app.gateway.provider_keys import company
 from app.gateway.provider_keys.cipher import PREVIOUS_WRAPPING_KEY_ENV, WRAPPING_KEY_ENV, ProviderKeyCipher, WrappingKeyInvalid
@@ -165,7 +165,10 @@ def _company_report(profile):
                     lines.append(where + (f" ending in {row.last_four}" if row.last_four else ""))
             moved = session.execute(select(CompanyModelEvent.sequence).where(CompanyModelEvent.action == MOVED).limit(1)).first() is not None
             stored = dict(session.execute(select(ProviderKeyRow.variable, ProviderKeyRow.ciphertext)).all())
-            recorded = {(name, revision) for name, revision in session.execute(select(CompanyMovedModel.name, CompanyMovedModel.revision))}
+            # The record of moved models comes with this release's first start: before it, none is moved.
+            recorded = set()
+            if inspect(session.connection()).has_table(CompanyMovedModel.__tablename__):
+                recorded = {(name, revision) for name, revision in session.execute(select(CompanyMovedModel.name, CompanyMovedModel.revision))}
     finally:
         service.close()
     waiting = sorted(variable for variable in stored if variable in model_settings)
