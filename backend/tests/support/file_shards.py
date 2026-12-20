@@ -1,17 +1,21 @@
 """Split the test files into shards that each collect only their own files.
 
 `pytest --file-shard INDEX/COUNT` keeps the test files planned for that shard and
-ignores the others before importing them. Every pytest process, including each
-pytest-xdist worker, derives the same plan from the files on disk and the recorded
-durations, so a file runs in exactly one shard. The recorded durations only weigh
-the plan: a file without one weighs the mean, and a file the plan never saw is still
-placed by its path.
+ignores the others before importing them. Every pytest process derives the same
+plan from the files on disk and the recorded durations, so a file runs in exactly
+one shard.
+
+A shard is a run of consecutive files in path order, so a process always holds the
+same files in the same order and a failure repeats from the shard number alone.
+Shard G of N holds exactly shards (G-1)*K+1 to G*K of N*K, which is how one CI job
+runs its shard as K processes. The recorded durations only weigh the cuts: a file
+without one weighs the mean, and a file the plan never saw is still placed by its
+path.
 """
 
 from __future__ import annotations
 
 import fnmatch
-import heapq
 import json
 import os
 import re
@@ -76,14 +80,18 @@ def file_weights(files: Iterable[str], durations: Mapping[str, float]) -> dict[s
 
 
 def plan(files: Iterable[str], durations: Mapping[str, float], count: int) -> dict[str, int]:
-    """Assign each file to a shard from 1 to count, heaviest first onto the lightest shard."""
-    weights = file_weights(files, durations)
-    shards = [(0.0, index) for index in range(1, count + 1)]
+    """Cut the files, in path order, into count consecutive shards of about equal weight.
+
+    A file belongs to the shard that holds the middle of its weight. Whole microseconds
+    keep the cuts exact, so the cuts for a count are also cuts for each of its multiples.
+    """
+    weights = {path: max(1, round(seconds * 1_000_000)) for path, seconds in file_weights(files, durations).items()}
+    total = sum(weights.values())
     assignment: dict[str, int] = {}
-    for path in sorted(weights, key=lambda path: (-weights[path], path)):
-        load, index = heapq.heappop(shards)
-        assignment[path] = index
-        heapq.heappush(shards, (load + weights[path], index))
+    before = 0
+    for path in sorted(weights):
+        assignment[path] = (2 * before + weights[path]) * count // (2 * total) + 1
+        before += weights[path]
     return assignment
 
 

@@ -1,8 +1,9 @@
-"""Give each pytest-xdist worker its own PostgreSQL database and Redis database.
+"""Give each of several pytest processes on one machine its own PostgreSQL and Redis databases.
 
-Workers are separate processes on one machine. Left alone they share the one test
-database and Redis database 15, where tests that use the public schema or flush Redis
-would see each other's rows. A single-process run keeps the services it was given.
+`make test-shard TEST_WORKERS=4` runs four pytest processes at once and numbers them
+in HARTMESH_TEST_WORKER. Left alone they share the one test database and Redis
+database 15, where tests that use the public schema or flush Redis would see each
+other's rows. A run that names no worker keeps the services it was given.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ import time
 from collections.abc import Callable, MutableMapping
 from urllib.parse import urlsplit, urlunsplit
 
+WORKER_VARIABLE = "HARTMESH_TEST_WORKER"
 POSTGRES_VARIABLES = ("TEST_POSTGRES_URI", "DEERFLOW_TEST_POSTGRES_URL", "DEERFLOW_TEST_WORKFLOW_POSTGRES", "DEDUPE_TEST_POSTGRES_URL")
 REDIS_VARIABLE = "DEER_FLOW_TEST_REDIS_URL"
 REDIS_DEFAULT = "redis://localhost:6379/15"
@@ -21,28 +23,32 @@ REDIS_DATABASES = 16
 ISOLATED = "HARTMESH_TEST_WORKER_SERVICES"
 
 
-def worker_index(worker: str | None) -> int | None:
-    match = re.fullmatch(r"gw([0-9]+)", worker or "")
-    return int(match.group(1)) if match else None
+def worker_number(value: str | None) -> int | None:
+    """Return the worker's number from 1, or None when the run names no worker."""
+    if not value:
+        return None
+    if not re.fullmatch(r"[1-9][0-9]*", value) or int(value) > REDIS_DATABASES:
+        raise ValueError(f"{WORKER_VARIABLE}: expected a worker number from 1 to {REDIS_DATABASES}, received {value!r}")
+    return int(value)
 
 
-def worker_postgres_uri(uri: str, index: int) -> tuple[str, str]:
+def worker_postgres_uri(uri: str, worker: int) -> tuple[str, str]:
     """Return the worker's own URI and database name beside the given database."""
     parts = urlsplit(uri)
     database = parts.path.removeprefix("/")
     if not re.fullmatch(r"postgres(?:ql)?(?:\+[a-z0-9_]+)?", parts.scheme) or not re.fullmatch(r"[A-Za-z0-9_]+", database):
         raise ValueError("expected a PostgreSQL URI that names one database")
-    name = f"{database}_gw{index}"
+    name = f"{database}_w{worker}"
     return urlunsplit(parts._replace(path=f"/{name}")), name
 
 
-def worker_redis_url(url: str, index: int) -> str:
+def worker_redis_url(url: str, worker: int) -> str:
     """Count down from the given database, which the first worker keeps."""
     parts = urlsplit(url)
     database = parts.path.removeprefix("/") or "0"
     if not re.fullmatch(r"[0-9]+", database):
         raise ValueError("expected a Redis URL that names a numbered database")
-    return urlunsplit(parts._replace(path=f"/{(int(database) - index) % REDIS_DATABASES}"))
+    return urlunsplit(parts._replace(path=f"/{(int(database) - (worker - 1)) % REDIS_DATABASES}"))
 
 
 def create_database(uri: str, name: str) -> None:
@@ -66,15 +72,17 @@ def create_database(uri: str, name: str) -> None:
 
 
 def isolate_worker_services(environ: MutableMapping[str, str] = os.environ, *, create: Callable[[str, str], None] = create_database) -> None:
-    index = worker_index(environ.get("PYTEST_XDIST_WORKER"))
-    if index is None or environ.get(ISOLATED):
+    if environ.get(ISOLATED):
+        return
+    worker = worker_number(environ.get(WORKER_VARIABLE))
+    if worker is None:
         return
     for variable in POSTGRES_VARIABLES:
         uri = environ.get(variable)
         if not uri:
             continue
         try:
-            own, name = worker_postgres_uri(uri, index)
+            own, name = worker_postgres_uri(uri, worker)
         except ValueError as error:
             raise ValueError(f"{variable}: {error}") from error
         try:
@@ -83,5 +91,5 @@ def isolate_worker_services(environ: MutableMapping[str, str] = os.environ, *, c
             # Without the PostgreSQL driver no test can reach the database either.
             continue
         environ[variable] = own
-    environ[REDIS_VARIABLE] = worker_redis_url(environ.get(REDIS_VARIABLE) or REDIS_DEFAULT, index)
-    environ[ISOLATED] = f"gw{index}"
+    environ[REDIS_VARIABLE] = worker_redis_url(environ.get(REDIS_VARIABLE) or REDIS_DEFAULT, worker)
+    environ[ISOLATED] = str(worker)

@@ -84,8 +84,8 @@ def test_make_test_runs_all_four_shards_and_reports_any_failure(test_project: Pa
         assert "--ignore=tests/blocking_io" in args
         assert args[args.index("--file-shard") + 1] == f"{group}/4"
         assert "--durations-path=.test_durations" in args
-        # Four shards already run at once here. Workers inside a shard are for CI.
-        assert "-n" not in args and "--dist" not in args
+        # Four shards already run at once here. Several processes inside a shard are for CI.
+        assert "tests/support/shard_workers.py" not in args
         assert "--splits" not in args and "--group" not in args
         assert "--store-durations" not in args
 
@@ -97,15 +97,18 @@ def test_ci_can_still_run_one_shard(test_project: Path) -> None:
     assert {path.stem for path in test_project.glob("*.finished")} == {"2"}
 
 
-def test_ci_can_run_one_shard_on_several_workers_that_keep_a_file_together(test_project: Path) -> None:
+def test_ci_can_run_one_shard_as_several_processes_that_each_hold_a_fixed_part(test_project: Path) -> None:
     result = run_make(test_project, "test-shard", "SPLITS=16", "GROUP=2", "TEST_WORKERS=4", parallel=False)
 
     assert result.returncode == 0, result.stdout + result.stderr
-    args = json.loads((test_project / "2.started").read_text(encoding="utf-8"))
-    assert args[args.index("--file-shard") + 1] == "2/16"
-    assert args[args.index("-n") + 1] == "4"
-    assert args[args.index("--dist") + 1] == "loadfile"
-    assert args.index("--dist") < args.index("tests/")
+    # The stand-in for uv records the one command that starts the four processes.
+    args = json.loads((test_project / "0.started").read_text(encoding="utf-8"))
+    assert args[: args.index("--")] == ["run", "python", "tests/support/shard_workers.py", "--shard", "2/16", "--workers", "4", "--output", "test-results", "--name", "backend-unit-shard-2"]
+    selection = args[args.index("--") + 1 :]
+    assert selection[:2] == ["-m", "not live and not bundled_extension and not benchmark"]
+    assert "--ignore=tests/blocking_io" in selection and "--durations-path=.test_durations" in selection and "tests/" in selection
+    # Each process is given its own part of the shard by the command it starts under.
+    assert "--file-shard" not in selection and "-n" not in selection and "--dist" not in selection
 
 
 def test_make_test_can_limit_concurrency(test_project: Path) -> None:

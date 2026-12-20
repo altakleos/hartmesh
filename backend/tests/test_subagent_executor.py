@@ -28,7 +28,7 @@ from datetime import datetime
 from importlib.metadata import version as package_version
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, NonCallableMock, patch
 
 import pytest
 from packaging.version import Version
@@ -148,6 +148,12 @@ def _clear_stale_executor_package_attr() -> None:
         delattr(subagents_pkg, "executor")
 
 
+def _modules_that_bound_a_double(names: set[str]) -> list[str]:
+    return sorted(
+        name for name in names if name.partition(".")[0] in {"deerflow", "app"} and not isinstance(sys.modules[name], NonCallableMock) and any(isinstance(value, NonCallableMock) for value in list(vars(sys.modules[name]).values()))
+    )
+
+
 @pytest.fixture(autouse=True)
 def _setup_executor_classes():
     """Set up mocked modules and import real executor classes.
@@ -187,6 +193,15 @@ def _setup_executor_classes():
         importlib.import_module(module_name)
     for module_name in ("deerflow.models.factory", "deerflow.models.openai_codex_provider", "deerflow.agents.assembly_descriptor"):
         importlib.import_module(module_name)
+    # The executor imports these while the doubles stand in. A process that
+    # collected every test file had them already; one shard's files may not.
+    for module_name in (
+        "deerflow.agents.middlewares.delegation_ledger",
+        "deerflow.agents.middlewares.durable_context_middleware",
+        "deerflow.agents.middlewares.sandbox_audit_middleware",
+        "deerflow.tools.artifact_registry",
+    ):
+        importlib.import_module(module_name)
 
     importlib.import_module("deerflow.agents.runtime_scope")
     importlib.import_module("deerflow.agent_instances.runtime")
@@ -210,6 +225,7 @@ def _setup_executor_classes():
     sys.modules["deerflow.sandbox.sandbox_provider"] = sandbox_provider_module
     sys.modules["deerflow.sandbox.overwrite"] = sandbox_overwrite_module
     sys.modules["deerflow.sandbox.prewarm"] = sandbox_prewarm_module
+    imported_before_doubles = set(sys.modules)
 
     # Import real classes inside fixture
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -241,6 +257,11 @@ def _setup_executor_classes():
     }
 
     yield classes
+
+    # A module first imported while the doubles stood in keeps them after this
+    # fixture restores sys.modules, and a later test file then fails on a
+    # MagicMock in place of, for example, ThreadState. Name it here instead.
+    bound = _modules_that_bound_a_double(set(sys.modules) - imported_before_doubles - {"deerflow.subagents.executor"})
 
     # Cleanup: Restore original modules
     for name in _MOCKED_MODULE_NAMES:
@@ -278,6 +299,8 @@ def _setup_executor_classes():
         sys.modules["deerflow.sandbox.prewarm"] = original_sandbox_prewarm
     else:
         sys.modules.pop("deerflow.sandbox.prewarm", None)
+
+    assert not bound, f"Import these before the doubles are installed in _setup_executor_classes: {bound}"
 
 
 def _async_create_agent_double(agent):

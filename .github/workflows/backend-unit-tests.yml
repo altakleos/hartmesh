@@ -63,11 +63,13 @@ jobs:
     # headroom without dropping tests or extending their execution limit.
     timeout-minutes: 45
     strategy:
-      # Duration-aware split: `make test-shard` gives every test file to one
-      # shard, weighed by real wall-clock cost from backend/.test_durations
-      # (read-only for shards, so concurrent jobs never race writes on it). A
-      # shard collects only its own files and runs them on four workers, one per
-      # runner core, each with its own PostgreSQL and Redis databases. Every
+      # Duration-aware split: `make test-shard` cuts the test files, in path
+      # order, into shards weighed by real wall-clock cost from
+      # backend/.test_durations (read-only for shards, so concurrent jobs never
+      # race writes on it). A shard collects only its own files and runs them as
+      # four pytest processes, one per runner core, each with a fixed quarter of
+      # the files and its own PostgreSQL and Redis databases. A process always
+      # holds the same files in the same order, so a failure repeats. Every
       # test runs exactly once. Fail-fast is off so a failing shard reports its
       # tests without cancelling its peers.
       fail-fast: false
@@ -143,15 +145,19 @@ jobs:
           # exercised in CI.
           DEERFLOW_TEST_WORKFLOW_POSTGRES: ${{ env.TEST_POSTGRES_URI }}
           DEDUPE_TEST_POSTGRES_URL: ${{ env.TEST_POSTGRES_URI }}
-          PYTEST_ADDOPTS: --junitxml=test-results/backend-unit-shard-${{ matrix.shard }}.xml ${{ steps.telegram.outputs.options }}
+          PYTEST_ADDOPTS: ${{ steps.telegram.outputs.options }}
+        # Four pytest processes, one per runner core. Each writes its own log
+        # and JUnit report to backend/test-results as backend-unit-shard-N-W.
         run: make test-shard SPLITS=${{ strategy.job-total }} GROUP=${{ matrix.shard }} TEST_WORKERS=4
 
+      # The logs are printed when all four processes are done. A job stopped at
+      # its deadline printed none, so each process's log is kept here as well.
       - name: Upload backend unit test results (shard ${{ matrix.shard }})
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: backend-unit-shard-${{ matrix.shard }}-${{ github.run_attempt }}
-          path: backend/test-results/backend-unit-shard-${{ matrix.shard }}.xml
+          path: backend/test-results/backend-unit-shard-${{ matrix.shard }}-*
           if-no-files-found: warn
           retention-days: 7
 
@@ -159,8 +165,9 @@ jobs:
         if: ${{ !cancelled() }}
         continue-on-error: true
         run: |
-          report=backend/test-results/backend-unit-shard-${{ matrix.shard }}.xml
-          if [[ -s "$report" ]]; then
-            python3 -I scripts/pr_ci_report.py --junit "$report" >> "$GITHUB_STEP_SUMMARY"
-            python3 -I scripts/telegram_ci.py --junit "$report" >> "$GITHUB_STEP_SUMMARY"
+          shopt -s nullglob
+          reports=(backend/test-results/backend-unit-shard-${{ matrix.shard }}-*.xml)
+          if (( ${#reports[@]} )); then
+            python3 -I scripts/pr_ci_report.py --junit "${reports[@]}" >> "$GITHUB_STEP_SUMMARY"
+            python3 -I scripts/telegram_ci.py --junit "${reports[@]}" >> "$GITHUB_STEP_SUMMARY"
           fi
