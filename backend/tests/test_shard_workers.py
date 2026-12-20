@@ -91,6 +91,23 @@ def test_the_workers_together_run_every_case_once_each_as_its_own_numbered_proce
     assert "exit code 0 after" in printed[:first]
 
 
+def test_the_logs_are_printed_in_worker_order_whichever_worker_finished_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = _project(tmp_path, monkeypatch, files=2)
+    (project / "tests" / "test_m0.py").write_text(WAITING, encoding="utf-8")
+    lines: list[str] = []
+
+    def write(line: str) -> None:
+        lines.append(line)
+        # The first worker's test ends only once the second worker is reported as done.
+        if line.startswith("worker 2 of 2: exit code 0"):
+            (tmp_path / "seen" / "release").touch()
+
+    assert shard_workers.run("1/1", 2, tmp_path / "results", "unit", ["-p", "no:cacheprovider", "tests/", "-v"], heartbeat=0.05, write=write) == 0, "\n".join(lines)
+
+    titles = [line.removeprefix("===== ").partition(":")[0] for line in lines if line.startswith("===== ")]
+    assert titles == ["worker 1 of 2", "worker 2 of 2", "files that run alone"]
+
+
 def test_a_failing_worker_fails_the_shard_and_the_other_workers_still_finish(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _project(tmp_path, monkeypatch, failing=1)
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
@@ -234,7 +251,30 @@ def test_a_stopped_launcher_ends_its_workers_and_prints_what_they_wrote(tmp_path
     assert not any(line.startswith("files that run alone:") for line in printed.splitlines())
 
 
-@pytest.mark.parametrize("arguments", [["--shard", "5/4", "--workers", "4"], ["--shard", "0/4", "--workers", "4"], ["--shard", "a/4", "--workers", "4"], ["--shard", "1/4", "--workers", "0"]])
+def test_the_printed_command_carries_the_options_the_environment_adds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _project(tmp_path, monkeypatch)
+    # The reduced Telegram run passes its deselected files this way.
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--deselect=tests/test_m7.py::")
+    lines: list[str] = []
+
+    assert shard_workers.run("1/1", 2, tmp_path / "results", "unit", ["-p", "no:cacheprovider", "tests/"], heartbeat=0.05, write=lines.append) == 0, "\n".join(lines)
+
+    assert any(line.startswith("worker 2 of 2: file shard 2/2, PYTEST_ADDOPTS=--deselect=tests/test_m7.py:: HARTMESH_TEST_WORKER=2 ") for line in lines), lines
+    assert sorted(path.name for path in (tmp_path / "seen").iterdir()) == [f"test_m{index}" for index in range(7)]
+
+
+def test_the_most_workers_leave_a_number_for_the_process_that_follows_them() -> None:
+    from support import worker_services
+
+    # Worker numbers stop where Redis databases do, and the last one is not a worker's.
+    assert shard_workers.MOST_WORKERS + 1 == worker_services.REDIS_DATABASES
+    assert worker_services.worker_number(str(shard_workers.MOST_WORKERS + 1)) == shard_workers.MOST_WORKERS + 1
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [["--shard", "5/4", "--workers", "4"], ["--shard", "0/4", "--workers", "4"], ["--shard", "a/4", "--workers", "4"], ["--shard", "1/4", "--workers", "0"], ["--shard", "1/4", "--workers", "16"]],
+)
 def test_a_shard_or_worker_count_that_cannot_be_read_stops_before_any_process_starts(arguments: list[str], tmp_path: Path) -> None:
     with pytest.raises(SystemExit) as stopped:
         shard_workers.main([*arguments, "--output", str(tmp_path / "results"), "--name", "unit", "--", "tests/"])

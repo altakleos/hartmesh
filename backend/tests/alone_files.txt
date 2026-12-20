@@ -1,8 +1,9 @@
 # Test files a CI unit shard runs after its four processes, in a process of their
-# own (tests/support/file_shards.py). One path a line, in path order. List a file
-# only with the failure it shows beside busy neighbours, and remove it when that
-# is fixed.
+# own (tests/support/file_shards.py). One path a line, from backend/, in path
+# order. List a file only with the failure it shows beside busy neighbours, and
+# remove it when that is fixed.
 
-# With the runner's cores busy, a /runs/stream handler whose client left can stay
-# open past the test's 30 second limit.
+# With four processes on the runner's four cores, the retried /runs/stream request
+# of test_stream_idempotent_retry_disconnect_keeps_original_run did not end within
+# the test's 30 seconds after its client left (unit-test run 50586336241).
 tests/test_runtime_lifecycle_e2e.py

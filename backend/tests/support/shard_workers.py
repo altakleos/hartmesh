@@ -27,9 +27,13 @@ from pathlib import Path
 
 # pytest's exit code for a process that selected no test.
 NOTHING_SELECTED = 5
-# How long a process may take to end after it was asked to stop. Short, so the
-# logs are still printed when a kill follows the request within ten seconds.
+# How long a process may take to end after it was asked to stop, before it is
+# killed. A cancelled CI job does not get this far: the runner signals only the
+# step's shell and then ends every process, and the uploaded logs are what is left.
 STOP_GRACE = 5.0
+# Workers are numbered from 1 and the process that follows them takes the next
+# number. tests/support/worker_services.py has sixteen numbers to give.
+MOST_WORKERS = 15
 
 
 class Stopped(BaseException):
@@ -106,7 +110,9 @@ def _run_together(batch: Sequence[Worker], output: Path, pytest_args: Sequence[s
             command = worker.command(output, pytest_args)
             with (output / f"{worker.stem}.log").open("wb") as stream:
                 running[worker] = subprocess.Popen(command, stdout=stream, stderr=subprocess.STDOUT, env={**os.environ, "HARTMESH_TEST_WORKER": str(worker.number)})
-            write(f"{worker.title}: file shard {worker.shard}, HARTMESH_TEST_WORKER={worker.number} {shlex.join(command)}")
+            added = os.environ.get("PYTEST_ADDOPTS")
+            settings = shlex.join([*([f"PYTEST_ADDOPTS={added}"] if added else []), f"HARTMESH_TEST_WORKER={worker.number}"])
+            write(f"{worker.title}: file shard {worker.shard}, {settings} {shlex.join(command)}")
         while any(worker not in codes for worker in batch):
             deadline = time.monotonic() + heartbeat
             while time.monotonic() < deadline and any(worker not in codes for worker in batch):
@@ -137,7 +143,11 @@ def run(shard: str, workers: int, output: Path, name: str, pytest_args: Sequence
     except Stopped:
         stopped = True
     grouped = os.environ.get("GITHUB_ACTIONS") == "true"
-    for worker, code in codes.items():
+    # In worker order, whichever finished first.
+    for worker in (*together, alone):
+        if worker not in codes:
+            continue
+        code = codes[worker]
         passed = code in (0, NOTHING_SELECTED)
         title = f"{worker.title}: file shard {worker.shard}, exit code {code}"
         # A passed process's log folds away in the Actions log. A failed one stays open.
@@ -145,7 +155,7 @@ def run(shard: str, workers: int, output: Path, name: str, pytest_args: Sequence
         write((output / f"{worker.stem}.log").read_text(encoding="utf-8", errors="replace").rstrip("\n"))
         if grouped and passed:
             write("::endgroup::")
-    failed = [worker.title for worker, code in codes.items() if code not in (0, NOTHING_SELECTED)]
+    failed = [worker.title for worker in (*together, alone) if codes.get(worker, 0) not in (0, NOTHING_SELECTED)]
     result = verdict(list(codes.values()))
     if stopped:
         write("===== stopped before every process had finished")
@@ -173,8 +183,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("pytest_args", nargs="*")
     options = parser.parse_args(argv)
     group, _, splits = options.shard.partition("/")
-    if not (group.isdecimal() and splits.isdecimal() and 1 <= int(group) <= int(splits)) or options.workers < 1:
-        parser.error("expected --shard GROUP/SPLITS with 1 <= GROUP <= SPLITS and --workers of at least 1")
+    if not (group.isdecimal() and splits.isdecimal() and 1 <= int(group) <= int(splits)) or not 1 <= options.workers <= MOST_WORKERS:
+        parser.error(f"expected --shard GROUP/SPLITS with 1 <= GROUP <= SPLITS and --workers from 1 to {MOST_WORKERS}")
     return run(options.shard, options.workers, options.output, options.name, options.pytest_args)
 
 

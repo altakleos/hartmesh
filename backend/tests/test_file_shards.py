@@ -273,6 +273,10 @@ def test_a_job_shard_finds_its_listed_file_whichever_of_its_processes_the_plan_g
         (("tests/test_m3.py",), ("--alone-files", "only"), "--alone-files needs --file-shard"),
         (("tests/test_gone.py",), ("--file-shard", "1/3", "--alone-files", "skip"), "tests/test_gone.py"),
         (("tests/conftest.py",), ("--file-shard", "1/3", "--alone-files", "skip"), "tests/conftest.py"),
+        # Another spelling of a real file would never equal the path the plan knows it by.
+        (("./tests/test_m3.py",), ("--file-shard", "1/3", "--alone-files", "skip"), "./tests/test_m3.py"),
+        (("tests//test_m3.py",), ("--file-shard", "1/3", "--alone-files", "skip"), "tests//test_m3.py"),
+        (("tests/strict/../test_m3.py",), ("--file-shard", "1/3", "--alone-files", "skip"), "tests/strict/../test_m3.py"),
     ],
 )
 def test_a_phase_without_a_shard_or_a_listed_file_that_is_no_test_file_stops_the_run(tmp_path: Path, alone: tuple[str, ...], arguments: tuple[str, ...], message: str) -> None:

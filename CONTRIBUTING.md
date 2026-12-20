@@ -506,14 +506,17 @@ runs sixteen shards, each as four pytest processes at once
 quarter of its shard in the same order and has its own PostgreSQL and Redis databases.
 A test must not depend on another file having been imported or run first. A file that
 fails beside busy neighbours is listed with its reason in `backend/tests/alone_files.txt`;
-a shard runs its listed files after the four processes, in a fifth. Remove a file from
-the list when its failure is fixed.
+a CI shard runs its listed files after the four processes, in a fifth. `make test` runs
+them inside its four shards, as before. Remove a file from the list when its failure is
+fixed.
 
-The job log starts with each process's exact command; run it from `backend/` with
-`PYTHONPATH=.`. `cd backend && make test-shard SPLITS=64 GROUP=$((4*(n-1)+w))` is the
-short form for shard `n` process `w`: the same files in the same order, and with them
-any of that quarter's files that CI runs alone. A failure caused by an earlier file
-repeats. A failure caused by timing may not.
+The job log prints each process's command as the process starts, with the settings it
+adds. Run it from `backend/` with `PYTHONPATH=.`, your own Python in place of the
+runner's, and your own `--junitxml` path.
+`cd backend && make test-shard SPLITS=64 GROUP=$((4*(n-1)+w))` is the short form for
+shard `n` process `w`: the same files in the same order, and with them any of that
+quarter's files that CI runs alone. A failure caused by an earlier file repeats. A
+failure caused by timing may not.
 
 The job log prints a line a minute naming the test each process is on, and each
 process's whole log once all are done. The logs and JUnit files are also uploaded. A
