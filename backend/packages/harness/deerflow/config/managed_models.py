@@ -2,6 +2,8 @@
 
 The encrypted catalog and its local key live in the persistent runtime home.
 Writers are serialized across threads/processes; readers see atomic snapshots.
+A profile is called as the release that saved it called it, from the data in
+``saved_model_kinds``.
 """
 
 from __future__ import annotations
@@ -22,9 +24,9 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationInfo, fi
 from deerflow.config._boolean_guards import reject_boolean
 from deerflow.config.extensions_config import extensions_config_file_lock
 from deerflow.config.file_signature import get_config_signature
-from deerflow.config.managed_model_providers import OPENAI_GPT6_MODELS, get_managed_model_provider, resolve_managed_model_provider, resolve_preset_model
 from deerflow.config.model_config import ModelConfig, ReasoningCapabilities
 from deerflow.config.runtime_paths import runtime_home
+from deerflow.config.saved_model_kinds import ADDRESS, at_address, kind, preset
 from deerflow.config.secret_file import read_or_create_secret_file
 from deerflow.utils.atomic_write import cleanup_failed_atomic_write
 
@@ -38,7 +40,8 @@ _cache: tuple | None = None
 class ManagedModel(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(default="", pattern=r"^(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,99})?$")
-    provider: str = "openai-compatible"
+    # A model provider's kind, or ``ADDRESS``: a base URL the administrator typed.
+    provider: str = ADDRESS
     display_name: str = Field(default="", max_length=100)
     model: str = Field(min_length=1, max_length=200)
     base_url: str | None = Field(default=None, max_length=2048)
@@ -75,7 +78,7 @@ class ManagedModel(BaseModel):
     @field_validator("provider")
     @classmethod
     def valid_provider(cls, value: str) -> str:
-        get_managed_model_provider(value)
+        kind(value)
         return value
 
     @field_validator("model")
@@ -96,7 +99,7 @@ class ManagedModel(BaseModel):
 
     @model_validator(mode="after")
     def validate_routing(self) -> ManagedModel:
-        if self.provider == "openai-compatible":
+        if self.provider == ADDRESS:
             if not self.base_url:
                 raise ValueError("Custom providers require a base URL")
         elif self.base_url is not None:
@@ -107,13 +110,14 @@ class ManagedModel(BaseModel):
 
     def runtime_config(self) -> ModelConfig:
         api_key = self.api_key.get_secret_value() if self.api_key else None
-        if self.provider == "openai-compatible":
-            settings = {**resolve_managed_model_provider(self.base_url), "api_key": api_key or "not-required"}
+        saved_as = kind(self.provider)
+        if saved_as.provider is None:
+            settings = {**at_address(self.base_url), "api_key": api_key or "not-required"}
         else:
             if not api_key:
                 raise ValueError("This provider requires an API key")
-            settings = resolve_preset_model(self.provider, self.model, api_key)
-        if get_managed_model_provider(self.provider).endpoint is None:
+            settings = preset(self.provider, self.model, api_key)
+        if saved_as.provider is None:
             # A kind with no fixed address of its own: a tenant chose it. The
             # address itself is never checked in this model's validators:
             # stored models are read back through them, and an earlier one
@@ -139,8 +143,8 @@ class ManagedModel(BaseModel):
                         if not template:
                             settings.pop(field)
             reasoning = self.reasoning
-            if self.provider == "openai" and self.model in OPENAI_GPT6_MODELS and effort is not None:
-                # The preset owns Responses routing. Translate stored wire paths
+            if settings.get("use_responses_api") is True and effort is not None:
+                # A preset sent through Responses owns that routing. Translate stored wire paths
                 # on a runtime copy; ChatOpenAI serializes this as reasoning.effort.
                 reasoning = reasoning.model_copy(update={"effort": effort.model_copy(update={"path": "reasoning_effort"})})
             settings["reasoning"] = reasoning
@@ -150,12 +154,12 @@ class ManagedModel(BaseModel):
             settings["max_tokens"] = self.max_tokens
         result = ModelConfig(
             name=self.name or "connection-check",
-            display_name=self.display_name or f"{get_managed_model_provider(self.provider).display_name} · {self.model}"[:100],
+            display_name=self.display_name or f"{saved_as.name} · {self.model}"[:100],
             model=self.model,
             context_window=self.context_window,
             **settings,
         )
-        result._managed_provider = get_managed_model_provider(self.provider).display_name
+        result._managed_provider = saved_as.name
         return result
 
 
@@ -225,9 +229,9 @@ class ManagedModelStore:
             if previous is not None and (expected_revision is None or previous.revision != expected_revision):
                 raise FileExistsError("Model changed or already exists; reload before saving")
             secret = retained_api_key(config, previous)
-            if config.provider != "openai-compatible" and config.enabled and not (secret and secret.get_secret_value()):
+            if config.provider != ADDRESS and config.enabled and not (secret and secret.get_secret_value()):
                 raise ManagedModelInputError("This provider requires an API key; enter a key or disable the model")
-            display_name = config.display_name or f"{get_managed_model_provider(config.provider).display_name} · {config.model}"[:100]
+            display_name = config.display_name or f"{kind(config.provider).name} · {config.model}"[:100]
             # Validate capability overrides before any encrypted write.
             candidate = config.model_copy(update={"api_key": secret})
             if config.enabled:

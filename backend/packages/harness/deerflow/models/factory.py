@@ -10,13 +10,16 @@ from pydantic import ValidationError
 from deerflow.community.endpoint_policy import tenant_written
 from deerflow.config import get_app_config
 from deerflow.config.app_config import AppConfig
-from deerflow.config.managed_model_providers import OPENAI_GPT6_MODELS, get_managed_model_provider
 from deerflow.models.openai_response import GuardedChatOpenAI
 from deerflow.models.reasoning import ReasoningContract, ReasoningPolicyError, resolve_reasoning_contract, resolve_reasoning_request
 from deerflow.reflection import resolve_class
 from deerflow.tracing import build_tracing_callbacks
 
 logger = logging.getLogger(__name__)
+
+# GPT-6 models that refuse sampling settings through the Responses API at the
+# address of a model provider whose entry lists them.
+OPENAI_GPT6_MODELS = frozenset({"gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna"})
 
 # ``ModelConfig`` fields that describe the profile rather than configure the
 # provider client. They are stripped before the constructor sees the profile.
@@ -355,6 +358,17 @@ def _normalize_openai_base_url(model_class: type, model_settings_from_config: di
         return
     model_settings_from_config["base_url"] = model_settings_from_config.pop("api_base")
     logger.debug("Normalized model config key 'api_base' -> 'base_url' for OpenAI-compatible client.")
+
+
+def _entry_addresses(model: str) -> frozenset[str]:
+    """The addresses of the release's model providers whose entries list *model*.
+
+    The release's, not a pack's: a saved model is called at the release's address.
+    """
+    # Imported here: the catalogue reads the service pack, whose package imports this module.
+    from deerflow.config.model_provider_catalog import addresses_of
+
+    return addresses_of(model)
 
 
 def _use_public_endpoint_clients(model_class, effective_model_settings: dict) -> None:
@@ -787,9 +801,10 @@ def create_chat_model(
     if (
         issubclass(model_class, BaseChatOpenAI)
         and effective_model_settings.get("model") in OPENAI_GPT6_MODELS
-        and effective_model_settings.get("base_url") == get_managed_model_provider("openai").endpoint
         and effective_model_settings.get("use_responses_api") is True
         and effective_model_settings.get("reasoning_effort") != "none"
+        # The address of the release's entry that lists the model.
+        and effective_model_settings.get("base_url") in _entry_addresses(effective_model_settings["model"])
     ):
         # Resolve templates, request effort and caller overrides before filtering.
         # The locked SDK only applies these sampling restrictions to GPT-5.

@@ -1,0 +1,60 @@
+{
+  "format": 1,
+  "kinds": {
+    "openai": {
+      "models": ["gpt-4.1", "gpt-4.1-mini", "gpt-4.1-nano", "gpt-4o", "gpt-4o-mini", "gpt-6-astra", "gpt-6-luna", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.1-terra"],
+      "forced_tool": true
+    },
+    "anthropic": {
+      "models": ["claude-opus-4-20250514", "claude-sonnet-4-20250514", "claude-sonnet-4-5-20250929"],
+      "forced_tool": true
+    },
+    "deepseek": {
+      "models": ["deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro"],
+      "left_out": {
+        "deepseek-flash": ["supports_vision"],
+        "deepseek-v4-flash": ["supports_vision"]
+      }
+    },
+    "qwen-cn": {},
+    "doubao": {
+      "models": ["doubao-seed-1-8-251228"]
+    },
+    "doubao-coding": {},
+    "byteplus-agent-plan": {
+      "models": ["deepseek-v4-pro", "deepseek-v4.1-flash", "deepseek-v4.1-flash-economy", "dola-seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini"]
+    },
+    "moonshot-cn": {
+      "models": ["kimi-k2.5", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"]
+    },
+    "zhipu-cn": {
+      "models": ["glm-4.5", "glm-4.6", "glm-4.7", "glm-5.3-flash"]
+    },
+    "zai": {
+      "models": ["glm-4.5", "glm-4.6", "glm-4.7", "glm-5.3-flash"]
+    },
+    "minimax": {
+      "models": ["MiniMax-M2.7", "MiniMax-M2.7-highspeed", "MiniMax-M3", "MiniMax-M3.1-Flash", "MiniMax-M4"]
+    },
+    "minimax-cn": {
+      "models": ["MiniMax-M2.7", "MiniMax-M2.7-highspeed", "MiniMax-M3", "MiniMax-M3.1-Flash", "MiniMax-M4"]
+    },
+    "stepfun": {},
+    "openai-compatible": {
+      "chosen_address": true,
+      "name": "Custom OpenAI-compatible",
+      "forced_tool": true,
+      "own_addresses": {
+        "deepseek": {
+          "paths": ["", "/v1"],
+          "entry": {
+            "supports_thinking": true,
+            "supports_reasoning_effort": true,
+            "when_thinking_enabled": { "extra_body": { "thinking": { "type": "enabled" } } },
+            "when_thinking_disabled": { "extra_body": { "thinking": { "type": "disabled" } } }
+          }
+        }
+      }
+    }
+  }
+}

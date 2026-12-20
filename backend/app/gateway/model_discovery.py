@@ -6,8 +6,8 @@ import json
 import httpx
 
 from deerflow.community.endpoint_policy import tenant_written
-from deerflow.config.managed_model_providers import get_managed_model_provider
 from deerflow.config.managed_models import ManagedModel
+from deerflow.config.saved_model_kinds import kind
 
 MAX_MODELS = 2000
 MAX_BYTES = 2 * 1024 * 1024
@@ -20,17 +20,19 @@ class DiscoveryError(ValueError):
 
 
 async def fetch_model_catalog(profile: ManagedModel) -> tuple[list[str], bool]:
-    provider = get_managed_model_provider(profile.provider)
-    endpoint = provider.endpoint or profile.base_url
+    # The entry gives the listing's address, path and key header; at a base
+    # URL the administrator typed, models are listed the way OpenAI lists them.
+    provider = kind(profile.provider).provider
+    endpoint = provider.address if provider else profile.base_url
     key = profile.api_key.get_secret_value() if profile.api_key else None
-    native = provider.protocol == "anthropic-messages"
-    url = endpoint.rstrip("/") + ("/v1/models" if native else "/models")
+    native = provider is not None and provider.listing.key_in == "x-api-key"
+    url = endpoint.rstrip("/") + (provider.listing.path if provider else "/models")
     headers = {"Accept": "application/json", "Accept-Encoding": "identity"}
     if native:
         headers.update({"x-api-key": key or "", "anthropic-version": "2023-06-01"})
     elif key:
         headers["Authorization"] = f"Bearer {key}"
-    if provider.endpoint is None and tenant_written():
+    if provider is None and tenant_written():
         # The caller's own address on a tenant-written deployment: the request
         # is checked again and goes to the address that was checked.
         from deerflow.mcp.personal_network import public_endpoint_model_async_client

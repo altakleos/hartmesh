@@ -277,6 +277,28 @@ def _defaults():
     return result
 
 
+def carried() -> dict[str, Provider]:
+    """The bundled entries of ``model_providers/``, read once and shared: never change one."""
+    return _defaults()
+
+
+_PORTS = {"https": 443, "http": 80}
+
+
+def origin(value: str) -> tuple[str, str | None, int | None]:
+    """The scheme, host and port an address reaches, its scheme's port written or not.
+
+    Raises ValueError for a port that is not a number.
+    """
+    url = urlsplit(value)
+    return url.scheme, url.hostname, url.port if url.port is not None else _PORTS.get(url.scheme)
+
+
+def addresses_of(model_id: str) -> frozenset[str]:
+    """The addresses of the release's model providers whose entries list *model_id*."""
+    return frozenset(p.address for p in carried().values() if any(m.id == model_id for m in p.models))
+
+
 def _picture(reader, p):
     if p.picture not in {p.id + ext for ext in (".png", ".jpg", ".jpeg")}:
         raise _Problem("picture name must match file", "picture")
