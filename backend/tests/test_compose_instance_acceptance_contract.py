@@ -42,6 +42,26 @@ STORAGE_TESTS = (
     "test_closing_the_workspace_under_a_held_attempt_ends_its_run_with_the_reason_operator",
     "test_a_killed_workspace_ends_its_run_with_the_reason_container_absent",
 )
+# The lanes that split the acceptance cases on pull requests and in the queue.
+SOURCE_LANES = ("storage-agent", "storage-seats", "storage-files", "agents-work", "agents-control")
+RECOVERY_LANES = ("shared-recovery", "home-recovery", "chat-recovery", "manager-recovery")
+# Each case that reads what earlier cases leave in compose.state, and those cases.
+LEFT_BY = {
+    "test_my_files_shared_and_projects_work_with_storage_spaces_on": ("test_ordinary_chat_works_with_storage_spaces_on",),
+    "test_release_seat_frees_the_seat_and_empties_the_users_space": ("test_seat_is_taken_at_the_three_creation_paths_and_refused_past_the_count",),
+    "test_publication_records_the_member_and_by_host": ("test_ordinary_chat_works_with_storage_spaces_on",),
+    "test_full_user_space_refuses_upload_and_new_conversation_with_files_full": ("test_publication_records_the_member_and_by_host",),
+    "test_graceful_gateway_restart_leaves_no_unresolved_attempt": ("test_attempt_in_flight_leaves_a_slot_for_an_ordinary_chat",),
+    "test_new_activation_is_admitted_after_a_contained_attempt": ("test_killed_gateway_settles_the_attempt_failed_with_an_attempt_contained_event",),
+    "test_file_given_while_the_workspace_runs_is_read_by_the_running_agent": ("test_ordinary_chat_works_with_storage_spaces_on",),
+    "test_deleted_agents_slot_is_reused_by_the_same_kind_at_once": ("test_creation_past_the_count_is_refused_for_each_kind",),
+}
+# The cases that run the synth themselves and so start its workspace. Making the
+# synth starts nothing, and the runtime case reads the workspace an earlier run left.
+STARTS_WORKSPACE = (
+    "test_bundle_runs_an_agent_and_its_space_survives_gateway_restart_and_workspace_loss",
+    "test_work_activation_on_a_real_workspace_settles_succeeded_and_submits_the_outcome",
+)
 
 
 def test_shipped_gateway_launcher_preserves_helper_argv_and_drops_privileges():
@@ -264,7 +284,8 @@ def test_source_lanes_run_on_separate_stacks_and_release_keeps_one_evidence_bund
     job = jobs["bundle-instances"]
     strategy = job["strategy"]
     assert strategy["fail-fast"] is False
-    assert strategy["matrix"]["lane"] == """${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["storage","agents","shared-recovery","home-recovery"]' || '["full"]') }}"""
+    split = json.dumps([*SOURCE_LANES, *RECOVERY_LANES], separators=(",", ":"))
+    assert strategy["matrix"]["lane"] == "${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '" + split + "' || '[\"full\"]') }}"
     steps = {step["name"]: step for step in job["steps"] if "name" in step}
     bootstrap = "11 Start the bundle, whose first start prepares every Space"
     shutdown = "14 Check that the stack stops cleanly"
@@ -279,10 +300,10 @@ def test_source_lanes_run_on_separate_stacks_and_release_keeps_one_evidence_bund
         assert rest == "(github.event_name != 'workflow_dispatch' || (inputs.connections == 'skip' && !inputs.verify_file_browser && !inputs.verify_shared_snapshots && !inputs.verify_agent_jobs))"
         return json.loads(chosen.removeprefix("contains(fromJSON('").removesuffix("')"))
 
-    assert lanes(core) == ["full", "storage", "agents"]
-    assert lanes(home) == ["full", "shared-recovery", "home-recovery"]
-    # The manager cases copy from the administrator's own Space, which the Shared case's chat creates.
-    assert lanes(shared) == lanes(manager) == ["full", "shared-recovery"]
+    assert lanes(core) == ["full", *SOURCE_LANES]
+    assert lanes(home) == ["full", "home-recovery", "chat-recovery"]
+    assert lanes(shared) == ["full", "shared-recovery"]
+    assert lanes(manager) == ["full", "manager-recovery"]
     assert steps[shutdown]["env"]["SHARED_MEASURED"] == "${{ steps.shared.outcome == 'success' }}"
     assert shared["id"] == "shared"
     seed = steps["Prepare the synth for recovery on a fresh stack"]
@@ -290,6 +311,13 @@ def test_source_lanes_run_on_separate_stacks_and_release_keeps_one_evidence_bund
     assert order.index(bootstrap) < order.index(seed["name"]) < order.index(shared["name"]) < order.index(home["name"]) < order.index(manager["name"]) < order.index(shutdown)
     assert seed["if"] == "endsWith(matrix.lane, '-recovery')"
     assert seed["run"].index("::" + STORAGE_TESTS[0]) < seed["run"].index("::" + STORAGE_TESTS[12])
+    # The manager cases copy from the administrator's own Space. Their lane
+    # first runs the ordinary chat case, which waits until that Space exists,
+    # as the Shared case's chat does before them in the release run.
+    assert seed["env"]["LANE"] == "${{ matrix.lane }}"
+    chat = seed["run"].index("::" + STORAGE_TESTS[1])
+    assert seed["run"].index('if [ "$LANE" = manager-recovery ]; then') < chat < seed["run"].index("::" + STORAGE_TESTS[12])
+    assert '= "${#seed[@]}"' in seed["run"]
     assert "-p no:randomly" in seed["run"] and "recovery-setup.xml" in seed["run"]
     assert steps["Upload evidence"]["with"]["name"] == """bundle-instances-${{ github.run_attempt }}${{ matrix.lane != 'full' && format('-{0}', matrix.lane) || '' }}"""
 
@@ -306,13 +334,35 @@ def test_the_source_lanes_together_run_every_case_once_in_the_release_order(tmp_
         return subprocess.run([sys.executable, str(program), *map(str, report)], env={"LANE": lane}, capture_output=True, text=True, check=False)
 
     prefix = "tests/test_compose_instance_acceptance.py::"
-    chosen = {lane: tuple(line.removeprefix(prefix) for line in cases(lane).stdout.splitlines()) for lane in ("full", "storage", "agents")}
+    chosen = {lane: tuple(line.removeprefix(prefix) for line in cases(lane).stdout.splitlines()) for lane in ("full", *SOURCE_LANES)}
     assert chosen["full"] == STORAGE_TESTS
-    # The agents lane starts with the two cases that read the pool and make the chat its later ones use.
-    starters, rest = chosen["agents"][:2], chosen["agents"][2:]
-    assert starters == STORAGE_TESTS[:2] and chosen["storage"] + rest == STORAGE_TESTS
-    # The recovery lanes already start from this case, so the cut is at a place that works on a fresh stack.
-    assert rest[0] == STORAGE_TESTS[12]
+    order = {name: index for index, name in enumerate(STORAGE_TESTS)}
+    # Every lane keeps the release order, and together they run every case.
+    assert all(list(names) == sorted(names, key=order.__getitem__) for names in chosen.values())
+    assert set().union(*(chosen[lane] for lane in SOURCE_LANES)) == set(STORAGE_TESTS)
+    # Each lane starts with the two cases that read the pool and make the
+    # administrator's chat, and each agents lane then settles one assignment,
+    # as the recovery lanes do, so its first assignment case is not its first run.
+    for lane in SOURCE_LANES:
+        assert chosen[lane][:2] == STORAGE_TESTS[:2]
+        if lane.startswith("agents-"):
+            assert chosen[lane][2] == STORAGE_TESTS[12]
+    # A case that reads what another case leaves runs after that case in its lane.
+    for lane in SOURCE_LANES:
+        for case, needed in LEFT_BY.items():
+            if case in chosen[lane]:
+                assert set(needed) <= set(chosen[lane]), f"{lane} runs {case} without {needed}"
+    # In every lane the first case given the synth starts its workspace.
+    tree = ast.parse((ROOT / "backend/tests/test_compose_instance_acceptance.py").read_text(encoding="utf-8"))
+    given = {node.name for node in tree.body if isinstance(node, ast.FunctionDef) and "employee" in [argument.arg for argument in node.args.args]}
+    assert set(STARTS_WORKSPACE) <= given
+    for lane, names in chosen.items():
+        first = next((name for name in names if name in given), None)
+        assert first is None or first in STARTS_WORKSPACE, f"{lane} gives the synth first to {first}"
+    # The cases that are not the two starters or the settled assignment run once.
+    repeated = {STORAGE_TESTS[0], STORAGE_TESTS[1], STORAGE_TESTS[12]}
+    rest = [name for lane in SOURCE_LANES for name in chosen[lane] if name not in repeated]
+    assert len(rest) == len(set(rest)) == len(STORAGE_TESTS) - len(repeated)
     assert cases("recovery").returncode != 0
 
     # The same program accepts only a report of exactly the lane's cases, all passed.
@@ -330,22 +380,49 @@ def test_the_source_lanes_together_run_every_case_once_in_the_release_order(tmp_
 
     # An empty selection would make pytest collect every test of the repository.
     assert 'test "${#cases[@]}" -gt 1' in core["run"] and core["run"].index('test "${#cases[@]}" -gt 1') < core["run"].index('qualify "${cases[@]}"')
-    # Queued files use the synth, so they follow the agent cases.
-    assert 'if [ "$LANE" = storage ]; then exit 0; fi' in core["run"]
-    assert core["run"].index('if [ "$LANE" = storage ]; then exit 0; fi') < core["run"].index("tests/test_compose_queued_files.py")
+    # Queued files use the synth, so they follow the agent cases of one lane.
+    skip = 'case "$LANE" in full | agents-control) ;; *) exit 0 ;; esac'
+    assert skip in core["run"]
+    assert core["run"].index(skip) < core["run"].index("tests/test_compose_queued_files.py")
+
+
+def test_the_lane_hand_overs_are_the_ones_the_acceptance_cases_make():
+    # LEFT_BY lists, for each case that reads compose.state, the case that wrote it.
+    tree = ast.parse((ROOT / "backend/tests/test_compose_instance_acceptance.py").read_text(encoding="utf-8"))
+    cases = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")]
+    assert tuple(case.name for case in cases) == STORAGE_TESTS
+
+    def keys(case, stored):
+        found = set()
+        for node in ast.walk(case):
+            if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store) == stored and isinstance(node.value, ast.Attribute) and node.value.attr == "state":
+                found.add(ast.literal_eval(node.slice))
+        return found
+
+    # The inventory every fixture reads is the first case's; the rest are hand-overs.
+    writers = {key: case.name for case in cases for key in keys(case, True)}
+    assert writers.pop("inventory") == STORAGE_TESTS[0]
+    expected = {}
+    for case in cases:
+        read = keys(case, False) - {"inventory"} - keys(case, True)
+        if read:
+            expected[case.name] = tuple(sorted({writers[key] for key in read}, key=STORAGE_TESTS.index))
+    assert expected == LEFT_BY
 
 
 def test_the_recovery_lanes_together_measure_every_home_case_once():
     workflow = yaml.safe_load((ROOT / ".github/workflows/compose-instances.yml").read_text(encoding="utf-8"))
     home = next(step for step in workflow["jobs"]["bundle-instances"]["steps"] if step.get("name") == "Measure Home settlement and the first fresh answer")
     choice = home["env"]["HOME_WORKLOADS"]
-    parts = re.fullmatch(r"\$\{\{ matrix\.lane == 'home-recovery' && '([a-z ]+)' \|\| matrix\.lane == 'shared-recovery' && '([a-z ]+)' \|\| '([a-z ]+)' \}\}", choice)
-    long, short, full = (text.split() for text in parts.groups())
+    parts = re.fullmatch(r"\$\{\{ matrix\.lane == 'home-recovery' && '([a-z ]+)' \|\| matrix\.lane == 'chat-recovery' && '([a-z ]+)' \|\| '([a-z ]+)' \}\}", choice)
+    first, last, full = (text.split() for text in parts.groups())
+    # The chat lane runs the release order's last two cases, so restart still follows the chat.
+    assert last == full[-2:]
     tree = ast.parse((ROOT / "backend/tests/test_compose_home_settlement.py").read_text(encoding="utf-8"))
     # The step names its cases, so a second test in the file would run nowhere.
     (case,) = [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_")]
     assert case.name == "test_idle_workspace_releases_interrupted_write"
-    assert ast.literal_eval(case.decorator_list[0].args[1]) == full == long + short
+    assert ast.literal_eval(case.decorator_list[0].args[1]) == full == first + last
     script = home["run"]
     assert f'"tests/test_compose_home_settlement.py::{case.name}[$workload]"' in script
     assert script.count("for workload in $HOME_WORKLOADS; do") == 2 and 'test "${#cases[@]}" -gt 0' in script

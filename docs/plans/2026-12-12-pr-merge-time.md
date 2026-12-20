@@ -180,7 +180,8 @@ The same changes do not wait for the Compose lanes. In a merge group those
 lanes start the bundle with the released UI image that
 `deploy/compose/compose.yaml` names by digest; only a manual run builds the
 UI from the commit. For a change of product UI source they therefore run the
-same backend and the same UI as the entry before it, in four lanes of 12 to 18 minutes.
+same backend and the same UI as the entry before it, in nine lanes of about
+8 to 11 minutes.
 Production Docker acceptance builds both images from the commit and drives
 them in a browser, and stays, as do backend lint, the browser suites and
 every other selected check. Compose still starts on `main` after each merge,
