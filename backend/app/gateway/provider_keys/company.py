@@ -268,15 +268,17 @@ async def load(sessions, config):
     model providers, whatever another reading of the configuration would find.
     The saved models the move recorded are held first (``hold_moved``), so a
     saved-models file that stays serves none of them. Without the secret no
-    key can be read, so no key is held.
+    key can be read: no key is held, and the model providers are held alone,
+    since the model handler reads its signs from their entries.
     """
     wrapper = cipher()
     company_keys.forget()
     async with reader_session(sessions) as db:
         company_keys.hold_moved(tuple(record) for record in await db.execute(select(CompanyMovedModel.name, CompanyMovedModel.revision)))
-    if not wrapper:
-        return
     providers = await asyncio.to_thread(_providers, config)
+    if not wrapper:
+        company_keys.hold((), providers, version=-1)
+        return
     async with reader_session(sessions) as db:
         # The version first: the rows read after it are at least that recent.
         version = await db.scalar(select(func.max(CompanyModelEvent.sequence))) or 0

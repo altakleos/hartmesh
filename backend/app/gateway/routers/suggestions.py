@@ -11,6 +11,7 @@ from app.gateway.deps import get_config, get_current_user_from_request
 from deerflow.agents.language import UI_LANGUAGES
 from deerflow.config.app_config import AppConfig
 from deerflow.config.suggestions_config import DEFAULT_MAX_SUGGESTIONS, MAX_SUGGESTIONS_LIMIT
+from deerflow.models.call_failures import log_failed_call
 from deerflow.utils.oneshot_llm import run_oneshot_llm
 from deerflow.utils.thread_id import ThreadId
 
@@ -154,5 +155,6 @@ async def generate_suggestions(
         cleaned = cleaned[:n]
         return SuggestionsResponse(suggestions=cleaned)
     except Exception as exc:
-        logger.exception("Failed to generate suggestions: thread_id=%s err=%s", thread_id, exc)
+        # A provider's error is logged by its status and code alone: its text can quote the call's key.
+        log_failed_call(logger, logging.ERROR, "Failed to generate suggestions: thread_id=%s", exc, thread_id)
         return SuggestionsResponse(suggestions=[])

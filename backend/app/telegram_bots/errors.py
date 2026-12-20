@@ -1,5 +1,7 @@
 """Fixed ordinary-chat outcomes from correlated host evidence, never wording."""
 
+import asyncio
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
@@ -7,12 +9,16 @@ from types import MappingProxyType
 from app.channels.execution import ChannelExecutionProtocolError, ChannelExecutionScope
 from app.channels.execution_client import ValidatedRun
 from app.channels.outcomes import CreationRefusal, validate_creation_refusal
+from app.channels.run_errors import MODEL_FAILURE
 from app.gateway.channel_execution import ChannelExecutionReceipt, receipt_from_run_kwargs
 from deerflow.agent_instances import agent_access
 from deerflow.runtime.runs.terminal import MODEL_REFUSED_STOP_REASON
 
+logger = logging.getLogger(__name__)
+
+# Limits and refused keys end the run with MODEL_REFUSED_STOP_REASON: no model could answer.
 RUN_STOP_REASONS: Mapping[str, str] = MappingProxyType(
-    {"sandbox_capacity_exceeded": "busy.queued", "files-full": "chat.files_full", "orphan_recovered": "refused.interrupted", "gateway_stopped": "chat.restarted", MODEL_REFUSED_STOP_REASON: "error.model_refused"}
+    {"sandbox_capacity_exceeded": "busy.queued", "files-full": "chat.files_full", "orphan_recovered": "refused.interrupted", "gateway_stopped": "chat.restarted", MODEL_REFUSED_STOP_REASON: "error.model_unanswered"}
 )
 INSTANCE_RUN_STOP_REASONS: Mapping[str, str] = MappingProxyType(
     {
@@ -53,10 +59,37 @@ def _refuse():
 
 
 async def read_error_evidence(run, scope, facade):
-    """Enrich only an unclassified instance error, using its original facade."""
-    if run is not None and scope.instance_id is not None and run.row.get("status") == "error" and classify_run(run, scope).text_key == "error.generic":
-        return replace(run, error_evidence=await facade.get_run_error(run.row["run_id"]))
-    return run
+    """Enrich only an unclassified error, using its original facade: an instance's host facts first, then its failed model call."""
+    if run is None or run.row.get("status") != "error" or classify_run(run, scope).text_key != "error.generic":
+        return run
+    if scope.instance_id is not None:
+        run = replace(run, error_evidence=await facade.get_run_error(run.row["run_id"]))
+        if classify_run(run, scope).text_key != "error.generic":
+            return run
+    if run.row.get("stop_reason") is not None:
+        # Stopped for a reason of its own, which no failed model call gives.
+        return run
+    try:
+        model_failure = await facade.get_run_model_failure(run.row["run_id"])
+    except asyncio.CancelledError:
+        raise
+    except Exception as error:
+        # Only the wording depends on it: an unread failure keeps the general sentence.
+        logger.warning("Could not read how run %s failed (%s); it is told the general sentence", run.row["run_id"], type(error).__name__)
+        return run
+    return run if model_failure is None else replace(run, error_evidence=model_failure)
+
+
+def failure_values(run, scope):
+    """The values a run's failure sentence needs: the model a rejection names."""
+    from app.channels.run_errors import MODEL_FAILURE, run_error_model, validate_run_error
+
+    if type(run) is not ValidatedRun or run.error_evidence is None:
+        return {}
+    facts = validate_run_error(run.error_evidence, scope, run.row["run_id"])
+    if facts["name"] != MODEL_FAILURE or facts["reason"] != "rejected_request":
+        return {}
+    return {"model": run_error_model(run.error_evidence, scope, run.row["run_id"])}
 
 
 def classify_run(run: ValidatedRun, scope: ChannelExecutionScope) -> TurnFailure | None:
@@ -113,6 +146,9 @@ def _classify_run(run: ValidatedRun, scope: ChannelExecutionScope, facts=None) -
             return TurnFailure(key, key in CAPACITY_KEYS)
         if status == "error" and reason in RUN_STOP_REASONS:
             return TurnFailure(RUN_STOP_REASONS[reason], reason == "sandbox_capacity_exceeded")
+        if status == "error" and facts is not None and facts["name"] == MODEL_FAILURE:
+            # The sentence the web shows for the class the run recorded.
+            return TurnFailure("error.model_rejected" if facts["reason"] == "rejected_request" else "error.model_unanswered")
         if status == "error" and scope.instance_id is not None and facts is not None:
             if facts["name"] == "ResidentInterrupted":
                 return TurnFailure({"lifecycle": "refused.interrupted_manager", "storage-recovery": "refused.interrupted_recovery"}.get(facts["reason"], "refused.interrupted"))

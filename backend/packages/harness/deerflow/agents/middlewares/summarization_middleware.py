@@ -35,6 +35,7 @@ from deerflow.config.summarization_config import DEFAULT_KEEP
 from deerflow.config.task_continuity_config import TaskContinuityConfig
 from deerflow.extensions.notify import notify_context_compacted
 from deerflow.models import create_chat_model
+from deerflow.models.call_failures import log_failed_call
 from deerflow.models.reasoning import resolve_reasoning_contract
 from deerflow.models.vllm_provider import VllmChatModel, count_tokens_with_replayed_reasoning
 from deerflow.runtime.events.catalog import MIDDLEWARE_SUMMARIZE_TAG
@@ -569,8 +570,8 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         try:
             response = model.invoke(prompt, config={"metadata": {"lc_source": "summarization"}})
             return self._checked_summary(response, last)
-        except Exception:
-            self._log_summary_error(last)
+        except Exception as exc:
+            self._log_summary_error(last, exc)
             return None
 
     async def _ainvoke_summary(
@@ -605,8 +606,8 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
                     task_store=task_store,
                 )
             return self._checked_summary(response, last)
-        except Exception:
-            self._log_summary_error(last)
+        except Exception as exc:
+            self._log_summary_error(last, exc)
             return None
 
     def _checked_summary(self, response: Any, last: bool) -> str | None:
@@ -623,11 +624,12 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         return self._bound_summary_carry(summary)
 
     @staticmethod
-    def _log_summary_error(last: bool) -> None:
+    def _log_summary_error(last: bool, exc: BaseException) -> None:
+        # A model provider's text can quote the call's key: its status and code alone.
         if last:
-            logger.exception("Summary generation failed; skipping compaction this turn")
+            log_failed_call(logger, logging.ERROR, "Summary generation failed; skipping compaction this turn", exc)
         else:
-            logger.warning("Summary generation failed; falling back to the run model", exc_info=True)
+            log_failed_call(logger, logging.WARNING, "Summary generation failed; falling back to the run model", exc)
 
     @staticmethod
     def _log_summary_empty(last: bool) -> None:

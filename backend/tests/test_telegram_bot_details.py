@@ -285,24 +285,48 @@ async def test_a_try_again_waiting_when_stop_arrives_keeps_its_own_answer(db, mo
 
 
 @pytest.mark.asyncio
-async def test_a_model_refusal_says_whom_to_ask_and_keeps_try_again(db, monkeypatch):
+@pytest.mark.parametrize("administrator", [False, True])
+@pytest.mark.parametrize(
+    "ending, key, values",
+    [
+        ("limit", "error.model_unanswered", {}),
+        ("did_not_answer", "error.model_unanswered", {}),
+        ("rejected_request", "error.model_rejected", {"model": "Signed Model"}),
+        ("other", "error.generic", {}),
+    ],
+)
+async def test_a_failed_run_is_told_its_own_sentence_and_keeps_try_again(db, monkeypatch, administrator, ending, key, values):
+    """A model failure reads as it does on the web; anything else keeps the general sentence."""
+    from dataclasses import replace
+
+    from app.channels.run_errors import _issue_run_error
+    from app.telegram_bots.publication import channel_execution_scope
+    from deerflow.models.call_failures import sentence
+
     e = await ingress(db, monkeypatch=monkeypatch, lead=True)
     turns, state, reached = await controlled_execution(e, monkeypatch)
-    monkeypatch.setattr(authority, "is_administrator", AsyncMock(return_value=False))
+    monkeypatch.setattr(authority, "is_administrator", AsyncMock(return_value=administrator))
     try:
         await e.channel.handle_update(chat_message(e, 2011, content="Anything"))
         await asyncio.wait_for(reached.wait(), 5)
         await until(lambda: state.posts == 1)
         first = next(iter(turns._turns.values()))
-        state.terminal = terminal(first.record, status="error", reason="model_refused")
+        ended = terminal(first.record, status="error", reason="model_refused" if ending == "limit" else None)
+        if ending in {"did_not_answer", "rejected_request"}:
+            facts = {"name": "ModelFailure", "reason": ending, "cause": None, "status": None}
+            ended = replace(ended, error_evidence=_issue_run_error(channel_execution_scope(first.record), ended.row["run_id"], facts, model=values.get("model")))
+        state.terminal = ended
         first.wake.set()
         await until(first.done.is_set)
         async with db.sessions() as session:
             reply = await session.scalar(select(TelegramOutboxRow).where(TelegramOutboxRow.dedupe_key == "reply:" + first.record.turn_id))
             retry = await session.scalar(select(TelegramCallbackRow).where(TelegramCallbackRow.kind == "retry_message"))
-        assert reply.parts[0]["source_ref"]["key"] == "error.model_refused"
-        assert reply.parts[0]["source_ref"]["values"]["reader_is_administrator"] is False
-        assert retry is not None, "It works once the account is fixed"
+        assert reply.parts[0]["source_ref"] == {"key": key, "values": values}
+        if ending != "other":
+            # An administrator reads the same sentence for now.
+            told = render(key, "en-US", **values)
+            assert told == sentence("rejected_request" if ending == "rejected_request" else "did_not_answer", values.get("model"))
+        assert retry is not None, "Try again stays"
     finally:
         await turns.stop()
         await e.channel.stop()

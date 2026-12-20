@@ -171,6 +171,22 @@ def validate_channel_record(record, *, owner: str, thread_id: str) -> None:
         raise ChannelExecutionProofError()
 
 
+def validate_channel_run_errors(rows, *, owner: str, thread_id: str, run_id: str, limit: int) -> None:
+    """A channel run's ``run.error`` rows: this run's alone, in order, each a recorded error."""
+    if not isinstance(rows, list) or len(rows) > limit:
+        raise ChannelExecutionProofError()
+    previous = 0
+    for row in rows:
+        if not isinstance(row, Mapping) or row.get("thread_id") != thread_id or row.get("run_id") != run_id or ("user_id" in row and row["user_id"] != owner):
+            raise ChannelExecutionProofError()
+        seq = row.get("seq")
+        if type(seq) is not int or seq <= previous:
+            raise ChannelExecutionProofError()
+        previous = seq
+        if row.get("event_type") != "run.error" or row.get("category") != "error" or not isinstance(row.get("content"), str) or not isinstance(row.get("metadata"), Mapping):
+            raise ChannelExecutionProofError()
+
+
 def validate_channel_messages(rows, *, owner: str, thread_id: str, run_id: str, limit: int, before_seq: int | None, after_seq: int | None) -> None:
     if not isinstance(rows, list) or len(rows) > limit:
         raise ChannelExecutionProofError()

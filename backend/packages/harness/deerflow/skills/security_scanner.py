@@ -12,6 +12,7 @@ from typing import Any
 from deerflow.config import get_app_config
 from deerflow.config.app_config import AppConfig
 from deerflow.models import create_chat_model
+from deerflow.models.call_failures import log_failed_call
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.skills.types import SKILL_MD_FILE
 from deerflow.tracing import inject_langfuse_metadata
@@ -173,8 +174,10 @@ async def scan_skill_content(
             logger.warning("Security scan produced unparseable output")
         else:
             logger.warning("Security scan produced unparseable output: %s", raw[:200])
-    except Exception:
-        logger.warning("Skill security scan model call failed; applying configured fail-closed/fail-open policy", exc_info=not redact_diagnostics)
+    except Exception as exc:
+        # A provider's error is logged by its status and code alone: its text can quote the call's key.
+        # Another error keeps its traceback unless diagnostics are redacted.
+        log_failed_call(logger, logging.WARNING, "Skill security scan model call failed; applying configured fail-closed/fail-open policy", exc, traceback=not redact_diagnostics)
 
     if model_responded:
         return ScanResult("block", "Security scan produced unparseable output; manual review required.", available=False)

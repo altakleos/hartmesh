@@ -68,6 +68,7 @@ from deerflow.agents.thread_state import THREAD_STATE_REDUCER_FIELDS
 from deerflow.config.app_config import AppConfig
 from deerflow.config.paths import Paths, get_paths
 from deerflow.config.summarization_config import ContextSize
+from deerflow.models.call_failures import log_failed_call
 from deerflow.persistence.thread_meta import PROJECT_FILTER_UNSET, THREAD_ARCHIVED_METADATA_KEY, THREAD_PINNED_METADATA_KEY, THREAD_PROJECT_METADATA_KEY, ThreadMetaStore, ThreadOwnershipConflictError
 from deerflow.runtime import ThreadOperationKind, serialize_channel_values_for_api
 from deerflow.runtime.checkpoint_state import graph_reducer_channels, graph_state_schema, graph_writable_channels, validate_state_mutation_node
@@ -2045,8 +2046,10 @@ async def synthesize_thread_goal_from_chat(thread_id: ThreadId, body: ThreadGoal
         # echoed to the user, and it is not logged verbatim either.
         logger.info("Goal from-chat found no clear goal in thread %s", sanitize_log_param(thread_id))
         raise HTTPException(status_code=422, detail={"code": "unclear"}) from None
-    except GoalSynthesisError:
-        logger.warning("Goal from-chat synthesis failed for thread %s", sanitize_log_param(thread_id), exc_info=True)
+    except GoalSynthesisError as exc:
+        # A failed model call is raised from the provider's error, whose text can quote the call's
+        # key: that error is logged by its status and code alone, with no traceback.
+        log_failed_call(logger, logging.WARNING, "Goal from-chat synthesis failed for thread %s", exc, sanitize_log_param(thread_id))
         raise HTTPException(status_code=502, detail={"code": "synthesis_failed"}) from None
 
     checkpointer = get_checkpointer(request)

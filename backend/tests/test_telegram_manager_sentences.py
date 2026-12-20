@@ -46,7 +46,8 @@ def scoped_run(*, status="error", reason=None, custom=False):
         ("files-full", "chat.files_full", False),
         ("orphan_recovered", "refused.interrupted", False),
         ("gateway_stopped", "chat.restarted", False),
-        ("model_refused", "error.model_refused", False),
+        # Limits and refused keys: no model could answer, as the web says.
+        ("model_refused", "error.model_unanswered", False),
         (None, "error.generic", False),
         ("unknown-host-code", "error.generic", False),
         ("busy", "error.generic", False),
@@ -56,6 +57,127 @@ def test_only_the_current_ordinary_run_reason_selects_a_fixed_failure(custom, re
     scope, run = scoped_run(reason=reason, custom=custom)
     result = errors().classify_run(run, scope)
     assert (result.text_key, result.retry_later) == (key, retry)
+
+
+def model_failure(scope, cls, model=None):
+    from app.channels.run_errors import _issue_run_error
+
+    return _issue_run_error(scope, "actual-run", {"name": "ModelFailure", "reason": cls, "cause": None, "status": None}, model=model)
+
+
+@pytest.mark.parametrize("custom", [False, True])
+@pytest.mark.parametrize(
+    "cls, model, key, values",
+    [
+        ("did_not_answer", None, "error.model_unanswered", {}),
+        ("no_longer_offered", None, "error.model_unanswered", {}),
+        ("limit_reached", None, "error.model_unanswered", {}),
+        ("rejected_request", "Signed Model", "error.model_rejected", {"model": "Signed Model"}),
+    ],
+)
+def test_a_run_that_ended_on_a_failed_model_call_is_told_the_products_own_sentence(custom, cls, model, key, values):
+    """The class the run recorded picks the sentence the web shows for it, and the name it gives."""
+    from app.telegram_bots.render import render_plain
+    from deerflow.models.call_failures import sentence
+
+    scope, run = scoped_run(custom=custom)
+    told = replace(run, error_evidence=model_failure(scope, cls, model))
+
+    result = errors().classify_run(told, scope)
+
+    assert (result.text_key, result.retry_later) == (key, False)
+    assert errors().failure_values(told, scope) == values
+    assert render_plain(key, "en", **values) == sentence(cls, model)
+    assert errors().classify_saved_run(run, scope, saved(told, scope)).text_key == key
+
+
+def saved(run, scope):
+    from app.channels.run_errors import saved_run_error
+
+    return saved_run_error(run.error_evidence, scope, "actual-run")
+
+
+def test_an_error_no_model_call_caused_keeps_the_general_sentence():
+    from app.channels.run_errors import _issue_run_error
+
+    scope, run = scoped_run()
+    other = replace(run, error_evidence=_issue_run_error(scope, "actual-run", {"name": "SomethingElse", "reason": "did_not_answer", "cause": None, "status": None}))
+
+    assert errors().classify_run(other, scope).text_key == "error.generic"
+    assert errors().classify_run(run, scope).text_key == "error.generic"
+    assert errors().failure_values(other, scope) == {}
+
+
+class Facade:
+    def __init__(self, scope, *, model=None, host=None):
+        self.scope, self.model, self.host, self.reads = scope, model, host, []
+
+    async def get_run_error(self, run_id):
+        self.reads.append(("host", run_id))
+        return self.host
+
+    async def get_run_model_failure(self, run_id):
+        self.reads.append(("model", run_id))
+        return self.model
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("custom", [False, True])
+async def test_an_ordinary_chats_unexplained_error_reads_how_its_model_call_failed(custom):
+    scope, run = scoped_run(custom=custom)
+    facade = Facade(scope, model=model_failure(scope, "did_not_answer"))
+
+    read = await errors().read_error_evidence(run, scope, facade)
+
+    assert facade.reads == [("model", "actual-run")]
+    assert errors().classify_run(read, scope).text_key == "error.model_unanswered"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_read_of_how_the_run_failed_keeps_the_general_sentence(caplog):
+    scope, run = scoped_run()
+
+    class Unreadable(Facade):
+        async def get_run_model_failure(self, run_id):
+            self.reads.append(("model", run_id))
+            raise ChannelExecutionProtocolError()
+
+    facade = Unreadable(scope)
+
+    read = await errors().read_error_evidence(run, scope, facade)
+
+    assert facade.reads == [("model", "actual-run")]
+    assert read is run and errors().classify_run(read, scope).text_key == "error.generic"
+    assert "ChannelExecutionProtocolError" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status, reason", [("success", None), ("error", "model_refused"), ("error", "files-full"), ("error", "recursion_capped"), ("interrupted", None)])
+async def test_a_run_already_explained_reads_nothing_more(status, reason):
+    scope, run = scoped_run(status=status, reason=reason)
+    facade = Facade(scope, model=model_failure(scope, "did_not_answer"))
+
+    assert await errors().read_error_evidence(run, scope, facade) is run
+    assert facade.reads == []
+
+
+@pytest.mark.asyncio
+async def test_an_agents_chat_reads_its_host_facts_before_its_model_call():
+    from app.channels.run_errors import _issue_run_error
+
+    scope, run = scoped_run()
+    scope = replace(scope, instance_id="a" * 32)
+    interrupted = _issue_run_error(scope, "actual-run", {"name": "ResidentInterrupted", "reason": "lifecycle", "cause": None, "status": None})
+    facade = Facade(scope, model=model_failure(scope, "did_not_answer"), host=interrupted)
+
+    read = await errors().read_error_evidence(run, scope, facade)
+
+    assert facade.reads == [("host", "actual-run")]
+    assert errors().classify_run(read, scope).text_key == "refused.interrupted_manager"
+    facade = Facade(scope, model=model_failure(scope, "rejected_request", "Signed Model"))
+    read = await errors().read_error_evidence(run, scope, facade)
+    assert facade.reads == [("host", "actual-run"), ("model", "actual-run")]
+    assert errors().classify_run(read, scope).text_key == "error.model_rejected"
 
 
 @pytest.mark.parametrize("status", ["success", "interrupted", "timeout"])

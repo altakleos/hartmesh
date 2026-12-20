@@ -50,6 +50,31 @@ async def test_terminal_outcome_is_one_exact_current_primary_with_no_fake_receip
 
 
 @pytest.mark.asyncio
+async def test_a_reply_queued_with_the_former_model_sentence_still_reads(publication_environment):
+    """A reply saved before an upgrade keeps its key; a new reply takes the sentence of the run's class."""
+    e = publication_environment
+    record = replace(await _managed_turn(e), dispatch_started=True, run_id="managed-primary-run")
+    row = run_row(record, run_id=record.run_id)
+    row.update(status="error", stop_reason="model_refused", metadata={"channel_turn_id": record.publication_id})
+    run = ValidatedRun(MappingProxyType(row), receipt_from_run_kwargs(row["kwargs"]))
+    box, callbacks = Outbox(e.sessions), CallbackRepository(e.sessions)
+
+    with pytest.raises(ValueError):
+        await box.plan_publication_outcome(record, run=run, source_ref={"key": "error.model_refused", "values": {}}, keyboard=[], callbacks=callbacks, guard=e.guard_factory())
+    identity = await box.plan_publication_outcome(record, run=run, source_ref={"key": "error.model_unanswered", "values": {}}, keyboard=[], callbacks=callbacks, guard=e.guard_factory())
+    item = _item(await _primary(e.db, identity))
+    assert validate_publication_outcome(item).kind == "run"
+
+    former = {"key": "error.model_refused", "values": {}}
+    item.payload["turn_outcome_basis"]["source_ref"] = former
+    item.payload["product_basis"]["parts"][0]["source_ref"] = deepcopy(former)
+    assert validate_publication_outcome(item).source_ref == former
+    item.payload["turn_outcome_basis"]["proof"]["row"]["stop_reason"] = None
+    with pytest.raises(ValueError):
+        validate_publication_outcome(item)
+
+
+@pytest.mark.asyncio
 async def test_a_successful_run_that_cannot_be_delivered_keeps_its_own_proof(publication_environment):
     e = publication_environment
     record = replace(await _managed_turn(e), dispatch_started=True, run_id="managed-primary-run")

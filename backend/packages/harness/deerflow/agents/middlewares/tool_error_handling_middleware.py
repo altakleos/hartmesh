@@ -468,7 +468,7 @@ def _build_runtime_middlewares(
     """Build shared base middlewares for agent execution."""
     from deerflow.agents.middlewares.input_sanitization_middleware import InputSanitizationMiddleware
     from deerflow.agents.middlewares.knowledge_scope_middleware import KnowledgeScopeMiddleware
-    from deerflow.agents.middlewares.llm_error_handling_middleware import LLMErrorHandlingMiddleware
+    from deerflow.agents.middlewares.model_switch_middleware import ModelSwitchMiddleware
     from deerflow.agents.middlewares.thread_data_middleware import ThreadDataMiddleware
     from deerflow.agents.middlewares.tool_output_budget_middleware import ToolOutputBudgetMiddleware
     from deerflow.agents.middlewares.tool_result_sanitization_middleware import ToolResultSanitizationMiddleware
@@ -531,14 +531,19 @@ def _build_runtime_middlewares(
         from deerflow.agents.middlewares.dangling_tool_call_middleware import DanglingToolCallMiddleware
 
         tail.append(DanglingToolCallMiddleware())
+    # The product's handler, a subclass of DeerFlow's: it reads a failed call by
+    # its model provider's signs and tells people one sentence. ``asked_model``
+    # names the row in that sentence; without a chain, ``primary_model_name``
+    # stays unset as in DeerFlow, so the breaker key and the policy keep theirs.
     if not model_fallbacks:
-        tail.append(LLMErrorHandlingMiddleware(app_config=app_config))
+        tail.append(ModelSwitchMiddleware(app_config=app_config, asked_model=primary_model_name))
     else:
         tail.append(
-            LLMErrorHandlingMiddleware(
+            ModelSwitchMiddleware(
                 app_config=app_config,
                 primary_model_name=primary_model_name,
                 fallback_models=model_fallbacks,
+                asked_model=primary_model_name,
             )
         )
 

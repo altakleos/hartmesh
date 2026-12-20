@@ -28,7 +28,8 @@ UNCONFIRMED_ERROR = "The run stopped, but its final state could not be confirmed
 TERMINAL_STATUSES = frozenset({"success", "error", "timeout", "interrupted"})
 # The provider refused the account, not this request, so trying again does nothing until someone acts.
 MODEL_REFUSED_STOP_REASON = "model_refused"
-MODEL_REFUSED_ERROR_REASONS = frozenset({"quota", "auth"})
+# Of the product's model handler's public classes, the two that end a run as model_refused.
+MODEL_REFUSED_ERROR_REASONS = frozenset({"limit_reached", "key_refused"})
 
 
 def exception_classification(exc: BaseException) -> str:

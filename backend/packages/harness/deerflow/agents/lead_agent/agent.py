@@ -587,6 +587,14 @@ def build_middlewares(
     if authorization_provider is not None and deferred_setup is not None:
         runtime_middleware_kwargs["deferred_setup"] = deferred_setup
     middlewares = build_lead_runtime_middlewares(**runtime_middleware_kwargs)
+    if model_name is not None:
+        from deerflow.agents.middlewares.model_switch_middleware import ModelSwitchMiddleware
+
+        # The product's model handler names this row in the sentence a person reads
+        # when it cannot answer, chain or none; the builder is told it only with a chain.
+        for middleware in middlewares:
+            if isinstance(middleware, ModelSwitchMiddleware):
+                middleware.ask(model_name)
 
     # Always inject current date (and optionally memory) as <system-reminder> into the
     # first HumanMessage to keep the system prompt fully static for prefix-cache reuse.
@@ -1050,6 +1058,7 @@ def _qualify_inventory_profile(graph, *, state_schema, middlewares, tools, mode,
     from deerflow.agents.middlewares.knowledge_scope_middleware import KnowledgeScopeMiddleware
     from deerflow.agents.middlewares.llm_error_handling_middleware import LLMErrorHandlingMiddleware
     from deerflow.agents.middlewares.mcp_routing_middleware import McpRoutingMiddleware
+    from deerflow.agents.middlewares.model_switch_middleware import ModelSwitchMiddleware
     from deerflow.agents.middlewares.pii_redaction_middleware import PiiRedactionMiddleware
     from deerflow.agents.middlewares.provider_refusal_middleware import ProviderRefusalMiddleware
     from deerflow.agents.middlewares.read_before_write_middleware import ReadBeforeWriteMiddleware
@@ -1090,12 +1099,14 @@ def _qualify_inventory_profile(graph, *, state_schema, middlewares, tools, mode,
         InputSanitizationMiddleware,
         InstanceAuthorityMiddleware,
         KnowledgeScopeMiddleware,
+        # DeerFlow's handler stays listed, as DeerFlow's tests still construct it; runs get the product's subclass.
         LLMErrorHandlingMiddleware,
         LoopDetectionMiddleware,
         McpRoutingMiddleware,
         MemoryMiddleware,
         ModelContentCompatibilityMiddleware,
         ModelLengthFinishReasonMiddleware,
+        ModelSwitchMiddleware,
         PiiRedactionMiddleware,
         ProviderRefusalMiddleware,
         ReadBeforeWriteMiddleware,

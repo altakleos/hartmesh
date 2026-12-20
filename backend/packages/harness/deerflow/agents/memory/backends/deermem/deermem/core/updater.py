@@ -11,6 +11,7 @@ import logging
 import math
 import re
 import time
+import traceback
 import uuid
 from collections import OrderedDict
 from datetime import UTC, datetime, timedelta
@@ -170,6 +171,106 @@ def _removal_scope_gate_reason(removal: dict[str, Any]) -> str | None:
     if scope != "user":
         return "scope"
     return None
+
+
+# How many errors of one traceback are looked at for a failed model call; past it the traceback is withheld.
+_TRACEBACK_ERRORS = 256
+
+
+# A key some model providers quote masked: key-like characters around a run of four or more asterisks.
+_MASKED_KEY = re.compile(r"[A-Za-z0-9_\-]*\*{4,}[A-Za-z0-9_\-]*")
+
+
+def _integer(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _carried_body(error: BaseException) -> dict | None:
+    """The body a failed model call's error carries itself: its ``body``, a ``details`` dict in a
+    provider body's shape, or the one dict a client raised a ``ValueError`` of."""
+    body = getattr(error, "body", None)
+    if isinstance(body, dict):
+        return body if "error" in body else {"error": body}
+    details = getattr(error, "details", None)
+    if isinstance(details, dict) and isinstance(details.get("error"), dict):
+        return details
+    if isinstance(error, ValueError) and len(error.args) == 1 and isinstance(error.args[0], dict):
+        carried = error.args[0]
+        return carried if "error" in carried else {"error": carried}
+    return None
+
+
+def _answer_status(error: BaseException) -> int | None:
+    """The HTTP status of a model provider's answer, read as the product's handler reads it."""
+    for name in ("status_code", "status"):
+        if (value := _integer(getattr(error, name, None))) is not None:
+            return value
+    response = getattr(error, "response", None)
+    # ``status`` is an aiohttp response's, which some clients use for their async calls.
+    for name in ("status_code", "status"):
+        if (value := _integer(getattr(response, name, None))) is not None:
+            return value
+    code = _integer(getattr(error, "code", None))
+    return code if code is not None and 400 <= code <= 599 and _carried_body(error) is not None else None
+
+
+def _answer_code(error: BaseException, body: dict | None) -> str | None:
+    """The code of a model provider's answer, any masked key removed, then cut to 64 characters."""
+    code = getattr(error, "code", None)
+    found = code.strip() if isinstance(code, str) and code.strip() else None
+    inner = body.get("error") if isinstance(body, dict) else None
+    for holder in (inner, body):
+        if found is None and isinstance(holder, dict):
+            for name in ("code", "type"):
+                value = holder.get(name)
+                if isinstance(value, (str, int)) and not isinstance(value, bool) and str(value).strip():
+                    found = str(value).strip()
+                    break
+    return _MASKED_KEY.sub("[key removed]", found)[:64] if found else None
+
+
+def _failed_call_status(error: BaseException) -> tuple[int | None, str | None] | None | bool:
+    """The HTTP status and code of a failed model call anywhere a traceback of *error* would print.
+
+    That is every cause, every error handled when another was raised, and the
+    members of an exception group. A call is known by a status, or by a body its
+    error carries (an error event in a stream has no status). None when there
+    is no such call; False when there were too many errors to look through.
+    """
+    pending: list[BaseException] = [error]
+    seen: set[int] = set()
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        if len(seen) >= _TRACEBACK_ERRORS:
+            return False
+        seen.add(id(current))
+        status, body = _answer_status(current), _carried_body(current)
+        if status is not None or body is not None:
+            return status, _answer_code(current, body)
+        if isinstance(current, BaseExceptionGroup):
+            pending.extend(current.exceptions)
+        pending.extend(linked for linked in (current.__cause__, current.__context__) if linked is not None)
+    return None
+
+
+def _log_failure(level: int, what: str, error: BaseException) -> None:
+    """Log a failure; a model provider's answer only by its status and code, since its text can quote the key.
+
+    Any other error is logged with its traceback as text in the line, never
+    ``exc_info``, so a key quoted masked inside it is removed.
+    """
+    answered = _failed_call_status(error)
+    if answered is None:
+        told = _MASKED_KEY.sub("[key removed]", "".join(traceback.format_exception(error)).rstrip())
+        # The traceback is an argument, never part of the format: its source lines can hold a ``%``.
+        logger.log(level, "%s (%s)\n%s", what, type(error).__name__, told)
+    elif answered is False:
+        logger.log(level, "%s (%s, traceback withheld: too many errors inside it to look through)", what, type(error).__name__)
+    else:
+        status, code = answered
+        logger.log(level, "%s (%s, %s, code %s)", what, type(error).__name__, "no HTTP status" if status is None else f"HTTP {status}", code or "none")
 
 
 def _log_dropped_confidence(raw: object) -> None:
@@ -1558,8 +1659,8 @@ class MemoryUpdater:
                     "message_count": message_count,
                 }
             )
-        except Exception:
-            logger.warning("Memory judge failed; extracting as usual", exc_info=True)
+        except Exception as error:
+            _log_failure(logging.WARNING, "Memory judge failed; extracting as usual", error)
             return None
 
     def _finalize_update(
@@ -2054,7 +2155,7 @@ class MemoryUpdater:
             logger.warning("Failed to parse LLM response for memory update: %s", e)
             return False
         except Exception as e:
-            logger.exception("Memory update failed: %s", e)
+            _log_failure(logging.ERROR, "Memory update failed", e)
             return False
         finally:
             # Emit metrics even when _finalize_update (or invoke) raises, so the

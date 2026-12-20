@@ -1226,6 +1226,25 @@ async def _drain_run_finalization(task: asyncio.Task[None], *, on_host_cancel: C
         raise deferred
 
 
+def _escaped_model_failure(journal: Any, exc: BaseException, app_config: Any, model_name: str | None) -> tuple[str, str] | None:
+    """The sentence and the log text for a failed model call that escaped the run; None for any other error.
+
+    A call is known as one by the product handler's own error in the chain, or
+    by being an error this run's journal saw a model call fail with.
+    """
+    from deerflow.models.call_failures import describe, model_call_failed_in, provider_answer_in, read_failure, sentence
+
+    failed = model_call_failed_in(exc)
+    if failed is not None:
+        return failed.sentence, describe(failed.failure)
+    seen = journal.model_failure(exc) if journal is not None else None
+    if seen is None:
+        return None
+    row = app_config.get_model_config(model_name) if app_config is not None and model_name else None
+    # The status and code of the provider's answer wherever it sits in the escaping error.
+    return sentence(seen[0], (row.display_name if row is not None else None) or model_name), describe(read_failure(provider_answer_in(exc) or exc, None))
+
+
 def _run_error_frame(message: str, exc: BaseException) -> dict[str, object]:
     """Build the run ``error`` event, keeping a structured error's retry fields.
 
@@ -2610,6 +2629,9 @@ async def _run_agent(
                 error_msg = journal.llm_error_fallback_message
             error_reason = getattr(llm_error_fallback_message, "reason", None)
             error_msg = error_msg or "LLM provider failed after retries"
+            if journal is not None and isinstance(error_reason, str):
+                # The run's failure by its class, which readers such as chat apps tell in their own words.
+                journal.record_model_failure(error_reason, getattr(llm_error_fallback_message, "model", None))
             if stop_reason in GOAL_RUN_HARD_STOP_REASONS:
                 from deerflow.sandbox.lease import cancel_sandbox_execution_lease_async
 
@@ -2712,6 +2734,11 @@ async def _run_agent(
             logger.warning("Failed to stop commands after run failure", exc_info=True)
         checkpoint_resume_rejected = isinstance(exc, CheckpointResumeRejected)
         error_msg = f"{exc}"
+        # A failed model call's text can quote the call's key: the record,
+        # the stream and the log get its sentence and its status instead.
+        model_failure = _escaped_model_failure(journal, exc, ctx.app_config, record.model_name)
+        if model_failure is not None:
+            error_msg = model_failure[0]
         guard_reason = (runtime_ctx or {}).get("stop_reason") if evidence_execution_started else None
         stop_status_kwargs: dict[str, Any] = {"stop_reason": guard_reason} if guard_reason in GOAL_RUN_HARD_STOP_REASONS else {}
         if isinstance(exc, GraphRecursionError) and evidence_execution_started and not stop_status_kwargs:
@@ -2754,6 +2781,8 @@ async def _run_agent(
                 )
                 record.goal_verdict = final_goal_verdict
             stop_status_kwargs = {"stop_reason": _RECURSION_CAPPED_STOP_REASON, "goal_verdict": record.goal_verdict}
+        elif model_failure is not None:
+            logger.error("Run %s failed: a model call failed (%s)", run_id, model_failure[1])
         else:
             logger.exception("Run %s failed: %s", run_id, error_msg)
         from deerflow.agent_instances.runtime import run_error
@@ -3885,12 +3914,15 @@ async def _prepare_goal_continuation_input(
                     return None
                 logger.info("Retrying one malformed goal evaluation for thread %s after run %s", thread_id, run_id)
     except Exception as exc:
-        logger.warning("Goal evaluator failed for thread %s after run %s", thread_id, run_id, exc_info=True)
+        from deerflow.models.call_failures import log_failed_call
+
+        # A provider's error is logged by its status and code alone: its text can quote the call's key.
+        log_failed_call(logger, logging.WARNING, "Goal evaluator failed for thread %s after run %s", exc, thread_id, run_id)
         if abort_event is not None and abort_event.is_set():
             return None
         # Record the failure like the other stand-downs; otherwise the goal keeps the
         # previous run's verdict, or none. Only the exception type is stored: a provider's
-        # error message can carry request details, and the traceback is logged above.
+        # error message can carry request details.
         evaluation = GoalEvaluation(
             satisfied=False,
             blocker="run_failed",
@@ -4652,6 +4684,8 @@ class _ErrorFallbackMessage(str):
     """The run's error text, which is free text, with the typed reason the middleware gave for it."""
 
     reason: str | None = None
+    # The model its sentence names, if it names one.
+    model: str | None = None
 
 
 def _error_fallback_message_from_metadata(metadata: dict[str, Any], content: Any) -> str:
@@ -4667,6 +4701,10 @@ def _error_fallback_message_from_metadata(metadata: dict[str, Any], content: Any
         text = "LLM provider failed after retries"
     message = _ErrorFallbackMessage(text)
     message.reason = reason if isinstance(reason, str) else None
+    from deerflow.models.call_failures import ERROR_MODEL_KEY
+
+    model = metadata.get(ERROR_MODEL_KEY)
+    message.model = model if isinstance(model, str) and model else None
     return message
 
 

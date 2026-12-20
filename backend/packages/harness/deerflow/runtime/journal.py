@@ -23,6 +23,7 @@ import asyncio
 import logging
 import threading
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
@@ -40,6 +41,7 @@ from deerflow.agents.human_input import read_human_input_response
 from deerflow.agents.middlewares.skill_usage import MAX_SKILL_SNAPSHOT_CHARS, SKILL_USAGES_KEY
 from deerflow.agents.middlewares.tool_receipt import TOOL_RECEIPT_KEY
 from deerflow.agents.middlewares.tool_result_meta import TOOL_META_KEY, restore_tool_results_for_journal
+from deerflow.models.call_failures import CALLED_PROVIDER
 from deerflow.runtime.events.catalog import (
     LLM_AI_RESPONSE_EVENT,
     LLM_ERROR_EVENT,
@@ -70,6 +72,26 @@ _LEGACY_SUMMARY_MESSAGE_NAME = "summary"
 _WRITE_SETTLE_TIMEOUT_SECONDS = 5.0
 _PERSISTED_HIDDEN_HUMAN_INPUT_RESPONSE_SOURCES = frozenset({"ask_clarification", "sandbox_network"})
 _MAX_RUN_SKILL_SNAPSHOTS = 64
+_MODEL_FAILURES_KEPT = 8
+
+
+def _failure_class(error: BaseException, provider_id: str | None = None) -> tuple[str, int | None, str]:
+    """The public class and HTTP status of a failed model call, and what it was read with; never fails the callback.
+
+    When the handler named a model provider as the call started
+    (``call_failures.CALLED_PROVIDER``) and this Gateway holds its entry,
+    the class comes from that entry's signs, as the handler reads it;
+    otherwise, from the general rules alone.
+    """
+    from deerflow.models.call_failures import failure_class, provider_named
+
+    try:
+        provider = provider_named(provider_id)
+        cls, status = failure_class(error, provider)
+        return cls, status, "signs" if provider is not None else "general_rules"
+    except Exception:
+        logger.warning("A failed model call could not be read (%s)", type(error).__name__)
+        return "did_not_answer", None, "general_rules"
 
 
 def _content_chars(content: Any) -> int:
@@ -458,6 +480,11 @@ class RunJournal(BaseCallbackHandler):
         self._msg_count = 0
         self._had_llm_error_fallback = False
         self._llm_error_fallback_message: str | None = None
+        # The last failed model calls this run saw, each with the class and status
+        # its llm.error event read, so an error that escapes the run can be known
+        # as one of them and recorded with the same class. Exceptions take no weak
+        # reference.
+        self._model_failures: deque[tuple[BaseException, str, int | None]] = deque(maxlen=_MODEL_FAILURES_KEPT)
 
         # Latency tracking
         self._llm_start_times: dict[str, float] = {}  # langchain run_id -> start time
@@ -682,12 +709,15 @@ class RunJournal(BaseCallbackHandler):
             return
         if self._owned_producers_closed():
             return
-        self._put(
-            event_type=RUN_ERROR_EVENT.event_type,
-            category=RUN_ERROR_EVENT.category,
-            content=str(error),
-            metadata={"error_type": type(error).__name__},
-        )
+        # A failed model call that escaped the run is recorded by its class, as on_llm_error records it.
+        failure = self.model_failure(error)
+        if failure is None:
+            self._put(event_type=RUN_ERROR_EVENT.event_type, category=RUN_ERROR_EVENT.category, content=str(error), metadata={"error_type": type(error).__name__})
+        else:
+            from deerflow.models.call_failures import model_call_failed_in
+
+            failed = model_call_failed_in(error)
+            self.record_model_failure(failure[0], failed.told_model if failed is not None else None)
         self._flush_sync()
 
     # -- LLM callbacks --
@@ -929,13 +959,54 @@ class RunJournal(BaseCallbackHandler):
             return
         rid = str(run_id)
         self._llm_start_times.pop(rid, None)
+        # The model provider the handler named when the call started, read before the telemetry is dropped.
+        provider_id = (self._llm_start_telemetry.get(rid) or {}).get("model_provider")
         error_metadata = self._error_telemetry(rid, error, kwargs.get("tags"), kwargs.get("parent_run_id"))
+        # Its class and status, never the error's text: a model provider's
+        # message can quote the call's key.
+        cls, status, class_from = _failure_class(error, provider_id)
+        self._model_failures.append((error, cls, status))
         self._put(
             event_type=LLM_ERROR_EVENT.event_type,
             category=LLM_ERROR_EVENT.category,
-            content=str(error),
-            metadata=error_metadata or None,
+            content=cls,
+            metadata={**(error_metadata or {}), "status_code": status, "class_from": class_from},
         )
+
+    def model_failure(self, error: BaseException) -> tuple[str, int | None] | None:
+        """The class and status of *error* if it is, or wraps, a failed model call of this run.
+
+        A call this journal saw fail keeps the class its llm.error event read (by the named
+        provider's signs); the handler's own error carries the class its message tells.
+        """
+        from deerflow.models.call_failures import ModelCallFailed
+
+        seen = {id(failure): (cls, status) for failure, cls, status in self._model_failures}
+        current: BaseException | None = error
+        for _ in range(_MODEL_FAILURES_KEPT):
+            if current is None:
+                return None
+            if id(current) in seen:
+                return seen[id(current)]
+            if isinstance(current, ModelCallFailed):
+                return current.told_class, current.failure.status
+            current = current.__cause__ or current.__context__
+        return None
+
+    def record_model_failure(self, cls: str, model: str | None) -> None:
+        """Record the run's end on the model handler's message as ``run.error``: its class, never its text.
+
+        *model* is the display name its sentence names, if it names one. A run whose model error
+        escaped the graph is recorded by ``on_chain_error`` instead.
+        """
+        from deerflow.models.call_failures import CLASSES, RUN_ERROR_TYPE
+
+        if cls not in CLASSES:
+            return
+        metadata: dict[str, Any] = {"error_type": RUN_ERROR_TYPE}
+        if cls == "rejected_request" and isinstance(model, str) and model:
+            metadata["model"] = model
+        self._put(event_type=RUN_ERROR_EVENT.event_type, category=RUN_ERROR_EVENT.category, content=cls, metadata=metadata)
 
     # -- P0 per-call telemetry (observation only; every helper fails soft) --
 
@@ -946,6 +1017,9 @@ class RunJournal(BaseCallbackHandler):
             telemetry["request_started_at"] = datetime.now(UTC).isoformat()
             telemetry["provider"] = _first_str(start_metadata, "ls_provider")
             telemetry["requested_model"] = _first_str(start_metadata, "ls_model_name")
+            # The provider of the entry the product's handler is calling, kept for on_llm_error's
+            # reading of signs; never written to an event (only request_* keys are).
+            telemetry["model_provider"] = CALLED_PROVIDER.get()
             if telemetry["provider"] is None and isinstance(serialized, Mapping):
                 serialized_id = serialized.get("id")
                 if isinstance(serialized_id, list) and serialized_id:
@@ -2304,6 +2378,7 @@ class RunJournal(BaseCallbackHandler):
         self._last_ai_msg = None
         self._first_human_msg = None
         self._llm_error_fallback_message = None
+        self._model_failures.clear()
 
     async def close(self, *, flush: bool = True) -> None:
         """Release run-scoped references, optionally flushing buffered events."""

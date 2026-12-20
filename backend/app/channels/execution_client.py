@@ -24,6 +24,8 @@ from deerflow.utils.file_io import await_drained
 FRAME_AUTHORIZE_SECONDS = 1.0
 RUN_ERROR_MAX_FRAMES = 65536
 RUN_ERROR_TIMEOUT_SECONDS = 30
+# The most ``run.error`` events read for one run, as the Gateway's strict read allows.
+RUN_ERROR_MAX_EVENTS = 64
 
 
 def _refuse():
@@ -592,6 +594,40 @@ class ChannelExecutionFacade:
             await await_drained(stream.aclose())
         self._check_current("run_read")
         return _issue_run_error(self.scope, run_id, facts) if facts is not None else None
+
+    async def get_run_model_failure(self, run_id: str):
+        """Read the class of this exact error-status run's failed model call from its ``run.error`` events.
+
+        Every event must record the same model failure, and a rejection must name its model;
+        anything else, or no event, returns None. The text of a failure is never read.
+        """
+        from app.channels.run_errors import MODEL_FAILURE, _issue_run_error, model_name
+        from deerflow.models.call_failures import CLASSES, RUN_ERROR_TYPE
+
+        run_id = _identity(run_id)
+        original = await self._require_publication_run(run_id)
+        if original.row["status"] != "error":
+            return None
+        events = await self._proof("run_read", self._thread_path + "/runs/" + quote(run_id, safe="") + "/events", params={"event_types": "run.error", "limit": RUN_ERROR_MAX_EVENTS})
+        if type(events) is not list or len(events) > RUN_ERROR_MAX_EVENTS:
+            _refuse()
+        told, previous = set(), 0
+        for event in events:
+            if type(event) is not dict or event.get("event_type") != "run.error" or type(event.get("seq")) is not int or event["seq"] <= previous or type(event.get("content")) is not str or type(event.get("metadata")) is not dict:
+                _refuse()
+            previous = event["seq"]
+            failed = event["metadata"].get("error_type") == RUN_ERROR_TYPE and event["content"] in CLASSES
+            told.add((event["content"], model_name(event["metadata"].get("model"))) if failed else None)
+        final = await self._require_publication_run(run_id)
+        if final.row["status"] != "error" or final.receipt != original.receipt:
+            _refuse()
+        self._check_current("run_read")
+        if len(told) != 1 or None in told:
+            return None
+        ((cls, model),) = told
+        if cls == "rejected_request" and model is None:
+            return None
+        return _issue_run_error(self.scope, run_id, {"name": MODEL_FAILURE, "reason": cls, "cause": None, "status": None}, model=model if cls == "rejected_request" else None)
 
     async def get_run_output(self, run_id: str) -> RunOutputProjection | RunOutputProjectionV2 | None:
         run_id = _identity(run_id)
