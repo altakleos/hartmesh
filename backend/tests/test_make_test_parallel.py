@@ -114,15 +114,20 @@ def test_ci_can_run_one_shard_as_several_processes_that_each_hold_a_fixed_part(t
 def test_the_documented_command_for_one_ci_process_differs_from_that_process_only_in_the_files_that_run_alone(test_project: Path) -> None:
     from support import shard_workers
 
-    documented = "make test-shard SPLITS=96 GROUP=$((4*(n-1)+w))"
-    assert documented in (BACKEND_ROOT.parent / "CONTRIBUTING.md").read_text(encoding="utf-8")
+    # The documented counts are the ones CI runs, four processes to a shard.
+    workflow = (BACKEND_ROOT.parent / ".github/workflows/backend-unit-tests.yml").read_text(encoding="utf-8")
+    (matrix,) = [line for line in workflow.splitlines() if line.strip().startswith("shard: ${{ fromJSON(inputs.repository_only")]
+    shards = len(json.loads(matrix.rpartition("|| '")[2].partition("'")[0]))
+    contributing = (BACKEND_ROOT.parent / "CONTRIBUTING.md").read_text(encoding="utf-8")
+    assert f"make test-shard SPLITS={4 * shards} GROUP=$((4*(n-1)+w))" in contributing
+    assert f"(`make test-shard SPLITS={shards} GROUP=n TEST_WORKERS=4`)" in contributing
 
-    # Shard 4 of 24, process 3.
-    assert run_make(test_project, "test-shard", "SPLITS=96", "GROUP=15", parallel=False).returncode == 0
+    # Shard 4, process 3.
+    assert run_make(test_project, "test-shard", f"SPLITS={4 * shards}", "GROUP=15", parallel=False).returncode == 0
     by_hand = json.loads((test_project / "15.started").read_text(encoding="utf-8"))
-    assert run_make(test_project, "test-shard", "SPLITS=24", "GROUP=4", "TEST_WORKERS=4", parallel=False).returncode == 0
+    assert run_make(test_project, "test-shard", f"SPLITS={shards}", "GROUP=4", "TEST_WORKERS=4", parallel=False).returncode == 0
     launcher = json.loads((test_project / "0.started").read_text(encoding="utf-8"))
-    process = shard_workers.Worker("worker 3 of 4", shard_workers.worker_shard("4/24", 4, 3), 3, "unit-3", "skip").command(Path("out"), launcher[launcher.index("--") + 1 :])
+    process = shard_workers.Worker("worker 3 of 4", shard_workers.worker_shard(f"4/{shards}", 4, 3), 3, "unit-3", "skip").command(Path("out"), launcher[launcher.index("--") + 1 :])
 
     # The plan is made from these arguments, so one that differs would name other files.
     assert by_hand[:2] == ["run", "pytest"] and process[1:3] == ["-m", "pytest"]

@@ -68,8 +68,9 @@ jobs:
     runs-on: ubuntu-latest
     # Collection, tests and cleanup share this deadline. The twelve-shard
     # qualification run reached 95% before one job timed out, and another
-    # finished with six seconds left. Sixteen duration-balanced shards restore
-    # headroom without dropping tests or extending their execution limit.
+    # finished with six seconds left. More duration-balanced shards, now
+    # twenty-four, keep headroom without dropping tests or extending their
+    # execution limit.
     timeout-minutes: 45
     strategy:
       # Duration-aware split: `make test-shard` cuts the test files, in path

@@ -412,7 +412,7 @@ main result verification, weekly reporting and rollback.
 
 [Telegram test selection](docs/plans/2026-12-12-pr-merge-time.md#telegram-test-selection)
 can shorten the backend suite for a change made only of product UI source:
-six unit shards without the Telegram behaviour modules, and no strict I/O.
+nine unit shards without the Telegram behaviour modules, and no strict I/O.
 Such a change also does not wait for the Compose lanes, which start the
 released UI image in the queue; Docker acceptance drives the change itself.
 A Telegram test module that reads the checkout outside `backend/` belongs in
