@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from sqlalchemy import delete, func, select, text
 
+from app.gateway.provider_keys import key_states
 from app.gateway.provider_keys.cipher import WRAPPING_KEY_ENV, ProviderKeyCipher, UnreadableProviderKey, WrappingKeyInvalid
 from app.gateway.provider_keys.discovery import ProbeError, address
 from deerflow.config import company_keys
@@ -231,11 +232,12 @@ def _named(model):
     return company_keys.NamedModel(id=model["id"], name=model["name"], entry=model.get("entry") or {}, place=model.get("place"))
 
 
-def _held(rows, wrapper, providers):
+def _held(rows, wrapper, providers, *, warn=True):
     """What runs are built from: each key decrypted, or None where it cannot be read.
 
     A named model is held with its row name, place and entry; one marked
-    ``off`` is skipped.
+    ``off`` is skipped. *warn* false: a reader that reports unreadable keys
+    itself (``cn models``) logs nothing.
     """
     keys = []
     for row in rows:
@@ -254,7 +256,7 @@ def _held(rows, wrapper, providers):
             )
         )
     unread = sum(1 for key in keys if key.key is None)
-    if unread:
+    if unread and warn:
         # A key marked to be used first would otherwise give way to the
         # lists' own key without a word: say so, never what the key is.
         logger.warning("%d of %d company model keys cannot be opened with the wrapping secret and are not used; the models' other keys answer.", unread, len(keys))
@@ -291,15 +293,18 @@ async def load(sessions, config):
 
 async def change(sessions, original, actor, action, *, key=None, models=None, first=None):
     wrapper = cipher()
-    providers = await asyncio.to_thread(_providers)
+    config = await asyncio.to_thread(get_app_config)
+    providers = await asyncio.to_thread(_providers, config)
     async with sessions.begin() as db:
         await _lock(db)
         if action == "added":
             row = original
+            before = {}
         else:
             row = await db.scalar(select(CompanyModelKey).where(CompanyModelKey.id == original.id))
             if not row or row.version != original.version:
                 raise Conflict("changed")
+            before = {row.id: _value(row, wrapper)}
         if key is not None:
             if not wrapper:
                 raise Conflict("secret")
@@ -332,8 +337,11 @@ async def change(sessions, original, actor, action, *, key=None, models=None, fi
         # Read under the same lock as the change, and held only once committed:
         # the next message uses what is now stored, a run under way keeps its own.
         held = _held(await db.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence)), wrapper, providers)
+        # In this transaction: close the states of a replaced or deleted key, and of models the keys stopped serving.
+        ended, states = await key_states.end_for_company_keys(db, before, held, providers, config)
         changed = row.id
     company_keys.hold(held, providers, version=event.sequence)
+    key_states.settle_company_change(ended, states)
     await warm()
     return changed
 
@@ -348,3 +356,9 @@ async def warm():
         await asyncio.to_thread(get_app_config)
     except Exception as exc:  # noqa: BLE001 - whatever failed, the change is already stored
         logger.debug("company keys: the first merge after a change failed (%s); the next read tries again", type(exc).__name__)
+
+
+def _value(row, wrapper):
+    """A key's value as the holder would read it, or None: what tells a replaced key from a narrowed one."""
+    opened = read_key(row, wrapper)
+    return opened.key if opened else None

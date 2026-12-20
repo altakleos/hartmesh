@@ -63,9 +63,11 @@ from app.gateway.provider_keys import company
 from app.gateway.provider_keys.cipher import PREVIOUS_WRAPPING_KEY_ENV, WRAPPING_KEY_ENV, ProviderKeyCipher, UnreadableProviderKey, WrappingKeyInvalid
 from app.gateway.provider_keys.company import Actor, binding, load, read_key, rewrap
 from app.gateway.provider_keys.discovery import ProbeError, address
+from app.gateway.provider_keys.key_states import load_states
 from app.gateway.provider_keys.profile import ProfileRenderer
 from app.gateway.provider_keys.service import CONFIG_PATH_ENV, ProviderKeyService, setting_rows
 from deerflow.config import company_keys
+from deerflow.config.key_states import held_states
 from deerflow.config.managed_models import ManagedModelStore
 from deerflow.config.saved_model_kinds import ADDRESS
 from deerflow.persistence.company_models import CompanyModelEvent, CompanyModelKey, CompanyMovedModel
@@ -664,4 +666,6 @@ async def start_key_stores(sessions, config, *, environ: MutableMapping[str, str
     # left it behind; the service decides that per key.
     service = ProviderKeyService.from_environ(ProviderKeyRepository(sessions), environ=environ, company=sessions)
     applied = service is not None and await service.start()
-    return service, applied or bool(company_keys.held().keys) or bool(company_keys.moved())
+    # The states last: a provider's key is read from the environment as the service left it.
+    await load_states(sessions, config, environ=environ)
+    return service, applied or bool(company_keys.held().keys) or bool(company_keys.moved()) or bool(held_states().by_subject)

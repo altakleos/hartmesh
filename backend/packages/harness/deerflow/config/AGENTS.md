@@ -331,6 +331,15 @@ unseated key is logged once at INFO. A key of another row is seated
 as that row's entry for it. `create_chat_model(stand_in_for=R)` builds another row's entry only when
 R's `fallbacks` list it (`_may_build`). Tests: `tests/test_model_line.py`.
 
+States (`key_states.py`): the Gateway holds them (`hold_states`, version-guarded);
+the harness never writes them. The merge caches on keys and states together.
+`_may_stand_in` keeps entries under a state out of every line; the row's name
+moves to the earliest free key. With no free key the row is still in `rows()`,
+and its entry builds `models/unanswered.py`, which sends nothing.
+Readers of a run's identity use `without_states()`/`full_line_of()`
+(`ModelFallbacks.identity`, `row_identity_config`). Depth:
+`backend/docs/runtime-guidance-details.md` ("Key states").
+
 Code that lists models or accepts a model's name uses `rows()` and
 `get_row_config()`; `get_model_config()` still finds key entries, which the
 stand-in chain names. `row_of()` maps an entry to its row and `key_of()` to its

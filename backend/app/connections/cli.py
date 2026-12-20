@@ -104,9 +104,11 @@ def _run(options):
         from app.connections.model_command import CommandFault, inspect_models
 
         try:
-            return {**inspect_models(options), "command": "models", "returncode": 0}
+            report = inspect_models(options)
         except CommandFault as exc:
             raise _CommandError(str(exc)) from None
+        # The report is printed either way; anything under ``failing`` makes the exit status 1.
+        return {**report, "command": "models", "returncode": 1 if report.get("failing") else 0}
     secret = _read_client_secret(options.client_id) if options.command == "set-client" else None
     service = _load_service()
     try:

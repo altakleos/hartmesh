@@ -238,13 +238,17 @@ class ModelContentCompatibilityMiddleware(AgentMiddleware[AgentState]):
         # model that will actually receive it, not only the primary.
         self._fallback_models = tuple(fallback_models)
         self._fallback_vision = tuple((getattr(fallback, "model", None), getattr(fallback, "supports_vision", None)) for fallback in self._fallback_models)
+        # While a key is in a state, the stateless chain names the run, so its
+        # fingerprint is the same before, during and after.
+        identity = getattr(fallback_models, "identity", None)
+        self._fallback_identity = self._fallback_models if identity is None else tuple(identity)
 
     def release_policy_parameters(self) -> dict[str, object]:
-        if not self._fallback_models:
+        if not self._fallback_identity:
             return {"supports_vision": self._supports_vision}
         return {
             "supports_vision": self._supports_vision,
-            "fallback_supports_vision": [{"name": getattr(fallback, "name", None), "supports_vision": getattr(fallback, "supports_vision", None)} for fallback in self._fallback_models],
+            "fallback_supports_vision": [{"name": getattr(fallback, "name", None), "supports_vision": getattr(fallback, "supports_vision", None)} for fallback in self._fallback_identity],
         }
 
     def _supports_vision_for(self, model: Any) -> bool | None:

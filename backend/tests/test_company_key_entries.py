@@ -401,3 +401,20 @@ def test_approvals_survive_a_key_and_a_switch(lists):  # noqa: F811
     lists.hold()
     assert {row.name: list(row.fallbacks) for row in get_app_config().rows()} != lines
     assert scanner.policy_version_sync() == approved
+    # Nor do states, starting or ending: a key left out of the line, a row with no free key.
+    from datetime import UTC, datetime
+
+    from deerflow.config import key_states
+    from deerflow.config.company_keys import KeyRef
+
+    began = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+    refused = key_states.KeyState(key=get_app_config().key_ref_of("large"), model=None, kind="refused", provider="openai", began_at=began, wait=60, due_at=began)
+    assert key_states.hold_states([refused], version=1)
+    assert not get_app_config().answers("large") and "large" not in get_app_config().get_model_config("small").fallbacks
+    assert scanner.policy_version_sync() == approved
+    lists.hold(key("one", 1, "gpt-4.1", first=True))
+    gone = key_states.KeyState(key=KeyRef("company", "one"), model="gpt-4.1", kind="gone", provider="openai", began_at=began, wait=60, due_at=began)
+    assert key_states.hold_states([refused, gone], version=2)
+    assert scanner.policy_version_sync() == approved
+    assert key_states.hold_states([], version=3)
+    assert scanner.policy_version_sync() == approved

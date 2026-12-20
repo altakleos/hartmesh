@@ -839,6 +839,44 @@ What a run finds is held in the Gateway's memory until the run ends. This
 behaviour is designed for one Gateway process per installation; more than
 one is not covered.
 
+#### Keys and models in a state, and `try_again`
+
+Beyond one run, the Gateway's database can hold a state: a key at its limit
+(`at_limit`) or refused (`refused`), or one model through one key that does not
+answer (`not_answering`) or is no longer offered (`gone`). In this release
+nothing begins a state yet; the Gateway reads, keeps and ends them. For as
+long as it lasts, nothing under it is called: it is dropped from every model's
+stand-ins, the model's name moves to the earliest of its keys that is free, and
+a model with no free key is still listed (and may still be the default) but
+replies to each message straight away with the same first sentence a failed
+message gives, sending no call. No title, summary or memory comes from such a
+model; they wait for a later message. Each change applies from the following
+message; a run already under way keeps the line it began with. The Gateway
+holds the states in its own process, so with more than one Gateway process
+another process sees a change only at its next start.
+
+For a key that a setting names, the state outlives a restart only while the
+setting's value is unchanged; for a model's own key that no setting names (a
+saved model still served from its file, or a row the policy does not list),
+while that model's key is unchanged. The Gateway stores a keyed digest of the
+value (never the key itself), and at start it drops the state when the value
+differs, is empty, or `HARTMESH_PROVIDER_KEYS_SECRET` is missing. Replacing
+or deleting a company key drops its states, along with those of models it
+stopped serving. Each start and end of a state writes one log line with the
+setting (or `a company's key`), the provider and the kind.
+
+`try_again` in a model list sets, per state, the first wait and the longest one
+in whole minutes (1 to 1440): `{first, longest}`. The wait doubles from `first`
+up to `longest`; a later list with a shorter `longest` caps a wait already
+reached. A customer file's values replace the pack's, which replace the
+built-in ones: `at_limit` 10 and 60, `refused` 60 and 60, `not_answering` 2 and
+15, `gone` 60 and 60.
+
+```yaml
+try_again:
+  not_answering: {first: 5, longest: 5}
+```
+
 #### MindIE XML tool arguments
 
 The MindIE adapter (`deerflow.models.mindie_provider:MindIEChatModel`) parses XML

@@ -1236,7 +1236,9 @@ class SubagentExecutor:
         # package for tests do not need this module just to build an agent.
         model_fallbacks: tuple[object, ...] = ()
         client_retries: dict[str, object] = {}
-        if model_config is not None and getattr(model_config, "fallbacks", None):
+        # While a state applies the line can be empty and the line with no state not: that one identifies the run.
+        full_line = app_config.full_line_of(self.model_name) if isinstance(app_config, AppConfig) and isinstance(self.model_name, str) else None
+        if model_config is not None and (getattr(model_config, "fallbacks", None) or full_line):
             from deerflow.models.fallbacks import client_retries_for, resolve_model_fallbacks
 
             model_fallbacks = await run_assembly(
@@ -1307,7 +1309,7 @@ class SubagentExecutor:
         skill_authorization = self._resolve_skill_authorization()
         if skill_authorization is not None:
             middleware_kwargs["skill_authorization"] = skill_authorization
-        if model_fallbacks:
+        if model_fallbacks or getattr(model_fallbacks, "identity", None) is not None:
             middleware_kwargs["model_fallbacks"] = model_fallbacks
         # Durable workers and standalone executors have no live parent view.
         # A restricted view can share the parent sandbox only when both
@@ -1519,8 +1521,11 @@ class SubagentExecutor:
 
         from deerflow.agents.assembly_descriptor import build_assembly_descriptor
         from deerflow.extensions.notify import notify_agent_assembled
+        from deerflow.models.fallbacks import row_identity_config
 
         try:
+            # The stateless entry, so states never move the subagent's fingerprint.
+            model_config = row_identity_config(self._get_resolved_app_config(), self.model_name, model_config)
             if model_config is None:
                 # A name the profile table does not know still has an identity;
                 # a missing profile must not blank out the whole descriptor.

@@ -2268,9 +2268,38 @@ class TestEnsureAgent:
 
         assert "checkpointer" not in mock_create_agent.call_args.kwargs
 
+    def test_recreates_agent_when_key_states_change(self, client):
+        """A state that begins changes which entry a name calls: the cached graph holds the entries it was built with."""
+        from datetime import UTC, datetime
+
+        from deerflow.config import key_states
+        from deerflow.config.company_keys import KeyRef
+
+        config = client._get_runnable_config("t1")
+        began = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+        state = key_states.KeyState(key=KeyRef("provider", "SOME_KEY"), model=None, kind="at_limit", provider="openai", began_at=began, wait=10, due_at=began)
+
+        with (
+            patch("deerflow.client.create_chat_model"),
+            patch("deerflow.client.create_agent", side_effect=[MagicMock(), MagicMock()]) as mock_create_agent,
+            patch("deerflow.client.build_middlewares", return_value=[]),
+            patch("deerflow.client.apply_prompt_template", return_value="prompt"),
+            patch("deerflow.client.get_enabled_skills_for_config", return_value=[]),
+            patch.object(client, "_get_tools", return_value=[]),
+            patch("deerflow.runtime.checkpointer.get_checkpointer", return_value=None),
+        ):
+            client._ensure_agent(config)
+            client._ensure_agent(config)
+            assert mock_create_agent.call_count == 1
+
+            assert key_states.hold_states([state], version=1)
+            client._ensure_agent(config)
+
+        assert mock_create_agent.call_count == 2
+
     def test_reuses_agent_same_config(self, client):
         """_ensure_agent does not recreate if config key unchanged."""
-        from deerflow.config import company_keys
+        from deerflow.config import company_keys, key_states
         from deerflow.runtime.user_context import get_effective_user_id
 
         mock_agent = MagicMock()
@@ -2294,6 +2323,7 @@ class TestEnsureAgent:
             False,
             False,
             company_keys.held(),
+            key_states.held_states(),
         )
 
         client._agent_cache = _CachedAgent(key, mock_agent, None)

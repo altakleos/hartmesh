@@ -5781,6 +5781,16 @@ and `cn models reach SETTING` lists what that key reaches. A row a later
 release adds for that setting is not served by the moved key: `cn models` says
 so, and setting the key again under Provider keys includes it.
 
+`cn models` also lists, under `states`, each key or model the Gateway holds in
+a state (at its limit, refused, not answering, no longer offered) with the time
+it began: a key by its setting, or as `a company's key` with its last four
+characters. It exits with status 1, naming why under `failing`, while a
+setting's key is used up or turned away, or while not one model is able to
+answer. A state written while `HARTMESH_PROVIDER_KEYS_SECRET` was not set, or
+whose key could not be read then, is marked: it does not survive a Gateway
+restart. A model's own key that no setting names is shown as `the key of`
+that model. In this release nothing begins a state yet.
+
 ### Operator-managed models
 
 #### Shared models and customer overrides
@@ -5807,6 +5817,11 @@ default: harbor-chat
 try_again:
   not_answering: {first: 4, longest: 16}
 ```
+
+`try_again` gives, per state (`at_limit`, `refused`, `not_answering`,
+`gone`), the first and the longest wait in whole minutes before a key or
+model in that state is tried again; the wait doubles between them. A customer
+file's values replace the shared list's, which replace the built-in ones.
 
 The setting must be listed in the provider description. Leave its value
 in the deployment environment. If empty, that row is omitted. The first

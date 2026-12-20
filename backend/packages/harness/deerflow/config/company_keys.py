@@ -21,6 +21,14 @@ The merge runs whether or not a company key is held. Each entry learns the
 key it calls through (``KeyRef``), its address and the model identifier it
 sends, and each row gets its line, written into its ``fallbacks`` in place of
 any the lists gave (see ``_place_lines``).
+
+The states held in ``key_states`` apply too, with or without a company key:
+``_may_stand_in`` keeps entries under a state out of every line, and the row's
+name moves to the earliest free key. With no free key the row is still
+listed, named on its first key, and the factory
+builds for it a model that sends nothing (``models.unanswered``). The same
+keys with no state give the line before states, kept beside it
+(``AppConfig.without_states``).
 """
 
 from __future__ import annotations
@@ -33,6 +41,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
+from deerflow.config import key_states
+from deerflow.config.key_states import NO_STATES, States
 from deerflow.config.model_config import ModelConfig
 from deerflow.config.model_provider_catalog import canonical
 
@@ -61,6 +71,10 @@ class NamedModel:
     name: str
     entry: Mapping[str, Any] = field(repr=False)
     place: int | None = None
+
+
+# The ref of a row's own key when no setting names it: ``row:{row name}``.
+ROW_REF = "row:"
 
 
 @dataclass(frozen=True)
@@ -153,12 +167,12 @@ def forget() -> None:
 
 
 def apply_company_keys(config: AppConfig) -> AppConfig:
-    """Return *config* with the held keys laid over the rows its lists gave.
+    """Return *config* with the held keys and states laid over the rows its lists gave.
 
     Given a configuration this built, it builds again from the one beneath with
     what is held now, also when nothing is held, so each row's stand-ins are written. A
-    new snapshot is returned for every change, so a run
-    keeps the one it started with. Each configuration keeps the last result
+    new snapshot is returned for every change of the keys or of the states, so
+    a run keeps the one it started with. Each configuration keeps the last result
     built from it, so configurations in use side by side never undo each
     other's, and builds again once one of its fields is replaced. A merge
     that fails leaves the lists as they are, with an error in the log, until
@@ -170,20 +184,36 @@ def apply_company_keys(config: AppConfig) -> AppConfig:
         return config
     base = config._company_base or config
     snapshot = _held
+    states = key_states.held_states()
     fields = _fields(base)
     cached = base._company_merged
     # A copy of a configuration carries its private fields: the result is
     # this one's only when it was built from this very configuration, and
     # only while that configuration still holds the objects it was built from.
-    if cached is not None and cached[0] is snapshot and cached[1] is base and _same(cached[3], fields):
+    if cached is not None and cached[0][0] is snapshot and cached[0][1] is states and cached[1] is base and _same(cached[3], fields):
         return cached[2]
     try:
-        result = _merge(base, snapshot)
+        result = merge(base, snapshot, states)
     except Exception as error:
         # The error's type only: its text can quote an entry, key included.
         logger.error("The company's keys could not be added to the models of the lists (%s); the lists answer alone.", type(error).__name__)
         result = base
-    base._company_merged = (snapshot, base, result, fields)
+    base._company_merged = ((snapshot, states), base, result, fields)
+    return result
+
+
+def merge(config: AppConfig, held_keys: Held, states: States = NO_STATES) -> AppConfig:
+    """The list *held_keys* and *states* give over *config*'s lists, whatever this process holds.
+
+    ``apply_company_keys`` calls it with what is held; a process that reads the
+    store itself (``cn models``) calls it with what it read. When a state
+    applies, the same keys with no state are merged too, for the line before
+    states (``AppConfig.without_states``).
+    """
+    base = config._company_base or config
+    result = _merge(base, held_keys, states)
+    if result._blocked:
+        result._without_states = _merge(base, held_keys, NO_STATES)
     return result
 
 
@@ -198,19 +228,27 @@ def _same(before: tuple[tuple[str, Any], ...], now: tuple[tuple[str, Any], ...])
 
 
 def _may_stand_in(config: AppConfig, entry: str) -> bool:
-    """Whether *entry* may take a place in a line: its row is offered, a row of ``config.rows()``.
+    """Whether *entry* may take a place in a line: its row is offered, a row of ``config.rows()``, and it is in no state.
 
     The one place that decides it: whatever else keeps an entry out of every
     line is added here.
     """
     row = config.row_of(entry)
-    return row is not None and config.get_row_config(row) is not None
+    return row is not None and config.get_row_config(row) is not None and config.state_of(entry) is None
 
 
 def _key_fields(use: str) -> frozenset[str]:
     from deerflow.config.model_lists import _key_fields as fields_of
 
     return fields_of(use) | {"api_key"}
+
+
+def key_value(entry: ModelConfig) -> str | None:
+    """The key an entry's own settings carry (its ``api_key`` or its adapter's key field); None when it has none."""
+    for name, value in (entry.model_extra or {}).items():
+        if name in _key_fields(entry.use) and isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
 
 
 def _has_key(row: ModelConfig) -> bool:
@@ -319,8 +357,16 @@ def _template(model: NamedModel) -> ModelConfig | None:
         return None
 
 
-def _merge(base: AppConfig, snapshot: Held) -> AppConfig:
+def _key_ref(row: str, key: CompanyKey | None, settings: Mapping[str, str]) -> KeyRef:
+    """The key an entry of *row* calls through: the company key, else the row's own by its setting."""
+    if key is not None:
+        return KeyRef("company", key.id)
+    return KeyRef("provider", settings.get(row) or f"{ROW_REF}{row}")
+
+
+def _merge(base: AppConfig, snapshot: Held, states: States = NO_STATES) -> AppConfig:
     providers = snapshot.providers
+    settings = _settings(base)
     listed = list(base.models)
     identities = [_row_identity(row, providers) for row in listed]
     listed_names: dict[str, int] = {}
@@ -412,6 +458,10 @@ def _merge(base: AppConfig, snapshot: Held) -> AppConfig:
         # What people are sent as the row's model: the lists' own value, or the
         # canonical one for a row only keys bring; never the first key's.
         row_models[row.name] = row.template.model if row.template is not None else canonical(providers, line[0][1].provider, line[0][2]["model"])[1]
+        # The name moves to the earliest free key; with none free it stays on
+        # the first, which is then built to answer nothing.
+        free = next((at for at, (_, key, values) in enumerate(line) if key_states.blocking(states, _key_ref(row.name, key, settings), values.get("model")) is None), 0)
+        line = [line[free], *line[:free], *line[free + 1 :]]
         named = [(row.name, *line[0])]
         for suffix, key, values in line[1:]:
             name = f"{row.name}~{suffix}"
@@ -472,12 +522,13 @@ def _merge(base: AppConfig, snapshot: Held) -> AppConfig:
     # The copy carried the base's cache, which holds the result before this
     # one: dropped, so a removed key's secret is not kept alive by its successor.
     result._company_merged = None
-    _place_lines(result, providers)
+    result._without_states = None
+    _place_lines(result, providers, states)
     return result
 
 
-def _place_lines(config: AppConfig, providers: Mapping[str, Provider]) -> None:
-    """Record what each entry calls through (key, address, model id) and write each row's stand-ins.
+def _place_lines(config: AppConfig, providers: Mapping[str, Provider], states: States = NO_STATES) -> None:
+    """Record what each entry calls through (key, address, model id) and its state, and write each row's stand-ins.
 
     Candidates for a row come in this order: the row's remaining entries, as
     they are tried; the first row of the list (the default) when the row is
@@ -499,11 +550,16 @@ def _place_lines(config: AppConfig, providers: Mapping[str, Provider]) -> None:
     for model in config.models:
         row = config.row_of(model.name) or model.name
         company = config.key_of(model.name)
-        setting = settings.get(row)
-        refs[model.name] = KeyRef("company", company) if company is not None else KeyRef("provider", setting or f"row:{row}")
+        refs[model.name] = KeyRef("company", company) if company is not None else _key_ref(row, None, settings)
     config._key_refs = refs
     config._addresses = {model.name: _address(model, known) for model in config.models}
     config._model_ids = {model.name: model.model for model in config.models}
+    blocked = {}
+    for model in config.models:
+        found = key_states.blocking(states, refs[model.name], model.model)
+        if found is not None:
+            blocked[model.name] = found
+    config._blocked = blocked
 
     rows = [model.name for model in config.rows()]
     entries: dict[str, list[str]] = {name: [name] for name in rows}

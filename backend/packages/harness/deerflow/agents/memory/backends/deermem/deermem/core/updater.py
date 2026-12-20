@@ -259,8 +259,13 @@ def _log_failure(level: int, what: str, error: BaseException) -> None:
     """Log a failure; a model provider's answer only by its status and code, since its text can quote the key.
 
     Any other error is logged with its traceback as text in the line, never
-    ``exc_info``, so a key quoted masked inside it is removed.
+    ``exc_info``, so a key quoted masked inside it is removed. An error that
+    says no call was sent (``sent`` is False) is one line: there is no answer
+    to read and nothing in its traceback to see.
     """
+    if getattr(error, "sent", True) is False:
+        logger.log(level, "%s (%s, not sent: %s)", what, type(error).__name__, getattr(error, "cls", None) or "no reason given")
+        return
     answered = _failed_call_status(error)
     if answered is None:
         told = _MASKED_KEY.sub("[key removed]", "".join(traceback.format_exception(error)).rstrip())

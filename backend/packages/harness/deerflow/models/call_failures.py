@@ -419,8 +419,12 @@ def log_failed_call(log: logging.Logger, level: int, what: str, exc: BaseExcepti
     when a model provider's answer is inside it (``log_line_for``), the frames
     alone. So is a failure read as silence alone (``silence_alone``), after its
     status. The traceback is text in the line, never ``exc_info``, so a masked
-    key inside it is removed (``traceback_for``).
+    key inside it is removed (``traceback_for``). A call that was never sent
+    (``models.unanswered.ModelUnanswered``) is one line with its class.
     """
+    if getattr(exc, "sent", True) is False:
+        log.log(level, f"{what} (%s)", *args, f"{type(exc).__name__}: {exc}")
+        return
     failure = read_failure(exc, None)
     if silence_alone(failure):
         told, printable = f"{describe(failure)}, {type(exc).__name__}", None

@@ -90,6 +90,25 @@ def test_actual_no_observer_assembly_qualifies_exact_sdk_objects(monkeypatch, mo
     assert all(actual is bound for actual, bound in zip(built["tools"], profile._tools, strict=True))
 
 
+def test_a_row_that_cannot_answer_qualifies_a_captured_run_as_any_row_does(monkeypatch):
+    """A row with no free key gets a model that sends nothing; what a captured run qualifies for still comes from its types."""
+    import sys
+
+    from deerflow.agents.output_inventory_profile import TerminalPresentationProfile
+    from deerflow.models.unanswered import UnansweredChatModel
+
+    answering, _, _ = assemble_offline(monkeypatch)
+    monkeypatch.setattr(sys.modules[__name__], "OfflineProfileModel", lambda responses: UnansweredChatModel(cls="limit_reached"))
+    unanswered, built, model = assemble_offline(monkeypatch)
+
+    assert isinstance(model, UnansweredChatModel)
+    profile = unanswered.inventory_profile
+    assert type(profile) is TerminalPresentationProfile and profile.accepts(unanswered.graph)
+    assert profile.state_keys == answering.inventory_profile.state_keys
+    assert profile.presentation_state_keys == answering.inventory_profile.presentation_state_keys
+    assert [type(middleware) for middleware in profile._middlewares] == [type(middleware) for middleware in answering.inventory_profile._middlewares]
+
+
 def test_legacy_positional_assembly_and_bare_graph_contract_stay_compatible():
     from deerflow.agents.lead_agent.agent import LeadAgentAssembly, unwrap_agent_graph
 

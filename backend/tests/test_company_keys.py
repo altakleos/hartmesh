@@ -364,7 +364,7 @@ def test_a_result_keeps_no_earlier_one(lists):
 
 
 def test_a_merge_that_fails_leaves_the_lists(lists, monkeypatch, caplog):
-    def broken(base, snapshot):
+    def broken(base, snapshot, states):
         raise RuntimeError("merge failed near sk-tail-of-a-key")
 
     monkeypatch.setattr(company_keys, "_merge", broken)

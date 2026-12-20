@@ -69,7 +69,7 @@ from deerflow.config.subagents_config import (
 )
 from deerflow.mcp.agent_auth import AGENT_AUTH_CONTEXT_KEY, AgentMcpAuthority
 from deerflow.models import create_chat_model
-from deerflow.models.fallbacks import client_retries_for, resolve_model_fallbacks
+from deerflow.models.fallbacks import client_retries_for, resolve_model_fallbacks, row_identity_config
 from deerflow.models.reasoning import resolve_reasoning_contract, resolve_reasoning_request
 from deerflow.runtime.checkpoint_mode import (
     INTERNAL_CHECKPOINT_MODE_KEY,
@@ -566,8 +566,9 @@ def build_middlewares(
         runtime_middleware_kwargs["owns_agent_skill_projection"] = False
     if authorization_provider is not None:
         runtime_middleware_kwargs["authorization_provider"] = authorization_provider
-    if model_fallbacks:
+    if model_fallbacks or getattr(model_fallbacks, "identity", None) is not None:
         runtime_middleware_kwargs["model_fallbacks"] = model_fallbacks
+    if model_fallbacks:
         if model_name is not None:
             # Names the primary in the llm_model_fallback stream event so the
             # recorded switch does not have to infer it from provider internals.
@@ -1650,7 +1651,7 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig, 
             agent_name="bootstrap",
             requested_model=requested_model_name or agent_model_name,
             effective_model=model_name,
-            model_config=model_config,
+            model_config=row_identity_config(resolved_app_config, model_name, model_config),
             thinking_enabled=thinking_enabled,
             reasoning_effort=None,
             rendered_base_prompt=system_prompt,
@@ -1904,7 +1905,7 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig, 
         agent_name=agent_name or "lead-agent",
         requested_model=requested_model_name or agent_model_name,
         effective_model=model_name,
-        model_config=model_config,
+        model_config=row_identity_config(resolved_app_config, model_name, model_config),
         model_overrides=agent_model_overrides,
         thinking_enabled=thinking_enabled,
         reasoning_effort=reasoning_effort,

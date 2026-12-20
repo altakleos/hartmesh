@@ -113,12 +113,14 @@ def _reset_sandbox_authz_config_state():
 
 @pytest.fixture(autouse=True)
 def _forget_company_keys():
-    """The held company keys are process-global: no test sees another's."""
-    from deerflow.config import company_keys
+    """The held company keys and states are process-global: no test sees another's."""
+    from deerflow.config import company_keys, key_states
 
     company_keys.forget()
+    key_states.forget_states()
     yield
     company_keys.forget()
+    key_states.forget_states()
 
 
 @pytest.fixture(autouse=True)

@@ -52,7 +52,7 @@ from typing import Any
 
 import yaml
 
-from app.gateway.provider_keys import company
+from app.gateway.provider_keys import company, key_states
 from app.gateway.provider_keys.cipher import (
     PREVIOUS_WRAPPING_KEY_ENV,
     WRAPPING_KEY_ENV,
@@ -650,7 +650,8 @@ class ProviderKeyService:
         variable = provider.variable
         async with self._lock:
             targets = (await asyncio.to_thread(setting_rows, self._renderer, self._environ, [variable], applying=self._applying()))[variable]
-            catalog = await asyncio.to_thread(company._providers, await asyncio.to_thread(get_app_config))
+            config = await asyncio.to_thread(get_app_config)
+            catalog = await asyncio.to_thread(company._providers, config)
             places = {}
             if not targets:
                 raise ProviderKeysRefused("unknown_provider", "this release's catalog names no model provider for that key", status=409)
@@ -665,6 +666,7 @@ class ProviderKeyService:
             async with self._company.begin() as db:
                 await company._lock(db)
                 rows = list(await db.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence)))
+                before = {row.id: company._value(row, wrapper) for row in rows}
 
                 async def left(row) -> None:
                     """Record what the setting leaving *row* did to it: emptied, it goes."""
@@ -714,7 +716,9 @@ class ProviderKeyService:
                     db.add(row)
                     db.add(CompanyModelEvent(key_id=row.id, action=action, actor_id=actor_id, actor=actor, occurred_at=now, setting=variable))
                 held, version = await self._to_hold(db, wrapper, catalog)
+                ended, states = await key_states.end_for_company_keys(db, before, held, catalog, config)
             company_keys.hold(held, catalog, version=version)
+            key_states.settle_company_change(ended, states)
             await company.warm()
         action = "replaced" if replaced else "added"
         logger.info("provider keys: %s the company's key for %s (%s) by %s", action, provider.id, variable, actor)
@@ -730,10 +734,12 @@ class ProviderKeyService:
         # Removing needs no secret; without one nothing is held to replace.
         wrapper = company.cipher()
         async with self._lock:
-            catalog = await asyncio.to_thread(company._providers, await asyncio.to_thread(get_app_config))
+            config = await asyncio.to_thread(get_app_config)
+            catalog = await asyncio.to_thread(company._providers, config)
             async with self._company.begin() as db:
                 await company._lock(db)
                 rows = list(await db.scalars(select(CompanyModelKey).where(CompanyModelKey.setting == provider.variable)))
+                before = {row.id: company._value(row, wrapper) for row in rows}
                 now = datetime.now(UTC)
                 for row in rows:
                     # Only the models the setting brought go: every other model keeps
@@ -745,8 +751,11 @@ class ProviderKeyService:
                         await db.delete(row)
                     db.add(CompanyModelEvent(key_id=row.id, action="removed", actor_id=actor_id, actor=actor, occurred_at=now, setting=provider.variable))
                 held, version = await self._to_hold(db, wrapper, catalog)
+                ended, states = await key_states.end_for_company_keys(db, before, held, catalog, config)
             if rows and wrapper is not None:
                 company_keys.hold(held, catalog, version=version)
+            key_states.settle_company_change(ended, states)
+            if rows and wrapper is not None:
                 await company.warm()
         action = "removed" if rows else "none"
         logger.info("provider keys: %s the company's key for %s (%s) by %s", action, provider.id, provider.variable, actor)

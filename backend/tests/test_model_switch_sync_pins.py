@@ -297,9 +297,11 @@ OVERRIDDEN = {
     "_build_retry_delay_ms": ["prev_delay_ms", "exc", "reason"],
     "wrap_model_call": ["request", "handler"],
     "awrap_model_call": ["request", "handler"],
+    # While a key is in a state, the run is identified by its line with no state.
+    "release_policy_parameters": [],
 }
 # Each DeerFlow method the class calls without overriding it.
-CALLED: dict[str, list[str]] = {}
+CALLED: dict[str, list[str]] = {"_fallback_policy_entry": ["fallback"]}
 # What each of DeerFlow's two call loops must still call, or the class is bypassed.
 LOOP_CALLS = (
     "_bounded_model_call",

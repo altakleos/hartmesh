@@ -1380,9 +1380,13 @@ def command(install, monkeypatch, capsys):
     engine = create_engine(f"sqlite:///{install.root / 'gateway.db'}")
     monkeypatch.setattr(cli, "_load_service", lambda: SimpleNamespace(store=ConnectionStore(sessionmaker(engine), None, None), close=lambda: None))
 
-    def report() -> str:
-        assert cli.main(["models"]) == 0
-        return "\n".join(json.loads(capsys.readouterr().out)["company_keys"])
+    def report(*, code: int = 0) -> str:
+        """The ``company_keys`` lines; *code* is the exit status the case expects, 1 only where no model can answer."""
+        status = cli.main(["models"])
+        document = json.loads(capsys.readouterr().out)
+        assert "error" not in document
+        assert (status, document["failing"]) == ((0, []) if code == 0 else (1, ["no model can answer"]))
+        return "\n".join(document["company_keys"])
 
     yield report
     engine.dispose()
@@ -1411,7 +1415,8 @@ def test_cn_models_without_secret_reports_the_unmoved_stores(install, command):
 
 def test_cn_models_reports_pre_move_backups(install, command):
     install.save_key("deepseek", SAVED)
-    assert "the copy taken before the upgrade" not in command()
+    # Before this release's first start the key is in neither store the render reads: no model can answer.
+    assert "the copy taken before the upgrade" not in command(code=1)
     install.start()
 
     report = command()
@@ -1424,7 +1429,8 @@ def test_cn_models_reports_an_unopenable_moved_key(install, command):
     install.monkeypatch.setenv(WRAPPING_KEY_ENV, "b" * 44)
     install.start()
 
-    assert "openai (OPENAI_API_KEY): the current secret does not open it" in command()
+    # The only key cannot be opened: no model can answer.
+    assert "openai (OPENAI_API_KEY): the current secret does not open it" in command(code=1)
 
 
 def test_cn_models_reports_a_row_the_current_secret_does_not_open(install, command):
@@ -1435,7 +1441,8 @@ def test_cn_models_reports_a_row_the_current_secret_does_not_open(install, comma
     install.monkeypatch.setenv(WRAPPING_KEY_ENV, SECRET)
     install.start()
 
-    line = next(line for line in command().splitlines() if line.startswith(OWN_ADDRESS))
+    # The saved model's key cannot be opened and nothing else answers.
+    line = next(line for line in command(code=1).splitlines() if line.startswith(OWN_ADDRESS))
     assert line.startswith(f"{OWN_ADDRESS}: the current secret does not open it") and PREVIOUS_WRAPPING_KEY_ENV in line
 
 
@@ -1525,7 +1532,8 @@ def test_cn_models_names_a_saved_model_this_release_cannot_build(install, comman
     monkeypatch.setattr(ManagedModel, "runtime_config", broken)
     install.start()
 
-    assert _not_moved(command()) == ["Not moved: saved model beta: this release cannot build it."]
+    # The one saved model cannot be built: no model can answer.
+    assert _not_moved(command(code=1)) == ["Not moved: saved model beta: this release cannot build it."]
 
 
 def test_cn_models_still_lists_a_key_when_its_rows_cannot_be_read(install, command, monkeypatch):
@@ -1538,7 +1546,8 @@ def test_cn_models_still_lists_a_key_when_its_rows_cannot_be_read(install, comma
 
     # The move fails on it as well, and its log says why.
     monkeypatch.setattr(move, "setting_rows", unreadable)
-    assert _not_moved(command()) == ["Not moved: the key saved under Provider keys for DEEPSEEK_API_KEY: the Gateway moves it when it starts; if it could not, its log says why."]
+    # The key is not moved and its rows cannot be read: no model can answer.
+    assert _not_moved(command(code=1)) == ["Not moved: the key saved under Provider keys for DEEPSEEK_API_KEY: the Gateway moves it when it starts; if it could not, its log says why."]
 
 
 def test_cn_models_says_the_saved_models_cannot_be_read(install, command):
@@ -1546,7 +1555,8 @@ def test_cn_models_says_the_saved_models_cannot_be_read(install, command):
     install.catalog().write_bytes(b"not what the earlier release wrote")
     install.stop()
 
-    assert _not_moved(command()) == ["Not moved: the saved models: the saved-models file cannot be read."]
+    # The saved-models file cannot be read and nothing else answers.
+    assert _not_moved(command(code=1)) == ["Not moved: the saved models: the saved-models file cannot be read."]
 
 
 def test_cn_models_reports_rows_served_by_the_settings_company_key(install, command, capsys):
