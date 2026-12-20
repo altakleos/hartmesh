@@ -46,11 +46,15 @@ def test_real_pytest_collects_helpers_and_runs_the_exact_complement_once(policy,
     (tests / "test_telegram_digest_items_extra.py").write_text("from test_telegram_digest_items import value\ndef test_imported(): assert value == 42\n", encoding="utf-8")
     (tests / "test_telegram_future.py").write_text("def test_future(): pass\n", encoding="utf-8")
     (tests / "test_other.py").write_text("def test_other(): pass\n", encoding="utf-8")
+    # The unit shards split by file, as `make test-shard` does. A file left to the
+    # other shard is not collected here and can still be imported.
+    (tests / "conftest.py").write_text("from support.file_shards import pytest_addoption, pytest_configure, pytest_ignore_collect  # noqa: F401\n", encoding="utf-8")
+    (tmp_path / ".test_durations").write_text("{}", encoding="utf-8")
     names = []
     for shard in ("1", "2"):
         report = tmp_path / f"{shard}.xml"
-        env = {**os.environ, "PYTEST_ADDOPTS": policy.options()}
-        subprocess.run([sys.executable, "-m", "pytest", "-q", "--splits=2", "--splitting-algorithm=least_duration", f"--group={shard}", f"--junitxml={report}", "tests"], check=True, cwd=tmp_path, env=env)
+        env = {**os.environ, "PYTEST_ADDOPTS": policy.options(), "PYTHONPATH": str(ROOT / "backend/tests")}
+        subprocess.run([sys.executable, "-m", "pytest", "-q", "--file-shard", f"{shard}/2", f"--junitxml={report}", "tests"], check=True, cwd=tmp_path, env=env)
         names.extend(case.attrib["name"] for case in ET.parse(report).iter("testcase"))
     assert sorted(names) == ["test_future", "test_imported", "test_other"]
 

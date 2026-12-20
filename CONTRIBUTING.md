@@ -500,6 +500,10 @@ Offline benchmark script tests run with `cd backend && make test-benchmark`. The
 
 Backend `make test` runs four duration-balanced shards concurrently and reports
 failure if any shard fails. Use `make test TEST_JOBS=1` to run the shards sequentially.
+A shard is a set of whole test files and collects only those. CI runs sixteen shards,
+each on four pytest-xdist workers (`make test-shard SPLITS=16 GROUP=n TEST_WORKERS=4`).
+A worker has its own PostgreSQL and Redis databases, and one file's tests stay on one
+worker in order. A test must not depend on another file having run first.
 It excludes live external-API, blocking-I/O and bundled-extension coverage.
 Run `cd backend && make test-blocking-io` for strict blocking-I/O checks.
 Maintainers can run the real `DeerFlowClient` suite with `cd backend && make test-live`.

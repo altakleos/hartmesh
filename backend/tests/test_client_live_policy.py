@@ -257,21 +257,24 @@ def test_ci_unit_test_workflow_runs_duration_aware_shards() -> None:
     # Validate complete group coverage and the caller together, so changing
     # parallelism cannot silently omit groups or retain an old split count.
     calls = [step["run"] for step in job["steps"] if step.get("run", "").startswith("make test-shard")]
-    assert calls == ["make test-shard SPLITS=${{ strategy.job-total }} GROUP=${{ matrix.shard }}"]
+    assert calls == ["make test-shard SPLITS=${{ strategy.job-total }} GROUP=${{ matrix.shard }} TEST_WORKERS=4"]
 
     # The sharded command must select the offline suite and balance the shards by
     # real wall-clock cost (duration-aware), not fall back to an even split.
-    command = _dry_run_make_target("test-shard", f"SPLITS={count}", "GROUP=2")
+    command = _dry_run_make_target("test-shard", f"SPLITS={count}", "GROUP=2", "TEST_WORKERS=4")
 
-    assert f"--splits {count}" in command
-    assert "--group 2" in command
+    assert f"--file-shard 2/{count}" in command
     assert 'pytest -m "not live and not bundled_extension and not benchmark"' in command
     assert "--ignore=tests/blocking_io" in command
-    assert "--splitting-algorithm least_duration" in command
     assert "--durations-path=.test_durations" in command
+    # The four workers of a hosted runner keep each file's tests together and in order.
+    assert "-n 4 --dist loadfile" in command
+    # A shard collects only its own files; pytest-split would collect them all first.
+    assert "--splits" not in command and "--splitting-algorithm" not in command
+    assert "--dist" not in _dry_run_make_target("test-shard", f"SPLITS={count}", "GROUP=2")
 
-    # The repo must ship a duration baseline. Without it pytest-split silently
-    # degrades to an even (count-based) split, so this is a fail-closed contract.
+    # The repo must ship a duration baseline. A shard refuses to run without it
+    # instead of degrading to an even (count-based) split: a fail-closed contract.
     assert (BACKEND_ROOT / ".test_durations").exists()
 
     # The full-suite entry point stays offline-only.

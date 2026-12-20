@@ -185,9 +185,9 @@ No discovery pattern, time threshold or PR label can opt a module out.
    `telegram_pilot=true`. This standalone comparison cannot qualify a merge.
    Collect all 16 unit XML files from each run. Check that the pilot runs
    the full set minus only the reviewed cases, including all remaining SQL
-   variants, and investigate any failures or new skips. Pytest collects the
-   modules before exact item deselection, then balances all remaining cases
-   across the same 16 workers.
+   variants, and investigate any failures or new skips. Both runs give each
+   test file to the same one of the 16 shards. A shard collects its own
+   modules, then deselects the exact items.
 3. For each set of XML files, run
    `python3 -I scripts/telegram_ci.py --junit path/to/backend-unit-shard-*.xml`.
    Budget essential Telegram tests at most half the summed time of the

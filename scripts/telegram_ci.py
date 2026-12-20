@@ -27,7 +27,7 @@ def extended_modules(manifest=MANIFEST, tests=TESTS):
 
 def options():
     # Keep imports and collection intact. The :: boundary prevents prefix
-    # matches, and pytest deselects before pytest-split balances the remainder.
+    # matches. The file shards are planned before and apart from this selection.
     return " ".join(
         f"--deselect=tests/{name}.py::" for name in sorted(extended_modules())
     )
@@ -75,8 +75,8 @@ def report(paths):
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--options"]:
-        # A broken checkout must fail the shard. Mixing different selections
-        # across pytest-split workers could silently lose unrelated cases.
+        # A broken checkout must fail the shard. Shards of one run must not
+        # qualify a merge with different selections.
         print(options())
     elif len(sys.argv) > 2 and sys.argv[1] == "--junit":
         sys.exit(bool(report(sys.argv[2:])))
