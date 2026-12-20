@@ -159,6 +159,6 @@ jobs:
           PLAYWRIGHT_USE_EXISTING_BUILD: '1'
           E2E_PRODUCT_GATEWAY_PORT: '8001' # The default production rewrite target.
         run: |
-          pnpm exec playwright install chromium --with-deps
+          bash "$GITHUB_WORKSPACE/scripts/install_browser.sh" pnpm exec playwright install chromium --with-deps
           pnpm exec playwright test workspace-timezone.spec.ts --project=chromium \
             --grep 'direct workspace visits hydrate' --retries=0

@@ -503,6 +503,13 @@ run only after that browser readiness check succeeds, including when an earlier
 browser test fails. Jobs use the host runner with `actions/setup-python` and
 verify SSL and SQLite imports before launching fixture gateways.
 
+Every CI step that installs a Playwright browser runs it through
+`scripts/install_browser.sh`. On the runner, the script first sets aside the
+`packages.microsoft.com` package lists, which no browser needs and which have
+refused apt. It then runs the install up to three times. Only the install is
+tried again, never a test, and an install that keeps failing still fails the
+job.
+
 ### Test and diagnostics notes
 
 Offline benchmark script tests run with `cd backend && make test-benchmark`. The PR gate runs this suite for changes to the benchmark inputs, shared test infrastructure or backend implementation.

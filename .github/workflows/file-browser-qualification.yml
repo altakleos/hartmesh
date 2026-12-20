@@ -49,7 +49,7 @@ jobs:
           corepack enable
           corepack prepare pnpm@10.26.2 --activate
           pnpm install --frozen-lockfile
-          pnpm exec playwright install chromium --with-deps
+          bash "$GITHUB_WORKSPACE/scripts/install_browser.sh" pnpm exec playwright install chromium --with-deps
       - name: Qualify source build
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:

@@ -211,7 +211,7 @@ jobs:
           echo "SNAPSHOT_BROWSER_IMAGE=$frontend" >> "$GITHUB_ENV"
           cd backend
           uv sync --frozen --group dev --extra browser
-          .venv/bin/python -m playwright install --with-deps chromium
+          bash "$GITHUB_WORKSPACE/scripts/install_browser.sh" .venv/bin/python -m playwright install --with-deps chromium
 
       - name: Verify connection candidate images
         if: github.event_name == 'workflow_dispatch' && inputs.connections != 'skip' && inputs.backend_image != ''
@@ -255,7 +255,7 @@ jobs:
           echo "FILES_BROWSER_REVISION=$common" >> "$GITHUB_ENV"
           cd backend
           uv sync --frozen --group dev --extra browser
-          .venv/bin/python -m playwright install --with-deps chromium
+          bash "$GITHUB_WORKSPACE/scripts/install_browser.sh" .venv/bin/python -m playwright install --with-deps chromium
 
       - name: Use the requested backend candidate
         if: inputs.backend_image != ''
@@ -289,7 +289,7 @@ jobs:
           echo "FILES_BROWSER_REVISION=$GITHUB_SHA" >> "$GITHUB_ENV"
           cd backend
           uv sync --frozen --group dev --extra browser
-          .venv/bin/python -m playwright install --with-deps chromium
+          bash "$GITHUB_WORKSPACE/scripts/install_browser.sh" .venv/bin/python -m playwright install --with-deps chromium
 
       - name: 9 Write the data directory, the model file and the .env contract
         run: |
@@ -357,7 +357,7 @@ jobs:
           fi
           cd backend
           uv sync --frozen --group dev --extra browser
-          .venv/bin/python -m playwright install --with-deps chromium
+          bash "$GITHUB_WORKSPACE/scripts/install_browser.sh" .venv/bin/python -m playwright install --with-deps chromium
 
       - name: Prefetch every pinned bundle image
         run: |
@@ -671,7 +671,7 @@ jobs:
           corepack enable
           corepack prepare pnpm@10.26.2 --activate
           pnpm --dir frontend-hm install --frozen-lockfile
-          pnpm --dir frontend-hm exec playwright install --with-deps chromium
+          bash "$GITHUB_WORKSPACE/scripts/install_browser.sh" pnpm --dir frontend-hm exec playwright install --with-deps chromium
           bash docker/acceptance/connections/catalogue.sh
 
       - name: Qualify personal connection senders on the installed signed pair

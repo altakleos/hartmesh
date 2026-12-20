@@ -71,7 +71,7 @@ def test_browser_ci_installs_locked_product_playwright(workflow, job):
     assert lock["importers"]["."]["devDependencies"]["@playwright/test"]["version"]
     steps = browser_job["steps"]
     deps = next(i for i, step in enumerate(steps) if step.get("run") == "pnpm install --frozen-lockfile")
-    install = next(i for i, step in enumerate(steps) if step.get("run") == "pnpm exec playwright install chromium --with-deps")
+    install = next(i for i, step in enumerate(steps) if step.get("run") == 'bash "$GITHUB_WORKSPACE/scripts/install_browser.sh" pnpm exec playwright install chromium --with-deps')
     assert deps < install
     assert steps[deps]["working-directory"] == steps[install]["working-directory"] == "frontend-hm"
 

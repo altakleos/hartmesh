@@ -126,7 +126,7 @@ jobs:
           corepack prepare pnpm@10.26.2 --activate
           cd frontend-hm
           pnpm install --frozen-lockfile
-          pnpm exec playwright install chromium --with-deps
+          bash "$GITHUB_WORKSPACE/scripts/install_browser.sh" pnpm exec playwright install chromium --with-deps
       - name: Exercise isolated production stack
         env:
           BACKEND_IMAGE: ${{ inputs.backend_image }}
