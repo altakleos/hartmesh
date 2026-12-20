@@ -2,8 +2,11 @@
 
 import ast
 import inspect
+import json
+import re
 import shlex
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -235,7 +238,6 @@ def test_bundle_gate_requires_disk_backed_fixtures_and_exact_named_cases():
     assert 'findmnt -no FSTYPE --target "$TMPDIR"' in preflight
     assert "tmpfs|ramfs)" in preflight and "exit 1" in preflight
     acceptance = steps["13 Run the acceptance tests"]
-    assert "len(cases) == 27" in acceptance
     assert "tests/test_compose_queued_files.py" in acceptance
     browser = steps["Observe a lost conversation attachment in the product UI"]
     assert "HARTMESH_VERIFY_QUEUED_COMPOSER=1" in browser and "tests/test_compose_queued_files.py" in browser
@@ -262,26 +264,126 @@ def test_source_lanes_run_on_separate_stacks_and_release_keeps_one_evidence_bund
     job = jobs["bundle-instances"]
     strategy = job["strategy"]
     assert strategy["fail-fast"] is False
-    assert strategy["matrix"]["lane"] == """${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["storage-agents","recovery"]' || '["full"]') }}"""
+    assert strategy["matrix"]["lane"] == """${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["storage","agents","shared-recovery","home-recovery"]' || '["full"]') }}"""
     steps = {step["name"]: step for step in job["steps"] if "name" in step}
     bootstrap = "11 Start the bundle, whose first start prepares every Space"
     shutdown = "14 Check that the stack stops cleanly"
     assert "if" not in steps[bootstrap] and "if" not in steps[shutdown]
     core = steps["13 Run the acceptance tests"]
-    assert core["if"].startswith("matrix.lane != 'recovery' && (")
     shared = steps["Qualify interrupted Shared operations"]
     home = steps["Measure Home settlement and the first fresh answer"]
     manager = steps["Observe manager acceptance during the last model call"]
-    assert shared["if"] == home["if"] == manager["if"] == core["if"].replace("!= 'recovery'", "!= 'storage-agents'")
+
+    def lanes(step):
+        chosen, _, rest = step["if"].partition(", matrix.lane) && ")
+        assert rest == "(github.event_name != 'workflow_dispatch' || (inputs.connections == 'skip' && !inputs.verify_file_browser && !inputs.verify_shared_snapshots && !inputs.verify_agent_jobs))"
+        return json.loads(chosen.removeprefix("contains(fromJSON('").removesuffix("')"))
+
+    assert lanes(core) == ["full", "storage", "agents"]
+    assert lanes(home) == ["full", "shared-recovery", "home-recovery"]
+    # The manager cases copy from the administrator's own Space, which the Shared case's chat creates.
+    assert lanes(shared) == lanes(manager) == ["full", "shared-recovery"]
     assert steps[shutdown]["env"]["SHARED_MEASURED"] == "${{ steps.shared.outcome == 'success' }}"
     assert shared["id"] == "shared"
     seed = steps["Prepare the synth for recovery on a fresh stack"]
     order = list(steps)
     assert order.index(bootstrap) < order.index(seed["name"]) < order.index(shared["name"]) < order.index(home["name"]) < order.index(manager["name"]) < order.index(shutdown)
-    assert seed["if"] == "matrix.lane == 'recovery'"
+    assert seed["if"] == "endsWith(matrix.lane, '-recovery')"
     assert seed["run"].index("::" + STORAGE_TESTS[0]) < seed["run"].index("::" + STORAGE_TESTS[12])
     assert "-p no:randomly" in seed["run"] and "recovery-setup.xml" in seed["run"]
     assert steps["Upload evidence"]["with"]["name"] == """bundle-instances-${{ github.run_attempt }}${{ matrix.lane != 'full' && format('-{0}', matrix.lane) || '' }}"""
+
+
+def test_the_source_lanes_together_run_every_case_once_in_the_release_order(tmp_path):
+    workflow = yaml.safe_load((ROOT / ".github/workflows/compose-instances.yml").read_text(encoding="utf-8"))
+    steps = {step.get("name"): step for step in workflow["jobs"]["bundle-instances"]["steps"]}
+    core = steps["13 Run the acceptance tests"]
+    assert core["env"] == {"LANE": "${{ matrix.lane }}"}
+    program = tmp_path / "cases.py"
+    program.write_text(core["run"].partition("<<'CASES'\n")[2].partition("\nCASES\n")[0], encoding="utf-8")
+
+    def cases(lane, *report):
+        return subprocess.run([sys.executable, str(program), *map(str, report)], env={"LANE": lane}, capture_output=True, text=True, check=False)
+
+    prefix = "tests/test_compose_instance_acceptance.py::"
+    chosen = {lane: tuple(line.removeprefix(prefix) for line in cases(lane).stdout.splitlines()) for lane in ("full", "storage", "agents")}
+    assert chosen["full"] == STORAGE_TESTS
+    # The agents lane starts with the two cases that read the pool and make the chat its later ones use.
+    starters, rest = chosen["agents"][:2], chosen["agents"][2:]
+    assert starters == STORAGE_TESTS[:2] and chosen["storage"] + rest == STORAGE_TESTS
+    # The recovery lanes already start from this case, so the cut is at a place that works on a fresh stack.
+    assert rest[0] == STORAGE_TESTS[12]
+    assert cases("recovery").returncode != 0
+
+    # The same program accepts only a report of exactly the lane's cases, all passed.
+    def report(names, outcome=""):
+        path = tmp_path / "report.xml"
+        path.write_text("<testsuites><testsuite>" + "".join(f'<testcase name="{name}">{outcome if index == 0 else ""}</testcase>' for index, name in enumerate(names)) + "</testsuite></testsuites>", encoding="utf-8")
+        return path
+
+    for lane, names in chosen.items():
+        assert cases(lane, report(names)).returncode == 0
+        for wrong in (names[:-1], names[::-1], (*names, names[-1])):
+            assert cases(lane, report(wrong)).returncode != 0
+        for outcome in ("<skipped/>", "<failure/>", "<error/>"):
+            assert cases(lane, report(names, outcome)).returncode != 0
+
+    # An empty selection would make pytest collect every test of the repository.
+    assert 'test "${#cases[@]}" -gt 1' in core["run"] and core["run"].index('test "${#cases[@]}" -gt 1') < core["run"].index('qualify "${cases[@]}"')
+    # Queued files use the synth, so they follow the agent cases.
+    assert 'if [ "$LANE" = storage ]; then exit 0; fi' in core["run"]
+    assert core["run"].index('if [ "$LANE" = storage ]; then exit 0; fi') < core["run"].index("tests/test_compose_queued_files.py")
+
+
+def test_the_recovery_lanes_together_measure_every_home_case_once():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/compose-instances.yml").read_text(encoding="utf-8"))
+    home = next(step for step in workflow["jobs"]["bundle-instances"]["steps"] if step.get("name") == "Measure Home settlement and the first fresh answer")
+    choice = home["env"]["HOME_WORKLOADS"]
+    parts = re.fullmatch(r"\$\{\{ matrix\.lane == 'home-recovery' && '([a-z ]+)' \|\| matrix\.lane == 'shared-recovery' && '([a-z ]+)' \|\| '([a-z ]+)' \}\}", choice)
+    long, short, full = (text.split() for text in parts.groups())
+    tree = ast.parse((ROOT / "backend/tests/test_compose_home_settlement.py").read_text(encoding="utf-8"))
+    # The step names its cases, so a second test in the file would run nowhere.
+    (case,) = [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_")]
+    assert case.name == "test_idle_workspace_releases_interrupted_write"
+    assert ast.literal_eval(case.decorator_list[0].args[1]) == full == long + short
+    script = home["run"]
+    assert f'"tests/test_compose_home_settlement.py::{case.name}[$workload]"' in script
+    assert script.count("for workload in $HOME_WORKLOADS; do") == 2 and 'test "${#cases[@]}" -gt 0' in script
+    # The count makes a case that did not run fail the lane, and the live chat is checked where it ran.
+    assert '''test "$(grep -o '<testcase ' "$EVIDENCE/settlement.xml" | wc -l)" = "${#cases[@]}"''' in script
+    assert 'if [ -e "$EVIDENCE/workspace-settlement-chat.json" ]; then' in script
+
+
+def test_setup_fetches_images_while_the_backend_image_builds():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/compose-instances.yml").read_text(encoding="utf-8"))
+    steps = {step["name"]: step for step in workflow["jobs"]["bundle-instances"]["steps"] if "name" in step}
+    order = list(steps)
+    fetch, prefetch = steps["Fetch the pinned images during the build"], steps["Prefetch every pinned bundle image"]
+    # Docker restarts for the runtime alias, which would end a pull.
+    places = [order.index(name) for name in ("3 Register the runtime alias hartmesh-ci", fetch["name"], "6 Build the backend image from this commit", prefetch["name"])]
+    assert places == sorted(places)
+    # In the background, and without the backend image, which this job builds itself.
+    assert re.search(r"grep -vE '\^ghcr\\\.io/altakleos/hartmesh-backend@' deploy/compose/images\.txt \| nohup xargs -n 1 -P 3 docker pull --quiet > \S+ 2>&1 &\n\s*echo \"FETCH_PID=\$!\" >> \"\$GITHUB_ENV\"", fetch["run"])
+    # The early pulls only save time. The step that checks and pulls every image runs after them, and does not wait for ever.
+    assert prefetch["run"].index('timeout 600 tail --pid="$FETCH_PID" -f /dev/null || true') < prefetch["run"].index('docker pull "$image"')
+    assert "if" not in fetch and "if" not in prefetch
+
+
+@pytest.mark.parametrize(("free", "removes"), [("86G", False), ("60G", False), ("59G", True), ("14G", True)])
+def test_setup_removes_the_runners_tools_only_when_space_is_short(tmp_path, free, removes):
+    workflow = yaml.safe_load((ROOT / ".github/workflows/compose-instances.yml").read_text(encoding="utf-8"))
+    run = next(step["run"] for step in workflow["jobs"]["bundle-instances"]["steps"] if step.get("name") == "2 Free disk space and check the data directory")
+    head, _, rest = run.partition('TMPDIR="')
+    # It answers only for the root disk in whole gigabytes.
+    (tmp_path / "df").write_text(f"#!/bin/sh\ncase \"$*\" in '-h /') ;; '--output=avail -BG /') printf 'Avail\\n {free}\\n' ;; *) exit 1 ;; esac\n", encoding="utf-8")
+    (tmp_path / "sudo").write_text('#!/bin/sh\necho "$@" >> "$CALLS"\n', encoding="utf-8")
+    for name in ("df", "sudo"):
+        (tmp_path / name).chmod(0o755)
+    calls = tmp_path / "calls"
+    subprocess.run(["bash", "-e", "-c", head], env={"PATH": f"{tmp_path}:/usr/bin:/bin", "CALLS": str(calls)}, check=True, capture_output=True)
+    assert (calls.read_text(encoding="utf-8").startswith("rm -rf /usr/share/dotnet ") if calls.exists() else False) is removes
+    # The bundle's own requirement is checked after it, whether or not anything was removed.
+    assert """test "$(df --output=avail -BG /srv/hartmesh | tail -n 1 | tr -dc 0-9)" -ge 30""" in rest
 
 
 def test_compose_result_rejects_every_incomplete_matrix():
