@@ -93,9 +93,11 @@ order into nine lanes, each on a fresh stack: `storage-agent`, `storage-seats`,
 `shared-recovery`, `home-recovery`, `chat-recovery` and `manager-recovery` share
 out the recovery cases. Every case lane starts with the first two cases, and
 every agents lane then settles one assignment. A case that uses what an earlier
-one leaves in `compose.state` runs after it in the same lane. The workflow lists
-the cases; the contract test reads those hand-overs from the cases and checks
-that each lane keeps them and that the lanes together run every case. What builds up
+one leaves in `compose.state` runs after it in the same lane, and so does the
+first case of a lane that uses the synth's workspace after the case that starts
+it: making the synth starts none. The workflow lists the cases; the contract
+test reads those hand-overs from the cases and checks that each lane keeps them
+and that the lanes together run every case. What builds up
 over the whole order is tested on `main` only. Never run or collect this
 suite locally. Ordinary coverage reads its AST/workflow through
 `test_compose_instance_acceptance_contract.py`; receipt tests use synthetic files

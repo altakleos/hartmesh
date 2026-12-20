@@ -448,14 +448,16 @@ jobs:
           # pool's inventory and the administrator's chat, so every lane starts
           # with them. Each other hand-over stays within one lane: the seat to
           # release, the member's published file, the held work after a
-          # restart, the contained work and the last company synth. Every
-          # agents lane starts from a finished assignment, as recovery does.
+          # restart, the contained work and the last company synth. The synth's
+          # workspace is started by its first run: the runtime case uses the
+          # one the bundle case leaves, and every agents lane starts from a
+          # finished assignment, as recovery does.
           def pick(*indexes):
               return tuple(names[index] for index in indexes)
           lanes = {
               'full': names,
-              'storage-agent': pick(0, 1, 10),
-              'storage-seats': pick(0, 1, 5, 6, 7, 11),
+              'storage-agent': pick(0, 1, 10, 11),
+              'storage-seats': pick(0, 1, 5, 6, 7),
               'storage-files': pick(0, 1, 2, 3, 4, 8, 9),
               'agents-work': pick(0, 1, *range(12, 20)),
               'agents-control': pick(0, 1, 12, *range(20, 27)),
