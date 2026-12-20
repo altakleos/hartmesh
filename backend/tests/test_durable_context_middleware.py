@@ -1675,3 +1675,119 @@ def test_artifact_projection_coexists_with_task_notes_and_summary():
     assert "art_a1b2c3d4" in blocks[0]
     assert "Import the report" in blocks[0]
     assert "Previously generated a report." in blocks[0]
+
+
+@pytest.mark.parametrize("context_change", ["cleared-goal", "revoked-skill", "changed-goal"])
+def test_durable_context_replays_current_authority_in_responses(context_change):
+    from langchain.agents.middleware import ModelRequest
+    from langchain_openai import ChatOpenAI
+    from langgraph.runtime import Runtime
+
+    from deerflow.runtime.secret_context import write_skill_entry_decisions
+
+    model = ChatOpenAI(model="gpt-4.1", api_key="unused-offline", use_responses_api=True, use_previous_response_id=True)
+    history = [
+        HumanMessage(content="Earlier request"),
+        AIMessage(content="Legacy reply", response_metadata={"id": 101}),
+        HumanMessage(content="Check the data"),
+        AIMessage(content="Earlier reply", response_metadata={"id": "resp_earlier"}),
+        HumanMessage(content="More work"),
+        AIMessage(content="Done", response_metadata={"id": "resp_latest", "model": "offline"}),
+        HumanMessage(content="Continue"),
+    ]
+    original = [message.model_dump() for message in history]
+    assert model._get_request_payload(history)["previous_response_id"] == "resp_latest"
+    context = {}
+    state = {"messages": history, "goal": None}
+    if context_change == "revoked-skill":
+        path = "/mnt/skills/public/example/SKILL.md"
+        state["skill_context"] = [{"name": "example", "path": path, "description": "revoked entry", "loaded_at": 1}]
+        write_skill_entry_decisions(context, {path: False}, owner_token="renderer")
+    if context_change == "changed-goal":
+        state["goal"] = build_goal_state("Replacement objective")
+    request = ModelRequest(model=model, messages=history, state=state, runtime=Runtime(context=context))
+    middleware = DurableContextMiddleware(skill_authorization=object(), entry_decisions_owner_token="renderer")
+    prepared = middleware.wrap_model_call(request, lambda current: current)
+    payload = model._get_request_payload(prepared.messages)
+    assert "previous_response_id" not in payload
+    assert "Earlier request" in str(payload["input"])
+    assert "revoked entry" not in str(payload)
+    assert ("Replacement objective" in str(payload)) == (context_change == "changed-goal")
+    assert ("active_goal" in _system_text(prepared.messages)) == (context_change == "changed-goal")
+    assert [message.model_dump() for message in history] == original
+
+
+def test_reproject_skill_description_under_current_redaction_without_rewriting_the_checkpoint():
+    from langchain.agents.middleware import ModelRequest
+
+    from deerflow.config.pii_redaction_config import PiiRedactionConfig
+
+    config = PiiRedactionConfig(enabled=True, token_secret="offline-test-value-for-redaction")
+    middleware = DurableContextMiddleware(pii_redaction_config=config)
+    entry = {"name": "example", "path": "/mnt/skills/public/example/SKILL.md", "description": "Contact alice@example.com", "loaded_at": 1}
+    request = ModelRequest(model=RecordingFakeModel(responses=[]), messages=[HumanMessage(content="Continue")], state={"skill_context": [entry]})
+    prepared = middleware.wrap_model_call(request, lambda current: current)
+    text = "\n".join(str(message.content) for message in prepared.messages)
+    assert "Contact" in text and "alice@example.com" not in text
+    assert entry["description"] == "Contact alice@example.com"
+
+
+def test_plain_request_without_tools_or_durable_data_keeps_the_original_prompt():
+    from langchain.agents.middleware import ModelRequest
+
+    request = ModelRequest(model=RecordingFakeModel(responses=[]), messages=[HumanMessage(content="Hello")], state={})
+    assert DurableContextMiddleware().wrap_model_call(request, lambda current: current) is request
+
+
+def test_current_policy_redacts_a_delegation_before_clipping_the_visible_result():
+    from langchain.agents.middleware import ModelRequest
+
+    from deerflow.config.pii_redaction_config import PiiRedactionConfig
+
+    config = PiiRedactionConfig(enabled=True, token_secret="offline-test-value-for-redaction")
+    result = "x " * 33 + "alice@example.com" + " additional info " * 5
+    entry = {"description": "Read", "status": "completed", "subagent_type": "general-purpose", "result_brief": result}
+    request = ModelRequest(model=RecordingFakeModel(responses=[]), messages=[HumanMessage(content="Continue")], state={"delegations": [entry]})
+    prepared = DurableContextMiddleware(pii_redaction_config=config).wrap_model_call(request, lambda current: current)
+    text = "\n".join(str(message.content) for message in prepared.messages)
+    assert "Work already delegated" in text
+    assert "alice@" not in text
+    assert entry["result_brief"] == result
+
+
+def test_withdrawing_the_last_tool_keeps_the_same_authority_contract_after_a_result():
+    from langchain.agents.middleware import ModelRequest
+
+    middleware = DurableContextMiddleware()
+    messages = [HumanMessage(content="Check this page")]
+    request = ModelRequest(model=RecordingFakeModel(responses=[]), messages=messages, tools=[{"name": "web_fetch"}], state={})
+    first = middleware.wrap_model_call(request, lambda current: current)
+    result = ToolMessage(content="Refused", tool_call_id="call-1", name="web_fetch", status="error")
+    retry = request.override(tools=[], messages=[*messages, result])
+    prepared = middleware.wrap_model_call(retry, lambda current: current)
+    assert "Durable context authority contract" in _system_text(first.messages)
+    assert _system_text(prepared.messages) == _system_text(first.messages)
+
+
+@pytest.mark.parametrize("value", ["alice@example.com", "sk-" + "a" * 32])
+def test_task_note_projection_redacts_before_json_escaping(value):
+    import json
+    from html import unescape
+
+    from langchain.agents.middleware import ModelRequest
+
+    from deerflow.config.pii_redaction_config import PiiRedactionConfig
+
+    config = PiiRedactionConfig(enabled=True, token_secret="offline-test-value-for-redaction")
+    middleware = DurableContextMiddleware(task_continuity_enabled=True, pii_redaction_config=config)
+    source = "r" + "1" * 32
+    note = {"content": f"Contact\n{value}", "source_ids": [source]}
+    request = ModelRequest(model=RecordingFakeModel(responses=[]), messages=[HumanMessage(content="Continue")], state={"task_notes": {"next": note}})
+    prepared = middleware.wrap_model_call(request, lambda current: current)
+    text = next(message.content for message in prepared.messages if "## Task working notes" in message.content)
+    assert value not in text
+    data = json.loads(unescape(text.split("## Task working notes\n")[1].splitlines()[0]))
+    projected = data["notes"]["next"]
+    assert projected["content"].startswith("Contact\n")
+    assert projected["source_ids"] == [source]
+    assert note["content"] == f"Contact\n{value}"

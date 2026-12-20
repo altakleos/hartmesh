@@ -175,12 +175,12 @@ def pair_tool_call_results(messages: Sequence[Any]) -> list[ToolCallOccurrence]:
 
 
 def without_response_chain_id(message: Any) -> Any:
-    """Drop an OpenAI ``resp_`` response id so the adapter replays history instead of chaining to it."""
+    """Replay history without automatic Responses chaining or malformed IDs that break the adapter’s reverse scan."""
     if not isinstance(message, AIMessage):
         return message
     response_metadata = message.response_metadata or {}
     response_id = response_metadata.get("id")
-    if not (isinstance(response_id, str) and response_id.startswith("resp_")):
+    if response_id is None or (isinstance(response_id, str) and not response_id.startswith("resp_")):
         return message
     return message.model_copy(update={"response_metadata": {key: value for key, value in response_metadata.items() if key != "id"}})
 

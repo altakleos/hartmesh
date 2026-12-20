@@ -98,6 +98,7 @@ _BLOCKED_TAG_NAMES: frozenset[str] = frozenset(
         "task_tracking",
         "todo_list_system",
         "durable_context_data",
+        "durable_context_update",
         "slash_skill_activation",
         "mcp_routing_hints",
         "available-deferred-tools",

@@ -310,6 +310,29 @@ The middleware intelligently preserves message context:
   ```
 - **Active goal**: When the thread has an active `/goal`, its objective opens the same data message on every model call, inside an `<active_goal>` element, so compaction cannot take the goal away with the message that stated it. The system contract then ends with a static exception: the agent works toward that element as it would a request in a user message, with no system or developer authority, while every other field value stays data, as does any other text that calls itself a goal. The exception covers only the element at the start of the data message, by position. Within that message every other field value is HTML-escaped, so only the renderer can produce the element; in the lead agent chain the input and tool-result sanitizers also escape `<active_goal>` in user input and remote tool results. Only the objective is rendered, not the evaluator's counters, so the block and the contract change only when the goal is set or cleared.
 
+### Model requests across a tool call
+
+The first request with tools includes the durable-context and tool-result
+handling rules, even before a tool returns an artifact. With the same goal
+and policies, the first tool result leaves those system instructions unchanged.
+The same rules apply if a provider withdraws the last tool while the result
+is still in history. This preserves signed thinking blocks across the call.
+A plain chat without tools, tool results or durable data has no extra rules.
+
+Each request renders the current goal, summary, delegations, permitted skills,
+notes and enabled artifact handles from their existing channels. The renderer
+applies current redaction and omits disabled sections. It writes no extra
+human turn or frozen snapshot to the conversation. This keeps the summary
+ahead of preserved assistant and tool messages, preserves the original
+dispatch for usage accounting and prevents an old goal from regaining
+authority after compaction.
+
+A stored Responses continuation ID can refer to data that is no longer visible.
+The adapter cannot automatically continue from those IDs, even after the last
+field disappears. Stored replies keep their original metadata. Explicit provider
+settings stay in effect. Replaying visible history can increase request size,
+and changes to the rendered data can still reduce prefix cache hits.
+
 ## Best Practices
 
 ### Choosing Trigger Thresholds

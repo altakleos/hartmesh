@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 from datetime import UTC, datetime
 from html import escape
 from typing import Any
@@ -155,7 +156,7 @@ def _fits_budget(lines: list[str], candidate: str, max_chars: int) -> bool:
     return len("\n".join([*lines, candidate])) <= max_chars
 
 
-def _render_acceptance_gaps(verdict: AcceptanceVerdict) -> str:
+def _render_acceptance_gaps(verdict: AcceptanceVerdict, redact: Callable[[str], str]) -> str:
     """Keep one actionable example of each unresolved kind after compaction.
 
     Criteria and details are untrusted durable data. Bound and escape each
@@ -167,8 +168,8 @@ def _render_acceptance_gaps(verdict: AcceptanceVerdict) -> str:
     for checked, marker in ((True, "does not hold"), (False, "UNVERIFIED")):
         leaf = next((leaf for leaf in gaps if leaf["checked"] == checked), None)
         if leaf is not None:
-            criterion = _escape_context_text(_bound_text(leaf["criterion"], 160))
-            detail = _escape_context_text(_bound_text(leaf["detail"], 120))
+            criterion = _escape_context_text(_bound_text(redact(leaf["criterion"]), 160))
+            detail = _escape_context_text(_bound_text(redact(leaf["detail"]), 120))
             rendered.append(f"[{marker}] {criterion} — {detail}")
     omitted = len(gaps) - len(rendered)
     if omitted:
@@ -176,16 +177,16 @@ def _render_acceptance_gaps(verdict: AcceptanceVerdict) -> str:
     return "; ".join(rendered)
 
 
-def _render_entry_line(entry: DelegationEntry) -> str:
+def _render_entry_line(entry: DelegationEntry, redact: Callable[[str], str]) -> str:
     status = _escape_context_text(entry["status"])
-    description = _escape_context_text(entry["description"])
-    subagent_type = _escape_context_text(entry["subagent_type"])
+    description = _escape_context_text(redact(entry["description"]))
+    subagent_type = _escape_context_text(redact(entry["subagent_type"]))
     acceptance_verdict = validate_acceptance_verdict(entry.get("acceptance_verdict"))
     guidance = _status_guidance(entry["status"], entry.get("stop_reason"), acceptance_verdict)
     line = f"- [{status}] {description} (via {subagent_type}; {guidance})"
     result_brief = entry.get("result_brief")
     if result_brief:
-        line += f" -> {_escape_context_text(_bound_text(result_brief, _LEDGER_ENTRY_RESULT_RENDER_CAP))}"
+        line += f" -> {_escape_context_text(_bound_text(redact(result_brief), _LEDGER_ENTRY_RESULT_RENDER_CAP))}"
     receipt_verdict = validate_receipt_verdict(entry.get("receipt_verdict"))
     if receipt_verdict is not None:
         segment = render_citation_verdict(receipt_verdict)
@@ -195,13 +196,13 @@ def _render_entry_line(entry: DelegationEntry) -> str:
         segment = render_acceptance_segment(acceptance_verdict)
         if segment:
             line += f" · {segment}"
-        gaps = _render_acceptance_gaps(acceptance_verdict)
+        gaps = _render_acceptance_gaps(acceptance_verdict, redact)
         if gaps:
             line += f" · {gaps}"
     return line
 
 
-def render_delegation_ledger(entries: list[DelegationEntry], *, max_chars: int = _LEDGER_RENDER_CHAR_BUDGET) -> str:
+def render_delegation_ledger(entries: list[DelegationEntry], *, max_chars: int = _LEDGER_RENDER_CHAR_BUDGET, redact: Callable[[str], str] = str) -> str:
     """Render the delegation ledger as model-visible durable context data."""
     if not entries:
         return ""
@@ -212,7 +213,7 @@ def render_delegation_ledger(entries: list[DelegationEntry], *, max_chars: int =
     ]
     omitted = 0
     for index, entry in enumerate(reversed(entries)):
-        line = _render_entry_line(entry)
+        line = _render_entry_line(entry, redact)
         if _fits_budget(lines, line, max_chars):
             lines.append(line)
             continue

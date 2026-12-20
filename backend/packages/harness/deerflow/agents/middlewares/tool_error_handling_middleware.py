@@ -26,7 +26,6 @@ from deerflow.agents.middlewares.skill_context import (
 from deerflow.agents.middlewares.skill_usage import SKILL_USAGE_KEY, build_skill_usage
 from deerflow.agents.middlewares.tool_result_meta import (
     TOOL_META_KEY,
-    is_model_tool_result,
     normalize_tool_result,
     stamp_exception_meta,
     tool_result_for_model,
@@ -147,8 +146,9 @@ class ToolErrorHandlingMiddleware(AgentMiddleware[AgentState]):
         system = request.system_message
         unchanged = all(projected is original for projected, original in zip(messages, request.messages, strict=True))
         explained = system is not None and system.additional_kwargs.get(_TOOL_RESULT_CONTRACT_KEY)
-        # An outer middleware can hand over a result it already projected.
-        if unchanged and (explained or not any(is_model_tool_result(message) for message in messages)):
+        # Keep the same instructions after provider refusal withdraws the
+        # last tool, including for native blocks that need no projection.
+        if unchanged and (explained or (not getattr(request, "tools", None) and not any(isinstance(message, ToolMessage) for message in messages))):
             return request
         if system is None:
             system = SystemMessage(content=_TOOL_RESULT_CONTRACT, additional_kwargs={_TOOL_RESULT_CONTRACT_KEY: True})

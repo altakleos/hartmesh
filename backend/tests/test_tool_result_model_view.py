@@ -181,3 +181,97 @@ def test_an_already_projected_result_still_gets_the_envelope_contract():
 
     assert prepared.messages[0] is joined
     assert "Tool-result JSON envelopes" in str(prepared.system_message.content)
+
+
+def _lookup(query: str) -> str:
+    """Look up a query."""
+    return query
+
+
+_CALL = {"name": "_lookup", "args": {"query": "x"}, "id": "call-1"}
+_RESULT_META = {TOOL_META_KEY: {"status": "success", "source": "tool_return"}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["sync", "async"])
+async def test_bound_tools_send_identical_system_prompt_before_and_after_first_tool_result(mode):
+    # Providers bind cached prefixes and signed reasoning (Anthropic thinking
+    # blocks) to the system prompt, so it must not change once a tool returns.
+    from langchain_core.messages import SystemMessage
+
+    captured = []
+
+    def respond(request):
+        captured.append(json.loads(request.content))
+        return httpx.Response(200, json={"id": "test", "object": "chat.completion", "model": "offline", "choices": [{"index": 0, "message": {"role": "assistant", "content": "Done."}, "finish_reason": "stop"}]})
+
+    transport = httpx.MockTransport(respond)
+    system = SystemMessage(content="Stable system prompt.")
+    first_turn = [HumanMessage(content="Look it up.")]
+    after_tool = [*first_turn, AIMessage(content="", tool_calls=[_CALL]), ToolMessage(content="result", name="_lookup", tool_call_id="call-1", additional_kwargs=_RESULT_META)]
+    with httpx.Client(transport=transport) as client:
+        async with httpx.AsyncClient(transport=transport) as async_client:
+            model = ChatOpenAI(model="offline", api_key="unused-offline", http_client=client, http_async_client=async_client, max_retries=0)
+            middleware = ToolErrorHandlingMiddleware()
+            for messages in (first_turn, after_tool):
+                request = ModelRequest(model=model, system_message=system, messages=messages, tools=[_lookup])
+                bound = model.bind_tools([_lookup])
+                if mode == "sync":
+                    middleware.wrap_model_call(request, lambda prepared: bound.invoke([prepared.system_message, *prepared.messages]))
+                else:
+                    await middleware.awrap_model_call(request, lambda prepared: bound.ainvoke([prepared.system_message, *prepared.messages]))
+
+    first, second = (body["messages"][0] for body in captured)
+    assert first["role"] == second["role"] == "system"
+    assert first["content"] == second["content"]
+    assert first["content"].startswith("Stable system prompt.")
+    assert first["content"].count(TOOL_META_KEY) == 1
+    assert system.content == "Stable system prompt."
+
+
+@pytest.mark.parametrize("with_system", [True, False])
+def test_requests_without_bound_tools_or_tool_results_are_unchanged(with_system):
+    from langchain_core.messages import SystemMessage
+
+    system = SystemMessage(content="Plain chat.") if with_system else None
+    request = ModelRequest(model=ChatOpenAI(model="offline", api_key="unused-offline"), system_message=system, messages=[HumanMessage(content="Hello.")])
+    prepared = ToolErrorHandlingMiddleware().wrap_model_call(request, lambda prepared: prepared)
+    assert prepared is request
+    assert prepared.system_message is system
+
+
+@pytest.mark.parametrize("content", ["Existing instructions.", [{"type": "text", "text": "Existing instructions."}]])
+def test_contract_is_appended_once_across_retries_and_turns(content):
+    from langchain_core.messages import SystemMessage
+
+    system = SystemMessage(content=content)
+    model = ChatOpenAI(model="offline", api_key="unused-offline")
+    middleware = ToolErrorHandlingMiddleware()
+    history = [HumanMessage(content="Look it up.")]
+    prompts = []
+    for turn in range(2):
+        for _ in range(2):  # a tool round trip within the turn
+            prepared = middleware.wrap_model_call(ModelRequest(model=model, system_message=system, messages=list(history), tools=[_lookup]), lambda prepared: prepared)
+            # A model retry passes the prepared request through the wrap again.
+            assert middleware.wrap_model_call(prepared, lambda again: again) is prepared
+            prompts.append(str(prepared.system_message.content))
+            history += [AIMessage(content="", tool_calls=[{**_CALL, "id": f"call-{len(history)}"}]), ToolMessage(content="result", name="_lookup", tool_call_id=f"call-{len(history)}", additional_kwargs=_RESULT_META)]
+        history += [AIMessage(content="Done."), HumanMessage(content=f"Again, turn {turn + 2}.")]
+    assert len(set(prompts)) == 1
+    assert prompts[0].count(TOOL_META_KEY) == 1
+    assert system.content == content
+
+
+@pytest.mark.parametrize("content", ["plain", [{"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]])
+def test_withdrawing_tools_preserves_contract_for_unwrapped_results(content):
+    from langchain_core.messages import SystemMessage
+
+    middleware = ToolErrorHandlingMiddleware()
+    request = ModelRequest(model=ChatOpenAI(model="offline", api_key="unused-offline"), system_message=SystemMessage(content="Base"), messages=[HumanMessage(content="Find it")], tools=[_lookup])
+    first = middleware.wrap_model_call(request, lambda current: current)
+    result = ToolMessage(content=content, name="_lookup", tool_call_id="call-1", additional_kwargs=_RESULT_META if isinstance(content, list) else {})
+    retry = request.override(tools=[], messages=[*request.messages, AIMessage(content="", tool_calls=[_CALL]), result])
+    prepared = middleware.wrap_model_call(retry, lambda current: current)
+    assert prepared.messages[-1] is result
+    assert TOOL_META_KEY in first.system_message.content
+    assert prepared.system_message.content == first.system_message.content
