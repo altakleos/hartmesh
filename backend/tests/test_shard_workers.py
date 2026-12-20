@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
+import signal
+import subprocess
+import sys
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -24,12 +29,12 @@ def test_second():
 """
 
 
-def _project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, files: int = 8, failing: int | None = None) -> Path:
+def _project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, files: int = 8, failing: int | None = None, alone: tuple[str, ...] = ()) -> Path:
     project = tmp_path / "project"
     tests = project / "tests"
     tests.mkdir(parents=True)
     (tmp_path / "seen").mkdir()
-    (project / "pyproject.toml").write_text("[tool.pytest.ini_options]\n", encoding="utf-8")
+    (project / "pyproject.toml").write_text(f"[tool.pytest.ini_options]\nalone_files = {json.dumps(list(alone))}\n", encoding="utf-8")
     (tests / "conftest.py").write_text("from support.file_shards import pytest_addoption, pytest_configure, pytest_ignore_collect, pytest_report_header  # noqa: F401\n", encoding="utf-8")
     for index in range(files):
         (tests / f"test_m{index}.py").write_text(CASE.format(outcome=index != failing), encoding="utf-8")
@@ -75,6 +80,9 @@ def test_the_workers_together_run_every_case_once_each_as_its_own_numbered_proce
     assert _cases(output / "unit-shard-1-2.xml") == [f"tests.test_m{index}::{name}" for index in (2, 3) for name in ("test_first", "test_second")]
     assert {path.name: path.read_text(encoding="utf-8") for path in (tmp_path / "seen").iterdir()} == {"test_m0": "1", "test_m1": "1", "test_m2": "2", "test_m3": "2"}
     assert "worker 1 of 2: file shard 1/4" in printed and "worker 2 of 2: file shard 2/4" in printed
+    # Each process starts with the command that repeats it.
+    command = next(line for line in lines if line.startswith("worker 2 of 2: file shard 2/4, HARTMESH_TEST_WORKER=2 "))
+    assert f"-m pytest --file-shard 2/4 --alone-files skip --junitxml={output / 'unit-shard-1-2.xml'} -p no:cacheprovider tests/ -v" in command
     # Each worker's output is printed whole, after both are done.
     first, second = printed.index("===== worker 1 of 2"), printed.index("===== worker 2 of 2")
     assert first < printed.index("tests/test_m1.py::test_second PASSED", first) < second < printed.index("tests/test_m2.py::test_first PASSED", first)
@@ -95,7 +103,46 @@ def test_a_failing_worker_fails_the_shard_and_the_other_workers_still_finish(tmp
     assert sorted(path.name for path in (tmp_path / "seen").iterdir()) == [f"test_m{index}" for index in range(8)]
     # In the Actions log a passed worker folds away and the failed one stays open.
     assert "===== worker 1 of 4: file shard 1/4, exit code 1" in printed
-    assert "::group::worker 2 of 4: file shard 2/4, exit code 0" in printed and printed.count("::endgroup::") == 3
+    # The three passed workers fold away, and so does the process that found no file to run alone.
+    assert "::group::worker 2 of 4: file shard 2/4, exit code 0" in printed and printed.count("::endgroup::") == 4
+
+
+def test_a_listed_file_runs_after_the_workers_in_a_process_of_its_own(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _project(tmp_path, monkeypatch, alone=("tests/test_m5.py",))
+    output = tmp_path / "results"
+    lines: list[str] = []
+
+    result = shard_workers.run("2/2", 2, output, "unit-shard-2", ["-p", "no:cacheprovider", "tests/", "-v"], heartbeat=0.05, write=lines.append)
+
+    printed = "\n".join(lines)
+    assert result == 0, printed
+    # Shard 2 of 2 is the last four files. The plan gave the listed one to the first worker, which leaves it.
+    assert _cases(output / "unit-shard-2-1.xml") == ["tests.test_m4::test_first", "tests.test_m4::test_second"]
+    assert _cases(output / "unit-shard-2-2.xml") == [f"tests.test_m{index}::{name}" for index in (6, 7) for name in ("test_first", "test_second")]
+    assert _cases(output / "unit-shard-2-alone.xml") == ["tests.test_m5::test_first", "tests.test_m5::test_second"]
+    # It has a worker number, and so databases, that no worker of the shard used.
+    assert {path.name: path.read_text(encoding="utf-8") for path in (tmp_path / "seen").iterdir()} == {"test_m4": "1", "test_m5": "3", "test_m6": "2", "test_m7": "2"}
+    starts = [index for index, line in enumerate(lines) if line.startswith("files that run alone: file shard 2/2, HARTMESH_TEST_WORKER=3 ")]
+    exits = [index for index, line in enumerate(lines) if line.startswith("worker ") and ": exit code " in line]
+    assert len(starts) == 1 and len(exits) == 2 and max(exits) < starts[0]
+    assert "--file-shard 2/2 --alone-files only" in lines[starts[0]]
+    assert "===== files that run alone: file shard 2/2, exit code 0" in printed
+
+    # The other shard of the two has no listed file, and passes on what its workers ran.
+    lines.clear()
+    assert shard_workers.run("1/2", 2, tmp_path / "other", "unit-shard-1", ["-p", "no:cacheprovider", "tests/"], heartbeat=0.05, write=lines.append) == 0, "\n".join(lines)
+    assert "files that run alone: exit code 5 after" in "\n".join(lines)
+    assert sorted(path.name for path in (tmp_path / "seen").iterdir()) == [f"test_m{index}" for index in range(8)]
+
+
+def test_a_failure_in_the_file_that_runs_alone_fails_the_shard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _project(tmp_path, monkeypatch, failing=5, alone=("tests/test_m5.py",))
+    lines: list[str] = []
+
+    assert shard_workers.run("1/1", 2, tmp_path / "results", "unit", ["-p", "no:cacheprovider", "tests/"], heartbeat=0.05, write=lines.append) == 1, "\n".join(lines)
+
+    assert "===== failed: files that run alone" in lines
+    assert "===== files that run alone: file shard 1/1, exit code 1" in lines
 
 
 def test_a_worker_without_a_file_does_not_fail_the_shard_but_a_shard_that_runs_nothing_does(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -107,17 +154,81 @@ def test_a_worker_without_a_file_does_not_fail_the_shard_but_a_shard_that_runs_n
 
     lines.clear()
     assert shard_workers.run("1/1", 2, tmp_path / "nothing", "unit", ["-p", "no:cacheprovider", "-k", "no_such_case", "tests/"], heartbeat=0.05, write=lines.append) == 5
-    assert "===== failed: no worker selected a test" in lines
+    assert "===== failed: no process selected a test" in lines
 
 
-def test_a_long_running_worker_reports_the_line_it_is_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+WAITING = """import os
+import time
+from pathlib import Path
+
+
+def test_waits():
+    Path(os.environ["SEEN"], "pid").write_text(str(os.getpid()), encoding="utf-8")
+    while not Path(os.environ["SEEN"], "release").exists():
+        time.sleep(0.05)
+"""
+
+
+def test_a_long_running_worker_reports_the_test_it_is_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     project = _project(tmp_path, monkeypatch, files=1)
-    (project / "tests" / "test_m0.py").write_text("import time\n\n\ndef test_slow():\n    time.sleep(1.5)\n", encoding="utf-8")
+    (project / "tests" / "test_m0.py").write_text(WAITING, encoding="utf-8")
     lines: list[str] = []
 
-    assert shard_workers.run("1/1", 1, tmp_path / "results", "unit", ["-p", "no:cacheprovider", "tests/", "-v"], heartbeat=0.3, write=lines.append) == 0, "\n".join(lines)
+    def write(line: str) -> None:
+        lines.append(line)
+        # The test ends only once the launcher has reported it as running.
+        if line.startswith("worker 1 of 1: running after") and line.endswith("tests/test_m0.py::test_waits"):
+            (tmp_path / "seen" / "release").touch()
 
-    assert any(line.startswith("worker 1 of 1: running after") and line.endswith("tests/test_m0.py::test_slow") for line in lines), lines
+    assert shard_workers.run("1/1", 1, tmp_path / "results", "unit", ["-p", "no:cacheprovider", "tests/", "-v"], heartbeat=0.2, write=write) == 0, "\n".join(lines)
+
+    assert (tmp_path / "seen" / "release").exists()
+
+
+def test_the_reported_line_names_the_test_when_a_stack_dump_follows_it(tmp_path: Path) -> None:
+    log = tmp_path / "worker.log"
+    dump = ["Thread 0x00007f (most recent call first):", '  File "/usr/lib/python3.12/threading.py", line 355 in wait', '  File "<frozen runpy>", line 198 in _run_module_as_main']
+    log.write_text("\n".join(["tests/test_a.py::test_done PASSED [ 50%]", "tests/test_b.py::test_stuck Timeout (0:02:00)!", *dump, ""]), encoding="utf-8")
+
+    assert shard_workers.last_line(log) == "tests/test_b.py::test_stuck Timeout (0:02:00)!"
+    log.write_text("collecting ...\n\n", encoding="utf-8")
+    assert shard_workers.last_line(log) == "collecting ..."
+    assert shard_workers.last_line(tmp_path / "absent.log") == ""
+
+
+def test_a_stopped_launcher_ends_its_workers_and_prints_what_they_wrote(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = _project(tmp_path, monkeypatch, files=2)
+    for index in (0, 1):
+        (project / "tests" / f"test_m{index}.py").write_text(WAITING.replace('"pid"', f'"pid{index}"'), encoding="utf-8")
+    launcher = subprocess.Popen(
+        [sys.executable, str(TESTS_ROOT / "support" / "shard_workers.py"), "--shard", "1/1", "--workers", "2", "--output", str(tmp_path / "results"), "--name", "unit", "--", "-p", "no:cacheprovider", "tests/", "-v"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+    )
+    try:
+        deadline = time.monotonic() + 60
+        while not all((tmp_path / "seen" / f"pid{index}").exists() for index in (0, 1)):
+            assert launcher.poll() is None and time.monotonic() < deadline, "the workers never started their tests"
+            time.sleep(0.05)
+        pids = [int((tmp_path / "seen" / f"pid{index}").read_text(encoding="utf-8")) for index in (0, 1)]
+        launcher.send_signal(signal.SIGTERM)
+        printed, _ = launcher.communicate(timeout=60)
+    finally:
+        (tmp_path / "seen" / "release").touch()
+        if launcher.poll() is None:
+            launcher.kill()
+
+    assert launcher.returncode == 1, printed
+    assert "===== stopped before every process had finished" in printed
+    # Both workers were ended, and each one's log was still printed.
+    assert "tests/test_m0.py::test_waits" in printed and "tests/test_m1.py::test_waits" in printed
+    for pid in pids:
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+    # The process for the files that run alone was never started.
+    assert not any(line.startswith("files that run alone:") for line in printed.splitlines())
 
 
 @pytest.mark.parametrize("arguments", [["--shard", "5/4", "--workers", "4"], ["--shard", "0/4", "--workers", "4"], ["--shard", "a/4", "--workers", "4"], ["--shard", "1/4", "--workers", "0"]])

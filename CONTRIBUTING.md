@@ -502,11 +502,26 @@ Backend `make test` runs four duration-balanced shards concurrently and reports
 failure if any shard fails. Use `make test TEST_JOBS=1` to run the shards sequentially.
 A shard is a run of consecutive test files in path order and collects only those. CI
 runs sixteen shards, each as four pytest processes at once
-(`make test-shard SPLITS=16 GROUP=n TEST_WORKERS=4`). A process holds a fixed quarter
-of its shard and has its own PostgreSQL and Redis databases, so shard `n` process `w`
-is `pytest --file-shard $((4*(n-1)+w))/64` and a failure repeats from those two
-numbers. A test must not depend on another file having been imported or run first.
-It excludes live external-API, blocking-I/O and bundled-extension coverage.
+(`make test-shard SPLITS=16 GROUP=n TEST_WORKERS=4`). A process always holds the same
+quarter of its shard in the same order and has its own PostgreSQL and Redis databases.
+The job log starts with each process's command.
+`cd backend && make test-shard SPLITS=64 GROUP=$((4*(n-1)+w))` runs the files of shard
+`n` process `w` in that order, so a failure caused by an earlier file repeats. A failure
+caused by timing may not. A test must not depend on another file having been imported
+or run first. A file that fails beside busy neighbours is listed with its reason in
+`alone_files` in `backend/pyproject.toml`; a shard runs its listed files after the four
+processes, in a fifth. Remove a file from the list when its failure is fixed.
+
+The job log prints a line a minute naming the test each process is on, and each
+process's whole log once all are done. The logs and JUnit files are also uploaded. A
+process dumps its Python-thread stacks after 120 seconds in one test, without ending it.
+`HARTMESH_TEST_WORKER` numbers the processes, and `backend/tests/support/worker_services.py`
+moves each to its own databases on the one PostgreSQL and Redis server. Add a new
+database address variable to `POSTGRES_VARIABLES` there, or every process shares that
+database. A query on a server-wide view such as `pg_locks` or `pg_stat_activity` must
+name its own session or `current_database()`.
+
+`make test` excludes live external-API, blocking-I/O and bundled-extension coverage.
 Run `cd backend && make test-blocking-io` for strict blocking-I/O checks.
 Maintainers can run the real `DeerFlowClient` suite with `cd backend && make test-live`.
 This command requires a valid root `config.yaml` and API credentials.

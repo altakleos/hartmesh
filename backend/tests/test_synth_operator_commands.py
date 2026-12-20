@@ -243,7 +243,7 @@ async def test_delete_waits_for_the_owners_account_being_turned_on_and_then_refu
         for _ in range(300):
             assert not deletion.done(), "the deletion did not wait for the owner's key"
             async with operator.fixture.sf() as watcher:
-                waiting = bool(await watcher.scalar(text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")))
+                waiting = bool(await watcher.scalar(text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND pid IN (SELECT pid FROM pg_stat_activity WHERE datname = current_database())")))
             if waiting:
                 break
             await asyncio.sleep(0.1)

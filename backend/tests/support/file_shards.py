@@ -6,11 +6,21 @@ plan from the files on disk and the recorded durations, so a file runs in exactl
 one shard.
 
 A shard is a run of consecutive files in path order, so a process always holds the
-same files in the same order and a failure repeats from the shard number alone.
+same files in the same order, and a failure caused by an earlier file repeats.
 Shard G of N holds exactly shards (G-1)*K+1 to G*K of N*K, which is how one CI job
 runs its shard as K processes. The recorded durations only weigh the cuts: a file
-without one weighs the mean, and a file the plan never saw is still placed by its
-path.
+without one weighs the mean, a file deselected whole (`--deselect path::`) weighs
+nothing, and a file the plan never saw is still placed by its path.
+
+The plan is made from the paths and `--ignore` options the run was given, so two
+runs agree only when those are the same. A file named on the command line is
+collected by every shard: pytest does not ask about paths it was given.
+
+The `alone_files` ini option lists files that fail beside busy neighbours, for
+example because they time a live server. `--alone-files skip` leaves them out,
+which is what processes running at once pass. `--alone-files only` keeps nothing
+else, for the one process that runs after them. Without the option a listed file
+runs like any other.
 """
 
 from __future__ import annotations
@@ -27,6 +37,8 @@ from pathlib import Path
 import pytest
 
 OPTION = "--file-shard"
+ALONE_OPTION = "--alone-files"
+ALONE_INI = "alone_files"
 DURATIONS_FILE = ".test_durations"
 
 
@@ -79,13 +91,15 @@ def file_weights(files: Iterable[str], durations: Mapping[str, float]) -> dict[s
     return {path: known[path] if path in recorded else mean for path in files}
 
 
-def plan(files: Iterable[str], durations: Mapping[str, float], count: int) -> dict[str, int]:
+def plan(files: Iterable[str], durations: Mapping[str, float], count: int, weightless: Iterable[str] = ()) -> dict[str, int]:
     """Cut the files, in path order, into count consecutive shards of about equal weight.
 
     A file belongs to the shard that holds the middle of its weight. Whole microseconds
     keep the cuts exact, so the cuts for a count are also cuts for each of its multiples.
+    A weightless file is still placed, and takes no room: no test of it will run.
     """
-    weights = {path: max(1, round(seconds * 1_000_000)) for path, seconds in file_weights(files, durations).items()}
+    weightless = set(weightless)
+    weights = {path: 1 if path in weightless else max(1, round(seconds * 1_000_000)) for path, seconds in file_weights(files, durations).items()}
     total = sum(weights.values())
     assignment: dict[str, int] = {}
     before = 0
@@ -101,20 +115,27 @@ class Selection:
     count: int
     root: Path
     assignment: Mapping[str, int]
+    alone: frozenset[str] = frozenset()
+    phase: str | None = None
 
     def shard_of(self, path: Path) -> int:
         key = _relative(self.root, path)
         planned = self.assignment.get(key)
         if planned is not None:
             return planned
-        return zlib.crc32(key.encode("utf-8")) % self.count + 1
+        # The same fraction of the range for every count, so the shard for a count
+        # holds the file's shard for each of its multiples.
+        return (zlib.crc32(key.encode("utf-8")) * self.count >> 32) + 1
+
+    def _phase_keeps(self, key: str) -> bool:
+        return self.phase is None or (key in self.alone) == (self.phase == "only")
 
     def keeps(self, path: Path) -> bool:
-        return self.shard_of(path) == self.index
+        return self.shard_of(path) == self.index and self._phase_keeps(_relative(self.root, path))
 
     @property
     def kept(self) -> int:
-        return sum(shard == self.index for shard in self.assignment.values())
+        return sum(shard == self.index and self._phase_keeps(key) for key, shard in self.assignment.items())
 
 
 _SELECTION = pytest.StashKey[Selection]()
@@ -130,11 +151,21 @@ def _existing(path: str, *bases: Path) -> Path | None:
 
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(OPTION, dest="file_shard", metavar="INDEX/COUNT", default=None, help="Collect only the test files planned for this shard. The plan weighs each file by its recorded durations.")
+    parser.addoption(ALONE_OPTION, dest="alone_files", choices=("skip", "only"), default=None, help=f"With {OPTION}: leave out the files listed in the {ALONE_INI} ini option, or keep only those.")
+    parser.addini(ALONE_INI, type="linelist", default=[], help="Test files that run after the processes of a shard that run at once, in a process of their own.")
+
+
+def _whole_files(deselected: Iterable[str]) -> set[str]:
+    """The files of `--deselect path::` options, which leave no test of the file selected."""
+    return {entry[:-2] for entry in deselected if entry.endswith("::") and "::" not in entry[:-2]}
 
 
 def pytest_configure(config: pytest.Config) -> None:
     value = config.getoption("file_shard", None)
+    phase = config.getoption("alone_files", None)
     if value is None:
+        if phase is not None:
+            raise pytest.UsageError(f"{ALONE_OPTION} needs {OPTION}")
         return
     try:
         index, count = parse_shard(value)
@@ -150,8 +181,15 @@ def pytest_configure(config: pytest.Config) -> None:
         raise pytest.UsageError(f"{OPTION}: the recorded durations in {DURATIONS_FILE} are missing or unreadable")
     targets = [target for target in (_existing(arg.partition("::")[0], invoked, root) for arg in config.args) if target is not None] or [root]
     ignored = [path for path in (_existing(str(entry), invoked, root) for entry in config.getoption("ignore", None) or ()) if path is not None]
-    files = discover(root, targets, config.getini("python_files"), ignored)
-    config.stash[_SELECTION] = Selection(index=index, count=count, root=root, assignment=plan(files, durations, count))
+    patterns = config.getini("python_files")
+    files = discover(root, targets, patterns, ignored)
+    alone = frozenset(config.getini(ALONE_INI))
+    # A listed file that was renamed would quietly rejoin the processes that run at once.
+    missing = sorted(path for path in alone if not (root / path).is_file() or not is_test_file(Path(path).name, patterns))
+    if missing:
+        raise pytest.UsageError(f"{ALONE_INI} lists what is not a test file: {', '.join(missing)}")
+    assignment = plan(files, durations, count, _whole_files(config.getoption("deselect", None) or ()))
+    config.stash[_SELECTION] = Selection(index=index, count=count, root=root, assignment=assignment, alone=alone, phase=phase)
 
 
 def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool | None:
@@ -166,4 +204,5 @@ def pytest_report_header(config: pytest.Config) -> str | None:
     selection = config.stash.get(_SELECTION, None)
     if selection is None:
         return None
-    return f"file shard {selection.index}/{selection.count}: {selection.kept} of {len(selection.assignment)} test files"
+    phase = {None: "", "skip": ", without the files that run alone", "only": ", only the files that run alone"}[selection.phase]
+    return f"file shard {selection.index}/{selection.count}{phase}: {selection.kept} of {len(selection.assignment)} test files"

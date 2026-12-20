@@ -65,7 +65,7 @@ def create_database(uri: str, name: str) -> None:
         except psycopg.errors.DuplicateDatabase:
             return
         except psycopg.errors.ObjectInUse:
-            # Another worker is copying the template database at this moment.
+            # PostgreSQL refuses while a session is connected to the template database.
             if attempt == 4:
                 raise
             time.sleep(0.5 * (attempt + 1))
@@ -87,9 +87,9 @@ def isolate_worker_services(environ: MutableMapping[str, str] = os.environ, *, c
             raise ValueError(f"{variable}: {error}") from error
         try:
             create(uri, name)
-        except ImportError:
-            # Without the PostgreSQL driver no test can reach the database either.
-            continue
+        except ImportError as error:
+            # A test may still reach the database through another driver, and would share it.
+            raise RuntimeError(f"{variable}: worker {worker} needs psycopg to create its own database") from error
         environ[variable] = own
     environ[REDIS_VARIABLE] = worker_redis_url(environ.get(REDIS_VARIABLE) or REDIS_DEFAULT, worker)
     environ[ISOLATED] = str(worker)

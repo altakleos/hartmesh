@@ -65,7 +65,7 @@ def run_make(project: Path, *args: str, fail_group: str = "", parallel: bool = T
     }
     # Make exports command-line variables to pytest. This copied project must
     # exercise its own defaults, not the outer test runner's shard/job settings.
-    for name in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "TEST_JOBS", "TEST_WORKERS", "SPLITS", "GROUP", "DURATIONS_FILE"):
+    for name in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "TEST_JOBS", "TEST_WORKERS", "TEST_OUTPUT", "SPLITS", "GROUP", "DURATIONS_FILE"):
         env.pop(name, None)
     return subprocess.run([MAKE, *args], cwd=project, env=env, capture_output=True, text=True, encoding="utf-8", check=False, timeout=30)
 
@@ -109,6 +109,31 @@ def test_ci_can_run_one_shard_as_several_processes_that_each_hold_a_fixed_part(t
     assert "--ignore=tests/blocking_io" in selection and "--durations-path=.test_durations" in selection and "tests/" in selection
     # Each process is given its own part of the shard by the command it starts under.
     assert "--file-shard" not in selection and "-n" not in selection and "--dist" not in selection
+
+
+def test_the_documented_command_for_one_ci_process_selects_what_that_process_selected(test_project: Path) -> None:
+    documented = "make test-shard SPLITS=64 GROUP=$((4*(n-1)+w))"
+    assert documented in (BACKEND_ROOT.parent / "CONTRIBUTING.md").read_text(encoding="utf-8")
+
+    # Shard 4 of 16, process 3.
+    assert run_make(test_project, "test-shard", "SPLITS=64", "GROUP=15", parallel=False).returncode == 0
+    alone = json.loads((test_project / "15.started").read_text(encoding="utf-8"))
+    assert run_make(test_project, "test-shard", "SPLITS=16", "GROUP=4", "TEST_WORKERS=4", parallel=False).returncode == 0
+    launcher = json.loads((test_project / "0.started").read_text(encoding="utf-8"))
+
+    # The plan is made from these arguments, so one that differs would name other files.
+    shard = alone.index("--file-shard")
+    assert alone[:2] == ["run", "pytest"] and alone[shard : shard + 2] == ["--file-shard", "15/64"]
+    assert alone[2:shard] + alone[shard + 2 :] == launcher[launcher.index("--") + 1 :]
+
+
+def test_make_test_keeps_one_process_a_shard_when_asked_for_several(test_project: Path) -> None:
+    # Its four shards run at once, and the processes of two shards would be given the same databases.
+    result = run_make(test_project, "test", "TEST_WORKERS=4")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert {path.stem for path in test_project.glob("*.finished")} == {"1", "2", "3", "4"}
+    assert not (test_project / "0.started").exists()
 
 
 def test_make_test_can_limit_concurrency(test_project: Path) -> None:

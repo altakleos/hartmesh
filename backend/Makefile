@@ -27,7 +27,7 @@ test:
 	$(MAKE) --no-print-directory -k -j$(TEST_JOBS) $(TEST_SHARD_TARGETS)
 
 $(TEST_SHARD_TARGETS):
-	$(MAKE) --no-print-directory test-shard SPLITS=4 GROUP=$(patsubst test-shard-%,%,$@)
+	$(MAKE) --no-print-directory test-shard SPLITS=4 GROUP=$(patsubst test-shard-%,%,$@) TEST_WORKERS=0
 
 test-live:
 	DEER_FLOW_RUN_LIVE_TESTS=1 PYTHONPATH=. PYTHONIOENCODING=utf-8 PYTHONUTF8=1 uv run pytest -m live tests/ -v -s
@@ -52,8 +52,10 @@ test-blocking-io:
 # (tests/support/shard_workers.py). Each holds a fixed quarter of the shard's
 # files in path order, has its own PostgreSQL and Redis databases
 # (tests/support/worker_services.py), and writes its log and JUnit report to
-# TEST_OUTPUT. CI sets it to the runner's cores; `make test` already runs four
-# shards at once and leaves it unset.
+# TEST_OUTPUT. A fifth process then runs the shard's files that pyproject.toml
+# lists in alone_files. The unit-test workflow sets 4, for a runner's four
+# cores; `make test` already runs four shards at once and always runs each as
+# one process.
 # Print the running case and dump stalled Python-thread stacks without ending
 # the test; the CI job deadline remains the execution limit.
 SPLITS ?= 1

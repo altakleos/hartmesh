@@ -327,7 +327,7 @@ async def waits_for(sf, statement, parameters, work):
             if task.done():
                 break
             async with sf() as observer:
-                if await observer.scalar(text("SELECT count(*) FROM pg_locks WHERE NOT granted")):
+                if await observer.scalar(text("SELECT count(*) FROM pg_locks WHERE NOT granted AND pid IN (SELECT pid FROM pg_stat_activity WHERE datname = current_database())")):
                     waited = True
                     break
     return waited, await task

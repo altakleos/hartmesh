@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+from urllib.parse import urlsplit, urlunsplit
+
 import pytest
 from support import worker_services
 
@@ -76,15 +79,17 @@ def test_a_process_started_by_an_isolated_worker_keeps_that_workers_services() -
     assert {**environ, "HARTMESH_TEST_WORKER": "2"} == first
 
 
-def test_without_the_postgres_driver_the_given_database_is_kept() -> None:
+def test_without_the_postgres_driver_a_numbered_worker_stops_instead_of_sharing_the_database() -> None:
     environ = {"HARTMESH_TEST_WORKER": "1", "TEST_POSTGRES_URI": POSTGRES}
 
     def create(uri: str, name: str) -> None:
         raise ImportError("psycopg")
 
-    worker_services.isolate_worker_services(environ, create=create)
+    # A test that reaches the database through another driver would share it with the other workers.
+    with pytest.raises(RuntimeError, match="TEST_POSTGRES_URI.*psycopg"):
+        worker_services.isolate_worker_services(environ, create=create)
 
-    assert environ["TEST_POSTGRES_URI"] == POSTGRES
+    assert environ == {"HARTMESH_TEST_WORKER": "1", "TEST_POSTGRES_URI": POSTGRES}
 
 
 @pytest.mark.parametrize(
@@ -122,9 +127,35 @@ def test_sqlalchemy_driver_names_are_kept_in_the_workers_setting() -> None:
 
 
 def test_the_suite_isolates_services_before_any_test_module_is_imported() -> None:
+    import ast
     from pathlib import Path
 
-    conftest = (Path(__file__).resolve().parent / "conftest.py").read_text(encoding="utf-8")
+    module = ast.parse((Path(__file__).resolve().parent / "conftest.py").read_text(encoding="utf-8"))
 
-    assert "isolate_worker_services()" in conftest
-    assert conftest.index("isolate_worker_services()") < conftest.index("@pytest.fixture")
+    # A statement of the module itself, not a comment and not inside a function or a condition.
+    calls = [index for index, node in enumerate(module.body) if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call) and ast.unparse(node.value) == "isolate_worker_services()"]
+    assert len(calls) == 1
+    # Before the first import of product code and before any fixture is defined.
+    later = [index for index, node in enumerate(module.body) if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) or (isinstance(node, ast.Import | ast.ImportFrom) and ast.unparse(node).split()[1].startswith(("app", "deerflow")))]
+    assert later and calls[0] < min(later)
+
+
+def test_a_workers_database_is_created_once_on_the_given_server() -> None:
+    psycopg = pytest.importorskip("psycopg")
+    from psycopg import sql
+
+    uri = os.environ.get("TEST_POSTGRES_URI")
+    if not uri:
+        pytest.skip("needs TEST_POSTGRES_URI")
+    name = f"worker_services_probe_{os.getpid()}"
+    admin = urlunsplit(urlsplit(uri)._replace(scheme="postgresql"))
+
+    try:
+        worker_services.create_database(uri, name)
+        # A second process of the same number, or a rerun, finds it there and keeps it.
+        worker_services.create_database(uri, name)
+        with psycopg.connect(admin, autocommit=True) as connection:
+            assert connection.execute("SELECT count(*) FROM pg_database WHERE datname = %s", (name,)).fetchone() == (1,)
+    finally:
+        with psycopg.connect(admin, autocommit=True) as connection:
+            connection.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(name)))

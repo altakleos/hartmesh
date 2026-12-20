@@ -69,9 +69,11 @@ jobs:
       # race writes on it). A shard collects only its own files and runs them as
       # four pytest processes, one per runner core, each with a fixed quarter of
       # the files and its own PostgreSQL and Redis databases. A process always
-      # holds the same files in the same order, so a failure repeats. Every
-      # test runs exactly once. Fail-fast is off so a failing shard reports its
-      # tests without cancelling its peers.
+      # holds the same files in the same order, so a failure caused by an
+      # earlier file repeats. The files that backend/pyproject.toml lists in
+      # alone_files run after the four, in a fifth process. Every test runs
+      # exactly once. Fail-fast is off so a failing shard reports its tests
+      # without cancelling its peers.
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
@@ -146,12 +148,14 @@ jobs:
           DEERFLOW_TEST_WORKFLOW_POSTGRES: ${{ env.TEST_POSTGRES_URI }}
           DEDUPE_TEST_POSTGRES_URL: ${{ env.TEST_POSTGRES_URI }}
           PYTEST_ADDOPTS: ${{ steps.telegram.outputs.options }}
-        # Four pytest processes, one per runner core. Each writes its own log
-        # and JUnit report to backend/test-results as backend-unit-shard-N-W.
+        # Four pytest processes, one per runner core, then one for the files
+        # that run alone. Each writes its own log and JUnit report to
+        # backend/test-results as backend-unit-shard-N-W, the last as
+        # backend-unit-shard-N-alone.
         run: make test-shard SPLITS=${{ strategy.job-total }} GROUP=${{ matrix.shard }} TEST_WORKERS=4
 
-      # The logs are printed when all four processes are done. A job stopped at
-      # its deadline printed none, so each process's log is kept here as well.
+      # The logs are printed when every process is done. A job stopped at its
+      # deadline may have printed none, so each process's log is kept here as well.
       - name: Upload backend unit test results (shard ${{ matrix.shard }})
         if: always()
         uses: actions/upload-artifact@v4
