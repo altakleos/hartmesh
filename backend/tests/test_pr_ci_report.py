@@ -36,7 +36,7 @@ def test_report_distinguishes_retry_signal_from_cancelled_work(report, capsys):
     runs = [{"id": 7, "run_attempt": 2, "conclusion": "success", "created_at": "2026-12-04T00:00:00Z", "updated_at": "2026-12-04T01:00:00Z"}, {"id": 8, "conclusion": "cancelled"}]
     jobs = [
         {"name": "scope / Classify PR paths", "steps": [{"name": "Preview UI scope", "conclusion": "success"}]},
-        {"name": "compose-instances / Compose bundle (storage-agents)", "conclusion": "failure"},
+        {"name": "compose-instances / Compose bundle (agents)", "conclusion": "failure"},
         {"name": "PR gate", "conclusion": "failure"},
     ]
     pages = {"actions/runs/7/attempts/1/jobs?per_page=100": {"jobs": jobs, "total_count": 3}, "actions/runs/8/attempts/1/jobs?per_page=100": {"jobs": [], "total_count": 0}}

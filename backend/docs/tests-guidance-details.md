@@ -86,7 +86,13 @@ It records per-member provider counts, run receipts and running image revisions.
 `test_compose_instance_acceptance.py` is opt-in live, gated by
 `HARTMESH_REQUIRE_BUNDLE_INSTANCES=1`; missing prerequisites fail when requested.
 The `bundle-instances` CI job requires all 27 storage/agent cases in order
-with zero skips and disk-backed `TMPDIR`/pytest basetemp. Never run or collect this
+with zero skips and disk-backed `TMPDIR`/pytest basetemp. On `main` and by hand
+one stack runs them all, then the recovery cases. The merge queue cuts that same
+order into four lanes, each on a fresh stack: `storage`, `agents`,
+`shared-recovery` and `home-recovery`. A case that uses what an earlier one leaves
+must run in its lane, so `agents` repeats the first two. The workflow lists the
+cases, and the contract test checks that no lane's cut loses one. What builds up
+over the whole order is tested on `main` only. Never run or collect this
 suite locally. Ordinary coverage reads its AST/workflow through
 `test_compose_instance_acceptance_contract.py`; receipt tests use synthetic files
 and do not qualify a tenant host. Case four stops the Gateway and takes the pool

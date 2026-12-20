@@ -45,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["storage-agents","recovery"]' || '["full"]') }}
+        lane: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["storage","agents","shared-recovery","home-recovery"]' || '["full"]') }}
     runs-on: ubuntu-26.04
     timeout-minutes: ${{ (inputs.verify_agent_jobs || inputs.verify_file_browser || inputs.verify_shared_snapshots || (github.event_name == 'workflow_dispatch' && inputs.connections != 'skip')) && 110 || 60 }}
     env:
@@ -106,7 +106,12 @@ jobs:
 
       - name: 2 Free disk space and check the data directory
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          # Removing the runner's own tools takes up to two and a half minutes.
+          # A runner with 60 GB free holds the images and the Spaces without it.
+          df -h /
+          if [ "$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)" -lt 60 ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          fi
           TMPDIR="${RUNNER_TEMP}/hartmesh-bundle-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           export TMPDIR
           echo "TMPDIR=$TMPDIR" >> "$GITHUB_ENV"
@@ -129,6 +134,12 @@ jobs:
           sudo systemctl restart docker
           docker info --format '{{json .Runtimes}}' | jq -e 'has("hartmesh-ci")'
           test "$(docker info --format '{{.DefaultRuntime}}')" = runc
+
+      - name: Fetch the pinned images during the build
+        run: |
+          # Only to save time: the prefetch step waits for this, then pulls every image itself.
+          grep -vE '^ghcr\.io/altakleos/hartmesh-backend@' deploy/compose/images.txt | nohup xargs -n 1 -P 3 docker pull --quiet > "${RUNNER_TEMP}/fetch-images.log" 2>&1 &
+          echo "FETCH_PID=$!" >> "$GITHUB_ENV"
 
       - uses: actions/setup-python@v6
         with:
@@ -350,6 +361,8 @@ jobs:
 
       - name: Prefetch every pinned bundle image
         run: |
+          timeout 600 tail --pid="$FETCH_PID" -f /dev/null || true
+          cat "${RUNNER_TEMP}/fetch-images.log"
           while IFS= read -r image; do
             case "$image" in *@sha256:*) ;; *) echo "bundle image is not digest-pinned: $image"; exit 1 ;; esac
             docker pull "$image"
@@ -391,29 +404,18 @@ jobs:
           tail -n 1 "$EVIDENCE/prepare-again.json" | jq -e '.command == "prepare" and .returncode == 0 and .verdict == "nothing-to-do" and (.prepared_now | add) == 0 and .prepared == {"user": 3, "synth": 5, "company": 1} and .fstab.changed == false and (.problems | length) == 0'
 
       - name: 13 Run the acceptance tests
-        if: matrix.lane != 'recovery' && (github.event_name != 'workflow_dispatch' || (inputs.connections == 'skip' && !inputs.verify_file_browser && !inputs.verify_shared_snapshots && !inputs.verify_agent_jobs))
+        if: contains(fromJSON('["full", "storage", "agents"]'), matrix.lane) && (github.event_name != 'workflow_dispatch' || (inputs.connections == 'skip' && !inputs.verify_file_browser && !inputs.verify_shared_snapshots && !inputs.verify_agent_jobs))
         working-directory: backend
+        env:
+          LANE: ${{ matrix.lane }}
         run: |
-          qualify() {
-            env PYTHONPATH="$PWD" PYTHON_DOTENV_DISABLED=1 \
-              HARTMESH_REQUIRE_BUNDLE_INSTANCES=1 \
-              HARTMESH_BUNDLE_URL=http://localhost:2026 \
-              HARTMESH_BUNDLE_PROJECT_DIR=/opt/hartmesh \
-              HARTMESH_BUNDLE_ENV_FILE=/srv/hartmesh/.env \
-              HARTMESH_BUNDLE_ADMIN_EMAIL=admin@example.com \
-              HARTMESH_BUNDLE_ADMIN_PASSWORD='Acceptance-Admin-2026!' \
-              HARTMESH_BUNDLE_RUNTIME=hartmesh-ci \
-              "$PWD/.venv/bin/python" -m pytest "$@"
-          }
-          qualify tests/test_compose_instance_acceptance.py \
-            --maxfail=1 -q --tb=short -p no:randomly --basetemp="$TMPDIR/fixtures" --junitxml="$EVIDENCE/acceptance.xml"
-          python - "$EVIDENCE/acceptance.xml" <<'PY'
+          # Without an argument this prints the lane's cases in order. With a
+          # report it checks that exactly those cases ran, in that order, and passed.
+          cat > "$TMPDIR/cases.py" <<'CASES'
+          import os
           import sys
           import xml.etree.ElementTree as ET
-          tree = ET.parse(sys.argv[1])
-          cases = tree.findall(".//testcase")
-          assert len(cases) == 27, f"expected 27 acceptance cases, collected {len(cases)}"
-          expected = (
+          names = (
               'test_pool_verifies_inside_the_gateway_container_without_host_image_path',
               'test_ordinary_chat_works_with_storage_spaces_on',
               'test_my_files_shared_and_projects_work_with_storage_spaces_on',
@@ -442,11 +444,38 @@ jobs:
               'test_closing_the_workspace_under_a_held_attempt_ends_its_run_with_the_reason_operator',
               'test_a_killed_workspace_ends_its_run_with_the_reason_container_absent',
           )
-          names = [case.get("name") for case in cases]
-          assert len(names) == len(set(names)) and tuple(names) == expected, "acceptance names differ from the twenty-seven storage and agent cases"
+          # Later cases use what earlier ones leave. The agents lane repeats the
+          # first two: the pool's inventory and the administrator's chat.
+          lanes = {'full': names, 'storage': names[:12], 'agents': names[:2] + names[12:]}
+          expected = lanes[os.environ['LANE']]
+          if len(sys.argv) == 1:
+              for name in expected:
+                  print('tests/test_compose_instance_acceptance.py::' + name)
+              sys.exit()
+          tree = ET.parse(sys.argv[1])
+          ran = tuple(case.get('name') for case in tree.findall(".//testcase"))
+          assert ran == expected, f"expected the {len(expected)} cases of this lane in order, ran {ran}"
           assert not tree.findall(".//skipped"), "an acceptance case was skipped"
           assert not tree.findall(".//failure") and not tree.findall(".//error")
-          PY
+          CASES
+          mapfile -t cases < <(python "$TMPDIR/cases.py")
+          test "${#cases[@]}" -gt 1
+          qualify() {
+            env PYTHONPATH="$PWD" PYTHON_DOTENV_DISABLED=1 \
+              HARTMESH_REQUIRE_BUNDLE_INSTANCES=1 \
+              HARTMESH_BUNDLE_URL=http://localhost:2026 \
+              HARTMESH_BUNDLE_PROJECT_DIR=/opt/hartmesh \
+              HARTMESH_BUNDLE_ENV_FILE=/srv/hartmesh/.env \
+              HARTMESH_BUNDLE_ADMIN_EMAIL=admin@example.com \
+              HARTMESH_BUNDLE_ADMIN_PASSWORD='Acceptance-Admin-2026!' \
+              HARTMESH_BUNDLE_RUNTIME=hartmesh-ci \
+              "$PWD/.venv/bin/python" -m pytest "$@"
+          }
+          qualify "${cases[@]}" \
+            --maxfail=1 -q --tb=short -p no:randomly --basetemp="$TMPDIR/fixtures" --junitxml="$EVIDENCE/acceptance.xml"
+          python "$TMPDIR/cases.py" "$EVIDENCE/acceptance.xml"
+          # The queued files are given to the synth of the agent cases.
+          if [ "$LANE" = storage ]; then exit 0; fi
           qualify tests/test_compose_queued_files.py \
             --maxfail=1 -q --tb=short -p no:randomly --basetemp="$TMPDIR/queued-fixtures" --junitxml="$EVIDENCE/queued-files.xml"
           python - "$EVIDENCE/queued-files.xml" <<'PYTHON'
@@ -479,7 +508,7 @@ jobs:
           jq -e --arg image "$BACKEND_REF" '.complete and .backend.ref == $image' "$EVIDENCE/agent-sharing.json"
 
       - name: Prepare the synth for recovery on a fresh stack
-        if: matrix.lane == 'recovery'
+        if: endsWith(matrix.lane, '-recovery')
         working-directory: backend
         env:
           HARTMESH_REQUIRE_BUNDLE_INSTANCES: '1'
@@ -500,7 +529,7 @@ jobs:
 
       - name: Qualify interrupted Shared operations
         id: shared
-        if: matrix.lane != 'storage-agents' && (github.event_name != 'workflow_dispatch' || (inputs.connections == 'skip' && !inputs.verify_file_browser && !inputs.verify_shared_snapshots && !inputs.verify_agent_jobs))
+        if: contains(fromJSON('["full", "shared-recovery"]'), matrix.lane) && (github.event_name != 'workflow_dispatch' || (inputs.connections == 'skip' && !inputs.verify_file_browser && !inputs.verify_shared_snapshots && !inputs.verify_agent_jobs))
         env:
           HARTMESH_REQUIRE_BUNDLE_INSTANCES: '1'
           HARTMESH_BUNDLE_URL: http://localhost:2026
@@ -524,8 +553,9 @@ jobs:
           sudo python3 ../docker/acceptance/mounted_devices.py after-gateway --previous "$EVIDENCE/mounted-devices-before.json" > "$EVIDENCE/mounted-devices-after-gateway.json"
 
       - name: Measure Home settlement and the first fresh answer
-        if: matrix.lane != 'storage-agents' && (github.event_name != 'workflow_dispatch' || (inputs.connections == 'skip' && !inputs.verify_file_browser && !inputs.verify_shared_snapshots && !inputs.verify_agent_jobs))
+        if: contains(fromJSON('["full", "shared-recovery", "home-recovery"]'), matrix.lane) && (github.event_name != 'workflow_dispatch' || (inputs.connections == 'skip' && !inputs.verify_file_browser && !inputs.verify_shared_snapshots && !inputs.verify_agent_jobs))
         env:
+          HOME_WORKLOADS: ${{ matrix.lane == 'home-recovery' && 'idle assignment chat' || matrix.lane == 'shared-recovery' && 'restart' || 'idle assignment chat restart' }}
           HARTMESH_REQUIRE_BUNDLE_INSTANCES: '1'
           HARTMESH_BUNDLE_URL: http://localhost:2026
           HARTMESH_BUNDLE_PROJECT_DIR: /opt/hartmesh
@@ -535,15 +565,23 @@ jobs:
           HARTMESH_BUNDLE_RUNTIME: hartmesh-ci
         working-directory: backend
         run: |
-          PYTHONPATH="$PWD" PYTHON_DOTENV_DISABLED=1 .venv/bin/python -m pytest tests/test_compose_home_settlement.py \
+          cases=()
+          for workload in $HOME_WORKLOADS; do
+            cases+=("tests/test_compose_home_settlement.py::test_idle_workspace_releases_interrupted_write[$workload]")
+          done
+          test "${#cases[@]}" -gt 0
+          PYTHONPATH="$PWD" PYTHON_DOTENV_DISABLED=1 .venv/bin/python -m pytest "${cases[@]}" \
             -q --tb=short --maxfail=1 --junitxml="$EVIDENCE/settlement.xml"
-          for workload in idle assignment chat restart; do
+          test "$(grep -o '<testcase ' "$EVIDENCE/settlement.xml" | wc -l)" = "${#cases[@]}"
+          for workload in $HOME_WORKLOADS; do
             jq -e --arg image "$BACKEND_REF" --arg workload "$workload" '.backend == $image and .workload == $workload and .eligible_to_settlement_seconds < 150' "$EVIDENCE/workspace-settlement-$workload.json"
           done
-          jq -e '.active_chat.status == "success" and (.active_chat.run_id | length) > 0 and .active_chat.run_id != .run_id and .closure_reason == "outcome-uncertain"' "$EVIDENCE/workspace-settlement-chat.json"
+          if [ -e "$EVIDENCE/workspace-settlement-chat.json" ]; then
+            jq -e '.active_chat.status == "success" and (.active_chat.run_id | length) > 0 and .active_chat.run_id != .run_id and .closure_reason == "outcome-uncertain"' "$EVIDENCE/workspace-settlement-chat.json"
+          fi
 
       - name: Observe manager acceptance during the last model call
-        if: matrix.lane != 'storage-agents' && (github.event_name != 'workflow_dispatch' || (inputs.connections == 'skip' && !inputs.verify_file_browser && !inputs.verify_shared_snapshots && !inputs.verify_agent_jobs))
+        if: contains(fromJSON('["full", "shared-recovery"]'), matrix.lane) && (github.event_name != 'workflow_dispatch' || (inputs.connections == 'skip' && !inputs.verify_file_browser && !inputs.verify_shared_snapshots && !inputs.verify_agent_jobs))
         working-directory: backend
         env:
           HARTMESH_REQUIRE_BUNDLE_INSTANCES: '1'

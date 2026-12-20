@@ -426,9 +426,9 @@ Every four hours it revisits up to twelve open PRs in creation order, rotating
 pages to include forks waiting for approval and PRs with merge conflicts.
 It reads GitHub's current file list, labels and contributor association.
 
-For PRs that need mounted Compose acceptance, GitHub runs storage and agent
-tests on one stack and recovery tests on another. Main and signed acceptance
-use the full rehearsal on one stack. See the
+For PRs that need mounted Compose acceptance, GitHub runs four lanes, each on a
+fresh stack: storage, agents, shared-recovery and home-recovery. Main and signed
+acceptance use the full rehearsal on one stack. See the
 [strict I/O benchmark instructions](docs/scripts-guidance-details.md) to compare
 runner wait, execution and elapsed time using the same commit.
 
