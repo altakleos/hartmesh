@@ -118,6 +118,18 @@ def run(built):
     return SimpleNamespace(record=record, published=bridge.published, events=events, saver=saver, last=values[-1]["messages"][-1] if values else None)
 
 
+@pytest.fixture(autouse=True)
+def every_log_line(caplog):
+    """Read every line the product logs, DEBUG included.
+
+    Loading a configuration sets the ``deerflow`` and ``app`` loggers to its
+    level (INFO by default) and leaves them there for the rest of the
+    process. ``caplog.set_level`` on the root alone does not lower them.
+    """
+    for name in (None, "deerflow", "app"):
+        caplog.set_level(logging.DEBUG, logger=name)
+
+
 FAILURES = {
     "sign": ({"status": LIMIT_SIGN["status"], "body": provider_message(MARKER, code="spend_limit_reached")}, "limit_reached", UNANSWERED, "model_refused", "429", "spend_limit_reached"),
     "rejection": ({"status": 400, "body": provider_message(MARKER, code="invalid_request")}, "rejected_request", REJECTED, None, "400", "invalid_request"),
