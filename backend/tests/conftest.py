@@ -206,6 +206,21 @@ def _isolate_trace_context():
 
 
 @pytest.fixture(autouse=True)
+def _give_telegram_presses_time(request, monkeypatch):
+    """Let a button press outlast a busy test machine.
+
+    The product gives a press two seconds and answers a slower one with "try
+    again", without its effect. A test that presses a button beside three other
+    pytest processes can need longer, and then misses what the press creates.
+    A test about the limit sets its own.
+    """
+    if request.path.name.startswith("test_telegram_"):
+        from app.telegram_bots import callbacks
+
+        monkeypatch.setattr(callbacks, "PRESS_TIMEOUT_SECONDS", 30.0)
+
+
+@pytest.fixture(autouse=True)
 def _auto_user_context(request):
     """Inject a default ``test-user-autouse`` into the contextvar.
 

@@ -14,6 +14,11 @@ tests/test_agent_instance_memory.py
 # the test's 30 seconds after its client left (unit-test run 50586336241).
 tests/test_runtime_lifecycle_e2e.py
 
+# test_resource_graph_link_scan_stays_linear compares two scans of about 1 and 2 ms.
+# Beside three other processes the second took 3.1 times the first, over its limit
+# of 3 (unit-test job 5 of run 50640467452).
+tests/test_skill_review_core.py
+
 # The same early return of MemoryUpdateQueue.flush_sync failed unit-test run
 # 50607185654, and locally 26 of 300 beside four busy processes and 1 of 300 alone:
 # test_the_step_after_a_run_and_the_flush_before_summarizing_are_told_the_synths_brief
