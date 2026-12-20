@@ -59,7 +59,7 @@ from uuid import uuid4
 
 from sqlalchemy import delete, select
 
-from app.gateway.provider_keys import company
+from app.gateway.provider_keys import company, key_states
 from app.gateway.provider_keys.cipher import PREVIOUS_WRAPPING_KEY_ENV, WRAPPING_KEY_ENV, ProviderKeyCipher, UnreadableProviderKey, WrappingKeyInvalid
 from app.gateway.provider_keys.company import Actor, binding, load, read_key, rewrap
 from app.gateway.provider_keys.discovery import ProbeError, address
@@ -370,17 +370,24 @@ def _held_back(rows: list[CompanyModelKey], movings: list[_Moving], wrapper: Pro
     return held
 
 
-async def _write(sessions, movings: list[_Moving], settings: Mapping[str, str], wrapper: ProviderKeyCipher) -> tuple[int, set[str]]:
+async def _write(sessions, movings: list[_Moving], settings: Mapping[str, str], wrapper: ProviderKeyCipher, catalog: Mapping[str, Any] | None = None, config: Any = None) -> tuple[int, set[str]]:
     """Write the keys, record the saved models, and delete the moved settings, in one transaction.
 
     Returns how many keys changed, and the settings moved. A saved model
     already recorded is not written again. A setting's row that changed or
     went since it was read rolls the whole transaction back, for the next start.
+    With *config* (and the providers *catalog*), the states and notes the
+    change leaves without a subject end in the same transaction, as for any
+    change to the company's keys: a key resealed with a newer value, a key
+    deleted, a model taken off a key.
     """
     now = datetime.now(UTC)
+    ended, states, notes = [], None, None
     async with sessions.begin() as db:
         await company._lock(db)
         rows = list(await db.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence)))
+        # Each key's value before anything below reseals or detaches it.
+        before = {row.id: company._value(row, wrapper) for row in rows}
         recorded = {(name, revision) for name, revision in await db.execute(select(CompanyMovedModel.name, CompanyMovedModel.revision))}
         held = _held_back(rows, movings, wrapper)
         if held:
@@ -460,6 +467,10 @@ async def _write(sessions, movings: list[_Moving], settings: Mapping[str, str], 
                 raise _NotReadBack
             if not {model["name"] for model in moving.models} <= {model.get("name") for model in row.models}:
                 raise _NotReadBack
+        if config is not None:
+            # Under the company keys' lock taken above, then the states': the order every change takes.
+            held = company._held(sorted(written.values(), key=lambda row: row.sequence), wrapper, catalog or {}, warn=False)
+            ended, states, notes = await key_states.end_for_company_keys(db, before, held, catalog or {}, config)
         # Only rows still holding the value that was read: a Gateway on the
         # earlier release may have saved another since, or removed it. Then
         # nothing is kept, and the next start moves what is stored then.
@@ -467,6 +478,7 @@ async def _write(sessions, movings: list[_Moving], settings: Mapping[str, str], 
             result = await db.execute(delete(ProviderKeyRow).where(ProviderKeyRow.variable == variable, ProviderKeyRow.ciphertext == ciphertext))
             if not result.rowcount:
                 raise _ChangedMeanwhile
+    key_states.settle_company_change(ended, states, notes)
     return len(changed), set(settings)
 
 
@@ -632,7 +644,7 @@ async def move_saved_keys(sessions, config, *, environ: MutableMapping[str, str]
         else:
             saved, taken = await asyncio.to_thread(_saved_models, store, catalog)
         if movings or saved:
-            count, moved = await _write(sessions, [*movings, *saved], settings, wrapper)
+            count, moved = await _write(sessions, [*movings, *saved], settings, wrapper, catalog, config)
             if count:
                 logger.info("model keys: %d keys saved by an earlier release are in the company's store now", count)
     except _ChangedMeanwhile:

@@ -49,6 +49,14 @@ Keep registry locks short; heartbeat snapshots must not queue on an
 admission gate. Preserve same-thread publication visibility, including reads of
 preallocated run IDs. Details: [admission isolation](../../../../docs/runtime-guidance-details.md#deferred-terminal-commits-and-lease-ownership).
 
+Past the admission hook, `_checked_before_run` calls `key_states.before_run`
+(Gateway only) for overdue model key probes. It awaits one, shielded so Stop
+never cancels a shared probe, only if the requested row and its unfiltered
+stand-ins are all blocked, then re-merges `ctx.app_config` with
+`apply_company_keys` (instance copies keep their skills). Never call `.result()` on
+a probe future from the loop. Tests: `test_model_key_checks.py`, `test_model_key_check_runs.py`
+(the waiting tests delay the probe's reply, so a run that skipped the await fails them).
+
 ### Stream Bridge Heartbeats
 
 Strict channel proof reads opt into `RunManager`'s `require_store=True` plus

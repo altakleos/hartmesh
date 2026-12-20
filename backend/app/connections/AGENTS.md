@@ -26,6 +26,15 @@ its kind and when it began) and `failing`; `_run` returns 1 while `failing`
 is non-empty: a setting's key used up or turned away (`at_limit`, `refused`),
 or not one row able to answer (the running rows merged with the company's
 keys and the stored states). Before the state tables exist it reads no state.
+Notes (`read_notes`, guarded by `has_table`) are listed under `states` with
+status and code; a setting's key with one is also `failing`.
+`cn models check SETTING` takes the key where `reach` does, checks it through
+the setting's first row (`model_checks.send`, the client proven to carry the
+key), and on success ends the key's state with `end_now` (`by: operator`)
+and its note with `end_note_now`. A failure says "still" only for the kind
+held (`_held_kinds`); one with no kind is worded from status and code.
+It holds `reserve_check_now` and prints no key; the Gateway reads the write
+at its next run's admission.
 
 ### Installation themes
 

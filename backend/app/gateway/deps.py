@@ -1033,6 +1033,12 @@ async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGen
             if reread:
                 app.state.provider_keys_applied = True
                 config = get_app_config()
+            from app.gateway.provider_keys import model_checks
+
+            # With the states loaded, this Gateway sends the checks that begin,
+            # change and end them, on its own loop whoever asks.
+            model_checks.register(asyncio.get_running_loop(), provider_keys_sf)
+            stack.callback(model_checks.unregister)
 
         app.state.checkpointer = await stack.enter_async_context(make_checkpointer(config))
         # The peer is closed before the parent saver, including partial
@@ -1463,6 +1469,17 @@ def _run_admission_hook(*, checkpointer: Any):
     """Prune metadata leaves inside the run's durable admission fence."""
 
     async def handle(record: Any, config: dict[str, Any]) -> None:
+        from deerflow.persistence.engine import get_session_factory
+
+        sessions = get_session_factory()
+        if sessions is not None:
+            try:
+                from app.gateway.provider_keys.key_states import refresh
+
+                # A state another process wrote (``cn models check``) applies from this run on.
+                await refresh(sessions)
+            except Exception:
+                logger.warning("Model key states could not be read again before run %s (non-fatal)", record.run_id, exc_info=True)
         try:
             from app.gateway.checkpoint_retention import enforce_completed_run_retention
 

@@ -37,3 +37,26 @@ def test_a_written_address_that_redirects_is_refused_at_the_call(provider, stubs
 
     assert service.calls() == [("POST", "/v1/chat/completions")] * 2
     assert elsewhere.connections == 0
+
+
+def test_the_products_check_of_a_written_address_that_redirects_is_refused(stubs, monkeypatch):  # noqa: F811
+    """The check of a key (``model_checks``) is built through the same clients as a person's call."""
+    import asyncio
+
+    from app.gateway.provider_keys import model_checks
+    from deerflow.config.company_keys import KeyRef
+    from deerflow.config.key_states import CheckTarget
+
+    service, elsewhere = stubs(), stubs()
+    _tenant_written(monkeypatch, service)
+    service.redirect_to = f"{elsewhere.base_url()}/chat/completions"
+    written = CompanyKey(id="written", sequence=1, provider=None, address=service.base_url(), key=KEY, models=(MODEL_ID,), own_address=False)
+    company_keys.hold([written], load_providers(None).providers, version=1)
+    name = company_keys.address_row_name(service.base_url(), MODEL_ID)
+    target = CheckTarget(key=KeyRef("company", "written"), model=MODEL_ID, entry=name, row=name, purpose="asked", config=get_app_config())
+
+    outcome = asyncio.run(model_checks.send(target))
+
+    assert outcome.works is False
+    assert service.calls() == [("POST", "/v1/chat/completions")]
+    assert elsewhere.connections == 0

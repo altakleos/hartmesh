@@ -5789,7 +5789,29 @@ setting's key is used up or turned away, or while not one model is able to
 answer. A state written while `HARTMESH_PROVIDER_KEYS_SECRET` was not set, or
 whose key could not be read then, is marked: it does not survive a Gateway
 restart. A model's own key that no setting names is shown as `the key of`
-that model. In this release nothing begins a state yet.
+that model.
+
+The same list shows each key marked `refuses, reason unknown`: the
+provider refused a message and then the Gateway's probe, with no sign its
+entry recognises. Each such line carries the HTTP status, the provider's code
+(add a sign for it to the entry) and since when. A note sets
+nothing aside, and the Gateway keeps sending messages through the key. While
+a setting's key has one, `cn models` exits with status 1. The note ends with
+the next reply through the key, a successful check, or a new value of the key.
+
+Once a quota is raised or credit added, run `cn models check SETTING`; this
+picks the same key `cn models reach` uses (a company key saved for the
+setting comes first), sends the Gateway's fixed probe prompt through the
+earliest row of that setting, and reports the outcome: the key is usable, or
+when it was probed and what it found: the state it met ("still" only when
+that is the state already held), or, for a refusal no sign explains, its
+status and code. A usable key is cleared, along with its note,
+and the Gateway sends the next message through it; a failed probe records
+nothing. Output never includes a key or the provider's message; the code it
+prints is the provider's error code with anything shaped like a key removed,
+cut to 64 characters. Probes from this command and from the administrators'
+"Check again" share a budget of five per minute. Exit status is 1 when the
+probe fails.
 
 ### Operator-managed models
 

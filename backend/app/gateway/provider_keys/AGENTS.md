@@ -87,4 +87,25 @@ module writes them, holds them after commit, and logs without key or digest.
 HMAC of the value (HKDF label of its own): no match, empty setting or no
 secret ends it `replaced`; a previous-secret digest is resealed. Company
 writes call `end_for_company_keys` in their transaction, then
-`settle_company_change`; states of a key no secret opens stay.
+`settle_company_change` before `company_keys.hold`; states of a key no secret
+opens stay. The move at start does the same in `_write` (each row's value
+read before it changes, company lock then states lock). `load_states` ends a
+company key's state once the key is gone. Notes (`model_key_notes`,
+`note`/`end_note`) mark a key refused twice with no sign; they are no state,
+end with an answer (`key_states.answered` from the harness), a changed value
+or a removed key, and `cn models` fails only for a setting's key.
+`begin` takes the failed call's configuration: the key's value there must
+equal the current one (a company key's under its lock, then the states'), or
+nothing begins. Each write warms the merge off the loop.
+
+Only `model_checks.py` calls `begin`, `change` and `end` in the Gateway: one
+fixed message, streamed to the first piece, one attempt, `CHECK_SECONDS` as
+the client timeout and an outer limit, read as a person's failed call is
+(`call_failures`, with signs), one log line without key or provider text. `register` runs after the states load;
+each probe runs in an empty `contextvars.Context`. A due probe carries the
+`due_at` it saw (`CheckTarget.seen`); `change`/`end` act only while the row
+still has it. A `not_built_*` outcome records nothing.
+`refresh` at each run's admission reads only the version unless `cn` wrote.
+`POST /api/model-states/{id}/check` (`routers/model_states.py`; a per-model
+entry probes that model through each key of its row, `targets_asked`) and `cn models
+check` hold `reserve_check`; a failed manual check writes nothing.

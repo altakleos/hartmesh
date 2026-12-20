@@ -843,17 +843,55 @@ one is not covered.
 
 Beyond one run, the Gateway's database can hold a state: a key at its limit
 (`at_limit`) or refused (`refused`), or one model through one key that does not
-answer (`not_answering`) or is no longer offered (`gone`). In this release
-nothing begins a state yet; the Gateway reads, keeps and ends them. For as
+answer (`not_answering`) or is no longer offered (`gone`). For as
 long as it lasts, nothing under it is called: it is dropped from every model's
 stand-ins, the model's name moves to the earliest of its keys that is free, and
 a model with no free key is still listed (and may still be the default) but
 replies to each message straight away with the same first sentence a failed
 message gives, sending no call. No title, summary or memory comes from such a
 model; they wait for a later message. Each change applies from the following
-message; a run already under way keeps the line it began with. The Gateway
-holds the states in its own process, so with more than one Gateway process
-another process sees a change only at its next start.
+message; a run already under way keeps the line it began with.
+
+A state is started, changed or cleared only by a probe the Gateway sends: a
+fixed one-line prompt, containing no user data, through one key to one model,
+tried once and cut off after 30 seconds regardless of the row's own timeout
+or retry settings. Probes go out:
+
+- right after a message fails because, by the provider's signs, the quota is
+  used up, the key is rejected or the model has been withdrawn, or because the
+  model kept failing through every retry. That message is passed to the next
+  model immediately; the state starts, dated by the probe, only if the probe
+  fails for the same reason. Rejections (as above) and
+  models already in that state trigger no probe;
+- right after a message is refused (an authentication or quota failure, or
+  an HTTP status read as a refusal) with no sign the provider's entry
+  recognises: at most one probe per key every 10 minutes. If the probe is
+  refused the same way, the Gateway records a note on the key, shown as
+  `refuses, reason unknown`, holding the HTTP status, the provider's code and
+  when it was first seen. Unlike a state, a note sets nothing aside:
+  messages still go through the key and nothing takes its place. A reply
+  through the key, a "Check again" that succeeds, or a new value of the key
+  clears it. Use the status and code to add a sign to the entry;
+- when a message comes in after a state's pause is over: a single probe per
+  key, no matter how many messages arrive. Success clears the state; the same
+  failure doubles the pause; a different failure switches the state to that
+  kind. When a used-up or refused key gets a probe with no reply, or one
+  failing in a way no sign explains, that counts as the same failure. A message holds for this
+  probe only when no model that could serve it is available; otherwise it
+  proceeds immediately. No messages, no probes;
+- on demand, from an administrator's "Check again" (for one model, through
+  each key its row has, or for a noted key) or an operator's
+  `cn models check SETTING`. Success clears the state and the note; failure
+  records nothing. The two share a budget of five checks per minute.
+
+A probe that could not be built (its entry or model is gone) sends nothing
+and changes nothing. Every probe logs one line: outcome, HTTP status and
+provider code, and the setting (or `a company's key`); no key and no provider
+text. The code is the provider's error code, with anything shaped like a key
+removed and cut to 64 characters. Run a single
+Gateway per installation: it keeps the states in memory and sends the probes.
+It re-reads the store when admitting a run, and reloads only if another
+process (`cn models check`) changed it.
 
 For a key that a setting names, the state outlives a restart only while the
 setting's value is unchanged; for a model's own key that no setting names (a
@@ -861,8 +899,10 @@ saved model still served from its file, or a row the policy does not list),
 while that model's key is unchanged. The Gateway stores a keyed digest of the
 value (never the key itself), and at start it drops the state when the value
 differs, is empty, or `HARTMESH_PROVIDER_KEYS_SECRET` is missing. Replacing
-or deleting a company key drops its states, along with those of models it
-stopped serving. Each start and end of a state writes one log line with the
+or deleting a company key drops its states and its note, along with the
+states of models it stopped serving; so does a start that moves a newer value
+saved under Provider keys into a company key. A note of a setting's key ends
+at start when the setting's value differs. Each start and end of a state writes one log line with the
 setting (or `a company's key`), the provider and the kind.
 
 `try_again` in a model list sets, per state, the first wait and the longest one

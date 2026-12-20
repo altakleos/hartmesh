@@ -1266,6 +1266,63 @@ def _run_error_frame(message: str, exc: BaseException) -> dict[str, object]:
     return frame
 
 
+def _row_asked(config: Mapping[str, Any]) -> str | None:
+    """The row a run's message asks for, read where the lead agent reads it; None for the default."""
+    asked = dict(config.get("configurable") or {})
+    context = config.get("context")
+    if isinstance(context, Mapping):
+        asked.update(context)
+    row = asked.get("model_name") or asked.get("model")
+    return row if isinstance(row, str) and row else None
+
+
+async def _checked_before_run(ctx: RunContext, config: Mapping[str, Any]) -> RunContext:
+    """Request overdue model key probes; await one only when the run would otherwise have no model to use.
+
+    A sender exists only inside the Gateway, and only entries whose pause is
+    over get probed, so a run with nothing overdue proceeds without delay.
+    Concurrent runs share one probe per key, and Stop cancels this run's
+    await, never the shared probe.
+
+    Then the run's configuration is laid again over the states held now
+    (``apply_company_keys``): those a check left, and those the admission
+    hook read from another process. An agent instance's configuration, a copy
+    with its own skills, is laid again too and keeps those skills.
+    """
+    from deerflow.config import key_states
+
+    if not key_states.checking():
+        return ctx
+    from deerflow.config.app_config import get_app_config
+    from deerflow.config.company_keys import apply_company_keys
+
+    given = ctx.app_config
+    if key_states.held_states().by_subject:
+        row = _row_asked(config)
+        try:
+            waiting = await asyncio.to_thread(lambda: key_states.before_run(given if given is not None else get_app_config(), row))
+        except Exception:  # noqa: BLE001 - the run goes on with the states held, as with no check due
+            logger.warning("Model key checks before a run could not be asked for; the run goes on with the states held.", exc_info=True)
+            waiting = None
+        if waiting is not None:
+            try:
+                await asyncio.shield(asyncio.wrap_future(waiting))
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - a check that could not be made leaves the states as they were
+                logger.warning("A model key check before a run did not finish; the run goes on with the states held.")
+    if given is None:
+        return ctx
+    from dataclasses import replace
+
+    rebuilt = await asyncio.to_thread(apply_company_keys, given)
+    if ctx.agent_execution is not None and rebuilt is not given:
+        # An agent instance runs on a copy of the Gateway's configuration with
+        # its own skills (``agent_instances.runtime._prepare_client``): keep them.
+        rebuilt = rebuilt.model_copy(update={"skills": given.skills})
+    return replace(ctx, app_config=rebuilt)
+
+
 @run_producer_context
 async def run_agent(bridge: StreamBridge, run_manager: RunManager, record: RunRecord, **kwargs: Any) -> None:
     """Bind the original host lifetime without moving worker orchestration."""
@@ -1958,6 +2015,8 @@ async def _run_agent(
                 await ctx.on_run_admitted(record, config)
             except Exception:
                 logger.warning("Run admission hook failed for %s (non-fatal)", run_id, exc_info=True)
+
+        ctx = await _checked_before_run(ctx, config)
 
         task_id = lead_task_id(run_id)
         if lead_extensions.needs_task_store:

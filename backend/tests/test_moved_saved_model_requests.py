@@ -27,6 +27,7 @@ from deerflow.config import company_keys
 from deerflow.config.company_keys import apply_company_keys
 from deerflow.config.managed_models import ManagedModelStore
 from deerflow.persistence.company_models import CompanyModelEvent, CompanyModelKey, CompanyMovedModel
+from deerflow.persistence.model_key_states import ModelKeyNote, ModelKeyState, ModelKeyStateEvent
 from deerflow.persistence.provider_keys import ProviderKeyEventRow, ProviderKeyRow
 
 SECRET = "m" * 44
@@ -46,7 +47,8 @@ def moved(config, home):
         engine = create_async_engine(f"sqlite+aiosqlite:///{home / 'gateway.db'}")
         try:
             async with engine.begin() as connection:
-                for table in (CompanyModelKey, CompanyModelEvent, CompanyMovedModel, ProviderKeyRow, ProviderKeyEventRow):
+                # The tables a start finds: the move also ends states and notes of a key it reseals.
+                for table in (CompanyModelKey, CompanyModelEvent, CompanyMovedModel, ProviderKeyRow, ProviderKeyEventRow, ModelKeyState, ModelKeyStateEvent, ModelKeyNote):
                     await connection.run_sync(table.__table__.create)
             sessions = async_sessionmaker(engine, expire_on_commit=False)
             assert await move_saved_keys(sessions, config, environ={})

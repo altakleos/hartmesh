@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+from datetime import UTC
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -214,11 +215,11 @@ def _states_report(running, policy):
     the Gateway runs with the stored company keys and states.
     """
     from app.connections.cli import _load_service
-    from app.gateway.provider_keys.key_states import COMPANY, read_states
+    from app.gateway.provider_keys.key_states import COMPANY, NOTE_WORDS, read_notes, read_states
     from deerflow.config.app_config import AppConfig
     from deerflow.config.company_keys import Held, merge
     from deerflow.config.key_states import NO_STATES
-    from deerflow.persistence.model_key_states import ModelKeyState
+    from deerflow.persistence.model_key_states import ModelKeyNote, ModelKeyState
 
     providers = load_providers((running.get("product_pack") or {}).get("path")).providers
     wrapper = company.cipher()
@@ -228,6 +229,8 @@ def _states_report(running, policy):
             # Before this release's first start the tables are not there: no state, nothing moved.
             tables = inspect(session.connection())
             states, unsealed = read_states(session) if tables.has_table(ModelKeyState.__tablename__) else (NO_STATES, frozenset())
+            fields = ("key_kind", "key_ref", "provider", "began_at", "status", "code")
+            notes = [SimpleNamespace(**{name: getattr(row, name) for name in fields}) for row in read_notes(session)] if tables.has_table(ModelKeyNote.__tablename__) else []
             rows = list(session.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence)))
             keys = company._held(rows, wrapper, providers, warn=False) if _company_keys_allowed(policy) else []
             endings = {row.id: row.last_four for row in rows}
@@ -256,6 +259,20 @@ def _states_report(running, policy):
         lines.append(line)
         if state.key.kind == "provider" and state.model is None:
             failing.append(f"{who} is {STATE_WORDS[state.kind]}")
+    for note in notes:
+        # Notes set nothing aside; they give the operator what a new sign would be written from.
+        if note.key_kind == "company":
+            ending = endings.get(note.key_ref)
+            who = COMPANY + (f" ending in {ending}" if ending else "")
+        elif note.key_ref.startswith(ROW_REF):
+            who = f"the key of {note.key_ref.removeprefix(ROW_REF)}"
+        else:
+            who = note.key_ref
+        found = f"HTTP {note.status if note.status is not None else 'none'}, code {note.code or 'none'}"
+        began = note.began_at if note.began_at.tzinfo is not None else note.began_at.replace(tzinfo=UTC)
+        lines.append(f"{who} at {note.provider or 'an unknown model provider'}: {NOTE_WORDS} since {began.isoformat()} ({found})")
+        if note.key_kind == "provider":
+            failing.append(f"{who} {NOTE_WORDS} ({found})")
 
     try:
         config = AppConfig.model_validate(
@@ -284,6 +301,137 @@ def _states_report(running, policy):
     return lines, failing
 
 
+def _company_key_id(setting, provider_id, wrapper):
+    """The id of the company's key saved for *setting* at *provider_id* that ``_company_settings`` reads first."""
+    from app.connections.cli import _load_service
+
+    service = _load_service()
+    try:
+        with service.store.transaction() as session:
+            query = select(CompanyModelKey).where((CompanyModelKey.setting == setting) & (CompanyModelKey.provider == provider_id)).order_by(CompanyModelKey.sequence)
+            for row in session.scalars(query):
+                if company.read_key(row, wrapper) is not None:
+                    return row.id
+    finally:
+        service.close()
+    return None
+
+
+def check_setting(running, policy, setting, keys):
+    """``models check``: probe each key ``models reach`` would use, through the earliest row that key serves.
+
+    *keys* maps each model provider to its key and whether that key is a
+    company key. The probes draw on the per-minute budget the administrators'
+    route uses. On success the key-wide entry, and the entry of the probed
+    model through that key, are closed (``by: operator``); a failure is only
+    reported. The Gateway picks the write up when it admits its next run.
+    The output never contains a key or provider text.
+    """
+    import time
+
+    from app.connections.cli import _load_service
+    from app.gateway.provider_keys import model_checks
+    from app.gateway.provider_keys.key_states import end_note_now, end_now
+    from app.gateway.provider_keys.probe import _ConfigWithOneModel, with_key
+    from deerflow.config.app_config import AppConfig
+    from deerflow.config.key_states import CheckTarget
+    from deerflow.config.model_config import ModelConfig
+
+    wrapper = company.cipher()
+    base = AppConfig.model_validate(
+        {
+            "models": running.get("models") or [],
+            "model_policy": policy,
+            "product_pack": running.get("product_pack"),
+            "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"},
+        }
+    )
+    entries = {entry.get("name"): entry for entry in running.get("models") or []}
+    targets = {}
+    for pid, (key, is_company) in keys.items():
+        row = next((r for r in policy["rows"] if r["setting"] == setting and r["provider"] == pid and r["name"] in entries), None)
+        if row is None:
+            raise CommandFault("no available setting for this list")
+        entry = ModelConfig(**{**with_key(entries[row["name"]], setting, key), "api_key": key})
+        subject = KeyRef("company", _company_key_id(setting, pid, wrapper)) if is_company else KeyRef("provider", setting)
+        if subject.ref is None:
+            raise CommandFault("no available setting for this list")
+        targets[pid] = (CheckTarget(key=subject, model=entry.model, entry=entry.name, row=row["name"], purpose="asked", config=_ConfigWithOneModel(base, entry)), key)
+
+    service = _load_service()
+    try:
+        with service.store.transaction(write=True) as session:
+            for _ in targets:
+                company.reserve_check_now(session, time.time())
+    except company.Conflict:
+        raise CommandFault("too many checks; try again in a minute") from None
+    finally:
+        service.close()
+
+    results, failing = {}, []
+    for pid, (target, key) in targets.items():
+        outcome = asyncio.run(model_checks.send(target, key=key))
+        who = setting if target.key.kind == "provider" else f"{COMPANY_WORDS} for {setting}"
+        ended = []
+        if outcome.works:
+            service = _load_service()
+            try:
+                with service.store.transaction(write=True) as session:
+                    ended = [state for model in (None, target.model) if (state := end_now(session, target.key, model=model, by="operator", at=outcome.at)) is not None]
+                    end_note_now(session, target.key)
+            finally:
+                service.close()
+            said = f"{who} works" + ("; what it was in has ended" if ended else "")
+        else:
+            said = f"checked at {outcome.at.isoformat()}: {who} {_failed_words(outcome, _held_kinds(target))}"
+            failing.append(said)
+        results[pid] = {
+            "said": said,
+            "works": outcome.works,
+            "kind": outcome.kind,
+            "at": outcome.at.isoformat(),
+            "status": outcome.status,
+            "code": outcome.code,
+            "ended": [STATE_WORDS[state.kind] for state in ended],
+        }
+    return {"check": results, "failing": failing}
+
+
+COMPANY_WORDS = "the company's key"
+
+
+def _held_kinds(target):
+    """The kinds held now for the checked key, and for the checked model through it."""
+    from app.connections.cli import _load_service
+    from app.gateway.provider_keys.key_states import read_states
+    from deerflow.persistence.model_key_states import ModelKeyState
+
+    service = _load_service()
+    try:
+        with service.store.transaction() as session:
+            if not inspect(session.connection()).has_table(ModelKeyState.__tablename__):
+                return set()
+            states, _ = read_states(session)
+    finally:
+        service.close()
+    return {state.kind for subject in ((target.key, None), (target.key, target.model)) if (state := states.by_subject.get(subject)) is not None}
+
+
+def _failed_words(outcome, held):
+    """What a failed check found, in an operator's words: "still" only for the kind already held."""
+    from app.gateway.provider_keys import model_checks
+
+    if outcome.kind is not None:
+        words = STATE_WORDS[outcome.kind]
+        return f"is still {words}" if outcome.kind in held else f"is {words}"
+    found = f"HTTP {outcome.status if outcome.status is not None else 'none'}, code {outcome.code or 'none'}"
+    if model_checks.sent_nothing(outcome):
+        return f"could not be checked ({found})"
+    if outcome.refused:
+        return f"was refused, with no reason the model provider's signs give ({found})"
+    return f"did not answer the check ({found})"
+
+
 def inspect_models(options):
     profile = ProfileRenderer.from_environ(os.environ)
     if not profile:
@@ -296,7 +444,7 @@ def inspect_models(options):
     if options.action:
         setting = options.setting
         if not setting or options.check:
-            raise CommandFault("expected models reach SETTING")
+            raise CommandFault(f"expected models {options.action} SETTING")
         # The company's key saved for this setting answers first, as it does for the rows.
         companys = keys.get(setting, {}) if _company_keys_allowed(policy) else {}
         matches = {r["provider"] for r in policy["rows"] if r["setting"] == setting and (r["available"] or r["provider"] in companys)}
@@ -310,6 +458,8 @@ def inspect_models(options):
         keys = {pid: companys.get(pid) or env.get(setting) for pid in matches}
         if not all(keys.values()):
             raise CommandFault("no available setting for this list")
+        if options.action == "check":
+            return check_setting(running, policy, setting, {pid: (keys[pid], pid in companys) for pid in sorted(matches)})
         return {"models": {pid: reach(providers[pid], keys[pid]) for pid in sorted(matches)}}
     if options.setting:
         raise CommandFault("invalid arguments")

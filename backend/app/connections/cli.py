@@ -35,7 +35,7 @@ def _parser():
             verb.add_argument("client_key")
         if command == "models":
             verb.add_argument("--check", type=Path)
-            verb.add_argument("action", nargs="?", choices=["reach"])
+            verb.add_argument("action", nargs="?", choices=["reach", "check"])
             verb.add_argument("setting", nargs="?")
         if command == "pack":
             verb.add_argument("--candidate", type=Path)

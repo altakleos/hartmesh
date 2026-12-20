@@ -19,6 +19,8 @@ from deerflow.persistence.engine import get_session_factory
 
 TEST_WINDOW = 90
 PREFIX = "/api/company-model-keys"
+# Every route whose answers are kept out of caches: these and "Check again" (``model_states``).
+PRIVATE_PREFIXES = (PREFIX, "/api/model-states")
 ERRORS = {
     **MESSAGES,
     "invalid": "Check the key and model selection.",
@@ -40,7 +42,7 @@ class PrivateResponses:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or not scope["path"].startswith(PREFIX):
+        if scope["type"] != "http" or not scope["path"].startswith(PRIVATE_PREFIXES):
             return await self.app(scope, receive, send)
 
         async def private(message):

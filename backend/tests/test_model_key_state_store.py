@@ -343,6 +343,136 @@ def test_a_key_set_again_under_provider_keys_ends_the_states_of_the_value_it_rep
     assert stored(install, ModelKeyStateEvent)[-1].by == "removed"
 
 
+# ── an entry is tied to the key value that actually failed ────────────────────
+
+
+def begin_from(called, subject: KeyRef, kind: str = "at_limit", *, model: str | None = None):
+    """``begin`` as the check calls it: with the configuration the failed call was built from."""
+    return asyncio.run(state_store.begin(get_session_factory(), called, subject, kind, model=model, provider="deepseek"))
+
+
+def test_a_company_key_replaced_after_the_failed_call_gets_no_state(install, at):  # noqa: F811
+    seeded(install, DEEPSEEK_API_KEY=SEED)
+    install.start()
+    one = add_company_key()
+    called = get_app_config()
+    # Between the failed call and its state, an administrator saves another value under the same key.
+    asyncio.run(company.change(get_session_factory(), company_row(install, one), ACTOR, "replaced", key=SAVED))
+
+    assert begin_from(called, KeyRef("company", one)) is None
+    assert held(KeyRef("company", one)) is None and stored(install, ModelKeyState) == []
+    assert f"deepseek-v4~{one}" in line("deepseek-v4")
+    # A call through the value now saved can still lead to a state.
+    assert begin_from(get_app_config(), KeyRef("company", one)) is not None
+
+
+def test_a_company_key_removed_after_the_failed_call_gets_no_state(install, at):  # noqa: F811
+    install.start()
+    one = add_company_key()
+    called = get_app_config()
+    asyncio.run(company.change(get_session_factory(), company_row(install, one), ACTOR, "removed"))
+
+    assert begin_from(called, KeyRef("company", one)) is None
+    assert stored(install, ModelKeyState) == [] and stored(install, ModelKeyStateEvent) == []
+
+
+def test_a_providers_key_set_again_after_the_failed_call_gets_no_state(install, at):  # noqa: F811
+    from deerflow.config.app_config import reset_app_config
+
+    seeded(install, DEEPSEEK_API_KEY=SEED)
+    install.start()
+    called = get_app_config()
+    install.monkeypatch.setenv("DEEPSEEK_API_KEY", REPLACED)
+    reset_app_config()
+
+    assert begin_from(called, DEEPSEEK) is None
+    assert stored(install, ModelKeyState) == []
+
+
+def test_a_setting_key_entry_digests_the_value_that_failed(install, at):  # noqa: F811
+    seeded(install, DEEPSEEK_API_KEY=SEED)
+    install.start()
+    called = get_app_config()
+    # The process environment says otherwise, as after a change the configuration was not read again for.
+    install.monkeypatch.setenv("DEEPSEEK_API_KEY", REPLACED)
+
+    assert begin_from(called, DEEPSEEK) is not None
+    install.monkeypatch.setenv("DEEPSEEK_API_KEY", SEED)
+    restart(install)
+    assert held(DEEPSEEK) is not None
+
+
+def test_an_entry_for_a_deleted_company_key_is_cleared_on_start(install, at):  # noqa: F811
+    from sqlalchemy import text
+
+    install.start()
+    one = add_company_key()
+    begin(KeyRef("company", one))
+    # The row goes without the change that closes its states, as a start's move may delete one.
+    engine = create_engine(f"sqlite:///{install.root / 'gateway.db'}")
+    try:
+        with engine.begin() as connection:
+            connection.execute(text("DELETE FROM company_model_keys WHERE id = :id"), {"id": one})
+    finally:
+        engine.dispose()
+
+    restart(install)
+
+    assert held(KeyRef("company", one)) is None and stored(install, ModelKeyState) == []
+    assert [(event.action, event.by) for event in stored(install, ModelKeyStateEvent)] == [("began", "check"), ("ended", "removed")]
+
+
+@pytest.mark.parametrize("how", ["company keys route", "provider keys"])
+def test_a_replaced_key_is_never_held_beside_the_state_it_ended(install, at, monkeypatch, how):  # noqa: F811
+    """No message can be built between the two with the new value and the old value's state."""
+    from deerflow.config import company_keys
+
+    install.start()
+    if how == "company keys route":
+        subject = KeyRef("company", add_company_key())
+    else:
+        asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))
+        (row,) = [row for row in install.company() if row.setting == "DEEPSEEK_API_KEY"]
+        subject = KeyRef("company", row.id)
+    begin(subject)
+    seen = []
+    real = company_keys.hold
+
+    def hold(keys, providers, *, version):
+        seen.append(held(subject))
+        return real(keys, providers, version=version)
+
+    monkeypatch.setattr(company_keys, "hold", hold)
+    if how == "company keys route":
+        asyncio.run(company.change(get_session_factory(), company_row(install, subject.ref), ACTOR, "replaced", key=SAVED))
+    else:
+        asyncio.run(install.service.put("deepseek", OTHER, **ADMIN))
+
+    assert seen and all(state is None for state in seen)
+
+
+def test_the_first_merge_after_a_state_changes_runs_off_the_event_loop(install, at, monkeypatch):  # noqa: F811
+    import threading
+
+    from deerflow.config import company_keys
+
+    seeded(install, DEEPSEEK_API_KEY=SEED)
+    install.start()
+    get_app_config()
+    threads = []
+    real = company_keys.merge
+
+    def merge(*args, **kwargs):
+        threads.append(threading.current_thread())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(company_keys, "merge", merge)
+    for write in (lambda: begin(DEEPSEEK), lambda: change(DEEPSEEK, "at_limit"), lambda: end(DEEPSEEK)):
+        threads.clear()
+        write()
+        assert threads and threading.main_thread() not in threads
+
+
 # ── the times in force ────────────────────────────────────────────────────────
 
 
@@ -548,3 +678,152 @@ def test_the_digest_is_in_no_route_and_no_log(install, at, caplog):  # noqa: F81
     status = asyncio.run(install.service.status())
     assert digest not in json.dumps(status, default=str)
     assert digest not in caplog.text and SEED not in caplog.text
+
+
+# ── the move at a start ───────────────────────────────────────────────────────
+
+NEWER = "saved-stand-in-key-in-the-product-0009"
+
+
+def test_a_moved_key_resealed_at_a_start_with_a_newer_saved_value_ends_its_state(install, at):  # noqa: F811
+    install.save_key("deepseek", SAVED)
+    install.start()
+    (moved,) = install.company()
+    subject = KeyRef("company", moved.id)
+    begin(subject)
+    assert held(subject) is not None
+    # A Gateway still on the earlier release saves another value under Provider keys.
+    install.stop()
+    asyncio.run(install.earlier().put("deepseek", NEWER, actor_id="admin-2", actor_email="second@example.com"))
+
+    restart(install)
+
+    (after,) = install.company()
+    assert after.id == moved.id and company.read_key(after, company.cipher()).key == NEWER
+    assert held(subject) is None and stored(install, ModelKeyState) == []
+    assert [(event.action, event.by) for event in stored(install, ModelKeyStateEvent)] == [("began", "check"), ("ended", "replaced")]
+
+
+def _two_saved_models_on_one_key(install):  # noqa: F811
+    """Two models an earlier release saved with one key, moved at a start onto one company key; a state for each model."""
+    install.save_model(name="alpha", provider="openai-compatible", model="example-chat", base_url=OWN_ADDRESS, api_key=SAVED)
+    install.save_model(name="beta", provider="openai-compatible", model="example-reasoner", base_url=OWN_ADDRESS, api_key=SAVED)
+    install.start()
+    (moved,) = install.company()
+    subject = KeyRef("company", moved.id)
+    begin(subject, "not_answering", model="example-chat", provider="openai-compatible")
+    begin(subject, "not_answering", model="example-reasoner", provider="openai-compatible")
+    return moved, subject
+
+
+def test_a_start_that_moves_a_model_off_its_key_ends_that_models_state_alone(install, at):  # noqa: F811
+    moved, subject = _two_saved_models_on_one_key(install)
+    # The earlier release saves beta again, now with another key.
+    install.stop()
+    install.save_model(name="beta", provider="openai-compatible", model="example-reasoner", base_url=OWN_ADDRESS, api_key=OTHER)
+
+    restart(install)
+
+    by_id = {key.id: [model["name"] for model in key.models] for key in install.company()}
+    assert by_id[moved.id] == ["alpha"] and sorted(by_id.values()) == [["alpha"], ["beta"]]
+    assert held(subject, "example-reasoner") is None
+    assert held(subject, "example-chat") is not None
+    assert [(row.model, row.action, row.by) for row in stored(install, ModelKeyStateEvent) if row.action != "began"] == [("example-reasoner", "ended", "removed")]
+
+
+def test_a_start_that_moves_nothing_off_a_key_leaves_its_models_states(install, at):  # noqa: F811
+    moved, subject = _two_saved_models_on_one_key(install)
+    install.stop()
+    # A third model saved with the same key joins it at the next start.
+    install.save_model(name="gamma", provider="openai-compatible", model="example-coder", base_url=OWN_ADDRESS, api_key=SAVED)
+
+    restart(install)
+
+    ((key_id, names),) = [(key.id, sorted(model["name"] for model in key.models)) for key in install.company()]
+    assert (key_id, names) == (moved.id, ["alpha", "beta", "gamma"])
+    assert held(subject, "example-chat") is not None and held(subject, "example-reasoner") is not None
+    assert [row.action for row in stored(install, ModelKeyStateEvent)] == ["began", "began"]
+
+
+# ── notes: a key refusing for no known reason ─────────────────────────────────
+
+
+def note(subject: KeyRef, *, status: int = 403, code: str = "forbidden_here") -> bool:
+    return asyncio.run(state_store.note(get_session_factory(), get_app_config(), subject, model="deepseek-v4-flash", provider="deepseek", status=status, code=code))
+
+
+def test_a_note_is_no_state_and_survives_a_restart_while_its_key_keeps_its_value(install, at):  # noqa: F811
+    from deerflow.persistence.model_key_states import ModelKeyNote
+
+    seeded(install, DEEPSEEK_API_KEY=SEED, OPENAI_API_KEY=OPENAI_SEED)
+    install.start()
+    lined = line(next(row.name for row in get_app_config().rows() if row.name != "deepseek-v4"))
+    assert "deepseek-v4" in lined
+
+    assert note(DEEPSEEK) is True
+    # Noted once: a second note of the key keeps the first.
+    assert note(DEEPSEEK, status=401) is False
+    assert key_states.noted() == {DEEPSEEK} and key_states.held_states().by_subject == {}
+    assert line(next(row.name for row in get_app_config().rows() if row.name != "deepseek-v4")) == lined
+    restart(install)
+    assert key_states.noted() == {DEEPSEEK}
+    ((status, code, digest),) = [(row.status, row.code, row.key_digest) for row in stored(install, ModelKeyNote)]
+    assert (status, code) == (403, "forbidden_here") and digest and SEED not in digest
+
+    seeded(install, DEEPSEEK_API_KEY=REPLACED, OPENAI_API_KEY=OPENAI_SEED)
+    restart(install)
+    assert key_states.noted() == frozenset() and stored(install, ModelKeyNote) == []
+
+
+def test_replacing_or_removing_a_company_key_ends_its_note(install, at):  # noqa: F811
+    from deerflow.persistence.model_key_states import ModelKeyNote
+
+    seeded(install, DEEPSEEK_API_KEY=SEED)
+    install.start()
+    one = add_company_key()
+    assert note(KeyRef("company", one)) is True
+
+    asyncio.run(company.change(get_session_factory(), company_row(install, one), ACTOR, "replaced", key=SAVED))
+    assert key_states.noted() == frozenset() and stored(install, ModelKeyNote) == []
+
+    assert note(KeyRef("company", one)) is True
+    asyncio.run(company.change(get_session_factory(), company_row(install, one), ACTOR, "removed"))
+    assert key_states.noted() == frozenset() and stored(install, ModelKeyNote) == []
+
+
+def test_cn_models_shows_a_note_with_its_status_and_code_and_exits_1_for_a_setting_key(install, at, cn):  # noqa: F811
+    seeded(install, DEEPSEEK_API_KEY=SEED)
+    install.start()
+    one = add_company_key()
+    assert note(KeyRef("company", one), status=401, code="key_off")
+    code, report = cn()
+    # A company's key noted: shown, and no failure while a row answers.
+    assert code == 0
+    (shown,) = report["states"]
+    assert "refuses, reason unknown" in shown and "HTTP 401" in shown and "key_off" in shown and NOW.isoformat() in shown and OTHER not in shown
+
+    assert note(DEEPSEEK)
+    code, report = cn()
+    assert code == 1 and report["returncode"] == 1
+    assert any(entry.startswith("DEEPSEEK_API_KEY") and "refuses, reason unknown" in entry and "HTTP 403" in entry and "forbidden_here" in entry for entry in report["states"])
+    assert any("DEEPSEEK_API_KEY" in reason and "refuses, reason unknown" in reason for reason in report["failing"])
+    assert SEED not in json.dumps(report)
+
+
+def test_0071_adds_the_notes_table_and_downgrade_drops_it(template):
+    db = template.blank()
+    db.upgrade("0070_model_key_states")
+    before = db.contents()
+
+    db.upgrade("0071_model_key_notes")
+    assert db.rows("model_key_notes") == []
+    db.write("INSERT INTO model_key_notes (id, key_kind, key_ref, key_digest, model, provider, began_at, status, code) VALUES ('one', 'provider', 'DEEPSEEK_API_KEY', NULL, 'm', 'deepseek', CURRENT_TIMESTAMP, 403, 'x')")
+    with pytest.raises(IntegrityError):
+        # One note for a key.
+        db.write("INSERT INTO model_key_notes (id, key_kind, key_ref, key_digest, model, provider, began_at, status, code) VALUES ('two', 'provider', 'DEEPSEEK_API_KEY', NULL, 'm', 'deepseek', CURRENT_TIMESTAMP, 401, 'y')")
+    command.stamp(db.config, "0070_model_key_states")
+    db.upgrade("0071_model_key_notes")
+    assert len(db.rows("model_key_notes")) == 1
+
+    db.downgrade("0070_model_key_states")
+    assert db.contents() == before

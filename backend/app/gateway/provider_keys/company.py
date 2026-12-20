@@ -91,6 +91,17 @@ async def reserve_check(sessions, now):
         db.add(CompanyModelCheck(started=now))
 
 
+def reserve_check_now(session, now):
+    """``reserve_check`` through a synchronous session in another process (``cn models check``), inside its transaction."""
+    from app.gateway.provider_keys.key_states import _lock_now
+
+    _lock_now(session, "company_model_keys", "version")
+    session.execute(delete(CompanyModelCheck).where(CompanyModelCheck.started <= now - 60))
+    if session.scalar(select(func.count()).select_from(CompanyModelCheck)) >= 5:
+        raise Conflict("busy")
+    session.add(CompanyModelCheck(started=now))
+
+
 async def keys(sessions):
     async with reader_session(sessions) as db:
         return list(await db.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence)))
@@ -338,10 +349,11 @@ async def change(sessions, original, actor, action, *, key=None, models=None, fi
         # the next message uses what is now stored, a run under way keeps its own.
         held = _held(await db.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence)), wrapper, providers)
         # In this transaction: close the states of a replaced or deleted key, and of models the keys stopped serving.
-        ended, states = await key_states.end_for_company_keys(db, before, held, providers, config)
+        ended, states, notes = await key_states.end_for_company_keys(db, before, held, providers, config)
         changed = row.id
+    # The states first: no message is built with a new value and a state the old value left.
+    key_states.settle_company_change(ended, states, notes)
     company_keys.hold(held, providers, version=event.sequence)
-    key_states.settle_company_change(ended, states)
     await warm()
     return changed
 

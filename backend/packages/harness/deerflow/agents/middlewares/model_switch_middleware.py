@@ -63,7 +63,10 @@ from langgraph.errors import GraphBubbleUp
 
 from deerflow.agents.middlewares.llm_error_handling_middleware import LLMErrorHandlingMiddleware, _extract_retry_after_ms, _extract_status_code
 from deerflow.agents.middlewares.model_response import last_ai_message
+from deerflow.config import key_states
 from deerflow.config.app_config import AppConfig
+from deerflow.config.company_keys import KeyRef
+from deerflow.config.key_states import STATE_OF_CLASS, CheckTarget
 from deerflow.models.call_failures import (
     CALLED_PROVIDER,
     CLASSES,
@@ -81,7 +84,7 @@ from deerflow.models.call_failures import (
     provider_named,
     public_class,
     read_failure,
-    refused_by_status,
+    refused_without_sign,
     row_facts,
     row_provider,
     secrets_of,
@@ -148,9 +151,9 @@ class _Line:
 _LINE: ContextVar[_Line | None] = ContextVar("model_switch_line", default=None)
 # The places whose call returned in the call in progress (position, entry), the last one the answer given.
 _ANSWERED: ContextVar[list[tuple[int | None, str | None]] | None] = ContextVar("model_switch_answered", default=None)
-# The place whose call failed last in the call in progress, and its row, taken once by ``_activate_next_fallback``:
-# DeerFlow also moves past stand-ins whose circuit is open, which were never called.
-_LAST_FAILED: ContextVar[list[tuple[_Place, str]] | None] = ContextVar("model_switch_last_failed", default=None)
+# The place whose call failed last in the call in progress, its row and its entry, taken once by
+# ``_activate_next_fallback``: DeerFlow also moves past stand-ins whose circuit is open, which were never called.
+_LAST_FAILED: ContextVar[list[tuple[_Place, str, str]] | None] = ContextVar("model_switch_last_failed", default=None)
 # What the call in progress found, for a run with no run id and a context that cannot hold it.
 _CALL_FINDINGS: ContextVar[RunFindings | None] = ContextVar("model_switch_call_findings", default=None)
 # Sync calls cut off whose threads still run; guarded by ``_CUT_LOCK``.
@@ -319,10 +322,9 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
             return False, failure.sign
         if failure.status in REJECTED_STATUSES:
             return False, "rejected_request" if exc.asked else _REJECTED_BY_STAND_IN
-        retriable, reason = exc.deerflow
-        if not retriable and (reason in {"auth", "quota"} or refused_by_status(failure, reason)):
+        if refused_without_sign(failure, exc.deerflow):
             return False, _REFUSED_NO_SIGN
-        return retriable, reason
+        return exc.deerflow
 
     def _max_attempts_for(self, exc: BaseException, reason: str = "transient") -> int:
         if isinstance(exc, ModelCallFailed):
@@ -349,6 +351,8 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
         failed = holder.pop() if holder else None
         if failed is not None and reason in _NOT_ANSWERED:
             findings.gave_up(failed[0].address, failed[1])
+            # DeerFlow stopped retrying this model: a probe settles whether other runs should skip it too.
+            self._switch_confirm(failed[0], failed[2], failed[1], "not_answering")
         for fallback in self.fallback_models:
             name = getattr(fallback, "name", None)
             if isinstance(name, str) and name not in state.tried and self._switch_ruled_out(findings, name) is not None:
@@ -413,9 +417,15 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
         place = self._switch_places.get(entry) if entry else None
         if place is not None:
             self._switch_record(findings, place, failure)
+            if (kind := _state_signed(failure)) is not None:
+                # This run moves on immediately; a probe settles whether other runs should skip the key too.
+                self._switch_confirm(place, entry, row, kind)
+            elif refused_without_sign(failure, deerflow):
+                # The message ends here; a probe tells a refusal of the key from one of this message.
+                self._switch_confirm(place, entry, row, None)
         holder = _LAST_FAILED.get()
         if holder is not None:
-            holder[:] = [(place, row)] if place is not None and row is not None else []
+            holder[:] = [(place, row, entry)] if place is not None and row is not None and entry is not None else []
         if self._switch_same_row(position, entry):
             findings.left(row, public_class(failure, deerflow))
         if asked:
@@ -608,6 +618,25 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
             stand_in_left=self._switch_left(findings, position),
         )
 
+    def _switch_confirm(self, place: _Place, entry: str, row: str | None, kind: str | None) -> None:
+        """Request a probe of *place* without awaiting it; a *kind* entry opens only on an identical failure.
+
+        With *kind* None the failure was a refusal no sign explains: the probe
+        can only note the key (``UNSIGNED_CHECK_EVERY`` apart per key). Nothing
+        is requested when no sender is installed, for an entry the merge never
+        named (its key has no reference to store), or when the held entries
+        already keep that key and model from calls for *kind*.
+        """
+        if not key_states.checking() or not isinstance(place.key, KeyRef):
+            return
+        if kind is None:
+            key_states.request_check(CheckTarget(key=place.key, model=place.model, entry=entry, row=row or entry, purpose="unsigned", config=self._switch_app_config))
+            return
+        held = key_states.blocking(key_states.held_states(), place.key, place.model)
+        if held is not None and held.kind == kind:
+            return
+        key_states.request_check(CheckTarget(key=place.key, model=place.model, entry=entry, row=row or entry, purpose="confirm", kind=kind, config=self._switch_app_config))
+
     def _switch_ruled_out(self, findings: RunFindings, entry: str | None) -> str | None:
         place = self._switch_places.get(entry) if entry else None
         return findings.ruled_out(place.key, place.model) if place is not None else None
@@ -637,9 +666,14 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
 
     def _switch_answered(self, request: ModelRequest) -> None:
         """Note the place whose call returned, for the event after DeerFlow's loop."""
+        called = self._switch_called(request)
         answered = _ANSWERED.get()
         if answered is not None:
-            answered.append(self._switch_called(request))
+            answered.append(called)
+        place = self._switch_places.get(called[1]) if called[1] else None
+        if place is not None and isinstance(place.key, KeyRef):
+            # A key noted as refusing for no known reason answered: its note ends.
+            key_states.answered(place.key)
 
     def _switch_watched(self, request: ModelRequest, *, async_api: bool) -> bool:
         """Whether the call must send its first piece within the limit.
@@ -706,6 +740,20 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
             "reason": self._switch_findings(request).reason_left(self._switch_row(asked)[2]) or "did_not_answer",
             "message_id": message.id,
         }
+
+
+def _state_signed(failure: Failure) -> str | None:
+    """Which entry a signed failure would open, should a probe confirm it.
+
+    Quota and key-rejection signs map to key-wide kinds; a withdrawn-model
+    sign maps to a per-model kind. Quota or rejection signed against a single
+    model maps to nothing, since those kinds only exist key-wide.
+    """
+    if failure.sign in ("limit_reached", "key_refused"):
+        return None if failure.of == "model" else STATE_OF_CLASS[failure.sign]
+    if failure.sign == "no_longer_offered":
+        return "gone"
+    return None
 
 
 def _place_of(app_config: Any, name: str) -> _Place:

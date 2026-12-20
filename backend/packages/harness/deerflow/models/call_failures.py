@@ -173,6 +173,19 @@ def refused_by_status(failure: Failure, reason: str) -> bool:
     return reason == "generic" and failure.status is not None and 400 <= failure.status < 500 and failure.status not in RETRIED_4XX
 
 
+def refused_without_sign(failure: Failure, reading: tuple[bool, str]) -> bool:
+    """Whether a failed call refused the key and no sign of the provider's says why.
+
+    *reading* is DeerFlow's ``(retriable, reason)``. A signed failure and a
+    rejected request (400, 413, 422) are never such a refusal. The model
+    handler ends a message on it, and the probe reads its own failure by it.
+    """
+    if failure.sign is not None or failure.status in REJECTED_STATUSES:
+        return False
+    retriable, reason = reading
+    return not retriable and (reason in {"auth", "quota"} or refused_by_status(failure, reason))
+
+
 def read_failure(exc: BaseException, provider: Provider | None, *, secrets: Iterable[str] = ()) -> Failure:
     """Read *exc* once: matched against *provider*'s signs when there is an entry, else by the general rules."""
     from deerflow.config.model_provider_catalog import classify
