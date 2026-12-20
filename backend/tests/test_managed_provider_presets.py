@@ -341,7 +341,8 @@ def test_generated_name_collision_with_yaml_is_retried(store, monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("provider", ["openai", "stepfun"])
-async def test_preset_api_save_refresh_yaml_conflict_and_disable(store, tmp_path, monkeypatch, provider):
+async def test_preset_saved_by_an_earlier_release_refresh_yaml_and_disable(store, tmp_path, monkeypatch, provider):
+    """A preset model an earlier release saved answers until the move; the route refuses every save."""
     from unittest.mock import AsyncMock
 
     from app.gateway.routers import models as models_router
@@ -366,11 +367,11 @@ async def test_preset_api_save_refresh_yaml_conflict_and_disable(store, tmp_path
     snapshot = get_app_config()
     try:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-            create = await client.put("/api/managed-models", json={"config": {"provider": provider, "model": "org/新 模型", "api_key": "private-test-key"}})
-            assert create.status_code == 200
-            saved = create.json()
+            refused = await client.put("/api/managed-models", json={"config": {"provider": provider, "model": "org/新 模型", "api_key": "private-test-key"}})
+            assert (refused.status_code, refused.json()["detail"]["code"]) == (409, "saved_models_moved")
+            assert not store.path.exists()
+            saved = (await asyncio.to_thread(store.save, ManagedModel(provider=provider, model="org/新 模型", api_key="private-test-key"), expected_revision=None)).public()
             assert saved["enabled"] and saved["has_api_key"]
-            assert "private-test-key" not in create.text
             listing = await client.get("/api/models")
             assert [item["name"] for item in listing.json()["models"]] == ["operator", saved["name"]]
             assert "private-test-key" not in listing.text and "yaml-test-key" not in listing.text
@@ -379,18 +380,13 @@ async def test_preset_api_save_refresh_yaml_conflict_and_disable(store, tmp_path
             assert len(snapshot.models) == 1
             assert len(next_snapshot.models) == 2
             edit = {"config": {"name": saved["name"], "provider": provider, "model": "new-model"}, "expected_revision": saved["revision"]}
-            changed = await client.put("/api/managed-models", json=edit)
-            assert changed.status_code == 200
-            assert changed.json()["name"] == saved["name"]
+            assert (await client.put("/api/managed-models", json=edit)).status_code == 409
+            assert get_app_config().models[1].model == "org/新 模型"
+            changed = await asyncio.to_thread(store.save, ManagedModel(name=saved["name"], provider=provider, model="new-model"), expected_revision=saved["revision"])
             assert get_app_config().models[1].model == "new-model"
             assert next_snapshot.models[1].model == "org/新 模型"
-            assert (await client.put("/api/managed-models", json=edit)).status_code == 409
-            edit["expected_revision"] = changed.json()["revision"]
-            edit["config"]["enabled"] = False
-            assert (await client.put("/api/managed-models", json=edit)).status_code == 200
+            await asyncio.to_thread(store.save, ManagedModel(name=saved["name"], provider=provider, model="new-model", enabled=False), expected_revision=changed.revision)
             assert len((await client.get("/api/models")).json()["models"]) == 1
-            conflict = await client.put("/api/managed-models", json={"config": {"name": "operator", "provider": "openai", "model": "x", "api_key": "test"}})
-            assert conflict.status_code == 409
         assert path.read_text(encoding="utf-8") == original
     finally:
         reset_app_config()

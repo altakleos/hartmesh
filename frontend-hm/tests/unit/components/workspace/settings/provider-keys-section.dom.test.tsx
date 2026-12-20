@@ -332,6 +332,30 @@ describe("the Provider keys section", () => {
     expect(screen.queryByText(/OPENAI_API_KEY would not render/)).toBeNull();
   });
 
+  it.each([
+    {
+      code: "duplicate",
+      message: "another setting already uses this key for that model provider",
+      text: () => copy.refusalDuplicate,
+    },
+    {
+      code: "unknown_provider",
+      message:
+        "this key was not moved to the company's keys; it can be removed here, not changed",
+      text: () => copy.refusalUnknownProvider,
+    },
+  ])(
+    "says in the administrator's words why a $code key was refused",
+    async ({ code, message, text }) => {
+      installGateway(MANAGED, { status: 409, code, message });
+      const { container } = renderPage();
+      await submitAnthropicKey();
+      expect(await screen.findByText(text())).toBeTruthy();
+      expect(screen.queryByText(message)).toBeNull();
+      expect(container.textContent).not.toContain(KEY);
+    },
+  );
+
   it("says why keys cannot be set, that a saved key is intact, and still lets one be removed", async () => {
     installGateway({
       available: true,
@@ -362,6 +386,28 @@ describe("the Provider keys section", () => {
     expect(openai.textContent).toContain(copy.unreadableHintHostSetting);
     expect(openai.textContent).not.toContain(copy.unreadableHint);
     expect(screen.queryByRole("button", { name: copy.set })).toBeNull();
+  });
+
+  it("says the workspace's own key answers while a saved key cannot be read", async () => {
+    installGateway({
+      available: true,
+      refusal: null,
+      wrapping_key: "set",
+      providers: [
+        provider(
+          "openai",
+          "OPENAI_API_KEY",
+          "models",
+          "environment",
+          "unreadable",
+        ),
+      ],
+    });
+    renderPage();
+    const openai = await screen.findByTestId("provider-key-openai");
+    expect(openai.textContent).toContain(copy.unreadable);
+    expect(openai.textContent).not.toContain(copy.unreadableHint);
+    expect(openai.textContent).toContain(copy.unreadableHintEnvironment);
   });
 
   it("offers nothing to change where the host chooses the models", async () => {

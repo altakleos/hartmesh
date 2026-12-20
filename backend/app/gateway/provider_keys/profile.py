@@ -78,6 +78,17 @@ class ProfileRenderer:
                 return fragment.models[0]
         return None
 
+    def model_providers(self, variable: str) -> tuple[str, ...]:
+        """The model providers the catalog's file for *variable* names, in the order of its models."""
+        found: list[str] = []
+        for fragment in self._catalog:
+            if fragment.env == variable:
+                for model in fragment.models or ():
+                    provider = model.get("model_provider")
+                    if isinstance(provider, str) and provider not in found:
+                        found.append(provider)
+        return tuple(found)
+
     def operator_models_file(self, environ: Mapping[str, str]) -> str | None:
         """The operator model file the environment names, if any."""
         return environ.get(self._renderer.MODELS_ENV, "").strip() or None

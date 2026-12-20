@@ -973,6 +973,17 @@ fences, including unclosed fences, in complete and streamed replies.
    For older runs without a per-model usage breakdown, Console attributes the
    recorded total and input token counts to the run's model.
 
+   Models are no longer saved this way: at its first start with the wrapping
+   secret the Gateway moves each saved model into the company's keys, with its
+   name, its place and its request. A model whose provider the catalogue no
+   longer describes, or that this release cannot build, stays in the
+   saved-models file, and a disabled preset model saved with no key is dropped. All of
+   them wait in the file while a key saved under Provider keys, or a company
+   key, decrypts under neither secret. The saved-models API answers 409 to every save, edit
+   and import; models are now added under the company's keys. What follows
+   describes how an earlier release saved them
+   ([the move](deploy/compose/README.md#keys-and-models-an-earlier-release-saved)).
+
    Administrators can open **Settings → Models** to select a provider and enter
    only its **API Key** and **model ID**. Endpoints, authentication and adapters are
    backend presets for OpenAI, Anthropic, DeepSeek, Alibaba Cloud Bailian/Qwen,
@@ -2340,6 +2351,11 @@ Prepare the wrapping secret before upgrading. The operator command also
 shows which company keys are present. A company key answers for the models
 chosen from it: a model already in the list is still listed once and is asked
 through its keys in turn, and any other model is added after the list.
+At the first start with the wrapping secret, the model keys saved under
+Provider keys and the saved models (`/api/managed-models`)
+[move into the store](deploy/compose/README.md#keys-and-models-an-earlier-release-saved);
+search keys stay where they are. Back up the data disk before upgrading: a
+downgrade restores that backup.
 
 Operators can inspect [model provider descriptions](deploy/compose/README.md#model-provider-catalogue) with `cn pack`. Adding a description does not change which models answer.
 

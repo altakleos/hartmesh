@@ -62,14 +62,19 @@ class ProviderKeyRepository:
             await session.commit()
         return action
 
-    async def remove(self, variable: str, *, actor_id: str, actor_email: str | None) -> bool:
-        """Delete the stored key; False, and no record, when there was none."""
+    async def remove(self, variable: str, *, actor_id: str, actor_email: str | None, record: bool = True) -> bool:
+        """Delete the stored key; False, and no record, when there was none.
+
+        *record* False leaves the removal out of these events, for one another
+        store has already recorded.
+        """
         async with self._sf() as session:
             result = await session.execute(delete(ProviderKeyRow).where(ProviderKeyRow.variable == variable))
             if not result.rowcount:
                 await session.rollback()
                 return False
-            session.add(ProviderKeyEventRow(event_id=str(uuid.uuid4()), variable=variable, action="removed", actor_id=actor_id, actor_email=actor_email, occurred_at=datetime.now(UTC)))
+            if record:
+                session.add(ProviderKeyEventRow(event_id=str(uuid.uuid4()), variable=variable, action="removed", actor_id=actor_id, actor_email=actor_email, occurred_at=datetime.now(UTC)))
             await session.commit()
         return True
 

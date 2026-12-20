@@ -1,4 +1,10 @@
-"""Admin-only shared model management. Credentials never leave the server."""
+"""Admin-only saved models, from before they became models of the company's keys.
+
+The Gateway moves saved models into the company's key store when it starts;
+these routes still list them and test or discover a connection. PUT and
+import answer 409 ``saved_models_moved``, with or without the wrapping secret.
+Credentials never leave the server.
+"""
 
 import asyncio
 import logging
@@ -11,7 +17,6 @@ from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 from app.gateway.deps import require_admin_user
-from app.gateway.persistent_writes import run_drained_write
 from deerflow.community.endpoint_policy import address_problem, tenant_written
 from deerflow.config.app_config import AppConfig, get_app_config
 from deerflow.config.managed_model_providers import PROVIDERS, get_managed_model_provider
@@ -39,6 +44,13 @@ class RedactedModelRoute(APIRoute):
 
 router = APIRouter(prefix="/api/managed-models", tags=["models"], route_class=RedactedModelRoute)
 _ADMIN = "Admin privileges are required to manage shared models."
+# Nothing writes this store. True with or without the secret: without it the
+# file still serves its models, and adding company keys waits for the secret.
+MOVED = {"code": "saved_models_moved", "message": "Models are no longer saved here; they are added to the company's model keys."}
+
+
+def _refuse_write() -> None:
+    raise HTTPException(409, MOVED)
 
 
 class SaveModelRequest(BaseModel):
@@ -91,45 +103,11 @@ def _require_allowed_endpoint(profile: ManagedModel) -> None:
         raise HTTPException(422, {"code": "endpoint_not_public", "message": "Custom model endpoints on this deployment must use a public HTTP(S) address."})
 
 
-def _save(body: SaveModelRequest):
-    # Only a switched-on model is ever used, and an earlier one must stay
-    # possible to switch off without first finding it another address.
-    if body.config.enabled:
-        _require_allowed_endpoint(body.config)
-    config = get_app_config()
-    if any(item.name == body.config.name and item.name not in config._managed_model_names for item in config.models):
-        raise HTTPException(409, "This model name is reserved by config.yaml")
-    reserved_names = {item.name for item in config.models if item.name not in config._managed_model_names}
-    try:
-        return ManagedModelStore().save(body.config, expected_revision=body.expected_revision, reserved_names=reserved_names).public()
-    except ManagedModelInputError as exc:
-        raise HTTPException(422, {"code": "model_key_or_capabilities", "message": str(exc)}) from None
-    except FileExistsError:
-        raise HTTPException(409, "Model changed or already exists; reload before saving") from None
-    except FileNotFoundError:
-        raise HTTPException(404, "Model no longer exists") from None
-    except (ValueError, OSError):
-        raise HTTPException(503, "Managed model storage is unavailable") from None
-
-
-def _save_with_failure_logging(body: SaveModelRequest):
-    """Record save failures before a cancelled caller consumes the worker result."""
-    try:
-        return _save(body)
-    except HTTPException as exc:
-        if exc.status_code >= 500:
-            logger.error("Managed model save failed (HTTP %d)", exc.status_code)
-        raise
-    except Exception as exc:
-        # Storage exceptions can contain credentials; retain only the type.
-        logger.error("Managed model save failed (%s)", type(exc).__name__)
-        raise
-
-
 @router.put("")
 async def save_model(request: Request, body: SaveModelRequest):
+    """Refused: a model is brought in with one of the company's keys now."""
     await require_admin_user(request, detail=_ADMIN)
-    return await run_drained_write("Save managed model", _save_with_failure_logging, (HTTPException,), body)
+    _refuse_write()
 
 
 def _probe_config(body: SaveModelRequest):
@@ -247,10 +225,6 @@ def _same_connection(left: ManagedModel, right: ManagedModel) -> bool:
     return (left.provider, left.base_url, left.api_key) == (right.provider, right.base_url, right.api_key)
 
 
-def _existing_import(profile: ManagedModel) -> ManagedModel | None:
-    return next((item for item in ManagedModelStore().list() if item.model == profile.model and _same_connection(item, profile)), None)
-
-
 @router.post("/discover")
 async def discover_models(request: Request, body: ModelConnection):
     from app.gateway.model_discovery import DiscoveryError, fetch_model_catalog
@@ -268,29 +242,8 @@ async def discover_models(request: Request, body: ModelConnection):
         raise HTTPException(503, "Managed model storage is unavailable") from None
 
 
-def _save_import(profile: ManagedModel, connection: ModelConnection):
-    config = get_app_config()
-    reserved = {item.name for item in config.models if item.name not in config._managed_model_names}
-    source = (connection.saved_model_name, connection.expected_revision) if connection.saved_model_name and connection.expected_revision else None
-    try:
-        return ManagedModelStore().save(profile, expected_revision=None, reserved_names=reserved, deduplicate=True, expected_source=source).public()
-    except FileExistsError:
-        raise HTTPException(409, "Connection changed; reload before importing") from None
-
-
 @router.post("/import")
 async def import_model(request: Request, body: ImportModelRequest):
-    """One bounded, retry-safe item. The UI sequences items and reports partial success."""
+    """Refused: a model is brought in with one of the company's keys now."""
     await require_admin_user(request, detail=_ADMIN)
-    try:
-        profile = await asyncio.to_thread(_connection_profile, body.connection, body.model)
-        existing = await asyncio.to_thread(_existing_import, profile)
-        if existing:
-            return {"status": "existing", "model": existing.public()}
-        probe = await test_model(request, SaveModelRequest(config=profile))
-        if not probe["ok"]:
-            return {"status": "failed", "message": probe["message"]}
-        saved = await run_drained_write("Import managed model", _save_import, (HTTPException,), profile, body.connection)
-        return {"status": "saved", "model": saved}
-    except (OSError, ValueError):
-        raise HTTPException(503, "Managed model storage is unavailable") from None
+    _refuse_write()

@@ -11,6 +11,7 @@ import os
 import re
 import tempfile
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
@@ -236,10 +237,34 @@ class ManagedModelStore:
                     raise ManagedModelInputError("Invalid model capability overrides") from None
             saved = config.model_copy(update={"api_key": secret, "display_name": display_name, "revision": uuid4().hex})
             records = [saved if item.name == saved.name else item for item in records] if previous else [*records, saved]
-            payload = [{**item.model_dump(exclude={"api_key"}), "api_key": item.api_key.get_secret_value() if item.api_key else None} for item in records]
             cipher = self._cipher(create=True)
-            self._write(self.path, cipher.encrypt(json.dumps(payload).encode("utf-8")))
+            self._write(self.path, cipher.encrypt(self._encode(records)))
             return saved
+
+    def drop(self, taken: set[tuple[str, str | None]], *, remove: Callable[[Path], None]) -> bool:
+        """Take the models *taken* (by name and revision) out; True once ``path`` and ``key_path`` are both gone.
+
+        Under the locks ``save`` takes, so a model another process saves or
+        edits meanwhile stays. ``path`` is removed, with *remove*, only when
+        nothing is left in it, and ``key_path`` only once ``path`` is gone.
+        """
+        with _lock, extensions_config_file_lock(self.path):
+            records = self.list()
+            kept = [item for item in records if (item.name, item.revision) not in taken]
+            if kept:
+                if len(kept) < len(records):
+                    self._write(self.path, self._cipher().encrypt(self._encode(kept)))
+                return False
+            remove(self.path)
+            if self.path.exists():
+                return False
+            remove(self.key_path)
+            return not self.key_path.exists()
+
+    @staticmethod
+    def _encode(records: list[ManagedModel]) -> bytes:
+        payload = [{**item.model_dump(exclude={"api_key"}), "api_key": item.api_key.get_secret_value() if item.api_key else None} for item in records]
+        return json.dumps(payload).encode("utf-8")
 
     @staticmethod
     def _write(path: Path, content: bytes) -> None:
@@ -260,17 +285,25 @@ class ManagedModelStore:
 
 
 def merge_managed_models(config: AppConfig) -> AppConfig:
-    """Return a fresh effective snapshot on changes; never mutate an active run."""
+    """Return a fresh effective snapshot on changes; never mutate an active run.
+
+    A saved model the company's store records as moved (``company_keys.moved``)
+    is served from there, so a file that could not be removed after the move
+    adds none of them.
+    """
     global _cache
+    from deerflow.config.company_keys import moved as moved_models
+
     store = ManagedModelStore()
-    signature = (str(store.path), get_config_signature(store.path), get_config_signature(store.key_path))
+    moved = moved_models()
+    signature = (str(store.path), get_config_signature(store.path), get_config_signature(store.key_path), moved)
     if signature[1] is None:
         return config
     with _lock:
         if _cache is not None and _cache[0] is config and _cache[1] == signature:
             return _cache[2]
         yaml_names = {item.name for item in config.models}
-        managed = [item.runtime_config() for item in store.list() if item.enabled and item.name not in yaml_names]
+        managed = [item.runtime_config() for item in store.list() if item.enabled and item.name not in yaml_names and (item.name, item.revision) not in moved]
         result = config.model_copy(update={"models": [*config.models, *managed]})
         result._models_by_name = {**config._models_by_name, **{item.name: item for item in managed}}
         result._managed_model_names = {item.name for item in managed}

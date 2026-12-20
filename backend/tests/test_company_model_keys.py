@@ -125,6 +125,23 @@ def test_mutations_and_replacement(admin, remote, monkeypatch):
     assert admin.get(ROOT).json()["keys"] == [b]
 
 
+def test_an_unchanged_selection_keeps_every_named_model_of_one_model_id(admin, remote):
+    import asyncio
+
+    from app.gateway.provider_keys import company
+    from app.gateway.provider_keys.discovery import address
+
+    actor = company.Actor("admin-1", "admin")
+    where = address(load_providers(None).providers["openai"].address)
+    # Two models an earlier release saved, both of one model id, on one key.
+    named = [{"id": "gpt-4.1", "name": name, "entry": {"max_tokens": tokens}, "place": place} for place, (name, tokens) in enumerate((("fast", 1000), ("long", 8000)))]
+    key_id = asyncio.run(company.change(get_session_factory(), company.new_key("openai", where, actor, False), actor, "added", key=KEY, models=named))
+
+    assert admin.put(f"{ROOT}/{key_id}/models", json={"models": ["gpt-4.1"]}).status_code == 200
+    (row,) = asyncio.run(company.keys(get_session_factory()))
+    assert [model["name"] for model in row.models] == ["fast", "long"]
+
+
 def test_partial_and_literal(admin, remote, monkeypatch, caplog):
     monkeypatch.setenv("SAMPLE_KEY", "not-the-candidate")
     monkeypatch.setenv("SAMPLE_MODEL", "not-the-model")

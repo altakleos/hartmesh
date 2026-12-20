@@ -61,7 +61,7 @@ def test_every_catalog_fragment_is_one_provider_with_a_name_of_its_own() -> None
 
 def test_stored_keys_are_applied_before_anything_is_built_from_the_config() -> None:
     runtime = (BACKEND / "app" / "gateway" / "deps.py").read_text(encoding="utf-8")
-    applied = runtime.index("ProviderKeyService.from_environ(")
+    applied = runtime.index("await start_key_stores(")
     # The keys are read from the database, so the engine exists first.
     assert runtime.index("await init_engine_from_config(config.database)") < applied
     # What is built after it builds on the reloaded config, not the one read before.

@@ -1,4 +1,4 @@
-"""Catalog discovery is read-only; imports validate before encrypted persistence."""
+"""Catalog discovery is read-only; an import is refused, as models are no longer saved here."""
 
 import asyncio
 from types import SimpleNamespace
@@ -6,7 +6,6 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from fastapi import HTTPException
-from pydantic import SecretStr
 
 from app.gateway.routers import managed_models as router
 from deerflow.config.app_config import AppConfig
@@ -69,25 +68,25 @@ async def test_non_admin_cannot_discover_or_import(setup):
 
 
 @pytest.mark.asyncio
-async def test_import_only_saves_after_probe_and_retries_do_not_duplicate(setup, monkeypatch):
-    calls = []
+@pytest.mark.parametrize("saved_source", [False, True])
+async def test_an_import_is_refused_without_asking_the_provider_or_writing(setup, monkeypatch, saved_source):
+    """A model is brought in with one of the company's keys now: nothing is probed, nothing is saved here."""
+    source = setup.save(ManagedModel(provider="openai", model="source", api_key="old-key"), expected_revision=None) if saved_source else None
+    before = setup.path.read_bytes() if saved_source else None
 
-    async def probe(request, body):
-        calls.append(body.config.model)
-        return {"ok": body.config.model != "bad", "message": "success" if body.config.model != "bad" else "tool_call_missing"}
+    async def forbidden(*args, **kwargs):
+        pytest.fail("A refused import must not call the provider")
 
-    monkeypatch.setattr(router, "test_model", probe)
-    bad = await router.import_model(ADMIN, router.ImportModelRequest(connection=connection(), model="bad"))
-    assert bad["status"] == "failed"
-    assert not setup.path.exists()
-    body = router.ImportModelRequest(connection=connection(), model="new")
-    results = await asyncio.gather(*(router.import_model(ADMIN, body) for _ in range(3)))
-    assert all(r["status"] in {"saved", "existing"} for r in results)
-    assert len(setup.list()) == 1
-    assert setup.list()[0].api_key == SecretStr("catalog-secret")
-    assert b"catalog-secret" not in setup.path.read_bytes()
-    again = await router.import_model(ADMIN, body)
-    assert again["status"] == "existing"
+    monkeypatch.setattr(router, "test_model", forbidden)
+    monkeypatch.setattr(httpx.AsyncClient, "send", forbidden)
+    link = router.ModelConnection(provider="openai", saved_model_name=source.name, expected_revision=source.revision) if source else connection()
+    with pytest.raises(HTTPException) as exc:
+        await router.import_model(ADMIN, router.ImportModelRequest(connection=link, model="new"))
+    assert (exc.value.status_code, exc.value.detail["code"]) == (409, "saved_models_moved")
+    if saved_source:
+        assert setup.path.read_bytes() == before
+    else:
+        assert not setup.path.exists()
 
 
 @pytest.mark.asyncio
@@ -155,21 +154,6 @@ async def test_catalog_limits_and_cancellation(setup, monkeypatch):
     assert not setup.path.exists()
 
 
-@pytest.mark.asyncio
-async def test_import_reuses_disabled_record_without_enabling_or_overwriting(setup, monkeypatch):
-    old = setup.save(ManagedModel(provider="openai", model="old", api_key="catalog-secret", enabled=False, display_name="Keep"), expected_revision=None)
-
-    async def forbidden(*args, **kwargs):
-        pytest.fail("Existing imports must not call the provider")
-
-    monkeypatch.setattr(router, "test_model", forbidden)
-    result = await router.import_model(ADMIN, router.ImportModelRequest(connection=connection(), model="old"))
-    assert result["status"] == "existing"
-    assert result["model"]["revision"] == old.revision
-    assert not result["model"]["enabled"]
-    assert result["model"]["display_name"] == "Keep"
-
-
 def test_provider_projection_is_metadata_not_an_sdk_argument():
     from app.gateway.routers.models import _model_response
     from deerflow.models.factory import create_chat_model
@@ -181,36 +165,6 @@ def test_provider_projection_is_metadata_not_an_sdk_argument():
     app = AppConfig.model_validate({"models": [config], "sandbox": {"use": "test"}})
     client = create_chat_model(config.name, app_config=app, attach_tracing=False)
     assert "_managed_provider" not in client.model_kwargs
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("rotate", [False, True])
-@pytest.mark.parametrize("concurrent_import", [False, True])
-async def test_import_rechecks_saved_connection_after_probe(setup, monkeypatch, rotate, concurrent_import):
-    source = setup.save(ManagedModel(provider="openai", model="source", api_key="old-key"), expected_revision=None)
-    before = setup.path.read_bytes()
-
-    async def probe(request, body):
-        nonlocal before
-        assert body.config.api_key == SecretStr("old-key")
-        if concurrent_import:
-            setup.save(body.config, expected_revision=None)
-        if rotate:
-            setup.save(source.model_copy(update={"api_key": SecretStr("new-key")}), expected_revision=source.revision)
-            before = setup.path.read_bytes()
-        return {"ok": True, "message": "success"}
-
-    monkeypatch.setattr(router, "test_model", probe)
-    body = router.ImportModelRequest(connection=router.ModelConnection(provider="openai", saved_model_name=source.name, expected_revision=source.revision), model="new")
-    if rotate:
-        with pytest.raises(HTTPException) as exc:
-            await router.import_model(ADMIN, body)
-        assert exc.value.status_code == 409
-        assert setup.path.read_bytes() == before
-        assert len(setup.list()) == (2 if concurrent_import else 1)
-    else:
-        assert (await router.import_model(ADMIN, body))["status"] == "saved"
-        assert len(setup.list()) == 2
 
 
 @pytest.mark.asyncio

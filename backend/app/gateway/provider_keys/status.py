@@ -60,7 +60,9 @@ async def _run() -> dict[str, Any]:
         session_factory = get_session_factory()
         if session_factory is None:
             raise CommandError("failed", "persistence engine not available (check config.database)")
-        service = ProviderKeyService.from_environ(ProviderKeyRepository(session_factory))
+        # As the Gateway reads it: a model provider's key that has moved is
+        # read in the company's store.
+        service = ProviderKeyService.from_environ(ProviderKeyRepository(session_factory), company=session_factory)
         if service is None:
             raise CommandError("not_available", "this deployment does not manage provider keys in the product (HARTMESH_PROFILE_DIR is not set)")
         document = await service.status()

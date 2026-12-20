@@ -3691,15 +3691,21 @@ export function createEnUS(product: string): Translations {
         sourceNone: "No key",
         unreadable: "Saved key can't be read",
         unreadableHint:
-          "The key saved here can't be opened with this workspace's encryption key, so this provider has no key until you set it again. Removing it goes back to the key your workspace was set up with, if there is one.",
+          "The key saved here can't be decrypted with this workspace's current encryption key, so this provider has no key until you set it again. Removing it goes back to the key your workspace was set up with, if there is one.",
+        unreadableHintEnvironment:
+          "The key saved here can't be decrypted with this workspace's current encryption key. Until you set it again, the key your workspace was set up with is used instead.",
         unreadableHintHostSetting:
-          "Your saved key is still stored, but this workspace can't open it right now, so this provider has no key. It works again once whoever hosts your workspace restores its key encryption setting. Removing it discards it for good.",
+          "Your saved key is still stored, but this workspace can't decrypt it right now, so it isn't used. It works again once whoever hosts your workspace restores its key encryption setting. Removing it discards it for good.",
         refusalNoWrappingKey:
           "Keys can't be saved here right now: this workspace's key encryption isn't set up. Whoever hosts your workspace needs to set it.",
         refusalWrappingKeyInvalid:
           "Keys can't be saved here right now: this workspace's key encryption setting isn't valid. Whoever hosts your workspace needs to fix it.",
         refusalOperatorModelFile:
           "Whoever hosts your workspace chooses its AI models, so provider keys are managed there, not here.",
+        refusalDuplicate:
+          "This key is already saved for another provider in this list that uses the same AI service, so it can't be saved here too. Nothing was changed.",
+        refusalUnknownProvider:
+          "This provider's key can't be set or replaced here right now. A key already saved for it can still be removed.",
         renderRefused:
           "This key couldn't be saved: your workspace's setup doesn't accept it. Nothing was changed.",
         removeConfirm:

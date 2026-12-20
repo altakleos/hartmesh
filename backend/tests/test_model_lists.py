@@ -18,7 +18,7 @@ from app.connections import cli
 from app.connections.store import ConnectionStore
 from app.gateway.provider_keys.cipher import WRAPPING_KEY_ENV, ProviderKeyCipher
 from app.gateway.provider_keys.profile import ProfileRenderer, RenderRefused
-from deerflow.persistence.company_models import CompanyModelKey
+from deerflow.persistence.company_models import CompanyModelEvent, CompanyModelKey
 from deerflow.persistence.provider_keys import ProviderKeyRow
 
 
@@ -31,6 +31,7 @@ def key_store(tmp_path, monkeypatch):
     engine = create_engine(f"sqlite:///{tmp_path / 'deerflow.db'}")
     ProviderKeyRow.__table__.create(engine)
     CompanyModelKey.__table__.create(engine)
+    CompanyModelEvent.__table__.create(engine)
     store = ConnectionStore(sessionmaker(engine), None, None)
     monkeypatch.setattr(cli, "_load_service", lambda: SimpleNamespace(store=store, close=engine.dispose))
     yield store
@@ -388,6 +389,27 @@ def test_a_default_left_out_is_said(site, monkeypatch, capsys):
     assert cli.main(["models", "--check", str(tenant)]) == 0
     report = json.loads(capsys.readouterr().out)
     assert said in report["candidate"] and not any("left out;" in line or "is left out (" in line for line in report["running"])
+
+
+PROVIDER_KEYS_CLOSED = "Provider keys: changes unavailable while the customer file is installed"
+
+
+@pytest.mark.parametrize(
+    "customer,closed",
+    [
+        ({"models": [{"name": "green", "model": "green", "use": "langchain_openai:ChatOpenAI", "base_url": "https://harbor.example.com/v1", "api_key": "$HARBOR_ACCESS_KEY"}]}, True),
+        ({"format": 2, "models": [row("rose")], "company_keys": {"allowed": False}}, True),
+        ({"format": 2, "models": [row("rose")]}, False),
+    ],
+    ids=["earlier-form", "keys-not-allowed", "keys-allowed"],
+)
+def test_provider_keys_are_said_closed_only_when_company_keys_are_not_allowed(site, monkeypatch, capsys, customer, closed):
+    renderer, _, tenant, env = site
+    tenant.write_text(yaml.safe_dump(customer))
+    Path(env["DEER_FLOW_CONFIG_PATH"]).write_text(renderer.render(dict(env, HARTMESH_MODELS_FILE=str(tenant))))
+    monkeypatch.setenv("HARTMESH_MODELS_FILE", str(tenant))
+    assert cli.main(["models"]) == 0
+    assert (PROVIDER_KEYS_CLOSED in json.loads(capsys.readouterr().out)["running"]) is closed
 
 
 def test_a_schema_field_named_like_an_address_is_kept(site):

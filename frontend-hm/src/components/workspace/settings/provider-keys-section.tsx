@@ -102,6 +102,10 @@ function refusalCopy(copy: Copy, refusal: Refusal): string {
       return copy.refusalWrappingKeyInvalid;
     case "operator_model_file":
       return copy.refusalOperatorModelFile;
+    case "duplicate":
+      return copy.refusalDuplicate;
+    case "unknown_provider":
+      return copy.refusalUnknownProvider;
     case "render_refused":
       return copy.renderRefused;
     default:
@@ -550,7 +554,9 @@ function ProviderKeyControls() {
               <p className="text-muted-foreground text-xs">
                 {hostSettingMissing
                   ? copy.unreadableHintHostSetting
-                  : copy.unreadableHint}
+                  : provider.source === "environment"
+                    ? copy.unreadableHintEnvironment
+                    : copy.unreadableHint}
               </p>
             )}
             {provider.kind === "tools" && (
