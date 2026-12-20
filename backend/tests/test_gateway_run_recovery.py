@@ -367,10 +367,15 @@ async def test_sql_runtime_shares_run_repository_with_scheduler(monkeypatch):
     async def noop(*_args, **_kwargs):
         return None
 
+    async def no_key_stores(*_args, **_kwargs):
+        return None, False
+
     # This test asserts repository identity, not SQL startup/recovery. Its
-    # session factory is intentionally an opaque sentinel, not a usable DB.
+    # session factory is intentionally an opaque sentinel, not a usable DB,
+    # so the key stores, which read it at every start, are left out too.
     monkeypatch.setattr("deerflow.extensions.host_capabilities.HostCapabilities.start", noop)
     monkeypatch.setattr("deerflow.persistence.run.producer.validate_producer_fencing", noop)
+    monkeypatch.setattr("app.gateway.provider_keys.move.start_key_stores", no_key_stores)
     monkeypatch.setattr(engine_module, "init_engine_from_config", noop)
     monkeypatch.setattr(engine_module, "get_session_factory", lambda: session_factory)
     monkeypatch.setattr(engine_module, "close_engine", noop)
