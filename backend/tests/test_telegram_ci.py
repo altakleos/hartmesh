@@ -27,7 +27,21 @@ def policy():
 def test_only_reviewed_telegram_modules_can_be_deferred(policy):
     modules = policy.extended_modules()
     assert "test_telegram_digest_items" in modules
-    for name in ("token_pattern", "work_refusal_decisions", "binding_constraint_race", "work_result_recovery", "supervisor", "work_worker", "missing_permission", "start_review_reply", "closed_assignment_prompts", "account_data", "ci"):
+    for name in (
+        "token_pattern",
+        "work_refusal_decisions",
+        "binding_constraint_race",
+        "work_result_recovery",
+        "supervisor",
+        "work_worker",
+        "missing_permission",
+        "start_review_reply",
+        "closed_assignment_prompts",
+        "closed_assignment_proof",
+        "closed_assignment_reopens",
+        "account_data",
+        "ci",
+    ):
         assert f"test_telegram_{name}" not in modules
 
 
