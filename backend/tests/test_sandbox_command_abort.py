@@ -66,12 +66,22 @@ def _wait_until_gone(pid: int, *, timeout: float = 10.0) -> bool:
 
 
 def _run_in_thread(sandbox: LocalSandbox, command: str, *, timeout: float = 300) -> tuple[threading.Thread, list[str]]:
+    """Start a long command and return once the sandbox has recorded it.
+
+    The process runs a moment before it is recorded, so a file the command
+    writes does not show that an abort would count it.
+    """
     output: list[str] = []
+    recorded = len(sandbox._running_commands)
     thread = threading.Thread(
         target=lambda: output.append(sandbox.execute_command(command, timeout=timeout)),
         daemon=True,
     )
     thread.start()
+    deadline = time.monotonic() + 10
+    while len(sandbox._running_commands) == recorded:
+        assert time.monotonic() < deadline, "the sandbox never recorded the command"
+        time.sleep(0.01)
     return thread, output
 
 
