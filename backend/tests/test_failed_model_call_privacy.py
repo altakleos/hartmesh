@@ -125,8 +125,10 @@ def every_log_line(caplog):
     Loading a configuration sets the ``deerflow`` and ``app`` loggers to its
     level (INFO by default) and leaves them there for the rest of the
     process. ``caplog.set_level`` on the root alone does not lower them.
+    Only those two are lowered, and caplog puts their levels back after the
+    test; the root logger is left as each test sets it.
     """
-    for name in (None, "deerflow", "app"):
+    for name in ("deerflow", "app"):
         caplog.set_level(logging.DEBUG, logger=name)
 
 
@@ -391,7 +393,18 @@ def _log_beside_a_conversation(logger_kind: str, error: BaseException) -> None:
     if logger_kind == "deermem":
         updater_module._log_failure(logging.WARNING, "Memory update failed", error)
     else:
-        log_failed_call(logging.getLogger("test.beside_a_conversation"), logging.WARNING, "Failed to generate a title for %s", error, THREAD)
+        log_failed_call(logging.getLogger(BESIDE_A_CONVERSATION), logging.WARNING, "Failed to generate a title for %s", error, THREAD)
+
+
+BESIDE_A_CONVERSATION = "test.beside_a_conversation"
+
+
+def _logged_beside_a_conversation(logger_kind: str, records) -> list[logging.LogRecord]:
+    """The records of the logger *logger_kind* writes to, so no other library's line is counted."""
+    from deerflow.agents.memory.backends.deermem.deermem.core import updater as updater_module
+
+    name = updater_module.logger.name if logger_kind == "deermem" else BESIDE_A_CONVERSATION
+    return [record for record in records if record.name == name]
 
 
 def _error_object_of_a_200_answer() -> BaseException:
@@ -439,7 +452,7 @@ def test_a_bug_beside_a_conversation_is_logged_as_text_without_a_masked_key(logg
 
     _log_beside_a_conversation(logger_kind, bug)
 
-    (record,) = caplog.records
+    (record,) = _logged_beside_a_conversation(logger_kind, caplog.records)
     assert record.exc_info is None
     told = record.getMessage()
     assert "KeyError" in told and "convert_reply" in told
@@ -504,7 +517,7 @@ def test_an_integer_code_without_a_body_is_the_codes_own_error(logger_kind, capl
     except _ClientErrorWithACode as error:
         _log_beside_a_conversation(logger_kind, error)
 
-    (line,) = [record.getMessage() for record in caplog.records]
+    (line,) = [record.getMessage() for record in _logged_beside_a_conversation(logger_kind, caplog.records)]
     assert "(_ClientErrorWithACode" in line and "Traceback" in line and "save_reply" in line
     assert "HTTP" not in line.splitlines()[0]
 
@@ -518,7 +531,7 @@ def test_a_providers_code_is_logged_without_a_masked_key_and_cut(logger_kind, ca
 
     _log_beside_a_conversation(logger_kind, _ClientErrorWithACode(401, body))
 
-    (line,) = [record.getMessage() for record in caplog.records]
+    (line,) = [record.getMessage() for record in _logged_beside_a_conversation(logger_kind, caplog.records)]
     assert "HTTP 401" in line and "****" not in line and "abcd" not in line and "bad.key.[key removed].z" in line
     code = line.split("code ", 1)[1].rstrip(")")
     assert len(code) == 64
