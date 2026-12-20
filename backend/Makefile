@@ -53,8 +53,8 @@ test-blocking-io:
 # files in path order, has its own PostgreSQL and Redis databases
 # (tests/support/worker_services.py), and writes its log and JUnit report to
 # TEST_OUTPUT. A fifth process then runs the shard's files that
-# tests/alone_files.txt lists. The unit-test workflow sets 4, for a runner's four
-# cores; `make test` already runs four shards at once and always runs each as
+# tests/alone_files.txt lists, and a few failed tests each run once more by
+# themselves. The unit-test workflow sets 4, for a runner's four cores; `make test` already runs four shards at once and always runs each as
 # one process.
 # Print the running case and dump stalled Python-thread stacks without ending
 # the test; the CI job deadline remains the execution limit.

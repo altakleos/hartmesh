@@ -13,7 +13,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
-from support import shard_workers
+from support import one_test, shard_workers
 
 TESTS_ROOT = Path(__file__).resolve().parent
 
@@ -47,6 +47,8 @@ def _project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, files: int = 8,
     monkeypatch.setenv("SEEN", str(tmp_path / "seen"))
     monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    # These runs must not add to the summary of the CI job they are part of.
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     return project
 
 
@@ -84,7 +86,7 @@ def test_the_workers_together_run_every_case_once_each_as_its_own_numbered_proce
     assert "worker 1 of 2: file shard 1/4" in printed and "worker 2 of 2: file shard 2/4" in printed
     # Each process starts with the command that repeats it.
     command = next(line for line in lines if line.startswith("worker 2 of 2: file shard 2/4, HARTMESH_TEST_WORKER=2 "))
-    assert f"-m pytest --file-shard 2/4 --alone-files skip --junitxml={output / 'unit-shard-1-2.xml'} -p no:cacheprovider tests/ -v" in command
+    assert f"-m pytest --file-shard 2/4 --alone-files skip --test-record={output / 'unit-shard-1-2.json'} --junitxml={output / 'unit-shard-1-2.xml'} -p no:cacheprovider tests/ -v" in command
     # Each worker's output is printed whole, after both are done.
     first, second = printed.index("===== worker 1 of 2"), printed.index("===== worker 2 of 2")
     assert first < printed.index("tests/test_m1.py::test_second PASSED", first) < second < printed.index("tests/test_m2.py::test_first PASSED", first)
@@ -123,6 +125,7 @@ def test_a_failing_worker_fails_the_shard_and_the_other_workers_still_finish(tmp
     # In the Actions log a passed worker folds away and the failed one stays open.
     assert "===== worker 1 of 4: file shard 1/4, exit code 1" in printed
     # The three passed workers fold away, and so does the process that found no file to run alone.
+    # The retry of the failed test failed as well and stays open.
     assert "::group::worker 2 of 4: file shard 2/4, exit code 0" in printed and printed.count("::endgroup::") == 4
 
 
@@ -268,12 +271,13 @@ def test_the_printed_command_carries_the_options_the_environment_adds(tmp_path: 
     assert sorted(path.name for path in (tmp_path / "seen").iterdir()) == [f"test_m{index}" for index in range(6)]
 
 
-def test_the_most_workers_leave_a_number_for_the_process_that_follows_them() -> None:
+def test_the_most_workers_leave_numbers_for_the_processes_that_follow_them() -> None:
     from support import worker_services
 
-    # Worker numbers stop where Redis databases do, and the last one is not a worker's.
-    assert shard_workers.MOST_WORKERS + 1 == worker_services.REDIS_DATABASES
-    assert worker_services.worker_number(str(shard_workers.MOST_WORKERS + 1)) == shard_workers.MOST_WORKERS + 1
+    # Worker numbers stop where Redis databases do. The last ones are not a worker's.
+    last = shard_workers.MOST_WORKERS + 1 + shard_workers.MOST_RETRIES
+    assert last == worker_services.REDIS_DATABASES
+    assert worker_services.worker_number(str(last)) == last
 
 
 @pytest.mark.parametrize(
@@ -295,3 +299,182 @@ def test_arguments_after_the_separator_reach_pytest_unchanged(tmp_path: Path, mo
     assert shard_workers.main(["--shard", "3/16", "--workers", "4", "--output", str(tmp_path), "--name", "unit-shard-3", "--", "-m", "not live", "--ignore=tests/blocking_io", "tests/", "-v"]) == 0
 
     assert received == [("3/16", 4, tmp_path, "unit-shard-3", ["-m", "not live", "--ignore=tests/blocking_io", "tests/", "-v"])]
+
+
+# Fails the first time it runs and passes from then on, as a test that lost a race does.
+FAILS_ONCE = """    marker = Path(os.environ["SEEN"], {marker!r})
+    runs = marker.read_text(encoding="utf-8") if marker.exists() else ""
+    marker.write_text(runs + os.environ["HARTMESH_TEST_WORKER"], encoding="utf-8")
+    assert runs
+"""
+IMPORTS = "import os\nfrom pathlib import Path\n\nimport pytest\n\n\n"
+
+
+def _run_shard(tmp_path: Path, workers: int = 2, *arguments: str) -> tuple[int, list[str]]:
+    lines: list[str] = []
+    result = shard_workers.run("1/1", workers, tmp_path / "results", "unit", ["-p", "no:cacheprovider", "tests/", "-v", *arguments], heartbeat=0.05, write=lines.append)
+    return result, lines
+
+
+def _runs(tmp_path: Path, marker: str) -> str:
+    return (tmp_path / "seen" / marker).read_text(encoding="utf-8")
+
+
+def test_a_test_that_fails_once_runs_again_alone_and_the_shard_passes_and_lists_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = _project(tmp_path, monkeypatch, files=4, alone=("tests/test_m3.py",))
+    (project / "tests" / "test_m1.py").write_text(IMPORTS + "def test_before():\n    Path(os.environ['SEEN'], 'before').open('a').write('x')\n\n\ndef test_race():\n" + FAILS_ONCE.format(marker="race"), encoding="utf-8")
+    (project / "tests" / "test_m3.py").write_text(IMPORTS + "def test_timed():\n" + FAILS_ONCE.format(marker="timed"), encoding="utf-8")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    (tmp_path / "summary.md").write_text("earlier\n", encoding="utf-8")
+
+    result, lines = _run_shard(tmp_path)
+
+    printed = "\n".join(lines)
+    assert result == 0, printed
+    # Each ran twice. The second run had a worker number, and so databases, that no process had used.
+    assert _runs(tmp_path, "race") == "14" and _runs(tmp_path, "timed") == "35"
+    # Nothing else of the file ran again.
+    assert _runs(tmp_path, "before") == "x"
+    assert _cases(tmp_path / "results" / "unit-retry-1.xml") == ["tests.test_m1::test_race"]
+    assert _cases(tmp_path / "results" / "unit-retry-2.xml") == ["tests.test_m3::test_timed"]
+    # The retries start when every other process is done.
+    starts = [index for index, line in enumerate(lines) if line.startswith("retry ") and "HARTMESH_TEST_WORKER=" in line]
+    assert len(starts) == 2 and max(index for index, line in enumerate(lines) if line.startswith("files that run alone: exit code")) < starts[0]
+    # The first failure stays readable.
+    assert "===== worker 1 of 2: file shard 1/2, exit code 1" in lines and "assert runs" in printed
+    assert "===== passed on retry: tests/test_m1.py::test_race" in lines
+    assert not any(line.startswith("===== failed") for line in lines)
+    assert "::warning title=Unit test passed on retry::tests/test_m1.py::test_race" in lines
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert summary.startswith("earlier\n")
+    assert "| `tests/test_m1.py::test_race` | passed |" in summary and "| `tests/test_m3.py::test_timed` | passed |" in summary
+
+
+def test_a_test_that_fails_again_fails_the_shard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = _project(tmp_path, monkeypatch, files=4, failing=0)
+    (project / "tests" / "test_m1.py").write_text(IMPORTS + "def test_race():\n" + FAILS_ONCE.format(marker="race"), encoding="utf-8")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+
+    result, lines = _run_shard(tmp_path)
+
+    # One test of the same process passing on retry does not excuse the other.
+    assert result == 1, "\n".join(lines)
+    assert _runs(tmp_path, "race") == "15"
+    assert "===== failed: worker 1 of 2" in lines
+    assert "===== failed on retry: tests/test_m0.py::test_second" in lines and "===== passed on retry: tests/test_m1.py::test_race" in lines
+    assert "| `tests/test_m0.py::test_second` | failed |" in (tmp_path / "summary.md").read_text(encoding="utf-8")
+
+
+def test_a_retry_finds_the_exact_test_by_its_id(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = _project(tmp_path, monkeypatch, files=2)
+    (project / "tests" / "deep").mkdir()
+    cases = [
+        ("parameter", '@pytest.mark.parametrize("value", ["a::b/c.py[x]", "plain", "\\u00e9 \\n|`", "long" * 60000])\ndef test_value(value):\n    if value.startswith("plain"):\n        return\n'),
+        ("method", "class TestGroup:\n    def test_value(self):\n"),
+    ]
+    body = IMPORTS + cases[0][1] + FAILS_ONCE.replace("{marker!r}", "str(len(value))") + "\n\n" + cases[1][1] + "".join("    " + line + "\n" for line in FAILS_ONCE.format(marker="method").splitlines())
+    (project / "tests" / "deep" / "test_ids.py").write_text(body, encoding="utf-8")
+
+    result, lines = _run_shard(tmp_path)
+
+    assert result == 0, "\n".join(line[:400] for line in lines)
+    retried = [one_test.read_record(tmp_path / "results" / f"unit-retry-{number}.json") for number in (1, 2, 3, 4)]
+    assert all(record is not None and record.complete and len(record.passed) == 1 for record in retried)
+    assert len({record.passed for record in retried}) == 4
+    assert all(len(line) < 400 for line in lines if line.startswith("===== passed on retry: "))
+
+
+@pytest.mark.parametrize("count", [shard_workers.MOST_RETRIES, shard_workers.MOST_RETRIES + 1])
+def test_only_a_few_failures_are_retried(count: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = _project(tmp_path, monkeypatch, files=2)
+    (project / "tests" / "test_m1.py").write_text(IMPORTS + f'@pytest.mark.parametrize("value", range({count}))\ndef test_race(value):\n' + FAILS_ONCE.replace("{marker!r}", 'f"race{value}"'), encoding="utf-8")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+
+    result, lines = _run_shard(tmp_path)
+
+    few = count <= shard_workers.MOST_RETRIES
+    assert result == (0 if few else 1), "\n".join(lines)
+    assert len(_runs(tmp_path, "race0")) == (2 if few else 1)
+    if not few:
+        assert f"===== not retried: {count} tests failed and at most {shard_workers.MOST_RETRIES} are retried" in lines
+        assert f"{count} tests failed" in (tmp_path / "summary.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("body", "arguments"),
+    [
+        # A file that cannot be imported has no test to repeat.
+        ("raise RuntimeError\n", ()),
+        # A process that ended early says nothing about the tests after the end.
+        ("def test_race():\n" + FAILS_ONCE.format(marker="race") + "\n\ndef test_after():\n    assert False\n", ("-x",)),
+        ("def test_race():\n" + FAILS_ONCE.format(marker="race") + "\n\ndef test_after():\n    os._exit(1)\n", ()),
+        ("def test_race():\n" + FAILS_ONCE.format(marker="race") + "\n\ndef test_after():\n    pytest.exit('early', returncode=1)\n", ()),
+    ],
+    ids=["collection", "first-failure", "died", "exit"],
+)
+def test_a_process_that_did_not_run_all_its_tests_is_not_retried(body: str, arguments: tuple[str, ...], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = _project(tmp_path, monkeypatch, files=2)
+    (project / "tests" / "test_m1.py").write_text(IMPORTS + body, encoding="utf-8")
+
+    result, lines = _run_shard(tmp_path, 2, *arguments)
+
+    assert result == 1, "\n".join(lines)
+    assert any(line.startswith("===== not retried: worker 2 of 2 ") for line in lines)
+    assert not list((tmp_path / "results").glob("unit-retry-*"))
+
+
+@pytest.mark.parametrize("second", ["pytest.skip('no service')", "os._exit(0)", "pytest.xfail('known')"])
+def test_a_retry_counts_only_when_the_test_ran_and_passed(second: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = _project(tmp_path, monkeypatch, files=2)
+    (project / "tests" / "test_m1.py").write_text(IMPORTS + f"def test_race():\n    if Path(os.environ['SEEN'], 'race').exists():\n        {second}\n" + FAILS_ONCE.format(marker="race"), encoding="utf-8")
+
+    result, lines = _run_shard(tmp_path)
+
+    assert result == 1, "\n".join(lines)
+    assert "===== failed on retry: tests/test_m1.py::test_race" in lines
+
+
+@pytest.mark.parametrize("phase", ["setup", "teardown", "subtest"])
+def test_a_failure_outside_the_test_body_is_retried_and_must_pass(phase: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = _project(tmp_path, monkeypatch, files=2)
+    race = FAILS_ONCE.format(marker="race")
+    body = {
+        "setup": "@pytest.fixture\ndef resource():\n" + race + "\n\ndef test_race(resource):\n    pass\n",
+        "teardown": "@pytest.fixture\ndef resource():\n    yield\n" + race + "\n\ndef test_race(resource):\n    pass\n",
+        "subtest": "def test_race(subtests):\n    with subtests.test('one'):\n" + "".join("    " + line + "\n" for line in race.splitlines()),
+    }[phase]
+    (project / "tests" / "test_m1.py").write_text(IMPORTS + body, encoding="utf-8")
+
+    result, lines = _run_shard(tmp_path)
+
+    assert result == 0, "\n".join(lines)
+    assert _runs(tmp_path, "race") == "24"
+
+
+def test_a_launcher_stopped_during_a_retry_fails_the_shard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = _project(tmp_path, monkeypatch, files=2)
+    (project / "tests" / "test_m1.py").write_text(IMPORTS + "def test_race():\n" + FAILS_ONCE.format(marker="race"), encoding="utf-8")
+    lines: list[str] = []
+
+    def write(line: str) -> None:
+        lines.append(line)
+        if line.startswith("retry 1 of 1: "):
+            raise shard_workers.Stopped
+
+    assert shard_workers.run("1/1", 2, tmp_path / "results", "unit", ["-p", "no:cacheprovider", "tests/"], heartbeat=0.05, write=write) == 1
+
+    assert "===== stopped before every process had finished" in lines
+    assert not any(line.startswith("===== passed on retry") for line in lines)
+
+
+def test_an_old_record_is_not_taken_for_this_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = _project(tmp_path, monkeypatch, files=2)
+    (project / "tests" / "test_m1.py").write_text(IMPORTS + "def test_race():\n    os._exit(1)\n", encoding="utf-8")
+    (tmp_path / "results").mkdir()
+    (tmp_path / "results" / "unit-2.json").write_text(json.dumps({"failed": ["tests/test_m0.py::test_first"], "passed": [], "complete": True}), encoding="utf-8")
+
+    result, lines = _run_shard(tmp_path)
+
+    assert result == 1, "\n".join(lines)
+    assert any(line.startswith("===== not retried: worker 2 of 2 ") for line in lines)

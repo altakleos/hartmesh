@@ -126,7 +126,7 @@ def test_the_documented_command_for_one_ci_process_differs_from_that_process_onl
 
     # The plan is made from these arguments, so one that differs would name other files.
     assert by_hand[:2] == ["run", "pytest"] and process[1:3] == ["-m", "pytest"]
-    assert sorted(process[3:]) == sorted([*by_hand[2:], "--alone-files", "skip", "--junitxml=out/unit-3.xml"])
+    assert sorted(process[3:]) == sorted([*by_hand[2:], "--alone-files", "skip", "--test-record=out/unit-3.json", "--junitxml=out/unit-3.xml"])
 
 
 def test_make_test_keeps_one_process_a_shard_when_asked_for_several(test_project: Path) -> None:
