@@ -34,7 +34,7 @@ jobs:
           corepack enable
           corepack prepare pnpm@10.26.2 --activate
           pnpm install --frozen-lockfile
-          pnpm exec playwright install chromium --with-deps
+          bash "$GITHUB_WORKSPACE/scripts/install_browser.sh" pnpm exec playwright install chromium --with-deps
       - name: Measure candidate previews
         env:
           GH_TOKEN: ${{ github.token }}

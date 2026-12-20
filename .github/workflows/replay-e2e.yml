@@ -16,6 +16,7 @@ on:
       - ".github/upstream-frontend.json"
       - "contracts/**"
       - "scripts/pnpm.py"
+      - "scripts/install_browser.sh"
       - "backend/app/gateway/**"
       - "backend/packages/harness/**"
       - "backend/tests/fixtures/replay/**"
@@ -93,7 +94,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Install Playwright Chromium
         working-directory: frontend-hm
-        run: pnpm exec playwright install chromium --with-deps
+        run: bash "$GITHUB_WORKSPACE/scripts/install_browser.sh" pnpm exec playwright install chromium --with-deps
 
       - name: Verify installed Chromium
         id: chromium

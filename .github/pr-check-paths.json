@@ -67,6 +67,7 @@
     "backend/tests/support/mcp_endpoint_stubs.py",
     ".github/upstream-frontend.json",
     "scripts/pnpm.py",
+    "scripts/install_browser.sh",
     ".github/workflows/e2e-tests.yml"
   ],
   "extension-package-check.yml": [
@@ -81,6 +82,7 @@
   "file-browser-qualification.yml": [
     ".github/workflows/file-browser-qualification.yml",
     "scripts/docker_acceptance.py",
+    "scripts/install_browser.sh",
     "docker/acceptance/file-browser/**",
     "frontend-hm/playwright.file-browser.config.ts",
     "frontend-hm/tests/e2e-file-browser-qualification/**"
@@ -94,6 +96,7 @@
   "message-search-measurement.yml": [
     ".github/workflows/message-search-measurement.yml",
     "scripts/docker_acceptance.py",
+    "scripts/install_browser.sh",
     "docker/acceptance/compose.yaml",
     "docker/acceptance/compose.postgres-redis.yaml",
     "docker/acceptance/acceptance-config.yaml",
@@ -121,6 +124,7 @@
     ".github/upstream-frontend.json",
     "contracts/**",
     "scripts/pnpm.py",
+    "scripts/install_browser.sh",
     "backend/app/gateway/**",
     "backend/packages/harness/**",
     "backend/tests/fixtures/replay/**",
@@ -167,6 +171,7 @@
   "title-search-measurement.yml": [
     ".github/workflows/title-search-measurement.yml",
     "scripts/docker_acceptance.py",
+    "scripts/install_browser.sh",
     "docker/acceptance/compose.yaml",
     "docker/acceptance/compose.postgres-redis.yaml",
     "docker/acceptance/acceptance-config.yaml",

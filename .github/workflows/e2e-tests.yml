@@ -11,6 +11,7 @@ on:
       - 'backend/tests/support/mcp_endpoint_stubs.py'
       - '.github/upstream-frontend.json'
       - 'scripts/pnpm.py'
+      - 'scripts/install_browser.sh'
       - '.github/workflows/e2e-tests.yml'
   workflow_call:
 
@@ -72,7 +73,7 @@ jobs:
 
       - name: Install Playwright Chromium
         working-directory: frontend-hm
-        run: pnpm exec playwright install chromium --with-deps
+        run: bash "$GITHUB_WORKSPACE/scripts/install_browser.sh" pnpm exec playwright install chromium --with-deps
 
       - name: Verify installed Chromium
         id: chromium
@@ -191,7 +192,7 @@ jobs:
       - run: corepack prepare pnpm@10.26.2 --activate
       - run: pnpm install --frozen-lockfile
       - name: Install Playwright ${{ matrix.browser }}
-        run: pnpm exec playwright install ${{ matrix.browser }} --with-deps
+        run: bash "$GITHUB_WORKSPACE/scripts/install_browser.sh" pnpm exec playwright install ${{ matrix.browser }} --with-deps
       - name: Run ${{ matrix.name }}
         run: >-
           pnpm exec playwright test --project=${{ matrix.project }}
