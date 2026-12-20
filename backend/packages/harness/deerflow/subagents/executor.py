@@ -1082,8 +1082,9 @@ class SubagentExecutor:
         self.parent_model = parent_model
         # Resolve eagerly only when it does not require loading config.yaml; otherwise defer
         # to _create_agent (which already loads app_config) so unit tests can construct
-        # executors without a config file present.
-        if config.model != "inherit" or parent_model is not None or app_config is not None:
+        # executors without a config file present. A configured model is checked
+        # against the configured models, which needs app_config.
+        if app_config is not None or (config.model == "inherit" and parent_model is not None):
             self.model_name: str | None = resolve_subagent_model_name(config, parent_model, app_config=app_config)
         else:
             self.model_name = None
@@ -1236,6 +1237,31 @@ class SubagentExecutor:
             attach_tracing=False,
         )
 
+        # Resolve the subagent model's fallback chain with the same principal and
+        # provider the tool authorization layer used. Building fallback models
+        # can read local credentials too, so keep it off the event loop. The
+        # import stays lazy so hosts that stub the models package for tests do
+        # not need this module just to build an agent.
+        model_fallbacks: tuple[object, ...] = ()
+        if model_config is not None and getattr(model_config, "fallbacks", None):
+            from deerflow.models.fallbacks import resolve_model_fallbacks
+
+            model_fallbacks = await run_assembly(
+                resolve_model_fallbacks,
+                self.model_name,
+                app_config=app_config,
+                context=getattr(self, "_authz_context", None) or self._skill_authz_context(),
+                authorization_provider=getattr(self, "_authz_provider", None),
+                thinking_enabled=self.thinking_enabled,
+                reasoning_effort=self.reasoning_effort,
+            )
+            if model_fallbacks:
+                logger.info(
+                    "Subagent model '%s' has fallback chain: %s",
+                    self.model_name,
+                    ", ".join(fallback.name for fallback in model_fallbacks),
+                )
+
         from deerflow.agents.middlewares.tool_error_handling_middleware import build_subagent_runtime_middlewares
 
         # Reuse shared middleware composition with lead agent. ``agent_name``
@@ -1274,6 +1300,8 @@ class SubagentExecutor:
         skill_authorization = self._resolve_skill_authorization()
         if skill_authorization is not None:
             middleware_kwargs["skill_authorization"] = skill_authorization
+        if model_fallbacks:
+            middleware_kwargs["model_fallbacks"] = model_fallbacks
         # Durable workers and standalone executors have no live parent view.
         # A restricted view can share the parent sandbox only when both
         # assembled policies select exactly the same skill files.

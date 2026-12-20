@@ -285,9 +285,9 @@ notice with a link to Shared, and exclude that copy from Undo. Repeat clicks
 always consult the Gateway. Shared rows show the publication time and publisher
 resolved to a display name. The native browser offers Remove only after the
 Gateway advertises it and a fresh selection confirms the caller's authority
-and supplies the required identity. Files has My files, Company shared and Synths
-tabs. The selected file's URL keeps its folder and row. PDF previews render
-passively in a lazy browser worker, with the original download always available.
+and supplies its identity. Keep a personal selection independent of list
+refreshes and cutoffs. Its URL keeps the folder and row. PDFs render passively
+in a lazy browser worker. Keep the original download available.
 
 Files filters inspect only loaded name/path metadata, with Unicode-normalized
 case matching and deterministic Name/Newest ordering (`core/file-areas/selection`).
@@ -326,9 +326,7 @@ guarded by attributed owner/admin authority, startup delegation and applicable
 resource visibility. The API remains the authority for every operation.
 Runtime product identity comes from the public `/api/v1/auth/product-identity`
 (`core/product/server.ts`). Layouts pass one complete validated snapshot to
-`RuntimeProductProvider`, i18n, titles/icons and entry pages. Configured product
-and provider slots never use tenant fields. Default mode retains `ui.product_name`
-and the legacy name API. Keep strict and legacy name validation separate. Retain admitted identity on
+`RuntimeProductProvider`, i18n, titles/icons and entry pages. Public identity has no provider. Pack images are optional. Paint panel and page logo variants before hydration. Keep legacy and payload validation separate. Retain admitted identity on
 failure; fresh failures show unavailable. See [contract](../docs/RUNTIME_PRODUCT_IDENTITY.md).
 
 About waits for the reader and feature discovery, shows the version, and
@@ -336,7 +334,7 @@ shows provider support and Markdown only to administrators. Keep sign-in
 provider names separate. Account reuses existing sign-in, password and export APIs.
 
 `providerForReader` gates provider display by the verified session's system role.
-Use `useBranding` for existing feature reads and `usePublicProvider` outside them.
+Read support via `useBranding`. `usePublicProvider` checks role only.
 [Auth UI](../docs/repository-guidance-details.md#authentication-ui) shows public
 product identity. Support links use validated HTTPS without a referrer. Sidebar
 branding uses product identity. Titles append the product name after discovery.
@@ -398,6 +396,7 @@ Unit tests live in `tests/unit/` (`pnpm test`), E2E in `tests/e2e/` (`pnpm test:
 `.next/performance-results.json` against `performance-budgets.json`. Fix route
 ownership or split points before documenting and reviewing budget increases.
 Defer `ConversationHeader` actions, account theme sync and server search results.
+Recheck cold New chat and route budgets on Next.js or Turbopack chunking changes.
 
 Attention polls human requests every 30 seconds. Scope counts and pages to current
 access. Open WorkPanel in place, keep the list mounted, and mark the addressed

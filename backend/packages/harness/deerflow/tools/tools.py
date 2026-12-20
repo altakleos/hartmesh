@@ -8,9 +8,10 @@ from langchain.tools import BaseTool
 from langchain_core.language_models import BaseChatModel
 from pydantic import BaseModel
 
+from deerflow.community.search_guard import guard_search_tool
 from deerflow.config import get_app_config
 from deerflow.config.app_config import AppConfig
-from deerflow.config.tool_config import ToolConfig
+from deerflow.config.tool_config import GUARDED_TOOLS, ToolConfig
 from deerflow.constants import CONVERSATION_TOOL_USE
 from deerflow.mcp.tasks.runtime import is_mcp_task_runtime_available
 from deerflow.reflection import resolve_variable
@@ -236,6 +237,10 @@ def get_available_tools(
                 cfg.use,
             )
         loaded = _ensure_sync_invocable_tool(loaded)
+        if loaded.name in GUARDED_TOOLS:
+            # Every search, whichever company serves it: one sentence for a
+            # failure, nothing the company wrote, and a call that ends.
+            loaded = guard_search_tool(loaded, cfg.use, cfg.model_extra)
         if budget_note is not None and loaded.name == "write_file" and hasattr(loaded, "description"):
             description = getattr(loaded, "description", "") or ""
             if "PER-RESPONSE BUDGET:" not in description:

@@ -124,3 +124,31 @@ async def delete_provider_key(provider: str, request: Request) -> dict[str, Any]
         return await service.remove(provider, actor_id=str(admin.id), actor_email=getattr(admin, "email", None))
     except ProviderKeysRefused as refusal:
         raise _refused(refusal) from None
+
+
+def _catalog(request: Request):
+    service = getattr(request.app.state, "connection_service", None)
+    if service is None:
+        raise HTTPException(status_code=503, detail="Provider catalogue unavailable")
+    return service.model_providers
+
+
+@router.get("/catalog")
+async def provider_catalog(request: Request, response: Response):
+    await require_admin_user(request, detail=_ADMIN_DETAIL)
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"providers": list(_catalog(request).public())}
+
+
+@router.get("/catalog/{identifier}/picture")
+async def provider_picture(request: Request, identifier: str):
+    import asyncio
+
+    from deerflow.mcp.service_pack import read_pack_picture
+
+    await require_admin_user(request, detail=_ADMIN_DETAIL)
+    picture = _catalog(request).pictures.get(identifier)
+    data = await asyncio.to_thread(read_pack_picture, picture) if picture else None
+    if not data:
+        raise HTTPException(status_code=404, detail="Picture unavailable")
+    return Response(content=data, media_type=picture.media_type, headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})

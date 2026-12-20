@@ -1,6 +1,7 @@
 import { GatewayApiError, throwGatewayApiError } from "@/core/api/errors";
 import { fetch } from "@/core/api/fetcher";
-import { getBackendBaseURL } from "@/core/config";
+import { getBackendBaseURL, getLangGraphBaseURL } from "@/core/config";
+import type { AgentThread } from "@/core/threads/types";
 
 import type {
   ScheduledTask,
@@ -13,8 +14,34 @@ function scheduledTasksUrl(path: string): string {
   return `${getBackendBaseURL()}/api/scheduled-tasks${path}`;
 }
 
+// Only a missing destination warrants telling the owner to edit a task.
+// Use one read, without the chat client's retries or its shared 403/404 cache.
+export async function fetchTaskDestination(
+  threadId: string,
+  signal: AbortSignal,
+): Promise<AgentThread | null> {
+  const base = getLangGraphBaseURL().replace(/\/$/, "");
+  const response = await fetch(
+    `${base}/threads/${encodeURIComponent(threadId)}`,
+    { signal },
+  );
+  if (response.status === 404) return null;
+  if (!response.ok)
+    await throwGatewayApiError(response, "Could not load conversation");
+  return response.json();
+}
+
 export async function fetchScheduledTasks(): Promise<ScheduledTask[]> {
-  const response = await fetch(scheduledTasksUrl(""));
+  return readScheduledTasks();
+}
+
+export async function readScheduledTasks(
+  signal?: AbortSignal,
+): Promise<ScheduledTask[]> {
+  const response = await fetch(
+    scheduledTasksUrl(""),
+    signal ? { signal } : undefined,
+  );
   if (!response.ok) {
     await throwGatewayApiError(
       response,

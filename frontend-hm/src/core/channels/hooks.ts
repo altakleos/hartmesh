@@ -29,13 +29,15 @@ export function refreshChannelConnections(client: QueryClient) {
 }
 
 export function useChannelProviders() {
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: channelProviderQueryKey,
-    queryFn: () => listChannelProviders(),
+    queryFn: () => withDeadline(listChannelProviders, 10000),
+    retry: false,
   });
   return {
     enabled: data?.enabled ?? false,
     providers: data?.providers ?? [],
+    refetch,
     isLoading,
     error,
   };
@@ -45,7 +47,8 @@ export function useChannelConnections(enabled = true) {
   const { data, isLoading, error } = useQuery({
     enabled,
     queryKey: channelConnectionsQueryKey,
-    queryFn: () => listChannelConnections(),
+    queryFn: () => withDeadline(listChannelConnections, 10000),
+    retry: false,
   });
   return {
     connections: data ?? [],
@@ -146,7 +149,7 @@ export function useDisconnectChannelConnection() {
   });
 }
 
-async function withDeadline<T>(
+export async function withDeadline<T>(
   request: (signal: AbortSignal) => Promise<T>,
   milliseconds: number,
 ) {
@@ -161,7 +164,7 @@ async function withDeadline<T>(
 
 // The server may finish a DELETE even if the response was lost. Replace
 // pre-shutdown reads and keep retry unavailable until both lists settle.
-async function reconcileChannels(client: QueryClient) {
+export async function reconcileChannels(client: QueryClient) {
   async function reload<T>(
     queryKey: readonly string[],
     read: (signal: AbortSignal) => Promise<T>,

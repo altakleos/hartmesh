@@ -20,7 +20,9 @@ from sqlalchemy.orm import sessionmaker
 from app.connections.cipher import connections_cipher
 from app.connections.store import ConnectionRefusal, ConnectionStore, unavailable
 from app.gateway.provider_keys.cipher import WrappingKeyInvalid
+from deerflow.config.channel_catalog import SHARED, installed, load_channels
 from deerflow.config.extensions_config import ExtensionsConfig, read_raw_extensions_config
+from deerflow.config.model_provider_catalog import load_providers
 from deerflow.mcp.service_catalog import ServiceEntry, configured_service_catalog
 from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, hosts_changed
 from deerflow.mcp.service_pack import pack_summary
@@ -93,9 +95,16 @@ def _key_state(value):
 
 
 class ConnectionService:
-    def __init__(self, store: ConnectionStore, *, verification: bool, return_address: str | None, secret: str, read_extensions: Callable, owned_engine=None, product_name=None):
+    def __init__(
+        self, store: ConnectionStore, *, verification: bool, return_address: str | None, secret: str, read_extensions: Callable, owned_engine=None, product_name=None, tenant_path=None, channel_verification=False, fallback_apps=frozenset()
+    ):
+        self.tenant_path = tenant_path
         self.catalog = store.catalog
         self.themes = load_themes(self.catalog.report.source)
+        self.fallback_apps = fallback_apps
+        self.channel_verification = channel_verification
+        self.channels = installed(str(self.catalog.report.source) if self.catalog.report.source else None, channel_verification)
+        self.model_providers = load_providers(self.catalog.report.source)
         self.store = store
         store.return_address = return_address
         if product_name:
@@ -561,10 +570,40 @@ class ConnectionService:
             values = session.scalars(select(UserPreferenceRow.value).where(UserPreferenceRow.key == "theme_id"))
             return Counter(value for value in values if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", value))
 
+    def channel_report(self, catalogue):
+        from deerflow.persistence.channel_connections import ChannelConnectionRow
+        from deerflow.persistence.channel_runtime_configs.model import ChannelRuntimeConfigRow
+
+        snapshot = self.channels if catalogue is self.catalog else load_channels(catalogue.report.source, self.channel_verification)
+        active = set()
+        if self.store.sessions is not None:
+            with self.store.transaction() as session:
+                schema = inspect(session.connection())
+                if schema.has_table(ChannelRuntimeConfigRow.__tablename__):
+                    active.update(session.scalars(select(ChannelRuntimeConfigRow.provider).where(ChannelRuntimeConfigRow.disconnected.is_(False))))
+                if schema.has_table(ChannelConnectionRow.__tablename__):
+                    active.update(session.scalars(select(ChannelConnectionRow.provider).where(ChannelConnectionRow.status == "connected")))
+        effective = snapshot.offered if snapshot.state != "none" else self.fallback_apps
+        lost = sorted(active.intersection(SHARED).difference(effective)) if snapshot.state != "none" or self.channels.state != "none" else []
+        return dict(
+            state=snapshot.state,
+            offered=snapshot.offered,
+            awaiting=[name for name, day in snapshot.days.items() if name != "telegram" and not day],
+            pictures=len(snapshot.pictures),
+            problems=snapshot.problems,
+            lost=lost,
+            verdict="attention" if snapshot.problems or lost else "clean",
+        )
+
     def pack(self, catalogue=None):
         if catalogue is None:
             catalogue = self.catalog
         report = catalogue.report
+        from deerflow.config.identity_pack import read_identity
+
+        identity, attention = read_identity(report.source).report(getattr(self.store, "product_name", None), self.tenant_path, environ=os.environ)
+        channels = self.channel_report(catalogue)
+        providers = self.model_providers if catalogue is self.catalog else load_providers(report.source)
         counts = self._theme_counts()
         themes = self.themes.report(counts) if catalogue is self.catalog else load_themes(report.source).report(counts, self.themes)
         snap = self._snapshot(operator=True)
@@ -585,10 +624,19 @@ class ConnectionService:
             "moved": moved,
             "name_taken": [{"service_id": entry.id, "by": name} for entry in sorted(catalogue.valid_entries(), key=lambda item: item.id) for name in (entry.id, "my_" + entry.id) if name in names],
             "themes": themes,
-            "verdict": "attention" if themes["verdict"] == "attention" or report.left_out or moved or any(sum(row["connections"].values()) for row in orphans) else "clean",
+            "channels": channels,
+            "identity_lines": identity,
+            "model_providers": list(providers.lines()),
+            "verdict": "attention"
+            if attention or providers.problems or channels["verdict"] == "attention" or themes["verdict"] == "attention" or report.left_out or moved or any(sum(row["connections"].values()) for row in orphans)
+            else "clean",
         }
 
     def startup(self):
+        for problem in self.model_providers.problems:
+            logger.warning("connections: %s", problem)
+        for line in self.channels.lines():
+            logger.info("connections: %s", line)
         logger.info("connections: %s", pack_summary(self.catalog))
         for problem in self.catalog.report.problems:
             logger.warning("connections: %s", problem)
@@ -700,4 +748,7 @@ def build_service(config, *, environ=None, sessions=None, catalog=None, read_ext
         read_extensions=read_extensions or _raw_extensions,
         owned_engine=owned_engine,
         product_name=identity_for(config)["name"],
+        tenant_path=getattr(getattr(config, "tenant_bundle", None), "path", None),
+        fallback_apps=getattr(getattr(config, "channel_connections", None), "_fallback_apps", frozenset()),
+        channel_verification=getattr(getattr(config, "product_pack", None), "channel_verification", False) is True,
     )

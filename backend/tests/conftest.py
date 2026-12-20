@@ -112,6 +112,16 @@ def _reset_sandbox_authz_config_state():
 
 
 @pytest.fixture(autouse=True)
+def _forget_company_keys():
+    """The held company keys are process-global: no test sees another's."""
+    from deerflow.config import company_keys
+
+    company_keys.forget()
+    yield
+    company_keys.forget()
+
+
+@pytest.fixture(autouse=True)
 def _reset_skill_storage_singleton():
     """Reset the SkillStorage singleton between tests to prevent cross-test contamination."""
     try:

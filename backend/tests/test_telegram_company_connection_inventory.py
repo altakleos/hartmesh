@@ -7,7 +7,7 @@ import pytest
 from _config_singleton_guard import restore_config_singletons  # noqa: F401 -- autouse fixture
 from _run_output_capture_test_support import capture_environment as capture_environment
 from _run_output_capture_test_support import output_store as output_store
-from _telegram_compose_turn_support import chat_completions_stream, install_provider_wire, render_compose_config
+from _telegram_compose_turn_support import CHAT_COMPLETIONS_KEYS, chat_completions_stream, install_provider_wire, render_compose_config
 from _telegram_work_worker_support import WorkerProviderWire, finish_turn, installed_worker, propose
 from sqlalchemy import select
 from support.mcp_endpoint_stubs import EndpointStub
@@ -26,7 +26,7 @@ from deerflow.runtime.runs.output_inventory_source import read_durable_inventory
 @pytest.mark.parametrize("granted", [False, True], ids=["no-grants", "issued-call"])
 async def test_telegram_employee_connection_inventory(capture_environment, monkeypatch, tmp_path, granted):
     # Source checkouts preceding the bundle switch turn the same runtime setting on in YAML.
-    await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={"OPENAI_API_KEY": "sk-synthetic", "HARTMESH_AGENT_CONNECTIONS": "on"}, tweak=lambda config: config.setdefault("agent_connections", {"enabled": True}))
+    await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={**CHAT_COMPLETIONS_KEYS, "HARTMESH_AGENT_CONNECTIONS": "on"}, tweak=lambda config: config.setdefault("agent_connections", {"enabled": True}))
     assert await asyncio.to_thread(agent_connections_enabled)
     marker = "verified-guide"
     final_text = "The guide review is complete."
@@ -95,7 +95,7 @@ async def test_shared_telegram_synth_uses_only_senders_limited_sample_mail_and_d
     from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
     from deerflow.persistence.user.access import DisabledIdentityRow
 
-    await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={"OPENAI_API_KEY": "sk-synthetic", "HARTMESH_AGENT_CONNECTIONS": "on"}, tweak=lambda config: config.setdefault("agent_connections", {"enabled": True}))
+    await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={**CHAT_COMPLETIONS_KEYS, "HARTMESH_AGENT_CONNECTIONS": "on"}, tweak=lambda config: config.setdefault("agent_connections", {"enabled": True}))
     (tmp_path / "extensions_config.json").write_text('{"mcpServers":{}}', encoding="utf-8")
     final = "The requested message has been read."
     wire = WorkerProviderWire([chat_completions_stream(tool=("my_sample-mail_read_message", {})), chat_completions_stream(text_value=final, identity="chatcmpl-done")], chat_completions_stream(text_value="Reading"))

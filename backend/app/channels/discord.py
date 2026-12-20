@@ -754,13 +754,20 @@ class DiscordChannel(Channel):
             standard_mention = ""
         has_mention = (bot_mention and bot_mention in message.content) or (alt_mention and alt_mention in message.content) or (standard_mention and standard_mention in message.content)
 
+        # Drop bot prefixes even when the command immediately follows the mention.
+        # Mentions inside ordinary messages must not turn them into binding codes.
+        command_text = text
+        if user:
+            while command_text.startswith((standard_mention, alt_mention)):
+                command_text = command_text.partition(">")[2].lstrip()
+
         # Strip mention from text for processing
         if has_mention:
             text = text.replace(bot_mention or "", "").replace(alt_mention or "", "").replace(standard_mention or "", "").strip()
             # Don't return early if text is empty — still process the mention (e.g., create thread)
             # or a captionless attachment that arrived with an @mention.
 
-        connect_code = self._pending_connect_code(text)
+        connect_code = self._pending_connect_code(command_text, direct=getattr(getattr(message.channel, "type", None), "name", None) == "private")
         if connect_code and await self._bind_connection_from_connect_code(message, connect_code):
             return
 
@@ -1162,7 +1169,7 @@ class DiscordChannel(Channel):
         if confirmation is None:
             text = await self._connect_reply_text("invalid_code")
         else:
-            text = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id)
+            text = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id, direct=getattr(getattr(message.channel, "type", None), "name", None) == "private")
         await self._run_on_discord_loop(self._send_connection_reply(message, text))
         return True
 

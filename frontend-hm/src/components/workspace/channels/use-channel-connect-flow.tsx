@@ -1,6 +1,6 @@
 "use client";
 
-import { type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -43,9 +43,7 @@ function prepare(provider: ChannelProvider) {
 }
 
 /** One flow for Settings and the sidebar. Keep one-time codes within this account's dialog. */
-export function useChannelConnectFlow(
-  fallback?: RefObject<HTMLElement | null>,
-) {
+export function useChannelConnectFlow(fallback?: () => void) {
   const { t } = useI18n();
   const { user } = useAuth();
   const isAdmin = user?.system_role === "admin";
@@ -60,6 +58,13 @@ export function useChannelConnectFlow(
   // Sidebar rows share a single dialog and return-focus target.
   const issuing = useRef(false);
   const opener = useRef<HTMLButtonElement>(null);
+  function restoreFocus(event: Event) {
+    // A refresh can remove the trigger or hide the whole channel.
+    if (fallback && !opener.current?.getClientRects().length) {
+      event.preventDefault();
+      fallback();
+    }
+  }
   useLayoutEffect(
     () => () => {
       setupGeneration.current++;
@@ -180,6 +185,7 @@ export function useChannelConnectFlow(
         {isAdmin && (
           <ChannelRuntimeConfigDialog
             provider={setup}
+            onCloseAutoFocus={restoreFocus}
             open={!!setup}
             submitting={configure.isPending}
             error={setupError ? t.channels[setupError] : undefined}
@@ -198,13 +204,7 @@ export function useChannelConnectFlow(
           {binding && (
             <DialogContent
               returnFocus={opener}
-              onCloseAutoFocus={(event) => {
-                // A successful notification recovery removes its own trigger.
-                if (!opener.current?.isConnected && fallback?.current) {
-                  event.preventDefault();
-                  fallback.current.focus();
-                }
-              }}
+              onCloseAutoFocus={restoreFocus}
               showCloseButton={false}
               className="[overflow-wrap:anywhere]"
             >

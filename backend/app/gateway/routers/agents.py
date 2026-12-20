@@ -188,7 +188,7 @@ def _validate_model_exists(model: str | None) -> None:
     except Exception:
         logger.warning("Could not load app config to validate agent model %r; skipping model existence check.", model)
         return
-    if app_config.get_model_config(model) is None:
+    if app_config.get_row_config(model) is None:
         raise HTTPException(status_code=422, detail=f"Unknown model '{model}'. Use a model name defined under `models:` in config.yaml.")
 
 

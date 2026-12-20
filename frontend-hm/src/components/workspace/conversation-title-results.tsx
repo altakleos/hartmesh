@@ -23,7 +23,10 @@ import {
   channelSourceForProvider,
   channelSourceOfThread,
   pathOfThread,
+  isThreadPinned,
 } from "@/core/threads/utils";
+
+import { useSearchDepth } from "./chat-list-navigation";
 
 const titlePage = z.object({
   items: z.array(
@@ -46,11 +49,13 @@ export function ConversationTitleResults({
   knownThreads,
   sharedChatIds,
   clearSearch,
+  showEmpty,
   onOptions,
 }: {
   query: string;
   knownThreads: ReadonlyMap<string, AgentThread>;
   sharedChatIds?: ReadonlySet<string>;
+  showEmpty: boolean;
   clearSearch: () => void;
   onOptions: OpenChatOptions;
 }) {
@@ -80,6 +85,7 @@ export function ConversationTitleResults({
     getNextPageParam: (last, _pages, _previous, used) =>
       last.cursor && !used.includes(last.cursor) ? last.cursor : undefined,
   });
+  const { measurements, replaying } = useSearchDepth("titles", search);
   const pageUnavailable =
     search.isFetchNextPageError &&
     ((search.error instanceof SearchReadError && search.error.status >= 500) ||
@@ -87,7 +93,7 @@ export function ConversationTitleResults({
   if (search.isError && !pageUnavailable) {
     return (
       <div role="status" className="space-y-2 p-4">
-        <p>{t.chats.searchFailed}</p>
+        <p className="text-sm">{t.chats.searchFailed}</p>
         <Button
           variant="outline"
           onClick={() => void client.resetQueries({ queryKey, exact: true })}
@@ -97,7 +103,7 @@ export function ConversationTitleResults({
       </div>
     );
   }
-  if (!ready || search.isPending) return <ChatListLoading />;
+  if (!ready || search.isPending || replaying) return <ChatListLoading />;
   const hits = [
     ...new Map(
       (search.data?.pages ?? []).flatMap((page) =>
@@ -108,6 +114,7 @@ export function ConversationTitleResults({
   return (
     <>
       <VirtualThreadList
+        {...measurements}
         estimateSize={62}
         listLabel={t.pages.chats}
         items={hits}
@@ -115,10 +122,7 @@ export function ConversationTitleResults({
         renderItem={(hit, _, layout) => {
           // Older Gateways omit the badge field. Only their hits may use the
           // chat list as a fallback; an explicit null clears a previous badge.
-          const known =
-            hit.channel_provider === undefined
-              ? knownThreads.get(hit.thread_id)
-              : undefined;
+          const known = knownThreads.get(hit.thread_id);
           return (
             <ConversationLink
               key={hit.thread_id}
@@ -126,21 +130,23 @@ export function ConversationTitleResults({
               onOptions={onOptions}
               entry={{
                 id: hit.thread_id,
+                pinned: !!known && isThreadPinned(known),
                 href: pathOfThread(hit.thread_id, {
                   agent_name: hit.agent_name ?? undefined,
                 }),
                 title: hit.title,
                 updatedAt: hit.updated_at,
                 hasSharedCopy: sharedChatIds?.has(hit.thread_id),
-                source: known
-                  ? channelSourceOfThread(known)
-                  : channelSourceForProvider(hit.channel_provider),
+                source:
+                  known && hit.channel_provider === undefined
+                    ? channelSourceOfThread(known)
+                    : channelSourceForProvider(hit.channel_provider),
               }}
             />
           );
         }}
       />
-      {!hits.length && !search.hasNextPage && (
+      {showEmpty && !hits.length && !search.hasNextPage && (
         <ChatListNoMatch query={query} clear={clearSearch} />
       )}
       {pageUnavailable && (

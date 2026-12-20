@@ -81,8 +81,10 @@ release versions, deployment defaults and merge checks.
    sandbox even when search runs first. Denial must leave no host file or link.
    Check cold starts, read-only contexts and lease release in both tool paths.
 
-8. **Keep DingTalk setup responsive.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-dingtalk-io).
+8. **Keep DingTalk setup responsive.** [Pull request and checks](https://github.com/altakleos/hartmesh/pull/829).
    Based on `7982f7ee302e3f795da303b2e658e30370a429b9`, after [#828](https://github.com/altakleos/hartmesh/pull/828).
+   Reconciled with HartMesh `a2705b859c74db03893e750a07678a3c749ad16c`
+   to retain direct-message handling and the separate model fallback port.
    Row 12 advances the checkpoint to `fb5fe8d6fdce18cec7db7eace9a05927897b55b4`.
    The reference frontend stays at tree `c6da477a36058cf7b11cb2e399659472809cb67c`.
    Load origin trust certificates on a worker before opening an HTTP client.
@@ -93,6 +95,29 @@ release versions, deployment defaults and merge checks.
    and uploads. Cancelling setup must leave no open client. Uploading a file
    must preserve its media type without consulting the host MIME registry
    on the event loop.
+
+## Early port beyond the fixed target
+
+DeerFlow `77d15401dca255ef8b238b8a61bb24de16ca000b` (#9252) supplied
+the model fallback configuration, resolver, factory exclusions, lead,
+embedded and subagent wiring, per-model circuits, retry and switch events,
+vision selection and regression tests. This port advances neither the
+checkpoint nor the inventory. The Compose renderer additionally checks
+cross-references. Preserve endpoint restrictions, key selection and session
+checks. Profiles without a chain retain their existing policy fingerprints.
+Keep credentials out of diagnostics and nested policy settings, and release
+a half-open probe if cancellation interrupts the switch event.
+
+When `d127ddb79` arrives, reconcile the context guard with the switch in
+both call paths. Apply the backup window at rebinding and on subsequent
+calls and restore the upstream smaller-window trimming test. Until then a
+backup receives the original history and may reject an oversized input.
+Reconcile tool image projection when that support arrives. At #9252 retest
+retry exhaustion, open circuits, authorization, redaction, non-switching
+errors, graph reuse, vision, and client and subagent construction. Keep
+the product stream silent on model changes. Adopt the reference frontend
+only through its normal checkpoint. Reconcile examples and Helm versions
+with the newer local schema and keep operator instructions in Compose.
 
 ## Integration order and regression cases
 

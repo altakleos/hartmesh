@@ -800,6 +800,7 @@ export interface Translations {
       readerEmpty: (person: string) => string;
       by: (person: string) => string;
       made: (name: string) => string;
+      madeAudience: (name: string, day: string) => string;
       audience: (name: string, person: string, day: string) => string;
       copyToConversation: string;
       rename: string;
@@ -2007,6 +2008,7 @@ export interface Translations {
     message: string;
     placeholder: string;
     attach: string;
+    attachmentLimit: (count: number) => string;
     attachTitle: string;
     device: string;
     speak: string;
@@ -2123,12 +2125,18 @@ export interface Translations {
     yesterday: string;
     scheduledStart: string;
     scheduledAnswers: string;
+    optionsFailed: string;
     moreForChat: (title: string) => string;
     renameChatTitle: string;
     chatName: string;
     missingChatName: string;
     deleteChatAction: string;
     deleteChatTitle: string;
+    renameChatFailed: string;
+    savingName: string;
+    pinnedChat: string;
+    taskCheckFailed: string;
+    taskWarning: (count: number) => string;
     deleteChatHint: string;
     sharedWithEveryone: string;
     sharedCopyStays: string;
@@ -2205,6 +2213,7 @@ export interface Translations {
     unconfigured: string;
     unavailable: string;
     unavailableShort: string;
+    tryAgain: string;
     setupTitle: (name: string) => string;
     unlink: (name: string) => string;
     restoreNotifications: string;

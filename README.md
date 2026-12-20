@@ -55,6 +55,8 @@ from the same section. Installation operators can supply the
 [service catalogue](deploy/compose/README.md#connections-by-sign-in) from disk.
 Services use the pictures, setup instructions and help supplied by the installation’s service catalogue.
 
+The operator can install a common product name, browser icon and logos for light and dark backgrounds. See [installation identities](docs/RUNTIME_PRODUCT_IDENTITY.md).
+
 Appearance keeps the light or dark choice and language in this browser. When the installation offers themes, everyone starts with its default. Choose a different theme in Settings → Appearance to use it on every device. Without themes the app keeps its usual look.
 In chats, the theme’s background continues below the message box to the bottom of the window.
 Operators can [check optional installation themes](deploy/compose/README.md) before an upgrade. Signed-in browsers can read the catalogue at `/api/v1/themes`.
@@ -287,11 +289,21 @@ can check whether the assignment still fits. The confirmation shows the local
 date of the change when the service recorded it.
 
 On the assignment page, owners can answer questions with a choice, text or a
-file from the synth, record a decision, and review a report. **Save only** leaves
+file from the synth, record a decision, and review a report. Clear an optional
+choice to send a different answer. While a save waits for uploads you can remove
+a file to leave it out. An answer can include up to 16 files. **Save only** leaves
 the work waiting. **Save and resume** starts a separate run after the answer is
 confirmed. Decisions and requests for changes offer the same choice when work
-can start. Everyone with access can read saved answers. Only unsent answer text
+can start. Everyone with access can read saved answers. The assignment identifies
+who answered or decided even after an ownership change. Once work resumes, the
+list shows the running attempt and its start time. Only unsent answer text
 is kept in the current browser tab, separately for each account and assignment.
+New assignment text also survives browser Back in the same tab for that account
+and synth. Saving or explicitly discarding it clears the draft. A progress update
+during an edit may require a second save. The assignment version stays pinned
+so a concurrent rewrite cannot be overwritten.
+If a refresh fails, the page keeps your work and offers **Try again**. You can
+keep typing. If the synth replaces a question, review it before saving your draft.
 
 A reviewer’s request-for-changes note stays in later attempts’ context until the
 result is accepted or the assignment is cancelled or reopened.
@@ -486,6 +498,8 @@ the list on wider screens. Use **Download** at the foot to save the file or
 **More** for the actions you can take. Browser Back returns to the selected row
 and folder. The current folder and file are part of the address. Text, Markdown,
 PDFs, pictures, sound and video can be previewed from the file's page.
+For long text, choose **Load full file** before copying all the text.
+If a refresh fails, the open file stays available while you retry the list.
 Screen readers can jump to **Files**, the current folder, or the open file
 using the page's main heading.
 
@@ -498,6 +512,7 @@ stays available after a successful deletion.
 On supported Gateways, opening either location loads the current
 folder, including groups that contain a visible file. Entering a search loads the available files across that location. Folder
 listings and search results each indicate when they reach their own limit.
+The folder limit applies in name order. Newest and Largest sort the listed rows.
 
 When storage is full, saving, sharing or uploading a file explains how to
 make room or get help. Choose **Attach → From My files** to copy a file into a chat.
@@ -528,8 +543,8 @@ Sharing an updated conversation replaces your earlier copy once the new one
 is ready. If report download availability cannot be
 checked, the card offers **Retry check**; it checks the files again without
 regenerating them.
-Operators can add a **Contact support** link to the workspace's **Settings and
-more** menu through the tenant bundle's optional `provider.json`. Customer
+Operators can set an administrator support link with the tenant bundle's
+optional `provider.json`. Customer
 branding and provider support remain separate; see the
 [tenant bundle configuration](deploy/compose/README.md#tenant-bundle).
 
@@ -604,6 +619,9 @@ retries them without disrupting the rest of the report.
 
 The workspace and built-in About panel use the product name. Generated reports
 can use the company name, logo and colours from the tenant bundle.
+When report identity is configured, new HTML and PDF reports show the product
+name and optional logo. Their bundles omit provider details. See the
+[report export guide](docs/OFFLINE_REPORT_PRODUCT_IDENTITY.md).
 Members are directed to a company administrator when they need help. Provider
 contact details and support references appear when the interface knows the
 signed-in person is an administrator. Direct page fetching keeps its four
@@ -879,31 +897,23 @@ fences, including unclosed fences, in complete and streamed replies.
    `config.yaml`, including thinking mode and citation excerpts. See
    [DeepSeek web search](backend/docs/CONFIGURATION.md#deepseek-web-search).
 
-   Brave web search preserves valid entries in mixed result lists. Malformed response containers or lists containing no usable entries return a structured format error; missing, null, or empty results keep the existing "No results found" response. Format errors also log the malformed container's path and type, or the absence of usable result objects, without including search queries, credentials, or payload values.
+   Every configured `web_search`, `image_search` and `web_fetch` tool is wrapped when the tools are assembled, whichever provider serves it, so a failure reads the same for all of them, including a provider added later (one written as a function tool; a tool class is left as it is, with a warning). When the company refuses the key, a limit is reached, its server fails or does not answer, its reply cannot be read, the entry is misconfigured (no key, an invalid domain filter or a refused backend address), or the tool raises anything at all, the AI reads one fixed sentence and nothing else: the search is unavailable, do not retry it this turn, answer from what you know and tell the person the web could not be checked (for image search, continue without reference images; for fetch, the page could not be read). No company text, status text, account detail or exception message reaches the AI. Each failure writes one `ERROR` line from the `deerflow.community.search_guard` logger, `<tool> (<provider>) failed: <kind>`, followed by the status or the company's own code when there is one. The line never carries the question, the company's text or a key, and the providers no longer log their own failures. A search that finds nothing is not a failure: it returns its own empty list (`[]`, or `{"query": …, "total_results": 0, "results": []}` for Serper, Brave, Serply and Tencent Cloud WSA) and never an `error` key. A malformed HTTP-success payload (a non-object payload, a body that is not JSON, a container that is not a list, or a non-empty list holding no objects) is a failure, not an empty search, while non-object entries in an otherwise valid list are skipped in order so the valid rows survive. A page that refuses, does not exist or has no readable text is the page's failure, not the service's: `web_fetch` returns the usual `Error: could not fetch <url>: <reason>` refusal, with the reason in fixed words. Tavily search normalizes missing or null `title`, `url` and `content` to empty text, and Tavily fetch coerces a non-string `raw_content` to text before the truncation limit. Providers that have not been converted to this rule (Sofya, You.com, Webz, InfoQuest, Jina search, SpecStream and DeepSeek) keep their own replies, but a search reply with an `error` key, including their own `No results found`, now reaches the AI as the fixed sentence; DuckDuckGo's web and image search answer nothing found as an empty result. A fetch reply counts as a page when it is non-empty text, so an unconverted fetch still shows its own `Error: ...` text; an empty reply, an exception or a passed deadline reads as the sentence.
+
+   Every guarded call also ends. It runs under a limit and is cancelled when it passes: 20 seconds for `web_search` and `image_search`, the provider's own retries included, and 60 seconds for `web_fetch`. `timeout` (seconds, 1 to 120) in the tool's `config.yaml` entry replaces the default for that tool. A `timeout` outside that range, or one that is not a number, stops the configuration from loading, and the error names the entry and the rule, never its values. The bundled searches use asynchronous clients, so cancelling a call also closes its connection. See [search and fetch failures and call limits](backend/docs/CONFIGURATION.md#search-and-fetch-failures-and-call-limits).
 
    Several providers, including You.com, GroundRoute, Webz, InfoQuest and Jsonify, initialize HTTPX clients in a worker thread so synchronous TLS trust loading does not block the agent event loop; requests and session cleanup remain asynchronous.
 
-   GroundRoute web search and fetch contain malformed HTTP-success payloads the same way: a non-object payload, a `results` container that is not a list, or a non-empty list with no object entries returns the provider's format error, while non-object entries in an otherwise valid list are skipped in order. Missing, null, or empty results keep the existing "No results found" response.
-
    DuckDuckGo and Serper support domain filters on search results. [Search source filters](backend/docs/CONFIGURATION.md#duckduckgo-source-filters)
 
-   DuckDuckGo web search distinguishes execution failures from empty results: rate limits, timeouts, blocked requests, client-setup failures, SDK errors, and a missing `ddgs` dependency return a structured `DuckDuckGo search failed: ...` error instead of "No results found", while a genuinely empty result set keeps the existing "No results found" response. The structured error text lets the harness classify an outage as transient or a configuration problem instead of a query that matched nothing.
-   
-   Tavily web search and fetch contain malformed HTTP-success payloads the same way: a non-object payload, or a `results`/`failed_results` container that is not a list, returns the provider's format error, and non-object entries in an otherwise valid list are skipped in order. Missing, null, or empty results keep the existing response (`[]` for search, `Error: No results found` for fetch); missing or null search fields (`title`, `url`, `content`) normalize to empty text, and a non-string fetch `raw_content` is coerced to text before the truncation limit.
+   DuckDuckGo web search distinguishes execution failures from empty results: rate limits, timeouts, blocked requests, client-setup failures, SDK errors, and a missing `ddgs` dependency return a structured `DuckDuckGo search failed: ...` error, which the AI reads as the fixed unavailable sentence, while a genuinely empty result set is nothing found: an empty `results` list.
 
-   Sofya web search and fetch contain malformed HTTP-success payloads the same way: a non-object payload, a `results` container that is not a list, or a non-empty list with no object entries returns the provider's format error, while non-object entries in an otherwise valid list are skipped in order. Missing, null, or empty results keep the existing "No results found" response.
-
-   Serper web and image search preserve valid entries in mixed result lists. A malformed `organic`/`images` container, or a non-empty list holding no object entries, returns Serper's format error; missing, null, or empty containers keep the existing "No results found" / "No images found" response. Format errors log the container field name only, without queries, credentials, or payload values.
+   Sofya web search and fetch contain malformed HTTP-success payloads in their own replies: a non-object payload, a `results` container that is not a list, or a non-empty list with no object entries returns the provider's format error, while non-object entries in an otherwise valid list are skipped in order. Missing, null, or empty results keep the existing "No results found" response.
 
    Unbrowse web fetch preserves the extracted text but prefixes a warning when the target page's HTTP status is 400–599, even when the scraping service itself returns a successful response. Empty-page errors retain that status too. Both messages include up to 500 characters of the reported final URL after removing any username and password; final URLs that cannot be parsed as HTTP(S) URLs with a host are omitted.
 
-   Tencent Cloud WSA web search contains malformed HTTP-success payloads the same way: a `Pages` container that is not a list, or a non-empty container holding no usable page, returns the provider's format error, while malformed page entries in an otherwise valid container are skipped so the valid rows survive. Missing, null, or empty `Pages` keep the existing "No results found" response.
+   The built-in SearXNG search tells its outcomes apart. Non-object entries in an otherwise valid page are skipped in order, each skip logged with its entry position, so the valid rows survive and provider-side drift leaves a trace. A reply that is no search reply (a body that is not JSON, a payload that is not an object, a `results` container that is not a list, or a non-empty list holding no object entries) is an `unreadable` failure, not an empty search. This matters most for a self-hosted instance: one behind a reverse proxy or captive portal answers an HTML or plain-text error page with HTTP 200, and reading that as an empty search ends a research loop as "no hits". When a search returns no results, page 1's `unresponsive_engines` and the instance's engine list for that category (read from `/config` and cached five minutes) decide the outcome. If every source answered, the result is empty (`[]`). If only some sources did not answer, the reply is `{"results": [], "note": ...}`, and the note says that finding nothing here does not show that nothing exists and that the search was incomplete. If no source of that category answered, it is a failure, logged as `web_search (SearXNG) failed: no_answer; sources: <name>: <reason>, …`, the same prefix as an instance that is down. An engine list that cannot be read counts as some sources silent, never as a failure. Results are results, whichever sources were silent.
 
-   Serply web search contains malformed HTTP-success payloads the same way in every vertical: a `results`/`entries`/`articles` container that is not a list, or a non-empty list with no object entries, returns the provider's format error, while non-object entries in an otherwise valid list are skipped in order. Missing, null, or empty containers keep the existing "No results found" response.
-
-   SearXNG web search contains malformed HTTP-success payloads the same way: a payload that is not an object, a body that is not JSON, a `results` container that is not a list, or a non-empty list holding no object entries returns the provider's format error, while non-object entries in an otherwise valid page are skipped in order, each skip logged with its entry position, so the valid rows survive and provider-side drift leaves a trace. Missing, null, or empty `results` keep the existing empty result (`[]`). This matters most for a self-hosted instance: one behind a reverse proxy or captive portal answers an HTML or plain-text error page with HTTP 200, and reading that as an empty search ends a research loop as "no hits".
-
-   InfoQuest web and image search contain malformed HTTP-success payloads the same way: a `search_result` envelope that is not an object, or an `organic`/`top_stories.items`/`images_results` container that is not a list or that holds no usable entry, returns the provider's format error, while malformed entries in an otherwise valid payload are skipped so the usable rows survive. Missing, null, or empty containers keep the existing empty result. Format errors log the container or entry position only, without queries or payload values.
+   InfoQuest web and image search contain malformed HTTP-success payloads in their own replies: a `search_result` envelope that is not an object, or an `organic`/`top_stories.items`/`images_results` container that is not a list or that holds no usable entry, returns the provider's format error, while malformed entries in an otherwise valid payload are skipped so the usable rows survive. Missing, null, or empty containers keep the existing empty result. Format errors log the container or entry position only, without queries or payload values.
 
    InfoQuest web and image search screen result URLs through the shared public-URL policy and omit rejected rows. Responses without the required `search_result` envelope return a format error instead of exposing the raw provider payload.
 
@@ -1017,6 +1027,10 @@ fences, including unclosed fences, in complete and streamed replies.
    and are skipped in CI. `DEEPSEEK_TEST_MODEL` optionally selects a different
    DeepSeek model ID (default: `deepseek-flash`). The same tests can be run on
    unfixed and fixed revisions; success is always the expected result.
+
+   A model in an [operator model file](deploy/compose/README.md#operator-managed-models)
+   can list backup models in `fallbacks` for temporary provider outages.
+   A new run starts with the selected model again.
 
    YAML models remain read-only in this page and take precedence on name conflicts.
    Managed models are appended after YAML models; edits apply to new configuration
@@ -2318,6 +2332,17 @@ downloading a partial transcript. Public demos export their bundled messages.
 Capability Center groups plugins by office collaboration, documents and knowledge, search and research, business and data, and development and operations. The directory includes setup references alongside existing MCP configurations and Lark. Recommended integrations and built-in support do not imply an installed or verified connection; the Installed filter shows configured MCP entries and installed Lark only.
 
 Personal MCP connections configured in the web interface are persisted per user.
+Use `cn models` to review the running order and [preview changes to shared and customer model lists](deploy/compose/README.md#operator-managed-models) before restarting.
+
+The [company model key store](deploy/compose/README.md#preparing-the-company-model-key-store-on-upgrade)
+lets administrators check and save credentials through a session-only API.
+Prepare the wrapping secret before upgrading. The operator command also
+shows which company keys are present. A company key answers for the models
+chosen from it: a model already in the list is still listed once and is asked
+through its keys in turn, and any other model is added after the list.
+
+Operators can inspect [model provider descriptions](deploy/compose/README.md#model-provider-catalogue) with `cn pack`. Adding a description does not change which models answer.
+
 Without an installed service pack, Connections has no listed services. **Add by address** still works. Operators can check the current pack or a candidate with `cn pack`. For catalogue services, an operator can inspect the installation with
 `python -m app.connections.cli status` or list the services with
 `python -m app.connections.cli services` from the Gateway's backend directory.
@@ -2398,15 +2423,23 @@ cleanup when migrating from legacy metadata credentials.
 
 #### IM Channels
 
-When personal channel connections are enabled, Settings lists each linked
-account or workspace separately. Disconnecting one leaves other connections
-in place. Only an administrator can disable the channel for everyone.
-The confirmation dialog for a new connection waits for that attempt, even
-when another workspace is already connected. Upgrade all Gateways together
+Open **Settings → Channels** and choose an app to link or disconnect your
+own accounts. Copy the message into a direct chat with the bot. Keep the
+browser tab so you can return to the same code. Use only a code you made
+yourself. A disconnect leaves your earlier conversations in Chats.
+
+Administrators manage shared keys under **Apps for the company**. Turning
+an app off there deletes its keys and disconnects everyone. Removing it
+from the operator's list instead preserves the settings and connections.
+Upgrade all Gateways together
 and refresh Settings before managing channels. See the
 [connection and upgrade guide](backend/docs/IM_CHANNEL_CONNECTIONS.md#connect-flow).
 
 ##### Telegram bots
+
+Settings keeps the Telegram label and bot status while it checks for other
+channels. If that check fails and another account is connected, open
+**Channels** and choose **Try again** to refresh the list.
 
 Closing a completed Telegram setup focuses **Open in Telegram** on the bot card
 when it has replaced the setup button. Renewing an expired link focuses
@@ -2931,6 +2964,8 @@ Notes:
 - IM channel workers call Gateway's LangGraph-compatible API internally and automatically attach process-local internal auth plus the CSRF cookie/header pair required for thread and run creation.
 - Inbound work is bounded to `inbound_queue_maxsize` pending messages plus `max_concurrency` active workers. When capacity is exhausted, socket/polling providers drop new messages before sending DeerFlow's working acknowledgment and emit a rate-limited warning. Buzz leaves its replay cursor unchanged and reconnects for relay replay; GitHub webhooks return `503`, marking the delivery failed for manual/API redelivery. Shutdown closes admission immediately, keeps channel transports available while accepted messages drain for up to `shutdown_grace_period_seconds`, then cancels and awaits active handlers before closing provider resources; the Gateway's outer timeout can cancel an incomplete shutdown without detaching those resources.
 - Telegram shutdown retains ongoing cleanup across a timeout or cancellation so a retry can finish it. Stopping during startup also cancels initialization and closes the partially initialized bot's HTTP clients before retiring its worker loop. If the Telegram loop has already stopped, shutdown warns that download clients may remain open and releases the abandoned cleanup state; later stops do not repeat that warning.
+- Operators can [choose the chat apps available for setup](deploy/compose/README.md#offering-chat-apps) and provide their icons.
+- Send `connect` followed by your code in a direct message when the app reserves slash commands. Check the account named in the confirmation. Slack reports an active connection only after sign-in and while its socket is connected.
 - Slack stop waits up to five seconds for an in-flight Socket Mode connection and its cleanup. If cleanup is still pending, the previous instance stays tracked and a restart can be retried after it finishes. SDK cleanup failures report their original error and remain retryable.
 - In Telegram private chats, text, attachment and streaming replies (including "Working on it...") can still be delivered if their referenced user or bot message was deleted, such as after clearing chat history during a run. Group reply-target requirements remain unchanged to preserve forum routing.
 - In Telegram groups, replying to a delivered bot response or attachment continues its DeerFlow conversation. Reply mappings survive restarts and stay scoped to the user's connection when one is bound. New, unrelated group messages still start separate conversations; private-chat routing is unchanged.
@@ -3673,7 +3708,7 @@ Image result screening also recognizes Unicode hostname separators (`。`, `．`
 `｡`) as dots, matching IDNA client normalization before classifying local/private
 hosts. Accepted result URLs retain their original spelling.
 
-DDG image search reports timeouts, rate limits, and setup failures as search errors with the original query. `No images found` is reserved for a returned empty result set. The SDK's `No results found.` exception remains a search error because it can also hide an unfinished backend request; this conservatively includes SDK exceptions from genuinely empty searches whose completion cannot be confirmed.
+DDG image search reports timeouts, rate limits, and setup failures as search errors, and the AI reads the fixed image-search-unavailable sentence for them. A returned empty result set, or one with no safe image address, is nothing found: an empty `results` list, not an error. The SDK's `No results found.` exception remains a search error because it can also hide an unfinished backend request; this conservatively includes SDK exceptions from genuinely empty searches whose completion cannot be confirmed.
 
 Stdio MCP servers can set `cwd` in `extensions_config.json` when their entrypoint
 or data files depend on a specific working directory. The setting applies to
@@ -3692,8 +3727,8 @@ Serper web and image search can use another Serper-compatible provider through
 `SERPER_BASE_URL` and that provider's `SERPER_API_KEY`. Each tool can instead set
 its own `base_url` and `api_key` in `config.yaml`; each request reads them from
 one configuration snapshot. Use an absolute HTTP(S) base URL with a host,
-without `/search`, `/images`, a query string or a fragment. Invalid overrides
-return a configuration error before HTTP; blank environment values keep
+without `/search`, `/images`, a query string or a fragment. An invalid override
+fails the call before HTTP (logged as `misconfigured base_url`); blank environment values keep
 Serper's default unless a tool overrides them. See
 [Serper endpoints](backend/docs/CONFIGURATION.md#serper-endpoints) for precedence
 and how the provider receives the API key.
@@ -3708,8 +3743,9 @@ for validation and query-length limits.
 
 Serper web and image search support opt-in transient recovery with
 `max_retries: 1` (default `0`, maximum `3`) in each tool's configuration.
-`retry_budget_seconds` bounds retry scheduling, not active synchronous requests.
-Budget exhaustion is logged separately while the tool returns the last error.
+`retry_budget_seconds` bounds retry scheduling; the whole call, retries included,
+also ends at the tool's call limit (20 seconds, or its `timeout`), which cancels an
+active request. A call that runs out of retries or time is an ordinary failure.
 Extra requests may consume quota or incur cost. See
 [Serper retries](backend/docs/CONFIGURATION.md#serper-retries).
 
@@ -4208,7 +4244,7 @@ Web UI chat links percent-encode custom thread identifiers before placing them i
 
 Deleting a chat from the sidebar requires confirmation showing its title. Deletion removes the conversation and its files and cannot be undone.
 
-Use **Archive chat** in a recent chat's sidebar menu to hide completed work while keeping its messages, files, and original link. The success message offers **Undo**. Open **Chats → Archived** to find archived conversations and restore them individually; an open archived conversation also shows a restore button in its header. On the Chats page, **Search chats** finds matching titles across your accessible conversations, including older entries. Choose **More results** to continue through the matches. Each Chats row shows its day and has **More** actions to rename or delete the chat. When message search is available, Chats also shows the speaker, time and highlighted match. Select a message to read the surrounding conversation, then choose **Open conversation** to continue there.
+Use **Archive chat** in a recent chat's sidebar menu to hide completed work while keeping its messages, files, and original link. The success message offers **Undo**. Open **Chats → Archived** to find archived conversations and restore them individually; an open archived conversation also shows a restore button in its header. On the Chats page, **Search chats** finds matching titles across your accessible conversations, including older entries. Choose **More results** to continue through the matches. Each Chats row shows its day and has **More** actions to rename or delete the chat. Renaming preserves the activity date. Before deleting a chat, check whether any scheduled tasks still send their answers there. Returning from a chat with Back restores your search and place in the list. When message search is available, Chats also shows the speaker, time and highlighted match. Select a message to read the surrounding conversation, then choose **Open conversation** to continue there.
 
 Archive and restore preserve the chat's activity time and pinned state. Archiving does not stop a running task or pause its schedules, and new activity does not automatically restore it. Use the existing Delete action when you intend to remove a conversation and its files.
 
@@ -4949,7 +4985,9 @@ CSV and TSV artifacts open as tables in the artifact panel and in a separate win
 HTML previews resolve relative links and resources from the saved report’s
 directory. A report can set its own base URL. An empty or malformed base
 falls back to the saved file. Base examples in comments or scripts have
-no effect.
+no effect. With no base tag or an empty base URL, contents links jump to
+sections in the preview. On a phone, Back normally closes the file after
+those jumps. If the report blocks scripts, Back may retrace the jumps first.
 
 HartMesh displays the report in a sandboxed frame. The surrounding page
 does not fetch and embed protected resources for the report. Images,
@@ -5164,6 +5202,10 @@ If the published conversation cannot be read, its page lists the current content
 ### Continue a shared conversation
 
 Shared conversations shows who shared each copy and when. Select a file count to jump to the files, open a file to read or download it, and go Back to return to the same row. The person who shared the copy can open the original from **More**. Administrators and publishers with removal permission can remove the copy there.
+
+Returning to the conversation list keeps the pages you loaded and focuses the conversation you opened. Files with the same name show their folders. Removing a shared file leaves personal files alone.
+
+When you attach several files to a message, scroll through the attachments above the field. The end of each long filename stays visible so you can tell versions apart.
 
 Open a published conversation in Company shared. **Continue** names who will answer. You can continue an earlier publication with its original synth when you still have access and it is available. Otherwise, your ordinary assistant can answer. The new conversation includes the published messages and copies of files that are still shared. In a synth conversation the copies go into its working folder, which only its participants can open. Removing the publication later leaves your chat and saved copies available.
 
@@ -5602,17 +5644,23 @@ tasks are failing, and run history links to conversations that started.
 Scheduled-task actions explain why they could not complete and what to do next.
 When an edit is refused, the form keeps the values you entered.
 
+On Chats, choose **More** beside a conversation to rename or delete it. If the options cannot load, your results stay in place. Choose **More** to try again.
+
 Chats marks conversations a scheduled task started and conversations where
 a task keeps answering. Task-created conversations stay out of Recent chats
 unless you pin them. You can still find them in Chats or the task history.
 
 The Scheduled tasks list groups active, paused and finished tasks. Open a task
 to see its next time, what it does and the conversations from its history.
+The last result includes work you started with **Run now**. If the list or
+history fails to load, choose **Try again**.
 When a task runs, the conversation shows its name, the scheduled time and
 the instructions you gave it. Use **Open the task** to see its history. In a
 conversation used by multiple tasks, open the conversation menu to list them.
 
-A task's times use its own time zone. Administrators can expand **Details**
+A task's times use its own time zone. Search for a city by its current or
+former name. The first scheduled time accounts for clock changes.
+Administrators can expand **Details**
 when a refused task action has a server explanation.
 
 Choose **New task**, name it and describe what it should do. Pick a repeating
@@ -6097,24 +6145,24 @@ The owner can abandon an obsolete pending lifecycle operation once the host conf
 
 ### Runtime product and provider identity
 
-A read-only Gateway payload can supply public product/provider names, PNG marks,
+A read-only Gateway payload can supply product and provider names, PNG marks,
 a browser icon and support link to the same application build. See the
 [runtime contract](docs/RUNTIME_PRODUCT_IDENTITY.md) for schema, ownership, legacy
 compatibility, restart behavior and explicit unavailable states. Tenant material
 remains authenticated.
 
 The sidebar shows only the product’s branding. Its logo stays at the top.
-The default **Settings and more → About** panel includes provider support.
-When public product identity is configured, the support link also appears on
-sign-in, setup, and blocking workspace or page errors.
+Only administrators receive provider details and custom About text from
+the Gateway’s feature endpoint. Sign-in and setup show the product alone.
+Once a workspace has read the support address, administrators can also use
+it during connection problems and page errors.
 Operators can [replace the About content](docs/RUNTIME_PRODUCT_IDENTITY.md#operator-authored-about)
 with their own Markdown.
 The browser tab uses the product name. Authenticated workspace content reads the
 customer name and other optional fields from the [tenant bundle](docs/TENANT_PRESENTATION.md).
 
-Business-report HTML and derived PDF can use a complete read-only offline
-projection of that same shared identity, with separate product/provider
-attribution and unchanged report company context. See the
+Business-report HTML and PDF use the exported product name and optional logo.
+This leaves the report company unchanged. See the
 [offline report contract](docs/OFFLINE_REPORT_PRODUCT_IDENTITY.md) for export,
 sandbox mounts, digest admission and format compatibility.
 

@@ -307,3 +307,31 @@ async def test_without_a_pack_reserve_names_from_saved_rows(tmp_path, monkeypatc
             assert not file.exists()
         mcp._commit_mcp_config_write(file, {"mcpServers": {"sample-archive": definition}}, previous_raw={})
         assert json.loads(file.read_text(encoding="utf-8"))["mcpServers"]["sample-archive"]["url"] == definition["url"]
+
+
+def test_model_provider_candidate_and_restart(pack, sessions, capsys, monkeypatch):
+    from pathlib import Path
+    from shutil import copytree, rmtree
+
+    example = Path(__file__).resolve().parents[2] / "deploy/compose/examples/product"
+    rmtree(pack / "models")
+    service = build(sessions, pack)
+    monkeypatch.setattr(cli, "_load_service", lambda: service)
+    monkeypatch.setattr(cli, "_OPERATOR_DIRECTORY", pack.parent)
+    copytree(example / "models", pack / "models", dirs_exist_ok=True)
+    (pack / "models/models.yaml").touch()
+    (pack / "models/search").mkdir()
+    assert cli.main(["pack"]) == 0
+    before = json.loads(capsys.readouterr().out)["pack"]["model_providers"]
+    assert len(before) == 17 and all("not tested" in line for line in before)
+    assert cli.main(["pack", "--candidate", str(pack)]) == 0
+    after = json.loads(capsys.readouterr().out)["pack"]["model_providers"]
+    assert "Harbor: tested 2025-05-10, limit recognised, picture" in after
+    assert "Orchard: not tested, limit not recognised, picture" in after
+    assert "models/models.yaml: shared list present" in after
+    assert [line for line in after if "read by a later release" in line] == ["models/search: read by a later release"]
+    assert "harbor" not in service.model_providers.providers
+    reset_configured_service_catalog()
+    restarted = build(sessions, pack)
+    assert restarted.pack()["model_providers"] == after
+    assert next(p for p in restarted.model_providers.public() if p["id"] == "harbor")["picture"]

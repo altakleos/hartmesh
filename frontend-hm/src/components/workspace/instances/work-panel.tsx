@@ -8,6 +8,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { AssignmentRefresh } from "@/components/workspace/instances/assignment-refresh";
 import {
   usePersonName,
   usePersonNames,
@@ -28,6 +29,7 @@ import { isOwner, type SynthDetail } from "@/core/agent-instances/synths";
 import { assignmentTitle } from "@/core/agent-instances/work-presentation";
 import type { WorkPolicy } from "@/core/agents/types";
 import { markRead, type InputRequest } from "@/core/attention/api";
+import { readAccessible } from "@/core/attention/read";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useBranding } from "@/core/features";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
@@ -43,7 +45,10 @@ import { AreaFiles } from "./area-files";
 import { AssignmentAction } from "./assignment-action";
 import { AssignmentHistory } from "./assignment-history";
 import { AssignmentList } from "./assignment-list";
-import { AssignmentPageForm } from "./assignment-page-form";
+import {
+  AssignmentPageForm,
+  storeAssignmentText,
+} from "./assignment-page-form";
 import {
   AssignmentQuestion,
   AssignmentQuestionsHistory,
@@ -78,7 +83,11 @@ interface Props {
   lifecycleOperations?: api.LifecycleOperation[];
 }
 type Pending =
-  | { kind: "delegate"; body: api.WorkAssignment & { operation_id: string } }
+  | {
+      kind: "delegate";
+      draftKey?: string;
+      body: api.WorkAssignment & { operation_id: string };
+    }
   | { kind: "command"; work: string; body: api.WorkCommand }
   | {
       kind: "activate";
@@ -142,9 +151,19 @@ function WorkControls({
   const detailPane = useRef<HTMLDivElement>(null);
   const listPosition = useRef<{ id?: string; top: number } | null>(null);
   const focusedView = useRef<string | null>(null);
-  const creating = view === "new";
+  const [pending, setPending] = useState<Pending | null>(null);
+  // Back and Forward can revisit a form while a different action is unconfirmed.
+  // Only the form that issued a submission may offer that submission again.
+  const canOpenNew = !pending || pending.kind === "delegate";
+  const creating = view === "new" && canOpenNew;
   const [newFormParent, setNewFormParent] = useState<string | null>(null);
-  const editing = view === "edit" && manage;
+  const editing =
+    view === "edit" &&
+    manage &&
+    (!pending ||
+      (pending.kind === "command" &&
+        pending.body.action === "edit" &&
+        pending.work === initialWork));
   const selected =
     initialWork && /^[0-9a-f]{32}$/.test(initialWork) ? initialWork : null;
 
@@ -174,7 +193,11 @@ function WorkControls({
     }
   }
 
-  function create() {
+  function create(statement?: string) {
+    if (pending?.kind !== "delegate")
+      setSuggested(
+        statement && selected ? { statement, source: selected } : undefined,
+      );
     if (!selected)
       listPosition.current = { top: scrollContainer()?.scrollTop ?? 0 };
     const parent = selected
@@ -193,13 +216,34 @@ function WorkControls({
     else router.replace(href, { scroll: false });
     setPending(null);
     setError(null);
-    setSuggested("");
+    setSuggested(undefined);
   }
-  const [suggested, setSuggested] = useState("");
-  const [pending, setPending] = useState<Pending | null>(null);
+  const [suggested, setSuggested] = useState<{
+    statement: string;
+    source: string;
+  }>();
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const [editRetry, setEditRetry] = useState<{
+    work: string;
+    revision: number;
+  }>();
+  const createKey = user?.id
+    ? JSON.stringify([
+        "new-assignment",
+        user.id,
+        instance.id,
+        suggested?.source,
+      ])
+    : undefined;
+  const refusal = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (error && refusal.current) {
+      refusal.current.focus();
+      refusal.current.scrollIntoView?.({ block: "center" });
+    }
+  }, [error]);
   const [activationFailure, setActivationFailure] = useState<{
     work: string;
     combined?: boolean;
@@ -221,7 +265,8 @@ function WorkControls({
   const records = useAssignmentList(key, instance.id, inspect);
   const detail = useQuery({
     queryKey: [...key, "record", selected],
-    queryFn: ({ signal }) => api.getWork(instance.id, selected!, signal),
+    queryFn: ({ signal }) =>
+      readAccessible(api.getWork(instance.id, selected!, signal)),
     enabled: inspect && !!selected,
     retry: false,
     staleTime: 0,
@@ -250,7 +295,7 @@ function WorkControls({
       void markRead(question.id, question.revision).catch(() => undefined);
     }
   }, [selected, detail.data, id, question, target]);
-  const editingRecord = editing ? detail.data : undefined;
+  const editingRecord = editing ? (detail.data ?? undefined) : undefined;
   const closing =
     view === "close" &&
     manage &&
@@ -272,16 +317,13 @@ function WorkControls({
         : editingRecord
           ? `edit:${selected}`
           : (selected ?? (initialWork ? "missing" : null));
-  const detailUnavailable =
-    pageKey === "missing" ||
-    (detail.error instanceof api.InstanceApiError &&
-      [403, 404].includes(detail.error.status));
+  const detailUnavailable = pageKey === "missing" || detail.data === null;
   const DetailHeading = narrow ? "h1" : "h2";
   const detailTitle = closing
     ? pages.closeManually
     : detailUnavailable
       ? pages.missing
-      : detail.error
+      : detail.isLoadingError
         ? pages.detailLoadFailed
         : showingHistory
           ? copy.history
@@ -372,6 +414,7 @@ function WorkControls({
       if (signal.aborted || !account.active) return;
       setPending(null);
       const edited = intent.kind === "command" && intent.body.action === "edit";
+      if (intent.kind === "delegate") storeAssignmentText(intent.draftKey);
       if (intent.kind === "delegate" || edited) {
         setSaved({
           id: result.id,
@@ -391,7 +434,7 @@ function WorkControls({
           setSaved({ id: result.id, message: pages.confirmed });
         select(result.id, closing);
       }
-      setSuggested("");
+      setSuggested(undefined);
       setFormVersion((value) => value + 1);
       void client.invalidateQueries({ queryKey: ["attention"] });
       await client.invalidateQueries({ queryKey: key });
@@ -414,6 +457,20 @@ function WorkControls({
         setPending(null);
         setError(pages.stale);
         await client.invalidateQueries({ queryKey: key });
+        if (
+          !signal.aborted &&
+          account.active &&
+          intent.kind === "command" &&
+          intent.body.action === "edit"
+        ) {
+          const latest = client.getQueryData<api.WorkRecord | null>([
+            ...key,
+            "record",
+            intent.work,
+          ]);
+          if (latest)
+            setEditRetry({ work: intent.work, revision: latest.revision });
+        }
         return;
       }
       if (definite) {
@@ -456,7 +513,9 @@ function WorkControls({
                     ? (failure.extra.path.split("/").at(-1) ?? "")
                     : "",
               }) ?? t.agentInstances.operationError)
-            : copy.unconfirmed,
+            : intent.kind === "command"
+              ? pages.commandUnconfirmed
+              : copy.unconfirmed,
         );
       if (definite) await client.invalidateQueries({ queryKey: key });
     } finally {
@@ -486,10 +545,21 @@ function WorkControls({
       className="flex flex-col gap-3"
       aria-label={copy.title}
     >
-      {error && !form && <p role="alert">{error}</p>}
+      {detail.isRefetchError && !detailUnavailable ? (
+        <AssignmentRefresh retry={() => void detail.refetch()} />
+      ) : records.isError &&
+        !detailUnavailable &&
+        (selected || records.data) ? (
+        <AssignmentRefresh retry={() => void records.refetch()} />
+      ) : null}
+      {error && !form && (
+        <p data-assignment-refusal ref={refusal} tabIndex={-1} role="alert">
+          {error}
+        </p>
+      )}
       {selected === activationFailure?.work &&
         !activationFailure.combined &&
-        !detail.isError &&
+        !detailUnavailable &&
         detail.data &&
         !unresolved(detail.data) && (
           <WorkActivationRefusal
@@ -522,11 +592,11 @@ function WorkControls({
               reader={reader}
               records={records.rows}
               loading={records.isPending}
-              failed={records.isError}
+              failed={!records.data}
               retry={() => void records.refetch()}
-              canCreate={collaborate}
+              canCreate={collaborate && canOpenNew}
               creationRefusal={creationRefusal}
-              create={create}
+              create={() => create()}
               selected={selected}
               select={select}
               finishedCount={records.data?.total ?? 0}
@@ -581,11 +651,23 @@ function WorkControls({
               </p>
               <AssignmentPageForm
                 key={editingRecord?.id ?? formVersion}
+                draftKey={
+                  editingRecord
+                    ? undefined
+                    : pending?.kind === "delegate"
+                      ? pending.draftKey
+                      : createKey
+                }
+                resuming={
+                  creating && pending?.kind === "delegate"
+                    ? pending.body
+                    : undefined
+                }
                 instance={instance}
                 policy={policy}
                 manager={manage}
                 record={editingRecord}
-                suggested={editingRecord ? undefined : suggested}
+                suggested={editingRecord ? undefined : suggested?.statement}
                 saving={busy}
                 retry={pending ? () => void execute(pending) : undefined}
                 error={error}
@@ -602,13 +684,17 @@ function WorkControls({
                         ...assignment,
                         action: "edit",
                         operation_id: api.operationID(),
-                        expected_revision: basis.revision,
+                        expected_revision:
+                          error === pages.stale && editRetry?.work === basis.id
+                            ? editRetry.revision
+                            : basis.revision,
                         expected_assignment_revision: basis.assignment_revision,
                       },
                     });
                   } else {
                     void execute({
                       kind: "delegate",
+                      draftKey: createKey,
                       body: { ...assignment, operation_id: api.operationID() },
                     });
                   }
@@ -629,7 +715,7 @@ function WorkControls({
             selected &&
             (detail.isPending ? (
               <p role="status">{t.common.loading}</p>
-            ) : detail.error ? (
+            ) : detail.isLoadingError ? (
               <Button variant="outline" onClick={() => void detail.refetch()}>
                 {pages.retry}
               </Button>
@@ -692,6 +778,7 @@ function WorkControls({
                     }
                     actionError={error}
                     record={detail.data}
+                    row={records.rows.find((r) => r.id === selected)}
                     instance={instance}
                     lifecyclePending={lifecyclePending}
                     unavailable={unavailable}
@@ -728,7 +815,7 @@ function WorkControls({
                     reader={reader}
                     manager={manage}
                     collaborate={collaborate}
-                    disabled={disabled || records.isError || records.isPending}
+                    disabled={disabled}
                     canStop={canStop}
                     canActivate={collaborate && canActivate}
                     activate={(record, recover = false, combined = false) =>
@@ -748,9 +835,8 @@ function WorkControls({
                       })
                     }
                     suggest={(statement) => {
-                      setSuggested(statement);
                       setFormVersion((value) => value + 1);
-                      create();
+                      create(statement);
                     }}
                     queryKey={key}
                     submit={(body) =>
@@ -1185,6 +1271,7 @@ function WorkDetail({
   recovery,
   actionError,
   record: liveRecord,
+  row,
   instance,
   lifecyclePending,
   unavailable,
@@ -1205,6 +1292,7 @@ function WorkDetail({
 }: {
   linkSynth: boolean;
   startFailure?: Refusal;
+  row?: api.WorkRecord;
   recovery: React.ReactNode;
   actionError: string | null;
   record: api.WorkRecord;
@@ -1239,13 +1327,14 @@ function WorkDetail({
   // Keep its exact form available until the caller can confirm the receipt.
   const [held, hold] = useState<{
     record: api.WorkRecord;
-    request: ReturnType<typeof useAssignmentQuestion>["data"];
+    request: InputRequest | undefined;
   }>();
   const record = held?.record ?? liveRecord;
   const recent = useQuery({
     queryKey: [...queryKey, "recent-events", record.id, record.revision],
     queryFn: ({ signal }) => api.workHistory(instance.id, record.id, 0, signal),
     retry: false,
+    refetchInterval: (query) => (query.state.status === "error" ? 3000 : false),
   });
   const events = recent.data?.events ?? [];
   const cancelled = events.find((event) => event.action === "cancel");
@@ -1263,7 +1352,27 @@ function WorkDetail({
     queryKey,
     record.human_input_request_id,
   );
-  const request = held ? held.request : question.data;
+  // The previous question can close before the assignment poll names its replacement.
+  // Keep its form mounted, but never submit against a superseded question.
+  const [pendingQuestion, setPendingQuestion] = useState<InputRequest>();
+  const incoming = question.data;
+  const waitingForReplacement =
+    !!record.human_input_request_id &&
+    !!pendingQuestion &&
+    incoming !== null &&
+    (incoming?.state === "closed" || !incoming || question.isPlaceholderData);
+  const request =
+    incoming === null
+      ? undefined
+      : held
+        ? held.request
+        : waitingForReplacement
+          ? pendingQuestion
+          : incoming;
+  useLayoutEffect(() => {
+    if (!held && !waitingForReplacement)
+      setPendingQuestion(request?.state === "pending" ? request : undefined);
+  }, [held, waitingForReplacement, request]);
   const responses = useQuery({
     queryKey: [
       ...queryKey,
@@ -1319,6 +1428,7 @@ function WorkDetail({
       record.creator_id,
       record.review?.actor_id ?? "",
       cancelled?.actor_id ?? "",
+      record.blocker?.resolution?.actor_id ?? "",
       last?.actor_id ?? "",
       ...(responses.data ?? []).map((r) => r.actor_id),
     ],
@@ -1375,6 +1485,8 @@ function WorkDetail({
   function statusLine() {
     if (!editable || active) return null;
     if (reader.owner === null) return pages.ownerless(instance.name);
+    if (submission.missedStart && !startFailure)
+      return labels.notStarted(instance.name);
     if (startFailure && submission.combined) {
       if (submission.combined === "answer") return labels.saved(instance.name);
       if (submission.combined === "decide" && last?.note)
@@ -1383,14 +1495,49 @@ function WorkDetail({
     }
     if (answeredLegacy) return pages.answered(instance.name);
     if (cannot && reader.isOwner) return pages.cantAnswer(instance.name);
-    if (request?.state === "answered")
-      return reader.isOwner
-        ? pages.answered(instance.name)
-        : pages.answeredBy(
-            answer ? person(answer.actor_id) : reader.owner,
-            instance.name,
-          );
+    if (request?.state === "answered") {
+      if (answer && answer.disposition !== "cannot_provide")
+        return answer.actor_id === user?.id
+          ? pages.answered(instance.name)
+          : pages.answeredBy(person(answer.actor_id), instance.name);
+      if (submission.answeredHere) return pages.answered(instance.name);
+      return pages.notRunning(instance.name);
+    }
     if (record.human_input_request_id) return null;
+    if (submission.changeNote)
+      return pages.changes(submission.changeNote, instance.name);
+    // A resolution stays on the assignment across later attempts. The list
+    // omits last_action after activation, whereas detail never supplies it.
+    const recentAction = events.find(
+      (e) =>
+        e.action === "decide" ||
+        e.action === "activate" ||
+        e.action === "attempt_settled",
+    );
+    const matchingList =
+      row?.revision === record.revision &&
+      row.attempt?.id === record.attempt?.id &&
+      row.attempt?.did_not_start !== undefined;
+    const resumed = recentAction
+      ? recentAction.action !== "decide"
+      : matchingList
+        ? row.last_action !== "decide"
+        : record.attempt &&
+          (record.attempt.status !== "succeeded" || !!record.attempt.candidate);
+    const resolution = resumed ? undefined : record.blocker?.resolution;
+    const decision =
+      resolution ??
+      (last?.action === "decide" && last.note
+        ? { actor_id: last.actor_id, statement: last.note }
+        : null);
+    if (decision) {
+      const text = decision.statement.split("\n\n")[0]!;
+      if (decision.actor_id === user?.id)
+        return pages.decided(text, instance.name);
+      return reader.isOwner
+        ? pages.decidedBy(person(decision.actor_id), text, instance.name)
+        : pages.notRunning(instance.name);
+    }
     if (last?.action === "reopen")
       return pages.reopened(
         person(last.actor_id),
@@ -1402,28 +1549,46 @@ function WorkDetail({
       return pages.edited(person(last.actor_id), dateOf(last), instance.name);
     if (last?.action === "changes_requested" && last.note)
       return pages.changes(last.note, instance.name);
-    if (last?.action === "decide" && last.note && reader.isOwner)
-      return pages.decided(last.note.split("\n\n")[0]!, instance.name);
-    if (
-      record.attempt?.status === "succeeded" &&
-      !record.outcome &&
-      last?.action === "reconcile_mandate"
-    )
-      return pages.notRunning(instance.name);
     return null;
   }
+  // The run retains its report even after review. Check the snapshot taken
+  // when this exact run ended, before any later review or edit.
+  const attempt = record.attempt;
+  const settlement = attempt?.candidate
+    ? events.find(
+        (event) =>
+          event.action === "attempt_settled" &&
+          event.report?.attempt_id === attempt.id,
+      )
+    : last;
+  const uncertainEnding =
+    attempt?.status === "succeeded" &&
+    !attempt.contained &&
+    !record.outcome &&
+    ((!!record.blocker && !record.blocker.resolution) ||
+      settlement?.action !== "attempt_settled" ||
+      settlement.report?.attempt_id !== attempt.id ||
+      !!settlement.record.outcome ||
+      (!!settlement.record.blocker && !settlement.record.blocker.resolution));
   const line = statusLine();
   const canContinue =
     canActivate &&
     reader.owner !== null &&
     (!record.human_input_request_id || request?.state === "answered");
   const ready = !record.human_input_request_id || request?.state === "pending";
+  const retryRead = responses.isError
+    ? () => void responses.refetch()
+    : undefined;
+  const showForm = manager && ready && !answeredLegacy;
   const controls = (
     <>
-      {responses.isError && (
-        <Button variant="outline" onClick={() => void responses.refetch()}>
-          {pages.questionsLoadFailed} {pages.retry}
-        </Button>
+      {retryRead && !showForm && (
+        <div className="space-y-1">
+          <p role="alert">{pages.questionsLoadFailed}</p>
+          <Button variant="outline" onClick={retryRead}>
+            {pages.retry}
+          </Button>
+        </div>
       )}
       {responses.data?.map((r) => (
         <div key={r.id} className="space-y-1 border-t pt-2">
@@ -1443,14 +1608,17 @@ function WorkDetail({
           <Sources instance={instance} reader={reader} sources={r.sources} />
         </div>
       ))}
-      {manager && ready && !answeredLegacy && (
+      {showForm && (
         <AssignmentResponseForm
           key={request?.purpose ?? legacy?.kind ?? "review"}
           request={request}
           responses={responses.data ?? []}
           submission={submission}
+          retryRead={retryRead}
           refreshing={
-            question.isPlaceholderData || (!!request && !responses.data)
+            waitingForReplacement ||
+            question.isPlaceholderData ||
+            (!!request && !responses.data)
           }
           draftKey={draftKey}
           activation={{
@@ -1489,6 +1657,9 @@ function WorkDetail({
         {record.due_at &&
           ` · ${pages.dueBy(day.format(new Date(record.due_at)))}`}
       </p>
+      {question.isError && request && (
+        <AssignmentRefresh retry={() => void question.refetch()} />
+      )}
       {submission.stale && (
         <p role="alert" tabIndex={-1} data-stale-assignment>
           {submission.stale}
@@ -1561,9 +1732,11 @@ function WorkDetail({
           (editable || active) &&
           (line && instance.status === "active" ? (
             <div
-              className={`relative space-y-3 rounded-xl p-4 pl-11 ${reader.owner === null || startFailure ? "bg-amber-500/10" : cannot ? "bg-accent" : "bg-emerald-500/10"}`}
+              className={`relative space-y-3 rounded-xl p-4 pl-11 ${reader.owner === null || startFailure || submission.missedStart ? "bg-amber-500/10" : cannot ? "bg-accent" : "bg-emerald-500/10"}`}
             >
-              {reader.owner === null || startFailure ? (
+              {reader.owner === null ||
+              startFailure ||
+              submission.missedStart ? (
                 <TriangleAlert
                   aria-hidden
                   className="absolute top-4 left-4 size-5 text-amber-800 dark:text-amber-300"
@@ -1593,6 +1766,7 @@ function WorkDetail({
                   <WorkActivationRefusal
                     instance={instance}
                     reader={reader}
+                    onlyKnown
                     refusal={startFailure}
                     action={copy.resume}
                     capacity={capacity}
@@ -1618,16 +1792,31 @@ function WorkDetail({
                 unavailable={unavailable}
                 capacity={capacity}
                 activate={() => activate(record)}
-                hasStatus
+                statusAction={
+                  last?.action === "reopen" && !record.attempt
+                    ? "activate"
+                    : "resume"
+                }
                 reasonFirst={!!startFailure}
               />
             </div>
           ) : !active && !!record.human_input_request_id ? null : (
             <WorkAttemptBox
+              recovery={recovery}
+              uncertainEnding={uncertainEnding}
               readAnswer={request?.state === "answered"}
               instance={instance}
               reader={reader}
-              record={record}
+              record={
+                record.attempt &&
+                row?.attempt?.id === record.attempt.id &&
+                row.attempt.did_not_start
+                  ? {
+                      ...record,
+                      attempt: { ...record.attempt, did_not_start: true },
+                    }
+                  : record
+              }
               manager={manager}
               collaborate={collaborate}
               canStop={canStop}
@@ -1651,7 +1840,6 @@ function WorkDetail({
             />
           ))
         )}
-        {recovery}
       </div>
       {(!!legacy || !!record.human_input_request_id) &&
         request?.purpose !== "review" &&
@@ -1807,6 +1995,7 @@ function WorkDetail({
       )}
       <AssignmentQuestionsHistory
         decisions={events}
+        revision={record.revision}
         instance={instance}
         reader={reader}
         work={record.id}
@@ -1822,38 +2011,40 @@ function WorkDetail({
           empty={t.storageSpaces.empty}
         />
       </section>
-      {record.attempt?.conversation_readable && record.attempt.thread_id && (
-        <Link
-          className="control-target flex flex-col justify-center border-t py-3"
-          href={pathOfThread({ thread_id: record.attempt.thread_id })}
-        >
-          <span>{pages.conversation}</span>
-          <span className="text-muted-foreground text-sm">
-            {pages.readOnly}
-          </span>
-        </Link>
-      )}
-      <Button variant="ghost" onClick={history} className="justify-start">
-        {copy.history}
-      </Button>
-      {manager && editable && (!active || canStop) && (
-        <Button
-          variant="ghost"
-          className="justify-start"
-          disabled={disabled}
-          onClick={edit}
-        >
-          {pages.actionEdit}
+      <div className="bg-card divide-y rounded-xl border [&>a]:px-4 [&>button]:h-auto [&>button]:w-full [&>button]:rounded-none [&>button]:px-4 [&>button]:py-3 [&>button]:text-left [&>button]:whitespace-normal">
+        {record.attempt?.conversation_readable && record.attempt.thread_id && (
+          <Link
+            className="control-target flex flex-col justify-center py-3"
+            href={pathOfThread({ thread_id: record.attempt.thread_id })}
+          >
+            <span>{pages.conversation}</span>
+            <span className="text-muted-foreground text-sm">
+              {pages.readOnly}
+            </span>
+          </Link>
+        )}
+        <Button variant="ghost" onClick={history} className="justify-start">
+          {copy.history}
         </Button>
-      )}
-      {manager &&
-        (!active || canStop) &&
-        (editable || record.status === "submitted") &&
-        actionButton("cancel")}
-      {manager &&
-        !active &&
-        (record.status === "completed" || record.status === "cancelled") &&
-        actionButton("reopen")}
+        {manager && editable && (!active || canStop) && (
+          <Button
+            variant="ghost"
+            className="justify-start"
+            disabled={disabled}
+            onClick={edit}
+          >
+            {pages.actionEdit}
+          </Button>
+        )}
+        {manager &&
+          (!active || canStop) &&
+          (editable || record.status === "submitted") &&
+          actionButton("cancel")}
+        {manager &&
+          !active &&
+          (record.status === "completed" || record.status === "cancelled") &&
+          actionButton("reopen")}
+      </div>
     </article>
   );
 }

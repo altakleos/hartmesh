@@ -35,6 +35,7 @@ from deerflow.features.resources import StorageFeatureLinkRow
 from deerflow.files.store import supports_descriptor_reads
 from deerflow.knowledge.providers import get_knowledge_capabilities
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
+from deerflow.runtime.customer_administration import CustomerManagementActor
 from deerflow.scheduler.runtime import scheduler_tools_enabled
 from deerflow.subagents.capacity import configured_subagent_max_running
 from deerflow.utils.file_io import run_file_io
@@ -212,9 +213,10 @@ class TelegramFeature(BaseModel):
     voice_provider: Literal["openai", "gemini"] | None = None
 
 
-async def _customer_administration_feature(request: Request, config: AppConfig) -> CustomerAdministrationFeature:
+async def _customer_administration_feature(request: Request, config: AppConfig, *, actor: CustomerManagementActor | None = None) -> CustomerAdministrationFeature:
     policy = request_customer_administration_policy(request)
-    actor = await resolve_customer_management_actor(request)
+    if actor is None:
+        actor = await resolve_customer_management_actor(request)
     administrator = actor.administrator is True
     if not administrator and getattr(actor, "private_skill_owner", False) is not True:
         return CustomerAdministrationFeature()
@@ -296,6 +298,7 @@ class VoiceInputFeature(BaseModel):
 class FeaturesResponse(BaseModel):
     """Frontend-facing feature availability flags."""
 
+    channel_pictures: dict[str, str] = Field(default_factory=dict)
     customer_administration: CustomerAdministrationFeature = Field(default_factory=CustomerAdministrationFeature)
     connection_sign_in: ConnectionSignInFeature = Field(default_factory=ConnectionSignInFeature)
     file_browser: FileBrowserFeature
@@ -335,13 +338,19 @@ async def list_features(request: Request, response: Response, config: AppConfig 
         identity = await run_file_io(identity_for, config)
     except ValueError:
         raise HTTPException(503, "Service identity unavailable") from None
-    public_provider = identity["provider"]
+    actor = await resolve_customer_management_actor(request)
+    administrator = actor.administrator is True
+    provider = identity["provider"]
     response.headers.update({"Cache-Control": "private, no-store", "Vary": "Cookie, Authorization", "X-Content-Type-Options": "nosniff"})
     bundle = await run_file_io(configured_tenant_bundle, config.tenant_bundle.path)
-    if public_provider:
-        support = ProviderSupport(display_name=public_provider["name"], support_url=public_provider["support_url"])
+    if not administrator:
+        support = ProviderSupport()
+    elif provider:
+        support = ProviderSupport(display_name=provider["name"], support_url=provider["support_url"])
     else:
-        support = ProviderSupport(display_name=bundle.provider_name, support_url=bundle.support_url)
+        from deerflow.config.identity_pack import selected
+
+        support = ProviderSupport() if selected(config)[0].owns_provider else ProviderSupport(display_name=bundle.provider_name, support_url=bundle.support_url)
     subagent_batch_worker_running = bool(getattr(request.app.state, "subagent_batches_available", False))
     storage, accounts, instances = await _storage_features(request, config)
     sharing = SharedConversationsFeature()
@@ -356,7 +365,9 @@ async def list_features(request: Request, response: Response, config: AppConfig 
         logger.exception("People-search availability could not be read")
         people_search = "exact"
     voice = getattr(config, "voice_input", None)
+    catalog = getattr(getattr(config, "channel_connections", None), "_catalog", None)
     return FeaturesResponse(
+        channel_pictures=catalog.urls if catalog else {},
         voice_input=VoiceInputFeature(enabled=True, max_audio_bytes=voice.max_audio_bytes, max_duration_seconds=voice.max_duration_seconds) if voice is not None and composer_voice_allowed(request) else VoiceInputFeature(),
         shared_conversations=sharing,
         file_browser=FileBrowserFeature.for_storage(storage, instances),
@@ -365,7 +376,7 @@ async def list_features(request: Request, response: Response, config: AppConfig 
         agent_instances=instances,
         people_search=people_search,
         message_search=available_message_search_provider(request) is not None,
-        customer_administration=await _customer_administration_feature(request, config),
+        customer_administration=await _customer_administration_feature(request, config, actor=actor),
         run_inputs=getattr(getattr(request.app.state, "run_manager", None), "input_store", None) is not None,
         agents_api=AgentsApiFeature(enabled=config.agents_api.enabled),
         telegram=telegram_feature(request.app, config),
@@ -401,7 +412,7 @@ async def list_features(request: Request, response: Response, config: AppConfig 
         # the deployment's choice and the starters are its words. Read through
         # `get_config`, so an edit reaches the next page load; the bundle is
         # read from disk the same way, so an operator's edit there does too.
-        ui=_ui_feature(config.ui, bundle),
+        ui=_ui_feature(config.ui, bundle, administrator=administrator),
         branding=BrandingFeature(
             company_name=bundle.company_name,
             colors=BrandColors(primary=bundle.primary, secondary=bundle.secondary),
@@ -481,12 +492,12 @@ async def _storage_features(request, config):
         return StorageSpacesFeature(state="unavailable"), AccountsFeature(), AgentInstancesFeature()
 
 
-def _ui_feature(ui: UiConfig, bundle: TenantBundle) -> UiFeature:
+def _ui_feature(ui: UiConfig, bundle: TenantBundle, *, administrator: bool) -> UiFeature:
     """The workspace presentation: the bundle's starters where it has a usable list, else the config's."""
     starters = ui.starters if bundle.starters is None else bundle.starters
     return UiFeature(
         profile=ui.profile,
-        about_markdown=ui.about_markdown,
+        about_markdown=ui.about_markdown if administrator else None,
         starters=[UiStarter(id=starter.id, title=starter.title, prompt=starter.prompt) for starter in starters],
     )
 

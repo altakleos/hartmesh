@@ -145,6 +145,9 @@ def test_public_api_does_not_project_tenant_and_failure_is_explicit(payload):
         r = client.get("/api/v1/auth/product-identity")
         assert r.status_code == 200
         assert r.headers["cache-control"] == "no-store"
+        assert r.json() == {**identity_for(config()), "provider": None}
+        assert payload[1]["provider"]["name"] not in r.text
+        assert identity_for(config())["provider"]["name"] == payload[1]["provider"]["name"]
         assert "tenant" not in r.text
         assert "path" not in r.text
         assert client.get("/api/v1/auth/product").json() == {"name": "Example Product One"}
@@ -251,7 +254,7 @@ def test_offline_projection_binds_exact_admitted_identity_and_preserves_ownershi
     from deerflow.config.product_identity_export import offline_product_identity
 
     record = offline_product_identity(config())
-    assert record["identity"] == identity_for(config())
+    assert record["identity"] == dict(identity_for(config()), mode="report", provider=None)
     assert record["schema_version"] == 1
     canonical = json.dumps(record["identity"], sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode("ascii")
     assert record["sha256"] == hashlib.sha256(canonical).hexdigest()
@@ -286,3 +289,35 @@ def test_default_offline_fixture_is_an_actual_explicit_gateway_export():
 
     fixture = Path(__file__).parent / "skills/business_report/fixtures/product-identity/default.json"
     assert offline_product_identity(config(product_name="Example Default Product"), include_default=True) == json.loads(fixture.read_text(encoding="utf-8"))
+
+
+def test_mounted_support_is_only_sent_to_the_current_administrator(payload):
+    from test_features_router import NO_BRANDING, _app_with_config, _features_reader
+
+    root, body, save = payload
+    Image.new("RGB", (64, 64), "orange").save(root / "assets" / "service.png")
+    body["provider"]["logo"] = "assets/service.png"
+    save()
+    intro = "# Help from the service desk"
+    app = _app_with_config(agents_api_enabled=False, ui=UiConfig(about_markdown=intro))
+    app.include_router(router)
+    reader = _features_reader(app)
+    identity = identity_for(config())
+    profile = identity["provider"]
+    with TestClient(app) as client:
+        for user, role in [("first", "user"), ("first", "admin"), ("first", "user"), ("second", "admin"), ("third", "user")]:
+            reader.id, reader.system_role = user, role
+            public = client.get("/api/v1/auth/product-identity")
+            assert public.json() == {**identity, "provider": None}
+            features = client.get("/api/features")
+            assert features.status_code == 200
+            assert features.headers["cache-control"] == "private, no-store"
+            if role == "admin":
+                assert features.json()["branding"]["provider"] == {"display_name": profile["name"], "support_url": profile["support_url"]}
+                assert features.json()["ui"]["about_markdown"] == intro
+            else:
+                assert features.json()["branding"]["provider"] == NO_BRANDING["provider"]
+                assert "about_markdown" not in features.json()["ui"]
+                for value in [*profile.values(), intro]:
+                    assert value not in features.text
+                    assert value not in public.text

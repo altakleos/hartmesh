@@ -108,7 +108,7 @@ def test_operator_reports(pack, sessions, monkeypatch, capsys, tmp_path):
     assert changed["verdict"] == "attention"
     assert changed["lost"] == [{"theme": "sample-full", "accounts": 1}]
     assert changed["left_out"] == ["sample-full"]
-    assert pack_report.main([str(candidate), "--previous", str(pack)]) == 0
+    assert pack_report.main([str(candidate), "--name-today", "Example Assist", "--previous", str(pack)]) == 0
     text = capsys.readouterr().out
     assert "removed theme: sample-full" in text and changed["problems"][0] in text
     index.unlink()
@@ -153,3 +153,16 @@ def test_rendered_summaries_keep_separate_lines(render_config, pack, tmp_path, c
     for mode in (["--check"], ["--output", str(tmp_path / "generated.yaml")]):
         assert render_config.main(["--template", str(template), "--catalog", str(CATALOG), *mode]) == 0
         assert capsys.readouterr().out.endswith(pack_summary(service.catalog) + ")\n" + service.themes.summary() + "\n")
+
+
+def test_candidate_includes_name_comparison(pack, sessions, monkeypatch, capsys, tmp_path):
+    service = build(sessions, pack)
+    monkeypatch.setattr(cli, "_load_service", lambda: service)
+    monkeypatch.setattr(cli, "_OPERATOR_DIRECTORY", tmp_path)
+    candidate = shutil.copytree(pack, tmp_path / "next")
+    path = candidate / "identity/identity.json"
+    for body, expected in [('{"format":1,"product":{"name":"Another"}}', 'the name changes: people see "Example Assist" today'), ("{", "identity: unusable")]:
+        path.write_text(body)
+        assert cli.main(["pack", "--candidate", str(candidate)]) == 0
+        result = json.loads(capsys.readouterr().out)["pack"]
+        assert result["verdict"] == "attention" and expected in result["identity_lines"]

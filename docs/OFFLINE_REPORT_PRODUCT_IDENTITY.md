@@ -1,8 +1,8 @@
 # Shared product attribution in offline reports
 
-The business-report skill adds a separate product/provider block to configured
-**HTML and the PDF printed from that HTML**. It contains the product name/logo,
-provider name/logo and a named support link with its readable destination. The
+When configured, HTML reports and their PDFs end with the product name
+and the logo for light backgrounds. Without a logo, only the name appears.
+New reports and their supporting files omit provider details. The
 report company/issuer, facts, charts, preferences and input provenance keep their
 existing meaning. The browser icon is validated but is not printed.
 
@@ -13,7 +13,7 @@ remains independently owned.
 
 ## Export and read-only exposure
 
-The operator exports the complete identity using the **same payload, environment
+The operator exports a report identity using the **same payload, environment
 and effective configuration as the Gateway**, with its installed backend:
 
 ```bash
@@ -27,11 +27,11 @@ Use a new staging directory, outside active mounts. The exporter applies the
 [runtime product contract](RUNTIME_PRODUCT_IDENTITY.md), including fixed-field
 conflicts. Ordinary export refuses unconfigured mode. Explicit `--include-default` may
 export the exact admitted default identity with null assets and provider. It
-carries no provider attribution. The output is public data only: UTF-8 JSON with exactly `schema_version: 1`,
-`identity` (the entire configured public API response, including all three inline
-sanitized PNGs when configured), and `sha256`. The digest is lowercase SHA-256 over the identity
+prints no attribution block. The output is public data only: UTF-8 JSON with exactly `schema_version: 1`,
+`identity` (mode `report` for an installed identity or a payload, with the
+product name, nullable logo and browser icon, and null provider), and `sha256`. The digest is lowercase SHA-256 over the identity
 encoded as JSON with sorted keys, comma/colon separators, ASCII escapes and no
-non-finite numbers. It binds names, assets and support together. It is a content
+non-finite numbers. It binds the name and assets together. It is a content
 checksum, not a signature, authorization token or deployment-generation service.
 
 Read the record's `sha256` and compare the complete projected `identity` with the
@@ -62,7 +62,7 @@ its virtual file mappings alone are not a shell isolation/read-only boundary.
 The reader requires no Gateway package, HTTP endpoint or live service. It uses
 Python 3.10's standard library and the sandbox's shipped Pillow. It installs
 nothing, launches no shell and loads no remote resources. The PDF printer still
-refuses non-inline resources. The support URL is a reader destination only.
+refuses non-inline resources.
 Neither report JSON, `--company`, report preferences nor a tenant file selects or
 overrides shared attribution. Protect the mounted projection and environment
 from writers, just as other operator deployment configuration.
@@ -75,7 +75,11 @@ fields, unsupported versions, incomplete projections and digest mismatch
 refuse. Both embedded and expected digests must equal the recomputed identity.
 A selected but missing/unreadable file is an error, never a default-mode signal.
 
-The reader enforces the configured runtime name and HTTPS support rules. Each
+The reader checks the product name. For older configured exports, it first
+checks all original fields including the HTTPS support address and verifies
+the operator's digest. It then constructs a product-only record with its own
+digest for new reports. Existing bundles retain their original record and
+digest and are validated in place. Each
 inline PNG is at most 256 KiB; unique embedded PNGs total at most 512 KiB. Logos
 are at most 1,024 by 1,024 pixels; the browser icon is square, 32–256 pixels. PNGs
 must be complete static RGBA pixel projections with only IHDR/IDAT/IEND chunks.
@@ -118,7 +122,8 @@ attribution: admit matching reader/skill/runtime versions together.
 
 ## Activation
 
-Stage and validate the payload and exported projection while readers are stopped.
+Export again after any name, logo or browser icon change.
+Stage and validate the identity and exported projection while readers are stopped.
 Serialize activation outside report commands. Stop/drain affected report commands,
 recreate all affected sandbox containers with the selected immutable mount and
 expected digest, and restart every Gateway worker when its product payload

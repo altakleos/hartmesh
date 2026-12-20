@@ -241,3 +241,17 @@ async def test_real_sdk_late_connection_is_closed_before_stop_completes(monkeypa
                 await asyncio.wait_for(asyncio.to_thread(sdk.current_session_runner.shutdown), 3)
             for peer in peers:
                 peer.transport.abort()
+
+
+async def test_running_tracks_the_socket_after_sign_in(monkeypatch):
+    async with _blocked_connect(monkeypatch) as (channel, clients, connect, release):
+        client = clients[0]
+        client.is_connected = lambda: client.connected
+        assert not channel.is_running
+        release.set()
+        await connect
+        assert channel.is_running
+        client.connected = False
+        assert not channel.is_running
+        client.connected = True
+        assert channel.is_running

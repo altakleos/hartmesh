@@ -132,7 +132,7 @@ def test_the_key_is_optional_and_its_absence_renders_the_bundled_catalogue(rende
     """No custom source: provider-key discovery, identities and order as before."""
     keys = {"OPENAI_API_KEY": "secret", "ANTHROPIC_API_KEY": "secret", "TAVILY_API_KEY": "secret"}
     document = _render(render_config, catalog, _base_environ(**keys))
-    assert [model["name"] for model in document["models"]] == ["gpt-4", "gpt-5-responses", "claude-sonnet-5-5"]
+    assert [model["name"] for model in document["models"]] == ["gpt-6.1-terra", "gpt-6.2-sol", "claude-sonnet-5-5"]
     # An empty value is the same as an unset one, so a commented-out or blanked
     # key in an existing .env is still "no custom source" rather than a refusal.
     blank = _render(render_config, catalog, _base_environ(**keys, HARTMESH_MODELS_FILE="   "))
@@ -843,3 +843,34 @@ def test_a_credential_free_entry_with_unusual_keys_still_renders(render_config: 
     document = _render(render_config, catalog, _base_environ(ACME_API_KEY="secret", **{MODELS_ENV: str(_write_models(tmp_path, _operator_document(exotic)))}))
     assert document["models"][0]["vendor.options[0]"] == {"nested": [{"depth": 2}]}
     assert document["models"][0]["extra_body"]["routing"][1]["weight"] == 2
+
+
+def test_operator_fallbacks_resolve_across_models(render_config, catalog, tmp_path):
+    primary = dict(ACME_CHAT, fallbacks=[ACME_REASONER["name"]])
+    path = _write_models(tmp_path, _operator_document(primary, ACME_REASONER))
+    rendered = _render(render_config, catalog, _base_environ(ACME_API_KEY="private-value", HARTMESH_MODELS_FILE=str(path)))
+    assert rendered["models"][0]["fallbacks"] == [ACME_REASONER["name"]]
+
+
+@pytest.mark.parametrize("chain", [["missing-model"], [ACME_CHAT["name"]], [ACME_REASONER["name"]] * 2, [f"backup-{i}" for i in range(9)]])
+def test_invalid_operator_fallbacks_stop_rendering(render_config, catalog, tmp_path, chain):
+    primary = dict(ACME_CHAT, fallbacks=chain)
+    path = _write_models(tmp_path, _operator_document(primary, ACME_REASONER))
+    with pytest.raises(render_config.RenderError) as error:
+        _render(render_config, catalog, _base_environ(ACME_API_KEY="private-value", HARTMESH_MODELS_FILE=str(path)))
+    message = str(error.value)
+    assert len(message.splitlines()) == 1
+    assert "private-value" not in message
+    assert "fallbacks" in message
+    if chain == ["missing-model"]:
+        assert "missing-model" in message and "models[0]" in message
+
+
+@pytest.mark.parametrize("api_key", ["private-value", "$ACME_API_KEY"])
+def test_missing_fallback_never_echoes_a_credential(render_config, catalog, tmp_path, api_key):
+    primary = dict(ACME_CHAT, api_key=api_key, fallbacks=["private-value"])
+    path = _write_models(tmp_path, _operator_document(primary))
+    with pytest.raises(render_config.RenderError) as error:
+        _render(render_config, catalog, _base_environ(ACME_API_KEY="private-value" if api_key.startswith("$") else "other", HARTMESH_MODELS_FILE=str(path)))
+    assert "private-value" not in str(error.value)
+    assert "models[0]" in str(error.value)

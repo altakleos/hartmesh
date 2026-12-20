@@ -981,6 +981,8 @@ export function createEnUS(product: string): Translations {
         readerEmpty: (person) => `${person} has not added a file yet.`,
         by: (person) => `Saved by ${person}`,
         made: (name) => `Made by ${name}`,
+        madeAudience: (name, day) =>
+          `Everyone ${name} is shared with can open this file. Made by ${name} · ${day}`,
         audience: (name, person, day) =>
           `Everyone ${name} is shared with can open this file. Saved by ${person} on ${day}.`,
         copyToConversation: "Copy to a conversation…",
@@ -1438,7 +1440,7 @@ export function createEnUS(product: string): Translations {
       unshowableSlides: "This presentation cannot be shown here.",
       downloadSlides: "Download it to open it in your presentation program.",
       unshowableFile: "This file cannot be shown here.",
-      downloadFile: "Download it to open it in a compatible program.",
+      downloadFile: "Download it to open it on this device.",
     },
     artifactPreview: {
       limited: (previewSize, totalSize) =>
@@ -2628,6 +2630,8 @@ export function createEnUS(product: string): Translations {
       message: "Message",
       placeholder: "Type your message",
       attach: "Attach",
+      attachmentLimit: (count) =>
+        `${count} ${count === 1 ? "file" : "files"} is the most for one message.`,
       attachTitle: "Attach a file",
       device: "Choose a file or take a photo",
       speak: "Speak your message",
@@ -2763,12 +2767,23 @@ export function createEnUS(product: string): Translations {
       yesterday: "Yesterday",
       scheduledStart: "Started by a scheduled task",
       scheduledAnswers: "A scheduled task answers here",
+      optionsFailed: "Couldn’t open the chat options. Try again.",
       moreForChat: (title) => "More for " + title,
       renameChatTitle: "Rename this chat",
       chatName: "Name",
       missingChatName: "Give the chat a name.",
       deleteChatAction: "Delete…",
       deleteChatTitle: "Delete this chat?",
+      renameChatFailed: "The chat could not be renamed. Try again.",
+      savingName: "Saving…",
+      pinnedChat: "Pinned",
+      taskCheckFailed:
+        "Scheduled tasks could not be checked. Close this question and try again.",
+      taskWarning: (count) =>
+        count === 1
+          ? "A scheduled task answers in this chat. When the chat is deleted, the task cannot run until you edit it and choose where it answers."
+          : count +
+            " scheduled tasks answer in this chat. When the chat is deleted, they cannot run until you edit them and choose where they answer.",
       deleteChatHint:
         "The chat and its files are deleted and cannot be brought back. Files you saved to My files stay.",
       sharedWithEveryone: "Shared with everyone",
@@ -2851,6 +2866,7 @@ export function createEnUS(product: string): Translations {
       unconfigured: "Not configured",
       unavailable: "Channel connections are unavailable right now.",
       unavailableShort: "Unavailable",
+      tryAgain: "Try again",
       setupTitle: (name: string) => `Connect ${name}`,
       unlink: (name: string) => `Disconnect ${name}`,
       restoreNotifications: "Reconnect for notifications",

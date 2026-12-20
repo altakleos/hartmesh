@@ -105,6 +105,7 @@ def test_features_reports_agents_api_enabled(monkeypatch) -> None:
         "shared_conversations": {"version": 1, "operations": ["read", "publish", "continue"]},
         "file_browser": {"versions": [1], "storage_mode": "ordinary", "operations": {"personal": ["select", "folder", "remove"], "shared": ["select", "folder", "remove"], "agent": []}},
         "storage_spaces": {"enabled": False, "backend": None, "native_attachments": False, "editor_concurrency": None, "user_spaces": False, "state": "off", "reason": None, "own": "ready"},
+        "channel_pictures": {},
         "accounts": {"seats": {"allowed": 0, "in_use": 0}},
         "agent_instances": {
             "connections": False,
@@ -367,6 +368,7 @@ def test_features_reports_agents_api_disabled(monkeypatch) -> None:
         "shared_conversations": {"version": 1, "operations": ["read", "publish", "continue"]},
         "file_browser": {"versions": [1], "storage_mode": "ordinary", "operations": {"personal": ["select", "folder", "remove"], "shared": ["select", "folder", "remove"], "agent": []}},
         "storage_spaces": {"enabled": False, "backend": None, "native_attachments": False, "editor_concurrency": None, "user_spaces": False, "state": "off", "reason": None, "own": "ready"},
+        "channel_pictures": {},
         "accounts": {"seats": {"allowed": 0, "in_use": 0}},
         "agent_instances": {
             "connections": False,
@@ -622,11 +624,33 @@ def test_a_deployment_that_names_no_bundle_reports_no_brand() -> None:
     assert payload["branding"] == NO_BRANDING
 
 
+def _features_reader(app):
+    reader = SimpleNamespace(id="example", system_role="user")
+
+    @app.middleware("http")
+    async def session(request, call_next):
+        request.state.user = reader
+        return await call_next(request)
+
+    return reader
+
+
 def test_features_exposes_support_separately_from_customer_identity(tmp_path: Path) -> None:
     (tmp_path / "brand.json").write_text(json.dumps({"company_name": "Customer"}), encoding="utf-8")
     provider = tmp_path / "provider.json"
     provider.write_text(json.dumps({"display_name": "Hosting", "support_url": "https://help.example.test/"}), encoding="utf-8")
-    with TestClient(_app_with_config(agents_api_enabled=True, tenant_bundle_path=str(tmp_path))) as client:
+    app = _app_with_config(agents_api_enabled=True, tenant_bundle_path=str(tmp_path))
+    reader = _features_reader(app)
+    with TestClient(app) as client:
+        for role in ("user", "admin", "user"):
+            reader.system_role = role
+            answer = client.get("/api/features")
+            assert answer.json()["branding"]["company_name"] == "Customer"
+            if role == "user":
+                assert answer.json()["branding"]["provider"] == NO_BRANDING["provider"]
+                assert "Hosting" not in answer.text
+                assert "help.example.test" not in answer.text
+        reader.system_role = "admin"
         branding = client.get("/api/features").json()["branding"]
         assert branding["company_name"] == "Customer"
         assert branding["provider"] == {"display_name": "Hosting", "support_url": "https://help.example.test/"}
@@ -742,8 +766,14 @@ async def test_features_expose_operator_agent_connection_switch(startup):
 
 @pytest.mark.parametrize("markdown", ["", "# Example Product\n\nVersion 1.4.8"])
 def test_features_serves_about_markdown_when_configured(markdown):
-    with TestClient(_app_with_config(agents_api_enabled=False, ui=UiConfig(about_markdown=markdown))) as client:
+    app = _app_with_config(agents_api_enabled=False, ui=UiConfig(about_markdown=markdown))
+    reader = _features_reader(app)
+    with TestClient(app) as client:
+        assert "about_markdown" not in client.get("/api/features").json()["ui"]
+        reader.system_role = "admin"
         response = client.get("/api/features")
+        reader.system_role = "user"
+        assert "about_markdown" not in client.get("/api/features").json()["ui"]
 
     assert response.status_code == 200
     assert response.headers["cache-control"] == "private, no-store"

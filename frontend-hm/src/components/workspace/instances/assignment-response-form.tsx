@@ -1,6 +1,13 @@
 "use client";
 import { TriangleAlert } from "lucide-react";
-import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -58,6 +65,7 @@ export function AssignmentResponseForm({
   responses,
   submission,
   refreshing,
+  retryRead,
   draftKey,
 }: {
   activation: WorkActivationProps;
@@ -65,6 +73,7 @@ export function AssignmentResponseForm({
   responses: InputResponse[];
   submission: ReturnType<typeof useSubmission>;
   refreshing: boolean;
+  retryRead?: () => void;
   draftKey: string;
 }) {
   const { instance, record } = activation;
@@ -130,15 +139,22 @@ export function AssignmentResponseForm({
   const canStart =
     activation.allowed && !active && !activationBlock(activation);
   const name = instance.name;
+  const focusAfterUnlock = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (locked) return;
+    focusAfterUnlock.current?.focus();
+    focusAfterUnlock.current = null;
+  }, [locked]);
   function missing(message: string, element: HTMLElement | null) {
     setInvalid(message);
-    element?.focus();
+    if (locked) focusAfterUnlock.current = element;
+    else element?.focus();
   }
-  function clear() {
+  function clear(act: Act) {
     setOpen(false);
     setInvalid("");
     setReason("");
-    if (info) {
+    if (info && act === "answer") {
       writeDraft(draftKey);
       setText("");
       setChoice(null);
@@ -148,6 +164,8 @@ export function AssignmentResponseForm({
   }
   function save(act: Act, resume = false, deferred = false) {
     if ((locked && !deferred) || refreshing) return;
+    if (act === "answer" && tooLong)
+      return missing(copy.tooLong, field.current);
     if (act === "answer" && files.pending) {
       if (files.failed) files.focusFailure();
       else setQueued({ resume, identity, revision: request!.request_revision });
@@ -167,7 +185,9 @@ export function AssignmentResponseForm({
       if (active) return;
       if (choice === null) return missing(copy.chooseDecision, first.current);
       if (!statement) return missing(copy.write, field.current);
-      if (full.length > 4096) return missing(copy.tooLong, noteField.current);
+      if (textOverflow) return missing(copy.tooLong, field.current);
+      if (note.length > 4096 || full.length > 4096)
+        return missing(copy.tooLong, noteField.current);
     }
     if (act === "accept" && !checked)
       return missing(copy.unticked, tick.current);
@@ -233,7 +253,7 @@ export function AssignmentResponseForm({
         };
       action = { act, resume, command };
     }
-    void submission.submit(action, clear);
+    void submission.submit(action, () => clear(act));
   }
   const finishUpload = useEffectEvent(() => {
     if (!queued) return;
@@ -257,14 +277,16 @@ export function AssignmentResponseForm({
   useEffect(() => {
     if (queued) finishUpload();
   });
-  const error = invalid && (
+  const textOverflow = (info || choice === -1) && text.length > 4096;
+  const tooLong = textOverflow || (decision && note.length > 4096);
+  const error = (invalid || (!open && tooLong)) && (
     <p
       role="alert"
       className="text-destructive flex items-start gap-2 text-sm"
       id={id + "error"}
     >
       <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
-      {invalid}
+      {invalid || copy.tooLong}
     </p>
   );
   const notice =
@@ -293,10 +315,33 @@ export function AssignmentResponseForm({
       className="w-full md:w-auto"
       disabled={!!sending}
       aria-busy={!!sending}
-      onClick={() => void submission.submit(retry, clear)}
+      onClick={() => void submission.submit(retry, () => clear(retry.act))}
     >
       {pages.retry}
     </Button>
+  );
+  const readFailure = retryRead && (
+    <div className="space-y-1">
+      <p role="alert" id={id + "read"}>
+        {pages.questionsLoadFailed}
+      </p>
+      <Button
+        variant="outline"
+        onClick={() => {
+          (open
+            ? why.current
+            : review
+              ? tick.current
+              : decision
+                ? first.current
+                : field.current
+          )?.focus();
+          retryRead();
+        }}
+      >
+        {pages.retry}
+      </Button>
+    </div>
   );
   function button(act: Act, label: string, resume = false, secondary = false) {
     const waiting =
@@ -304,21 +349,23 @@ export function AssignmentResponseForm({
       (act === "answer" && queued?.resume === resume);
     return (
       <Button
-        className="h-auto min-w-0 flex-auto px-2 font-semibold whitespace-normal md:flex-none md:px-4"
+        className="h-auto min-w-0 flex-auto px-2 font-semibold whitespace-normal aria-disabled:opacity-50 md:flex-none md:px-4"
         variant={secondary ? "outline" : "default"}
         aria-busy={waiting}
         disabled={locked || refreshing}
         aria-disabled={act === "decide" && active ? true : undefined}
         aria-describedby={
-          act === "decide" && active
-            ? id + "wait"
-            : act === "accept" && !checked
-              ? id + "tick"
-              : undefined
+          retryRead && refreshing
+            ? id + "read"
+            : act === "decide" && active
+              ? id + "wait"
+              : act === "accept" && !checked
+                ? id + "tick"
+                : undefined
         }
         onClick={() => save(act, resume)}
       >
-        {waiting ? t.common.loading : label}
+        {waiting ? copy.saving : label}
       </Button>
     );
   }
@@ -344,7 +391,7 @@ export function AssignmentResponseForm({
       onOpenChange={(v) => {
         if (!locked) {
           setOpen(v);
-          setReason("");
+          if (!review) setReason("");
           setInvalid("");
         }
       }}
@@ -396,22 +443,26 @@ export function AssignmentResponseForm({
           {review ? copy.changeHelp(name) : copy.whyHelp(name)}
         </p>
         {review && restriction}
+        {open && readFailure}
         {open && notice}
         <div className="flex flex-wrap justify-end gap-2 border-t pt-3">
           {retryButton ?? (
             <>
-              {review && canStart ? (
-                button("changes", copy.send, false, true)
-              ) : (
-                <Button
-                  className="flex-auto md:flex-none"
-                  variant="outline"
-                  disabled={locked}
-                  onClick={() => setOpen(false)}
-                >
-                  {t.common.cancel}
-                </Button>
-              )}
+              {review && canStart
+                ? button("changes", copy.send, false, true)
+                : null}
+              <Button
+                className="flex-auto md:flex-none"
+                variant="outline"
+                disabled={locked}
+                onClick={() => {
+                  setReason("");
+                  setInvalid("");
+                  setOpen(false);
+                }}
+              >
+                {t.common.cancel}
+              </Button>
               {review
                 ? button(
                     "changes",
@@ -447,6 +498,7 @@ export function AssignmentResponseForm({
           {copy.tick}
         </label>
         {!open && error}
+        {!open && readFailure}
         {!open && notice}
         <div className="flex flex-wrap gap-2">
           {(open ? undefined : retryButton) ?? (
@@ -478,7 +530,10 @@ export function AssignmentResponseForm({
       {label}
     </label>
   );
-  const bad = !!invalid && !open;
+  const bad =
+    !open && (textOverflow || (!!invalid && invalid !== copy.tooLong));
+  const badNote =
+    note.length > 4096 || (!textOverflow && invalid === copy.tooLong);
   return (
     <div className="space-y-3">
       {(decision || choices.length > 0) && (
@@ -496,6 +551,19 @@ export function AssignmentResponseForm({
           {choices.map(radio)}
           {decision && radio(copy.other, -1)}
         </div>
+      )}
+      {info && choice !== null && (
+        <Button
+          variant="ghost"
+          disabled={locked}
+          onClick={() => {
+            const selected = document.getElementsByName(id)[choice];
+            setChoice(null);
+            selected?.focus();
+          }}
+        >
+          {copy.clearChoice}
+        </Button>
       )}
       {changed && (
         <p
@@ -520,10 +588,9 @@ export function AssignmentResponseForm({
             placeholder={decision ? copy.write : undefined}
             ref={field}
             className={input}
-            maxLength={4096}
             disabled={locked}
             value={text}
-            aria-invalid={bad && invalid !== copy.tooLong}
+            aria-invalid={bad}
             aria-describedby={bad ? id + "error" : undefined}
             onChange={(e) => {
               setText(e.target.value);
@@ -547,11 +614,8 @@ export function AssignmentResponseForm({
             rows={2}
             ref={noteField}
             disabled={locked}
-            maxLength={4096}
-            aria-invalid={invalid === copy.tooLong}
-            aria-describedby={
-              invalid === copy.tooLong ? id + "error" : undefined
-            }
+            aria-invalid={badNote}
+            aria-describedby={badNote ? id + "error" : undefined}
             value={note}
             onChange={(e) => {
               setNote(e.target.value);
@@ -565,11 +629,13 @@ export function AssignmentResponseForm({
         <AnswerFiles
           activation={activation}
           files={files}
+          waitingForFiles={!!queued}
           locked={locked}
           added={() => setInvalid("")}
         />
       )}
       {restriction}
+      {!open && readFailure}
       {!open && notice}
       <div
         className={
@@ -597,7 +663,7 @@ export function AssignmentResponseForm({
             button("answer", copy.save)
           ))}
       </div>
-      {working && (
+      {working && info && (
         <p className="text-muted-foreground text-sm">{copy.working(name)}</p>
       )}
       {info &&

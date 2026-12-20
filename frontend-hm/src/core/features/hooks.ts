@@ -47,16 +47,18 @@ export function useFeatures<T>(
   });
 }
 
-/** Provider support details with the public product identity taking precedence. */
+/** Support details belong to the current account and role. */
 export function useBranding(options?: { enabled?: boolean }) {
-  const { data } = useFeatures(selectBranding, options);
+  const installed = useProductIdentity()?.mode === "pack";
+  const { data } = useFeatures(
+    (features) => selectBranding(features, installed),
+    options,
+  );
   const { user } = useAuth();
-  const identity = useProductIdentity();
   const t = useContext(I18nContext)?.t ?? enUS;
   return {
     ...providerForReader(
       user?.system_role,
-      identity,
       t.agentInstances.providerFallback,
       data,
     ),

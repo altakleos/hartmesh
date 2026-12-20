@@ -79,6 +79,7 @@ const renderPage = () => render(page());
 
 afterEach(() => {
   cleanup();
+  state.unlink.mockClear();
   state.known = true;
   state.enabled = true;
   state.error = null;
@@ -182,4 +183,36 @@ it("keeps managed Telegram alone when the catalog is globally disabled", () => {
   screen.getByText("the Telegram section");
   expect(screen.queryByText(enUS.settings.channels.title)).toBeNull();
   expect(screen.queryByRole("region", { name: /slack/i })).toBeNull();
+});
+
+it("retains personal Telegram controls without a second Channels heading", () => {
+  state.providers = [
+    {
+      provider: "telegram",
+      enabled: true,
+      configured: true,
+      display_name: "Telegram",
+    },
+  ];
+  state.connections = [
+    {
+      id: "personal",
+      provider: "telegram",
+      status: "connected",
+      workspace_name: "West",
+    },
+  ];
+  const { rerender } = renderPage();
+  screen.getByText("the Telegram section");
+  expect(screen.queryByText(enUS.settings.channels.title)).toBeNull();
+  const card = screen.getByRole("region", { name: "Telegram" });
+  state.providers.push({ provider: "slack", enabled: true });
+  rerender(page());
+  screen.getByText(enUS.settings.channels.title);
+  expect(screen.getByRole("region", { name: "Telegram" })).toBe(card);
+  state.providers = [];
+  rerender(page());
+  expect(screen.queryByText(enUS.settings.channels.title)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Disconnect.*West/ }));
+  expect(state.unlink.mock.calls[0]?.[0]).toBe("personal");
 });

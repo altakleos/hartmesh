@@ -4,8 +4,10 @@ import logging
 import weakref
 from typing import Any
 
+import httpx
 from langchain.tools import tool
 
+from deerflow.community.search_guard import IMAGE_SEARCH_UNAVAILABLE_MESSAGE, SEARCH_UNAVAILABLE_MESSAGE, SearchUnavailable, kind_for_status
 from deerflow.community.search_time_range import SearchTimeRange
 from deerflow.community.url_safety import safe_public_result_url
 from deerflow.config import get_app_config
@@ -14,10 +16,14 @@ from .searxng_client import SearxngClient, SearxngResponseError
 
 logger = logging.getLogger(__name__)
 
-# Returned in place of results when the search service cannot be reached or
-# answers with an error. Written for the model to act on: answer from what it
-# already knows, and tell the person plainly that the web was not checked.
-SEARCH_UNAVAILABLE_MESSAGE = "Web search is unavailable right now: the search service did not answer. Do not retry it this turn. Answer from what you already know, and tell the person clearly that you could not check the web for this."
+#: How the search guard names this search in its log line; the guide names that line.
+SEARCH_LABEL = "SearXNG"
+
+__all__ = ["IMAGE_SEARCH_UNAVAILABLE_MESSAGE", "SEARCH_UNAVAILABLE_MESSAGE", "SOME_SOURCES_SILENT_NOTE", "image_search_tool", "web_search_tool"]
+
+# No result, and some of the instance's sources did not answer: not a failure,
+# but not proof that nothing exists either.
+SOME_SOURCES_SILENT_NOTE = "Some of the search's sources did not answer, so finding nothing here does not show that nothing exists. Say that the search was incomplete if it matters to the answer."
 
 # A result page is text somebody else wrote. These bound what of it reaches
 # the model: only web addresses, and no field long enough to carry a page.
@@ -40,21 +46,6 @@ def _search_slots() -> asyncio.Semaphore:
         slots = asyncio.Semaphore(CONCURRENT_SEARCHES)
         _slots_by_loop[loop] = slots
     return slots
-
-
-def _unexpected_format_error(query: str) -> str:
-    """Report a malformed instance payload without echoing the payload.
-
-    A SearXNG instance that answers HTTP 200 with an error page, a non-list
-    ``results`` container, or a non-empty list holding no objects is not an
-    empty search: "No results found" would tell the agent the query legitimately
-    matched nothing.
-
-    The query is echoed back on purpose, matching the sibling providers, so the
-    agent can tell which search the error belongs to; only the payload is
-    withheld.
-    """
-    return json.dumps({"error": "SearXNG returned an unexpected response format", "query": query}, ensure_ascii=False)
 
 
 def _get_tool_config(tool_name: str) -> dict | None:
@@ -116,6 +107,35 @@ def normalize_results(results: list[dict[str, Any]], max_results: int) -> list[d
     return normalized
 
 
+async def _search(client: SearxngClient, query: str, category: str, *, max_results: int, time_range: SearchTimeRange | None = None) -> tuple[list[dict[str, Any]], bool]:
+    """Search one category; return its rows and whether some of its sources did not answer.
+
+    Raises :class:`SearchUnavailable` when the instance fails, answers what is
+    no search reply, or returns nothing because none of the category's sources
+    answered -- the same line in the log as an instance that is down, with each
+    source and its reason. Results are results whatever sources did not answer.
+    """
+    categories = None if category == "general" else [category]
+    try:
+        # The wait for one of this process's places counts against the call's
+        # limit: a search ends within it however many are asked at once.
+        async with _search_slots():
+            rows, silent = await client.search_with_status(query, max_results=max_results, categories=categories, time_range=time_range)
+    except httpx.HTTPStatusError as e:
+        raise SearchUnavailable(kind_for_status(e.response.status_code), e.response.status_code) from None
+    except SearxngResponseError:
+        raise SearchUnavailable("unreadable") from None
+    except httpx.RequestError:
+        raise SearchUnavailable("no_answer") from None
+    if rows or not silent:
+        return rows, False
+    asked = await client.engines(category, time_range=time_range)
+    # Unknown (None) or empty: no proof that every source was asked and silent.
+    if asked and asked <= {name for name, _ in silent}:
+        raise SearchUnavailable("no_answer", sources=silent)
+    return rows, True
+
+
 @tool("web_search", parse_docstring=True)
 async def web_search_tool(query: str, time_range: SearchTimeRange | None = None) -> str:
     """Search the web using SearXNG.
@@ -134,26 +154,10 @@ async def web_search_tool(query: str, time_range: SearchTimeRange | None = None)
     if time_range is not None:
         search_kwargs["time_range"] = time_range
 
-    try:
-        async with _search_slots():
-            results = await client.search(query, **search_kwargs)
-    except SearxngResponseError:
-        return _unexpected_format_error(query)
-    except Exception as e:
-        # The person asked a question and is waiting. A raw exception here
-        # reads to the model as something to retry or apologize for, and it
-        # would echo the query back into the transcript. Say what happened
-        # in one sentence and what to do instead, so the turn ends with an
-        # answer that is honest about what it could not check.
-        logger.error("web_search (SearXNG) failed: %s", type(e).__name__)
-        return SEARCH_UNAVAILABLE_MESSAGE
-
+    results, partial = await _search(client, query, "general", **search_kwargs)
+    if partial:
+        return json.dumps({"results": [], "note": SOME_SOURCES_SILENT_NOTE}, ensure_ascii=False)
     return json.dumps(normalize_results(results, max_results), indent=2, ensure_ascii=False)
-
-
-# Returned in place of image results for the same reason as the sentence
-# above, worded for a tool whose caller is about to generate an image.
-IMAGE_SEARCH_UNAVAILABLE_MESSAGE = "Image search is unavailable right now: the search service did not answer. Do not retry it this turn. Continue without reference images, and tell the person you could not look any up."
 
 
 def normalize_image_results(results: list[dict[str, Any]], max_results: int) -> list[dict[str, str]]:
@@ -201,18 +205,13 @@ async def image_search_tool(query: str, max_results: int | None = None) -> str:
     limit = configured if max_results is None else max(1, min(int(max_results), configured))
     client = _get_searxng_client("image_search", cfg)
 
-    try:
-        async with _search_slots():
-            results = await client.search(query, max_results=limit, categories=["images"])
-    except Exception as e:
-        logger.error("image_search (SearXNG) failed: %s", type(e).__name__)
-        return IMAGE_SEARCH_UNAVAILABLE_MESSAGE
-
+    results, partial = await _search(client, query, "images", max_results=limit)
     normalized = normalize_image_results(results, limit)
     if not normalized:
-        # Distinct from the failure above: the service answered and had
-        # nothing usable, which a different query might fix.
-        return json.dumps({"results": [], "note": "No images with a usable address were found for this query."}, ensure_ascii=False)
+        # Distinct from a failure: the service answered and had nothing
+        # usable, which a different query might fix.
+        note = SOME_SOURCES_SILENT_NOTE if partial else "No images with a usable address were found for this query."
+        return json.dumps({"results": [], "note": note}, ensure_ascii=False)
 
     return json.dumps(
         {

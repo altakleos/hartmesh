@@ -577,7 +577,8 @@ _KNOWN_TEST_MODELS = frozenset({"deepseek-v3"})
 
 def _stub_app_config():
     """App config that knows only ``_KNOWN_TEST_MODELS``."""
-    return SimpleNamespace(get_model_config=lambda name: SimpleNamespace(name=name) if name in _KNOWN_TEST_MODELS else None)
+    look_up = lambda name: SimpleNamespace(name=name) if name in _KNOWN_TEST_MODELS else None  # noqa: E731
+    return SimpleNamespace(get_model_config=look_up, get_row_config=look_up)
 
 
 def _make_test_app(tmp_path: Path):

@@ -99,11 +99,12 @@ async def _ensure_task_mutable(task: dict[str, Any], repo) -> None:
 
 
 async def _with_run_state(repo, tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Add ``automatic_runs_used`` and ``active_run_status`` (one query each)."""
+    """Add the same counts, activity and scheduled outcomes to both task lists."""
     ids = [task["id"] for task in tasks]
     used = await repo.automatic_runs_used_for(ids)
     active = await repo.active_run_status_for(ids)
-    return [{**task, "automatic_runs_used": used.get(task["id"], 0), "active_run_status": active.get(task["id"])} for task in tasks]
+    latest = await repo.latest_scheduled_run_for(ids)
+    return [{**task, "automatic_runs_used": used.get(task["id"], 0), "active_run_status": active.get(task["id"]), "latest_scheduled_run": latest.get(task["id"])} for task in tasks]
 
 
 async def _task_response(repo, task: dict[str, Any]) -> dict[str, Any]:
@@ -253,9 +254,7 @@ async def list_scheduled_tasks(request: Request):
     user = await get_optional_user_from_request(request)
     if user is None:
         return []
-    tasks = await _with_run_state(repo, await repo.list_by_user(str(user.id)))
-    latest = await repo.latest_scheduled_run_for([task["id"] for task in tasks])
-    return [{**task, "latest_scheduled_run": latest.get(task["id"])} for task in tasks]
+    return await _with_run_state(repo, await repo.list_by_user(str(user.id)))
 
 
 @router.get("/scheduled-tasks/notices")

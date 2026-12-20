@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { useLayoutEffect, useState } from "react";
 
 rs.mock("next/navigation", () => ({ useRouter: () => ({ replace: rs.fn() }) }));
@@ -24,8 +30,8 @@ rs.mock("@/core/attention/api", () => ({
     sources: [],
     revision: 1,
   })),
-  getResponses: async () => ({ responses: [], has_more: false }),
-  listInput: async () => ({ requests: [], has_more: false }),
+  getResponses: rs.fn(async () => ({ responses: [], has_more: false })),
+  listInput: rs.fn(async () => ({ requests: [], has_more: false })),
 }));
 rs.mock("@/core/file-areas/browser-protocol", { spy: true });
 const state = rs.hoisted(() => ({ user: "alice", admin: false }));
@@ -67,7 +73,10 @@ import type { SynthDetail } from "@/core/agent-instances/synths";
 import * as attention from "@/core/attention/api";
 import { readAgentFolder } from "@/core/file-areas/browser-protocol";
 import { readWorkspaceFolder } from "@/core/file-areas/workspace-folder";
+import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
+import { assignmentResponses } from "@/core/i18n/locales/assignment-responses";
 import { enUS } from "@/core/i18n/locales/en-US";
+import { zhCN } from "@/core/i18n/locales/zh-CN";
 
 import { workInstance, workRecord } from "../../../fixtures/agent-work";
 import { inputRequest } from "../../../fixtures/attention";
@@ -159,6 +168,16 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue({ files: [], count: 0, truncated: false });
   state.user = "alice";
+  rs.mocked(attention.getResponses)
+    .mockReset()
+    .mockResolvedValue({ responses: [], has_more: false });
+  rs.mocked(attention.listInput)
+    .mockReset()
+    .mockResolvedValue({
+      requests: [],
+      has_more: false,
+      counts: { pending: 0, answered: 0 },
+    });
   state.admin = false;
   rs.mocked(api.listWork).mockReset().mockResolvedValue({ work: [] });
   rs.mocked(api.getWork)
@@ -1163,6 +1182,8 @@ it.each(["running", "starting", "stopping", "uncertain"] as const)(
     await answering(changes, {}, "decision");
     const wait = screen.getByRole("button", { name: "Decide" });
     expect(wait.getAttribute("aria-disabled")).toBe("true");
+    expect(wait.className).toContain("aria-disabled:opacity-50");
+    expect(screen.queryByText("Nova is working and will read it.")).toBeNull();
     expect(
       document.getElementById(wait.getAttribute("aria-describedby")!)
         ?.textContent,
@@ -1672,4 +1693,743 @@ it("keeps device files out of assignment creation, decisions and explanations", 
     screen.getByRole("dialog").querySelector("input[type=file]"),
   ).toBeNull();
   expect(screen.queryByRole("button", { name: "Add a file" })).toBeNull();
+});
+
+it("keeps a change request after dismissal but discards it on Cancel", async () => {
+  current(
+    record({
+      status: "submitted",
+      review_state: "pending",
+      outcome: {
+        id: "result",
+        statement: "Counted",
+        sources: [],
+        evidence_revision: 1,
+      },
+    }),
+  );
+  show();
+  await open();
+  await press("Request changes");
+  const label = "What should change?";
+  fireEvent.change(screen.getByLabelText(label), {
+    target: { value: "Check returns" },
+  });
+  fireEvent.keyDown(screen.getByLabelText(label), { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await press("Request changes");
+  expect(screen.getByLabelText<HTMLTextAreaElement>(label).value).toBe(
+    "Check returns",
+  );
+  await press("Cancel");
+  await press("Request changes");
+  expect(screen.getByLabelText<HTMLTextAreaElement>(label).value).toBe("");
+});
+
+it("keeps the draft and file after explaining why an answer is unavailable", async () => {
+  await answering();
+  fireEvent.change(answerBox(), { target: { value: "Partial tally" } });
+  fireEvent.click(screen.getByRole("radio", { name: "Blue" }));
+  rs.mocked(transfers.putAgentFile).mockResolvedValue({
+    path: "tally.txt",
+    size: 1,
+    sha256: "9".repeat(64),
+    deduplicated: false,
+  });
+  await press("Add a file");
+  fireEvent.change(document.querySelector("input[type=file]")!, {
+    target: { files: [new File(["x"], "tally.txt")] },
+  });
+  const chip = { name: "Remove tally.txt" };
+  await screen.findByRole("button", chip);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  rs.mocked(attention.respond).mockResolvedValue(question());
+  await press("I can’t answer");
+  fireEvent.change(screen.getByLabelText("In a few words, why?"), {
+    target: { value: "Still counting" },
+  });
+  await press("Save");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(rs.mocked(attention.respond).mock.calls[0]?.[1]).toMatchObject({
+    disposition: "cannot_provide",
+    text: "Still counting",
+  });
+  expect(answerBox().value).toBe("Partial tally");
+  expect(
+    screen.getByRole<HTMLInputElement>("radio", { name: "Blue" }).checked,
+  ).toBe(true);
+  expect(screen.getByRole("button", chip)).toBeTruthy();
+});
+
+it("does not truncate or send an oversized answer", async () => {
+  await answering();
+  const text = "b".repeat(4872);
+  const field = answerBox();
+  expect(field.hasAttribute("maxlength")).toBe(false);
+  fireEvent.change(field, { target: { value: text } });
+  expect(field.value).toBe(text);
+  await screen.findByText(/4,096 characters/);
+  await press("Save only");
+  expect(attention.respond).not.toHaveBeenCalled();
+  fireEvent.change(field, { target: { value: text.slice(0, 4096) } });
+  expect(screen.queryByText(/4,096 characters/)).toBeNull();
+  rs.mocked(attention.respond).mockResolvedValue({
+    ...question(),
+    state: "answered",
+  });
+  await press("Save only");
+  await waitFor(() => expect(attention.respond).toHaveBeenCalledTimes(1));
+});
+
+it.each([403, 404])(
+  "does not restore revoked answers after a %s followed by a network error",
+  async (status) => {
+    const view = await answering();
+    const reload = () =>
+      act(() => view.client.invalidateQueries({ queryKey: ["agent-work"] }));
+    rs.mocked(api.getWork).mockRejectedValueOnce(
+      new api.InstanceApiError(status, "gone"),
+    );
+    await reload();
+    await screen.findByText("This assignment is not available to you.");
+    rs.mocked(api.getWork).mockRejectedValueOnce(
+      new api.InstanceApiError(503, "down"),
+    );
+    await reload();
+    expect(screen.queryByText("Which manual?")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit…" })).toBeNull();
+    await reload();
+    await screen.findByText("Which manual?");
+  },
+);
+
+it("does not interrupt a reader elsewhere on the page when an answer arrives", async () => {
+  const view = await answering();
+  const history = screen.getByRole("button", { name: "History" });
+  history.focus();
+  rs.mocked(attention.getInput).mockResolvedValue({
+    ...question(),
+    state: "answered",
+  });
+  await act(() => view.client.invalidateQueries({ queryKey: ["agent-work"] }));
+  await screen.findByText("This assignment changed while you were reading it.");
+  expect(document.activeElement).toBe(history);
+});
+
+it.each(["decision", "note"])(
+  "associates the size error with the oversized %s",
+  async (which) => {
+    await answering({}, {}, "decision");
+    fireEvent.click(screen.getByRole("radio", { name: "Something else" }));
+    const decision = screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Your decision, in your words",
+    });
+    const note = screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: /A note with/,
+    });
+    const [long, short]: [HTMLTextAreaElement, HTMLTextAreaElement] =
+      which === "decision" ? [decision, note] : [note, decision];
+    fireEvent.change(short, { target: { value: "East" } });
+    fireEvent.change(long, { target: { value: "w".repeat(4872) } });
+    const error = await screen.findByText(/4,096 characters/);
+    expect(long.getAttribute("aria-describedby")).toBe(error.id);
+    expect(short.getAttribute("aria-invalid")).toBe("false");
+    await press("Decide only");
+    expect(document.activeElement).toBe(long);
+    expect(api.commandWork).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["poll", "older"])(
+  "retires assignment rows on denied %s even during a partial outage",
+  async (mode) => {
+    const rows = stateRows();
+    let denied = false;
+    rs.mocked(api.listWork).mockImplementation(async (_, q) => {
+      if (denied)
+        throw new api.InstanceApiError(
+          q.state === "unfinished" ? 503 : 403,
+          "unavailable",
+        );
+      return stateAnswer(rows, q);
+    });
+    const view = show();
+    await screen.findByText("Show older (55 more)");
+    denied = true;
+    if (mode === "older") await press("Show older (55 more)");
+    else await act(() => view.client.invalidateQueries());
+    await screen.findByText("The assignments could not be loaded.");
+    expect(screen.queryByText("Item 0")).toBeNull();
+    expect(screen.queryByText("Item 19")).toBeNull();
+  },
+);
+
+function entry(
+  value: api.WorkRecord,
+  action: string,
+  overrides: Partial<api.WorkEvent> = {},
+): api.WorkEvent {
+  return {
+    id: "event",
+    action,
+    actor_kind: "human",
+    actor_id: "alice",
+    created_at: value.created_at,
+    record: value,
+    revision: value.revision,
+    assignment_revision: value.assignment_revision,
+    note: null,
+    ...overrides,
+  };
+}
+it("waits for evidence before reporting that a run returned nothing", async () => {
+  const value = record({ attempt: attempt({ status: "succeeded" }) });
+  current(value);
+  let finish!: (events: api.WorkEvent[]) => void;
+  rs.mocked(api.workHistory).mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = (events) => resolve({ events });
+      }),
+  );
+  show();
+  await open();
+  await screen.findByText(/Not running\. Nova/);
+  expect(screen.queryByText(/stopped without reporting/)).toBeNull();
+  finish([
+    entry(value, "attempt_settled", {
+      report: { attempt_id: value.attempt!.id, status: "succeeded" },
+    }),
+  ]);
+  await screen.findByText(/Nova stopped without reporting/);
+});
+it("distinguishes a candidate that never reached review", async () => {
+  const value = record({
+    attempt: attempt({
+      status: "succeeded",
+      candidate: {
+        id: "candidate",
+        evidence_revision: 1,
+        statement: "Check the register.",
+        sources: [],
+      },
+    }),
+  });
+  current(value);
+  rs.mocked(api.workHistory).mockResolvedValue({
+    events: [
+      entry(value, "attempt_settled", {
+        report: { attempt_id: value.attempt!.id, status: "succeeded" },
+      }),
+    ],
+  });
+  show();
+  await open();
+  await screen.findByText(/not submitted for review/);
+  await screen.findByText("Check the register.");
+});
+it("keeps the matching list's start refusal when the detail lacks it", async () => {
+  const value = record({
+    attempt: attempt({ status: "failed", thread_id: "queue", run_id: "one" }),
+  });
+  current(value);
+  rs.mocked(api.listWork).mockResolvedValue({
+    work: [{ ...value, attempt: { ...value.attempt!, did_not_start: true } }],
+  });
+  show();
+  await open();
+  await screen.findByText(
+    "Too much is running at once, so Nova could not start. Press Resume again in a minute.",
+  );
+});
+it("uses Work on this when an unstarted assignment reopens", async () => {
+  const value = record();
+  current(value);
+  rs.mocked(api.workHistory).mockResolvedValue({
+    events: [entry(value, "reopen")],
+  });
+  show();
+  await open();
+  await screen.findByText(/Reopened by Kim, .*Work on this/);
+  await screen.findByRole("button", { name: "Work on this" });
+});
+it.each(["alice", "bob"])(
+  "attributes decisions to the recorded actor %s",
+  async (actor) => {
+    const value = record({
+      blocker: {
+        id: "choice",
+        kind: "decision",
+        question: "How many?",
+        revision: 1,
+        resolution: { actor_id: actor, statement: "Two" },
+      },
+    });
+    current(value);
+    show();
+    await open();
+    await screen.findByText(
+      actor === "alice" ? /You decided: “Two”/ : /Kim decided: “Two”/,
+    );
+  },
+);
+it.each(["alice", "bob"])(
+  "attributes answers to the recorded actor %s",
+  async (actor) => {
+    const q = question();
+    current(record({ status: "blocked", human_input_request_id: q.id }));
+    rs.mocked(attention.getInput).mockResolvedValue({
+      ...q,
+      state: "answered",
+    });
+    rs.mocked(attention.getResponses).mockResolvedValue({
+      responses: [
+        {
+          id: "reply",
+          actor_id: actor,
+          request_revision: 1,
+          disposition: "supplied",
+          text: "First",
+          sources: [],
+          created_at: q.updated_at,
+        },
+      ],
+      has_more: false,
+    });
+    show();
+    await open();
+    await screen.findByText(
+      actor === "alice" ? /Your answer is saved\. Nova/ : /Kim answered\. Nova/,
+    );
+  },
+);
+it("refreshes closed questions and shows the disposition, choice, note and decision author", async () => {
+  const value = record();
+  current(value);
+  const q = { ...question(undefined, "decision"), state: "closed" as const };
+  const r = { ...question(), id: "second", state: "closed" as const };
+  const next = {
+    ...value,
+    revision: 2,
+    blocker: {
+      kind: "decision" as const,
+      id: q.basis_id,
+      revision: 1,
+      question: q.question,
+    },
+  };
+  rs.mocked(api.workHistory).mockResolvedValue({
+    events: [
+      entry(next, "decide", {
+        note: "Pick the first edition.",
+        actor_id: "bob",
+      }),
+    ],
+  });
+  const view = show();
+  await open();
+  await waitFor(() => expect(attention.listInput).toHaveBeenCalled());
+  rs.mocked(attention.listInput).mockResolvedValue({
+    requests: [q, r],
+    has_more: false,
+    counts: { pending: 0, answered: 0 },
+  });
+  const reply = {
+    actor_id: "bob",
+    created_at: q.updated_at,
+    request_revision: 1,
+    sources: [],
+  };
+  rs.mocked(attention.getResponses).mockImplementation(async (id) => ({
+    responses:
+      id === q.id
+        ? []
+        : [
+            { ...reply, id: "one", disposition: "cannot_provide" },
+            {
+              ...reply,
+              id: "two",
+              disposition: "supplied",
+              choice: "Main branch",
+              text: "Open on Saturdays.",
+            },
+          ],
+    has_more: false,
+  }));
+  current(next);
+  await act(() => view.client.invalidateQueries({ queryKey: ["agent-work"] }));
+  await screen.findByText("Main branch");
+  await screen.findByText("Open on Saturdays.");
+  await screen.findByText("I can’t answer");
+  const history = await screen.findByRole("region", {
+    name: "Questions and answers",
+  });
+  const decision = await within(history).findByText("Pick the first edition.");
+  expect(decision.closest("article")?.textContent).toContain("Kim");
+});
+
+it("uses the same local time for the running row and page", async () => {
+  const start = new Date(2026, 2, 16, 9, 14).toISOString();
+  current(
+    record({
+      attempt: attempt({
+        status: "running",
+        started_at: start,
+        requester_id: "alice",
+      }),
+    }),
+  );
+  show();
+  await screen.findByText("Working since 9:14 AM");
+  await open();
+  await screen.findByText(/Started at 9:14 AM/);
+});
+
+it.each(["cancelled", "failed", "succeeded", "candidate"] as const)(
+  "does not confuse an old decision with a later %s run",
+  async (result) => {
+    const value = record({
+      blocker: {
+        id: "ask",
+        revision: 1,
+        kind: "decision",
+        question: "How many?",
+        resolution: { actor_id: "alice", statement: "Two" },
+      },
+      attempt: attempt({
+        status: result === "candidate" ? "succeeded" : result,
+        candidate:
+          result === "candidate"
+            ? {
+                id: "fresh",
+                statement: "New estimate.",
+                sources: [],
+                evidence_revision: 1,
+              }
+            : undefined,
+      }),
+    });
+    current(value);
+    rs.mocked(api.workHistory).mockResolvedValue({
+      events: [
+        entry(value, "attempt_settled", {
+          report: {
+            attempt_id: value.attempt!.id,
+            status: value.attempt!.status,
+          },
+        }),
+        entry(value, "activate"),
+        entry(value, "decide", { note: "Two" }),
+      ],
+    });
+    show();
+    await open();
+    await screen.findByText(
+      result === "candidate"
+        ? "New estimate."
+        : result === "succeeded"
+          ? /stopped without reporting/
+          : result === "cancelled"
+            ? /Stopped. Press Resume/
+            : /because of an error/,
+    );
+    expect(screen.queryByText(/has not continued yet/)).toBeNull();
+  },
+);
+it("finds a decision beyond the first page of events", async () => {
+  const q = {
+    ...question(undefined, "decision"),
+    state: "closed" as const,
+    closed_reason: "resolved",
+  };
+  const value = record({ revision: 54 });
+  current(value);
+  rs.mocked(attention.listInput).mockResolvedValue({
+    requests: [q],
+    has_more: false,
+    counts: { pending: 0, answered: 0 },
+  });
+  const previous = record({
+    blocker: {
+      id: q.basis_id,
+      revision: 1,
+      kind: "decision",
+      question: q.question,
+    },
+  });
+  rs.mocked(api.workHistory).mockImplementation(async (_, __, offset) => ({
+    events:
+      offset === 50
+        ? [
+            entry(previous, "decide", {
+              note: "Use green instead.",
+              actor_id: "bob",
+            }),
+          ]
+        : Array.from({ length: 50 }, (_, index) =>
+            entry(value, "progress", {
+              id: String(index),
+              revision: 54 - index,
+            }),
+          ),
+  }));
+  show();
+  await open();
+  const history = await screen.findByRole("region", {
+    name: "Questions and answers",
+  });
+  await within(history).findByText("Use green instead.");
+  expect(history.textContent).toContain("Kim");
+});
+it("joins multiple new pages of finished assignments to the prior rows in order", async () => {
+  const rows = stateRows();
+  rs.mocked(api.listWork).mockImplementation(async (_, q) =>
+    stateAnswer(rows, q),
+  );
+  const view = show();
+  await screen.findByText("Item 19");
+  for (const row of rows.slice(2, 10)) row.status = "completed";
+  await act(() => view.client.invalidateQueries());
+  const done = screen.getByRole("heading", {
+    name: /^Done/,
+  }).nextElementSibling!;
+  await waitFor(() =>
+    expect(
+      Array.from(
+        done.querySelectorAll("li"),
+        (el) => /Item \d+/.exec(el.textContent)?.[0],
+      ),
+    ).toEqual(
+      [2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 18, 19].map((n) => "Item " + n),
+    ),
+  );
+});
+it.each(["pending", "answered", "none"] as const)(
+  "warns about closing a question on confirmation when its state is %s",
+  async (state) => {
+    const q = question();
+    if (state !== "none")
+      rs.mocked(attention.getInput).mockResolvedValue({ ...q, state });
+    current(
+      record({
+        needs_mandate_reconciliation: true,
+        status: state === "none" ? "open" : "blocked",
+        human_input_request_id: state === "none" ? null : q.id,
+      }),
+    );
+    show();
+    await open();
+    await press("Confirm it still fits");
+    const dialog = await screen.findByRole("dialog");
+    const warning =
+      "Confirming closes the open question, and Nova will not read the answers to it. If they still matter, put them in the assignment first.";
+    if (state === "none") expect(dialog.textContent).not.toContain(warning);
+    else expect(dialog.textContent).toContain(warning);
+  },
+);
+
+it.each(["empty", "interrupted"])(
+  "recovers all completions after an %s read",
+  async (mode) => {
+    const rows = stateRows().slice(0, mode === "empty" ? 15 : 75);
+    let fail = false;
+    let release: (() => void) | undefined;
+    const retry = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let interrupted = false;
+    rs.mocked(api.listWork).mockImplementation(async (_, q) => {
+      if (fail && q.state === "finished" && q.cursor) {
+        fail = false;
+        interrupted = true;
+        throw new Error("offline");
+      }
+      if (interrupted && q.state === "finished") await retry;
+      return stateAnswer(rows, q);
+    });
+    const view = show();
+    await screen.findByText("Item 0");
+    if (mode === "interrupted") {
+      await press("Show older (55 more)");
+      await screen.findByText("Item 24");
+      fail = true;
+    }
+    for (const row of rows.slice(2, 10)) row.status = "completed";
+    await act(() => view.client.invalidateQueries());
+    if (mode === "interrupted") {
+      await screen.findByText("The assignments could not be loaded.");
+      const button = await screen.findByRole("button", { name: "Try again" });
+      await press("Try again");
+      try {
+        await waitFor(() =>
+          expect(button.getAttribute("aria-busy")).toBe("true"),
+        );
+      } finally {
+        release?.();
+      }
+      const older = await screen.findByRole("button", {
+        name: "Show older (50 more)",
+      });
+      await waitFor(() => expect(document.activeElement === older).toBe(true));
+    }
+    const done = (
+      await screen.findByRole("heading", {
+        name: /^Done/,
+      })
+    ).nextElementSibling!;
+    const previous =
+      mode === "empty" ? [] : Array.from({ length: 10 }, (_, i) => i + 15);
+    await waitFor(() =>
+      expect(
+        Array.from(
+          done.querySelectorAll("li"),
+          (el) => /Item \d+/.exec(el.textContent)?.[0],
+        ),
+      ).toEqual([2, 3, 4, 5, 6, 7, 8, 9, ...previous].map((n) => "Item " + n)),
+    );
+  },
+);
+
+it("continues the queued answer after cancelling its upload", async () => {
+  await answering();
+  rs.mocked(transfers.putAgentFile).mockImplementation(
+    () => new Promise<never>(() => undefined),
+  );
+  rs.mocked(attention.respond).mockResolvedValue({
+    ...question(),
+    state: "answered",
+  });
+  fireEvent.change(answerBox(), { target: { value: "Take the local route" } });
+  await press("Add a file");
+  fireEvent.change(document.querySelector("input[type=file]")!, {
+    target: { files: [new File(["text"], "list.txt")] },
+  });
+  await screen.findByText(/Uploading…/);
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  await press("Save only");
+  await screen.findByRole("button", { name: "Saving…" });
+  expect(attention.respond).not.toHaveBeenCalled();
+  await press("Remove list.txt");
+  await waitFor(() => expect(attention.respond).toHaveBeenCalledTimes(1));
+  expect(rs.mocked(attention.respond).mock.calls[0]?.[1].sources ?? []).toEqual(
+    [],
+  );
+});
+it("puts the failed read beside disabled answer controls", async () => {
+  rs.mocked(attention.getResponses).mockRejectedValue(new Error("offline"));
+  await answering();
+  const reason = await screen.findByText(
+    "Its questions and answers could not be loaded.",
+  );
+  const retry = screen.getByRole("button", { name: "Try again" });
+  expect(reason.closest("button")).toBeNull();
+  const save = screen.getByRole("button", { name: "Save only" });
+  expect(save.hasAttribute("disabled")).toBe(true);
+  expect(save.getAttribute("aria-describedby")).toBe(reason.id);
+  rs.mocked(attention.getResponses).mockResolvedValue({
+    responses: [],
+    has_more: false,
+  });
+  fireEvent.click(retry);
+  await waitFor(() => expect(save.hasAttribute("disabled")).toBe(false));
+});
+it.each(["read", "start"])(
+  "explains a saved answer after an unsuccessful %s",
+  async (mode) => {
+    await answering();
+    rs.mocked(attention.respond).mockImplementation(async () => {
+      const q = { ...question(), state: "answered" as const };
+      rs.mocked(attention.getInput).mockResolvedValue(q);
+      if (mode === "read")
+        rs.mocked(api.getWork).mockRejectedValueOnce(
+          new Error("no connection"),
+        );
+      return q;
+    });
+    rs.mocked(api.activateWork).mockRejectedValueOnce(
+      new api.InstanceApiError(409, "private", "sources-changed"),
+    );
+    fireEvent.click(screen.getByRole("radio", { name: "Green" }));
+    await press("Save and resume");
+    await screen.findByText(
+      mode === "read"
+        ? "Your answer is saved. Nova was not started."
+        : "Your answer is saved. Nova could not start.",
+    );
+    await screen.findByRole("button", { name: "Resume" });
+    expect(screen.queryByText(enUS.agentInstances.operationError)).toBeNull();
+    expect(api.activateWork).toHaveBeenCalledTimes(mode === "read" ? 0 : 1);
+    expect(attention.respond).toHaveBeenCalledTimes(1);
+  },
+);
+it("clears an optional choice and focuses the file limit", async () => {
+  await answering();
+  const radio = screen.getByRole<HTMLInputElement>("radio", { name: "Green" });
+  fireEvent.click(radio);
+  await press("Clear the choice");
+  expect(radio.checked).toBe(false);
+  expect(document.activeElement === radio).toBe(true);
+  for (let i = 0; i < 16; i++) {
+    const path = "part" + i + ".txt";
+    rs.mocked(transfers.putAgentFile).mockResolvedValue({
+      path,
+      size: 1,
+      sha256: "1".repeat(64),
+      deduplicated: false,
+    });
+    await press("Add a file");
+    fireEvent.change(document.querySelector("input[type=file]")!, {
+      target: { files: [new File(["x"], path)] },
+    });
+    await screen.findByRole("button", { name: "Remove " + path });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  }
+  const limit = await screen.findByText("16 files is the most for one answer.");
+  await waitFor(() => expect(document.activeElement === limit).toBe(true));
+  expect(screen.queryByRole("button", { name: "Add a file" })).toBeNull();
+}, 15000);
+it("names the Chinese assignment actions consistently", () => {
+  const pages = assignmentPagesTranslations("zh-CN"),
+    labels = assignmentResponses("zh-CN");
+  const { resume, activate } = zhCN.agentWork;
+  for (const statement of [pages.notStarted("A"), pages.saveHelp])
+    expect(statement).toContain("“" + activate + "”");
+  for (const statement of [
+    pages.notRunning("A"),
+    pages.editWorking("A"),
+    pages.cantAnswer("A"),
+    zhCN.agentWork.stoppedPlain,
+    zhCN.attention.answeredHelp,
+  ])
+    expect(statement).toContain("“" + resume + "”");
+  for (const button of [
+    labels.saveResume,
+    labels.decideResume,
+    labels.sendResume,
+  ])
+    expect(button).toContain(resume);
+  expect(JSON.stringify([pages, labels])).not.toMatch(/您|工作说明/);
+});
+
+it("keeps the explanation and retry inside an open answer sheet", async () => {
+  rs.mocked(attention.getResponses).mockRejectedValue(new Error("offline"));
+  await answering();
+  await screen.findByText("Its questions and answers could not be loaded.");
+  await press("I can’t answer");
+  const dialog = within(await screen.findByRole("dialog"));
+  const why = dialog.getByRole<HTMLTextAreaElement>("textbox");
+  fireEvent.change(why, { target: { value: "The file is unavailable" } });
+  const reason = dialog.getByText(
+    "Its questions and answers could not be loaded.",
+  );
+  const save = dialog.getByRole("button", { name: "Save" });
+  expect(save.hasAttribute("disabled")).toBe(true);
+  expect(save.getAttribute("aria-describedby")).toBe(reason.id);
+  rs.mocked(attention.getResponses).mockResolvedValue({
+    responses: [],
+    has_more: false,
+  });
+  fireEvent.click(dialog.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(save.hasAttribute("disabled")).toBe(false));
+  expect(why.value).toBe("The file is unavailable");
 });

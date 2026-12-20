@@ -232,24 +232,41 @@ PRESS_REPLIES = frozenset(
 )
 
 
+# These replies can go to any bot owner, including outside synth conversations.
+ACCOUNT_SUPPORT_KEYS = frozenset(
+    {
+        "chat.files_full",
+        "new.files_full",
+        "error.model_refused",
+        "file.own_full",
+        "file.own_preparing",
+        "file.own_no_seat",
+        "file.own_unchecked",
+        "file.own_unavailable",
+    }
+)
 _AVAILABILITY_COPY = frozenset({"unavailable.off", "unavailable.paused", "unavailable.moved", "unavailable.files_unchecked", "unavailable.fix"})
-PROVIDER_COPY_KEYS = _AVAILABILITY_COPY | {"net.blocked", "net.blocked_ask"}
+# The repeated startup failure appends a support sentence only at render time.
+PROVIDER_COPY_KEYS = _AVAILABILITY_COPY | {"net.blocked", "net.blocked_ask", "start.ws_failed"}
+
+
+def uses_provider_copy(link, key: str) -> bool:
+    return key in ACCOUNT_SUPPORT_KEYS or (link.agent_kind == "instance" and key in PROVIDER_COPY_KEYS)
 
 
 async def fixed_source(host, link, key):
     """A fixed sentence with the values it needs. `host` is the supervisor or anything shaped like it."""
     values = {}
+    needs_role = False
     if key == "custom_agent.deleted":
         values = {"product": host.product_name, "agent": link.bot_username or host.product_name}
-    elif key in {"chat.files_full", "new.files_full", "error.model_refused"}:
-        from app.telegram_bots.authority import is_administrator
-
-        values = {"product": host.product_name, "reader_is_administrator": await is_administrator(link.owner_user_id)}
+    elif key in ACCOUNT_SUPPORT_KEYS:
+        needs_role = True
+        values = {"product": host.product_name}
     elif link.agent_kind == "instance" and key in _AVAILABILITY_COPY:
-        from app.telegram_bots.authority import is_administrator
-
+        needs_role = True
         view = await await_drained(host.authority.instance_view(link))
-        values = {"name": view.name, "reader_is_administrator": await await_drained(is_administrator(link.owner_user_id))}
+        values = {"name": view.name}
     elif link.agent_kind == "instance" and key in {
         *PRESS_REPLIES,
         "start.ws_1",
@@ -278,11 +295,11 @@ async def fixed_source(host, link, key):
         "file.saved",
         "file.too_large_in",
     }:
-        from app.telegram_bots.authority import is_administrator
         from app.telegram_bots.presentation import owner_values
 
+        needs_role = True
         view = await await_drained(host.authority.instance_view(link))
-        values = {"name": view.name, "reader_is_administrator": await await_drained(is_administrator(link.owner_user_id))}
+        values = {"name": view.name}
         if key in {
             "refused.files_full",
             "net.blocked_ask",
@@ -298,11 +315,17 @@ async def fixed_source(host, link, key):
             values.update(await owner_values(view))
     elif key == "refused.interrupted":
         values = {"name": (await host.prepare_ingress_values(link))["name"]}
-    if link.agent_kind == "instance" and values:
-        from deerflow.config.product_identity import identity_for
+    if (link.agent_kind == "instance" and values) or (key.startswith("file.own_") and needs_role):
+        from app.telegram_bots.support import support_name
 
-        identity = await await_drained(asyncio.to_thread(identity_for, getattr(host, "_app_config", None)))
-        values["provider"] = (identity.get("provider") or {}).get("name")
+        values["provider"] = await await_drained(asyncio.to_thread(support_name, getattr(host, "_app_config", None)))
+    if needs_role:
+        from app.telegram_bots.authority import is_administrator
+
+        # Read the role after potentially slow support and account lookups.
+        values["reader_is_administrator"] = await await_drained(is_administrator(link.owner_user_id))
+        if link.agent_kind != "instance" and not values["reader_is_administrator"]:
+            values.pop("provider", None)
     return {"key": key, "values": values}
 
 

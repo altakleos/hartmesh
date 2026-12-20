@@ -39,7 +39,11 @@ import { useI18n } from "@/core/i18n/hooks";
 import { useNotification } from "@/core/notification/hooks";
 import { cn } from "@/lib/utils";
 
+import { accountCount, channelHeading } from "../channels/labels";
+
 import {
+  backFromChatApp,
+  useSettingsDialog,
   activeSettingsLayer,
   backToSettingsList,
   isSettingsLayerActive,
@@ -179,14 +183,15 @@ export function SettingsDialog({
     () => window.matchMedia(SCREEN).matches,
     () => true,
   );
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const { app } = useSettingsDialog();
   const { user } = useAuth();
   const administrator = user?.system_role === "admin";
   const developerSurfacesVisible = useDeveloperSurfacesVisible();
   const { localSkillManagement } = useCustomerAdministration();
   const { profile, isLoading: presentationLoading } =
     useWorkspacePresentation();
-  const channels = useSettingsChannels(defaultSection === "channels");
+  const channels = useSettingsChannels(defaultSection === "channels", app);
   const agents = useAgentInstances();
   const notification = useNotification();
   const rowValues = useSettingsRowValues(notification);
@@ -199,7 +204,13 @@ export function SettingsDialog({
   // A bot count or status says nothing about other personal channel bindings.
   const values = telegramOnly
     ? rowValues
-    : { ...rowValues, channels: undefined };
+    : {
+        ...rowValues,
+        channels:
+          channels.shared && !channels.loading && !channels.error
+            ? accountCount(channels.count, locale === "zh-CN")
+            : undefined,
+      };
   const titleRef = useRef<HTMLHeadingElement>(null);
   const listRef = useRef<HTMLElement>(null);
   const contentRef = useRef<HTMLElement>(null);
@@ -261,11 +272,24 @@ export function SettingsDialog({
     allRows,
     defaultSection === "list" ? "account" : defaultSection,
   );
+  const sub = active === "channels" && channels.shared ? app : undefined;
+  const innerTitle = sub
+    ? channelHeading(sub, channels.groups, locale === "zh-CN", administrator)
+    : undefined;
   const activeLabel =
-    allRows.find(({ id }) => id === active)?.label ?? labels.account;
+    innerTitle ??
+    allRows.find(({ id }) => id === active)?.label ??
+    labels.account;
   const showList = desktop || defaultSection === "list";
   const showSection = desktop || !showList;
 
+  const innerRef = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    if (sub) {
+      (desktop ? innerRef : titleRef).current?.focus({ preventScroll: true });
+      if (contentRef.current) contentRef.current.scrollTop = 0;
+    }
+  }, [sub, desktop]);
   useLayoutEffect(() => {
     if (defaultSection === previousLocation.current) return;
     const previous = previousLocation.current;
@@ -353,6 +377,11 @@ export function SettingsDialog({
         aria-describedby={undefined}
         className="settings-navigation flex w-full max-w-[880px]! flex-col gap-0! p-0! md:w-[calc(100%_-_24px)]"
         onEscapeKeyDown={(event) => {
+          if (sub) {
+            event.preventDefault();
+            backFromChatApp();
+            return;
+          }
           if (!desktop && showSection) {
             event.preventDefault();
             backToSettingsList();
@@ -380,7 +409,7 @@ export function SettingsDialog({
               size="icon"
               aria-label={copy.back}
               className="-ml-3"
-              onClick={backToSettingsList}
+              onClick={sub ? backFromChatApp : backToSettingsList}
             >
               <ArrowLeftIcon />
             </Button>
@@ -423,7 +452,25 @@ export function SettingsDialog({
               className="min-h-0 min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain p-4 [overflow-wrap:anywhere] md:px-6"
             >
               {desktop && (
-                <h2 className="mb-4 text-lg font-semibold">{activeLabel}</h2>
+                <div className="mb-4 flex items-center gap-2">
+                  {sub && (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={copy.back}
+                      onClick={backFromChatApp}
+                    >
+                      <ArrowLeftIcon />
+                    </Button>
+                  )}
+                  <h2
+                    ref={innerRef}
+                    tabIndex={-1}
+                    className="text-lg font-semibold"
+                  >
+                    {activeLabel}
+                  </h2>
+                </div>
               )}
               <DialogHistory.Provider value={historyScope}>
                 {presentationLoading ? (
@@ -449,7 +496,23 @@ export function SettingsDialog({
                       />
                     )}
                     {active === "channels" && (
-                      <ChannelsSettingsPage {...channels} />
+                      <ChannelsSettingsPage
+                        {...channels}
+                        app={sub}
+                        telegramSummary={rowValues.channels}
+                        focusTitle={() =>
+                          (desktop ? innerRef : titleRef).current?.focus({
+                            preventScroll: true,
+                          })
+                        }
+                        focusSection={() => {
+                          // The whole group can disappear when the list returns.
+                          (desktop
+                            ? rowRefs.current.get("channels")
+                            : titleRef.current
+                          )?.focus({ preventScroll: true });
+                        }}
+                      />
                     )}
                     {active === "integrations" && <IntegrationsSettingsPage />}
                     {active === "about" && <AboutSettingsPage />}

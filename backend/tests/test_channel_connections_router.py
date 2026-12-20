@@ -568,7 +568,7 @@ def test_connect_slack_returns_binding_command_and_persists_state(tmp_path):
     assert body["mode"] == "binding_code"
     assert body["url"] is None
     assert len(body["code"]) >= 22
-    assert body["instruction"] == f"Send /connect {body['code']} to the DeerFlow Slack bot."
+    assert body["instruction"] == f"Send /connect {body['code']} to the HartMesh Slack bot."
 
     async def count_states():
         return await repo.count_oauth_states(owner_user_id=str(_user().id), provider="slack")
@@ -633,7 +633,7 @@ def test_connect_attempt_reports_only_its_own_completed_slack_binding(tmp_path, 
             assert poll(first) == {"connection_id": next(row["id"] for row in rows if row["workspace_id"] == "T1")}
             assert poll(second) == second_receipt
             assert poll(incomplete) == poll({"attempt_id": "unknown"}) == pending
-            assert bind(incomplete["code"], "T1", ts="1710000000.000200") == "Slack connected to DeerFlow."
+            assert bind(incomplete["code"], "T1", ts="1710000000.000200") == "This account now writes to HartMesh as the person who made the code. Is that not you? Tell an administrator."
             assert poll(incomplete) == poll(first)
             assert bind(incomplete["code"], "T1", ts="1710000000.000200") == "Slack connection request was already processed."
             assert bind(incomplete["code"], "T1", ts="1710000000.000300") == "Slack connection code is invalid or expired."
@@ -662,6 +662,7 @@ def test_connect_binding_code_caps_pending_states_per_provider(tmp_path):
 
     assert [response.status_code for response in responses[:5]] == [200, 200, 200, 200, 200]
     assert responses[5].status_code == 429
+    assert responses[5].headers["X-First-Code-Expires-At"]
     assert "Too many pending channel connection codes" in responses[5].json()["detail"]
 
     async def count_states():
@@ -687,7 +688,7 @@ def test_connect_discord_returns_binding_command_and_persists_state(tmp_path):
     assert body["mode"] == "binding_code"
     assert body["url"] is None
     assert body["code"]
-    assert body["instruction"] == f"Send /connect {body['code']} to the DeerFlow Discord bot."
+    assert body["instruction"] == f"Send /connect {body['code']} to the HartMesh Discord bot."
 
     async def count_states():
         return await repo.count_oauth_states(owner_user_id=str(_user().id), provider="discord")
@@ -720,7 +721,7 @@ def test_connect_existing_binding_code_channels_return_command_and_persist_state
         assert body["mode"] == "binding_code"
         assert body["url"] is None
         assert len(body["code"]) >= 22
-        assert body["instruction"] == f"Send /connect {body['code']} to the DeerFlow {expected_display_name} bot."
+        assert body["instruction"] == f"Send /connect {body['code']} to the HartMesh {expected_display_name} bot."
 
         async def count_states(provider=provider):
             return await repo.count_oauth_states(owner_user_id=str(_user().id), provider=provider)
@@ -1851,7 +1852,7 @@ def test_qq_provider_exposes_binding_flow_and_masks_secret(tmp_path):
             body = connected.json()
             assert body["mode"] == "binding_code"
             assert body["url"] is None
-            assert body["instruction"] == f"Send /connect {body['code']} to the DeerFlow QQ bot."
+            assert body["instruction"] == f"Send /connect {body['code']} to the HartMesh QQ bot."
 
         async def consume():
             return await repo.consume_oauth_state(provider="qq", state=body["code"])
@@ -1999,3 +2000,19 @@ async def test_router_and_worker_reload_share_runtime_store(tmp_path, monkeypatc
     store = await channel_connections._get_runtime_config_store(request)
     await asyncio.to_thread(store.set_provider_disconnected, "slack")
     assert runtime.get_provider_config("slack") == {"enabled": False, "_runtime_disabled": True}
+
+
+def test_member_provider_status_omits_setup_and_counts(tmp_path):
+    import anyio
+
+    repo = anyio.run(_make_repo, tmp_path)
+    try:
+        for admin in (True, False):
+            app = _make_app(_enabled_connections_config(), repo, _channels_config(), user_factory=_user if admin else _non_admin_user)
+            with TestClient(app) as client:
+                slack = next(item for item in client.get("/api/channels/providers").json()["providers"] if item["provider"] == "slack")
+                for key in ("credential_values", "credential_fields", "unavailable_reason", "connected_count"):
+                    assert (key in slack) is admin
+                assert slack["requires_connection"] and "running" in slack
+    finally:
+        anyio.run(close_engine)

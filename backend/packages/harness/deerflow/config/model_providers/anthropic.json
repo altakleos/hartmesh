@@ -1,0 +1,180 @@
+{
+  "format": 1,
+  "id": "anthropic",
+  "name": "Anthropic",
+  "verified": null,
+  "use": "langchain_anthropic:ChatAnthropic",
+  "address": "https://api.anthropic.com",
+  "address_field": "base_url",
+  "key_field": "api_key",
+  "entry": {
+    "max_tokens": 4096,
+    "reasoning": {
+      "thinking": "unsupported",
+      "dialect": "none"
+    }
+  },
+  "key": {
+    "settings": [
+      "ANTHROPIC_API_KEY"
+    ],
+    "starts_with": []
+  },
+  "list": {
+    "path": "/v1/models",
+    "key_in": "x-api-key",
+    "ids": "data[].id"
+  },
+  "passes_on": false,
+  "models": [
+    {
+      "id": "claude-opus-4-20250514",
+      "name": "claude-opus-4-20250514",
+      "entry": {
+        "reasoning": {
+          "thinking": "optional",
+          "dialect": "anthropic"
+        },
+        "supports_vision": true,
+        "when_thinking_enabled": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 1024
+          }
+        },
+        "when_thinking_disabled": {
+          "thinking": {
+            "type": "disabled"
+          }
+        }
+      }
+    },
+    {
+      "id": "claude-sonnet-4-20250514",
+      "name": "claude-sonnet-4-20250514",
+      "entry": {
+        "reasoning": {
+          "thinking": "optional",
+          "dialect": "anthropic"
+        },
+        "supports_vision": true,
+        "when_thinking_enabled": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 1024
+          }
+        },
+        "when_thinking_disabled": {
+          "thinking": {
+            "type": "disabled"
+          }
+        }
+      }
+    },
+    {
+      "id": "claude-sonnet-4-5-20250929",
+      "name": "claude-sonnet-4-5-20250929",
+      "entry": {
+        "reasoning": {
+          "thinking": "optional",
+          "dialect": "anthropic"
+        },
+        "supports_vision": true,
+        "when_thinking_enabled": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 1024
+          }
+        },
+        "when_thinking_disabled": {
+          "thinking": {
+            "type": "disabled"
+          }
+        }
+      }
+    },
+    {
+      "id": "claude-fable-5-2",
+      "name": "Claude Fable 5.2",
+      "entry": {
+        "reasoning": {
+          "thinking": "required",
+          "dialect": "none"
+        },
+        "when_thinking_enabled": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          }
+        },
+        "max_tokens": 16000,
+        "context_window": 1000000,
+        "supports_vision": true
+      }
+    },
+    {
+      "id": "claude-opus-5-5",
+      "name": "Claude Opus 5.5",
+      "entry": {
+        "reasoning": {
+          "thinking": "required",
+          "dialect": "none"
+        },
+        "when_thinking_enabled": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          }
+        },
+        "max_tokens": 16000,
+        "context_window": 1000000,
+        "supports_vision": true
+      }
+    },
+    {
+      "id": "claude-sonnet-5-5",
+      "name": "Claude Sonnet 5.5",
+      "entry": {
+        "reasoning": {
+          "thinking": "required",
+          "dialect": "none"
+        },
+        "when_thinking_enabled": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          }
+        },
+        "max_tokens": 16000,
+        "context_window": 1000000,
+        "supports_vision": true
+      }
+    },
+    {
+      "id": "claude-haiku-5-5",
+      "name": "Claude Haiku 5.5",
+      "entry": {
+        "reasoning": {
+          "thinking": "optional",
+          "dialect": "none"
+        },
+        "when_thinking_enabled": {
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          }
+        },
+        "when_thinking_disabled": {
+          "thinking": {
+            "type": "disabled"
+          }
+        },
+        "max_tokens": 16000,
+        "context_window": 1000000,
+        "supports_vision": true
+      }
+    }
+  ],
+  "signs": {},
+  "same_as": {}
+}

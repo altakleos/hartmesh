@@ -127,11 +127,13 @@ export function AnswerFiles({
   activation,
   files,
   locked,
+  waitingForFiles,
   added,
 }: {
   activation: WorkActivationProps;
   files: ReturnType<typeof useAnswerFiles>;
   locked: boolean;
+  waitingForFiles: boolean;
   added: () => void;
 }) {
   const { locale, t } = useI18n();
@@ -140,6 +142,13 @@ export function AnswerFiles({
   const pages = assignmentPagesTranslations(locale);
   const labels = t.agentInstances.files;
   const branding = useBranding();
+  const atLimit = files.attachments.length >= 16;
+  const limit = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (!atLimit) return;
+    const frame = requestAnimationFrame(() => limit.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [atLimit]);
   const paused = copy.pausedFiles(instance.name, reader.isOwner);
   const reason =
     instance.status !== "active" ? (
@@ -167,7 +176,9 @@ export function AnswerFiles({
             const remove = (
               <Button
                 type="button"
-                disabled={locked}
+                disabled={
+                  locked && !(waitingForFiles && row?.status === "uploading")
+                }
                 variant="ghost"
                 className="shrink-0"
                 aria-label={pages.removeFile(name)}
@@ -224,7 +235,7 @@ export function AnswerFiles({
                       error={row.error}
                     />
                   )}
-                  {row.retryable && (
+                  {failed && row.retryable && (
                     <Button
                       type="button"
                       variant="outline"
@@ -241,7 +252,12 @@ export function AnswerFiles({
           })}
         </ul>
       )}
-      {!locked && files.attachments.length < 16 && (
+      {atLimit && (
+        <p ref={limit} tabIndex={-1} role="status">
+          {copy.fileLimit}
+        </p>
+      )}
+      {!locked && !atLimit && (
         <AssignmentFilePicker
           instance={instance}
           selected={files.sources}

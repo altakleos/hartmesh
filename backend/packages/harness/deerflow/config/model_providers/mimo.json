@@ -1,0 +1,55 @@
+{
+  "format": 1,
+  "id": "mimo",
+  "name": "MiMo",
+  "verified": null,
+  "use": "deerflow.models.patched_mimo:PatchedChatMiMo",
+  "address": "https://api.xiaomimimo.com/v1",
+  "address_field": "base_url",
+  "key_field": "api_key",
+  "entry": {},
+  "key": {
+    "settings": [
+      "MIMO_API_KEY"
+    ],
+    "starts_with": []
+  },
+  "list": {
+    "path": "/models",
+    "key_in": "bearer",
+    "ids": "data[].id"
+  },
+  "passes_on": false,
+  "models": [
+    {
+      "id": "mimo-v2.5-pro",
+      "name": "MiMo V2.5 Pro",
+      "entry": {
+        "max_tokens": 8192,
+        "supports_thinking": true,
+        "supports_vision": false,
+        "when_thinking_enabled": {
+          "extra_body": {
+            "thinking": {
+              "type": "enabled"
+            }
+          }
+        },
+        "when_thinking_disabled": {
+          "extra_body": {
+            "thinking": {
+              "type": "disabled"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "mimo-v2.6-pro",
+      "name": "MiMo V2.6 Pro",
+      "entry": {}
+    }
+  ],
+  "signs": {},
+  "same_as": {}
+}

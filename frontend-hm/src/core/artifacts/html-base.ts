@@ -1,6 +1,6 @@
 import { type DefaultTreeAdapterTypes, html, parse } from "parse5";
 
-type Element = DefaultTreeAdapterTypes.Element;
+type Edit = { startOffset: number; endOffset: number; replacement: string };
 
 function* reportElements(document: DefaultTreeAdapterTypes.Document) {
   const pending: DefaultTreeAdapterTypes.ChildNode[] = [
@@ -35,14 +35,11 @@ export function wrapHtmlSectionPreview(content: string, title: string) {
 function replaceReportHrefs(
   document: DefaultTreeAdapterTypes.Document,
   content: string,
-  base: Element,
-  address: string,
-  emptyBase: boolean,
+  base: Edit,
+  useLocalLinks: boolean,
 ) {
-  const changes = [
-    { ...base.sourceCodeLocation!.attrs!.href!, attribute: "href", address },
-  ];
-  if (emptyBase) {
+  const changes = [base];
+  if (useLocalLinks) {
     for (const element of reportElements(document)) {
       const svg = element.namespaceURI === html.NS.SVG;
       if (!svg && element.namespaceURI !== html.NS.HTML) continue;
@@ -65,8 +62,7 @@ function replaceReportHrefs(
       if (!location || !fragment.startsWith("#")) continue;
       changes.push({
         ...location,
-        attribute,
-        address: "about:srcdoc" + fragment,
+        replacement: `${attribute}="about:srcdoc${escapeAttribute(fragment)}"`,
       });
     }
   }
@@ -75,10 +71,7 @@ function replaceReportHrefs(
   for (const change of changes.sort((a, b) => a.startOffset - b.startOffset)) {
     // HTML parsing can reconstruct a misnested anchor from the same tag.
     if (change.startOffset < cursor) continue;
-    parts.push(
-      content.slice(cursor, change.startOffset),
-      `${change.attribute}="${escapeAttribute(change.address)}"`,
-    );
+    parts.push(content.slice(cursor, change.startOffset), change.replacement);
     cursor = change.endOffset;
   }
   parts.push(content.slice(cursor));
@@ -99,6 +92,7 @@ export function prepareHtmlPreviewBase(
   // Locate real start tags without constructing a browser DOM for untrusted
   // markup. Splice only original source ranges so CSP and integrity stay put.
   const document = parse(content, { sourceCodeLocationInfo: true });
+  let hasBase = false;
   let insertAt =
     document.childNodes.find((node) => node.nodeName === "#documentType")
       ?.sourceCodeLocation?.endOffset ?? 0;
@@ -125,6 +119,7 @@ export function prepareHtmlPreviewBase(
       insertAt = element.sourceCodeLocation!.endOffset;
     }
     if (element.tagName !== "base") continue;
+    hasBase = true;
     const href = element.attrs.find((item) => item.name === "href");
     if (!href) continue;
     // Leave valid absolute URLs, their original spelling and browser scheme
@@ -136,16 +131,21 @@ export function prepareHtmlPreviewBase(
     return replaceReportHrefs(
       document,
       content,
-      element,
-      resolved,
+      {
+        ...element.sourceCodeLocation!.attrs!.href!,
+        replacement: `href="${escapeAttribute(resolved)}"`,
+      },
       /^[\x00-\x20]*$/u.test(href.value),
     );
   }
 
-  // The first base with a target still controls navigation independently.
+  // A target-only base still owns navigation. Keep that report in its
+  // original frame and supply only the missing directory.
   const insertion = `<base href="${escapeAttribute(directory)}">`;
-  return {
-    content: content.slice(0, insertAt) + insertion + content.slice(insertAt),
-    localFragments: false,
-  };
+  return replaceReportHrefs(
+    document,
+    content,
+    { startOffset: insertAt, endOffset: insertAt, replacement: insertion },
+    !hasBase,
+  );
 }

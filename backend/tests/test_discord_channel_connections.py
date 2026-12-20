@@ -555,3 +555,21 @@ async def test_discord_stop_closes_and_restart_reopens_threadsafe_submission_int
     # A restarted channel must accept work again, or every message is dropped.
     assert channel._submit_threadsafe_coroutine(_probe(), loop, name="probe", msg_id=None) is True
     await channel._close_and_drain_threadsafe_futures()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("pattern", ["connect {} <@42>", "connect <@42> {}", "<@42> connect {}", "<@42>/connect {}", "<@!42>/connect {}"])
+async def test_discord_direct_binding_accepts_only_a_leading_mention(repo, pattern):
+    channel = DiscordChannel(bus=MessageBus(), config={"bot_token": "test", "connection_repo": repo})
+    channel._client = SimpleNamespace(user=SimpleNamespace(id=42, mention="<@42>"))
+    channel._running = True
+    channel._discord_module = _fake_discord_module()
+    channel._handle_admitted_message = AsyncMock()
+    channel._bind_connection_from_connect_code = AsyncMock(return_value=True)
+    channel._allowed_users = set()
+    msg = _discord_message(pattern.format("x" * 22))
+    msg.channel.type = SimpleNamespace(name="private")
+    msg.guild = None
+    await channel._on_message(msg)
+    assert channel._bind_connection_from_connect_code.await_count == int(pattern.startswith("<"))
+    assert channel._handle_admitted_message.await_count == int(not pattern.startswith("<"))

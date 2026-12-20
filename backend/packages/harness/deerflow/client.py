@@ -41,8 +41,10 @@ from deerflow.agents.lead_agent.prompt import apply_prompt_template, get_enabled
 from deerflow.agents.middlewares.tool_declarations import layer_one_outcome, narrow_declared_tools, verify_declared_tool_view
 from deerflow.agents.thread_state import get_thread_state_schema, normalize_middleware_state_schemas
 from deerflow.authz.principal import build_principal_from_context
+from deerflow.config import company_keys
 from deerflow.config.agents_config import AGENT_NAME_PATTERN, AgentConfig, load_agent_config
 from deerflow.config.app_config import get_app_config, reload_app_config
+from deerflow.config.company_keys import apply_company_keys
 from deerflow.config.extensions_config import (
     ExtensionsConfig,
     atomic_write_extensions_config,
@@ -444,6 +446,9 @@ class DeerFlowClient:
 
     def _ensure_agent_with_policy(self, config: RunnableConfig, *, context: Mapping[str, Any] | None = None):
         """Create (or recreate) the agent when config-dependent params change."""
+        # The company's keys as they are now: a key added, removed or asked
+        # first builds a new graph, whose model and fallbacks both see it.
+        self._app_config = apply_company_keys(self._app_config)
         cfg = dict(config.get("configurable", {}) or {})
         if context is not None:
             cfg.update(context)
@@ -512,6 +517,8 @@ class DeerFlowClient:
             authorization_identity,
             self._customer_management_actor_allowed(),
             self._private_skill_management_for_owner(effective_user_id),
+            # A name's entries change with the company's keys; the graph holds the ones it was built with.
+            company_keys.held(),
         )
 
         # Snapshot the key and graph together; another turn may replace the
@@ -596,6 +603,17 @@ class DeerFlowClient:
         )
         max_total_subagents = effective_total_subagents_per_run(cfg.get("max_total_subagents"), self._app_config)
 
+        # Same assembly-time fallback resolution as the Gateway lead agent.
+        from deerflow.models.fallbacks import resolve_model_fallbacks
+
+        model_fallbacks = resolve_model_fallbacks(
+            model_name,
+            app_config=self._app_config,
+            context=cfg,
+            thinking_enabled=thinking_enabled,
+            reasoning_effort=reasoning_effort,
+        )
+
         # attach_tracing=False because ``stream()`` injects tracing
         # callbacks at the graph invocation root so a single embedded run
         # produces one trace with correct session_id / user_id propagation.
@@ -659,6 +677,7 @@ class DeerFlowClient:
                 authorization_provider=_authz_provider,
                 skill_authorization=skill_authorization,
                 subagent_execution_capacity=subagent_execution_capacity,
+                model_fallbacks=model_fallbacks,
             ),
             outcome=layer_one,
             context=cfg,
@@ -1518,6 +1537,7 @@ class DeerFlowClient:
         token_usage_enabled = getattr(getattr(self._app_config, "token_usage", None), "enabled", False)
         if not isinstance(token_usage_enabled, bool):
             token_usage_enabled = False
+        self._app_config = apply_company_keys(self._app_config)
 
         return {
             "models": [
@@ -1530,7 +1550,7 @@ class DeerFlowClient:
                     "supports_reasoning_effort": getattr(model, "supports_reasoning_effort", False),
                     "reasoning": reasoning_capabilities_payload(resolve_reasoning_contract(model)),
                 }
-                for model in self._app_config.models
+                for model in self._app_config.rows()
             ],
             "token_usage": {"enabled": token_usage_enabled},
         }
@@ -1614,7 +1634,8 @@ class DeerFlowClient:
             Model info dict matching the Gateway API ``ModelResponse``
             schema, or None if not found.
         """
-        model = self._app_config.get_model_config(name)
+        self._app_config = apply_company_keys(self._app_config)
+        model = self._app_config.get_row_config(name)
         if model is None:
             return None
         return {

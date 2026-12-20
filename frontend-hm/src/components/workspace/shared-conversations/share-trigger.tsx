@@ -153,6 +153,10 @@ export function ConversationShareDialog({
     try {
       await removeSnapshot(publication, signal);
       if (signal.aborted) return;
+      toast.dismiss("shared-copy-" + publication);
+      lifetime.toasts.delete("shared-copy-" + publication);
+      if (lifetime.sharedCopyByThread.get(thread) === publication)
+        lifetime.sharedCopyByThread.delete(thread);
       recordPublication(null);
       close();
     } catch (error) {
@@ -176,12 +180,27 @@ export function ConversationShareDialog({
     try {
       const result = await publishSnapshot(thread, data.snapshot, signal);
       if (signal.aborted) return;
+      // Keep one current receipt for this conversation. A partial replacement
+      // reports the retained copy itself. A later success retires that warning
+      // even if the server names only one of several superseded copies.
+      const previous = lifetime.sharedCopyByThread.get(thread);
+      if (previous && previous !== result.publication_id) {
+        const old = "shared-copy-" + previous;
+        toast.dismiss(old);
+        lifetime.toasts.delete(old);
+      }
+      lifetime.sharedCopyByThread.set(thread, result.publication_id);
       recordPublication(result.publication_id);
       close();
       void refresh();
       const receipt = result.undo_receipt;
       const undo = async () => {
-        if (!receipt || !lifetime.active) return;
+        if (
+          !receipt ||
+          !lifetime.active ||
+          !lifetime.toasts.has("shared-copy-" + result.publication_id)
+        )
+          return;
         try {
           await undoSnapshot(
             result.publication_id,
@@ -200,6 +219,7 @@ export function ConversationShareDialog({
       if (result.earlier_copy_kept) {
         lifetime.toasts.add(
           toast.success(w.earlierCopyKept, {
+            id: "shared-copy-" + result.publication_id,
             duration: Infinity,
             action: {
               label: w.openSharedConversations,
@@ -214,6 +234,7 @@ export function ConversationShareDialog({
           toast.success(
             result.already_shared ? w.already : t.chatHeader.shared,
             {
+              id: "shared-copy-" + result.publication_id,
               duration: Infinity,
               action:
                 !replaces &&
@@ -263,7 +284,7 @@ export function ConversationShareDialog({
             <DialogDescription>{data?.title ?? w.untitled}</DialogDescription>
           </DialogHeader>
           {failure && <p role="alert">{failure}</p>}
-          <DialogFooter className="grid grid-cols-2 md:flex">
+          <DialogFooter className="grid grid-cols-1 md:flex">
             <Button variant="outline" disabled={pending} onClick={close}>
               {w.cancel}
             </Button>
@@ -332,7 +353,7 @@ export function ConversationShareDialog({
               <ul>
                 {data.files.map((f) => (
                   <li key={f.path}>
-                    {f.path} ·{" "}
+                    {f.path.split("/").at(-1)} ·{" "}
                     {displayFileSize(f.size, w.locale, t.files.smallSize)}
                     {f.also_named?.length ? (
                       <span className="block text-sm">

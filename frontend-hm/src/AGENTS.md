@@ -1,23 +1,22 @@
 ### Data Flow
 
-Localize chat stream 5xx retry guidance with its status. Preserve agent and
-storage refusals and captured drafts. Never log raw response bodies. The owning
-admission catch or SDK callback reports a generic send failure once. Keep the
-pending-attempt and view fences and the upload notice owner.
+Localize stream 5xx retries with status. Preserve agent and storage refusals,
+drafts, pending/view fences and upload notice ownership. Only admission or
+the SDK callback reports a generic send error, once. Never log raw bodies.
 
-Keep API, stream clients and assets in `frontend-hm/src/`, independent of the
-upstream `frontend/` snapshot. Shared fixtures in `contracts/` remain the
-cross-language contract.
+Keep clients and assets here independent of upstream. Share contract fixtures
+in `contracts/`. Channels uses server order, user-scoped tab receipts and
+separate admin actions. Recheck both lists after ambiguous removals.
 
-`selectStorageState` fails closed on missing/malformed/current failed discovery.
-`selectTelegram` does too: a Telegram control that cannot work stays shown with its
-sentence, and a bot token is never kept in state after its request.
+Fail closed on missing, malformed or failed storage and Telegram discovery.
+Explain unavailable Telegram actions. Clear bot tokens after each request.
 Map scheduled-task refusals through the tested locale table. Show server detail
 for designated cases or fallback. The editor shares these messages and the
 workspace navigation guard. Preview custom expressions on the server. Preserve
 interval schedules and omit chat-defined limits on unrelated edits.
 Use message `deerflow_scheduled_origin` for cards and thread `deerflow_origin`
 for menus. Filter scheduled launches only in Recent chats.
+Warm chat options with the list. Handle import failure at the opener.
 
 File refusals prefer `code`, then `reason`. A nested 503 keeps its readiness
 reason. Keep localized readiness/support and account retirement;
@@ -243,26 +242,26 @@ another person's message. Branching, adding people and leaving follow the conver
 A line about an added person is placed by time and is no message.
 
 Publish unfinished pages together and retain expanded Done rows on refresh.
-Work routes select list, detail, form or history. Anyone with access can delegate,
-start or resume. Only owners edit, answer and review exact statements. Owner or
-requester can stop. Keep existing file references, pick library files by name,
-strip projection metadata and confirm replacement of unavailable references.
-Work and Attention open exact paths through their own area routes. Link chats
-only with `conversation_readable`. Retire actions on account or permission changes.
-Preserve draft and review revisions across polls. Retry uncertain operations
-with identical IDs and bodies. Changes to brief policy require adoption.
-Date confirmations only from `brief_changed_at`.
+Work routes select list, detail, form or history. All readers may delegate, start
+or resume. Only owners edit, answer and review exact statements. Owner or requester
+can stop. Keep file references, strip projection metadata, pick library files by
+name and confirm unavailable replacements. Work and Attention use their own area
+routes for exact paths. Link only readable chats (`conversation_readable`).
+Retire actions on account or permission changes. Preserve draft and review
+revisions across polls. Retry uncertain operations with identical IDs and bodies.
+Brief policy changes require adoption. Date confirmations only from `brief_changed_at`.
 
-Device files in answers use the library transfer queue. Wait for confirmed paths
-before submission. Removing a chip leaves the file in place. Never persist chips.
-Questions and replies survive execution holds. Store only draft text and question ID
-per tab, account and assignment. Reset choice and warn on replacement. Decisions
-and acceptance name all response IDs. Only explicit combined actions start after
-save confirmation. Activation checks access and run/agent ceilings and names no
-chat. Recovery preserves chat binding. Never replace unresolved attempts or stop a
-replacement on retry. Bind Stop to attempt and revisions. Keep candidate reports
-separate from submitted outcomes. Under Advanced, only owners recover stopping
-or uncertain attempts with exact completed containment receipts.
+Queue answer uploads through the library and await confirmed paths. Never persist
+chips or delete files on removal. Keep forms editable on read errors. On question
+replacement, warn, reset choice and await the new question before saving. Preserve
+questions and replies during holds. Store only draft text and question ID per tab,
+account and assignment. Decisions and acceptance cite all response IDs. Start only
+on explicit combined actions after save confirmation. Activation checks access
+and run/agent limits without naming a chat. Recovery keeps chat binding. Never
+replace unresolved attempts. Bind Stop and retries to the same attempt and
+revisions. Distinguish candidate and submitted reports. Advanced recovery of
+stopping or uncertain attempts requires the owner and exact completed containment
+receipts.
 
 `area-files.tsx` shows one conversation's, one assignment's or the earlier files;
 `library-files.tsx` the library. Each shows only the unfinished changes of its own place.

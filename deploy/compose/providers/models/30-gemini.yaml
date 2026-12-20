@@ -3,13 +3,16 @@
 # contract cannot supply and is omitted).
 env: GEMINI_API_KEY
 models:
-  - name: gemini-2.5-pro
-    display_name: Gemini 2.5 Pro
+  - name: gemini-3.8-flash
+    model_provider: gemini
+    display_name: Gemini 3.8 Flash
     use: langchain_google_genai:ChatGoogleGenerativeAI
-    model: gemini-2.5-pro
-    gemini_api_key: $GEMINI_API_KEY
+    model: gemini-3.8-flash
+    api_key: $GEMINI_API_KEY
     timeout: 600.0
     max_retries: 2
-    max_tokens: 8192
+    reasoning:
+      thinking: required
+      dialect: none
     context_window: 1048576
     supports_vision: true

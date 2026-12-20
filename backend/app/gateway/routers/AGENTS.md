@@ -274,13 +274,13 @@ Unauthenticated auth routes (`/register`, `/setup-status`, `/providers`,
 `get_app_config()` through `asyncio.to_thread`: each read stats and hashes the
 config files. Coverage: `tests/blocking_io/test_auth_router_config_reads.py`.
 
-`product.py` exposes public product/provider snapshots through the exact auth
-allowlisted `/api/v1/auth/product-identity`; legacy `/product` retains `{name}`.
+`product.py` exposes public product data at `/api/v1/auth/product-identity`
+with `provider: null`. Legacy `/product` retains `{name}`.
 Only explicitly public sanitized payload fields/assets are projected. Protected
 tenant branding routes keep their existing authorization.
 
-Authenticated `/api/features` includes tenant branding with private no-store
-headers. The live tenant logo keeps its own private five-minute cache. Both
+`/api/features` sends provider and About to administrators only. Responses
+are private, no-store. The live tenant logo keeps its own private five-minute cache. Both
 resolve the configured bundle through the shared off-loop reader.
 
 Managed-model `/discover` and `/import` require administrator access before

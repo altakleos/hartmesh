@@ -34,8 +34,8 @@ logout and restores the complete old tree on any switch failure.
 
 ### DDG image search
 
-Offload config/DDGS together. Only returned empties mean `No images found`;
-the SDK sentinel can hide timeouts. See `tests/test_image_search_errors.py`.
+Offload config/DDGS together. Nothing found is an empty `results` list, never
+`error`; the SDK sentinel can hide timeouts. See `tests/test_image_search_errors.py`.
 
 ### Browser Automation
 

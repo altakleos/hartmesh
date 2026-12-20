@@ -95,6 +95,7 @@ function useDialogHistory(
   onClose: ((open: boolean) => void) | undefined,
   standalone = false,
   enabled = true,
+  lockBack = false,
 ) {
   const provided = useContext(DialogHistory);
   const context = enabled
@@ -103,9 +104,11 @@ function useDialogHistory(
   const layer = useId();
   const activation = useRef(0);
   const close = useRef(onClose);
+  const locked = useRef(lockBack);
   useLayoutEffect(() => {
     close.current = onClose;
-  }, [onClose]);
+    locked.current = lockBack;
+  }, [onClose, lockBack]);
   useLayoutEffect(() => {
     if (!context || !open) return;
     const sequence = ++activation.current;
@@ -116,6 +119,12 @@ function useDialogHistory(
       if (context.contains(layer)) return;
       // A child layer can sit above this one. Its own listener should close
       // only that child when the address returns here.
+      // A pending write keeps its question open. Replace the consumed
+      // history step so a second Back cannot leave the page either.
+      if (locked.current && window.location.href === address) {
+        context.open(layer);
+        return;
+      }
       popped = true;
       close.current?.(false);
     };
@@ -143,12 +152,14 @@ export function useDialogOpen({
   onOpenChange,
   standaloneHistory,
   historyEntry,
+  lockBack,
 }: {
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
   standaloneHistory?: boolean;
   historyEntry?: boolean;
+  lockBack?: boolean;
 }) {
   const [localOpen, setLocalOpen] = useState(defaultOpen ?? false);
   const visible = open ?? localOpen;
@@ -156,6 +167,6 @@ export function useDialogOpen({
     if (open === undefined) setLocalOpen(next);
     onOpenChange?.(next);
   };
-  useDialogHistory(visible, change, standaloneHistory, historyEntry);
+  useDialogHistory(visible, change, standaloneHistory, historyEntry, lockBack);
   return { open: visible, onOpenChange: change };
 }

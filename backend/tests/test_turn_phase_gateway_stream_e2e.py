@@ -861,23 +861,26 @@ def _released_nginx(gateway: _Gateway, tmp_path: Path) -> Iterator[str]:
         if not published or not published[0].startswith("127.0.0.1:"):
             pytest.skip(f"released nginx was not published on loopback ({published}): the released nginx stream path stays untested here")
         base = f"http://{published[0]}"
-        # Ready means the whole path answers, not just nginx. The released
-        # config resolves the ``gateway`` alias at request time through
-        # Docker's DNS, so until the relay container is up the proxy answers
-        # 502 -- an answer, which is why accepting any status here let a
-        # not-yet-ready path through and failed the first request instead.
+        # A GET with the numeric loopback Host gets a 301 from nginx even
+        # before Docker DNS can resolve the relay. Use the canonical Host
+        # over the same published IPv4 socket and require the Gateway itself.
         deadline = time.monotonic() + 30
         status: int | None = None
         while True:
             try:
-                status = httpx.get(f"{base}/api/langgraph/threads", timeout=2.0).status_code
+                response = httpx.get(f"{base}/health", headers={"Host": "localhost"}, timeout=2.0)
+                status = response.status_code
                 if status < 500:
+                    assert status == 200, f"expected a response from the Gateway health endpoint, got {status}"
+                    assert response.json()["service"] == "deer-flow-gateway"
                     break
             except httpx.HTTPError:
-                status = None
+                pass
             if time.monotonic() > deadline:
                 logs = _docker("logs", nginx_name, timeout=30)
-                pytest.skip(f"released nginx did not reach the Gateway on {base} (last status {status}, {logs.stderr[-300:]!r}): the released nginx stream path stays untested here")
+                if status is not None:
+                    pytest.fail(f"released nginx answered but could not reach the Gateway (last status {status}, {logs.stderr[-300:]!r})")
+                pytest.skip(f"released nginx did not answer on {base} ({logs.stderr[-300:]!r}): the released nginx stream path stays untested here")
             time.sleep(0.2)
         yield base
     finally:

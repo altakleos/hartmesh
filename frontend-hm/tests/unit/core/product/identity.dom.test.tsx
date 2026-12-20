@@ -19,6 +19,10 @@ const session = rs.hoisted(() => ({
 rs.mock("@/core/auth/AuthProvider", () => ({ useAuth: () => session }));
 const aboutState = rs.hoisted(() => ({
   answered: true,
+  provider: {
+    display_name: "Tenant Provider",
+    support_url: "https://tenant.example.test",
+  } as { display_name: string; support_url: string | null } | null,
   error: false,
   markdown: undefined as string | undefined,
 }));
@@ -35,10 +39,7 @@ rs.mock("@tanstack/react-query", () => ({
           branding: {
             company_name: "Private Tenant",
             has_logo: true,
-            provider: {
-              display_name: "Tenant Provider",
-              support_url: "https://tenant.example.test",
-            },
+            provider: aboutState.provider ?? undefined,
           },
         })
       : undefined,
@@ -77,6 +78,12 @@ import {
 import { ProviderIdentity } from "@/core/product/provider-presentation";
 import { APP_VERSION } from "@/version";
 
+function providerAnswer(number: string) {
+  aboutState.provider = {
+    display_name: `Example Provider ${number}`,
+    support_url: `https://support.example.test/${number}`,
+  };
+}
 const png = "data:image/png;base64,iVBORw0KGgo=";
 function profile(number: string): ProductIdentity {
   return {
@@ -113,6 +120,10 @@ afterEach(() => {
   route.pathname = "/workspace";
   session.connectionStatus = "online";
   session.user = { id: "account", system_role: "admin" };
+  aboutState.provider = {
+    display_name: "Tenant Provider",
+    support_url: "https://tenant.example.test",
+  };
   document.title = "";
   aboutState.answered = true;
   aboutState.error = false;
@@ -169,6 +180,7 @@ test("the layout error presents generic recovery without an identity context", (
 });
 
 test("provider attribution uses the selected locale", async () => {
+  providerAnswer("One");
   await act(async () => {
     render(
       <RuntimeProductProvider snapshot={profile("One")} initialLocale="zh-CN">
@@ -181,6 +193,7 @@ test("provider attribution uses the selected locale", async () => {
 });
 
 test("default identity does not supply public provider attribution", () => {
+  aboutState.provider = null;
   render(
     <RuntimeProductProvider snapshot={DEFAULT_IDENTITY} initialLocale="en-US">
       <ProviderIdentity />
@@ -190,6 +203,7 @@ test("default identity does not supply public provider attribution", () => {
 });
 
 test.each(["One", "Two"])("complete public identity for %s", (number) => {
+  providerAnswer(number);
   const data = profile(number);
   expect(parseProductIdentity(data)).toEqual(data);
   render(
@@ -228,6 +242,7 @@ test("tenant cannot replace configured shell or product information", () => {
 test.each([DEFAULT_IDENTITY, profile("One")])(
   "operator Markdown appears above the version for an administrator with $mode identity",
   (identity) => {
+    if (identity.mode === "configured") providerAnswer("One");
     aboutState.markdown = [
       "# Example Suite",
       "",
@@ -274,6 +289,7 @@ test.each([DEFAULT_IDENTITY, profile("One")])(
 );
 
 test("the built-in About waits for an answer before displaying default content", () => {
+  providerAnswer("One");
   aboutState.answered = false;
   const panel = (
     <RuntimeProductProvider snapshot={profile("One")} initialLocale="en-US">
@@ -313,6 +329,7 @@ test("an unavailable features response does not reveal the default About panel",
 });
 
 test("an explicitly empty About adds no provider Markdown", () => {
+  providerAnswer("One");
   aboutState.markdown = "";
   render(
     <RuntimeProductProvider snapshot={profile("One")} initialLocale="en-US">
@@ -343,6 +360,7 @@ test("fresh unavailable page has no invented identity or children", () => {
 });
 
 test("established page retains the complete identity when reader becomes unavailable", () => {
+  providerAnswer("Two");
   const { rerender } = render(
     <RuntimeProductProvider snapshot={profile("Two")} initialLocale="en-US">
       <Surface />
@@ -366,7 +384,7 @@ test("unknown, incomplete and mixed identities reject; default remains supported
   for (const bad of [
     { ...profile("One"), secret: "x" },
     { ...profile("One"), name: "Other" },
-    { ...profile("One"), provider: null },
+    { ...profile("One"), provider: { name: "Incomplete" } },
   ])
     expect(parseProductIdentity(bad)).toBeNull();
 });
@@ -394,6 +412,7 @@ test("unconfigured mode preserves legacy Unicode names without relaxing configur
 });
 
 test("the connection notice uses the provider and product's translated identity", () => {
+  providerAnswer("One");
   session.connectionStatus = "unreachable";
   render(
     <RuntimeProductProvider snapshot={profile("One")} initialLocale="zh-CN">
@@ -413,6 +432,7 @@ test("the connection notice uses the provider and product's translated identity"
 });
 
 test("connection status has no provider link in a default installation", () => {
+  aboutState.provider = null;
   session.connectionStatus = "unreachable";
   const tree = (
     <RuntimeProductProvider snapshot={DEFAULT_IDENTITY} initialLocale="en-US">
@@ -432,3 +452,95 @@ test("connection status has no provider link in a default installation", () => {
   );
   expect(screen.getByRole("status").textContent).toBe("Connected again.");
 });
+
+test("configured identity can contain the product alone", () => {
+  const body = { ...profile("One"), provider: null };
+  expect(parseProductIdentity(body)).toEqual(body);
+});
+
+test("only current administrator features supply support, even on a page from an older server", () => {
+  const tree = () => (
+    <RuntimeProductProvider snapshot={profile("One")} initialLocale="en-US">
+      <ProviderIdentity />
+    </RuntimeProductProvider>
+  );
+  aboutState.answered = false;
+  aboutState.error = true;
+  const { rerender } = render(tree());
+  expect(screen.queryByRole("link")).toBeNull();
+  aboutState.answered = true;
+  aboutState.error = false;
+  rerender(tree());
+  const link = screen.getByRole("link", { name: "Tenant Provider support" });
+  expect(link.querySelector("img")).toBeNull();
+  expect(link.getAttribute("href")).toBe("https://tenant.example.test/");
+  aboutState.error = true;
+  rerender(tree());
+  expect(screen.getByRole("link")).toBe(link);
+  session.user = { id: "account", system_role: "user" };
+  rerender(tree());
+  expect(screen.queryByRole("link")).toBeNull();
+  expect(screen.queryByText(/Tenant Provider|Example Provider/)).toBeNull();
+});
+
+test("a support name without a URL is plain text without a logo", () => {
+  aboutState.provider = { display_name: "Local Service", support_url: null };
+  render(
+    <RuntimeProductProvider snapshot={DEFAULT_IDENTITY} initialLocale="en-US">
+      <ProviderIdentity />
+    </RuntimeProductProvider>,
+  );
+  expect(screen.getByText("Service and support: Local Service")).toBeTruthy();
+  expect(screen.queryByRole("link")).toBeNull();
+  expect(document.querySelector("img")).toBeNull();
+});
+
+test.each([
+  [png, png, null],
+  [null, null, png],
+  [png, null, png],
+  [null, null, null],
+])(
+  "installed pictures are independent (%s, %s, %s)",
+  (logo, alternate, icon) => {
+    const name = "Team\u200dDesk";
+    const data = {
+      schema_version: 1,
+      mode: "pack",
+      name,
+      product: { name, logo, logo_on_dark: alternate, browser_icon: icon },
+      provider: null,
+    };
+    const snapshot = parseProductIdentity(data);
+    expect(snapshot).toEqual(data);
+    const view = render(
+      <RuntimeProductProvider snapshot={snapshot} initialLocale="en-US">
+        <ProductLogo />
+        <WorkspaceHeader />
+      </RuntimeProductProvider>,
+    );
+    for (const ground of ["panel", "page"]) {
+      const images = view.container.querySelectorAll(
+        `img[data-brand="${ground}"]`,
+      );
+      expect(images.length).toBe(alternate ? 2 : logo ? 1 : 0);
+      if (logo)
+        expect(images[0]?.getAttribute("data-variant")).toBe(
+          alternate ? "normal" : "single",
+        );
+    }
+    expect(
+      parseProductIdentity({ ...data, provider: profile("One").provider }),
+    ).toBeNull();
+    for (const invalid of ["\u0085", "\u2028", "\ud800"]) {
+      const bad = "x" + invalid + "y";
+      expect(
+        parseProductIdentity({
+          ...data,
+          name: bad,
+          product: { ...data.product, name: bad },
+        }),
+      ).toBeNull();
+    }
+  },
+);

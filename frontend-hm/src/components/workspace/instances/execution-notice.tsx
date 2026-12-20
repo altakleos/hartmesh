@@ -54,7 +54,6 @@ export function FileRefusalHelp({
   const { t } = useI18n();
   const { providerLabel } = providerForReader(
     administrator ? "admin" : undefined,
-    null,
     t.agentInstances.providerFallback,
     { providerName: provider ?? null, supportURL: supportURL ?? null },
   );
@@ -121,7 +120,6 @@ export function ExecutionNotice({
   const { t } = useI18n();
   const { providerLabel: name } = providerForReader(
     administrator ? "admin" : undefined,
-    null,
     t.agentInstances.providerFallback,
     { providerName: provider ?? null, supportURL: supportURL ?? null },
   );

@@ -32,7 +32,8 @@ export function ScheduledMessage({ origin }: { origin: ScheduledOrigin }) {
     .find((row) => row.id === origin.task_run_id);
   const why =
     run && ["failed", "interrupted", "skipped"].includes(run.status)
-      ? explainFailure(run.error, overview, t.pages.appName, undefined).sentence
+      ? explainFailure(run.error, overview, t.pages.appName, undefined, locale)
+          .sentence
       : "";
   return (
     <div

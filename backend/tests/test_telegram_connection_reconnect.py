@@ -9,7 +9,7 @@ import pytest
 from _config_singleton_guard import restore_config_singletons as restore_config_singletons
 from _run_output_capture_test_support import capture_environment as capture_environment
 from _run_output_capture_test_support import output_store as output_store
-from _telegram_compose_turn_support import chat_completions_stream, install_provider_wire, render_compose_config
+from _telegram_compose_turn_support import CHAT_COMPLETIONS_KEYS, chat_completions_stream, install_provider_wire, render_compose_config
 from _telegram_work_worker_support import WorkerProviderWire, installed_worker, propose
 from sqlalchemy import select
 from test_service_connection_runtime import installation as installation
@@ -24,7 +24,7 @@ from deerflow.persistence.service_connections.model import ServiceConnectionRow
 
 @pytest.mark.asyncio
 async def test_telegram_delivers_the_web_reconnect_instructions_after_a_company_token_is_withdrawn(capture_environment, installation, monkeypatch, tmp_path):
-    await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={"OPENAI_API_KEY": "sk-synthetic", "HARTMESH_AGENT_CONNECTIONS": "on"}, tweak=lambda config: config.setdefault("agent_connections", {"enabled": True}))
+    await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={**CHAT_COMPLETIONS_KEYS, "HARTMESH_AGENT_CONNECTIONS": "on"}, tweak=lambda config: config.setdefault("agent_connections", {"enabled": True}))
     (tmp_path / "extensions_config.json").write_text('{"mcpServers":{}}', encoding="utf-8")
     monkeypatch.setattr(personal_network, "httpx", SimpleNamespace(**vars(httpx)))
     company = installation("sample-mail")

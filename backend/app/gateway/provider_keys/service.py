@@ -29,8 +29,8 @@ provider with **no** key: never the environment's, which is the key the
 company believes it replaced.
 
 The operator model file (``HARTMESH_MODELS_FILE``) makes the deployer the
-curator of the tenant's models: writes are refused, and nothing stored is
-applied while it is set.
+curator of the tenant's models: writes are refused. Legacy files ignore stored keys.
+Versioned files resolve the same saved settings as the shared list.
 """
 
 from __future__ import annotations
@@ -107,6 +107,7 @@ class ProviderKeyService:
         reload: Callable[[], None] = _default_reload,
         probe: Callable[[Mapping[str, Any], str], Awaitable[ProbeOutcome]] = probe_model,
     ) -> None:
+        self._layered = False
         self._renderer = renderer
         self._repository = repository
         self._environ = environ
@@ -185,7 +186,7 @@ class ProviderKeyService:
         }
 
     def _applying(self) -> bool:
-        return self._renderer.operator_models_file(self._environ) is None
+        return self._layered or self._renderer.operator_models_file(self._environ) is None
 
     async def status(self) -> dict[str, Any]:
         """Every catalog provider's key source; never a key."""
@@ -226,6 +227,13 @@ class ProviderKeyService:
         return {"provider": provider.id, "kind": provider.kind, "result": outcome.result, "reason": outcome.reason, "model": entry.get("name")}
 
     # ── applying ───────────────────────────────────────────────────────────
+
+    def read_settings(self, ciphertexts: Mapping[str, str]) -> dict[str, str | None]:
+        """Resolve the startup values for inspection without installing or rewrapping keys."""
+        return self._effective(self._read_settings(ciphertexts))
+
+    def _read_settings(self, ciphertexts: Mapping[str, str]) -> dict[str, _Reading]:
+        return {name: self._read(name, ciphertext) for name, ciphertext in ciphertexts.items() if name in self._seed}
 
     def _effective(self, readings: Mapping[str, _Reading]) -> dict[str, str | None]:
         """Each catalog variable's value: the stored key, nothing for an unreadable one, else the seed."""
@@ -296,6 +304,7 @@ class ProviderKeyService:
     async def start(self) -> bool:
         """Apply what is stored, before anything is built from the config; True when anything was applied."""
         async with self._lock:
+            self._layered = await asyncio.to_thread(self._renderer.pin_model_inputs, self._environ)
             stored = await self._repository.stored()
             if not self._applying():
                 if stored:
@@ -306,8 +315,7 @@ class ProviderKeyService:
                     )
                 self._discard_effective()
                 return False
-            known = {provider.variable for provider in self._renderer.providers}
-            readings = {variable: self._read(variable, row.ciphertext) for variable, row in stored.items() if variable in known}
+            readings = self._read_settings({variable: row.ciphertext for variable, row in stored.items()})
             if not readings:
                 self._discard_effective()
                 return False

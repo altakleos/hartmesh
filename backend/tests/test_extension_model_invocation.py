@@ -35,7 +35,7 @@ def host(monkeypatch):
     model = SimpleNamespace(ainvoke=AsyncMock(return_value=AIMessage(content='{"label":"positive"}', usage_metadata={"input_tokens": 8, "output_tokens": 4, "total_tokens": 12})))
     factory = Mock(return_value=model)
     monkeypatch.setattr(model_invocation, "create_chat_model", factory)
-    config = SimpleNamespace(get_model_config=lambda name: object() if name == "host-model" else None)
+    config = SimpleNamespace(get_row_config=lambda name: object() if name == "host-model" else None)
 
     async def start(grants, *, services_per_install=1, service_type=Service):
         services = []

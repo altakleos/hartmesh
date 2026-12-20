@@ -28,7 +28,7 @@ def test_report_lists_removals_endpoint_and_key_name_changes(tmp_path, capsys):
     notes = tmp_path / "changes.md"
     notes.write_text("Remove sample-notes.\n", encoding="utf-8")
 
-    assert main([str(candidate), "--previous", str(previous), "--notes", str(notes)]) == 0
+    assert main([str(candidate), "--name-today", "Example Assist", "--previous", str(previous), "--notes", str(notes)]) == 0
     report = capsys.readouterr().out
     assert "removed: sample-notes" in report
     assert "sample-mail: mcp_url" in report
@@ -38,7 +38,7 @@ def test_report_lists_removals_endpoint_and_key_name_changes(tmp_path, capsys):
     assert "sample-mail" in report and "2026-01-01" in report
 
     notes.write_text("The pack was updated.\n", encoding="utf-8")
-    assert main([str(candidate), "--previous", str(previous), "--notes", str(notes)]) == 1
+    assert main([str(candidate), "--name-today", "Example Assist", "--previous", str(previous), "--notes", str(notes)]) == 1
     assert "sample-notes" in capsys.readouterr().err
 
 
@@ -50,7 +50,7 @@ def test_report_accepts_an_explicit_earlier_format(tmp_path, capsys):
     value.pop("display")
     value["icon"] = "mail"
     legacy.write_text(json.dumps({"version": 1, "services": [value]}), encoding="utf-8")
-    assert main([str(EXAMPLE), "--previous", str(legacy)]) == 0
+    assert main([str(EXAMPLE), "--name-today", "Example Assist", "--previous", str(legacy)]) == 0
     assert "removed:" not in capsys.readouterr().out
 
 

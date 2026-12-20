@@ -34,8 +34,35 @@ export function useSubmission(
   const [failure, setFailure] = useState("");
   const [stale, setStale] = useState(false);
   const [legacyAnswered, setLegacyAnswered] = useState<string>();
+  const [changeRequest, setChangeRequest] = useState<{
+    work: string;
+    revision: number;
+    note: string;
+  }>();
+  const [missedStart, setMissedStart] = useState<{
+    question: string;
+    attempt?: string;
+  }>();
   const [combined, setCombined] = useState<Act>();
   const [target, focus] = useState("");
+  const previous = useRef(request);
+  const savedHere = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    const last = previous.current;
+    previous.current = request;
+    if (
+      last?.state === "pending" &&
+      last.id === request?.id &&
+      request.state === "answered" &&
+      reader.isOwner &&
+      savedHere.current !== request.id
+    ) {
+      setStale(true);
+      // Move focus only when removing the form left it stranded.
+      if (document.activeElement === document.body)
+        focus("[data-stale-assignment]");
+    }
+  }, [request, reader.isOwner]);
   useLayoutEffect(() => {
     if (!target || sending) return;
     const node = document.querySelector<HTMLElement>(target);
@@ -50,6 +77,7 @@ export function useSubmission(
     hold(true);
     const signal = capture();
     setSending(action);
+    setMissedStart(undefined);
     setFailure("");
     setStale(false);
     const key = [...queryKey, "record", record.id];
@@ -60,12 +88,22 @@ export function useSubmission(
         const updated = await respond(action.id, action.reply, signal);
         if (signal.aborted) return;
         saved = true;
+        if (action.act === "answer") savedHere.current = action.id;
         clear();
         client.setQueryData(
           [...queryKey, "assignment-question", action.id],
           updated,
         );
-        current = await api.getWork(record.instance_id, record.id, signal);
+        try {
+          current = await api.getWork(record.instance_id, record.id, signal);
+        } catch (error) {
+          if (!signal.aborted && action.resume && action.act === "answer")
+            setMissedStart({
+              question: action.id,
+              attempt: record.attempt?.id,
+            });
+          throw error;
+        }
       } else {
         current = await api.commandWork(
           record.instance_id,
@@ -76,6 +114,12 @@ export function useSubmission(
         if (signal.aborted) return;
         saved = true;
         clear();
+        if (action.act === "changes" && action.command.note)
+          setChangeRequest({
+            work: current.id,
+            revision: current.revision,
+            note: action.command.note,
+          });
         if (action.act === "answer") setLegacyAnswered(record.blocker?.id);
       }
       if (signal.aborted) return;
@@ -86,7 +130,7 @@ export function useSubmission(
       }
       if (signal.aborted) return;
       void client.invalidateQueries({ queryKey: ["attention"] });
-      await client.invalidateQueries({ queryKey });
+      void client.invalidateQueries({ queryKey });
       focus("[data-assignment-status]");
     } catch (error) {
       if (signal.aborted) return;
@@ -160,6 +204,16 @@ export function useSubmission(
     retry,
     submit,
     combined,
+    missedStart:
+      !!missedStart &&
+      request?.id === missedStart.question &&
+      record.attempt?.id === missedStart.attempt,
+    changeNote:
+      changeRequest?.work === record.id &&
+      changeRequest.revision === record.revision
+        ? changeRequest.note
+        : undefined,
+    answeredHere: !!request && savedHere.current === request.id,
     legacyAnswered,
     failure,
     stale: stale ? pages.stale : null,

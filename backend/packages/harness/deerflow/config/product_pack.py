@@ -7,3 +7,4 @@ class ProductPackConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     path: str | None = None
+    channel_verification: bool = False

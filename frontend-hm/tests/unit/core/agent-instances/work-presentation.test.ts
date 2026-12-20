@@ -269,6 +269,7 @@ test("projects state page facts without using update times as event dates", () =
   expect(
     state({
       status: "blocked",
+      attempt: { ...attempt, status: "succeeded" },
       question: {
         purpose: "information",
         asked_at: base.created_at,
@@ -276,4 +277,15 @@ test("projects state page facts without using update times as event dates", () =
       },
     }),
   ).toEqual(["answered", when]);
+  expect(
+    state({
+      status: "blocked",
+      attempt: { ...attempt, status: "running", started_at: when },
+      question: {
+        purpose: "information",
+        asked_at: base.created_at,
+        answered_at: when,
+      },
+    }),
+  ).toEqual(["working", when]);
 });

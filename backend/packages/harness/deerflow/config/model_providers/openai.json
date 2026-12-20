@@ -1,0 +1,289 @@
+{
+  "format": 1,
+  "id": "openai",
+  "name": "OpenAI",
+  "verified": null,
+  "use": "langchain_openai:ChatOpenAI",
+  "address": "https://api.openai.com/v1",
+  "address_field": "base_url",
+  "key_field": "api_key",
+  "entry": {
+    "reasoning": {
+      "thinking": "unsupported",
+      "dialect": "none"
+    }
+  },
+  "key": {
+    "settings": [
+      "OPENAI_API_KEY"
+    ],
+    "starts_with": []
+  },
+  "list": {
+    "path": "/models",
+    "key_in": "bearer",
+    "ids": "data[].id"
+  },
+  "passes_on": false,
+  "models": [
+    {
+      "id": "gpt-4.1",
+      "name": "gpt-4.1",
+      "entry": {
+        "reasoning": {
+          "thinking": "unsupported",
+          "dialect": "none"
+        },
+        "supports_vision": true
+      }
+    },
+    {
+      "id": "gpt-4.1-mini",
+      "name": "gpt-4.1-mini",
+      "entry": {
+        "reasoning": {
+          "thinking": "unsupported",
+          "dialect": "none"
+        },
+        "supports_vision": true
+      }
+    },
+    {
+      "id": "gpt-4.1-nano",
+      "name": "gpt-4.1-nano",
+      "entry": {
+        "reasoning": {
+          "thinking": "unsupported",
+          "dialect": "none"
+        },
+        "supports_vision": true
+      }
+    },
+    {
+      "id": "gpt-4o",
+      "name": "gpt-4o",
+      "entry": {
+        "reasoning": {
+          "thinking": "unsupported",
+          "dialect": "none"
+        },
+        "supports_vision": true
+      }
+    },
+    {
+      "id": "gpt-4o-mini",
+      "name": "gpt-4o-mini",
+      "entry": {
+        "reasoning": {
+          "thinking": "unsupported",
+          "dialect": "none"
+        },
+        "supports_vision": true
+      }
+    },
+    {
+      "id": "gpt-6-astra",
+      "name": "gpt-6-astra",
+      "entry": {
+        "reasoning": {
+          "thinking": "required",
+          "dialect": "none",
+          "effort": {
+            "values": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "aliases": {
+              "minimal": "low"
+            },
+            "default": "medium"
+          }
+        },
+        "use_responses_api": true,
+        "output_version": "responses/v1",
+        "supports_vision": true
+      }
+    },
+    {
+      "id": "gpt-6-luna",
+      "name": "gpt-6-luna",
+      "entry": {
+        "reasoning": {
+          "thinking": "optional",
+          "dialect": "none",
+          "effort": {
+            "values": [
+              "none",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "aliases": {
+              "minimal": "low"
+            }
+          }
+        },
+        "use_responses_api": true,
+        "output_version": "responses/v1",
+        "supports_vision": true,
+        "when_thinking_enabled": {
+          "reasoning_effort": "medium"
+        },
+        "when_thinking_disabled": {
+          "reasoning_effort": "none"
+        }
+      }
+    },
+    {
+      "id": "gpt-6-sol",
+      "name": "gpt-6-sol",
+      "entry": {
+        "reasoning": {
+          "thinking": "optional",
+          "dialect": "none",
+          "effort": {
+            "values": [
+              "none",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "aliases": {
+              "minimal": "low"
+            }
+          }
+        },
+        "use_responses_api": true,
+        "output_version": "responses/v1",
+        "supports_vision": true,
+        "when_thinking_enabled": {
+          "reasoning_effort": "medium"
+        },
+        "when_thinking_disabled": {
+          "reasoning_effort": "none"
+        }
+      }
+    },
+    {
+      "id": "gpt-6.1-sol",
+      "name": "gpt-6.1-sol",
+      "entry": {
+        "reasoning": {
+          "thinking": "required",
+          "dialect": "none",
+          "effort": {
+            "values": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "aliases": {
+              "minimal": "low"
+            },
+            "default": "medium"
+          }
+        },
+        "use_responses_api": true,
+        "output_version": "responses/v1",
+        "supports_vision": true
+      }
+    },
+    {
+      "id": "gpt-6.1-terra",
+      "name": "gpt-6.1-terra",
+      "entry": {
+        "reasoning": {
+          "thinking": "optional",
+          "dialect": "none",
+          "effort": {
+            "values": [
+              "none",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "aliases": {
+              "minimal": "low"
+            }
+          }
+        },
+        "use_responses_api": true,
+        "output_version": "responses/v1",
+        "supports_vision": true,
+        "when_thinking_enabled": {
+          "reasoning_effort": "medium"
+        },
+        "when_thinking_disabled": {
+          "reasoning_effort": "none"
+        }
+      }
+    },
+    {
+      "id": "gpt-6.2-sol",
+      "name": "GPT-6.2 Sol",
+      "entry": {
+        "reasoning": {
+          "thinking": "required",
+          "dialect": "none",
+          "effort": {
+            "values": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "aliases": {
+              "minimal": "low"
+            },
+            "default": "medium"
+          }
+        },
+        "use_responses_api": true,
+        "output_version": "responses/v1",
+        "supports_vision": true,
+        "context_window": 922000
+      }
+    },
+    {
+      "id": "gpt-6.3-astra",
+      "name": "GPT-6.3 Astra",
+      "entry": {
+        "reasoning": {
+          "thinking": "required",
+          "dialect": "none",
+          "effort": {
+            "values": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "aliases": {
+              "minimal": "low"
+            },
+            "default": "medium"
+          }
+        },
+        "use_responses_api": true,
+        "output_version": "responses/v1",
+        "supports_vision": true,
+        "context_window": 922000
+      }
+    }
+  ],
+  "signs": {},
+  "same_as": {}
+}

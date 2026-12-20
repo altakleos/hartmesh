@@ -58,6 +58,9 @@ def mock_app_config():
 
     config = MagicMock()
     config.models = [model]
+    # With no company key every model is a row: the row views follow what a test sets.
+    config.rows.side_effect = lambda: config.models
+    config.get_row_config.side_effect = lambda name: config.get_model_config(name)
     config.token_usage.enabled = False
     config.skills.deferred_discovery = False
     config.skills.container_path = "/mnt/skills"
@@ -2249,6 +2252,7 @@ class TestEnsureAgent:
 
     def test_reuses_agent_same_config(self, client):
         """_ensure_agent does not recreate if config key unchanged."""
+        from deerflow.config import company_keys
         from deerflow.runtime.user_context import get_effective_user_id
 
         mock_agent = MagicMock()
@@ -2271,6 +2275,7 @@ class TestEnsureAgent:
             None,
             False,
             False,
+            company_keys.held(),
         )
 
         client._agent_cache = _CachedAgent(key, mock_agent, None)
@@ -5961,3 +5966,25 @@ def test_stream_cannot_transfer_admin_management_grant_to_requested_owner(client
     actor = contexts[0][CUSTOMER_MANAGEMENT_ACTOR_CONTEXT_KEY]
     assert actor.owner_id == host_owner
     assert not customer_management_actor_is_admin(contexts[0])
+
+
+def test_embedded_agent_resolves_its_configured_fallback(client):
+    from deerflow.config.model_config import ModelConfig
+
+    primary = ModelConfig(name="first", model="first", use="langchain_openai:ChatOpenAI", fallbacks=["second"])
+    backup = ModelConfig(name="second", model="second", use="langchain_openai:ChatOpenAI")
+    client._app_config.models = [primary, backup]
+    client._app_config.get_model_config.side_effect = {"first": primary, "second": backup}.get
+    with (
+        patch("deerflow.client.create_chat_model"),
+        patch("deerflow.models.fallbacks.create_chat_model") as build,
+        patch("deerflow.client.create_agent"),
+        patch("deerflow.client.build_middlewares", return_value=[]) as compose,
+        patch("deerflow.client.apply_prompt_template", return_value="prompt"),
+        patch("deerflow.client.get_enabled_skills_for_config", return_value=[]),
+        patch.object(client, "_get_tools", return_value=[]),
+        patch("deerflow.runtime.checkpointer.get_checkpointer", return_value=None),
+    ):
+        client._ensure_agent(client._get_runnable_config("first-turn", model_name="first"))
+    (fallback,) = compose.call_args.kwargs["model_fallbacks"]
+    assert fallback.name == "second" and fallback.model is build.return_value

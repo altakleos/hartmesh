@@ -23,6 +23,7 @@ import {
   DialogFooter,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { closeWorkspaceDialogThen } from "@/components/ui/dialog-history";
 import { Input } from "@/components/ui/input";
 import { useBrowserCopy } from "@/components/workspace/file-browser/copy";
 import { BrowserLocations } from "@/components/workspace/file-browser/locations";
@@ -88,6 +89,7 @@ import {
   WaitingForChange,
 } from "./file-recovery-notice";
 import { AgentFileRefusal } from "./file-refusal";
+import { enterFileView, coverWorkspace } from "./file-view";
 
 const isBusy = (error: unknown) =>
   error instanceof StorageRequestError && error.reason === "storage-busy";
@@ -215,9 +217,7 @@ export function LibraryFiles({
     const u = new URL(location.href);
     if (next) u.searchParams.set("file", next);
     else u.searchParams.delete("file");
-    if (replace || !next) history.replaceState({}, "", u);
-    else history.pushState({}, "", u);
-    select(next);
+    if (enterFileView(u, "file", !!next, replace)) select(next);
   }
   const [editor, setEditor] = useState<LibraryFile>();
   const detail = useRef<HTMLDivElement>(null);
@@ -290,9 +290,10 @@ export function LibraryFiles({
         );
         const index = paths.indexOf(change.file.path);
         focusRow(paths[index + 1] ?? paths[index - 1] ?? "");
-        showFile(null, true);
+        closeWorkspaceDialogThen(close, () => showFile(null, true));
+      } else {
+        close();
       }
-      close();
       refresh();
     } catch (failure) {
       if (signal.aborted) return;
@@ -550,8 +551,7 @@ export function LibraryFiles({
                 !hasCeiling(user?.permissions, "threads:write")
               }
               onClick={() => {
-                done();
-                setCopying(file);
+                closeWorkspaceDialogThen(done, () => setCopying(file));
               }}
             >
               <MessageSquare aria-hidden />
@@ -574,9 +574,10 @@ export function LibraryFiles({
             <Button
               variant="outline"
               onClick={() => {
-                done();
-                returnToMenu.current = null;
-                setEditor(file);
+                closeWorkspaceDialogThen(done, () => {
+                  returnToMenu.current = null;
+                  setEditor(file);
+                });
               }}
             >
               <Pencil aria-hidden />
@@ -589,9 +590,10 @@ export function LibraryFiles({
               variant="outline"
               onClick={() => {
                 setName(file.name);
-                done();
-                setError(undefined);
-                setChange({ file, action: "rename" });
+                closeWorkspaceDialogThen(done, () => {
+                  setError(undefined);
+                  setChange({ file, action: "rename" });
+                });
               }}
             >
               <FilePenLine aria-hidden />
@@ -601,9 +603,10 @@ export function LibraryFiles({
               variant="outline"
               onClick={() => {
                 setName("");
-                done();
-                setError(undefined);
-                setChange({ file, action: "move" });
+                closeWorkspaceDialogThen(done, () => {
+                  setError(undefined);
+                  setChange({ file, action: "move" });
+                });
               }}
             >
               <FolderInput aria-hidden />
@@ -618,9 +621,10 @@ export function LibraryFiles({
               className="text-destructive mt-2 border-t"
               disabled={!mayRemove(file)}
               onClick={() => {
-                done();
-                setError(undefined);
-                setChange({ file, action: "remove" });
+                closeWorkspaceDialogThen(done, () => {
+                  setError(undefined);
+                  setChange({ file, action: "remove" });
+                });
               }}
             >
               <Trash2 aria-hidden />
@@ -812,7 +816,14 @@ export function LibraryFiles({
         </div>
         {opened && (
           <div
-            ref={detail}
+            ref={(node) => {
+              detail.current = node;
+              const release = coverWorkspace(node);
+              return () => {
+                release?.();
+                detail.current = null;
+              };
+            }}
             className="bg-background flex min-w-0 flex-col max-lg:fixed max-lg:inset-0 max-lg:z-40 lg:sticky lg:top-0 lg:h-[calc(100dvh-10rem)] lg:border-l"
           >
             <Button
@@ -980,7 +991,14 @@ function LibraryOrigin({
       locale,
       workspaceFilesTranslations(locale),
     );
-  if (detail && file.saved_by) return <>{copy.audience(name, person, date)}</>;
+  if (detail)
+    return (
+      <>
+        {file.saved_by
+          ? copy.audience(name, person, date)
+          : copy.madeAudience(name, date)}
+      </>
+    );
   return (
     <>
       {file.saved_by ? copy.by(person) : copy.made(name)} · {date}

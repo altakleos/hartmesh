@@ -46,7 +46,7 @@ export function createZhCN(product: string): Translations {
       emptyHelp:
         "当 Synth 需要你提供文件、信息或作出决定时，问题会显示在这里。",
       answeredHelp:
-        "这里是 Synth 尚未阅读的回答。有人在任务中按下“继续”后，Synth 会阅读回答。",
+        "这里是 Synth 尚未阅读的回答。有人在任务中按下“恢复执行”后，Synth 会阅读回答。",
       emptyAnswered: "没有等待读取的回答。",
       allHelp: "你可以使用的所有 Synth 的问题、决定和结果。",
       ownerless: "等待下一位所有者",
@@ -119,7 +119,7 @@ export function createZhCN(product: string): Translations {
       replaceUnavailable: "替换引用列表，包括删除不可访问的引用。",
       title: "任务",
       recordsOnly: (name) =>
-        `保存任务不会启动工作。点击“执行此工作”或“恢复”后，${name}才开始工作。`,
+        `保存任务不会启动工作。点击“执行此工作”或“恢复执行”后，${name}才开始工作。`,
       reviewRequired: "要求人工审核",
       responsibility: "职责",
       objective: "目标",
@@ -155,7 +155,7 @@ export function createZhCN(product: string): Translations {
       input: "提供事实信息",
       decide: "记录所有者的决定",
       inputNotice: (name) =>
-        `此处提供的信息不会解决问题或批准决定，也不会启动工作。要让${name}继续，请点击恢复。`,
+        `此处提供的信息不会解决问题或批准决定，也不会启动工作。要让${name}继续，请点击“恢复执行”。`,
       unchecked: "尚未检查当前内容。引用不证明文件存在，也不证明内容已经审核。",
       acceptUnchecked:
         "我接受已记录的结果陈述，并确认文件内容未经检查或不可访问。",
@@ -179,23 +179,23 @@ export function createZhCN(product: string): Translations {
       creator: "委派人",
       stop: "停止",
       stopConfirm: (name) =>
-        `停止${name}处理此任务吗？${name}已经完成的内容会保留在${name}的文件中，任务保持开放，你之后可以点击恢复。`,
+        `停止${name}处理此任务吗？${name}已经完成的内容会保留在${name}的文件中，任务保持开放，你之后可以点击“恢复执行”。`,
       stopNow: "立即停止",
       keepWorking: "继续工作",
       stopped: (person, time) =>
-        `${person}于${time}停止了工作。点击恢复以继续。`,
+        `${person}于${time}停止了工作。点击“恢复执行”以继续。`,
       stoppedByEdit: (person) =>
-        `${person}编辑了任务，因此工作已停止。点击恢复以按新版本继续。`,
+        `${person}编辑了任务，因此工作已停止。点击“恢复执行”以按新版本继续。`,
       stoppedByWithdraw: (person) => `${person}撤回了任务，因此工作已停止。`,
       stoppedByService: (name) =>
-        `服务重启或维护导致工作停止。${name}已经完成的内容保留在其文件中。点击恢复以继续。`,
-      stoppedPlain: "已停止。点击恢复以继续。",
+        `服务重启或维护导致工作停止。${name}已经完成的内容保留在其文件中。点击“恢复执行”以继续。`,
+      stoppedPlain: "已停止。点击“恢复执行”以继续。",
       uncertainWaiting: (name) =>
         `${name}的最后一步没有返回结果。待${name}的其他工作结束后，将关闭${name}的工作环境；之后可恢复此任务。`,
       attemptFailed: (name, support) =>
-        `${name}因错误停止了此任务。请点击恢复以重试；如果持续发生，请联系${support}。`,
+        `${name}因错误停止了此任务。请点击“恢复执行”以重试；如果持续发生，请联系${support}。`,
       endedWithoutReport: (name) =>
-        `${name}停止了工作，但没有报告结果或提问。它最后写下的内容在任务对话中。如果它在那里提了问题，请编辑任务说明，然后点击恢复。`,
+        `${name}停止了工作，但没有报告结果或提问。它最后写下的内容在任务对话中。如果它在那里提了问题，请编辑任务说明，然后点击“恢复执行”。`,
       recoverActivationNote: "这不会重复启动工作。",
       advanced: "高级",
       latest: "（最新）",
@@ -261,7 +261,7 @@ export function createZhCN(product: string): Translations {
         runNeverStarted: (name) =>
           `启动${name}的请求未完成，没有更改任何内容。`,
         startFailed: (name, support) =>
-          `${name}的工作环境无法启动，未执行任何工作。请点击恢复以重试；如果持续发生，请联系${support}。`,
+          `${name}的工作环境无法启动，未执行任何工作。请点击“恢复执行”以重试；如果持续发生，请联系${support}。`,
         outcomeUncertain: (name) =>
           `${name}的最后一步没有返回结果，因此已关闭其工作环境以保护文件。继续前请检查文件。`,
         idle: (name) =>
@@ -279,7 +279,7 @@ export function createZhCN(product: string): Translations {
         unknown: (name) => `${name}处理此任务的工作已中断。`,
         kept: "它已完成的内容保留在其文件中，未提交审核。",
         candidate:
-          "中断前它已写下完成报告，但未提交。请点击恢复，让它检查工作并再次报告。",
+          "中断前它已写下完成报告，但未提交。请点击“恢复执行”，让它检查工作并再次报告。",
       },
     },
     sandboxNetwork: {
@@ -290,7 +290,7 @@ export function createZhCN(product: string): Translations {
       allow: (minutes) => `允许 ${minutes} 分钟`,
       keepBlocked: "继续阻止",
       allowed: (host, minutes, name) =>
-        `已允许访问 ${host}，有效期 ${minutes} 分钟。请让 ${name} 重试，或在需要 ${host} 的任务上点击恢复。`,
+        `已允许访问 ${host}，有效期 ${minutes} 分钟。请让 ${name} 重试，或在需要 ${host} 的任务上点击“恢复执行”。`,
       kept: (host) => `${host} 仍被阻止。`,
       managersOnly: (name) => `只有 ${name} 的所有者可以临时允许网站。`,
       deniedAsk: (name, host, owner, support) =>
@@ -298,7 +298,7 @@ export function createZhCN(product: string): Translations {
       deniedAskOwnerless: (name, host, support) =>
         `${name} 无法访问 ${host}，该网站不在允许列表中。请联系管理员为 ${name} 指定所有者，或${support ? `联系 ${support} ` : ""}将 ${host} 添加到列表。`,
       denied: (name, host, provider) =>
-        `${name} 无法访问 ${host}，该网站不在允许列表中。如需暂时允许，请在你自己的对话中让 ${name} 访问 ${host}，并在询问时允许该网站。然后请 ${name} 重试，或在已结束的任务上点击恢复。${provider ? `永久列表由 ${provider} 设置。` : "如需永久允许某个网站，请联系管理员。"}`,
+        `${name} 无法访问 ${host}，该网站不在允许列表中。如需暂时允许，请在你自己的对话中让 ${name} 访问 ${host}，并在询问时允许该网站。然后请 ${name} 重试，或在已结束的任务上点击“恢复执行”。${provider ? `永久列表由 ${provider} 设置。` : "如需永久允许某个网站，请联系管理员。"}`,
     },
     agentInstances: {
       connections: {
@@ -924,6 +924,8 @@ export function createZhCN(product: string): Translations {
         readerEmpty: (person) => `${person} 还没有添加文件。`,
         by: (person) => `由${person}保存`,
         made: (name) => `由 ${name} 制作`,
+        madeAudience: (name, day) =>
+          `所有获分享 ${name} 的人都能打开此文件。由 ${name} 制作 · ${day}`,
         audience: (name, person, day) =>
           `所有获分享 ${name} 的人都能打开此文件。${person}于${day}保存。`,
         copyToConversation: "复制到对话…",
@@ -1348,7 +1350,7 @@ export function createZhCN(product: string): Translations {
       unshowableSlides: "此演示文稿无法在这里显示。",
       downloadSlides: "请下载后使用演示文稿程序打开。",
       unshowableFile: "此文件无法在这里显示。",
-      downloadFile: "请下载后使用兼容的程序打开。",
+      downloadFile: "请下载后在此设备上打开。",
     },
     artifactPreview: {
       limited: (previewSize, totalSize) =>
@@ -1690,19 +1692,19 @@ export function createZhCN(product: string): Translations {
       retryEarlierMessages: "重试",
       reloadConversation: "重新加载对话",
       filesFull: (support, canDelete) =>
-        `您的文件存储已满，无法开始新对话。请删除${canDelete ? "“我的文件”中的文件或" : ""}旧对话，然后重新开始对话。如果仍然不够，请联系${support}增加存储。`,
+        `你的文件存储已满，无法开始新对话。请删除${canDelete ? "“我的文件”中的文件或" : ""}旧对话，然后重新开始对话。如果仍然不够，请联系${support}增加存储。`,
       filesPreparing: (support) =>
-        `您的文件正在准备中。目前对话可以继续，但无法使用这些文件。如果超过一小时仍未完成，请联系${support}。`,
+        `你的文件正在准备中。目前对话可以继续，但无法使用这些文件。如果超过一小时仍未完成，请联系${support}。`,
       filesNoSeat: (administrator, provider) =>
         administrator
-          ? `您的账号无法使用文件：这里的账号数超过了席位数。请联系 ${provider} 增加席位。`
-          : "您的账号无法使用文件，因此对话可以继续，但无法使用文件。请联系管理员。",
+          ? `你的账号无法使用文件：这里的账号数超过了席位数。请联系 ${provider} 增加席位。`
+          : "你的账号无法使用文件，因此对话可以继续，但无法使用文件。请联系管理员。",
       filesFault: (support) =>
         `存储出现故障，文件暂时不可用，对话可以继续，但无法使用文件。请联系 ${support} 修复。`,
       filesUnavailable:
         "文件暂时不可用。修复前，对话可以继续，但无法使用文件。",
       myFilesUnchecked:
-        "您的文件未通过安全检查，因此对话可以继续，但无法使用这些文件。其中的所有内容都已保留。",
+        "你的文件未通过安全检查，因此对话可以继续，但无法使用这些文件。其中的所有内容都已保留。",
     },
     auth: { noSeats: "这里没有空闲席位可供新账号使用。请联系管理员。" },
 
@@ -1737,8 +1739,8 @@ export function createZhCN(product: string): Translations {
     files: {
       smallSize,
       saveFull: (support, canDelete) =>
-        `您的文件存储已满，无法保存到“我的文件”。请删除${canDelete ? "“我的文件”中的文件或" : ""}旧对话，然后重试。如果仍然不够，请联系${support}增加存储。`,
-      busy: "您的文件正在更改中。请稍后重试。",
+        `你的文件存储已满，无法保存到“我的文件”。请删除${canDelete ? "“我的文件”中的文件或" : ""}旧对话，然后重试。如果仍然不够，请联系${support}增加存储。`,
+      busy: "你的文件正在更改中。请稍后重试。",
       title: "我的文件",
       filterLabel: "查找已加载的文件",
       filterPlaceholder: "名称或文件夹",
@@ -1766,7 +1768,7 @@ export function createZhCN(product: string): Translations {
       deleteAction: "删除…",
       deleteConfirm: "此文件将从“我的文件”中删除，且无法恢复。",
       deleteSharedCopyStays:
-        "已与所有人共享的副本会保留在“公司共享”中，直到您在那里移除它。",
+        "已与所有人共享的副本会保留在“公司共享”中，直到你在那里移除它。",
       deleteChanged: "此文件在打开后已更改，因此未删除。",
       openAgain: "重新打开",
       deleting: "删除中…",
@@ -1790,7 +1792,7 @@ export function createZhCN(product: string): Translations {
 
     shared: {
       full: (support) =>
-        `公司共享已满，无法共享此文件。请移除您共享且不再需要的文件，或联系${support}增加存储。`,
+        `公司共享已满，无法共享此文件。请移除你共享且不再需要的文件，或联系${support}增加存储。`,
       busy: "公司共享正在更改中。请稍后重试。",
       unchecked: "公司共享未通过安全检查，无法打开。其中的所有内容都已保留。",
       title: "公司共享",
@@ -2402,6 +2404,7 @@ export function createZhCN(product: string): Translations {
       message: "消息",
       placeholder: "输入消息",
       attach: "附件",
+      attachmentLimit: (count) => `每条消息最多可附加 ${count} 个文件。`,
       attachTitle: "添加文件",
       device: "选择文件或拍照",
       speak: "说出你的消息",
@@ -2489,7 +2492,7 @@ export function createZhCN(product: string): Translations {
       openSharedCopy: "打开副本",
       shareAgain: "分享对话的当前版本…",
       replacesSharedCopy: (asOf) => `替换${asOf}分享的副本`,
-      shared: "已与公司全体人员分享，位于“公司共享”的“已分享的对话”中。",
+      shared: "已与公司全体人员分享，位于“公司共享”的“共享对话”中。",
       unshared: "已停止分享。其他人无法再打开此副本。",
       outside: "要发给公司外部人员，请使用此对话菜单中的“下载此对话”。",
       peopleControl: (n) => `此对话中的人员：${n} 人`,
@@ -2524,12 +2527,23 @@ export function createZhCN(product: string): Translations {
       yesterday: "昨天",
       scheduledStart: "由定时任务发起",
       scheduledAnswers: "有定时任务在此答复",
+      optionsFailed: "无法打开对话选项。请重试。",
       moreForChat: (title) => "“" + title + "”的更多操作",
       renameChatTitle: "重命名此聊天",
       chatName: "名称",
       missingChatName: "请为聊天命名。",
       deleteChatAction: "删除…",
       deleteChatTitle: "删除此聊天？",
+      renameChatFailed: "无法重命名此对话。请重试。",
+      savingName: "正在保存…",
+      pinnedChat: "已置顶",
+      taskCheckFailed: "无法检查定时任务。请关闭此提示后重试。",
+      taskWarning: (count) =>
+        count === 1
+          ? "有一个定时任务在此对话中回复。删除对话后，你需要编辑该任务并选择回复位置，任务才能继续执行。"
+          : "有 " +
+            count +
+            " 个定时任务在此对话中回复。删除对话后，你需要编辑这些任务并选择回复位置，它们才能继续执行。",
       deleteChatHint:
         "此聊天及其文件将被删除，无法恢复。你保存到“我的文件”的文件会保留。",
       sharedWithEveryone: "已与所有人分享",
@@ -2610,6 +2624,7 @@ export function createZhCN(product: string): Translations {
       unconfigured: "未配置",
       unavailable: "当前无法使用渠道连接。",
       unavailableShort: "不可用",
+      tryAgain: "再试一次",
       setupTitle: (name: string) => `连接 ${name}`,
       unlink: (name: string) => `断开 ${name} 的连接`,
       restoreNotifications: "重新连接以接收通知",
@@ -4046,6 +4061,8 @@ export const workspaceFilesZhCN: typeof workspaceFilesEnUS = {
   tryAgain: "重试",
   folderGone: "此文件夹已不在这里。",
   folderGoneHint: "它可能已被清空。只有包含文件的文件夹才会显示。",
+  updateFailed: "暂时无法更新列表。",
+  factsFailed: "无法加载文件详情。",
   fileGone: "此文件已不在这里。",
   closeFile: "关闭此文件",
   personalFileAudience: "只有你可以打开此文件。",
@@ -4121,7 +4138,7 @@ export const workspaceFilesZhCN: typeof workspaceFilesEnUS = {
   removeFailed: (name: string) => `无法从公司共享移除“${name}”。请重试。`,
   removeImpact:
     "公司中的所有人都无法再从公司共享打开此文件，Synth 也无法再找到它。",
-  ownCopyStays: "你自己的副本仍保留在我的文件中。",
+  ownCopyStays: "你自己的文件不会改变。",
   noOwnCopiesChange: "所有人的个人文件都不会更改。",
   youSharedOn: (day: string) => `你于 ${day} 共享了此文件。`,
   downloading: (name: string) => `正在下载 ${name}…`,

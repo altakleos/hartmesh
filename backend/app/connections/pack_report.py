@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from deerflow.config.model_provider_catalog import load_providers
 from deerflow.mcp.service_catalog import ServiceEntry, load_service_pack
 from deerflow.mcp.service_pack import pack_summary
 from deerflow.mcp.theme_pack import load_themes
@@ -79,11 +80,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("directory", type=Path)
     parser.add_argument("--previous", type=Path)
     parser.add_argument("--notes", type=Path)
+    parser.add_argument("--tenant", type=Path)
+    parser.add_argument("--name-today")
+    parser.add_argument("--new-name", action="store_true")
     args = parser.parse_args(argv)
     if args.notes and not args.previous:
         parser.error("--notes requires --previous")
+    from deerflow.config.identity_pack import read_identity
+
+    lines, attention = read_identity(args.directory).report(args.name_today, args.tenant, new_name=args.new_name)
+    for line in lines:
+        print(line)
     catalogue = load_service_pack(args.directory)
     print(pack_summary(catalogue))
+    for line in load_providers(args.directory).lines():
+        print(line)
+    import os
+
+    from deerflow.config.channel_catalog import load_channels
+
+    for line in load_channels(args.directory, os.environ.get("HARTMESH_CHANNEL_VERIFY") == "on").lines():
+        print(line)
     themes = load_themes(args.directory)
     print(themes.summary())
     for line in themes.problems:
@@ -114,7 +131,7 @@ def main(argv: list[str] | None = None) -> int:
             if missing:
                 print(f"Name the removed service ids in the notes: {', '.join(missing)}", file=sys.stderr)
                 return 1
-    return 0
+    return int(attention)
 
 
 if __name__ == "__main__":

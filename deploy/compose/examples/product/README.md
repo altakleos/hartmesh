@@ -2,6 +2,8 @@
 
 This example pack uses eight fictional services on `example.com`. Copy the directory to your installation's operator directory to try the pack format.
 
+See [Offering chat apps](../../README.md#offering-chat-apps) for the separate chat catalogue. Slack has a test date and one image. Discord needs verification mode.
+
 ## What it must print
 
 ```

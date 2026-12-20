@@ -14,6 +14,14 @@ export interface ChannelProvider {
   display_name: string;
   enabled: boolean;
   configured: boolean;
+  running?: boolean;
+  picture_url?: string | null;
+  connected_count?: number;
+  unverified?: boolean;
+  withdrawn?: boolean;
+  bot_name?: string | null;
+  requires_connection?: boolean;
+  proactive_group_notifications?: boolean;
   connectable?: boolean;
   personal_binding_enabled?: boolean;
   proactive_notifications?: boolean;
@@ -30,6 +38,7 @@ export interface ChannelProvidersResponse {
 }
 
 export interface ChannelConnection {
+  connected_at?: string | null;
   personal_binding?: boolean;
   id: string;
   provider: ChannelProviderId;

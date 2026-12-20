@@ -12,6 +12,7 @@ import {
   DialogFooter,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { closeWorkspaceDialogThen } from "@/components/ui/dialog-history";
 import type { RefusalReader } from "@/core/agent-instances/refusals";
 import {
   RepeatableOperation,
@@ -69,10 +70,14 @@ export function SaveToLibraryButton({
       );
       signal.throwIfAborted();
       operation.current.settle();
-      setAsking(false);
       lifetime.toasts.add(toast.success(copy.saved(result.library_path)));
       void client.invalidateQueries({ queryKey: ["file-browser"] });
-      saved?.();
+      if (asking && inFileMenu && saved) {
+        closeWorkspaceDialogThen(() => setAsking(false), saved);
+      } else {
+        setAsking(false);
+        saved?.();
+      }
     } catch (failure) {
       if (signal.aborted) return;
       operation.current.settle(failure);

@@ -491,6 +491,18 @@ class AppConfig(BaseModel):
     # / ``get_tool_group_config`` O(1) instead of an O(n) ``next(...)`` scan per
     # call. Private attrs are excluded from serialization.
     _managed_model_names: set[str] = PrivateAttr(default_factory=set)
+    # Set by ``company_keys.apply_company_keys`` on the snapshot it builds: the
+    # rows as the lists gave them before company keys joined; each entry that is
+    # not a row, by the name of its row; each entry that calls through a company
+    # key, by that key's id; and the snapshot the keys were merged into.
+    _listed_models: list[ModelConfig] | None = PrivateAttr(default=None)
+    _key_entries: dict[str, str] = PrivateAttr(default_factory=dict)
+    _entry_keys: dict[str, str] = PrivateAttr(default_factory=dict)
+    _company_base: "AppConfig | None" = PrivateAttr(default=None)
+    # On a configuration keys are laid over: the held keys it was last laid
+    # under, the configuration itself, and the result, so each configuration
+    # in use keeps its own.
+    _company_merged: "tuple[Any, AppConfig, AppConfig] | None" = PrivateAttr(default=None)
     _models_by_name: dict[str, ModelConfig] = PrivateAttr(default_factory=dict)
     _tools_by_name: dict[str, ToolConfig] = PrivateAttr(default_factory=dict)
     _tool_groups_by_name: dict[str, ToolGroupConfig] = PrivateAttr(default_factory=dict)
@@ -500,6 +512,9 @@ class AppConfig(BaseModel):
         from deerflow.config.product_identity import identity_for
 
         identity_for(self)
+        from deerflow.config.channel_catalog import configure
+
+        configure(self)
         return self
 
     @model_validator(mode="before")
@@ -526,7 +541,9 @@ class AppConfig(BaseModel):
         if isinstance(data, dict):
             if any(key in data and data[key] is None for key in ("customer_administration", "approved_local_mcp_definitions")):
                 raise ValueError("Customer administration policy and local MCP approvals cannot be null.")
-            return {key: value for key, value in data.items() if value is not None}
+            from deerflow.config.identity_pack import prepare
+
+            return prepare({key: value for key, value in data.items() if value is not None})
         return data
 
     @classmethod
@@ -576,7 +593,7 @@ class AppConfig(BaseModel):
             return cls._from_yaml_text(f.read(), resolved_path)
 
     @classmethod
-    def _from_yaml_text(cls, text: str, resolved_path: Path, extensions: ExtensionsConfig | None = None) -> Self:
+    def _from_yaml_text(cls, text: str, resolved_path: Path, extensions: ExtensionsConfig | None = None, startup_pack: ProductPackConfig | None = None) -> Self:
         """Build the config from already-read YAML *text* of *resolved_path*.
 
         Split out of :meth:`from_file` so the process-wide cache can parse the
@@ -585,6 +602,10 @@ class AppConfig(BaseModel):
         ``extensions_config.json`` to merge; when omitted the file is read.
         """
         config_data = yaml.safe_load(text) or {}
+
+        # A file reload can update other settings but cannot switch the installed catalogue.
+        if startup_pack is not None:
+            config_data["product_pack"] = startup_pack.model_dump()
 
         # Check config version before processing
         cls._check_config_version(config_data, resolved_path)
@@ -595,6 +616,16 @@ class AppConfig(BaseModel):
         raw_ui = config_data.get("ui")
         if isinstance(raw_ui, dict) and "about_markdown" in raw_ui:
             config_data["ui"] = {key: value for key, value in raw_ui.items() if key != "about_markdown"}
+        if isinstance(raw_ui, dict) and "product_name" in raw_ui:
+            from deerflow.config.identity_pack import installed
+
+            pack = config_data.get("product_pack")
+            if isinstance(pack, dict) and isinstance(pack.get("path"), str) and installed(cls.resolve_env_variables(pack["path"]))[0].present:
+                # Never expand a displaced name as an environment variable.
+                config_data["ui"] = {k: v for k, v in config_data["ui"].items() if k != "product_name"}
+                old = raw_ui["product_name"]
+                if isinstance(old, str) and not old.startswith("$"):
+                    config_data["ui"]["product_name"] = old
         config_data = cls.resolve_env_variables(config_data)
         if isinstance(raw_ui, dict) and "about_markdown" in raw_ui:
             config_data["ui"]["about_markdown"] = raw_ui["about_markdown"]
@@ -794,6 +825,33 @@ class AppConfig(BaseModel):
         """
         return self._models_by_name.get(name)
 
+    def rows(self) -> list[ModelConfig]:
+        """The models people can name, in the list's order: every entry but a key's own.
+
+        A model reached through several keys has one entry for each key. The
+        one that carries the model's name is its row; the others are named only
+        in its ``fallbacks``. ``models`` holds them all, the rows first.
+        """
+        return [model for model in self.models if model.name not in self._key_entries]
+
+    def row_of(self, name: str) -> str | None:
+        """The name of the row an entry belongs to; None for a name nothing carries."""
+        if name in self._key_entries:
+            return self._key_entries[name]
+        return name if name in self._models_by_name else None
+
+    def get_row_config(self, name: str) -> ModelConfig | None:
+        """``get_model_config`` for a name people may choose: None for a key's own entry."""
+        return None if name in self._key_entries else self.get_model_config(name)
+
+    def key_of(self, name: str) -> str | None:
+        """The id of the company key an entry calls through; None for the provider's key."""
+        return self._entry_keys.get(name)
+
+    def listed_models(self) -> list[ModelConfig]:
+        """The rows as the lists give them, before any company key joined them."""
+        return list(self.models if self._listed_models is None else self._listed_models)
+
     def get_tool_config(self, name: str) -> ToolConfig | None:
         """Get the tool config by name.
 
@@ -878,7 +936,8 @@ def _load_and_cache_app_config(config_path: str | None = None, *, extensions_sou
     if extensions_source is None:
         extensions_source = get_extensions_config()
     raw, signature = _read_config_with_signature(resolved_path)
-    config = AppConfig._from_yaml_text(raw.decode("utf-8"), resolved_path, extensions_source)
+    startup_pack = getattr(_app_config, "product_pack", None) if _app_config is not None and not _app_config_is_custom and _app_config_path == resolved_path else None
+    config = AppConfig._from_yaml_text(raw.decode("utf-8"), resolved_path, extensions_source, startup_pack)
     _app_config = config
     _app_config_path = resolved_path
     _app_config_mtime = signature[0]
@@ -932,9 +991,10 @@ def get_app_config(*, use_runtime_override: bool = True) -> AppConfig:
                 logger.info("Extensions config changed, reloading AppConfig")
             _load_and_cache_app_config(str(resolved_path), extensions_source=current_extensions_source)
         config = _app_config
+    from deerflow.config.company_keys import apply_company_keys
     from deerflow.config.managed_models import merge_managed_models
 
-    return merge_managed_models(config)
+    return apply_company_keys(merge_managed_models(config))
 
 
 def reload_app_config(config_path: str | None = None) -> AppConfig:
@@ -958,6 +1018,7 @@ def reload_app_config(config_path: str | None = None) -> AppConfig:
         The newly loaded AppConfig instance.
     """
     global _app_config_source
+    from deerflow.config.company_keys import apply_company_keys
     from deerflow.config.managed_models import merge_managed_models
 
     with _app_config_lock:
@@ -972,7 +1033,7 @@ def reload_app_config(config_path: str | None = None) -> AppConfig:
         # through ``get_app_config`` -> ``_load_and_cache_app_config`` and must not
         # pin the resolved path.
         _app_config_source = str(_app_config_path) if config_path else None
-    return merge_managed_models(loaded)
+    return apply_company_keys(merge_managed_models(loaded))
 
 
 def agent_connections_enabled() -> bool:

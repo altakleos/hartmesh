@@ -46,12 +46,9 @@ The client secret reaches the Gateway as the reference
 follow one claim of the token, and ``HARTMESH_SIGN_ON_ROLES`` makes the role
 follow it too (README: "Membership follows the claim").
 
-``HARTMESH_MODELS_FILE`` is optional. Absent (or empty), everything above is
-the whole story. Set, it names a YAML file on the tenant's own data disk --
-mounted read-only at ``<HARTMESH_DATA_DIR>/operator`` -- carrying ``models:``
-and nothing else, and that list becomes the whole rendered ``models:``
-section: fragment models are no longer appended, whichever provider keys the
-tenant carries.
+A versioned model list in ``HARTMESH_MODELS_FILE`` overlays the shared
+catalogue. The earlier, unversioned file still replaces the entire list.
+With neither list, fragment selection follows the installed settings.
 
 The rendered ``tenant_bundle.path`` names the directory the operator writes
 the company's brand, provider support and starter list into. The render reads
@@ -83,7 +80,7 @@ import os
 import re
 import sys
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
@@ -330,7 +327,7 @@ def _safe_location(path: tuple[object, ...]) -> str:
     return "".join(rendered) or "the document root"
 
 
-def _credential_problems(value: object, path: tuple[object, ...], problems: list[str]) -> None:
+def _credential_problems(value: object, path: tuple[object, ...], problems: list[str], locate: Callable[[tuple[object, ...]], str] = _safe_location) -> None:
     """Collect the paths of credential fields that are not ``$NAME`` references.
 
     Only paths are collected. The contract this profile documents is that a
@@ -338,7 +335,9 @@ def _credential_problems(value: object, path: tuple[object, ...], problems: list
     operator file, not in the generated config.yaml, not in a refusal and not
     in the journal -- so a value that breaks the rule must not travel in the
     diagnostic that reports it either. A credential field is never descended
-    into, for the same reason.
+    into, for the same reason. *locate* prints a path; the default prints the
+    template's top-level key, so a caller walking one operator row passes a
+    locator that knows that row's own vocabulary instead.
     """
 
     if isinstance(value, Mapping):
@@ -348,12 +347,12 @@ def _credential_problems(value: object, path: tuple[object, ...], problems: list
                 # An absent credential is the documented way to configure a
                 # client that needs none; null is the same statement in YAML.
                 if item is not None and not (isinstance(item, str) and _VARIABLE.fullmatch(item)):
-                    problems.append(_safe_location(child))
+                    problems.append(locate(child))
                 continue
-            _credential_problems(item, child, problems)
+            _credential_problems(item, child, problems, locate)
     elif isinstance(value, list):
         for index, item in enumerate(value):
-            _credential_problems(item, (*path, index), problems)
+            _credential_problems(item, (*path, index), problems, locate)
 
 
 def _schema_location(loc: tuple[object, ...], declared: frozenset[str]) -> str:
@@ -383,14 +382,59 @@ def _schema_problem(error: Mapping[str, Any], declared: frozenset[str]) -> str:
     location = _schema_location(tuple(error.get("loc") or ()), declared)
     detail = str(error.get("msg") or "").strip()
     rejected = error.get("input")
-    # Pydantic's own messages are generated from the rule and carry no input,
-    # but a custom validator's message is an exception string. Rather than
-    # guess which is which, drop any message that quotes what it rejected.
-    for form in (rejected if isinstance(rejected, str) else None, repr(rejected)):
-        if form and len(form) > 1 and form in detail:
-            detail = ""
     category = str(error.get("type") or "invalid")
+    if category in {"value_error", "assertion_error"}:
+        # A custom validator may quote any value of what it rejected, raw, as
+        # its repr or inside a mapping, and the whole entry when it is a
+        # model-level rule. No pattern of what was typed can find every form,
+        # so a custom message is printed only as one of the schema's known
+        # rules, rebuilt from fixed words; any other is dropped and the
+        # location and category stand alone.
+        detail = _known_rule(detail)
+    else:
+        # Pydantic's own messages are generated from the rule and carry no
+        # input; drop one anyway if it quotes what it rejected.
+        for form in (rejected if isinstance(rejected, str) else None, repr(rejected)):
+            if form and len(form) > 1 and form in detail:
+                detail = ""
     return f"{location}: {category}" + (f" ({detail})" if detail else "")
+
+
+_SOURCE = r"(when_thinking_enabled|when_thinking_disabled|thinking|profile-level)"
+# ``ModelConfig``'s own rules (deerflow/config/model_config.py), each with only
+# the schema's words kept. A rule added there prints no detail until it is
+# added here.
+_KNOWN_RULES: tuple[tuple[re.Pattern[str], str], ...] = tuple(
+    (re.compile(pattern, re.S), rule)
+    for pattern, rule in (
+        (r"effort path .* would replace the whole .* mapping; .*", "the effort path must name a key inside a mapping"),
+        (r"effort value .* is not a valid token", "an effort value is not a valid token"),
+        (r"effort values must be unique", "effort values must be unique"),
+        (r"effort default .* is not one of the declared values .*", "the effort default is not one of the declared values"),
+        (r"effort alias .* is already a declared value; .*", "an effort alias is already a declared value"),
+        (r"effort alias .* does not target a declared value", "an effort alias does not target a declared value"),
+        (r"on_disable_request: reject is only meaningful when thinking is required", r"\g<0>"),
+        (r"fallback model names must be non-empty strings", r"\g<0>"),
+        (r"fallback model names must be unique", r"\g<0>"),
+        (r"fallbacks must not include the model itself", r"\g<0>"),
+        (r"(stream_chunk_timeout|context_window) must be a number, not a boolean", r"\g<0>"),
+        (r"reasoning\.thinking: (required|unsupported) cannot be combined with (when_thinking_disabled|when_thinking_enabled|the thinking shortcut)", r"\g<0>"),
+        (r"supports_thinking=(True|False) contradicts reasoning\.thinking: (unsupported|optional|required); .*", r"supports_thinking=\1 contradicts reasoning.thinking: \2; drop the legacy flag or fix the contract"),
+        (r"supports_reasoning_effort=(True|False) contradicts the reasoning\.effort contract; .*", r"supports_reasoning_effort=\1 contradicts the reasoning.effort contract; drop the legacy flag or fix the contract"),
+        (_SOURCE + r" reasoning_effort is set, but the reasoning contract declares no effort control", r"\g<0>"),
+        (_SOURCE + r" reasoning_effort conflicts with reasoning\.effort\.path=.*", r"\1 reasoning_effort conflicts with reasoning.effort.path; remove the legacy key"),
+        (_SOURCE + r" .* is set, but the reasoning contract declares no effort control", r"\1 sets the effort path, but the reasoning contract declares no effort control"),
+        (_SOURCE + r" .* is not one of the contract's accepted values .*", r"\1 sets an effort that is not one of the contract's accepted values"),
+    )
+)
+
+
+def _known_rule(message: str) -> str:
+    message = message.removeprefix("Value error, ").removeprefix("Assertion failed, ")
+    for pattern, rule in _KNOWN_RULES:
+        if match := pattern.fullmatch(message):
+            return match.expand(rule)
+    return ""
 
 
 def _validate_model_schema(entry: Mapping[str, Any], where: str) -> None:
@@ -403,6 +447,14 @@ def _validate_model_schema(entry: Mapping[str, Any], where: str) -> None:
     validation step has no business doing.
     """
 
+    problems = _model_schema_problems(entry)
+    if problems:
+        raise RenderError(f"{where} is not a model the Gateway will load: {'; '.join(problems)}")
+
+
+def _model_schema_problems(entry: Mapping[str, Any]) -> list[str]:
+    """Each field ``ModelConfig`` refuses, with its rule and never its value."""
+
     from pydantic import ValidationError
 
     from deerflow.config.model_config import ModelConfig
@@ -411,23 +463,14 @@ def _validate_model_schema(entry: Mapping[str, Any], where: str) -> None:
     try:
         ModelConfig.model_validate(dict(entry))
     except ValidationError as exc:
-        problems = sorted({_schema_problem(error, declared) for error in exc.errors()})
-        raise RenderError(f"{where} is not a model the Gateway will load: {'; '.join(problems)}") from None
+        return sorted({_schema_problem(error, declared) for error in exc.errors()})
     except (TypeError, ValueError):
-        raise RenderError(f"{where} is not a model the Gateway will load: the entry is not a mapping of fields") from None
+        return ["the entry is not a mapping of fields"]
+    return []
 
 
-def load_operator_models(environ: Mapping[str, str]) -> tuple[Mapping[str, Any], ...] | None:
-    """Return the operator's authoritative model list, or None when unset.
-
-    ``None`` (the key absent or empty) and ``()`` (an explicit ``models: []``)
-    are different answers: the first keeps the bundled catalog, the second is a
-    tenant the operator configured no models for. Every other outcome -- a path
-    that does not exist, a file that does not parse, a document carrying
-    anything but ``models:`` -- is a refusal, never a quiet fall back to the
-    bundled defaults the operator was overriding.
-    """
-
+def load_operator_models(environ: Mapping[str, str]) -> Mapping[str, Any] | None:
+    """Read one customer document. Unversioned lists retain their original checks."""
     raw = environ.get(MODELS_ENV, "").strip()
     if not raw:
         return None
@@ -457,6 +500,8 @@ def load_operator_models(environ: Mapping[str, str]) -> tuple[Mapping[str, Any],
     if loaded is None:
         raise RenderError(f"operator model file {raw} is empty. Write `models: []` to configure no models, or unset {MODELS_ENV} to use the bundled catalog")
     document = _mapping(loaded, f"operator model file {raw}")
+    if "format" in document:
+        return document
     unknown = set(document) - {"models"}
     if unknown:
         # Counted rather than named: a key is as much operator-typed content as
@@ -468,7 +513,7 @@ def load_operator_models(environ: Mapping[str, str]) -> tuple[Mapping[str, Any],
         # empty list, and one mid-edit gets told so rather than silently
         # emptying the tenant's model list.
         raise RenderError(f"operator model file {raw} declares no `models:` list. Write `models: []` to configure no models")
-    return _entries(document["models"], f"operator model file {raw} models")
+    return {"models": _entries(document["models"], f"operator model file {raw} models")}
 
 
 def _present(environ: Mapping[str, str], name: str) -> bool:
@@ -974,10 +1019,22 @@ def sign_on_auth(template_auth: Mapping[str, Any], environ: Mapping[str, str]) -
     }
 
 
+def model_inputs(template, environ):
+    from deerflow.config.model_lists import ListFault, read_lists
+
+    root = (template.get("product_pack") or {}).get("path")
+    try:
+        return read_lists(root, load_operator_models(environ))
+    except ListFault as exc:
+        raise RenderError(str(exc)) from None
+
+
 def render(
     template: Mapping[str, Any],
     fragments: tuple[Fragment, ...],
     environ: Mapping[str, str],
+    *,
+    inputs=None,
 ) -> tuple[dict[str, Any], tuple[Fragment, ...]]:
     """Return the rendered document and the fragments it included."""
 
@@ -1000,17 +1057,40 @@ def render(
 
     included = tuple(fragment for fragment in fragments if _present(environ, fragment.env))
 
-    operator_models = load_operator_models(environ)
-    # (entry, the file it came from, its position in that file, whether the
-    # client class is this deployment's to get wrong rather than the release's)
+    from deerflow.config.model_lists import ListFault, resolve_lists
+
+    def validate(entry):
+        # The same field and rule a file of the earlier form is told.
+        problems = _model_schema_problems(entry)
+        if problems:
+            raise ListFault("; ".join(problems))
+        issues = []
+        # A row's own keys are typed by the operator: only the schema's fields
+        # and the key fields a row may give are named, anything else is (key).
+        from deerflow.config.model_config import ModelConfig
+        from deerflow.config.model_lists import PASS_THROUGH
+
+        vocabulary = frozenset(ModelConfig.model_fields) | PASS_THROUGH
+        _credential_problems(entry, (), issues, lambda path: _schema_location(path, vocabulary))
+        if issues:
+            raise ListFault(f"{', '.join(sorted(set(issues)))}: a credential is given only as the row's api_key")
+        if _client_problem(entry["use"]):
+            raise ListFault("use: not an installed client class")
+
+    try:
+        active, policy = resolve_lists(inputs or model_inputs(document, environ), fragments, environ, validate)
+    except ListFault as exc:
+        raise RenderError(str(exc)) from None
+    document["model_policy"] = policy
+    operator_models = None if policy["mode"] == "bundle" else active
     sourced: list[tuple[dict[str, Any], str, int, bool]] = [(dict(model), "template", index, False) for index, model in enumerate(template_models)]
     if operator_models is None:
         for fragment in included:
             sourced.extend((dict(model), f"catalog fragment {fragment.source}", index, False) for index, model in enumerate(fragment.models))
     else:
-        # Authoritative: a present provider key buys tools, never models.
-        operator_source = f"operator model file {environ.get(MODELS_ENV, '').strip()}"
-        sourced.extend((dict(model), operator_source, index, True) for index, model in enumerate(operator_models))
+        legacy = policy["mode"] == "earlier form"
+        source = f"operator model file {environ.get(MODELS_ENV, '').strip()}" if legacy else "resolved list"
+        sourced.extend((dict(model), source, index, legacy) for index, model in enumerate(active))
 
     for entry, source, index, check_client in sourced:
         where = f"{source} models[{index}]"
@@ -1085,6 +1165,25 @@ def render(
         document["auth"] = {**template_auth, "local": {**template_local, "enabled": True, "allow_registration": select_local_registration(environ) == "open"}}
 
     ui = dict(_mapping(document.get("ui", {}), "template `ui`"))
+    from deerflow.config.identity_pack import read_identity, plain
+
+    def configured_path(key):
+        section = document.get(key)
+        path = section.get("path") if isinstance(section, Mapping) else None
+        return environ.get(path[1:]) if isinstance(path, str) and path.startswith("$") else path
+
+    identity = read_identity(configured_path("product_pack"))
+    if identity.present:
+        if "product_name" in ui:
+            ui.pop("product_name")
+            print("ui.product_name: ignored template setting", file=sys.stderr)
+        old = environ.get(PRODUCT_NAME_ENV, "").strip()
+        if old and (not plain(old) or old.startswith("$")):
+            environ = {**environ, PRODUCT_NAME_ENV: ""}
+            old = ""
+            print("HARTMESH_PRODUCT_NAME: invalid setting ignored", file=sys.stderr)
+        for line in identity.report(tenant=configured_path("tenant_bundle"), environ=environ, startup=True)[0]:
+            print(line, file=sys.stderr)
     if "product_name" in ui:
         raise RenderError(f"template `ui.product_name` must be absent; {PRODUCT_NAME_ENV} names the product")
     name = select_product_name(environ)
@@ -1098,7 +1197,11 @@ def render(
         try:
             UiConfig.model_validate({"about_markdown": ui["about_markdown"]})
         except ValidationError:
-            raise RenderError(f"template `ui.about_markdown` must be null or a Markdown string of at most {MAX_ABOUT_MARKDOWN_CHARS} characters") from None
+            if identity.present:
+                ui.pop("about_markdown")
+                print("ui.about_markdown: invalid setting ignored", file=sys.stderr)
+            else:
+                raise RenderError(f"template `ui.about_markdown` must be null or a Markdown string of at most {MAX_ABOUT_MARKDOWN_CHARS} characters") from None
     document["ui"] = ui
     batch_mode = environ.get("HARTMESH_BATCHES", "off")
     if batch_mode not in {"on", "off"}:
@@ -1114,6 +1217,11 @@ def render(
     document["agent_connections"] = {"packages": [], **connections, "enabled": connection_mode == "on"}
     _storage_sections(document, environ)
     _telegram_sections(document, environ)
+    channel_verify = environ.get("HARTMESH_CHANNEL_VERIFY", "")
+    if channel_verify not in ("", "on"):
+        raise RenderError("HARTMESH_CHANNEL_VERIFY must be on or absent")
+    if channel_verify:
+        document.setdefault("product_pack", {})["channel_verification"] = True
     _connection_sign_in_section(document, environ)
     scheduler = _mapping(document.get("scheduler", {}), "template `scheduler`")
     document["scheduler"] = {**scheduler, "max_active_tasks_per_user": _select_bounded_count(environ, "HARTMESH_ACTIVE_SCHEDULED_TASKS_PER_USER", 100, 20)}
@@ -1129,6 +1237,19 @@ def render(
     referenced: set[str] = set()
     # About is literal text even if its Markdown begins with a dollar sign.
     _references({**document, "ui": {key: value for key, value in ui.items() if key != "about_markdown"}}, referenced)
+    if operator_models is not None:
+        names = {model["name"] for model in operator_models}
+        # A typo can repeat a credential. Check literals first (above), then
+        # avoid including referenced values or key-like strings in the log.
+        protected = {value for key, value in environ.items() if value and (key in referenced or _is_credential_field(key))}
+        for index, model in enumerate(operator_models):
+            for position, raw_name in enumerate(model.get("fallbacks", [])):
+                name = raw_name.strip()
+                if name not in names:
+                    message = f"operator models[{index}].fallbacks[{position}] names an unknown model"
+                    if policy["mode"] == "earlier form" and name.isprintable() and not name.lower().startswith(("sk-", "bearer ", "$")) and not any(value in name for value in protected):
+                        message += f" {name!r}"
+                    raise RenderError(message)
     missing = sorted(name for name in referenced if not _present(environ, name))
     if missing:
         raise RenderError(f"rendered config references unset environment variables: {missing}")
@@ -1155,21 +1276,22 @@ def bundle_report(document: Mapping[str, Any]) -> tuple[str, tuple[str, ...]]:
     return summary, bundle.problems
 
 
-def pack_report(document: Mapping[str, Any]) -> tuple[str, str, tuple[str, ...]]:
+def pack_report(document: Mapping[str, Any]) -> tuple[str, str, list[str], tuple[str, ...]]:
     section = document.get("product_pack")
     path = section.get("path") if isinstance(section, Mapping) else None
     verification = document.get("connection_sign_in", {}).get("verification", False)
     catalogue = import_module("deerflow.mcp.service_catalog").load_service_pack(path, verification=verification)
     summary = import_module("deerflow.mcp.service_pack").pack_summary(catalogue)
     themes = import_module("deerflow.mcp.theme_pack").load_themes(path)
-    return summary, themes.summary(), (*catalogue.report.problems, *themes.problems)
+    apps = import_module("deerflow.config.channel_catalog").load_channels(path, bool(section and section.get("channel_verification")))
+    return summary, themes.summary(), apps.lines(), (*catalogue.report.problems, *themes.problems)
 
 
-def render_text(template_text: str, fragments: tuple[Fragment, ...], environ: Mapping[str, str]) -> tuple[str, tuple[Fragment, ...]]:
+def render_text(template_text: str, fragments: tuple[Fragment, ...], environ: Mapping[str, str], *, inputs=None) -> tuple[str, tuple[Fragment, ...]]:
     """Render from template text to YAML text."""
 
     template = _mapping(yaml.safe_load(template_text), "template")
-    document, included = render(template, fragments, environ)
+    document, included = render(template, fragments, environ, inputs=inputs)
     header = "# Rendered by the HartMesh compose profile at Gateway start. Do not edit:\n# the source is /opt/hartmesh/config.yaml plus /opt/hartmesh/providers.\n"
     return header + yaml.safe_dump(document, sort_keys=False, allow_unicode=True, width=200), included
 
@@ -1190,14 +1312,22 @@ def main(argv: list[str] | None = None) -> int:
         print(f"render_config: refusing to render: {exc}", file=sys.stderr)
         return 1
     providers = ", ".join(sorted({fragment.env for fragment in included})) or "none"
-    source = f"operator file {os.environ[MODELS_ENV].strip()}" if os.environ.get(MODELS_ENV, "").strip() else "bundled catalog"
     document = yaml.safe_load(rendered)
+    policy = document["model_policy"]
+    if policy["mode"] == "bundle":
+        source = "bundled catalog"
+    elif policy["mode"] == "earlier form":
+        source = f"operator file {os.environ[MODELS_ENV].strip()}"
+    else:
+        source = "layered lists" if policy["customer"] else "shared list"
     budget = document["sandbox"]["ready_timeout"]
     slot_wait = document["sandbox"]["capacity_wait_timeout"]
     bundle_line, bundle_problems = bundle_report(document)
     for problem in bundle_problems:
         print(f"render_config: warning: tenant bundle: {problem}", file=sys.stderr)
-    pack_line, theme_line, pack_problems = pack_report(document)
+    pack_line, theme_line, app_lines, pack_problems = pack_report(document)
+    for line in app_lines:
+        print(line)
     for problem in pack_problems:
         print(f"render_config: warning: {problem}", file=sys.stderr)
     removed = removed_keys_warning(os.environ)

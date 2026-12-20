@@ -2,6 +2,7 @@
 env: ZAI_API_KEY
 models:
   - name: glm-5.3-flash
+    model_provider: zai
     display_name: GLM-5.3-Flash
     use: deerflow.models.patched_deepseek:PatchedChatDeepSeek
     model: glm-5.3-flash

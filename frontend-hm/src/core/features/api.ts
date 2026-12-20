@@ -81,6 +81,7 @@ export function selectVoiceInput(
 }
 
 export interface FeaturesResponse {
+  channel_pictures?: Record<string, string>;
   scheduled_tasks?: { max_active_tasks_per_user?: number };
   voice_input?: VoiceInputFeature;
   connection_sign_in?: {
@@ -435,7 +436,7 @@ export function selectSubagentBatchesCapability(
 export function validateProviderSupportURL(value: unknown): string | null {
   if (
     typeof value !== "string" ||
-    value.length > 2048 ||
+    Array.from(value).length > 2048 ||
     /[\s\\\p{Cc}\p{Cf}]/u.test(value)
   ) {
     return null;
@@ -456,7 +457,10 @@ export function validateProviderSupportURL(value: unknown): string | null {
   }
 }
 
-export function selectBranding(features: FeaturesResponse): Branding {
+export function selectBranding(
+  features: FeaturesResponse,
+  installed = false,
+): Branding {
   const provider = features.branding?.provider;
   const providerName =
     typeof provider?.display_name === "string"
@@ -465,8 +469,12 @@ export function selectBranding(features: FeaturesResponse): Branding {
   return {
     providerName:
       providerName &&
-      providerName.length <= 80 &&
-      !/[\p{Cc}\p{Cf}]/u.test(providerName)
+      Array.from(providerName).length <= 80 &&
+      !(
+        installed
+          ? /[\p{Cc}\p{Cs}\u2028-\u202e\u2066-\u2069\u200b\u200e\u200f\ufeff]/u
+          : /[\p{Cc}\p{Cf}]/u
+      ).test(providerName)
         ? providerName
         : null,
     supportURL: validateProviderSupportURL(provider?.support_url),

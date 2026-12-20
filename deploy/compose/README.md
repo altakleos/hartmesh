@@ -52,6 +52,7 @@ other. Documentation values are in `.env.example`, which renders under
 | --- | --- |
 | `HARTMESH_TENANT` | `DEER_FLOW_TENANT_ID` on the Gateway (a DNS label). |
 | `HARTMESH_PUBLIC_HOST` | nginx server name, the public address for Telegram buttons, the sign-on callback and the HTTPS return address for catalogue connections. The frontend derives its API origin from the page. |
+| `HARTMESH_CHANNEL_VERIFY` | Set to `on` to include undated chat apps. Otherwise leave unset. |
 | `HARTMESH_CONNECTION_VERIFY` | On a dedicated verification installation, `on` includes undated catalogue entries and logs a notice at Gateway startup. Leave this unset on customer installations. |
 | `HARTMESH_TRUSTED_PROXIES` | nginx `set_real_ip_from`, one per comma-separated address or CIDR. The front-door proxies whose `X-Forwarded-For` is trusted as the client address. |
 | `HARTMESH_LISTEN` | nginx's published port, `<bind address>:<port>`; the only published port in the stack. |
@@ -100,7 +101,7 @@ get explicit `environment:` entries and never see a provider key.
 | `HARTMESH_TELEGRAM_MAX_BOTS_PER_PERSON` | How many bot links one person may hold: a whole number from 1 to 40. Absent, 10. Telegram itself allows an account 20 bots, 40 with Telegram Premium, counting every bot that person owns anywhere. Lowering it removes nothing. Any other value refuses to render: `render_config: refusing to render: HARTMESH_TELEGRAM_MAX_BOTS_PER_PERSON must be a whole number from 1 to 40`. (§ "Telegram bots"). |
 | `HARTMESH_APP_SUBNET` | The `app` bridge's IPAM subnet **and** the Gateway's `AUTH_TRUSTED_PROXIES`, which are the same reference. Absent -- which is what every existing tenant `.env` is -- both take the shipped default, `10.201.26.0/24`. Set it only when that range collides with something the guest must still reach (§ "Network model"). |
 | `HARTMESH_PRODUCT_NAME` | What the product is called: the heading on the sign-in and setup pages, the browser tab, the workspace and built-in About panel, the assistant's own name, and DingTalk's message title. Rendered into `ui.product_name` (the template must not carry it); one line of at most 40 characters, surrounding spaces trimmed. Absent -- which is what every existing tenant `.env` is -- `HartMesh`. A name the Gateway would refuse (a control or reordering character, over 40 characters), or one beginning with `$` (the Gateway would read it as an environment variable), refuses to render. It is read at Gateway start: a new name takes a restart. Quote a name containing `#` (`HARTMESH_PRODUCT_NAME="Acme #1"`), or `.env` reads the rest as a comment. |
-| `HARTMESH_MODELS_FILE` | The path of the operator's own model file, read by `gateway/render_config.py` at every Gateway start. Absent -- which is what every existing tenant `.env` is -- the rendered `models:` section comes from the bundled provider catalog exactly as before. Set, that one file is the whole model list (§ "Operator-managed models"). |
+| `HARTMESH_MODELS_FILE` | The path of the operator's own model file, read by `gateway/render_config.py` at every Gateway start. Version 2 overlays the shared list. An unversioned file replaces it. With neither file the bundle supplies the models. See Operator-managed models. |
 | `HARTMESH_PROVIDER_KEYS_SECRET` | The wrapping key for provider keys an administrator sets in the product and for the tokens of Telegram bots people connect, at least 32 characters (`openssl rand -base64 32`). Absent -- which is what every existing tenant `.env` is -- nothing changes and the product refuses to store a key, saying why, and no Telegram bot can be added or polled (§ "Telegram bots"). Best supplied from the environment of the `docker compose` command rather than this file, which shares a disk with the database it protects (§ "Provider keys in the product"). |
 | `HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS` | Only while rotating that key: the old value, so keys wrapped under it are read and rewrapped under the new one at the next start (§ "Provider keys in the product"). |
 | `HARTMESH_PRIVATE_ENDPOINTS` | Private endpoints that an MCP connection or a custom model made in the product may use although they are not public: exact `host:port` pairs separated by commas, for example `mcp.internal.example:8443,10.0.4.7:9000`. No wildcard, and the port is always written. Absent -- which is what every existing tenant `.env` is -- none. An entry that is not a `host:port` pair is ignored and logged; it allows nothing and never stops a start. Read at Gateway start (§ "MCP connections"). |
@@ -4978,8 +4979,28 @@ docker run --rm --network none --user 1000:1000 \
   --mount "type=bind,src=$PWD,dst=/operator,readonly" \
   --workdir /app/backend --entrypoint /app/backend/.venv/bin/python \
   "$IMAGE" -B -m app.connections.pack_report /operator/product.next \
-  --previous /operator/product
+  --previous /operator/product --tenant /operator/tenant --name-today "HartMesh"
 ```
+
+Use the current sign-in name in place of HartMesh. Do not mount your settings
+file. A different name requires a second check with `--new-name` after you
+confirm the change. A missing current name or an unusable identity directory
+also fails the check. Check `cn pack --candidate /srv/hartmesh/operator/product.next`
+for the installed comparison and resolve any unexpected `attention` result.
+
+To give all installations the same product name, add `identity/identity.json`
+as in [the example](examples/product/identity/identity.json). See
+[identity settings](../../docs/RUNTIME_PRODUCT_IDENTITY.md) for picture limits.
+Older versions ignore the directory. Upgrade with the old settings in place.
+Without a payload, keep `HARTMESH_PRODUCT_NAME` aligned with the installed name
+for fallback. Restart the Gateway after a change and reload any open pages.
+
+Once the new pack supplies a provider, move `provider.json` out of the tenant
+directory to private operator storage. The tenant directory is visible to
+sandbox processes. Keep the file in place if the pack omits the provider.
+Before restoring an older pack or release, put the file back and check the
+previous settings together. The old validation rules return when the identity
+directory is absent.
 
 This needs neither the Gateway nor its database. Read the output even on a
 successful exit. A bad theme does not fail the command. Each removed theme
@@ -5096,6 +5117,44 @@ service results separately from local fixture results.
 6. Correct the candidate pack's tested values and tool lists, install it on the test installation and restart the Gateway. Repeat the affected checks.
 7. Write the verification day in the entry's `verified`, check the candidate pack and restart with the updated files.
 8. Remove `HARTMESH_CONNECTION_VERIFY` from `.env` and run `hm up -d --wait gateway`. Confirm the verification line is gone.
+
+### Offering chat apps
+
+Add `channels/channels.json` to the installed directory. See
+[the example](examples/product/channels/channels.json). Use a format number
+of 1 and an ordered `apps` array. Each entry has a unique `id` from
+`slack`, `discord`, `feishu`, `dingtalk`, `wecom`, `wechat` or `qq`.
+A calendar date in `verified` (YYYY-MM-DD) makes the app available.
+Omit the date or use null until someone tests the integration. An optional
+`picture` names a PNG or JPEG in that directory under the same limits as
+a service picture. Telegram accepts a picture entry too. Its date has no
+effect and its own switch still applies.
+
+Restart the Gateway after changing files. Without the directory, existing
+channel switches work as usual. With it, the list determines which shared
+apps can run even if a switch disagrees. A broken file makes those apps
+unavailable. Compare the start log and `pack_report` with `cn pack`.
+Before switching, check `cn pack --candidate <directory>` for apps with
+accounts or keys that would become unavailable. The database keeps the
+bindings and encrypted keys until disconnected. Preserve the credentials
+key across upgrades. Restoring the entry restores access.
+
+To qualify an app in a test workspace, follow these steps.
+
+1. Set `HARTMESH_CHANNEL_VERIFY=on` and recreate the Gateway. This also works
+   on a customer installation and exposes **all** listed undated apps there.
+   Service verification has a separate switch. Check the startup list.
+2. Try invalid credentials and confirm the bot stays offline. Supply working
+   credentials and confirm the connection.
+3. From a phone, redeem separate codes in direct messages using both
+   `connect` and `/connect`. Send a normal message privately and in a channel.
+4. Confirm a second, unlinked account cannot use the bot. Unlink the first
+   account, verify refusal and link it again.
+5. Interrupt network access, check the displayed state during loss and
+   recovery, then restart the Gateway and confirm it reconnects.
+6. Disable the bot for all users. After the checks succeed, record the date
+   in the file. Remove the flag and recreate the Gateway. Any apps still
+   lacking a date stop running, including ones already configured.
 
 ### Backup, restore and the secret
 
@@ -5248,6 +5307,53 @@ generated per process when unset, so a single worker is what keeps it coherent
 without a second configuration key. The login lockout no longer depends on
 that: its counters are in Redis (§ "Login lockout").
 
+## Model provider catalogue
+
+Run `cn pack` to inspect provider names, test dates, artwork and whether a
+spending limit can be identified. Try a replacement directory first with
+`cn pack --candidate /srv/hartmesh/operator/product.next`. Restart the Gateway
+to load edits. This catalogue supplies metadata only. It does not modify
+saved calls, the active model list or retries.
+
+Start with [Harbor](examples/product/models/providers/harbor.json) and
+[Orchard](examples/product/models/providers/orchard.json). Under
+`models/providers` put one JSON file per provider. Use a lower-case ID as
+the filename stem and the same ID inside. A valid description overrides its
+bundled counterpart. Invalid files are reported separately. Omit the picture
+for a letter instead, or supply a matching PNG or JPEG filename in the same
+folder, up to 1 MiB and 64 to 4096 pixels per side.
+
+* Use format 1. Give a display name and a verification day in YYYY-MM-DD
+  form, or null for an untested provider. Set `passes_on` for a relay.
+* Choose a supported chat adapter in `use`. Give the HTTPS API root, the
+  adapter's address argument (`base_url`, `api_base` or null for SDK routing)
+  and key argument, which is `api_key` for every supported adapter (Google's
+  adapter ignores `gemini_api_key` and would read the process environment
+  instead). The bundled Gemini row sends `GEMINI_API_KEY`, even where
+  `GOOGLE_API_KEY` is also set; earlier releases sent `GOOGLE_API_KEY` then.
+  In `key.settings` list environment variable names only.
+  Never put credentials here. Prefix hints, bilingual help and an optional
+  HTTPS account link assist administrators.
+* For listing, give a relative path beginning with a single slash, a header
+  mode (`bearer`, `x-api-key` or `x-goog-api-key`) and a selector like
+  `data[].id`. Keep adapter options in `entry` at provider or model level.
+  Only capabilities, reasoning controls, response format, token limits and
+  temperature belong there. A model can refer to a direct equivalent in a
+  different catalogue record using `same_as` and a provider ID followed by
+  a colon and the remote model ID.
+* A failure rule matches an HTTP status and, when supplied, an exact JSON
+  field and one of its values, and a substring of the message. Supply rules
+  only for observed failures. Where a description has no rule of one of
+  the three kinds, the built-in one applies: 401 is a refused key and 404
+  during a model call is a missing model. A rule written for a reached
+  limit leaves both in place; a rule written for a refused key replaces the
+  401 rule only. Nothing general means a reached limit, and 403 alone is
+  never one of the three. A missing model is always of that model with
+  that key, whatever the rule's `of` says.
+
+Only administrator sessions can read `GET /api/provider-keys/catalog` and its
+picture URLs. The server keeps adapter settings and failure rules private.
+
 ## Models and tools
 
 `config.yaml` in this directory is a template; the Gateway never reads it
@@ -5269,17 +5375,32 @@ search, § "Web search"; the Gateway's own fetch, § "Web fetch") by name; when 
 keys provide the same tool, the first fragment in file order wins, which is
 why the files are numbered.
 
-**The keyless search default is best effort, and usually will not work.**
-DuckDuckGo answers an automated search from a server address with a
-human-verification challenge rather than results — measured on a development
-host on 2026-09-17, and a tenant VM is the same class of address. HartMesh
-treats that as what it is: an access control, which it does not solve, evade
-or route around. A declined search fails the turn with one sentence naming the
-missing configuration, so the model stops instead of retrying a tool that
-cannot work and the person is not told the internet is broken. **A tenant that
-needs web search needs a search-provider key**, which replaces the keyless
-default by name and is the supported path. Everything else in the profile —
-uploaded documents, the sandbox, reports — works without one.
+Every `web_search`, `image_search` and `web_fetch`, keyed or keyless, is held
+to one rule by the Gateway when it assembles the tools, whichever company is
+behind it. A refused key, a reached limit, a failing or silent service, or a
+reply it cannot read gives the model one fixed sentence: answer from what it
+already has, say that the web (or the page) could not be checked, do not retry
+this turn. Nothing the company wrote reaches the model, and the Gateway logs one
+line, `<tool> (<provider>) failed: <kind> <status or code>`, without the
+question. A search that finds nothing is not a failure. A search may take 20
+seconds, its own retries included, and a page read 60. The page read runs four
+reads at once in a process, and a read's limit counts from when it has its place;
+`timeout: <seconds>` on the tool entry changes the limit, from 1 to 120, and a value outside that range
+stops the Gateway from starting with an error that names the entry's field.
+The fragments set no `timeout`.
+
+**The keyless search default is best effort.** Without a key, search is the
+profile's own SearXNG (§ "Web search"), which asks public engines from the
+tenant's own address. An engine may refuse that address for a while; HartMesh
+treats a refusal as what it is, an access control, which it does not solve,
+evade or route around. When every source refuses, the search fails: the model
+reads one sentence telling it to answer from what it already knows and to say
+that it could not check the web, rather than an empty result it would read as
+"nothing exists", and the Gateway logs `web_search (SearXNG) failed:
+no_answer; sources: …` with each source and its reason. **A tenant that needs
+dependable web search needs a search-provider key**, which replaces the
+keyless default by name and is the supported path. Everything else in the
+profile — uploaded documents, the sandbox, reports — works without one.
 
 A tenant with **no** model key starts, logs `provider keys found: none`, and
 serves a frontend that reports no model configured (unless an administrator
@@ -5380,13 +5501,27 @@ The engine set is release content, not a tenant setting: `settings.yml` is
 mounted read-only from the bundle and the next upgrade restores it, and no
 `.env` key changes it. An operator who wants different search buys a key.
 
-When SearXNG is down or answers with an error the tool returns one sentence
-the model can act on (answer from what it already knows, tell the person the
-web was not checked, do not retry this turn) rather than an exception. The
-query stays out of the log at every level: the search is a POST, so the
-question never appears in a request line httpx logs at INFO or in any
-access log, and the status-error path logs the status rather than the
-exception text, which would carry the URL. Four searches
+When SearXNG is down, answers with an error, answers what is no search
+reply, or takes longer than the call's limit, the model reads one sentence it
+can act on (answer from what it already knows, tell the person the web was not
+checked, do not retry this turn) rather than an exception. A search that comes
+back empty is told apart by the engines the instance names as not having
+answered on its first page, against the engines it asks for that kind of
+search (its `/config`, kept for five minutes):
+
+| Empty result, and | The model reads | The log |
+| --- | --- | --- |
+| every engine answered | nothing found (`[]`) | nothing |
+| some did not answer | no results, with a note that the search was incomplete | nothing |
+| none of that kind answered | the unavailable sentence | `web_search (SearXNG) failed: no_answer; sources: <engine>: <reason>, …` |
+
+The last line is the same line as an instance that is down, and it is the
+operator's signal: `access denied` and `Suspended: access denied` mean the
+engines refuse this address, and a search-provider key is the remedy. Results
+are results whichever engines were silent. The question stays out of the log
+at every level: the search is a POST, so it never appears in a request line
+httpx logs at INFO or in any access log, and the failure line carries the kind
+and the status, never the exception text, which would carry the URL. Four searches
 per Gateway process run at once: a research fan-out that asked dozens of
 questions in a minute is what gets an address gated. Results are bounded
 before the model sees them: web addresses only, and a title, address and
@@ -5455,7 +5590,9 @@ the checked address with the name on `Host` and on TLS SNI, so the certificate
 is still verified against the name and a resolver that answers differently the
 second time gains nothing; redirects are followed by hand, each hop checked and
 pinned again, eight at most; only HTML, XHTML and plain text are read, to
-2 MiB; one 10 s budget (`timeout` on the tool entry) covers the chain. No
+2 MiB; one 10 s budget (`timeout` on the tool entry, which is also the
+call's limit) covers the chain, ending half a second inside that limit so a
+slow site is reported as the site. No
 cookies, no credentials, no retries. The page is reduced to its article and
 handed to the model as Markdown, 4,096 characters at most, as before.
 
@@ -5480,7 +5617,206 @@ otherwise have no ceiling at all.
 allowlist (§ "`SANDBOX_EGRESS=allowlist` (the default)") does not govern it, and a site that gates
 that address gates it for every tenant behind it.
 
+### Preparing the company model key store on upgrade
+
+Before the first start of an upgraded installation, preserve any existing
+`HARTMESH_PROVIDER_KEYS_SECRET`, including a value supplied separately from
+the data disk. Pass that same value to the upgrade and future Compose
+commands. Do not generate a new one to replace a lost value. Restore the
+original from your secret backup.
+
+On a host without an existing wrapping secret, run the following as the
+owner of the installation environment file, while other writers are stopped.
+Include this step in the host upgrade procedure before `up`.
+
+```sh
+python3 /opt/hartmesh/scripts/ensure-model-secret.py /srv/hartmesh/.env
+```
+
+The helper leaves an existing secret alone. Otherwise it restricts the
+file to its owner and appends a generated value without printing it.
+Protect this file like the database, keep a separate secure backup of
+the secret and preserve the setting on subsequent environment renders.
+Keeping the secret off the disk and injecting it into Compose is preferable.
+If the file cannot be updated, supply the secret directly to Compose.
+Without it the company key store refuses additions. Run `cn models` to
+check readiness and inspect key labels without exposing the values.
+
+The new administrator API at `/api/company-model-keys` supports discovery,
+model selection, priority changes, replacement and removal. It accepts
+only interactive administrator sessions. Checks and changes that inspect a
+provider share five listing attempts per minute across the installation.
+Check an address carefully before submitting a key. The address must be
+a public HTTPS base URL for a service that understands OpenAI chat requests.
+Changing the destination requires a separate key entry.
+
+The Gateway records the actor and time of each change. Back up the
+database and wrapping secret before upgrading. Rolling back to a schema
+without this store requires the pre-upgrade snapshot once a key or an
+audit event exists. Existing saved models and provider keys keep their
+current use.
+
+A company key answers model calls from the next message, with no restart,
+for the models chosen from it. When such a model is already in the model
+list (the same provider and model, or one the provider description maps to
+it), the list still shows it once, with its name and place, and its keys
+are tried in turn: company keys marked to be used first, oldest first; the
+model's own key from the list; the remaining company keys, oldest first. A
+key is tried only when the one before does not answer, and nobody is told
+which key answered. An entry a company key is added to loses any
+`fallbacks` it set: only its own keys stand in. If every key fails, people
+see the same failure as before. A model that is not in the list is shown
+after the others as `{provider}:{model}`, or as `{model}@{digest}` (a short
+hash of the address) for a key at a typed-in address. Calls with a key at a
+typed-in address use only the HTTP clients that refuse private addresses.
+Removing a key applies to the next message; a run under way finishes with
+the key it started with.
+
 ### Operator-managed models
+
+#### Shared models and customer overrides
+
+Put the shared list in `models/models.yaml` under the installed pack.
+Use `HARTMESH_MODELS_FILE` for a customer override. Either document can
+stand alone. Start each with `format: 2`. Without either document the bundle
+supplies the models. Keep every saved `name` stable. Changing it breaks the
+link to previous model choices.
+
+The following file works with the fictional provider descriptions in the
+example directory.
+
+```yaml
+format: 2
+models:
+  - name: harbor-chat
+    display_name: Harbor Chat
+    model_provider: harbor
+    model: wave
+    api_key: $HARBOR_ACCESS_KEY
+    max_tokens: 3072
+default: harbor-chat
+try_again:
+  not_answering: {first: 4, longest: 16}
+```
+
+The setting must be listed in the provider description. Leave its value
+in the deployment environment. If empty, that row is omitted. The first
+available row takes over if the selected default drops out, and `cn models`
+and `--check` say which default was left out and which model took its place.
+
+Give the key as `api_key`. A row for Google's adapter may still give it as
+`gemini_api_key` or `google_api_key`; a versioned list takes either as
+`api_key`, the field the adapter reads.
+
+A row's other fields are taken from its provider description where the row
+does not give them. Thinking is one exception: where a row gives any of
+`supports_thinking`, `supports_reasoning_effort`, `reasoning`,
+`when_thinking_enabled`, `when_thinking_disabled` or `thinking`, none of
+these is taken from the description. So a row copied from the bundle or from
+an earlier file keeps the thinking it had, and a row for a model the
+description does not know can say how that model thinks. A row may name
+its own `use` only where the provider description gives an address field
+and the class is a subclass of the description's, so the key still goes to
+that address. A row is refused if it sets another address, endpoint, proxy
+or client option, or Google's Vertex settings (`vertexai`, `project`,
+`location`, `credentials`). This applies to the row's own fields, to both
+thinking templates, to the setting a `reasoning` effort `path` writes, and
+to the keys of `model_kwargs` that the client takes as its own fields. In
+the same places a row may not give a key field of its client (such as
+`api_key` inside a thinking template, even as `null`): its key is only the
+setting its own `api_key` names. A row whose class and address match no provider
+description, and that names none, is refused. These rules hold for rows of
+a `format: 2` file; a file of the earlier form is the whole list and its
+rows may point anywhere, as before. They govern where the Gateway sends a
+request and its key. A setting that asks the model provider itself to reach
+another service, such as an MCP server address in a tool definition, is sent
+as written.
+
+A refused row is reported by file, position, field name and broken rule;
+the report leaves out the values written in the file, and a key it cannot
+tell from typed text is shown as `(key)`. A customer file with `format: 2`
+and no `models` is refused when the pack's list has no `models` either, or
+there is no pack list; write `models: []` for no models.
+
+In the customer file, repeat a name to replace its entire row in place.
+Additional names follow the shared rows. Only this file can set
+`leave_out` (a list of names) or `company_keys` (two switches,
+`allowed` initially true and `first` initially false). Choose a new default
+if removing the shared default. The selected default runs first.
+Both documents accept `web_search.default` and retry settings. These are
+stored for later use. Per-state first and maximum waits in minutes start
+at 10/60 for `at_limit`, 60/60 for `refused` and `gone`, and 2/15 for
+`not_answering`. Each value is an integer from 1 through 1440.
+A customer can override individual times. Keep `longest` at least `first`.
+
+Run `cn models` for the current order, setting availability, default,
+provider capabilities and timing sources. Run
+`cn models --check /srv/hartmesh/operator/proposed.yaml` to see a
+candidate beside that snapshot. The command does not apply the candidate.
+Use `cn models reach HARBOR_ACCESS_KEY` to list remote model identifiers
+with an environment setting used by the installation. This contacts the
+configured provider directly, through the same checks as an administrator's
+key check: public addresses only, no `HTTPS_PROXY`, at most 20 pages and
+2,000 identifiers. It follows every page and prints identifiers that can be
+pasted into a row's `model` unchanged (Google's `models/` prefix is
+removed). It does not display the key. Restart the Gateway after editing
+either file. Restarting interrupts active work.
+
+#### Bundled models replaced in 2.2.0+hartmesh.130
+
+The companies shut these models down, or now serve them under a new name, so
+the bundle's rows changed. These rows are what an installation offers when
+neither a model list nor `HARTMESH_MODELS_FILE` supplies its models. An old
+name is not given to the new model:
+
+| File | Name that went | Takes its place |
+| --- | --- | --- |
+| `10-openai.yaml` | `gpt-4`, `gpt-5-responses` | `gpt-6.1-terra` (now the first row), `gpt-6.2-sol` |
+| `30-gemini.yaml` | `gemini-2.5-pro` | `gemini-3.8-flash` |
+| `50-moonshot.yaml` | `kimi-k2.5` | `kimi-k3.1-pro` |
+| `60-volcengine.yaml` | `doubao-seed-1.8` | `doubao-seed-2.0-lite` |
+| `60-volcengine.yaml` | `glm-5.2-cp` | `glm-5.3-cp` |
+| `80-mimo.yaml` | `mimo-v2.5-pro` | `mimo-v2.6-pro` |
+| `90-novita.yaml` | `novita-deepseek-v3.2` | `novita-deepseek-v4.1-flash` |
+| `95-atlascloud.yaml` | `atlascloud-qwen3-thinking` | none: `atlascloud-deepseek-v3.2` stays |
+
+Where the bundle supplies the models, write the new name in a custom agent's
+or a subagent's model that named an old one, and in a role's model allow or
+deny list where `authorization` is turned on (this profile leaves it off):
+a role allowed only old names may use none of the new ones, and a deny list
+of old names denies none of them. Until you do, a conversation, a custom agent or a scheduled task that names an
+old model is answered by the default model. A subagent set to one uses its
+conversation's model, or the default where there is none or that one went too,
+and the Gateway logs a warning. A model someone chooses expressly for a new
+run or for a subagent is refused, as for any model that is not configured. A
+batch submitted before the upgrade runs its remaining items as such a subagent
+does. A key saved under **Provider keys** for an earlier model is called as
+before.
+
+A model list or `HARTMESH_MODELS_FILE` supplies its own rows, and the bundle's
+rows are not among them: nothing above changes them, and `default` and
+`leave_out` name only rows of these lists. A row whose `model` is one of
+the shut-down models above keeps asking for it, and its company refuses it.
+Change that row's `model`, and its values if the new model needs others.
+
+The new OpenAI rows set no address, so `OPENAI_BASE_URL` still redirects them.
+They speak the Responses API, as `gpt-5-responses` did, so a service reached
+that way must answer `/responses`. Through a `format: 2` list,
+`claude-sonnet-5-5` now gets the adaptive thinking its provider description
+gives. The Volcengine and MiMo replacements carry no thinking switch yet, and
+`doubao-seed-2.0-lite` no picture setting, which the rows they replace had: no
+provider description has values for these models, so they think as their
+companies do by default, and Doubao is not sent pictures.
+
+Novita's provider description and rows use `PatchedChatStepFun`, the client
+for OpenAI-style requests that also sends a model's earlier reasoning back
+with its tool calls and sends a token cap as `max_tokens`. In a `format: 2`
+list, a Novita row names that class, or gives `model_provider: novita` and
+leaves `use` out. A row that names `langchain_openai:ChatOpenAI` at Novita's
+address refuses to render and the Gateway does not start. Novita may pass a
+conversation on to the company whose model it serves.
+
+#### Earlier files without a format number
 
 The catalog above is release content: it is mounted read-only from the bundle,
 and adding a model to it means editing fork source and cutting a release. That
@@ -5488,7 +5824,7 @@ is the wrong shape for a decision that belongs to whoever runs the tenant --
 which model a provider has just published, which of them this customer is
 allowed to use, what they now cost.
 
-So one optional `.env` key, `HARTMESH_MODELS_FILE`, may name a YAML file on the
+In this earlier format one optional `.env` key, `HARTMESH_MODELS_FILE`, may name a YAML file on the
 tenant's own data disk. When it does, that file's `models:` list is the whole
 rendered `models:` section, and the bundled catalog contributes none. Nothing
 else about the profile changes: tool providers are still selected by key the
@@ -5533,6 +5869,21 @@ HARTMESH_MODELS_FILE=/srv/hartmesh/operator/models.yaml
 The first entry is the tenant's default model. Several providers and several
 models may share one credential, and nothing requires a `$NAME` to be a key the
 bundled catalog knows about.
+
+**Backup models.** In the file selected by `HARTMESH_MODELS_FILE`, add
+`fallbacks: [spare, reserve]` to a model entry to try those two entries in
+order. Use up to eight distinct names from the same file. A model cannot
+name itself. Each backup must be available to the caller. The list is flat,
+so a backup does not add its own list. By default there are no backups.
+
+After retries, a temporary service failure, burst throttling or an empty
+answer can move the run to a backup. Each model has its own circuit breaker.
+An open breaker skips that model immediately. The chosen backup stays active
+for the rest of the run. A new run starts with the selected model again.
+
+Invalid keys, denied access, exhausted credit, oversized conversations and
+other invalid requests do not trigger a switch. Choose compatible context
+windows. If a backup rejects a long conversation, the request fails as usual.
 
 **Credential references.** A credential is written as the reference the Gateway
 expands itself, exactly as the bundled fragments do, and the render enforces
@@ -5868,9 +6219,8 @@ unknown_provider`); a body that is anything but `{"key": "..."}`, so there
 is no way to supply a base URL or a model entry here (those belong in
 `HARTMESH_MODELS_FILE`); a key that is not one printable token. With
 `HARTMESH_MODELS_FILE` set the deployer curates the models, so every write
-is refused with a message saying so and nothing stored is applied: the
-operator file's `$NAME` references resolve against `.env` alone, as they
-always did.
+is refused. An earlier file resolves its settings against the environment
+alone. Version 2 resolves saved model settings first for both lists.
 
 **Rolling back, and a stored key that stops rendering.** A release earlier
 than the one that added this has no record of its database table, so its

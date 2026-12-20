@@ -21,12 +21,13 @@ from app.channels.runtime_config_store import (
     apply_runtime_connection_config,
     merge_runtime_channel_configs,
     resolve_runtime_config_store,
+    runtime_channel_disconnected,
 )
 from app.channels.wechat_qr_login import QRLoginError, WechatQRLogin
 from app.gateway.auth.mode import account_refusal, sign_on_only
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
 from app.gateway.auth_disabled import AUTH_SOURCE_AUTH_DISABLED, AUTH_SOURCE_INTERNAL
-from app.gateway.deps import require_admin_user
+from app.gateway.deps import is_admin_user, require_admin_user
 from app.gateway.persistent_writes import run_drained_write
 from deerflow.config.channel_connections_config import ChannelConnectionsConfig
 from deerflow.config.deployment_config import multi_instance_declaration
@@ -58,6 +59,13 @@ class ChannelProviderResponse(BaseModel):
     configured: bool
     connectable: bool
     personal_binding_enabled: bool
+    picture_url: str | None = None
+    unverified: bool = False
+    withdrawn: bool = False
+    connected_count: int = 0
+    running: bool = False
+    bot_name: str | None = None
+    requires_connection: bool = True
     unavailable_reason: str | None = None
     auth_mode: str
     connection_status: str
@@ -76,6 +84,7 @@ class ChannelProvidersResponse(BaseModel):
 
 class ChannelConnectionResponse(BaseModel):
     # Older Gateways returned managed Telegram rows in this list too.
+    connected_at: str | None = None
     personal_binding: Literal[True]
     id: str
     provider: str
@@ -413,7 +422,9 @@ async def _create_state(
         metadata=metadata,
     )
     if not inserted:
+        expiry = await repo.first_pending_expiry(owner_user_id=owner_user_id, provider=provider)
         raise HTTPException(
+            headers={"X-First-Code-Expires-At": expiry.isoformat()} if expiry else None,
             status_code=429,
             detail="Too many pending channel connection codes. Wait for existing codes to expire or use one of them.",
         )
@@ -424,12 +435,14 @@ async def _create_state(
 
 
 def _connect_instruction(provider: str, code: str) -> str:
+    from app.channels.brand import channel_product
+
     if provider == "telegram":
-        return f"Send /start {code} to the DeerFlow Telegram bot."
+        return f"Send /start {code} to the {channel_product()} Telegram bot."
     meta = _PROVIDER_META.get(provider)
     if meta is None:
         raise HTTPException(status_code=404, detail="Unknown channel provider")
-    return f"Send /connect {code} to the DeerFlow {meta['display_name']} bot."
+    return f"Send /connect {code} to the {channel_product()} {meta['display_name']} bot."
 
 
 def _connect_url(config: ChannelConnectionsConfig, provider: str, code: str) -> str | None:
@@ -445,7 +458,7 @@ def _credential_fields(provider: str) -> list[ChannelCredentialFieldResponse]:
     fields = _CREDENTIAL_FIELDS.get(provider)
     if fields is None:
         raise HTTPException(status_code=404, detail="Unknown channel provider")
-    return [ChannelCredentialFieldResponse(**field) for field in fields]
+    return [ChannelCredentialFieldResponse(**{"type": "text", "required": True, **field}) for field in fields]
 
 
 def _credential_values(provider: str, channels_config: dict[str, Any]) -> dict[str, str]:
@@ -471,7 +484,7 @@ def _provider_response(
 ) -> ChannelProviderResponse:
     from app.gateway.auth_disabled import is_auth_disabled
 
-    personal_binding_enabled = not is_auth_disabled()
+    personal_binding_enabled = not is_auth_disabled() or bool(config._catalog and provider in config._catalog.offered)
     status, unavailable_reason = _provider_status(config, channels_config, provider)
     connectable = status["enabled"] and status["configured"] and unavailable_reason is None
     connection_status = binding_statuses[0] if binding_statuses else "not_connected"
@@ -487,7 +500,15 @@ def _provider_response(
         bot_username = str(_provider_config(config, provider).bot_username or "").strip()
         if bot_username:
             credential_values["bot_username"] = bot_username
+    from app.channels.service import get_channel_service
+
+    service = get_channel_service()
+    channel = service.get_channel(provider) if service and hasattr(service, "get_channel") else None
+    name = getattr(channel, "bot_name", None)
     return ChannelProviderResponse(
+        running=connectable and _runtime_channel_running(provider) is True,
+        bot_name=name if isinstance(name, str) else credential_values.get("bot_username"),
+        requires_connection=provider != "buzz" and (config.require_bound_identity or bool(config._catalog and provider in config._catalog.offered)) and personal_binding_enabled,
         provider=provider,
         display_name=meta["display_name"],
         enabled=status["enabled"],
@@ -558,7 +579,27 @@ async def _change_runtime_channel(
     return live
 
 
-@router.get("/providers", response_model=ChannelProvidersResponse)
+@router.get("/{provider:path}/picture")
+async def channel_picture(provider: str, request: Request):
+    from app.gateway.routers.connections import connection_caller
+
+    await connection_caller(request)
+    config = await _get_channel_connections_config(request)
+    picture = config._catalog.pictures.get(provider) if config._catalog else None
+    if not picture:
+        raise HTTPException(404, "Picture not found")
+    media, data = picture
+    return Response(data, media_type=media, headers={"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox", "Cross-Origin-Resource-Policy": "same-origin"})
+
+
+async def _saved_apps(request):
+    store = await _get_runtime_config_store(request)
+    if isinstance(store, SqlChannelRuntimeConfigStore):
+        return await asyncio.to_thread(store.configured_providers)
+    return {name for name, row in (await asyncio.to_thread(store.load_all)).items() if not runtime_channel_disconnected(row)}
+
+
+@router.get("/providers", response_model=ChannelProvidersResponse, response_model_exclude_unset=True)
 async def get_channel_providers(request: Request) -> ChannelProvidersResponse:
     owner_user_id = _get_user_id(request)
     config = await _get_channel_connections_config(request)
@@ -586,9 +627,31 @@ async def get_channel_providers(request: Request) -> ChannelProvidersResponse:
         *(_ensure_runtime_channel_ready_if_available(request, provider, channels_config) for provider in enabled_providers if _runtime_channel_configured(provider, channels_config)),
     )
 
+    admin = await is_admin_user(request)
+    counts = await repo.connected_counts() if repo and admin else {}
+    catalogue = config._catalog
+    saved = await _saved_apps(request) if catalogue and admin else set()
+    if catalogue:
+        ours = {key for key, states in binding_statuses.items() if "connected" in states}
+        visible = set(enabled_providers) | ours | saved | set(counts)
+        enabled_providers = [name for name in dict.fromkeys([*catalogue.days, *_PROVIDER_META]) if name in visible and name in _PROVIDER_META]
     providers: list[ChannelProviderResponse] = []
     for provider in enabled_providers:
-        providers.append(_provider_response(config, channels_config, provider, _PROVIDER_META[provider], binding_statuses.get(provider, ())))
+        item = _provider_response(config, channels_config, provider, _PROVIDER_META[provider], binding_statuses.get(provider, ()))
+        if catalogue:
+            if not admin and not item.configured and provider not in ours:
+                continue
+            item.withdrawn = not item.enabled
+            item.picture_url = catalogue.urls.get(provider)
+            if item.withdrawn:
+                item.configured = provider in saved
+            if admin:
+                item.unverified = provider in catalogue.offered and not catalogue.days[provider]
+        if admin:
+            item.connected_count = counts.get(provider, 0)
+        else:
+            item = ChannelProviderResponse.model_validate(item.model_dump(exclude={"credential_values", "credential_fields", "unavailable_reason", "connected_count", "unverified"}))
+        providers.append(item)
     return ChannelProvidersResponse(enabled=config.enabled, providers=providers)
 
 
@@ -645,7 +708,7 @@ async def _disconnect_channel_provider_runtime(provider: str, request: Request) 
         raise HTTPException(status_code=400, detail="Channel connections are disabled")
 
     provider_config = _provider_config(config, provider)
-    if not provider_config.enabled:
+    if not provider_config.enabled and not config._catalog:
         raise HTTPException(status_code=400, detail="Channel provider is not enabled")
 
     try:
@@ -655,6 +718,8 @@ async def _disconnect_channel_provider_runtime(provider: str, request: Request) 
             raise
         repo = None
 
+    if not provider_config.enabled and provider not in await _saved_apps(request) and not (repo and (await repo.connected_counts()).get(provider)):
+        raise HTTPException(status_code=400, detail="Channel provider is not enabled")
     live_channels_config = await _change_runtime_channel(request, provider, None, removal_repo=repo)
     return _provider_response(config, live_channels_config, provider, _PROVIDER_META[provider])
 
@@ -738,7 +803,7 @@ async def get_channel_connect_status(provider: str, attempt_id: str, request: Re
     if not config.enabled:
         return ChannelConnectStatusResponse(connection_id=None)
     repo = _get_repository(request, config)
-    connection_id = await repo.get_binding_connection_id(owner_user_id=owner_user_id, provider=provider, attempt_id=attempt_id)
+    connection_id = await repo.get_binding_connection_id(owner_user_id=owner_user_id, provider=provider, attempt_id=attempt_id, retain_result=True)
     return ChannelConnectStatusResponse(connection_id=connection_id)
 
 

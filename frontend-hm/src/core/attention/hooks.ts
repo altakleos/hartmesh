@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 
+import { readAccessible } from "@/core/attention/read";
 import { useAuth } from "@/core/auth/AuthProvider";
 
 import { listInput, type InboxView } from "./api";
@@ -27,7 +28,8 @@ export function useAttention(
       offset,
       work,
     ],
-    queryFn: ({ signal }) => listInput(view, offset, work, signal),
+    queryFn: ({ signal }) =>
+      readAccessible(listInput(view, offset, work, signal)),
     enabled: enabled && read,
     retry: false,
     staleTime: 0,

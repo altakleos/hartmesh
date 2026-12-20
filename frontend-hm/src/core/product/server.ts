@@ -56,9 +56,11 @@ export const getServerSideProductIdentity = cache(
         bytes.set(chunk, offset);
         offset += chunk.length;
       }
-      return parseProductIdentity(
+      const parsed = parseProductIdentity(
         JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
       );
+      // An older Gateway can still include support in its public response.
+      return parsed ? { ...parsed, provider: null } : null;
     } catch {
       return null;
     } finally {

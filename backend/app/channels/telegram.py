@@ -1162,7 +1162,7 @@ class TelegramChannel(Channel):
         else:
             if not confirmation.replayed:
                 logger.info("[Telegram] confirmed channel binding")
-            text = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id)
+            text = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id, direct=getattr(update.effective_chat, "type", None) == "private")
         await self._run_on_telegram_loop(message.reply_text(text))
         return True
 
@@ -1274,6 +1274,9 @@ class TelegramChannel(Channel):
 
     async def _cmd_generic(self, update, context) -> None:
         """Forward slash commands to the channel manager."""
+        code = self._pending_connect_code(update.message.text)
+        if code and await self._bind_connection_from_start_token(update, code):
+            return
         if not self._check_user(update.effective_user.id):
             return
 
@@ -1330,6 +1333,11 @@ class TelegramChannel(Channel):
 
     async def _on_text(self, update, context) -> None:
         """Handle regular text, photo, and document messages."""
+        raw = getattr(update.message, "text", None)
+        if isinstance(raw, str) and getattr(update.effective_chat, "type", None) == "private":
+            code = self._pending_connect_code(raw, direct=True)
+            if code and await self._bind_connection_from_start_token(update, code):
+                return
         if not self._check_user(update.effective_user.id):
             return
 

@@ -1,0 +1,44 @@
+{
+  "format": 1,
+  "id": "orchard",
+  "name": "Orchard",
+  "verified": null,
+  "use": "langchain_openai:ChatOpenAI",
+  "address": "https://orchard.example.com/v1",
+  "address_field": "base_url",
+  "key_field": "api_key",
+  "entry": {},
+  "key": {
+    "settings": [
+      "ORCHARD_ACCESS_KEY"
+    ],
+    "starts_with": [
+      "orchard-"
+    ],
+    "found": {
+      "en": "Open Account and select Access.",
+      "zh": "打开账户并选择访问。"
+    },
+    "page": "https://orchard.example.com/account"
+  },
+  "list": {
+    "path": "/models",
+    "key_in": "bearer",
+    "ids": "data[].id"
+  },
+  "passes_on": false,
+  "models": [
+    {
+      "id": "wave",
+      "name": "Wave",
+      "entry": {
+        "supports_vision": true
+      }
+    }
+  ],
+  "signs": {},
+  "same_as": {
+    "wave": "harbor:wave"
+  },
+  "picture": "orchard.png"
+}

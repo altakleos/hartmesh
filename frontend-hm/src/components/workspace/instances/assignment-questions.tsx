@@ -5,7 +5,11 @@ import { useId } from "react";
 
 import { Button } from "@/components/ui/button";
 import { ActorName } from "@/components/workspace/actor-name";
-import type { WorkEvent, WorkRecord } from "@/core/agent-instances/api";
+import {
+  workHistory,
+  type WorkEvent,
+  type WorkRecord,
+} from "@/core/agent-instances/api";
 import { assignmentTime } from "@/core/agent-instances/dates";
 import type { RefusalReader } from "@/core/agent-instances/refusals";
 import type { SynthDetail } from "@/core/agent-instances/synths";
@@ -16,8 +20,10 @@ import {
   type InputRequest,
   type InputResponse,
 } from "@/core/attention/api";
+import { readAccessible } from "@/core/attention/read";
 import { useI18n } from "@/core/i18n/hooks";
 import { assignmentPagesTranslations } from "@/core/i18n/locales/assignment-pages";
+import { assignmentResponses } from "@/core/i18n/locales/assignment-responses";
 
 import { WorkSources } from "./work-sources";
 
@@ -27,7 +33,7 @@ export function useAssignmentQuestion(
 ) {
   return useQuery({
     queryKey: [...queryKey, "assignment-question", requestId],
-    queryFn: ({ signal }) => getInput(requestId!, signal),
+    queryFn: ({ signal }) => readAccessible(getInput(requestId!, signal)),
     enabled: !!requestId,
     placeholderData: (previous) => (requestId ? previous : undefined),
     retry: false,
@@ -73,7 +79,7 @@ export function AssignmentQuestion({
         </h3>
       ) : query.isPending ? (
         <p role="status">{t.common.loading}</p>
-      ) : query.isError ? (
+      ) : (query.isError || query.data === null) && !request ? (
         <div className="space-y-2">
           <p role="alert">{copy.questionLoadFailed}</p>
           <Button variant="outline" onClick={() => void query.refetch()}>
@@ -153,12 +159,14 @@ export function AssignmentQuestionsHistory({
   instance,
   reader,
   work,
+  revision,
   decisions,
   queryKey,
 }: {
   instance: SynthDetail;
   reader: RefusalReader;
   work: string;
+  revision: number;
   decisions: WorkEvent[];
   queryKey: unknown[];
 }) {
@@ -166,10 +174,47 @@ export function AssignmentQuestionsHistory({
   const copy = assignmentPagesTranslations(locale);
   const heading = useId();
   const history = useQuery({
-    queryKey: [...queryKey, "assignment-questions", work],
+    queryKey: [...queryKey, "assignment-questions", work, revision],
     queryFn: ({ signal }) => closedQuestions(work, signal),
     retry: false,
   });
+  const byQuestion = new Map<string, WorkEvent>();
+  for (const event of decisions) {
+    if (event.action === "decide" && event.record.blocker)
+      byQuestion.set(event.record.blocker.id, event);
+  }
+  const missing =
+    history.data
+      ?.filter(
+        (request) =>
+          request.purpose === "decision" &&
+          !byQuestion.has(request.basis_id) &&
+          (!request.closed_reason || request.closed_reason === "resolved"),
+      )
+      .map((request) => request.basis_id) ?? [];
+  const older = useQuery({
+    queryKey: [...queryKey, "earlier-decisions", work, revision, missing],
+    enabled: missing.length > 0 && decisions.length === 50,
+    queryFn: async ({ signal }) => {
+      const needed = new Set(missing);
+      const found: WorkEvent[] = [];
+      for (let offset = 50; needed.size; offset += 50) {
+        const { events } = await workHistory(instance.id, work, offset, signal);
+        for (const event of events)
+          if (
+            event.action === "decide" &&
+            event.record.blocker &&
+            needed.delete(event.record.blocker.id)
+          )
+            found.push(event);
+        if (events.length < 50) break;
+      }
+      return found;
+    },
+    retry: false,
+  });
+  for (const event of older.data ?? [])
+    if (event.record.blocker) byQuestion.set(event.record.blocker.id, event);
   if (history.data?.length === 0) return null;
   return (
     <section aria-labelledby={heading} className="space-y-3 wrap-anywhere">
@@ -177,21 +222,24 @@ export function AssignmentQuestionsHistory({
         {copy.questionHistory}
       </h2>
       {history.isPending && <p role="status">{t.common.loading}</p>}
-      {history.isError && (
+      {(history.isError || older.isError) && (
         <div className="space-y-2">
           <p role="alert">{copy.questionsLoadFailed}</p>
-          <Button variant="outline" onClick={() => void history.refetch()}>
+          <Button
+            variant="outline"
+            onClick={() => void (history.isError ? history : older).refetch()}
+          >
             {copy.retry}
           </Button>
         </div>
       )}
       {history.data?.map((request) => (
         <ClosedQuestion
-          decision={decisions.find(
-            (e) =>
-              e.action === "decide" &&
-              e.record.blocker?.id === request.basis_id,
-          )}
+          decision={
+            request.purpose === "decision"
+              ? byQuestion.get(request.basis_id)
+              : undefined
+          }
           key={request.id}
           request={request}
           queryKey={queryKey}
@@ -253,7 +301,13 @@ function ClosedQuestion({
       )}
       {responses.data?.map((reply) => (
         <div key={reply.id} className="space-y-1">
-          <p className="whitespace-pre-wrap">{reply.text ?? reply.choice}</p>
+          {reply.disposition === "cannot_provide" && (
+            <p className="font-semibold">{assignmentResponses(locale).cant}</p>
+          )}
+          {reply.choice && (
+            <p className="whitespace-pre-wrap">{reply.choice}</p>
+          )}
+          {reply.text && <p className="whitespace-pre-wrap">{reply.text}</p>}
           <p className="text-muted-foreground">
             <ActorName id={reply.actor_id} instance={instance} />
           </p>
@@ -264,7 +318,14 @@ function ClosedQuestion({
           />
         </div>
       ))}
-      {decision?.note && <p className="whitespace-pre-wrap">{decision.note}</p>}
+      {decision?.note && (
+        <div className="space-y-1">
+          <p className="whitespace-pre-wrap">{decision.note}</p>
+          <p className="text-muted-foreground">
+            <ActorName id={decision.actor_id} instance={instance} />
+          </p>
+        </div>
+      )}
     </article>
   );
 }

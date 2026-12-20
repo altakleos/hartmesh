@@ -372,7 +372,19 @@ for (const kind of ["ordinary", "synth"] as const) {
       const send = page.getByRole("button", { name: "Send", exact: true });
       const mode = page.getByRole("radio", { name: /^Use it in this reply/ });
       const attach = page.getByTestId("add-attachments-button");
-      const draft = page.locator("form").getByText(name, { exact: true });
+      const form = page.locator("form");
+      const expectDraftFiles = async (count: 0 | 1) => {
+        const chip = form
+          .locator("[data-device-attachment]")
+          .getByText(name, { exact: true });
+        const label = form.getByTitle(name, { exact: true });
+        await expect(chip).toHaveCount(count);
+        await expect(label).toHaveCount(count);
+        if (count) {
+          await expect(label).toBeVisible();
+          await expect(label).toHaveText(name);
+        }
+      };
       const pick = async (content: string) => {
         await expect(attach).toBeEnabled();
         const chooser = page.waitForEvent("filechooser");
@@ -387,7 +399,7 @@ for (const kind of ["ordinary", "synth"] as const) {
           mimeType: "text/csv",
           buffer: Buffer.from(content),
         });
-        await expect(draft).toHaveCount(1);
+        await expectDraftFiles(1);
       };
 
       await textarea.fill("Use the first revision");
@@ -406,7 +418,7 @@ for (const kind of ["ordinary", "synth"] as const) {
             .locator("form")
             .getByText("Steer accepts text only. Use Queue to send files."),
         ).toBeVisible();
-        await expect(draft).toHaveCount(1);
+        await expectDraftFiles(1);
         await page
           .getByRole("radio", { name: /^Send after this reply/ })
           .check();
@@ -419,19 +431,19 @@ for (const kind of ["ordinary", "synth"] as const) {
         ),
       ).toBeVisible();
       await expect(textarea).toHaveValue("Use the first revision");
-      await expect(draft).toHaveCount(1);
+      await expectDraftFiles(1);
       await send.click();
       await expect(
         page.getByText("Message with attachments queued."),
       ).toBeVisible();
       await expect(textarea).toHaveValue("");
-      await expect(draft).toHaveCount(0);
+      await expectDraftFiles(0);
 
       await textarea.fill("Use the second revision");
       await pick("source,other\n");
       await send.click();
       await expect(textarea).toHaveValue("");
-      await expect(draft).toHaveCount(0);
+      await expectDraftFiles(0);
       const rows = page.getByTestId("run-input-item");
       await expect(rows).toHaveCount(2);
       await expect(

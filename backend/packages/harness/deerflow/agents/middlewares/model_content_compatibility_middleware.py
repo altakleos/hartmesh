@@ -84,7 +84,7 @@ application.
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, override
 from urllib.parse import urlparse
 
@@ -229,12 +229,29 @@ class ModelContentCompatibilityMiddleware(AgentMiddleware[AgentState]):
     unknown, image inputs retain the existing serializer-based behavior.
     """
 
-    def __init__(self, *, supports_vision: bool = True) -> None:
+    def __init__(self, *, supports_vision: bool = True, fallback_models: Sequence[Any] = ()) -> None:
         super().__init__()
         self._supports_vision = supports_vision
+        # A fallback entry can declare a different vision capability than the
+        # primary (e.g. a vision primary failing over to a text-only backup).
+        # Keep the resolved entries so the request is normalized against the
+        # model that will actually receive it, not only the primary.
+        self._fallback_models = tuple(fallback_models)
+        self._fallback_vision = tuple((getattr(fallback, "model", None), getattr(fallback, "supports_vision", None)) for fallback in self._fallback_models)
 
     def release_policy_parameters(self) -> dict[str, object]:
-        return {"supports_vision": self._supports_vision}
+        if not self._fallback_models:
+            return {"supports_vision": self._supports_vision}
+        return {
+            "supports_vision": self._supports_vision,
+            "fallback_supports_vision": [{"name": getattr(fallback, "name", None), "supports_vision": getattr(fallback, "supports_vision", None)} for fallback in self._fallback_models],
+        }
+
+    def _supports_vision_for(self, model: Any) -> bool | None:
+        for fallback_model, supports_vision in self._fallback_vision:
+            if fallback_model is model:
+                return supports_vision
+        return self._supports_vision
 
     @override
     def wrap_model_call(
@@ -254,7 +271,7 @@ class ModelContentCompatibilityMiddleware(AgentMiddleware[AgentState]):
         return await handler(self._sanitize_request(request))
 
     def _sanitize_request(self, request: ModelRequest) -> ModelRequest:
-        patched = _sanitize_messages(request.messages, request.model, self._supports_vision)
+        patched = _sanitize_messages(request.messages, request.model, self._supports_vision_for(request.model) is not False)
         if patched is None:
             return request
         # An OpenAI response ID references the provider's original history.

@@ -77,6 +77,10 @@ from deerflow.spaces.contract import Custody, MutationMode
 from deerflow.spaces.principals import HostPrincipalResolver
 
 REPO = Path(__file__).resolve().parents[2]
+# The bundle's first row for this key speaks chat completions through the plain
+# OpenAI client, as its OpenAI rows did before they moved to the Responses API.
+# Turns scripted as chat completions run on it.
+CHAT_COMPLETIONS_KEYS = {"ATLASCLOUD_API_KEY": "sk-synthetic"}
 OWNER = "00000000-0000-0000-0000-00000000000a"
 BOT = 9_000_000_091
 PERSON = 7_000_000_091
@@ -137,6 +141,14 @@ def chat_completions_stream(*, text_value="", tool=None, identity="chatcmpl-1") 
     events.append((None, {**common, "choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}}))
     events.append((None, "[DONE]"))
     return _sse(events)
+
+
+def gemini_stream(*, text_value="") -> bytes:
+    """``streamGenerateContent`` with ``alt=sse``: each event is a whole response."""
+    chunks = [{"candidates": [{"content": {"role": "model", "parts": [{"text": piece}]}, "index": 0}], "modelVersion": "stand-in"} for piece in _halves(text_value)]
+    chunks[-1]["candidates"][0]["finishReason"] = "STOP"
+    chunks[-1]["usageMetadata"] = {"promptTokenCount": 10, "candidatesTokenCount": 5, "totalTokenCount": 15}
+    return _sse((None, chunk) for chunk in chunks)
 
 
 def responses_stream(*, text_value="", tool=None, identity="resp_1") -> bytes:
@@ -235,7 +247,7 @@ class ProviderWire:
 
     def __init__(self, replies, auxiliary):
         self.replies, self.auxiliary, self.lead_requests = list(replies), auxiliary, 0
-        self.lead_bodies = []
+        self.lead_bodies, self.lead_urls = [], []
 
     def respond(self, request):
         if request.url.host == "searxng":
@@ -245,6 +257,7 @@ class ProviderWire:
         if json.loads(request.content or b"{}").get("tools"):
             self.lead_requests += 1
             self.lead_bodies.append(request.content.decode())
+            self.lead_urls.append(str(request.url))
             assert self.replies, "The lead model was called more often than this test scripted"
             reply = self.replies.pop(0)
             body = reply() if callable(reply) else reply

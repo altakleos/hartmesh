@@ -2143,7 +2143,20 @@ revokes one personal connection, including for administrators.
 `POST /api/channels/{provider}/connect` can return `409` when the account
 or provider changes during issuance. Reload Settings and start a new attempt
 if access is still available. A `429` means the caller already has five
-pending codes for this provider. A code expires after ten minutes.
+pending codes for this provider. The response header `X-First-Code-Expires-At`
+gives the first expiry in UTC. Codes expire after ten minutes. Only their maker
+can read an active connection result for ten more minutes. A successful new
+binding sets `connected_at` without replacing the original creation date.
+Older rows may lack this value.
+
+The features response maps app ids to signed-in image URLs in `channel_pictures`.
+`GET /api/channels/{provider}/picture` serves the loaded image. Catalogue
+entries include `picture_url` and `withdrawn`. Administrators also get
+`unverified` and apps awaiting setup.
+
+Providers expose `running`, `bot_name` and `requires_connection`. Only admins
+receive `credential_fields`, `credential_values`, `connected_count` and
+`unavailable_reason`. Slack directory permissions are optional.
 
 **Runtime bot credentials.** `POST /api/channels/{provider}/runtime-config`
 (body `{"values": {...}}`, keyed by the provider's `credential_fields`) and

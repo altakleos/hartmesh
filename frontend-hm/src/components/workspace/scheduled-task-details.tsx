@@ -29,6 +29,7 @@ import { parseCron } from "@/core/scheduled-tasks/cron";
 import { explainFailure } from "@/core/scheduled-tasks/failure";
 import {
   describeTaskSchedule,
+  taskResults,
   taskState,
 } from "@/core/scheduled-tasks/task-overview";
 import type {
@@ -139,6 +140,7 @@ export function ScheduledTaskDetails({
   task,
   history,
   hasOlder,
+  olderFailed,
   showOlder,
   heading,
   focusStatus,
@@ -149,12 +151,16 @@ export function ScheduledTaskDetails({
   actions,
   footer,
   conversationTitle,
+  titleFailed,
+  historyPending,
+  retryHistory,
   administrator,
   provider,
 }: {
   task: ScheduledTask;
   history: ScheduledTaskRun[];
   hasOlder: boolean;
+  olderFailed?: boolean;
   showOlder: () => void;
   heading: RefObject<HTMLHeadingElement | null>;
   focusStatus?: RefObject<HTMLDivElement | null>;
@@ -164,7 +170,10 @@ export function ScheduledTaskDetails({
   refusal?: ReactNode;
   actions: ReactNode;
   footer: ReactNode;
-  conversationTitle: string | null;
+  conversationTitle: string | null | undefined;
+  titleFailed?: boolean;
+  historyPending?: boolean;
+  retryHistory?: () => void;
   administrator: boolean;
   provider?: string;
 }) {
@@ -185,35 +194,46 @@ export function ScheduledTaskDetails({
     return () => observer.disconnect();
   }, [showPrompt, task.prompt]);
   const rowRefs = useRef(new Map<string, HTMLElement>());
+  const historyHeading = useRef<HTMLHeadingElement>(null);
   const newRowIndex = useRef<number | null>(null);
-  const state = taskState(task);
-  const latestScheduledFailure = history.find(
-    (row) =>
-      row.trigger === "scheduled" &&
-      (row.status === "failed" || row.status === "interrupted"),
-  );
-  const scheduledStatus = task.latest_scheduled_run?.status;
-  const previousScheduleFailed =
-    scheduledStatus === "failed" || scheduledStatus === "interrupted";
-  const failureTime = previousScheduleFailed
-    ? (latestScheduledFailure?.started_at ??
-      latestScheduledFailure?.scheduled_for ??
-      task.latest_scheduled_run?.finished_at ??
-      task.last_run_at)
-    : null;
+  const { latest, failureTime } = taskResults(task, history);
+  const initialState = taskState(task);
+  const failed =
+    latest?.status === "failed" || latest?.status === "interrupted";
+  const recovered =
+    failureTime && latest?.trigger === "manual" && latest.status === "success";
+  const state =
+    initialState === "repeatFailure" && latest && !failed && !recovered
+      ? "next"
+      : initialState;
   const lastTime = task.last_run_at ? when(task.last_run_at) : "";
+  const resultTime = latest ? when(latest.time) : "";
   const nextTime = task.next_run_at ? when(task.next_run_at) : "";
   const message = explainFailure(
-    previousScheduleFailed
-      ? (latestScheduledFailure?.error ?? task.latest_scheduled_run?.error)
-      : task.last_error,
+    failed
+      ? latest.error
+      : state === "repeatFailure"
+        ? task.latest_scheduled_run?.error
+        : task.last_error,
     copy,
     t.pages.appName,
     provider,
+    locale,
   );
-  const latestManual = history.find(
-    (row) => row.trigger === "manual" && row.status === "success",
-  );
+  const hasRun =
+    task.last_run_at != null ||
+    task.run_count > 0 ||
+    task.latest_scheduled_run != null ||
+    history.length > 0;
+  const lastResult = failed
+    ? [copy.lastFailed(resultTime), message.sentence, message.next]
+        .filter(Boolean)
+        .join(" ")
+    : latest
+      ? copy.lastDone(resultTime)
+      : !hasRun
+        ? copy.hasNotRun
+        : null;
   const executing = history.find(
     (row) => row.status === "running" || row.status === "launching",
   );
@@ -234,26 +254,20 @@ export function ScheduledTaskDetails({
                 (task.schedule_type === "once"
                   ? copy.runsOnce(nextTime)
                   : copy.runsNext(nextTime)),
-              lastTime
-                ? task.latest_scheduled_run?.status === "failed" ||
-                  task.latest_scheduled_run?.status === "interrupted"
-                  ? copy.lastFailed(lastTime)
-                  : copy.lastDone(lastTime)
-                : copy.hasNotRun,
+              lastResult,
             ];
       case "repeatFailure": {
-        const manualTime =
-          latestManual?.started_at ?? latestManual?.scheduled_for;
         return [
-          failureTime ? copy.failedAt(when(failureTime)) : copy.repeatFailure,
+          failed
+            ? copy.lastFailed(resultTime)
+            : failureTime
+              ? copy.failedAt(when(failureTime))
+              : copy.repeatFailure,
           [
             message.sentence,
             message.next,
             nextTime && copy.againAt(nextTime),
-            manualTime &&
-              failureTime &&
-              Date.parse(manualTime) > Date.parse(failureTime) &&
-              copy.manualDone(when(manualTime)),
+            recovered && copy.manualDone(resultTime),
           ]
             .filter(Boolean)
             .join(" "),
@@ -460,14 +474,28 @@ export function ScheduledTaskDetails({
           <h3 className="text-base font-semibold">{copy.where}</h3>
           {task.context_mode === "fresh_thread_per_run" ? (
             <p>{copy.fresh}</p>
-          ) : task.thread_id && conversationTitle ? (
+          ) : task.thread_id && titleFailed ? (
+            <div>
+              <p>{copy.nameFailed}</p>
+              <Link
+                className="control-target inline-flex items-center underline"
+                href={pathOfThread(task.thread_id)}
+              >
+                {copy.openConversation}
+              </Link>
+            </div>
+          ) : task.thread_id &&
+            conversationTitle === undefined ? null : task.thread_id &&
+            conversationTitle !== null ? (
             <p className="wrap-anywhere">
               {copy.reuseBefore}
               <Link
                 className="control-target inline-flex min-h-11 items-center underline"
                 href={pathOfThread(task.thread_id)}
               >
-                {conversationTitle}
+                {conversationTitle === ""
+                  ? copy.openConversation
+                  : conversationTitle}
               </Link>
               {copy.reuseAfter}
             </p>
@@ -476,9 +504,28 @@ export function ScheduledTaskDetails({
           )}
         </section>
         <section className="space-y-2" data-testid="scheduled-task-runs">
-          <h3 className="font-semibold">{copy.history}</h3>
-          {!history.length && (
-            <p className="text-muted-foreground text-sm">{copy.hasNotRun}</p>
+          <h3 ref={historyHeading} tabIndex={-1} className="font-semibold">
+            {copy.history}
+          </h3>
+          {historyPending ? (
+            <p role="status">{t.common.loading}</p>
+          ) : retryHistory ? (
+            <div>
+              <p role="alert">{copy.historyFailed}</p>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  historyHeading.current?.focus({ preventScroll: true });
+                  retryHistory();
+                }}
+              >
+                {copy.retry}
+              </Button>
+            </div>
+          ) : (
+            !hasRun && (
+              <p className="text-muted-foreground text-sm">{copy.hasNotRun}</p>
+            )
           )}
           <ul className="divide-y" data-testid="scheduled-task-run-list">
             {history.map((run) => {
@@ -492,6 +539,7 @@ export function ScheduledTaskDetails({
                 copy,
                 t.pages.appName,
                 provider,
+                locale,
               );
               const body =
                 run.status === "failed" ||
@@ -574,9 +622,10 @@ export function ScheduledTaskDetails({
                 showOlder();
               }}
             >
-              {copy.showOlder}
+              {olderFailed ? copy.retry : copy.showOlder}
             </Button>
           )}
+          {olderFailed && <p role="alert">{copy.historyFailed}</p>}
         </section>
       </div>
       {footer}

@@ -21,7 +21,9 @@ import {
   SafeStreamdown,
   toStreamdownComponents,
 } from "@/core/streamdown/components";
+import { MessageHeading } from "@/core/streamdown/message-heading";
 import { getFileExtensionDisplayName, getFileName } from "@/core/utils/files";
+import { cn } from "@/lib/utils";
 
 import { ArtifactLink } from "../citations/artifact-link";
 import { CitationSourcesPanel } from "../citations/citation-sources-panel";
@@ -124,6 +126,8 @@ export function ArtifactDownloadFallback({
 export function ArtifactFilePreview({
   svgImageUrl,
   inPanel = false,
+  lowerHeadings = false,
+  inConversation = false,
   content,
   language,
   scrollKey,
@@ -133,6 +137,8 @@ export function ArtifactFilePreview({
   content: string;
   svgImageUrl?: string;
   inPanel?: boolean;
+  lowerHeadings?: boolean;
+  inConversation?: boolean;
   language: string;
   scrollKey: string;
   url?: string;
@@ -247,7 +253,11 @@ export function ArtifactFilePreview({
   if (language === "markdown") {
     return (
       <div
-        className="size-full overflow-auto px-4 py-3"
+        className={cn(
+          "size-full overflow-auto px-4 py-3",
+          lowerHeadings &&
+            "[&_[data-streamdown=table-wrapper]_button]:min-h-[var(--control-target-size)] [&_[data-streamdown=table-wrapper]_button]:min-w-[var(--control-target-size)]",
+        )}
         onMouseUp={(event) => onTextSelection?.(event.currentTarget)}
         onKeyUp={(event) => onTextSelection?.(event.currentTarget)}
         onTouchEnd={(event) => onTextSelection?.(event.currentTarget)}
@@ -266,7 +276,17 @@ export function ArtifactFilePreview({
               ? selectionPlugins
               : artifactMarkdownPlugins.rehypePlugins
           }
-          components={toStreamdownComponents({ a: ArtifactLink })}
+          components={toStreamdownComponents({
+            a: ArtifactLink,
+            ...(lowerHeadings && {
+              h1: "h2",
+              h2: "h3",
+              h3: "h4",
+              h4: "h5",
+              h5: "h6",
+            }),
+            ...(inConversation ? { h1: MessageHeading } : {}),
+          })}
         >
           {content ?? ""}
         </SafeStreamdown>

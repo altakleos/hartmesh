@@ -96,6 +96,7 @@ EMPTY_DEFAULT_KEYS = {"HARTMESH_PRIVATE_ENDPOINTS"}
 PASSTHROUGH_KEYS = {
     "HARTMESH_AGENT_CONNECTIONS",
     "HARTMESH_CONNECTION_VERIFY",
+    "HARTMESH_CHANNEL_VERIFY",
     "HARTMESH_SYNTHS_PER_USER",
     "HARTMESH_BATCHES",
     "HARTMESH_TELEGRAM",
@@ -820,7 +821,7 @@ def test_env_example_lists_exactly_the_fixed_contract_keys() -> None:
     keys = {line.split("=", 1)[0] for line in lines if line and not line.startswith("#")}
     assert keys == CONTRACT_KEYS | SIGN_ON_KEYS, "the example shows sign-on-only mode"
     comments = [line for line in lines if line.startswith("#")]
-    assert len(comments) == 35
+    assert len(comments) == 37
     assert "sign-on-only" in comments[0] and LOCAL_PASSWORDS_KEY in comments[0] and "callback" in comments[0]
     assert "Membership follows the claim" in comments[1] and "HARTMESH_SIGN_ON_ROLES" in comments[1]
     assert [line.split("=", 1)[0] for line in comments[2:5]] == ["#HARTMESH_SIGN_ON_ACCESS_CLAIM", "#HARTMESH_SIGN_ON_ACCESS_VALUES", "#HARTMESH_SIGN_ON_ROLES"], "the optional access keys are shown commented out"
@@ -850,13 +851,15 @@ def test_env_example_lists_exactly_the_fixed_contract_keys() -> None:
     assert comments[25] == "#HARTMESH_PRIVATE_ENDPOINTS=", "optional, shown commented out and empty: absent means none"
     assert "verification installations only" in comments[26] and "unset at a customer" in comments[26]
     assert comments[27] == "#HARTMESH_CONNECTION_VERIFY=on"
-    assert "default to on" in comments[28] and "off" in comments[28]
-    assert comments[29] == "#HARTMESH_AGENT_CONNECTIONS=on"
-    assert "personal chats" in comments[30] and "agent conversations" in comments[30]
-    assert comments[31] == "#HARTMESH_BATCHES=off"
-    assert "Enabled and running" in comments[32]
-    assert comments[33] == "#HARTMESH_ACTIVE_SCHEDULED_TASKS_PER_USER=20"
-    assert "verbatim" in comments[34] and "subset" in comments[34]
+    assert "undated chat apps" in comments[28]
+    assert comments[29] == "#HARTMESH_CHANNEL_VERIFY=on"
+    assert "default to on" in comments[30] and "off" in comments[30]
+    assert comments[31] == "#HARTMESH_AGENT_CONNECTIONS=on"
+    assert "personal chats" in comments[32] and "agent conversations" in comments[32]
+    assert comments[33] == "#HARTMESH_BATCHES=off"
+    assert "Enabled and running" in comments[34]
+    assert comments[35] == "#HARTMESH_ACTIVE_SCHEDULED_TASKS_PER_USER=20"
+    assert "verbatim" in comments[36] and "subset" in comments[36]
     values = dict(line.split("=", 1) for line in lines if line and not line.startswith("#"))
     assert values["HARTMESH_TRUSTED_PROXIES"] == "192.0.2.10,192.0.2.11"
     assert values["HARTMESH_PUBLIC_HOST"] == "tenant.example.com"
@@ -1035,8 +1038,8 @@ def test_catalog_fragments_are_derived_from_the_example_and_reference_only_their
     ("label", "keys", "expected_models", "expected_search"),
     [
         ("none", set(), [], "deerflow.community.searxng.tools:web_search_tool"),
-        ("one", {"GEMINI_API_KEY"}, ["gemini-2.5-pro"], "deerflow.community.searxng.tools:web_search_tool"),
-        ("several", {"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "TAVILY_API_KEY", "SERPER_API_KEY"}, ["gpt-4", "gpt-5-responses", "claude-sonnet-5-5"], "deerflow.community.tavily.tools:web_search_tool"),
+        ("one", {"GEMINI_API_KEY"}, ["gemini-3.8-flash"], "deerflow.community.searxng.tools:web_search_tool"),
+        ("several", {"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "TAVILY_API_KEY", "SERPER_API_KEY"}, ["gpt-6.1-terra", "gpt-6.2-sol", "claude-sonnet-5-5"], "deerflow.community.tavily.tools:web_search_tool"),
     ],
 )
 def test_render_includes_only_present_providers_and_leaves_no_absent_reference(render_config: ModuleType, label: str, keys: set[str], expected_models: list[str], expected_search: str) -> None:
@@ -1169,7 +1172,7 @@ def test_render_output_is_a_valid_app_config(render_config: ModuleType, monkeypa
     path = tmp_path / "config.yaml"
     path.write_text(rendered, encoding="utf-8")
     config = AppConfig.from_file(str(path))
-    assert [model.name for model in config.models] == ["gpt-4", "gpt-5-responses"]
+    assert [model.name for model in config.models] == ["gpt-6.1-terra", "gpt-6.2-sol"]
     assert config.sandbox.use == "deerflow.community.aio_sandbox:AioSandboxProvider"
     assert config.sandbox.replicas == SANDBOX_SLOTS
     assert config.sandbox.environment == SLIM_SANDBOX_ENV, "the render copies the slim sandbox environment through unchanged"

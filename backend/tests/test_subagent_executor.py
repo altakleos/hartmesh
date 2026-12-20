@@ -516,6 +516,28 @@ class TestAgentConstruction:
         model_factory.assert_not_called()
         graph_factory.assert_not_called()
 
+    @pytest.mark.parametrize(("parent_model", "expected"), [("chosen", "chosen"), (None, "default"), ("went-too", "default")])
+    def test_a_configured_model_no_longer_configured_counts_as_no_model(self, classes, base_config, monkeypatch, parent_model, expected):
+        """A subagent whose model went is run as one that names none: on its conversation's model, or the default where there is none or it went too."""
+        from dataclasses import replace
+
+        from deerflow.config.app_config import AppConfig
+        from deerflow.config.model_config import ModelConfig
+        from deerflow.config.sandbox_config import SandboxConfig
+        from deerflow.subagents import executor as executor_module
+
+        models = [ModelConfig(name=name, use="langchain_openai:ChatOpenAI", model=name) for name in ("default", "chosen")]
+        app_config = AppConfig(models=models, sandbox=SandboxConfig(use="deerflow.sandbox.local:LocalSandboxProvider"))
+        built = []
+        monkeypatch.setattr(executor_module, "create_chat_model", lambda **kwargs: built.append(kwargs["name"]) or (_ for _ in ()).throw(RuntimeError("built")))
+        executor = classes["SubagentExecutor"](config=replace(base_config, model="gpt-4"), tools=[], app_config=app_config, parent_model=parent_model)
+
+        with pytest.raises(RuntimeError, match="built"):
+            asyncio.run(executor._create_agent())
+
+        assert built == [expected]
+        assert executor.model_name == expected
+
     def test_create_agent_threads_explicit_app_config_to_model_and_middlewares(
         self,
         classes,
@@ -935,7 +957,8 @@ class TestAgentConstruction:
     async def test_ordinary_child_retains_configured_mount_guidance(self, classes, base_config, monkeypatch):
         from deerflow.config.app_config import AppConfig
 
-        config = AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider", "mounts": [{"host_path": "/operator/docs", "container_path": "/mnt/reference", "read_only": True}]}})
+        models = [{"name": "fixture-model", "use": "langchain_openai:ChatOpenAI", "model": "fixture-model"}]
+        config = AppConfig.model_validate({"models": models, "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider", "mounts": [{"host_path": "/operator/docs", "container_path": "/mnt/reference", "read_only": True}]}})
         executor = classes["SubagentExecutor"](config=base_config, tools=[], thread_id="ordinary", parent_model="fixture-model", app_config=config)
         monkeypatch.setattr(executor, "_load_skills", AsyncMock(return_value=[]))
         state, _, _ = await executor._build_initial_state("Read the configured reference")
@@ -8650,3 +8673,30 @@ class TestExecutionTimeoutStartsAtAdmission:
             if execution_id is not None:
                 module.request_cancel_background_task(execution_id)
                 module.force_cleanup_background_task(execution_id)
+
+
+def test_executor_supplies_the_subagent_models_own_chain(classes, base_config, monkeypatch):
+    from deerflow.config.app_config import AppConfig
+    from deerflow.config.model_config import ModelConfig
+    from deerflow.config.sandbox_config import SandboxConfig
+    from deerflow.subagents import executor as executor_module
+
+    primary = ModelConfig(name="child-model", model="child-model", use="langchain_openai:ChatOpenAI", fallbacks=["backup"])
+    backup = ModelConfig(name="backup", model="backup", use="langchain_openai:ChatOpenAI")
+    config = AppConfig(models=[primary, backup], sandbox=SandboxConfig(use="deerflow.sandbox.local:LocalSandboxProvider"))
+    captured = {}
+    model = object()
+
+    def compose(**kwargs):
+        captured.update(kwargs)
+        return []
+
+    monkeypatch.setattr(importlib.import_module("deerflow.models.fallbacks"), "create_chat_model", lambda **kwargs: model)
+    monkeypatch.setattr(executor_module, "create_chat_model", lambda **kwargs: object())
+    monkeypatch.setattr(executor_module, "create_agent", lambda **kwargs: SimpleNamespace(get_graph=lambda: SimpleNamespace(nodes={})))
+    key = "deerflow.agents.middlewares.tool_error_handling_middleware"
+    monkeypatch.setitem(sys.modules, key, _module(key, build_subagent_runtime_middlewares=compose))
+    executor = classes["SubagentExecutor"](config=base_config, tools=[], app_config=config, parent_model="child-model")
+    asyncio.run(executor._create_agent())
+    (entry,) = captured["model_fallbacks"]
+    assert entry.name == "backup" and entry.model is model

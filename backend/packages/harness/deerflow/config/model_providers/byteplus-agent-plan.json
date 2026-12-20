@@ -1,0 +1,184 @@
+{
+  "format": 1,
+  "id": "byteplus-agent-plan",
+  "name": "BytePlus (Agent Plan)",
+  "verified": null,
+  "use": "deerflow.models.patched_deepseek:PatchedChatDeepSeek",
+  "address": "https://ark.ap-southeast.bytepluses.com/api/plan/v3",
+  "address_field": "api_base",
+  "key_field": "api_key",
+  "entry": {
+    "reasoning": {
+      "thinking": "unsupported",
+      "dialect": "none"
+    }
+  },
+  "key": {
+    "settings": [],
+    "starts_with": []
+  },
+  "list": {
+    "path": "/models",
+    "key_in": "bearer",
+    "ids": "data[].id"
+  },
+  "passes_on": false,
+  "models": [
+    {
+      "id": "deepseek-v4-pro",
+      "name": "deepseek-v4-pro",
+      "entry": {
+        "reasoning": {
+          "thinking": "optional",
+          "dialect": "openai_extra_body",
+          "history": "preserve"
+        },
+        "when_thinking_enabled": {
+          "extra_body": {
+            "thinking": {
+              "type": "enabled"
+            }
+          }
+        },
+        "when_thinking_disabled": {
+          "extra_body": {
+            "thinking": {
+              "type": "disabled"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "deepseek-v4.1-flash",
+      "name": "deepseek-v4.1-flash",
+      "entry": {
+        "reasoning": {
+          "thinking": "optional",
+          "dialect": "openai_extra_body",
+          "history": "preserve"
+        },
+        "supports_vision": true,
+        "when_thinking_enabled": {
+          "extra_body": {
+            "thinking": {
+              "type": "enabled"
+            }
+          }
+        },
+        "when_thinking_disabled": {
+          "extra_body": {
+            "thinking": {
+              "type": "disabled"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "deepseek-v4.1-flash-economy",
+      "name": "deepseek-v4.1-flash-economy",
+      "entry": {
+        "reasoning": {
+          "thinking": "optional",
+          "dialect": "openai_extra_body",
+          "history": "preserve"
+        },
+        "when_thinking_enabled": {
+          "extra_body": {
+            "thinking": {
+              "type": "enabled"
+            }
+          }
+        },
+        "when_thinking_disabled": {
+          "extra_body": {
+            "thinking": {
+              "type": "disabled"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "dola-seed-2.1-turbo",
+      "name": "dola-seed-2.1-turbo",
+      "entry": {
+        "reasoning": {
+          "thinking": "optional",
+          "dialect": "openai_extra_body",
+          "history": "preserve"
+        },
+        "supports_vision": true,
+        "when_thinking_enabled": {
+          "extra_body": {
+            "thinking": {
+              "type": "enabled"
+            }
+          }
+        },
+        "when_thinking_disabled": {
+          "extra_body": {
+            "thinking": {
+              "type": "disabled"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "seed-2.0-lite",
+      "name": "seed-2.0-lite",
+      "entry": {
+        "reasoning": {
+          "thinking": "optional",
+          "dialect": "openai_extra_body",
+          "history": "preserve"
+        },
+        "supports_vision": true,
+        "when_thinking_enabled": {
+          "extra_body": {
+            "thinking": {
+              "type": "enabled"
+            }
+          }
+        },
+        "when_thinking_disabled": {
+          "extra_body": {
+            "thinking": {
+              "type": "disabled"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "seed-2.0-mini",
+      "name": "seed-2.0-mini",
+      "entry": {
+        "reasoning": {
+          "thinking": "optional",
+          "dialect": "openai_extra_body",
+          "history": "preserve"
+        },
+        "supports_vision": true,
+        "when_thinking_enabled": {
+          "extra_body": {
+            "thinking": {
+              "type": "enabled"
+            }
+          }
+        },
+        "when_thinking_disabled": {
+          "extra_body": {
+            "thinking": {
+              "type": "disabled"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "signs": {},
+  "same_as": {}
+}

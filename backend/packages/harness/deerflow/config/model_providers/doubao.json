@@ -1,0 +1,58 @@
+{
+  "format": 1,
+  "id": "doubao",
+  "name": "Volcengine / Doubao (Beijing, API)",
+  "verified": null,
+  "use": "deerflow.models.patched_deepseek:PatchedChatDeepSeek",
+  "address": "https://ark.cn-beijing.volces.com/api/v3",
+  "address_field": "api_base",
+  "key_field": "api_key",
+  "entry": {
+    "reasoning": {
+      "thinking": "unsupported",
+      "dialect": "none"
+    }
+  },
+  "key": {
+    "settings": [
+      "VOLCENGINE_API_KEY"
+    ],
+    "starts_with": []
+  },
+  "list": {
+    "path": "/models",
+    "key_in": "bearer",
+    "ids": "data[].id"
+  },
+  "passes_on": false,
+  "models": [
+    {
+      "id": "doubao-seed-1-8-251228",
+      "name": "doubao-seed-1-8-251228",
+      "entry": {
+        "reasoning": {
+          "thinking": "optional",
+          "dialect": "openai_extra_body",
+          "history": "preserve"
+        },
+        "supports_vision": true,
+        "when_thinking_enabled": {
+          "extra_body": {
+            "thinking": {
+              "type": "enabled"
+            }
+          }
+        },
+        "when_thinking_disabled": {
+          "extra_body": {
+            "thinking": {
+              "type": "disabled"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "signs": {},
+  "same_as": {}
+}

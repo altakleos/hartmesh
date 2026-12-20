@@ -5,6 +5,7 @@
 env: ANTHROPIC_API_KEY
 models:
   - name: claude-sonnet-5-5
+    model_provider: anthropic
     display_name: Claude Sonnet 5.5
     use: langchain_anthropic:ChatAnthropic
     model: claude-sonnet-5-5

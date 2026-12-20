@@ -10,6 +10,9 @@ from types import ModuleType
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import yaml
+from test_compose_tenant_bundle import CATALOG, TEMPLATE, _environ
+from test_compose_tenant_bundle import render_config as render_config
 
 from app.channels.message_bus import MessageBus, OutboundMessage
 from deerflow.persistence.engine import close_engine
@@ -365,3 +368,87 @@ def test_slack_stop_retried_after_cancellation_awaits_the_same_close():
         assert channel._socket_client is None
 
     anyio.run(go)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("telegram", ["", "on", "off"])
+async def test_slack_direct_binding_with_and_without_directory_access(tmp_path, monkeypatch, render_config, telegram):
+    from pathlib import Path
+
+    from app.channels.runtime_config_store import ChannelRuntimeConfigStore, merge_runtime_channel_configs
+    from deerflow.config.app_config import AppConfig
+
+    source = yaml.safe_load(TEMPLATE.read_text())
+    source["product_pack"] = {"path": str(Path(__file__).resolve().parents[2] / "deploy/compose/examples/product")}
+    rendered, _ = render_config.render_text(yaml.safe_dump(source), render_config.load_catalog(CATALOG), dict(_environ(), HARTMESH_TELEGRAM=telegram))
+    document = yaml.safe_load(rendered)
+    config = AppConfig.model_validate(dict(sandbox=source["sandbox"], product_pack=document["product_pack"], channel_connections=document.get("channel_connections", {})))
+    path = tmp_path / "runtime.json"
+    ChannelRuntimeConfigStore(path).set_provider_config("slack", {"enabled": True, "bot_token": "test", "app_token": "test"})
+    channels = {}
+    merge_runtime_channel_configs(channels, config.channel_connections, store=ChannelRuntimeConfigStore(path))
+    import slack_sdk.socket_mode
+
+    from app.channels.reply_locale import ReplyLocaleResolver
+    from app.channels.slack import SlackChannel
+    from deerflow.persistence.user.model import UserRow
+
+    repo = await _make_repo(tmp_path)
+    async with repo.session_factory.begin() as session:
+        session.add(UserRow(id="alice", email="lee@example.com", display_name="Lee"))
+
+    class Socket:
+        def __init__(self, **kwargs):
+            self.socket_mode_request_listeners = []
+            self.live = False
+
+        def connect(self):
+            self.live = True
+
+        def close(self):
+            self.live = False
+
+        def is_connected(self):
+            return self.live
+
+    monkeypatch.setattr(slack_sdk.socket_mode, "SocketModeClient", Socket)
+    replies = asyncio.Queue()
+    loop = asyncio.get_running_loop()
+    web = MagicMock()
+    web.chat_postMessage.side_effect = lambda **kwargs: loop.call_soon_threadsafe(replies.put_nowait, kwargs["text"])
+    web.auth_test.side_effect = ValueError("refused")
+    channel = SlackChannel(MessageBus(), {**channels["slack"], "connection_repo": repo, "reply_locale": ReplyLocaleResolver(repo.session_factory), "web_client_factory": lambda **kwargs: web})
+    try:
+        await channel.start()
+        assert not channel.is_running
+        web.auth_test.side_effect = None
+        web.auth_test.return_value = {"user": "Sample bot", "user_id": "U2"}
+        await channel.start()
+        await channel.wait_for_start()
+        assert channel.is_running and channel.bot_name == "Sample bot"
+        for i, command in enumerate(("connect", "Connect", "/connect", "connect")):
+            code = str(i) * 22
+            if i < 3:
+                await repo.create_oauth_state(owner_user_id="alice", provider="slack", state=code, expires_at=datetime.now(UTC) + timedelta(minutes=2))
+            web.users_info.return_value = {"user": {"profile": {"display_name": "Lee A"}}}
+            web.team_info.return_value = {"team": {"name": "Example workspace"}}
+            if i == 2:
+                web.users_info.side_effect = PermissionError()
+                web.team_info.side_effect = PermissionError()
+            event = {"type": "message", "channel_type": "im", "channel": "D1", "user": "U1", "text": f"{command} {code}", "ts": str(i)}
+            await asyncio.to_thread(channel._handle_message_event, event, team_id="T1")
+            reply = await asyncio.wait_for(replies.get(), 3)
+            if i == 3:
+                assert "invalid or expired" in reply
+            else:
+                assert "as Lee." in reply
+                (row,) = await repo.list_connections("alice")
+                assert row["external_account_name"] == ("Lee A" if i < 2 else None)
+                assert row["workspace_name"] == ("Example workspace" if i < 2 else None)
+        for name, kind in (("D1", "im"), ("C1", "channel")):
+            await asyncio.to_thread(channel._handle_message_event, dict(event, channel=name, channel_type=kind, text="A question", ts=name), team_id="T1")
+            inbound = await asyncio.wait_for(channel.bus.get_inbound(), 3)
+            assert inbound.text == "A question" and inbound.owner_user_id == "alice" and inbound.connection_id == row["id"]
+    finally:
+        await channel.stop()
+        await close_engine()

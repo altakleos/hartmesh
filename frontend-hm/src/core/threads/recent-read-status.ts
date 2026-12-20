@@ -24,18 +24,25 @@ const statuses = new WeakMap<
   ReturnType<typeof createReadStatus>
 >();
 
-export function recentChatReadStatus(client: QueryClient) {
-  let status = statuses.get(client);
+const olderStatuses = new WeakMap<
+  QueryClient,
+  ReturnType<typeof createReadStatus>
+>();
+export function recentChatReadStatus(client: QueryClient, older = false) {
+  const store = older ? olderStatuses : statuses;
+  let status = store.get(client);
   if (!status) {
     status = createReadStatus();
-    statuses.set(client, status);
+    store.set(client, status);
   }
   return status;
 }
 
-export function useRecentChatReadStatus() {
-  const { subscribe, failed, setFailed } =
-    recentChatReadStatus(useQueryClient());
+export function useRecentChatReadStatus(older = false) {
+  const { subscribe, failed, setFailed } = recentChatReadStatus(
+    useQueryClient(),
+    older,
+  );
   return {
     readFailed: useSyncExternalStore(subscribe, failed, () => false),
     setFailed,

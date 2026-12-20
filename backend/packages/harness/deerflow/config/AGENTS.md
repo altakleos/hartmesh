@@ -276,9 +276,76 @@ endpoints; `ManagedModel.runtime_config()` combines them with profile fields and
 marks a custom model `endpoint_policy: public` (see `../models/AGENTS.md`).
 `AppConfig.from_file()` remains YAML-only.
 
+### Company keys
+
+`company_keys.py` holds the company's own model keys, decrypted, as one immutable
+`Held` tuple that `hold()` swaps whole; `hold()` ignores a state older than the
+one held (`version` is the store's last change). The Gateway fills it at start
+(`provider_keys.company.load`, after `rewrap`) and after every committed
+`company.change`; the store stays the truth and the harness never imports the
+Gateway. The holder is per process: another Gateway process sees a change at its
+next start (the Compose profile runs one).
+
+`get_app_config()` and `reload_app_config()` end with `apply_company_keys`, after
+managed models. It returns the configuration beneath when no readable key has a
+model, and otherwise a new snapshot, cached on that configuration per held
+tuple, so a run keeps the one it started with; a merge that raises is logged and
+yields the lists unchanged. The entries it was given are the rows. A key's model
+joins every row whose `model_provider` and `model` match it after
+`model_provider_catalog.canonical` (`same_as`). At the row's own
+provider and address the key's entry copies the row's entry and swaps the key
+fields; elsewhere it is `Provider.settings` of the key's provider. A model that
+matches no row becomes a new row `{provider}:{identifier}` (for an address key,
+`address_row_name`: `{identifier}@{digest of the address}`), placed after all
+listed rows by key sequence. Each key a row has is an entry, ordered:
+keys marked `first` by sequence, the row's own key (none when the row's key is
+empty), the remaining keys by sequence. The first carries the row's name, display name, description and
+aliases; the others are `{row}~{key id}` and `{row}~provider`, with no aliases or
+fallbacks, after every row, so `models[0]` stays the default. The row entry's
+`fallbacks` are the others (at most 8) and replace what the lists gave it. An
+unreadable key reaches nothing. Entries of a key with no catalogue provider, or
+not at its provider's own address, carry `endpoint_policy: public`.
+
+Code that lists models or accepts a model's name uses `rows()` and
+`get_row_config()`; `get_model_config()` still finds key entries, which the
+stand-in chain names. `row_of()` maps an entry to its row and `key_of()` to its
+company key (None for the row's own key): pacing is keyed by both, stand-ins are
+authorised by the row, and run metadata names rows. `listed_models()` is the rows
+as the lists gave them: the skill check hashes only those, and voice notes and
+the saved-models catalogue read them. `create_chat_model` builds a key entry only
+with `stand_in_for` its row (the stand-in chain). Tests:
+`tests/test_company_keys.py`, `tests/test_company_key_entries.py`.
+
 The tenant bundle's optional `provider.json` supplies `display_name` and an
 HTTPS `support_url`, separate from customer `brand.json`. Invalid fields degrade
 independently with value-free problems; only authenticated features expose them.
+
+### Deployment model lists
+
+`model_lists.py` resolves both versioned lists before environment expansion.
+Keep `model_provider` out of SDK constructor settings and assembly parameters.
+The profile renderer pins the source documents when stored keys are applied.
+Only the operator check reads a candidate. The CLI reads `model_policy` from
+the effective or base render and never prints environment values.
+A row's thinking fields (`model_lists.THINKING`) replace the provider entry's
+as one group; other fields fill in field by field. Every provider entry's
+`key_field` is `api_key`; a Google row's `gemini_api_key` or `google_api_key`
+is read as `api_key` in versioned lists and left as written in earlier files.
+Row faults reuse the renderer's schema problems. A custom validator message is
+printed only through the renderer's `_KNOWN_RULES`; add a new `ModelConfig`
+rule there or it prints no detail. Only schema and `PASS_THROUGH` names print.
+A row's own `use` must be its provider's class, or a subclass where the
+provider has an address field. `model_lists._reaching` yields every key that
+reaches the client's constructor: top-level, both thinking templates, the
+effort path's target, and `model_kwargs` keys the class lifts. Key fields there (`_key_fields`: the class's
+`SecretStr` fields and aliases) are refused. A new factory
+writer of row-chosen keys must be added there and to the sweep's `CHANNELS`. Those matching `_ADDRESSING` must be the
+top-level provider address field holding its address. Keep `_ADDRESSING`
+covering what moves a request: `test_no_setting_that_moves_a_request_is_taken_from_a_row`
+builds each catalogue class with each field set and fails on a new one. `classify` applies an entry's signs (`model_gone` only on
+a model call), then the general 401/404 rules for each kind it has none of. `cn models reach` lists through
+`provider_keys.discovery.Destination.discover`, the public-only paginated
+listing administrators' key checks use.
 
 ### Web model provider presets
 
@@ -296,7 +363,17 @@ temperature, top_p and top_logprobs for these official presets unless effort is
 Keep custom endpoints and unknown IDs unchanged. Real SDK probe, saved-chat and tool-follow-up coverage:
 `tests/test_managed_openai_gpt6.py`.
 
-Managed model provider presets live only in `managed_model_providers.py`. `managed_models.py` reads legacy custom encrypted records compatibly and converts presets into ModelConfig without changing YAML, previous snapshots or injected configurations. See the managed-model section in `../models/AGENTS.md` and the Web registration section of `backend/docs/CONFIGURATION.md`.
+Saved calls still use `managed_model_providers.py`. The parallel descriptors in
+`model_providers/` are checked against every preset. Load them through
+`model_provider_catalog.load_providers` at connection service startup.
+An entry keeps every model it ever had, so a saved key still finds its model's
+values; add models, never drop one. Where an entry and the preset table differ
+on purpose, `TABLE_EXCEPTIONS` in `tests/test_model_provider_catalog.py` names
+the difference. Each bundled row's request and answer: `tests/test_bundled_models_answer.py`.
+Keep provider defaults separate from complete deployment rows. In particular,
+an omitted SDK address and an explicit preset URL may produce different paths.
+Do not pass provider documents to the browser or resolve imports from them.
+ `managed_models.py` reads legacy custom encrypted records compatibly and converts presets into ModelConfig without changing YAML, previous snapshots or injected configurations. See the managed-model section in `../models/AGENTS.md` and the Web registration section of `backend/docs/CONFIGURATION.md`.
 
 Public product identity: `product_identity.py` reads an environment-selected, bounded
 public payload once under a process lock. `AppConfig` validates fixed-field

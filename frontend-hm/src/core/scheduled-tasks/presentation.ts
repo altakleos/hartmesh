@@ -68,7 +68,7 @@ export function scheduledTaskError(error: string, t: Translations) {
     : { sentence: copy.unknownFailure, detail: error };
 }
 
-function formatInterval(seconds: unknown, locale: string) {
+export function formatInterval(seconds: unknown, locale: string) {
   if (
     typeof seconds !== "number" ||
     !Number.isSafeInteger(seconds) ||

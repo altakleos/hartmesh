@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "product": {
+    "name": "Example Assist",
+    "logo": "logo.png",
+    "logo_on_dark": "logo-on-dark.png",
+    "browser_icon": "icon.png"
+  },
+  "provider": {
+    "name": "Example Hosting",
+    "support_url": "https://support.example.com/help"
+  }
+}

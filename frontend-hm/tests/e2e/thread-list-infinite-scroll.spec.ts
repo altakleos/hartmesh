@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { mockLangGraphAPI } from "./utils/mock-api";
+import { pressControl } from "./utils/pressable-target";
 
 // Issue #3482: the sidebar's "Recent chats" and the /workspace/chats list
 // page used to stop at the first 50 threads with no way to load more.
@@ -133,7 +134,7 @@ test.describe("Thread list infinite scroll (issue #3482)", () => {
     });
   }
 
-  test("message search opens the selected read-only window and navigates to its conversation", async ({
+  test("message search opens the selected read-only window and navigates to its conversation @workspace-smoke", async ({
     page,
   }) => {
     mockLangGraphAPI(page, { threads: THREADS });
@@ -165,6 +166,7 @@ test.describe("Thread list infinite scroll (issue #3482)", () => {
                       { text: "Tell the " },
                       { text: "Henderson", matched: true },
                       { text: " team first." },
+                      { text: "a".repeat(92) },
                     ],
                   },
                 ]
@@ -212,8 +214,14 @@ test.describe("Thread list infinite scroll (issue #3482)", () => {
       .getByRole("region", { name: "Messages" })
       .getByRole("button", { name: /Tell the Henderson team first/ });
     await expect(hit.locator("mark")).toHaveText("Henderson");
+    await expect(page.getByText(/No chat matches/)).toHaveCount(0);
+    expect(
+      await hit.evaluate(
+        (e) => e.getBoundingClientRect().right <= window.innerWidth,
+      ),
+    ).toBe(true);
     expect(contextReads).toBe(0);
-    await hit.click();
+    await pressControl(page, hit);
     const dialog = page.getByRole("dialog", { name: "Message context" });
     await expect(
       dialog.getByText("Which team should know first?"),
@@ -225,15 +233,17 @@ test.describe("Thread list infinite scroll (issue #3482)", () => {
     await expect(page).toHaveURL(/\/workspace\/chats$/);
     await page.keyboard.press("Escape");
     await expect(hit).toBeFocused();
-    await hit.click();
+    await pressControl(page, hit);
     const open = dialog.getByRole("link", { name: "Open conversation" });
     await expect(open).toHaveAttribute(
       "href",
       `/workspace/chats/${thread.thread_id}`,
     );
-    await open.click();
+    await pressControl(page, open);
     await expect(page).toHaveURL(`/workspace/chats/${thread.thread_id}`);
     expect(contextReads).toBe(2);
+    await page.goBack();
+    await expect(hit).toBeFocused();
   });
 
   test("paging titles keeps the first virtualized message at the Messages heading", async ({

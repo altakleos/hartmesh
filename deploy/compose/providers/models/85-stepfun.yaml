@@ -2,6 +2,7 @@
 env: STEPFUN_API_KEY
 models:
   - name: step-3.7-flash
+    model_provider: stepfun
     display_name: Step 3.7 Flash
     use: deerflow.models.patched_stepfun:PatchedChatStepFun
     model: step-3.7-flash

@@ -179,3 +179,36 @@ describe("provider support", () => {
     ).toBeNull();
   });
 });
+
+it("support details count Unicode code points at the configured limits", () => {
+  const destination = "https://example.test/".padEnd(2047, "a") + "🚀";
+  const name = "🚀".repeat(80);
+  const read = (display_name: string, support_url: string) =>
+    selectBranding({
+      agents_api: { enabled: true },
+      branding: { provider: { display_name, support_url } },
+    });
+  expect(read(name, destination)).toEqual({
+    providerName: name,
+    supportURL: new URL(destination).href,
+  });
+  expect(read(name + "a", destination + "a")).toEqual({
+    providerName: null,
+    supportURL: null,
+  });
+});
+
+it("accepts joiners in installed support names without accepting direction controls", () => {
+  const provider = (name: string) =>
+    selectBranding(
+      {
+        agents_api: { enabled: true },
+        branding: { provider: { display_name: name } },
+      },
+      true,
+    ).providerName;
+  expect(provider("Team\u200dDesk")).toBe("Team\u200dDesk");
+  expect(provider("a".repeat(80))).toBe("a".repeat(80));
+  expect(provider("a".repeat(81))).toBeNull();
+  expect(provider("Team\u202eDesk")).toBeNull();
+});

@@ -160,7 +160,7 @@ def _read_json(path: Path, problems: list[str]) -> object | None:
     except OSError:
         problems.append(f"{path.name}: cannot be read")
         return None
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError, RecursionError):
         return _MALFORMED
 
 
@@ -176,7 +176,7 @@ def _read_provider(root: Path, problems: list[str]) -> tuple[str | None, str | N
         return None, None
     name = data.get("display_name")
     if name is not None:
-        if not isinstance(name, str) or not name.strip() or len(name.strip()) > MAX_COMPANY_NAME_CHARS or first_control_or_reordering_character(name, allow_newlines=False) is not None:
+        if not isinstance(name, str) or any(0xD800 <= ord(c) <= 0xDFFF for c in name) or not name.strip() or len(name.strip()) > MAX_COMPANY_NAME_CHARS or first_control_or_reordering_character(name, allow_newlines=False) is not None:
             problems.append("provider.json: display_name must be one plain line of at most 80 characters")
             name = None
         else:
@@ -189,7 +189,7 @@ def _read_provider(root: Path, problems: list[str]) -> tuple[str | None, str | N
 
 
 def _valid_support_url(value: object) -> bool:
-    if not isinstance(value, str) or len(value) > MAX_SUPPORT_URL_CHARS or "\\" in value or any(char.isspace() for char in value):
+    if not isinstance(value, str) or any(0xD800 <= ord(c) <= 0xDFFF for c in value) or len(value) > MAX_SUPPORT_URL_CHARS or "\\" in value or any(char.isspace() for char in value):
         return False
     if first_control_or_reordering_character(value, allow_newlines=False) is not None:
         return False

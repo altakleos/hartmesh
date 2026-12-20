@@ -1,23 +1,27 @@
-# Included when NOVITA_API_KEY is present. From config.example.yaml.
+# Included when NOVITA_API_KEY is present. The row's model values are those of
+# its model in the carried `novita` entry. The StepFun client is the ordinary
+# OpenAI-style client that also sends a model's earlier reasoning back as
+# `reasoning_content`, which DeepSeek's own service needs once tools are used.
 env: NOVITA_API_KEY
 models:
-  - name: novita-deepseek-v3.2
-    display_name: Novita DeepSeek V3.2
-    use: langchain_openai:ChatOpenAI
-    model: deepseek/deepseek-v3.2
+  - name: novita-deepseek-v4.1-flash
+    model_provider: novita
+    display_name: DeepSeek V4.1 Flash (Novita)
+    use: deerflow.models.patched_stepfun:PatchedChatStepFun
+    model: deepseek/deepseek-v4.1-flash
     api_key: $NOVITA_API_KEY
     base_url: https://api.novita.ai/openai
     request_timeout: 600.0
     max_retries: 2
-    max_tokens: 4096
-    temperature: 0.7
-    supports_thinking: true
-    supports_vision: true
+    reasoning:
+      thinking: optional
+      dialect: none
     when_thinking_enabled:
       extra_body:
-        thinking:
-          type: enabled
+        separate_reasoning: true
     when_thinking_disabled:
       extra_body:
-        thinking:
-          type: disabled
+        enable_thinking: false
+    max_tokens: 32000
+    context_window: 1048576
+    supports_vision: true

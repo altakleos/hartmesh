@@ -41,15 +41,18 @@ def attachment_delivery_text(msg: OutboundMessage, failed: list[ResolvedAttachme
     locale = msg.metadata.get("locale")
     first_line = next((line for line in msg.text.splitlines() if line.strip()), "")
     chinese = locale.lower().startswith("zh") if isinstance(locale, str) else any("\u4e00" <= char <= "\u9fff" for char in first_line)
+    from app.channels.brand import channel_product
+
+    product = channel_product()
     if unsupported:
-        return "当前渠道不支持发送附件。请到 DeerFlow 会话下载文件。" if chinese else "This channel does not support sending files. Open the DeerFlow conversation to download them."
+        return f"当前渠道不支持发送附件。请到 {product} 会话下载文件。" if chinese else f"This channel does not support sending files. Open the {product} conversation to download them."
     filenames = "\n".join("- " + " ".join(attachment.filename.split()) for attachment in failed)
     sent = len(msg.attachments) - len(failed)
     if chinese:
         status = f"已发送 {sent}/{len(msg.attachments)} 个附件，以下附件未能发送：" if sent else "附件未能发送："
-        return f"{status}\n{filenames}\n文件仍保留在 DeerFlow 会话中，可前往下载。"
+        return f"{status}\n{filenames}\n文件仍保留在 {product} 会话中，可前往下载。"
     status = f"Sent {sent}/{len(msg.attachments)} files. These files could not be sent:" if sent else "These files could not be sent in this chat:"
-    return f"{status}\n{filenames}\nThe files remain available in the DeerFlow conversation."
+    return f"{status}\n{filenames}\nThe files remain available in the {product} conversation."
 
 
 class ChannelUnavailable(Exception):
@@ -454,7 +457,7 @@ class Channel(ABC):
                 return_exceptions=True,
             )
 
-    def _pending_connect_code(self, text: str) -> str | None:
+    def _pending_connect_code(self, text: str, *, direct: bool = False) -> str | None:
         """Return the one-time bind code if *text* is a ``/connect <code>`` command
         and channel connections are configured, else ``None``.
 
@@ -465,9 +468,9 @@ class Channel(ABC):
         """
         if self._connection_repo is None:
             return None
-        return extract_connect_code(text)
+        return extract_connect_code(text, direct=direct)
 
-    async def _connect_reply_text(self, key: str, *, owner_user_id: str | None = None) -> str:
+    async def _connect_reply_text(self, key: str, *, owner_user_id: str | None = None, direct: bool = False) -> str:
         """A ``/connect`` (Telegram ``/start``) reply in its reader's language.
 
         Once the code is consumed, pass its ``owner_user_id``: the reply follows
@@ -479,7 +482,8 @@ class Channel(ABC):
         from app.channels.reply_locale import ReplyLocaleResolver, connect_reply_text
 
         resolver = self._reply_locale or ReplyLocaleResolver()
-        return connect_reply_text(key, provider=self.name, locale=await resolver.locale_for(owner_user_id))
+        person = await resolver.maker(owner_user_id, direct=direct) if key == "connected" else None
+        return connect_reply_text(key, provider=self.name, locale=await resolver.locale_for(owner_user_id), person=person, product=self.config.get("product_name"))
 
     def _make_inbound(
         self,

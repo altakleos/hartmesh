@@ -25,6 +25,14 @@ def _chromium_probe(steps):
     return next(step for step in steps if step.get("id") == "chromium")
 
 
+def test_each_browser_project_has_its_own_time_limit():
+    job = _browser_job("e2e-tests.yml", "browser-project")
+    assert job["timeout-minutes"] == "${{ matrix.minutes }}"
+    limits = {entry["project"]: entry["minutes"] for entry in job["strategy"]["matrix"]["include"]}
+    # Two WebKit workers need about 27 minutes for the phone suite; 25 cut it off before its last tests.
+    assert limits == {"chromium-phone": 25, "webkit-phone": 35, "webkit-desktop": 25}
+
+
 @pytest.mark.parametrize(("workflow", "job"), BROWSER_JOBS)
 def test_browser_ci_installs_locked_product_playwright(workflow, job):
     browser_job = _browser_job(workflow, job)

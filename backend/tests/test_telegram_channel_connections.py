@@ -116,7 +116,7 @@ async def test_start_with_deep_link_state_binds_telegram_chat(repo):
     assert connections[0]["workspace_id"] == "100"
     assert connections[0]["metadata"]["chat_type"] == "private"
     update.message.reply_text.assert_awaited_once()
-    assert "connected" in update.message.reply_text.await_args.args[0].lower()
+    assert update.message.reply_text.await_args.args[0] == "This account now writes to HartMesh as the person who made the code. Is that not you? Tell an administrator."
 
     update.message.reply_text.reset_mock()
     await channel._cmd_start(update, context)
@@ -213,7 +213,7 @@ async def test_start_token_bypasses_allowed_users_filter(repo):
 
     assert len(connections) == 1
     assert connections[0]["external_account_id"] == "42"
-    assert "connected" in update.message.reply_text.await_args.args[0].lower()
+    assert update.message.reply_text.await_args.args[0] == "This account now writes to HartMesh as the person who made the code. Is that not you? Tell an administrator."
 
 
 @pytest.mark.anyio
@@ -293,7 +293,7 @@ async def test_bind_on_main_replies_via_telegram_loop(repo):
 
     channel._run_on_telegram_loop.assert_awaited_once()
     update.message.reply_text.assert_called_once()
-    assert "connected" in update.message.reply_text.call_args.args[0].lower()
+    assert update.message.reply_text.call_args.args[0] == "This account now writes to HartMesh as the person who made the code. Is that not you? Tell an administrator."
     connections = await repo.list_connections("deerflow-user-1")
     assert len(connections) == 1
 

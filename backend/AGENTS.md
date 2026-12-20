@@ -1,5 +1,7 @@
 # AGENTS.md
 
+Use `config/identity_pack.py` before UI validation. Provider data is admin-only.
+
 ## Project Overview
 
 LangGraph agents use sandbox execution, persistent memory, delegation and extensible tools in isolated threads.

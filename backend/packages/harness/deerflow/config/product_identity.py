@@ -198,7 +198,16 @@ def _mounted_identity() -> dict | None:
 
 
 def identity_for(config) -> dict:
-    snapshot = mounted_identity()
+    from deerflow.config.identity_pack import selected
+
+    record, fallback = selected(config)
+    if record.name:
+        product = dict(name=record.name, logo=None, logo_on_dark=None, browser_icon=None)
+        product.update(record.pictures)
+        return dict(schema_version=1, mode="pack", name=record.name, product=product, provider=copy.deepcopy(record.provider))
+    if record.present and fallback:
+        return copy.deepcopy(fallback)
+    snapshot = None if record.present else mounted_identity()
     ui = getattr(config, "ui", None)
     legacy = getattr(ui, "product_name", DEFAULT_PRODUCT_NAME)
     if snapshot is None:

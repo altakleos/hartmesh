@@ -132,6 +132,7 @@ export function ScheduledTaskScheduleInput({
   const overview = scheduledTaskOverviewTranslations(locale);
   const [device, setDevice] = useState("");
   const [zone, setZone] = useState(initial.timezone);
+  const zoneButton = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   useEffect(() => {
     const local = detectBrowserTimezone();
@@ -196,7 +197,8 @@ export function ScheduledTaskScheduleInput({
       ? ""
       : preset === "custom"
         ? raw.trim()
-        : preset === "weekly" && !days?.length
+        : (preset !== "hourly" && !clock) ||
+            (preset === "weekly" && !days?.length)
           ? ""
           : serializeCron(preset, parts);
   const preview = usePreview(preset === "custom" ? expression : "", zone);
@@ -248,8 +250,7 @@ export function ScheduledTaskScheduleInput({
     validZone &&
     preset !== "custom" &&
     preset !== "interval" &&
-    expression &&
-    clock
+    expression
       ? nextOccurrence(preset, parts, zone)
       : null;
   const dateError =
@@ -257,11 +258,13 @@ export function ScheduledTaskScheduleInput({
     submitted &&
     (!date
       ? copy.needDate
-      : !instant || Date.parse(instant) <= Date.now()
-        ? copy.past
-        : Date.parse(instant) < Date.now() + 60000
-          ? copy.soon
-          : "");
+      : !onceTime
+        ? ""
+        : !instant || Date.parse(instant) <= Date.now()
+          ? copy.past
+          : Date.parse(instant) < Date.now() + 60000
+            ? copy.soon
+            : "");
   const cronError =
     preset === "custom" &&
     !once &&
@@ -270,8 +273,9 @@ export function ScheduledTaskScheduleInput({
       : submitted && !expression
         ? copy.needCron
         : "");
-  const timeError =
-    submitted && !(once ? onceTime : clock) ? copy.needTime : "";
+  const timeError = (once ? submitted && !onceTime : !clock)
+    ? copy.needTime
+    : "";
   const missingDays = submitted && !days?.length;
   const selectClass =
     "control-target bg-background border-control w-full min-w-0 rounded-lg border px-3 text-base";
@@ -299,7 +303,9 @@ export function ScheduledTaskScheduleInput({
     <section
       className="grid min-w-0 gap-3"
       data-testid="schedule-input"
-      onChange={onDirty}
+      onChange={(event) => {
+        if (event.currentTarget.contains(event.target)) onDirty?.();
+      }}
     >
       {!scheduleTypeLocked && (
         <fieldset className="min-w-0">
@@ -522,6 +528,7 @@ export function ScheduledTaskScheduleInput({
           variant="link"
           className="px-0"
           aria-invalid={!!zone && !validZone}
+          ref={zoneButton}
           onClick={() => setOpen(true)}
         >
           {copy.changeZone}
@@ -530,6 +537,7 @@ export function ScheduledTaskScheduleInput({
       {open && (
         <TaskPicker
           kind="zone"
+          returnFocus={zoneButton}
           device={device}
           options={TIMEZONE_OPTIONS}
           selected={zone}

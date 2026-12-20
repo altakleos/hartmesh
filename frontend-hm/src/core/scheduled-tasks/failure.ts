@@ -1,11 +1,12 @@
 import type { ScheduledTaskOverviewCopy } from "@/core/i18n/locales/scheduled-task-overview";
 
-import { scheduledTaskErrorReason } from "./presentation";
+import { formatInterval, scheduledTaskErrorReason } from "./presentation";
 export function explainFailure(
   error: string | null | undefined,
   copy: ScheduledTaskOverviewCopy,
   product: string,
   provider: string | undefined,
+  locale: string,
 ) {
   const reason = error ? scheduledTaskErrorReason(error) : undefined;
   const { advice, why } = copy;
@@ -36,11 +37,16 @@ export function explainFailure(
     case "subagent_limit_capped":
       return { sentence: why.subagent_limit_capped, next: advice.less };
     case "time_limit": {
-      const duration = error?.match(
-        /^the task did not finish within (.*?);/,
-      )?.[1];
-      if (duration)
-        return { sentence: why.time_limit(duration), next: advice.less };
+      const match = error?.match(
+        /^the task did not finish within (\d+) (hour|minute|second)s?;/,
+      );
+      if (match) {
+        const size =
+          match[2] === "hour" ? 3600 : match[2] === "minute" ? 60 : 1;
+        const duration = formatInterval(Number(match[1]) * size, locale);
+        if (duration)
+          return { sentence: why.time_limit(duration), next: advice.less };
+      }
       break;
     }
     case "end_reached":

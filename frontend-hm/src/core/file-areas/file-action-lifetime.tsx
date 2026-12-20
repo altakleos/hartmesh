@@ -12,6 +12,7 @@ import { toast } from "sonner";
 interface FileActionLifetime {
   active: boolean;
   toasts: Set<string | number>;
+  sharedCopyByThread: Map<string, string>;
   signal: AbortSignal;
 }
 
@@ -32,6 +33,7 @@ export function FileActionLifetimeProvider({
   const lifetime = useRef({
     active: true,
     toasts: new Set<string | number>(),
+    sharedCopyByThread: new Map<string, string>(),
     signal: controller.current.signal,
   });
   // Retire this lifetime before the replacement workspace observes its new scope.
@@ -48,6 +50,7 @@ export function FileActionLifetimeProvider({
       controller.current.abort();
       current.toasts.forEach((id) => toast.dismiss(id));
       current.toasts.clear();
+      current.sharedCopyByThread.clear();
     };
   }, []);
   return (

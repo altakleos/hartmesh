@@ -206,7 +206,7 @@ async def status(session_factory, *, config: AppConfig, guard: CopyGuard, owner:
         cause = polling_state.replace("_", "-")
     reason = feature_reason(cause)
     attention = [item for item in documents if item["health"] != "ok" or item["state"] == "blocked" or item["acts_paused_since"] or item["limited_since"] or item["delivery_degraded"] or item["delivery_failed"] or item["polling_stale"]]
-    transcriber = resolve_transcriber(telegram, models=config.models)
+    transcriber = resolve_transcriber(telegram, models=config.listed_models())
     voice = transcriber.provider if transcriber else ("off" if telegram.voice.provider == "off" else "unavailable")
     counts = Counter(classifications)
     note = f"telegram {'on' if telegram.enabled else 'off'}: {len(documents)} bot links of {totals['people']} people; {len(attention)} needs attention; the next start would find polling {polling_state}"

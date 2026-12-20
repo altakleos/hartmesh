@@ -111,13 +111,19 @@ class RequestAdmission(BaseRateLimiter):
 
 
 _registry_lock = threading.Lock()
-_registry: dict[tuple[str, str], RequestAdmission] = {}
+_registry: dict[tuple[str, str, str | None], RequestAdmission] = {}
 
 
-def get_request_admission(model_name: str, config: RequestAdmissionConfig) -> RequestAdmission:
+def get_request_admission(model_name: str, config: RequestAdmissionConfig, *, key_id: str | None = None) -> RequestAdmission:
+    """The pacing of one key under a model's name or its group.
+
+    *key_id* is the company key a request goes through, None for the key the
+    lists give. Every key has a budget of its own, whatever its place in the
+    order, so adding a key to a paced model neither shares a budget nor raises.
+    """
     # Explicit group names never collide with implicit model names. Operator
     # configuration determines the finite set; no user IDs or secrets are keys.
-    key = ("group", config.group) if config.group else ("model", model_name)
+    key = ("group", config.group, key_id) if config.group else ("model", model_name, key_id)
     with _registry_lock:
         existing = _registry.get(key)
         if existing is not None:

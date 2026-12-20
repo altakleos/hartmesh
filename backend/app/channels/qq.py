@@ -39,7 +39,7 @@ MAX_CACHED_MESSAGES = 2048
 INBOUND_BUFFER_SIZE = 64
 START_TIMEOUT = 30.0
 RECONNECT_DELAY = 1.0
-TRUNCATION_MARKER = "\n[Reply truncated; see DeerFlow for the full response.]"
+TRUNCATION_MARKER = "\n[Reply truncated; see {product} for the full response.]"
 
 
 class QQAPIError(RuntimeError):
@@ -422,9 +422,9 @@ class QQChannel(Channel):
                     self._next_timestamp_warning_at = now + TIMESTAMP_WARNING_INTERVAL
         if window <= 0:
             return
-        code = self._pending_connect_code(text)
+        code = self._pending_connect_code(text, direct=not group)
         # Binding codes are always control traffic, even without a repository.
-        if extract_connect_code(text) and code is None:
+        if extract_connect_code(text, direct=not group) and code is None:
             return
         if not code and self._allowed_users is not None and sender not in self._allowed_users:
             return
@@ -458,7 +458,7 @@ class QQChannel(Channel):
             if confirmation is None:
                 reply = await self._connect_reply_text("invalid_code")
             else:
-                reply = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id)
+                reply = await self._connect_reply_text("already_processed" if confirmation.replayed else "connected", owner_user_id=confirmation.owner_user_id, direct=not group)
             await self.send(
                 OutboundMessage(
                     channel_name="qq",
@@ -587,8 +587,12 @@ class QQChannel(Channel):
                 if context.expires_at <= time.monotonic():
                     raise QQAPIError("QQ passive reply window expired")
                 if index == remaining - 1 and len(raw) > MAX_TEXT_BYTES:
-                    marker = TRUNCATION_MARKER.encode("utf-8")
-                    chunk = raw[: max(0, MAX_TEXT_BYTES - len(marker))].decode("utf-8", errors="ignore") + TRUNCATION_MARKER
+                    from app.channels.brand import channel_product
+
+                    template = "\n[回复已截断，请在 {product} 中查看完整回复。]" if self._reply_locale and await self._reply_locale.locale_for(msg.owner_user_id) == "zh-CN" else TRUNCATION_MARKER
+                    suffix = template.format(product=channel_product())
+                    marker = suffix.encode("utf-8")
+                    chunk = raw[: max(0, MAX_TEXT_BYTES - len(marker))].decode("utf-8", errors="ignore") + suffix
                     raw = b""
                 else:
                     chunk = raw[:MAX_TEXT_BYTES].decode("utf-8", errors="ignore")
