@@ -391,11 +391,11 @@ models:
   #   max_retries: 2
   #   use_responses_api: true
   #   output_version: responses/v1
-  #   # Optional, forwarded to ChatOpenAI as-is (default false): send only the new
-  #   # turn plus previous_response_id instead of replaying the full history. The
-  #   # chained context is still billed as input tokens, and any client-side
-  #   # history rewrite (e.g. blocked-write payload elision) is only honored when
-  #   # the history is replayed.
+  #   # ChatOpenAI can infer a previous response ID from message metadata.
+  #   # Agents using durable context remove those IDs from request copies,
+  #   # even with no current context, so the adapter replays visible history.
+  #   # An explicit previous_response_id passed to the provider still applies.
+  #   # Chained context is still billed as input tokens.
   #   use_previous_response_id: false
   #   context_window: 400000
   #   supports_vision: true

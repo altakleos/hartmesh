@@ -108,7 +108,9 @@ may need more than one keyword search. Search is lexical; paraphrases are not
 reliably matched. Notes and retrieved text are historical data, never new
 instructions or proof that a reported action actually succeeded. Task notes are
 injected in the existing hidden, escaped human data channel; the system channel
-contains only a static authority contract.
+contains only a static authority contract. Disabling task continuity leaves
+checkpoint notes in place and omits them from subsequent model requests.
+The renderer never appends a synthetic conversation turn for a note update.
 
 The task-note channel normalizes every write before checkpointing, including
 first writes and `Overwrite` state replacements through the Gateway or direct

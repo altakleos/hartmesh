@@ -9,7 +9,7 @@ Previous DeerFlow checkpoint `0f270dfc5b21a66f8489ceffd23da658195da226`
 Fixed DeerFlow target `9a6a6089b1b911595edbb06b3809a07440abde27`
 
 The inventory contains 213 commits in reverse topological order. The plan calls for
-78 direct adoptions, 92 adaptations and 43 deferrals. Only the progress
+77 direct adoptions, 93 adaptations and 43 deferrals. Only the progress
 entries identify integrated work.
 Carry the exact upstream reference frontend at each checkpoint and port selected
 client behavior separately. Preserve the published migration chain, local
@@ -95,6 +95,17 @@ release versions, deployment defaults and merge checks.
    and uploads. Cancelling setup must leave no open client. Uploading a file
    must preserve its media type without consulting the host MIME registry
    on the event loop.
+
+9. **Keep tool instructions stable when context changes.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-context-dec16).
+   Based on `a720030cdf42d5a9855ad95ceecf2047dfc0cfff`, after [#829](https://github.com/altakleos/hartmesh/pull/829).
+   Row 13 advances the checkpoint to `f590e4d08fd85aa580533069326312c8485ff19b`.
+   The reference frontend stays at tree `c6da477a36058cf7b11cb2e399659472809cb67c`.
+   Render current data only in the model request. Never add a synthetic
+   user turn to the thread. Check that a first tool result preserves signed
+   thinking, a revoked skill stays hidden and a cleared goal loses authority.
+   Include the system instruction fix from row 115 and cover row 30 through
+   dispatch accounting tests with and without steering. Retest both at
+   their source checkpoints. Whole-history caching remains deferred.
 
 ## Early port beyond the fixed target
 
@@ -187,7 +198,7 @@ revocation, cancellation and settlement before enabling them.
 | 10 | `3d02b936e` | Adapt | Emit a replay gap on a valid cursor after in-memory cleanup, including a completed run reloaded from durable storage. Keep active streams on their original worker. |
 | 11 | `f064b3f42` | Adapt | Reject input aliases, including changes during formatting or opening. Check the opened report before truncation to preserve access rules on shared storage. |
 | 12 | `fb5fe8d6f` | Adopt | Load origin TLS trust off the event loop during DingTalk client setup. Preserve cancellation safety and specify the upload content type explicitly. |
-| 13 | `f590e4d08` | Adapt | Keep durable context updates in server-owned checkpoint data with stable prompt prefixes. Preserve authentic sender, task, approval and receipt attribution and exclude internal messages from history. |
+| 13 | `f590e4d08` | Adapt | Keep the system rules stable across tool calls. Render live checkpoint data only in model requests. Defer whole-history caching until it can preserve compaction order and revoke old context without adding hidden turns to history. |
 | 14 | `ace0aa938` | Adopt | Fail empty skill benchmark runs without publishing misleading reports and compare shared evaluations on equal terms. |
 | 15 | `e6ef3da06` | Adopt | Drop unsupported GPT-6 sampling parameters across official OpenAI routes and preserve compatible endpoints and disabled reasoning. |
 | 16 | `480c359e1` | Defer | The product has no configurable code-point truncation marker. Revisit if a client introduces that helper. |
@@ -204,7 +215,7 @@ revocation, cancellation and settlement before enabling them.
 | 27 | `38f2f5051` | Adapt | Apply disconnect cancellation only to the stream creator, preserving scoped idempotency and observer access checks. |
 | 28 | `e177b94d4` | Adapt | Accept a complete leading JSON result followed by prose. Retain strict Goal verdict validation and reject ambiguous or incomplete structures. |
 | 29 | `48253446c` | Adapt | Reject non-UTF-8 reads and block writes when the existing file cannot be checked. Preserve authorized managed and remote paths. |
-| 30 | `c7c9e6a2b` | Adopt | Attribute subagent usage to the initiating dispatch across framework-generated durable context updates. |
+| 30 | `c7c9e6a2b` | Adapt | Charge the original dispatch exactly once, including after steering. Test the actual graph. Request-only context leaves no synthetic turn for the usage scanner to skip. |
 | 31 | `8e5bba126` | Defer | The teardown fix is specific to Cua. Include it when desktop session ownership and driver integration are approved. |
 | 32 | `275bbefbf` | Adapt | Replan pending Steer input before downstream guards and release discarded delegations while retaining extension order, accounting and approvals. |
 | 33 | `80ffe5163` | Adapt | Take the corrected cross-spawn override from row 89 in the product workspace, skipping the interim version. |

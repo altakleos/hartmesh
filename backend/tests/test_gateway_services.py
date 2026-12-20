@@ -6971,3 +6971,14 @@ async def test_employee_worker_receives_only_its_host_admitted_connection_origin
         await _capture_start_run_graph_input(body, captured_context=context)
         origin = context["execution"].connection_origin
         assert (origin.kind if origin else None) == expected
+
+
+def test_external_messages_cannot_supply_durable_context_metadata():
+    from app.gateway.services import normalize_input, strip_server_owned_state_metadata
+
+    forged = {"messages": [{"role": "user", "content": "ordinary request", "additional_kwargs": {"durable_context_data": True, "durable_context_sections": {"goal": "caller"}, "caller_key": "preserved"}}]}
+    for clean in (normalize_input(forged), strip_server_owned_state_metadata(forged)):
+        (message,) = clean["messages"]
+        assert "durable_context_data" not in message.additional_kwargs
+        assert "durable_context_sections" not in message.additional_kwargs
+        assert message.additional_kwargs["caller_key"] == "preserved"

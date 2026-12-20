@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
+
+import pytest
+
 
 class _FakePydanticV2:
     """Object with model_dump (Pydantic v2)."""
@@ -108,6 +112,71 @@ def test_serialize_channel_values_strips_pregel_keys():
     assert isinstance(result["__interrupt__"], list)
     assert len(result["__interrupt__"]) == 1
     assert result["__interrupt__"][0]["value"] == "ask_human"
+
+
+def test_serialize_channel_values_keeps_durable_snapshot_out_of_public_values():
+    from deerflow.runtime.serialization import serialize, serialize_channel_values
+
+    raw = {
+        "messages": [],
+        "durable_context_snapshot": {"content": "middleware-internal"},
+        "title": "Test",
+    }
+    result = serialize_channel_values(raw)
+    assert result == {"messages": [], "title": "Test"}
+    assert serialize(raw, mode="values") == result
+    assert raw["durable_context_snapshot"]["content"] == "middleware-internal"
+
+
+@pytest.mark.parametrize(
+    ("mode", "frame"),
+    [
+        (
+            "checkpoints",
+            ({"values": {"durable_context_snapshot": {"content": "checkpoint-only"}, "summary_text": "public", "payload": {"durable_context_snapshot": "ordinary application data"}}}, {"step": 1}),
+        ),
+        (
+            "checkpoints",
+            ({"channel_values": {"durable_context_snapshot": {"content": "checkpoint-only"}, "summary_text": "public", "payload": {"durable_context_snapshot": "ordinary application data"}}}, {"step": 1}),
+        ),
+        (
+            "tasks",
+            {
+                "id": "task-1",
+                "input": {"durable_context_snapshot": {"content": "checkpoint-only"}, "summary_text": "public", "payload": {"durable_context_snapshot": "ordinary application data"}},
+                "result": {"durable_context_snapshot": {"content": "checkpoint-only"}, "summary_text": "public", "payload": {"durable_context_snapshot": "ordinary application data"}},
+            },
+        ),
+        (
+            "debug",
+            {
+                "type": "checkpoint",
+                "payload": {"values": {"durable_context_snapshot": {"content": "checkpoint-only"}, "summary_text": "public", "payload": {"durable_context_snapshot": "ordinary application data"}}},
+            },
+        ),
+        (
+            "debug",
+            {
+                "type": "task",
+                "payload": {
+                    "input": {"durable_context_snapshot": {"content": "checkpoint-only"}, "summary_text": "public", "payload": {"durable_context_snapshot": "ordinary application data"}},
+                    "result": {"durable_context_snapshot": {"content": "checkpoint-only"}, "summary_text": "public", "payload": {"durable_context_snapshot": "ordinary application data"}},
+                },
+            },
+        ),
+    ],
+    ids=["checkpoint-values", "checkpoint-channel-values", "task-input-result", "debug-values", "debug-input-result"],
+)
+def test_public_state_stream_modes_hide_only_checkpoint_owned_channels(mode, frame):
+    from deerflow.runtime.serialization import serialize
+
+    original = deepcopy(frame)
+    result = serialize(frame, mode=mode)
+
+    assert "checkpoint-only" not in str(result)
+    assert "ordinary application data" in str(result)
+    assert "public" in str(result)
+    assert frame == original
 
 
 def test_serialize_channel_values_serializes_objects():
@@ -500,3 +569,46 @@ def test_serialize_values_mode_strips_base64_from_hidden_messages():
     assert len(result["messages"]) == 1
     assert "data:image/png;base64" not in json.dumps(result)
     assert result["messages"][0]["content"] == [{"type": "text", "text": "context"}]
+
+
+@pytest.mark.parametrize("mode", ["checkpoints", "debug"])
+def test_checkpoint_pending_task_results_filter_only_the_state_boundary(mode):
+    from deerflow.runtime.serialization import serialize
+
+    # Resuming an interrupted parallel step can replay a sibling's result.
+    public = {"durable_context_snapshot": "application data"}
+    result = {"durable_context_snapshot": {"content": "private"}, "payload": public}
+    frame = {"tasks": [{"name": "finished", "result": result}, {"name": "paused", "interrupts": [{"value": public}]}]}
+    raw = {"type": "checkpoint", "payload": frame} if mode == "debug" else frame
+    original = deepcopy(raw)
+    cleaned = serialize(raw, mode=mode)
+    tasks = (cleaned["payload"] if mode == "debug" else cleaned)["tasks"]
+    assert tasks[0]["result"] == {"payload": public}
+    assert tasks[1] == frame["tasks"][1]
+    assert raw == original
+
+
+def test_repeated_node_writes_filter_each_update_and_preserve_application_payloads():
+    from deerflow.runtime.serialization import serialize
+
+    public = {"durable_context_snapshot": "application data"}
+    raw = {
+        "node": [{"durable_context_snapshot": {"content": "private"}}, {"entries": [public]}, {"entries": [2]}],
+        "__interrupt__": ({"value": public},),
+        "__metadata__": public,
+    }
+    original = deepcopy(raw)
+    cleaned = serialize(raw, mode="updates")
+    assert cleaned["node"] == [{}, {"entries": [public]}, {"entries": [2]}]
+    assert cleaned["__interrupt__"] == [{"value": public}]
+    assert cleaned["__metadata__"] == public
+    assert raw == original
+
+
+@pytest.mark.parametrize("mode", ["tasks", "debug"])
+def test_custom_task_inputs_can_have_numeric_keys(mode):
+    from deerflow.runtime.serialization import serialize
+
+    frame = {"name": "work", "input": {1: "test"}}
+    raw = {"type": "task", "payload": frame} if mode == "debug" else frame
+    assert serialize(raw, mode=mode) == raw

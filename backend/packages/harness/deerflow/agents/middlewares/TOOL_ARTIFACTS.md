@@ -27,6 +27,11 @@ through capture, checkpoint persistence and subsequent handle resolution.
 
 Artifact handles are projected with working notes and summary history in the hidden HumanMessage data block when `tool_artifacts.enabled` and `inject_model_context` are enabled. Every model-visible artifact label (display name, type, tool name, MIME type) is redacted with the configured PII policy before HTML escaping. Generated handles remain usable and internal `real_ref` values remain unchanged for resolution. Values remain untrusted data. Artifact capture precedes compaction; task continuity and PII redaction retain independent configuration. `inject_tool_artifacts` participates in the middleware release policy fingerprint.
 
+A tool-enabled request includes the handling rules before the first artifact
+appears. The registry stays in its own state channel. Later requests render
+only the current projection, so disabling artifact injection drops the handles
+without editing history. See [model requests across a tool call](../../../../../docs/summarization.md#model-requests-across-a-tool-call).
+
 ## Delegation scope (MVP)
 
 Registries and processed-occurrence ledgers are agent-local. `SubagentExecutor._build_initial_state` does not copy either channel from the parent, and the terminal `task` Command does not merge child registry channels back into the lead. Lead handles in `task` arguments resolve to concrete references before delegation. A subagent must return concrete references in its report; a child-local handle echoed in a report is not a valid lead handle and is rejected at resolution. No bidirectional registry transfer or durable MCP task/result integration is claimed by this MVP. The model-visible registry header states this boundary.
