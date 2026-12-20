@@ -13,8 +13,9 @@ report is never mixed with another process's lines.
 
 A test that failed then runs once more, in a process of its own with nothing beside
 it, as NAME-retry-N. The shard passes when every failed test passed that way. The
-retries are listed in the job's summary and in NAME-retried.md. More than MOST_RETRIES
-failures, or a process that did not run all its tests, fail the shard without a retry.
+retries are listed in the summary of the CI job. More than MOST_RETRIES failures, a
+process that did not run all its tests, or an error in a teardown fails the shard
+without a retry.
 """
 
 from __future__ import annotations
@@ -78,6 +79,8 @@ class Worker:
 class Retry:
     title: str
     test: str
+    # The process the test failed in.
+    first: Worker
     number: int
     stem: str
 
@@ -183,17 +186,16 @@ def _run_together(batch: Sequence[Process], output: Path, pytest_args: Sequence[
             codes.setdefault(worker, process.returncode)
 
 
-def _failed_tests(output: Path, codes: dict[Process, int]) -> tuple[list[str], str | None]:
-    """The tests to retry, or why none is."""
-    tests: list[str] = []
-    for process, code in codes.items():
+def _failed_tests(output: Path, codes: dict[Process, int]) -> tuple[list[tuple[Process, str]], str | None]:
+    """The tests to retry, each with the process it failed in, or why none is."""
+    tests: list[tuple[Process, str]] = []
+    for process, code in sorted(codes.items(), key=lambda item: item[0].number):
         if code in (0, NOTHING_SELECTED):
             continue
         record = one_test.read_record(output / f"{process.stem}.json")
-        # Only a process that ran all its tests can be repeated test by test.
         if code != TESTS_FAILED or record is None or not record.complete or not record.failed:
-            return [], f"{process.title} ended with exit code {code} and did not run all its tests"
-        tests.extend(record.failed)
+            return [], f"{process.title} ended with exit code {code}, and did not run all its tests or failed in a teardown"
+        tests.extend((process, test) for test in record.failed)
     if len(tests) > MOST_RETRIES:
         return [], f"{len(tests)} tests failed and at most {MOST_RETRIES} are retried"
     return tests, None
@@ -208,8 +210,9 @@ def _passed_alone(output: Path, retry: Retry, code: int) -> bool:
 def _summary(retried: dict[Retry, bool], refused: str | None) -> str:
     if refused:
         return f"### Failed unit tests were not retried\n\n{shown(refused)}.\n"
-    rows = [f"| `{shown(retry.test)}` | {'passed' if passed else 'failed'} |" for retry, passed in retried.items()]
-    return "\n".join(["### Unit tests that failed and ran again alone", "", "| Test | Second run |", "| --- | --- |", *rows, "", "A test that passes only the second time is a defect to fix.", ""])
+    rows = [f"| `{shown(retry.test)}` | {retry.first.title} | {'passed' if passed else 'failed'} |" for retry, passed in retried.items()]
+    note = "The job log shows each failure under the process named here. A test that fails and then passes is a defect to fix too."
+    return "\n".join(["### Unit tests that failed and ran again alone", "", "| Test | Failed first in | Second run |", "| --- | --- | --- |", *rows, "", note, ""])
 
 
 def run(shard: str, workers: int, output: Path, name: str, pytest_args: Sequence[str], *, heartbeat: float = 60.0, write: Callable[[str], None] = _print) -> int:
@@ -226,7 +229,7 @@ def run(shard: str, workers: int, output: Path, name: str, pytest_args: Sequence
         for batch in (together, [alone]):
             _run_together(batch, output, pytest_args, heartbeat, write, codes)
         tests, refused = _failed_tests(output, codes)
-        retries = [Retry(f"retry {index} of {len(tests)}", test, alone.number + index, f"{name}-retry-{index}") for index, test in enumerate(tests, 1)]
+        retries = [Retry(f"retry {index} of {len(tests)}", test, first, alone.number + index, f"{name}-retry-{index}") for index, (first, test) in enumerate(tests, 1)]
         for retry in retries:
             one_test.write_test(output / f"{retry.stem}.test", retry.test)
             _run_together([retry], output, pytest_args, heartbeat, write, retry_codes)
@@ -253,19 +256,21 @@ def run(shard: str, workers: int, output: Path, name: str, pytest_args: Sequence
         return 1
     if failed:
         retried = {retry: _passed_alone(output, retry, retry_codes[retry]) for retry in retries}
-        summary = _summary(retried, refused)
-        (output / f"{name}-retried.md").write_text(summary, encoding="utf-8")
         if os.environ.get("GITHUB_STEP_SUMMARY"):
             with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:
-                stream.write(summary)
+                stream.write(_summary(retried, refused))
         if refused:
             write(f"===== not retried: {refused}")
         for retry, passed in retried.items():
             write(f"===== {'passed' if passed else 'failed'} on retry: {shown(retry.test)}")
             if passed and grouped:
                 write(f"::warning title=Unit test passed on retry::{shown(retry.test).replace('%', '%25')}")
-        if retried and all(retried.values()):
-            return 0
+        if retried:
+            # A process whose failures all passed on retry is not what failed the shard.
+            blamed = {retry.first.title for retry, passed in retried.items() if not passed}
+            if not blamed:
+                return 0
+            failed = [title for title in failed if title in blamed]
         write(f"===== failed: {', '.join(failed)}")
     elif result:
         write("===== failed: no process selected a test")

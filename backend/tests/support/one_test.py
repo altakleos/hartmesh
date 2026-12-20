@@ -22,7 +22,8 @@ import pytest
 class Record:
     failed: tuple[str, ...]
     passed: tuple[str, ...]
-    # Every file was collected and every selected test ran.
+    # Every file was collected, every selected test ran and no teardown failed, so
+    # repeating the failed tests repeats all that failed.
     complete: bool
 
 
@@ -43,9 +44,10 @@ class Recorder:
     def __init__(self, path: Path) -> None:
         self.path = path
         self.collected = True
+        self.torn_down = True
         self.finished = 0
-        # Reports of one test can disagree, for example a test that passed and
-        # whose teardown failed. A test passes when none failed or was skipped.
+        # Reports of one test can disagree, for example a subtest's and its
+        # test's. A test passes when none failed or was skipped.
         self.outcomes: dict[str, dict[str, None]] = {"failed": {}, "skipped": {}, "passed": {}}
 
     def pytest_collectreport(self, report: pytest.CollectReport) -> None:
@@ -57,6 +59,10 @@ class Recorder:
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         if report.when == "call" or not report.passed:
             self.outcomes[report.outcome][report.nodeid] = None
+        if report.when == "teardown" and report.failed:
+            # A fixture that several tests share fails in the teardown of the last
+            # one, which would pass alone.
+            self.torn_down = False
 
     def pytest_runtest_logfinish(self) -> None:
         self.finished += 1
@@ -68,7 +74,7 @@ class Recorder:
             "failed": list(failed),
             "passed": [node for node in passed if node not in failed and node not in skipped],
             # -x or an early exit leaves tests unrun.
-            "complete": self.collected and self.finished == len(session.items),
+            "complete": self.collected and self.torn_down and self.finished == len(session.items),
         }
         self.path.write_text(json.dumps(record), encoding="utf-8")
 

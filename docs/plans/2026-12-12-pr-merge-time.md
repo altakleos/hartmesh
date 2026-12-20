@@ -69,7 +69,8 @@ verify the called revisions and check every applicable job being reused,
 including collection, all 16 unit shards and six strict I/O shards when
 backend is selected, or collection and the six unit shards of the
 [reduced backend run](#telegram-test-selection). A queue admission cannot
-prove integration. Logs and artifacts cannot supply this proof.
+prove integration. Logs and artifacts cannot supply this proof. A unit job
+that passed after it retried a test by itself counts as passed.
 
 A read-only replay qualified eight of twelve merges through #758. Missing
 evidence, retries, forced or direct pushes, different trees, changed scripts
