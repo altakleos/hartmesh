@@ -88,10 +88,14 @@ It records per-member provider counts, run receipts and running image revisions.
 The `bundle-instances` CI job requires all 27 storage/agent cases in order
 with zero skips and disk-backed `TMPDIR`/pytest basetemp. On `main` and by hand
 one stack runs them all, then the recovery cases. The merge queue cuts that same
-order into four lanes, each on a fresh stack: `storage`, `agents`,
-`shared-recovery` and `home-recovery`. A case that uses what an earlier one leaves
-must run in its lane, so `agents` repeats the first two. The workflow lists the
-cases, and the contract test checks that no lane's cut loses one. What builds up
+order into nine lanes, each on a fresh stack: `storage-agent`, `storage-seats`,
+`storage-files`, `agents-work` and `agents-control` share out the 27 cases, and
+`shared-recovery`, `home-recovery`, `chat-recovery` and `manager-recovery` share
+out the recovery cases. Every case lane starts with the first two cases, and
+every agents lane then settles one assignment. A case that uses what an earlier
+one leaves in `compose.state` runs after it in the same lane. The workflow lists
+the cases; the contract test reads those hand-overs from the cases and checks
+that each lane keeps them and that the lanes together run every case. What builds up
 over the whole order is tested on `main` only. Never run or collect this
 suite locally. Ordinary coverage reads its AST/workflow through
 `test_compose_instance_acceptance_contract.py`; receipt tests use synthetic files
