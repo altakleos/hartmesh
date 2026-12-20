@@ -215,6 +215,8 @@ async def test_slow_precheck_still_attempts_one_actual_ack_and_admits_no_later_r
         monkeypatch.setattr(e.services.callbacks, "get", never_read)
         monkeypatch.setattr(e.services.settings, "get", never_read)
         monkeypatch.setattr(e.channel, "refresh_link", never_read)
+        # The product's own limit: conftest.py gives every other press more time.
+        monkeypatch.setattr("app.telegram_bots.callbacks.PRESS_TIMEOUT_SECONDS", 2.0)
         frame = e.request.enqueue("answerCallbackQuery", result=True)
         handler = CallbackHandler(e.services.callbacks, execute=execute)
         task = asyncio.create_task(handler.press(e.channel, press(e, 918, "a" * 32).callback_query, captured_link=captured))
