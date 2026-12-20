@@ -36,9 +36,12 @@ DOCKER = {
 }
 SPECIALIZED = {
     "e2e-tests": [
-        "chromium-phone",
+        "chromium-phone-1",
+        "chromium-phone-2",
         "webkit-desktop",
-        "webkit-phone",
+        "webkit-phone-1",
+        "webkit-phone-2",
+        "webkit-phone-3",
         *(f"e2e-tests ({n})" for n in range(1, 5)),
     ],
     "replay-e2e": [
