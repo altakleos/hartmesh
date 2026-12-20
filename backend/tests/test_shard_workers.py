@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -254,13 +255,17 @@ def test_a_stopped_launcher_ends_its_workers_and_prints_what_they_wrote(tmp_path
 def test_the_printed_command_carries_the_options_the_environment_adds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _project(tmp_path, monkeypatch)
     # The reduced Telegram run passes its deselected files this way.
-    monkeypatch.setenv("PYTEST_ADDOPTS", "--deselect=tests/test_m7.py::")
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--deselect=tests/test_m6.py:: --deselect=tests/test_m7.py::")
     lines: list[str] = []
 
     assert shard_workers.run("1/1", 2, tmp_path / "results", "unit", ["-p", "no:cacheprovider", "tests/"], heartbeat=0.05, write=lines.append) == 0, "\n".join(lines)
 
-    assert any(line.startswith("worker 2 of 2: file shard 2/2, PYTEST_ADDOPTS=--deselect=tests/test_m7.py:: HARTMESH_TEST_WORKER=2 ") for line in lines), lines
-    assert sorted(path.name for path in (tmp_path / "seen").iterdir()) == [f"test_m{index}" for index in range(7)]
+    # Only the value is quoted, so a shell reads the line as two settings and a command.
+    start = "worker 2 of 2: file shard 2/2, "
+    printed = next(line.removeprefix(start) for line in lines if line.startswith(start))
+    assert printed.startswith("PYTEST_ADDOPTS='--deselect=tests/test_m6.py:: --deselect=tests/test_m7.py::' HARTMESH_TEST_WORKER=2 ")
+    assert shlex.split(printed)[:3] == ["PYTEST_ADDOPTS=--deselect=tests/test_m6.py:: --deselect=tests/test_m7.py::", "HARTMESH_TEST_WORKER=2", sys.executable]
+    assert sorted(path.name for path in (tmp_path / "seen").iterdir()) == [f"test_m{index}" for index in range(6)]
 
 
 def test_the_most_workers_leave_a_number_for_the_process_that_follows_them() -> None:

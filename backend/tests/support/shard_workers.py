@@ -111,7 +111,8 @@ def _run_together(batch: Sequence[Worker], output: Path, pytest_args: Sequence[s
             with (output / f"{worker.stem}.log").open("wb") as stream:
                 running[worker] = subprocess.Popen(command, stdout=stream, stderr=subprocess.STDOUT, env={**os.environ, "HARTMESH_TEST_WORKER": str(worker.number)})
             added = os.environ.get("PYTEST_ADDOPTS")
-            settings = shlex.join([*([f"PYTEST_ADDOPTS={added}"] if added else []), f"HARTMESH_TEST_WORKER={worker.number}"])
+            # Only the value is quoted: a shell takes a quoted NAME=value word for a program's name.
+            settings = " ".join([*([f"PYTEST_ADDOPTS={shlex.quote(added)}"] if added else []), f"HARTMESH_TEST_WORKER={worker.number}"])
             write(f"{worker.title}: file shard {worker.shard}, {settings} {shlex.join(command)}")
         while any(worker not in codes for worker in batch):
             deadline = time.monotonic() + heartbeat

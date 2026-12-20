@@ -189,7 +189,7 @@ def pytest_configure(config: pytest.Config) -> None:
     # So would one spelt otherwise than the plan spells it, from the root with single slashes.
     missing = sorted(path for path in alone if not (root / path).is_file() or not is_test_file(Path(path).name, patterns) or _relative(root, root / path) != path or ".." in Path(path).parts)
     if missing:
-        raise pytest.UsageError(f"{ALONE_LIST} lists what is not a test file: {', '.join(missing)}")
+        raise pytest.UsageError(f"{ALONE_LIST} lists what is not a test file, or not as the path from the root: {', '.join(missing)}")
     config.stash[_SELECTION] = Selection(index=index, count=count, root=root, assignment=plan(files, durations, count), alone=alone, phase=phase)
 
 
