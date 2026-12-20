@@ -3711,6 +3711,7 @@ export function createEnUS(product: string): Translations {
         removeConfirm:
           "Remove the {provider} key? It can't be shown again, so using it later means pasting it again.",
         changed: "Changed {date} by {who}",
+        changedOn: "Changed {date}",
         set: "Add key",
         replace: "Replace key",
         remove: "Remove",

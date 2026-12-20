@@ -476,6 +476,8 @@ def _status(install: Install, variable: str) -> tuple[str, str]:
 
 
 def test_value_another_setting_holds_leaves_the_setting_in_provider_keys(install):
+    from app.gateway.provider_keys.service import ProviderKeysRefused
+
     install.save_key("deepseek", SAVED)
     install.save_key("moonshot", SAVED)
     _two_settings_at_deepseek(install.monkeypatch)
@@ -484,6 +486,11 @@ def test_value_another_setting_holds_leaves_the_setting_in_provider_keys(install
     assert [key.setting for key in install.company()] == ["DEEPSEEK_API_KEY"]
     assert install.earlier_rows() == {"MOONSHOT_API_KEY"}
     assert _status(install, "MOONSHOT_API_KEY") == ("set", "product")
+    # A new value for it is refused, saying where to read why.
+    with pytest.raises(ProviderKeysRefused) as refused:
+        asyncio.run(install.service.put("moonshot", OTHER, **ADMIN))
+    assert (refused.value.code, refused.value.status) == ("unknown_provider", 409)
+    assert "`cn models` gives the reason" in refused.value.message and "has not completed" not in refused.value.message
     # Removing the first setting's key leaves the second's where it is.
     asyncio.run(install.service.remove("deepseek", **ADMIN))
     assert install.company() == [] and install.earlier_rows() == {"MOONSHOT_API_KEY"}
@@ -545,6 +552,63 @@ def test_disabled_saved_model_moves_with_its_off_mark(install):
     assert config.get_model_config("switched-off") is None
     (key,) = install.company()
     assert [(model["name"], model.get("off", False)) for model in key.models] == [("kept", False), ("switched-off", True)]
+
+
+def test_moved_key_names_the_administrator_who_saved_it_and_a_saved_model_names_nobody(install):
+    install.save_key("deepseek", SAVED)
+    install.save_model(name="alpha", provider="openai-compatible", model="example-chat", base_url=OWN_ADDRESS, api_key=OTHER)
+    install.start()
+
+    wrapper = company.cipher()
+    shown = {key.setting or key.address: company.describe(key, wrapper) for key in install.company()}
+    assert (shown["DEEPSEEK_API_KEY"]["added_by_id"], shown["DEEPSEEK_API_KEY"]["added_by"]) == ("admin-1", "admin@example.com")
+    assert (shown[OWN_ADDRESS]["added_by_id"], shown[OWN_ADDRESS]["added_by"]) == ("", "")
+    assert _status_entry(install, "DEEPSEEK_API_KEY")["changed_by"] == "admin@example.com"
+    # The move itself is named only in the keys' history.
+    assert {(event["actor_id"], event["actor"]) for event in asyncio.run(company.events(get_session_factory()))} == {("gateway-move", "Moved from an earlier release")}
+
+
+def test_value_saved_again_after_the_move_names_who_saved_it(install):
+    install.save_key("deepseek", SAVED)
+    install.start()
+    # A Gateway still on the earlier release, where another administrator saves a new value.
+    install.stop()
+    asyncio.run(install.earlier().put("deepseek", REPLACED, actor_id="admin-2", actor_email="second@example.com"))
+    install.start()
+
+    (key,) = install.company()
+    assert company.read_key(key, company.cipher()).key == REPLACED
+    assert (key.added_by_id, key.added_by) == ("admin-2", "second@example.com")
+
+
+def test_setting_joining_a_saved_models_moved_key_keeps_nobody_as_its_adder(install):
+    install.save_model(name="alpha", provider="deepseek", model="deepseek-v4-flash", api_key=SAVED)
+    install.start()
+    asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))
+
+    (key,) = install.company()
+    assert (key.setting, key.added_by_id, key.added_by) == ("DEEPSEEK_API_KEY", "", "")
+    # So the Provider keys page gives the day alone.
+    assert _status_entry(install, "DEEPSEEK_API_KEY")["changed_by"] == ""
+
+
+def _status_entry(install: Install, variable: str) -> dict:
+    return next(entry for entry in asyncio.run(install.service.status())["providers"] if entry["variable"] == variable)
+
+
+def test_keyless_saved_model_shows_no_characters(install, command):
+    install.save_model(name="alpha", provider="openai-compatible", model="example-chat", base_url=OWN_ADDRESS)
+    install.start()
+
+    wrapper = company.cipher()
+    (key,) = install.company()
+    assert company.read_key(key, wrapper).key == "not-required"
+    # Not on the company keys route, nor on the Provider keys page, nor in `cn models`, which says there is none.
+    assert key.last_four is None and company.describe(key, wrapper)["last_four"] is None
+    assert "ired" not in json.dumps(asyncio.run(install.service.status()))
+    report = command().splitlines()
+    assert f"{OWN_ADDRESS}: no key" in report
+    assert not any("ired" in line for line in report)
 
 
 def test_runtime_config_error_keeps_the_model_in_the_file(install, monkeypatch):
@@ -921,9 +985,9 @@ STAYED = "saved-stand-in-key-in-the-product-0006"
 
 
 def _without(install: Install, provider_id: str) -> None:
-    """This installation's catalogue no longer describes *provider_id*."""
-    catalog = company._providers
-    install.monkeypatch.setattr(company, "_providers", lambda config=None: {name: value for name, value in catalog(config).items() if name != provider_id})
+    """This installation's catalogue no longer describes *provider_id*: for the Gateway and for ``cn models``."""
+    catalog = company.pack_providers
+    install.monkeypatch.setattr(company, "pack_providers", lambda path: {name: value for name, value in catalog(path).items() if name != provider_id})
 
 
 def test_unmoved_provider_key_row_accepts_delete_and_refuses_put(install):
@@ -948,6 +1012,7 @@ def test_unmoved_provider_key_row_accepts_delete_and_refuses_put(install):
     with pytest.raises(ProviderKeysRefused) as refused:
         asyncio.run(service.put("moonshot", STAYED, **ADMIN))
     assert (refused.value.code, refused.value.status) == ("unknown_provider", 409)
+    assert "`cn models` gives the reason" in refused.value.message
     assert install.earlier_rows() == {"MOONSHOT_API_KEY"} and len(install.company()) == 1
     assert os.environ["MOONSHOT_API_KEY"] == OTHER
     assert asyncio.run(service.remove("moonshot", **ADMIN))["action"] == "removed"
@@ -1331,9 +1396,17 @@ def test_cn_models_without_secret_reports_the_unmoved_stores(install, command):
     install.start()
 
     report = command()
-    assert WRAPPING_KEY_ENV in report
-    assert "not moved" in report and "DEEPSEEK_API_KEY" in report and "1 saved model." in report
+    lines = report.splitlines()
+    assert f"Not moved: the key saved under Provider keys for DEEPSEEK_API_KEY: {WRAPPING_KEY_ENV} is not set, and the Gateway start after it is set moves it." in lines
+    assert f"Not moved: saved model alpha: {WRAPPING_KEY_ENV} is not set, and the Gateway start after it is set moves it." in lines
+    assert "Until then the saved-models file still serves its models." in lines
     assert SAVED not in report and OTHER not in report
+    # Saving a new value for the key that stayed says the secret is missing.
+    from app.gateway.provider_keys.service import ProviderKeysRefused
+
+    with pytest.raises(ProviderKeysRefused) as refused:
+        asyncio.run(install.service.put("deepseek", REPLACED, **ADMIN))
+    assert refused.value.code == "no_wrapping_key"
 
 
 def test_cn_models_reports_pre_move_backups(install, command):
@@ -1372,9 +1445,13 @@ def test_cn_models_says_why_the_saved_models_stay_in_their_file(install, command
     install.monkeypatch.setenv(WRAPPING_KEY_ENV, "b" * 44)
     install.start()
 
-    line = next(line for line in command().splitlines() if "saved models stay in their file" in line)
+    lines = command().splitlines()
+    line = next(line for line in lines if "saved models stay in their file" in line)
     assert "DEEPSEEK_API_KEY" in line and PREVIOUS_WRAPPING_KEY_ENV in line
     assert SAVED not in line and OTHER not in line
+    # The key moved, sealed as it was; the saved model waits for it.
+    assert "Not moved: saved model alpha: a key neither secret opens holds the saved models in their file." in lines
+    assert not any(line.startswith("Not moved: the key saved under Provider keys") for line in lines)
 
 
 def test_cn_models_says_a_company_key_no_secret_opens_holds_the_saved_models(install, command):
@@ -1382,10 +1459,12 @@ def test_cn_models_says_a_company_key_no_secret_opens_holds_the_saved_models(ins
     install.monkeypatch.setenv(WRAPPING_KEY_ENV, "b" * 44)
     install.start()
 
-    line = next(line for line in command().splitlines() if "saved models stay in their file" in line)
+    lines = command().splitlines()
+    line = next(line for line in lines if "saved models stay in their file" in line)
     assert "the company key for deepseek" in line and PREVIOUS_WRAPPING_KEY_ENV in line
     assert "under Provider keys" not in line and "/api/company-model-keys" in line
     assert COMPANY_KEY not in line and OTHER not in line
+    assert "Not moved: saved model alpha: a key neither secret opens holds the saved models in their file." in lines
 
 
 def test_cn_models_counts_only_the_saved_models_not_moved(install, command):
@@ -1395,14 +1474,79 @@ def test_cn_models_counts_only_the_saved_models_not_moved(install, command):
     _start_keeping_the_file(install)
 
     report = command()
-    assert "Not moved yet" not in report
+    assert "Not moved" not in report
     assert "The saved-models file is still on disk and is no longer served" in report
 
     # A Gateway still on the earlier release saves another model there.
     install.save_model(name="beta", provider="deepseek", model="deepseek-v4-pro", api_key=OTHER)
     report = command()
-    assert "Not moved yet: 1 saved model." in report
+    assert [line for line in report.splitlines() if line.startswith("Not moved")] == ["Not moved: saved model beta: the Gateway moves it when it starts; if it could not, its log says why."]
     assert "still on disk" not in report
+
+
+def _not_moved(report: str) -> list[str]:
+    return [line for line in report.splitlines() if line.startswith("Not moved")]
+
+
+def test_cn_models_names_what_stays_because_the_catalogue_lacks_its_provider(install, command):
+    install.save_key("moonshot", OTHER)
+    install.save_key("tavily", SEARCH)
+    install.save_model(name="gamma", provider="openai", model="gpt-4o", api_key=SAVED)
+    _without(install, "moonshot-cn")
+    _without(install, "openai")
+    install.start()
+
+    # A search key is not a model key: it is not listed.
+    assert _not_moved(command()) == [
+        "Not moved: the key saved under Provider keys for MOONSHOT_API_KEY: this installation lacks a model provider its rows name.",
+        "Not moved: saved model gamma: it names a model provider this installation does not have.",
+    ]
+
+
+def test_cn_models_names_a_setting_whose_value_another_setting_holds(install, command):
+    install.save_key("deepseek", SAVED)
+    install.save_key("moonshot", SAVED)
+    _two_settings_at_deepseek(install.monkeypatch)
+    install.start()
+
+    assert _not_moved(command()) == ["Not moved: the key saved under Provider keys for MOONSHOT_API_KEY: another setting's company key already holds its value."]
+
+
+def test_cn_models_names_a_saved_model_this_release_cannot_build(install, command, monkeypatch):
+    # Disabled, so the file serving it does not stop the Gateway's start; with its key, it is not dropped.
+    install.save_model(name="beta", provider="deepseek", model="deepseek-v4-flash", api_key=SAVED, enabled=False)
+    build = ManagedModel.runtime_config
+
+    def broken(model):
+        if model.name == "beta":
+            raise ValueError("an override this release refuses")
+        return build(model)
+
+    monkeypatch.setattr(ManagedModel, "runtime_config", broken)
+    install.start()
+
+    assert _not_moved(command()) == ["Not moved: saved model beta: this release cannot build it."]
+
+
+def test_cn_models_still_lists_a_key_when_its_rows_cannot_be_read(install, command, monkeypatch):
+    from app.gateway.provider_keys import move
+
+    install.save_key("deepseek", SAVED)
+
+    def unreadable(*args, **kwargs):
+        raise RuntimeError("a profile this command cannot render")
+
+    # The move fails on it as well, and its log says why.
+    monkeypatch.setattr(move, "setting_rows", unreadable)
+    assert _not_moved(command()) == ["Not moved: the key saved under Provider keys for DEEPSEEK_API_KEY: the Gateway moves it when it starts; if it could not, its log says why."]
+
+
+def test_cn_models_says_the_saved_models_cannot_be_read(install, command):
+    install.save_model(name="beta", provider="deepseek", model="deepseek-v4-flash", api_key=SAVED)
+    install.catalog().write_bytes(b"not what the earlier release wrote")
+    install.stop()
+
+    assert _not_moved(command()) == ["Not moved: the saved models: the saved-models file cannot be read."]
 
 
 def test_cn_models_reports_rows_served_by_the_settings_company_key(install, command, capsys):

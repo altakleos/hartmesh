@@ -566,7 +566,7 @@ class ProviderKeyService:
             # A model key still in this service's own table: no new value is written there.
             raise ProviderKeysRefused(
                 "unknown_provider",
-                "this key was not moved to the company's keys (this release's catalog has no model provider for it, or the move has not completed); it can be removed here, not changed",
+                "this key was not moved to the company's keys (`cn models` gives the reason); it can be removed here, not changed",
                 status=409,
             )
         assert self._cipher is not None
@@ -715,6 +715,7 @@ class ProviderKeyService:
                     db.add(CompanyModelEvent(key_id=row.id, action=action, actor_id=actor_id, actor=actor, occurred_at=now, setting=variable))
                 held, version = await self._to_hold(db, wrapper, catalog)
             company_keys.hold(held, catalog, version=version)
+            await company.warm()
         action = "replaced" if replaced else "added"
         logger.info("provider keys: %s the company's key for %s (%s) by %s", action, provider.id, variable, actor)
         return {"action": action, "provider": await self._company_describe(provider)}
@@ -746,6 +747,7 @@ class ProviderKeyService:
                 held, version = await self._to_hold(db, wrapper, catalog)
             if rows and wrapper is not None:
                 company_keys.hold(held, catalog, version=version)
+                await company.warm()
         action = "removed" if rows else "none"
         logger.info("provider keys: %s the company's key for %s (%s) by %s", action, provider.id, provider.variable, actor)
         return {"action": action, "provider": await self._company_describe(provider)}

@@ -35,6 +35,8 @@ if TYPE_CHECKING:
 
 _lock = threading.RLock()
 _cache: tuple | None = None
+# What a custom model saved with no key is called with: no key at all.
+NO_KEY = "not-required"
 
 
 class ManagedModel(BaseModel):
@@ -112,7 +114,7 @@ class ManagedModel(BaseModel):
         api_key = self.api_key.get_secret_value() if self.api_key else None
         saved_as = kind(self.provider)
         if saved_as.provider is None:
-            settings = {**at_address(self.base_url), "api_key": api_key or "not-required"}
+            settings = {**at_address(self.base_url), "api_key": api_key or NO_KEY}
         else:
             if not api_key:
                 raise ValueError("This provider requires an API key")

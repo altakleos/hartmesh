@@ -2354,7 +2354,8 @@ through its keys in turn, and any other model is added after the list.
 At the first start with the wrapping secret, the model keys saved under
 Provider keys and the saved models (`/api/managed-models`)
 [move into the store](deploy/compose/README.md#keys-and-models-an-earlier-release-saved);
-search keys stay where they are. Back up the data disk before upgrading: a
+search keys stay where they are. `cn models` lists each key and saved model
+the move leaves, with why. Back up the data disk before upgrading: a
 downgrade restores that backup.
 
 Operators can inspect [model provider descriptions](deploy/compose/README.md#model-provider-catalogue) with `cn pack`. Adding a description does not change which models answer.

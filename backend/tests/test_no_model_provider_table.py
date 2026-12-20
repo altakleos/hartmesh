@@ -11,20 +11,24 @@ This module parses every Python file under the backend's ``app`` and
 - the ``managed_model_providers`` module, or any of the names it exported;
 - any string or bytes literal, in any context (a comparison, a tuple, a dict
   key or value, a constant, a call's argument, a message), that, case
-  ignored and with backslashes dropped (so a regular expression's
-  ``api\\.openai\\.com`` counts), equals a bundled entry's id or display name,
+  ignored, with backslashes dropped (so a regular expression's
+  ``api\\.openai\\.com`` counts) and a dot written ``[.]``, ``(.)`` or
+  ``{.}`` read as a dot, equals a bundled entry's id or display name,
   a saved kind's id or name, or the label before the top-level domain of an
-  entry's host (``moonshot``); that contains an entry's host; or whose host
-  part (after any scheme, and a leading ``{...}``, ``%s``, ``*.``, ``.`` or
-  ``^``) is a domain an entry's host ends with (``.deepseek.com``) or has
-  one of those labels before its top-level domain (``api.moonshot.ai``).
+  entry's host (``moonshot``); that contains an entry's host; or one of
+  whose words has a host part (after any scheme, and a leading ``{...}``,
+  ``%s``, ``*.``, ``.`` or ``^``) that is a domain an entry's host ends with
+  (``.deepseek.com``) or has one of those labels before its top-level domain
+  (``POST api.moonshot.ai``, ``[api.moonshot.ai]``). A Python dotted name is
+  not a host: one with a label holding ``_`` (``openai._base_client``), or,
+  written with no scheme and no path, one whose last label is not a
+  top-level domain in ``TLDS`` (``anthropic.types``).
 
 Out of its scope: a name that holds a provider (``OPENAI`` or an imported
 constant); text split across ``+`` (``"open" + "ai"``) or built by
-``.format``; an id's prefix (``startswith("kimi-")``); another host of a
-provider's domain written after other words with no scheme
-(``"POST api.moonshot.ai"``); and an escape other than a backslash
-(``api[.]openai[.]com``).
+``.format``; an id's prefix (``startswith("kimi-")``); and a host written
+with no scheme and no path whose top-level domain ``TLDS`` lacks
+(``api.minimax.example``).
 
 ``ALLOWED`` names each use that stays by file, enclosing function or class and
 literal, with how many times it occurs there and why. The same literal in
@@ -123,25 +127,51 @@ def _vocabulary() -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
 
 
 WORDS, HOSTS, LABELS = _vocabulary()
+# The top-level domains a word written alone can end with: any two letters (a
+# country's), the entries' own, and other common ones.
+TLDS = frozenset({host.rsplit(".", 1)[-1] for host in HOSTS} | {"com", "net", "org", "dev", "app", "cloud", "chat", "tech", "info", "xyz"})
+
+
+def _host(head: str, *, address: bool) -> bool:
+    """Whether *head* is shaped as a host.
+
+    A Python dotted name is not: no label of a host holds ``_``, and a word
+    written alone (no scheme, no path) needs a top-level domain. A word with
+    a scheme or a path is an address, whatever it ends with.
+    """
+    labels = head.split(".")
+    if len(labels) < 2 or any("_" in label for label in labels):
+        return False
+    return address or len(labels[-1]) == 2 or labels[-1] in TLDS
 
 
 def _names(text: str) -> str | None:
     """What of a model provider a literal names, if anything.
 
     Backslashes are dropped first, so a host written as a regular expression
-    (``api\\.openai\\.com``) reads as the host.
+    (``api\\.openai\\.com``) reads as the host, and a dot written as ``[.]``,
+    ``(.)`` or ``{.}`` reads as a dot. Each word is read for a host, not the
+    first alone.
     """
     low = text.strip().lower().replace("\\", "")
+    for dot in ("[.]", "(.)", "{.}"):
+        low = low.replace(dot, ".")
     if low in WORDS:
         return "an id or name"
     if any(host in low for host in HOSTS):
         return "a host"
-    head = re.sub(r"^(\{[^}]*\}|%s)", "", low.split("://", 1)[-1]).lstrip("^*.")
-    head = re.split(r"[/:?#$\s]", head, maxsplit=1)[0]
-    if "." in head and any(host == head or host.endswith("." + head) for host in HOSTS):
-        return "a domain"
-    if "." in head and head.split(".")[-2] in LABELS:
-        return "a host at a provider's domain"
+    for word in re.split(r"[\s,;()\[\]<>\"'`|=!]+", low):
+        before, scheme, after = word.partition("://")
+        head = re.sub(r"^(\{[^}]*\}|%s)", "", after if scheme else before).lstrip("^*.")
+        head, *rest = re.split(r"([/:?#$])", head, maxsplit=1)
+        # A full stop that ends a sentence is not part of the host.
+        head = head.rstrip(".")
+        if not _host(head, address=bool(scheme) or rest[:1] == ["/"]):
+            continue
+        if any(host == head or host.endswith("." + head) for host in HOSTS):
+            return "a domain"
+        if head.split(".")[-2] in LABELS:
+            return "a host at a provider's domain"
     if low in LABELS:
         return "a host's label"
     return None
@@ -250,8 +280,27 @@ def test_the_scan_finds_what_it_looks_for():
                 "class Row:",
                 "    def name(self):",
                 '        return f"{self} at api.stepfun.com"',
+                # Another host of a provider's domain, after other words and with no scheme.
+                'CALL = "POST api.moonshot.ai/v1/chat"',
+                'SAID = "sent to (api.moonshot.ai), refused"',
+                # Dots written in brackets, parentheses or braces.
+                'BRACKETS = "api[.]openai[.]com"',
+                'PARENS = "https://api(.)deepseek(.)com/v1"',
+                'BRACES = "api{.}moonshot{.}ai"',
+                # Python dotted names are not hosts: a label with "_", or no top-level domain.
+                'PRIVATE = "openai._base_client"',
+                'TYPES = "anthropic.types"',
+                'LOGGER = "logging to anthropic.types and openai._base_client"',
+                'ENTRY_POINT = "openai.types:Model"',
+                # A host in brackets, or ending a sentence.
+                'BRACKETED = "[api.moonshot.ai]"',
+                'SENTENCE = "cannot reach api.moonshot.ai."',
+                # An address ends with any top-level domain; a host written alone, with a known one.
+                'ADDRESS = "https://api.minimax.example/v1"',
+                'BARE = "platform.minimax.chat"',
+                'COUNTRY = "kimi at platform.moonshot.jp"',
             ]
         )
     )
     found = sorted((line, scope) for scope, line, _, _ in _hits(sample))
-    assert found == [(line, "<module>") for line in (1, 2, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17)] + [(24, "Row.name")]
+    assert found == [(line, "<module>") for line in (1, 2, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17)] + [(24, "Row.name")] + [(line, "<module>") for line in (25, 26, 27, 28, 29, 34, 35, 36, 37, 38)]

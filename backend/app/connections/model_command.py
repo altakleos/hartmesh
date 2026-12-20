@@ -3,15 +3,16 @@
 import asyncio
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import yaml
 from sqlalchemy import inspect, select
 
 from app.gateway.provider_keys import company
-from app.gateway.provider_keys.cipher import PREVIOUS_WRAPPING_KEY_ENV, WRAPPING_KEY_ENV, ProviderKeyCipher, WrappingKeyInvalid
+from app.gateway.provider_keys.cipher import PREVIOUS_WRAPPING_KEY_ENV, ProviderKeyCipher, WrappingKeyInvalid
 from app.gateway.provider_keys.profile import ProfileRenderer, RenderRefused
 from app.gateway.provider_keys.service import CONFIG_PATH_ENV, EFFECTIVE_CONFIG_NAME, ProviderKeyService
-from deerflow.config.managed_models import ManagedModelStore
+from deerflow.config.managed_models import NO_KEY, ManagedModelStore
 from deerflow.config.model_lists import provider_stamp
 from deerflow.config.model_provider_catalog import load_providers
 from deerflow.persistence.company_models import CompanyModelEvent, CompanyModelKey, CompanyMovedModel
@@ -130,28 +131,28 @@ BACKUPS = (
 )
 
 
-def _not_moved(recorded) -> int | None:
-    """How many saved-models file entries the move has yet to write: None when the file cannot be read.
-
-    An entry the store records as moved is not counted, nor one the move drops.
-    """
-    from app.gateway.provider_keys.move import dropped
-
+def _saved_records(store):
+    """The saved-models file's entries; None when it cannot be read."""
     try:
-        return sum(1 for model in ManagedModelStore().list() if (model.name, model.revision) not in recorded and not dropped(model))
+        return store.list()
     except ValueError:
         return None
 
 
-def _company_report(profile):
+def _company_report(profile, pack):
+    """The ``company_keys`` lines; *pack* is the running configuration's product pack path."""
     from app.connections.cli import _load_service
-    from app.gateway.provider_keys.move import MOVED, shut, unopened, waiting_reason
+    from app.gateway.provider_keys.move import MOVED, NO_SECRET, SHUT, shut, unmoved, unopened, waiting_reason
 
     lines = []
     wrapper = company.cipher()
     if problem := company.secret_problem(wrapper):
         lines.append(problem)
     model_settings = {p.variable for p in profile.providers if p.kind == "models"}
+    store = ManagedModelStore()
+    on_disk = store.path.exists()
+    records = _saved_records(store) if on_disk else []
+    stuck: list[str] = []
     service = _load_service()
     try:
         with service.store.transaction() as session:
@@ -159,43 +160,40 @@ def _company_report(profile):
             closed_settings, closed_places = shut(rows, wrapper)
             for row in rows:
                 where = (row.provider or row.address) + (f" ({row.setting})" if row.setting else "")
-                if row.unreadable or (wrapper is not None and company.read_key(row, wrapper) is None):
+                opened = company.read_key(row, wrapper) if wrapper is not None else None
+                if row.unreadable or (wrapper is not None and opened is None):
                     lines.append(f"{where}: the current secret does not open it; give the secret it was sealed under as {PREVIOUS_WRAPPING_KEY_ENV}, remove it, or add the key again")
+                elif opened is not None and opened.key == NO_KEY:
+                    # A custom model saved with no key: there are no characters to show.
+                    lines.append(f"{where}: no key")
                 else:
                     lines.append(where + (f" ending in {row.last_four}" if row.last_four else ""))
             moved = session.execute(select(CompanyModelEvent.sequence).where(CompanyModelEvent.action == MOVED).limit(1)).first() is not None
-            stored = dict(session.execute(select(ProviderKeyRow.variable, ProviderKeyRow.ciphertext)).all())
+            query = select(ProviderKeyRow.variable, ProviderKeyRow.ciphertext, ProviderKeyRow.changed_at, ProviderKeyRow.changed_by)
+            stored = {variable: SimpleNamespace(ciphertext=ciphertext, changed_at=changed_at, changed_by=changed_by) for variable, ciphertext, changed_at, changed_by in session.execute(query)}
             # The record of moved models comes with this release's first start: before it, none is moved.
             recorded = set()
             if inspect(session.connection()).has_table(CompanyMovedModel.__tablename__):
                 recorded = {(name, revision) for name, revision in session.execute(select(CompanyMovedModel.name, CompanyMovedModel.revision))}
+            left = []
+            if on_disk or any(variable in model_settings for variable in stored):
+                # Only where something is left: the catalogue and the render are read for it alone.
+                if records and wrapper is not None:
+                    try:
+                        sealed = ProviderKeyCipher.from_environ(os.environ)
+                    except WrappingKeyInvalid:
+                        sealed = None
+                    stuck = unopened(sealed, {variable: row.ciphertext for variable, row in stored.items()}, closed_settings) if sealed is not None else []
+                left = unmoved(profile, dict(os.environ), stored, company.pack_providers(pack), rows, wrapper, records, recorded, bool(stuck or closed_places))
     finally:
         service.close()
-    waiting = sorted(variable for variable in stored if variable in model_settings)
-    what = [f"the keys saved under Provider keys for {', '.join(waiting)}"] if waiting else []
-    on_disk = ManagedModelStore().path.exists()
-    left = _not_moved(recorded) if on_disk else 0
-    kept = left != 0
-    if left is None:
-        what.append("the saved models")
-    elif left:
-        what.append(f"{left} saved model{'' if left == 1 else 's'}")
-    elif on_disk:
+    lines.extend(f"Not moved: {what}: {reason}." for what, reason in left)
+    if any(reason == SHUT for _, reason in left):
+        lines.append(waiting_reason(stuck, closed_places))
+    if any(reason == NO_SECRET and what.startswith("saved model") for what, reason in left):
+        lines.append("Until then the saved-models file still serves its models.")
+    if on_disk and records is not None and not any(what.startswith("saved model") for what, _ in left):
         lines.append("The saved-models file is still on disk and is no longer served. The next Gateway start removes it; if it cannot, its log says why.")
-    if what and wrapper is None:
-        lines.append(
-            f"{WRAPPING_KEY_ENV} is not set, so the keys an earlier release saved are not moved to the company's keys: {' and '.join(what)}. "
-            "Until then the saved-models file still serves its models and no key can be added; the Gateway start after it is set moves them."
-        )
-    elif what:
-        lines.append(f"Not moved yet: {' and '.join(what)}. The Gateway moves them when it starts; if it could not, its log says why.")
-        try:
-            sealed = ProviderKeyCipher.from_environ(os.environ)
-        except WrappingKeyInvalid:
-            sealed = None
-        stuck = unopened(sealed, stored, closed_settings) if sealed is not None else []
-        if kept and (stuck or closed_places):
-            lines.append(waiting_reason(stuck, closed_places))
     if moved:
         lines.append(BACKUPS)
     return lines
@@ -241,5 +239,5 @@ def inspect_models(options):
             raise CommandFault(str(exc)) from None
         report["candidate"] = describe(yaml.safe_load(candidate)["model_policy"], carried)
     if not options.check:
-        report["company_keys"] = _company_report(profile)
+        report["company_keys"] = _company_report(profile, (running.get("product_pack") or {}).get("path"))
     return report
