@@ -28,9 +28,38 @@ def _chromium_probe(steps):
 def test_each_browser_project_has_its_own_time_limit():
     job = _browser_job("e2e-tests.yml", "browser-project")
     assert job["timeout-minutes"] == "${{ matrix.minutes }}"
-    limits = {entry["project"]: entry["minutes"] for entry in job["strategy"]["matrix"]["include"]}
-    # Two WebKit workers need about 27 minutes for the phone suite; 25 cut it off before its last tests.
-    assert limits == {"chromium-phone": 25, "webkit-phone": 35, "webkit-desktop": 25}
+    limits = {entry["name"]: entry["minutes"] for entry in job["strategy"]["matrix"]["include"]}
+    # The slowest measured part took 14.4 minutes, so a slow runner does not cut a suite off before its last tests.
+    assert limits == dict.fromkeys(["chromium-phone-1", "chromium-phone-2", "webkit-phone-1", "webkit-phone-2", "webkit-phone-3", "webkit-desktop"], 25)
+
+
+def test_the_parts_of_each_browser_project_cover_it_once_and_report_apart():
+    job = _browser_job("e2e-tests.yml", "browser-project")
+    entries = job["strategy"]["matrix"]["include"]
+    parts = {}
+    for entry in entries:
+        index, total = map(int, entry["shard"].split("/"))
+        parts.setdefault(entry["project"], []).append((index, total))
+    # Every part of 1/N to N/N is there once. A missing part would leave its tests out of every run.
+    assert {project: sorted(found) for project, found in parts.items()} == {project: [(n, len(found)) for n in range(1, len(found) + 1)] for project, found in parts.items()}
+    assert set(parts) == {"chromium-phone", "webkit-phone", "webkit-desktop"}
+    assert job["name"] == "${{ matrix.name }}"
+    run = next(step["run"] for step in job["steps"] if "pnpm exec playwright test" in step.get("run", ""))
+    assert "--project=${{ matrix.project }}" in run and "--shard=${{ matrix.shard }}" in run and "--workers=${{ matrix.workers }}" in run
+    # A runner has four cores, and the browsers share them with the product server. WebKit failed tests with four workers.
+    assert {(entry["project"], entry["browser"], entry["workers"]) for entry in entries} == {("chromium-phone", "chromium", 3), ("webkit-phone", "webkit", 2), ("webkit-desktop", "webkit", 2)}
+    upload = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/upload-artifact@"))
+    assert upload["with"]["name"] == "playwright-report-${{ matrix.name }}"
+
+
+def test_the_desktop_shards_cover_the_suite_once():
+    job = _browser_job("e2e-tests.yml", "e2e-tests")
+    shards = job["strategy"]["matrix"]["shard"]
+    # The whole project, not a phone project whose name starts the same.
+    (words,) = [step["run"].split() for step in job["steps"] if "--project=chromium" in step.get("run", "").split()]
+    assert shards == list(range(1, len(shards) + 1))
+    shard = words.index("--shard=${{")
+    assert words[shard : shard + 3] == ["--shard=${{", "matrix.shard", f"}}}}/{len(shards)}"] and "--workers=3" in words
 
 
 @pytest.mark.parametrize(("workflow", "job"), BROWSER_JOBS)

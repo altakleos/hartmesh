@@ -229,6 +229,14 @@ def test_docs_reuse_needs_the_full_docs_policy_and_cannot_qualify_a_product_chan
     assert verify(reuse, evidence, scope=scope) is None
 
 
+def test_reuse_names_every_browser_job_the_workflow_runs(reuse):
+    # A name that differs makes main repeat the checks after every product UI merge.
+    jobs = yaml.load((WORKFLOWS / "e2e-tests.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+    projects = [entry["name"] for entry in jobs["browser-project"]["strategy"]["matrix"]["include"]]
+    shards = [f"e2e-tests ({n})" for n in jobs["e2e-tests"]["strategy"]["matrix"]["shard"]]
+    assert sorted(reuse.SPECIALIZED["e2e-tests"]) == sorted(projects + shards)
+
+
 @pytest.mark.parametrize(
     "workflow",
     [
