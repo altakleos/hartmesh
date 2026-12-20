@@ -1,6 +1,8 @@
 """Only an identical, already tested GitHub PR merge can avoid main's repeat run."""
 
 import importlib.util
+import json
+import re
 from pathlib import Path
 
 import pytest
@@ -10,6 +12,14 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github/workflows"
 REPO = "owner/repo"
 BEFORE, HEAD, AFTER, TESTED, TREE = [c * 40 for c in "abcde"]
+
+
+def unit_shards():
+    """The shard numbers of the reduced backend run and of the whole suite, as the workflow lists them."""
+    workflow = yaml.load((WORKFLOWS / "backend-unit-tests.yml").read_text(), Loader=yaml.BaseLoader)
+    matrix = workflow["jobs"]["backend-unit-tests"]["strategy"]["matrix"]["shard"]
+    lists = re.fullmatch(r"\$\{\{ fromJSON\(inputs\.repository_only && '(\[[0-9, ]+\])' \|\| '(\[[0-9, ]+\])'\) \}\}", matrix)
+    return [json.loads(text) for text in lists.groups()]
 
 
 @pytest.fixture
@@ -22,8 +32,7 @@ def reuse():
 
 @pytest.fixture
 def evidence():
-    workflow = yaml.load((WORKFLOWS / "backend-unit-tests.yml").read_text(), Loader=yaml.BaseLoader)
-    shards = workflow["jobs"]["backend-unit-tests"]["strategy"]["matrix"]["shard"]
+    _, shards = unit_shards()
     names = ["PR gate", "backend-unit-tests / default-install-collection", *(f"backend-unit-tests / backend-unit-tests ({n})" for n in shards)]
     names += [
         "scope / Classify PR paths",
@@ -76,11 +85,62 @@ def test_reuse_only_for_exact_merge_with_every_backend_job(reuse, evidence):
         assert verify(reuse, evidence, **changes) is None
 
 
+def test_a_product_ui_source_change_is_proven_by_the_reduced_backend_run_or_by_every_backend_test(reuse, evidence):
+    reduced, _ = unit_shards()
+    scope = {"backend": True, "frontend": True, "docker": True, "compose": True, "specialized": [], "repository_only": True}
+    page = evidence["actions/runs/77/jobs?per_page=100"]
+    # The repository variable was off: the queue ran every backend test.
+    assert verify(reuse, evidence, scope=scope) == 77
+
+    def left_out(name):
+        workflow, _, job = name.partition(" / ")
+        return workflow == "backend-blocking-io-tests" or (workflow == "backend-unit-tests" and job.startswith("backend-unit-tests (") and int(job[20:-1]) not in reduced)
+
+    page["jobs"] = [job for job in page["jobs"] if not left_out(job["name"])]
+    page["total_count"] = len(page["jobs"])
+    assert len(reduced) < 16 and sum(job["name"].startswith("backend-unit-tests / backend-unit-tests (") for job in page["jobs"]) == len(reduced)
+    assert verify(reuse, evidence, scope=scope) == 77
+    # The same jobs prove nothing for a change the policy gives every backend test.
+    assert verify(reuse, evidence, scope=scope | {"repository_only": False}) is None
+    assert verify(reuse, evidence, scope={key: value for key, value in scope.items() if key != "repository_only"}) is None
+    assert verify(reuse, evidence, scope=scope | {"repository_only": "true"}) is None
+    # The backend lint and every reduced shard are still required.
+    for name in ("lint / lint-backend", f"backend-unit-tests / backend-unit-tests ({reduced[-1]})", "backend-unit-tests / default-install-collection"):
+        kept = [job for job in page["jobs"] if job["name"] != name]
+        assert len(kept) == len(page["jobs"]) - 1
+        without = evidence | {"actions/runs/77/jobs?per_page=100": {"jobs": kept, "total_count": len(kept)}}
+        assert verify(reuse, without, scope=scope) is None
+    page["jobs"][-1]["conclusion"] = "failure"
+    assert verify(reuse, evidence, scope=scope) is None
+
+
 @pytest.mark.parametrize("field,value", [("event", "push"), ("path", "other.yml"), ("status", "in_progress"), ("conclusion", "cancelled"), ("head_sha", BEFORE), ("run_attempt", 2), ("referenced_workflows", [])])
-def test_unqualified_gate_is_not_evidence(reuse, evidence, field, value):
+def test_unqualified_gate_is_not_evidence(reuse, evidence, field, value, monkeypatch):
+    monkeypatch.setattr(reuse.time, "sleep", lambda seconds: None)
     run = list(evidence.values())[1]["workflow_runs"][0]
     run[field] = value
+    evidence["actions/runs/77"] = run
     assert verify(reuse, evidence) is None
+
+
+def test_a_run_that_is_closing_is_waited_for_and_one_that_stays_open_is_not_evidence(reuse, evidence, monkeypatch):
+    # The queue merges on the gate job. The run itself closes some seconds later.
+    waited = []
+    monkeypatch.setattr(reuse.time, "sleep", waited.append)
+    runs = evidence[f"actions/workflows/pr-gate.yml/runs?event=pull_request&head_sha={HEAD}"]["workflow_runs"]
+    done = runs[0]
+    closing = done | {"status": "in_progress", "conclusion": None}
+    runs[0] = closing
+    answers = [closing, closing, done]
+    assert verify(reuse, evidence, api=lambda endpoint: answers.pop(0) if endpoint == "actions/runs/77" else evidence[endpoint]) == 77
+    assert len(waited) == 3 and not answers
+
+    # A run that closes as failed, is replaced by another attempt, or never closes proves nothing.
+    for last in (done | {"conclusion": "failure"}, done | {"run_attempt": 2}, done | {"head_sha": BEFORE}):
+        assert verify(reuse, evidence | {"actions/runs/77": last}) is None
+    waited.clear()
+    assert verify(reuse, evidence | {"actions/runs/77": closing}) is None
+    assert 60 <= sum(waited) <= 120
 
 
 @pytest.mark.parametrize("case", ["direct", "other-pr", "open", "old-base", "other-head", "missing", "skipped", "failure", "duplicate", "truncated"])

@@ -5,10 +5,12 @@ on:
     outputs:
       queue:
         value: ${{ jobs.scope.outputs.queue }}
+      admission:
+        value: ${{ jobs.scope.outputs.admission }}
+      backend_repository:
+        value: ${{ jobs.scope.outputs.backend_repository }}
       lint_backend:
         value: ${{ jobs.scope.outputs.lint_backend }}
-      lint_frontend:
-        value: ${{ jobs.scope.outputs.lint_frontend }}
       backend:
         value: ${{ jobs.scope.outputs.backend }}
       frontend:
@@ -32,11 +34,19 @@ jobs:
     timeout-minutes: 5
     outputs:
       queue: ${{ steps.queue.outputs.enabled }}
+      admission: ${{ steps.plan.outputs.admission }}
+      # A product UI source change: the unit suite runs without the Telegram
+      # behaviour modules, and the strict I/O suite is not selected.
+      # Removing the repository variable restores every backend test.
+      backend_repository: ${{ steps.plan.outputs.backend_repository == 'true' && vars.HARTMESH_BACKEND_REPOSITORY == 'v1' }}
       lint_backend: ${{ steps.plan.outputs.lint_backend }}
-      lint_frontend: ${{ steps.plan.outputs.lint_frontend }}
       backend: ${{ steps.plan.outputs.backend }}
       frontend: ${{ steps.plan.outputs.frontend }}
-      compose: ${{ steps.plan.outputs.compose }}
+      # The same change does not wait for the Compose lanes: in the queue they
+      # start the released UI image, never this commit's. Docker acceptance,
+      # which builds and drives this commit's UI, stays. Removing the variable
+      # restores Compose too, and an empty value selects it.
+      compose: ${{ steps.plan.outputs.backend_repository == 'true' && vars.HARTMESH_BACKEND_REPOSITORY == 'v1' && 'false' || steps.plan.outputs.compose }}
       docker: ${{ steps.plan.outputs.docker }}
       # Freeze the rollout decision before the matrix is split, including on retries.
       telegram_essential: ${{ steps.plan.outputs.telegram_essential == 'true' && vars.HARTMESH_TELEGRAM_ESSENTIAL == 'v1' }}
@@ -94,15 +104,18 @@ jobs:
                plan=$(python3 -I "$policy" "$BASE_SHA" "$HEAD_SHA" "${flags[@]}") &&
                outputs=$(jq -cer '
                  select([.backend, .frontend, .compose, .docker] | all(type == "boolean"))
+                 | select((has("repository_only") | not) or (.repository_only | type == "boolean"))
                  | select(.specialized | type == "array" and all(type == "string" and test("^(\\*|[a-z0-9-]+\\.ya?ml)$")))
-                 | "backend=\(.backend)", "frontend=\(.frontend)", "compose=\(.compose)", "docker=\(.docker)", "specialized=\(.specialized | tojson)"
+                 | "backend=\(.backend)", "frontend=\(.frontend)", "compose=\(.compose)", "docker=\(.docker)", "specialized=\(.specialized | tojson)",
+                   (select(.backend and .repository_only == true and .specialized != ["*"]) | "backend_repository=true")
                ' <<< "$plan"); then
               if [[ "$EVENT_NAME" == pull_request && "$QUEUE" == true ]] &&
                  jq -e '.specialized != ["*"]' <<< "$plan" >/dev/null; then
-                # Admission runs guidance, labels and the applicable lint/build.
+                # Admission runs guidance, labels and the applicable backend lint.
+                # The frontend job reports beside it without holding the entry.
                 # Only a merge_group can satisfy the required integrated check.
                 printf '%s\n' admission=true backend=false frontend=false compose=false docker=false 'specialized=[]' >> "$GITHUB_OUTPUT"
-                jq -r '"lint_backend=\(.backend)", "lint_frontend=\(.frontend)"' <<< "$plan" >> "$GITHUB_OUTPUT"
+                jq -r '"lint_backend=\(.backend)"' <<< "$plan" >> "$GITHUB_OUTPUT"
                 exit 0
               fi
               printf '%s\n' "$outputs" >> "$GITHUB_OUTPUT"

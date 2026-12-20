@@ -171,8 +171,8 @@ PREVIEW_INTERACTION = {
 }
 
 
-# Only the queued integration may use this signal. Changes to the backend,
-# tooling, contracts, dependency versions and unrecognized paths stay full.
+# A change made only of these files can reduce the backend run. Changes to the
+# backend, tooling, contracts, dependency versions and unrecognized paths stay full.
 FRONTEND_SOURCE = re.compile(
     r"frontend-hm/(?:src|tests)/(?:[\w.()\[\]-]+/)*[\w.-]+\.(?:tsx?|css|mjs)"
 )
@@ -276,16 +276,21 @@ def plan(
             "docker": bool(other),
             "specialized": specialized,
         }
-    if (
-        merge_group
-        and ui_only
-        and all(
-            p in {"frontend-hm/AGENTS.md", "frontend-hm/src/AGENTS.md"}
-            or FRONTEND_SOURCE.fullmatch(p)
-            for p in frontend
-        )
+    if ui_only and all(
+        p in {"frontend-hm/AGENTS.md", "frontend-hm/src/AGENTS.md"}
+        or FRONTEND_SOURCE.fullmatch(p)
+        for p in frontend
     ):
-        broad["telegram_essential"] = True
+        # Backend tests cannot import the product UI. They see it only by
+        # reading the repository, so a run may leave out the Telegram behaviour
+        # modules and the strict I/O suite, which do not. Every other backend
+        # unit test stays. The main-branch reuse check plans without an event,
+        # so this does not depend on one. The calling workflow decides whether
+        # the reduction is switched on.
+        broad["repository_only"] = True
+        # Only the queued integration may use the older, smaller reduction.
+        if merge_group:
+            broad["telegram_essential"] = True
     return broad
 
 

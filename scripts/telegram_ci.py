@@ -33,6 +33,28 @@ def options():
     )
 
 
+# Telegram modules that look in the repository outside backend/ themselves. Others
+# reach deploy/ and skills/ through a helper, and none reaches frontend-hm/, so a
+# change of product UI source can be seen by these and by no other Telegram module.
+REPOSITORY_READERS = (
+    "test_telegram_ci",
+    "test_telegram_instance_file_puts",
+    "test_telegram_skills",
+    "test_telegram_token_pattern",
+)
+
+
+def repository_options(tests=TESTS, readers=REPOSITORY_READERS):
+    """Ignore every Telegram module except the reviewed repository readers."""
+    modules = sorted(tests.glob("test_telegram_*.py"))
+    if any(path.is_symlink() or not path.is_file() for path in modules):
+        raise ValueError("Non-regular Telegram test module")
+    names = [path.stem for path in modules]
+    if not readers or set(readers) - set(names):
+        raise ValueError("Missing repository reader module")
+    return " ".join(f"--ignore=tests/{name}.py" for name in names if name not in readers)
+
+
 def report(paths):
     """Measure executed cases and would-be omissions without exposing parameters."""
     extended = extended_modules()
@@ -78,7 +100,9 @@ if __name__ == "__main__":
         # A broken checkout must fail the shard. Shards of one run must not
         # qualify a merge with different selections.
         print(options())
+    elif sys.argv[1:] == ["--options", "repository"]:
+        print(repository_options())
     elif len(sys.argv) > 2 and sys.argv[1] == "--junit":
         sys.exit(bool(report(sys.argv[2:])))
     else:
-        sys.exit("Expected --options or --junit FILE ...")
+        sys.exit("Expected --options, --options repository or --junit FILE ...")
