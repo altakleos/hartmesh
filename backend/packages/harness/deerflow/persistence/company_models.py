@@ -19,12 +19,31 @@ class CompanyModelKey(Base):
     added_by_id: Mapped[str] = mapped_column(sa.String(64))
     added_by: Mapped[str] = mapped_column(sa.String(320))
     added_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    # Each ``{"id": ...}``; a model a previous release saved also carries
+    # ``name`` and ``entry`` (what it was called with, without the key), and
+    # may carry ``place`` and ``off`` (switched off: never offered).
     models: Mapped[list[dict]] = mapped_column(sa.JSON)
     first: Mapped[bool]
     version: Mapped[int]
+    # A moved key whose saved value could not be decrypted: kept, never used.
+    unreadable: Mapped[bool] = mapped_column(default=False, server_default=sa.false())
+    # The setting of the earlier "Provider keys" this key stands for.
+    setting: Mapped[str | None] = mapped_column(sa.String(64))
+    # The key's own ``first``, kept while a setting that joined it holds it:
+    # the setting leaving puts it back.
+    own_first: Mapped[bool | None] = mapped_column(sa.Boolean)
 
     def __repr__(self):
         return f"CompanyModelKey(id={self.id!r})"
+
+
+class CompanyMovedModel(Base):
+    """A saved model the move wrote, by name and revision: a later start only takes it out of the file."""
+
+    __tablename__ = "company_moved_models"
+    sequence: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(sa.String(100))
+    revision: Mapped[str | None] = mapped_column(sa.String(64))
 
 
 class CompanyModelEvent(Base):
@@ -35,6 +54,7 @@ class CompanyModelEvent(Base):
     actor_id: Mapped[str] = mapped_column(sa.String(64))
     actor: Mapped[str] = mapped_column(sa.String(320))
     occurred_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    setting: Mapped[str | None] = mapped_column(sa.String(64))
 
 
 class CompanyModelCheck(Base):

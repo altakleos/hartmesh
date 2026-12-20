@@ -2,10 +2,12 @@
 
 With ``DEER_FLOW_TENANT_WRITTEN_ENDPOINTS=on`` the address of a custom model, the
 one kind whose address an administrator chooses, must be a public HTTP(S)
-address or a provider-listed private endpoint when it is saved, tested,
-discovered or imported, and again at every connection. Models of the provider's
-own configuration and of the fixed catalog are untouched unless their profile
-sets the policy field; the text of a build error is the same for every model.
+address or a provider-listed private endpoint when it is tested or discovered,
+and again at every connection. Models are no longer saved through these routes:
+a custom model here is one an earlier release saved, written straight into its
+store. Models of the provider's own configuration and of the fixed catalog are
+untouched unless their profile sets the policy field; the text of a build error
+is the same for every model.
 
 Every test drives the real routes, the real store with its encryption, the
 product's own ``get_app_config()`` and ``create_chat_model``, and a real call of
@@ -127,9 +129,9 @@ def _tenant_written(monkeypatch, *listed: ModelEndpointStub) -> None:
     monkeypatch.setenv(PRIVATE_ENDPOINTS, ",".join(stub.host_port for stub in listed))
 
 
-def _store(deployment, base_url: str, *, name: str = "records-model") -> ManagedModel:
-    """Write a custom model straight into the store, as a save before this rule would have left it."""
-    return deployment.store.save(ManagedModel(name=name, model=MODEL_ID, base_url=base_url, api_key=KEY), expected_revision=None)
+def _store(deployment, base_url: str, *, name: str = "records-model", **fields) -> ManagedModel:
+    """Write a custom model straight into the store, as an earlier release saved it."""
+    return deployment.store.save(ManagedModel(name=name, model=MODEL_ID, base_url=base_url, **{"api_key": KEY, **fields}), expected_revision=None)
 
 
 def _model(name: str = "records-model"):
@@ -171,10 +173,8 @@ def test_custom_model_endpoints_must_be_public(address, deployment, client, stub
     before = deployment.store.path.read_bytes()
     _tenant_written(monkeypatch)
 
-    assert _refused(client.put("/api/managed-models", json=_draft(base_url)))
     assert _refused(client.post("/api/managed-models/test", json=_draft(base_url)))
     assert _refused(client.post("/api/managed-models/discover", json=_connection(base_url)))
-    assert _refused(client.post("/api/managed-models/import", json={"connection": _connection(base_url), "model": MODEL_ID}))
 
     assert service.connections == 0
     assert deployment.store.path.read_bytes() == before
@@ -485,8 +485,8 @@ def test_a_name_that_changes_its_answer_is_not_contacted(deployment, client, stu
     assert network.answers(MADE_UP_NAME)[:2] == ["8.8.8.8", "127.0.0.1"]
     assert service.connections == 0
 
-    network.lookups.clear()
-    assert client.put("/api/managed-models", json=_draft(base_url, name="records-model")).status_code == 200
+    # A model at that name, from an earlier release, is asked after it has changed its answer.
+    _store(deployment, base_url)
     for call in _calls(_model()):
         with pytest.raises(Exception):
             call()
@@ -541,10 +541,9 @@ def test_a_listed_private_endpoint_serves_a_custom_model(deployment, client, stu
     discovered = client.post("/api/managed-models/discover", json=_connection(listed.base_url()))
     assert discovered.status_code == 200, discovered.text
     assert discovered.json()["models"] == [{"id": MODEL_ID, "configured": False}]
-    assert client.put("/api/managed-models", json=_draft(listed.base_url(), name="records-model")).status_code == 200
+    _store(deployment, listed.base_url())
     assert [call().content for call in _calls(_model())] == [ANSWER, ANSWER]
 
-    assert _refused(client.put("/api/managed-models", json=_draft(other_port.base_url(), name="ledger-model")))
     assert _refused(client.post("/api/managed-models/test", json=_draft(other_port.base_url())))
     assert _refused(client.post("/api/managed-models/discover", json=_connection(other_port.base_url())))
     assert other_port.connections == 0
@@ -558,7 +557,7 @@ def test_a_listed_model_endpoint_is_matched_in_the_host_form_the_client_sends(de
     network.names[encoded] = ["127.0.0.1"]
 
     for index, typed in enumerate((encoded, "bücher.example")):
-        assert client.put("/api/managed-models", json=_draft(service.base_url(host=typed), name=f"records-model-{index}")).status_code == 200
+        _store(deployment, service.base_url(host=typed), name=f"records-model-{index}")
         assert [call().content for call in _calls(_model(f"records-model-{index}"))] == [ANSWER, ANSWER]
 
 
@@ -571,11 +570,10 @@ def test_a_model_address_is_judged_in_the_host_form_the_client_connects_to(typed
     monkeypatch.setenv(PRIVATE_ENDPOINTS, f"{listed}:{service.port}")
     network.names[listed] = ["127.0.0.1"]
 
-    assert _refused(client.put("/api/managed-models", json=_draft(service.base_url(host=typed), name="records-model")))
     assert _refused(client.post("/api/managed-models/test", json=_draft(service.base_url(host=typed))))
     assert _refused(client.post("/api/managed-models/discover", json=_connection(service.base_url(host=typed))))
     assert service.connections == 0
-    assert client.put("/api/managed-models", json=_draft(service.base_url(host=listed), name="records-model")).status_code == 200
+    _store(deployment, service.base_url(host=listed))
     assert [call().content for call in _calls(_model())] == [ANSWER, ANSWER]
 
 
@@ -590,16 +588,11 @@ def test_an_earlier_stored_model_keeps_the_list_and_the_configuration_readable(d
     assert {item["name"]: item["base_url"] for item in listed.json()["models"]} == {"records-model": service.base_url(), "ledger-model": PUBLIC}
     assert {name: get_app_config().get_model_config(name) is not None for name in ("records-model", "ledger-model")} == {"records-model": True, "ledger-model": True}
 
-    def edit(revision: str, **fields):
-        return client.put("/api/managed-models", json={"config": {"name": "records-model", "model": MODEL_ID, "base_url": service.base_url(), **fields}, "expected_revision": revision})
-
-    # Kept at its address it can be switched off, not saved switched on; a public address is accepted.
-    assert _refused(edit(private.revision))
-    switched_off = edit(private.revision, enabled=False)
-    assert switched_off.status_code == 200, switched_off.text
-    assert _refused(edit(switched_off.json()["revision"]))
-    moved = edit(switched_off.json()["revision"], base_url=PUBLIC)
-    assert moved.status_code == 200, moved.text
+    # No edit is saved here any more, not even switching it off: it is a model of one of the company's keys after the move.
+    before = deployment.store.path.read_bytes()
+    edited = client.put("/api/managed-models", json={"config": {"name": "records-model", "model": MODEL_ID, "base_url": service.base_url(), "enabled": False}, "expected_revision": private.revision})
+    assert (edited.status_code, edited.json()["detail"]["code"]) == (409, "saved_models_moved")
+    assert deployment.store.path.read_bytes() == before
     assert service.connections == 0
 
 
@@ -622,9 +615,7 @@ def test_deployments_without_the_setting_are_unchanged(deployment, client, stubs
 
     assert client.post("/api/managed-models/test", json=_draft(service.base_url())).json() == {"ok": True, "message": "success"}
     assert client.post("/api/managed-models/discover", json=_connection(service.base_url())).json()["models"] == [{"id": MODEL_ID, "configured": False}]
-    assert client.put("/api/managed-models", json=_draft(service.base_url(), name="records-model")).status_code == 200
-    imported = client.post("/api/managed-models/import", json={"connection": _connection(service.base_url()), "model": "second-model"})
-    assert imported.json()["status"] == "saved", imported.text
+    _store(deployment, service.base_url())
 
     model = _model()
     assert (model.http_client, model.http_async_client) == (None, None)
@@ -665,7 +656,7 @@ def test_a_custom_model_request_carries_no_setting_of_the_environment(reached, l
 
     assert client.post("/api/managed-models/test", json=_draft(base_url)).json() == {"ok": True, "message": "success"}
     assert client.post("/api/managed-models/discover", json=_connection(base_url)).status_code == 200
-    assert client.put("/api/managed-models", json=_draft(base_url, name="records-model")).status_code == 200
+    _store(deployment, base_url)
     model = _model()
     for call in [*_calls(model), *_streamed_calls(model)]:
         assert call()
@@ -686,7 +677,7 @@ def test_a_custom_model_without_a_key_takes_none_from_the_environment(library_en
 
     assert client.post("/api/managed-models/test", json={"config": profile}).json() == {"ok": True, "message": "success"}
     assert client.post("/api/managed-models/discover", json={"provider": "openai-compatible", "base_url": service.base_url()}).status_code == 200
-    assert client.put("/api/managed-models", json={"config": {**profile, "name": "records-model"}}).status_code == 200
+    _store(deployment, service.base_url(), api_key=None)
     model = _model()
     for call in [*_calls(model), *_streamed_calls(model)]:
         assert call()
@@ -701,7 +692,7 @@ def test_a_custom_model_without_a_key_takes_none_from_the_environment(library_en
 def test_other_models_keep_the_settings_the_library_reads(deployment_kind, library_environment, deployment, client, stubs, monkeypatch):
     service = stubs()
     if deployment_kind == "without-the-setting":
-        assert client.put("/api/managed-models", json=_draft(service.base_url(), name="records-model")).status_code == 200
+        _store(deployment, service.base_url())
         model = _model()
     else:
         deployment.config.write_text(

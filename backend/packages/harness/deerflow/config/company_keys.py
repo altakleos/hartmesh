@@ -3,7 +3,8 @@
 The Gateway reads its store of company keys when it starts and after every
 change it commits, and hands them here with ``hold``; the store stays the
 source of truth. The harness never reads the store and never imports the
-Gateway. The keys are held in this process only.
+Gateway. The keys are held in this process only, and so, with
+``hold_moved``, are the saved models the store records as moved.
 
 ``apply_company_keys`` lays the held keys over the configuration the lists
 gave, whose entries are the rows people choose from. A key's model joins each
@@ -45,6 +46,20 @@ MAX_FALLBACKS = 8
 
 
 @dataclass(frozen=True)
+class NamedModel:
+    """A model an earlier release offered under a name of its own, moved with its key.
+
+    *entry* is what that release called it with, without the key. *place* is
+    its position among the models it was saved with, where they had one.
+    """
+
+    id: str
+    name: str
+    entry: Mapping[str, Any] = field(repr=False)
+    place: int | None = None
+
+
+@dataclass(frozen=True)
 class CompanyKey:
     """One key of the company store, as the Gateway read it."""
 
@@ -59,6 +74,8 @@ class CompanyKey:
     # False for an address an administrator wrote: no model provider, or not
     # its model provider's own address. Its entries carry ``endpoint_policy``.
     own_address: bool = True
+    # Models an earlier release named, each kept under that name.
+    named: tuple[NamedModel, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -72,6 +89,8 @@ class Held:
 
 _lock = threading.Lock()
 _held = Held()
+# The saved models the store records as moved, by name and revision.
+_moved: frozenset[tuple[str, str | None]] = frozenset()
 
 
 def hold(keys: Iterable[CompanyKey], providers: Mapping[str, Provider], *, version: int) -> bool:
@@ -93,11 +112,28 @@ def held() -> Held:
     return _held
 
 
+def hold_moved(records: Iterable[tuple[str, str | None]]) -> None:
+    """Replace the held saved models the store records as moved, by name and revision.
+
+    The company's store serves each of them from then on: ``merge_managed_models``
+    leaves them out of a saved-models file that stays.
+    """
+    global _moved
+    snapshot = frozenset(records)
+    with _lock:
+        _moved = snapshot
+
+
+def moved() -> frozenset[tuple[str, str | None]]:
+    return _moved
+
+
 def forget() -> None:
     """Hold nothing, whatever was held: a Gateway start reads the store afresh."""
-    global _held
+    global _held, _moved
     with _lock:
         _held = Held()
+        _moved = frozenset()
 
 
 def apply_company_keys(config: AppConfig) -> AppConfig:
@@ -117,7 +153,7 @@ def apply_company_keys(config: AppConfig) -> AppConfig:
         return config
     base = config._company_base or config
     snapshot = _held
-    if not any(key.key is not None and key.models for key in snapshot.keys):
+    if not any(key.key is not None and (key.models or key.named) for key in snapshot.keys):
         return base
     cached = base._company_merged
     # A copy of a configuration carries its private fields: the result is
@@ -191,11 +227,14 @@ def _row_identity(row: ModelConfig, providers: Mapping[str, Provider]) -> tuple[
 class _Row:
     """A row being built: the keys that reach it, each with the entry it calls."""
 
-    def __init__(self, name: str, template: ModelConfig | None) -> None:
+    def __init__(self, name: str, template: ModelConfig | None, *, place: int | None = None, order: tuple[int, ...] = ()) -> None:
         self.name = name
         self.template = template
         self.own: dict[str, Any] | None = None
         self.keys: list[tuple[CompanyKey, dict[str, Any]]] = []
+        # Where a row of no list goes: an earlier place first, then the order it was added in.
+        self.place = place
+        self.order = order
 
     def add(self, key: CompanyKey, values: dict[str, Any]) -> None:
         # A key reaches a row once, by the first of its models that is that row.
@@ -204,41 +243,98 @@ class _Row:
 
     def line(self) -> list[tuple[str, CompanyKey | None, dict[str, Any]]]:
         """``(suffix, key, entry)`` for each key, in the order they are asked."""
-        line = [(key.id, key, values) for key, values in self.keys if key.first]
+        keys = sorted(self.keys, key=lambda pair: pair[0].sequence)
+        line = [(key.id, key, values) for key, values in keys if key.first]
         if self.own is not None:
             line.append((PROVIDER_SUFFIX, None, self.own))
-        line.extend((key.id, key, values) for key, values in self.keys if not key.first)
+        line.extend((key.id, key, values) for key, values in keys if not key.first)
         return line
+
+
+def _row_values(row: ModelConfig, key: CompanyKey, provider: Provider | None, model_id: str) -> dict[str, Any] | None:
+    """The entry a key calls a row's model with: the row's own, or its model provider's."""
+    own_provider = (row.model_extra or {}).get("model_provider") == key.provider
+    if own_provider and key.own_address:
+        return _with_key(row, key.key)
+    if provider is not None:
+        return _provider_entry(provider, key, model_id)
+    logger.warning("A company key names a model provider this installation does not have; it is not used for %s.", row.name)
+    return None
+
+
+def _list_places(config: AppConfig) -> dict[str, int]:
+    """Each row's position in the lists, also of a row they leave out, as the render reports them."""
+    policy = getattr(config, "model_policy", None)
+    rows = policy.get("rows") if isinstance(policy, Mapping) else None
+    places: dict[str, int] = {}
+    for position, row in enumerate(rows if isinstance(rows, list) else ()):
+        name = row.get("name") if isinstance(row, Mapping) else None
+        if isinstance(name, str):
+            places.setdefault(name, position)
+    return places
+
+
+def _template(model: NamedModel) -> ModelConfig | None:
+    try:
+        return ModelConfig.model_validate({**model.entry, "name": model.name})
+    except ValueError:
+        logger.warning("A model a previous release saved has fields this release cannot read; it is not offered.")
+        return None
 
 
 def _merge(base: AppConfig, snapshot: Held) -> AppConfig:
     providers = snapshot.providers
     listed = list(base.models)
     identities = [_row_identity(row, providers) for row in listed]
+    listed_names: dict[str, int] = {}
+    for index, row in enumerate(listed):
+        listed_names.setdefault(row.name, index)
     rows: dict[int, _Row] = {}
+    named_rows: dict[str, _Row] = {}
     new_rows: dict[tuple[str | None, ...], _Row] = {}
     taken = {row.name for row in listed}
+    readable = [key for key in snapshot.keys if key.key is not None]
 
-    for key in snapshot.keys:
-        if key.key is None:
-            continue
+    # Models an earlier release named keep that name: the row of the lists
+    # that has it, when it is that model, or a row of their own.
+    for key in readable:
         provider = providers.get(key.provider) if key.provider is not None else None
-        for model_id in key.models:
+        for position, model in enumerate(key.named):
+            index = listed_names.get(model.name)
+            if index is not None:
+                identity = canonical(providers, key.provider, model.id) if key.provider is not None else None
+                if identity is None or identities[index] != identity:
+                    logger.warning("A model a previous release saved has the name of another model of the lists; it is not offered.")
+                    continue
+                values = _row_values(listed[index], key, provider, model.id)
+                if values is not None:
+                    rows.setdefault(index, _Row(listed[index].name, listed[index])).add(key, values)
+                continue
+            entry = named_rows.get(model.name)
+            if entry is None:
+                template = _template(model)
+                if template is None:
+                    continue
+                taken.add(model.name)
+                entry = named_rows[model.name] = _Row(model.name, template, place=model.place, order=(key.sequence, 0, position))
+            entry.add(key, {**model.entry, "api_key": key.key})
+    named_identities = {name: _row_identity(row.template, providers) for name, row in named_rows.items()}
+
+    for key in readable:
+        provider = providers.get(key.provider) if key.provider is not None else None
+        for position, model_id in enumerate(key.models):
             identity = canonical(providers, key.provider, model_id) if key.provider is not None else None
             joined = [index for index, value in enumerate(identities) if identity is not None and value == identity]
             for index in joined:
-                row = listed[index]
-                own_provider = (row.model_extra or {}).get("model_provider") == key.provider
-                if own_provider and key.own_address:
-                    values = _with_key(row, key.key)
-                elif provider is not None:
-                    values = _provider_entry(provider, key, model_id)
-                else:
-                    logger.warning("A company key names a model provider this installation does not have; it is not used for %s.", row.name)
-                    values = None
+                values = _row_values(listed[index], key, provider, model_id)
                 if values is not None:
-                    rows.setdefault(index, _Row(row.name, row)).add(key, values)
-            if joined:
+                    rows.setdefault(index, _Row(listed[index].name, listed[index])).add(key, values)
+            kept = [name for name, value in named_identities.items() if identity is not None and value == identity]
+            for name in kept:
+                values = _row_values(named_rows[name].template, key, provider, model_id)
+                if values is not None:
+                    named_rows[name].add(key, values)
+            if joined or kept:
                 continue
             if identity is None:
                 group: tuple[str | None, ...] = ("", key.address, model_id)
@@ -259,13 +355,13 @@ def _merge(base: AppConfig, snapshot: Held) -> AppConfig:
                     logger.warning("A model a company key brings has the name of a model of the lists; it is not offered.")
                     continue
                 taken.add(name)
-                entry = new_rows[group] = _Row(name, None)
+                entry = new_rows[group] = _Row(name, None, order=(key.sequence, 1, position))
                 display = _display_name(providers, identity, key.provider, model_id)
             else:
                 display = entry.keys[0][1]["display_name"]
             entry.add(key, {**values, "display_name": display})
 
-    if not rows and not new_rows:
+    if not rows and not named_rows and not new_rows:
         return base
 
     models: list[ModelConfig] = []
@@ -311,7 +407,18 @@ def _merge(base: AppConfig, snapshot: Held) -> AppConfig:
             continue
         found.own = row.model_dump(exclude_unset=True) if _has_key(row) else None
         models.append(build(found))
-    models.extend(build(row) for row in new_rows.values())
+    # A named row the lists name but leave out (its setting is not set) goes
+    # back to the place they give it; every other row of no list follows them.
+    places = _list_places(base)
+    ordered = [(places.get(model.name), model) for model in models]
+    for place, row in sorted(((places[name], row) for name, row in named_rows.items() if name in places), key=lambda pair: pair[0]):
+        earlier = [at for at, (other, _) in enumerate(ordered) if other is not None and other < place]
+        placed = [at for at, (other, _) in enumerate(ordered) if other is not None]
+        at = earlier[-1] + 1 if earlier else (placed[0] if placed else len(ordered))
+        ordered.insert(at, (place, build(row)))
+    models = [model for _, model in ordered]
+    rest = [row for name, row in named_rows.items() if name not in places] + list(new_rows.values())
+    models.extend(build(row) for row in sorted(rest, key=lambda row: (row.place is None, row.place or 0, row.order)))
 
     result = base.model_copy(update={"models": [*models, *key_entries]})
     by_name: dict[str, ModelConfig] = {}

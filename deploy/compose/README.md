@@ -5653,8 +5653,9 @@ Changing the destination requires a separate key entry.
 The Gateway records the actor and time of each change. Back up the
 database and wrapping secret before upgrading. Rolling back to a schema
 without this store requires the pre-upgrade snapshot once a key or an
-audit event exists. Existing saved models and provider keys keep their
-current use.
+audit event exists. Saved models and model keys saved under Provider keys
+move into this store at the first start with the secret, with the exceptions
+§ "Keys and models an earlier release saved" lists.
 
 A company key answers model calls from the next message, with no restart,
 for the models chosen from it. When such a model is already in the model
@@ -5671,6 +5672,110 @@ hash of the address) for a key at a typed-in address. Calls with a key at a
 typed-in address use only the HTTP clients that refuse private addresses.
 Removing a key applies to the next message; a run under way finishes with
 the key it started with.
+
+### Keys and models an earlier release saved
+
+**Take a backup of the data disk before the upgrade, and keep it.** At its
+first start with `HARTMESH_PROVIDER_KEYS_SECRET`, before it builds anything
+from the configuration, the Gateway moves into the company model key store:
+
+- each model provider's key saved under **Provider keys**: it is written as
+  a company key at each provider the setting's rows name, marked with the
+  setting and carrying those rows with their names and fields. Where `.env`
+  also has a key for the setting, the company key is marked used first, the
+  order the earlier release applied. An earlier-form `HARTMESH_MODELS_FILE`
+  never applied stored keys, so under one the company key carries no rows.
+  Search keys stay where they are;
+- each saved model (`/api/managed-models`): it keeps its name, its place
+  and every setting it was saved with, so people's and agents' chosen
+  models still name it. A disabled saved model remains disabled and unlisted;
+  a disabled preset model saved with no key is dropped, as there is no key to
+  move (a disabled `openai-compatible` model moves, still disabled);
+- a key the current secret cannot decrypt: it is kept and marked, and is not used;
+  the `.env` key for its provider answers instead. A later start with the
+  secret it was saved under, as `HARTMESH_PROVIDER_KEYS_SECRET` or as
+  `HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS`, reads it again. While such a key
+  is left, or any key saved under Provider keys (search keys included) or
+  company key that neither secret decrypts, the saved models stay in the
+  saved-models file, so their keys are not sealed under a secret that may be
+  the wrong one, and `cn models` says so. If the upgrade started with the
+  wrong secret, start again with the one the keys were sealed under as
+  `HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS` (or remove that key: under Provider
+  keys for a setting's key, under the company keys otherwise); the next start
+  moves them.
+
+A key or saved model whose provider this installation's catalogue no longer
+describes is not moved: the key stays under Provider keys, where it can be
+removed but not replaced (`409 unknown_provider`), and the model stays in the
+saved-models file. So does a saved model this release cannot build; the
+Gateway log names it. A setting whose value is already another setting's
+company key at one of its providers stays under Provider keys too, as a
+company key stands for one setting.
+
+The keys are written in one database transaction, and the earlier rows are
+deleted in it only after every key has been read back from the database. The
+same transaction records each saved model written, by name and revision. The
+moved models then leave the saved-models file
+(`home/managed-models/catalog.enc`), which is removed once it is empty, and
+its key file after it. If the move fails or is stopped, nothing is lost: what
+has not moved keeps working where it was, and the following start completes
+it; the Gateway log says why it stopped. Keys are matched by decrypted value,
+so a later start writes no second key for a value, and a recorded model still
+in the file is only taken out of it: a change an administrator made since to
+its key is kept, and until then the file does not serve that model. In a
+rolling upgrade, a model that a Gateway still on the
+earlier release saves meanwhile is kept and moved at the next start; a
+Provider keys row it changes or removes while the move writes rolls the whole
+transaction back, and the next start moves what is stored then.
+
+**Without the secret nothing moves.** The saved-models file keeps serving its
+models, and no model key can be added, under Provider keys or the company keys,
+until the secret is set. The saved-models routes answer `409
+saved_models_moved` to every save and import in that state too. The next start
+with the secret moves what the list above moves.
+
+**After the move,** Settings → Provider keys still sets, replaces and removes
+a model provider's key: it is then one of the company's keys, used first, and
+the page's history shows those changes and the ones made before the move.
+That key can carry more than the setting's own models: a saved model of the
+same value, or a model an administrator added to it under the company keys.
+Replacing or removing it changes only the setting's models; every other model
+keeps its value, on a key no setting stands for, deleted only when nothing is
+left on it. A value that is already a company key at that provider joins that
+key: it keeps who added it, takes the setting and its models, and is used
+first as a whole, its other models included; when the setting leaves, the key
+gets back its own used-first mark, or the one an administrator gave it since.
+The move, and a later start that reads an unreadable key again, also join
+equal keys and keep who added the key; there the key becomes used first only
+if the moved key was. Removing a key under Provider keys also removes one a
+Gateway still on the earlier release saved there after the move. Where `HARTMESH_MODELS_FILE` leaves
+model keys to the provider (a file in the earlier form, or one with
+`company_keys: {allowed: false}`), it refuses as before. `PUT
+/api/managed-models` and `POST /api/managed-models/import` refuse every
+save, edit and import with `409 saved_models_moved`; listing saved models,
+testing a connection and discovering models still answer.
+
+**Rolling back.** Once the move is done the old Provider keys rows and the
+saved-models file no longer exist; only a backup taken before it has them. To return to the earlier release,
+restore the pre-upgrade backup; keys added after the upgrade are lost.
+Downgrading migration `0069` is not a way back: it drops the marks the move
+wrote (`setting`, `unreadable` and `own_first` in `company_model_keys`,
+`setting` in `company_model_events`) and its record of moved models
+(`company_moved_models`), so a saved-models file still on disk would be moved
+again at the next upgrade, over any change made since to those models' keys.
+Whoever downgrades anyway deletes `home/managed-models/catalog.enc` first once
+the move has committed.
+
+**`cn models`** shows the result under `company_keys`: each key with the
+setting it came from, any key the current secret cannot decrypt, what has not
+moved yet and why (no secret, a Provider key or company key neither secret
+decrypts, or a move the Gateway log explains), a saved-models file the move
+left on disk that is no longer served, and, once a key has moved, that this
+installation no longer keeps what the move took in the form the earlier
+release stored it in, and the copy taken before the upgrade does. A row that the company's key for its setting carries says so,
+and `cn models reach SETTING` lists what that key reaches. A row a later
+release adds for that setting is not served by the moved key: `cn models` says
+so, and setting the key again under Provider keys includes it.
 
 ### Operator-managed models
 
@@ -6103,6 +6208,13 @@ that answer comes from the provider, on the first message.
 
 ### Provider keys in the product
 
+**Model keys after the move.** After the move, a model provider's key set
+here is one of the company's keys
+(§ "Keys and models an earlier release saved"): it is kept in
+`company_model_keys`, recorded in `company_model_events`, and applied
+without re-rendering the configuration. What follows still describes search
+keys, and model keys until the move has run.
+
 The key in `.env` is where a tenant starts. An administrator can add,
 replace or remove the key of any provider in the catalog above -- the eleven
 model providers under `providers/models/` and the nine search and fetch
@@ -6219,7 +6331,14 @@ unknown_provider`); a body that is anything but `{"key": "..."}`, so there
 is no way to supply a base URL or a model entry here (those belong in
 `HARTMESH_MODELS_FILE`); a key that is not one printable token. With
 `HARTMESH_MODELS_FILE` set the deployer curates the models, so every write
-is refused. An earlier file resolves its settings against the environment
+is refused; after the move, only where that file leaves model keys to the
+provider (the earlier form, or `company_keys: {allowed: false}`). After the
+move, a value that is already a company key at that provider joins it: that
+key takes the setting and its models. It is refused with `409 duplicate` only
+when that key stands for another setting, and with `409
+unknown_provider` when the release's catalog has no model provider for the
+setting, or the key was not moved and can only be removed (the `404
+unknown_provider` above is a provider id outside the catalog). An earlier file resolves its settings against the environment
 alone. Version 2 resolves saved model settings first for both lists.
 
 **Rolling back, and a stored key that stops rendering.** A release earlier

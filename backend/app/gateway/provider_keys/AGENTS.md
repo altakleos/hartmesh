@@ -31,3 +31,49 @@ provider's own when it equals the catalogue address after `discovery.address`.
 Revision `0068_company_model_keys` adds empty company key, audit and rate
 limit tables after the batch retry generation. Downgrade refuses to discard
 keys or audit records. Restore a pre-upgrade backup in that case.
+
+## Moving saved keys and models (`move.py`)
+
+`start_key_stores` runs at Gateway start, before the config is used:
+`rewrap`, `reopen_moved_keys`, `move_saved_keys`, `load`, the service's
+`start`; it says whether to reread the config. The move takes model keys
+saved under Provider keys and saved models (`catalog.enc`) to
+`company_model_keys`; search keys stay. `0069` adds the marks (`unreadable`,
+`setting`, `own_first`) and `company_moved_models`.
+
+- One transaction under `company._lock`: write, record each saved model's
+  (name, revision), read every row back, delete each moved `provider_keys` row
+  by the ciphertext read; one gone or changed rolls all back. Keys match by
+  decrypting; a recorded model is only dropped from the file, which serves
+  none (`hold_moved`). A row the move empties goes. Then
+  `ManagedModelStore.drop` drops the pairs under its locks; an empty file
+  goes, then `key`.
+- A model key goes to each provider its rows name (`setting_rows`), as named
+  models, first where `.env` has the setting's key; none under an
+  earlier-form customer file. A value another setting holds stays put
+  (`_held_back`; reopen puts it back). An unreadable key stays sealed, marked,
+  until a secret opens it; while it or a company key no secret opens is left
+  (`unopened`, `shut`; also `cn models`) saved models stay in the file.
+- A saved model keeps its name, place and `runtime_config()` fields, minus the
+  key (`test_moved_saved_model_requests.py`); `company.join` keeps one copy.
+- Without `HARTMESH_PROVIDER_KEYS_SECRET` nothing moves or is added.
+
+A key or model whose provider the catalogue lacks stays (a key is removable; a
+write is `409 unknown_provider`), as does a model `runtime_config()` refuses.
+
+`ProviderKeyService` routes each key (`_in_company`): a model provider's key is
+kept in `company_model_keys` under its `setting`, unless its
+`provider_keys` row is still there. Search keys use its own store.
+Company writes take `company._lock`, write `added`/`replaced`/`removed` events
+with the setting, and hand the holder what they read under that lock, as `change`
+does. A new value or a removal moves only the setting's rows (`company.brought`:
+named, no `place`); others keep the old value (`detach`, `release`, which
+puts back `own_first`). A value equal to a key no setting holds joins it, as
+in the move and reopen; it keeps `added_by`, and `first` covers it whole.
+Remove clears both stores. A customer file refuses
+these writes only where it leaves the keys to the provider (earlier form, or
+`company_keys.allowed: false`). The `/api/managed-models` write routes
+answer `409 saved_models_moved`.
+
+Rollback is the pre-upgrade backup. `cn models`
+reports the move and what is left; its rows and `reach` read a setting's key.

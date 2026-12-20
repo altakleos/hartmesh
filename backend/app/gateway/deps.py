@@ -1022,17 +1022,15 @@ async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGen
         app.state.provider_keys_applied = False
         provider_keys_sf = get_session_factory()
         if provider_keys_sf is not None:
-            from app.gateway.provider_keys.company import load, rewrap
-            from app.gateway.provider_keys.service import ProviderKeyService
-            from deerflow.persistence.provider_keys import ProviderKeyRepository
+            from app.gateway.provider_keys.move import start_key_stores
 
-            await rewrap(provider_keys_sf)
-            # The company's own keys, read into this process: every later
-            # reading of the configuration lays them over the lists.
-            await load(provider_keys_sf, startup_config)
-
-            app.state.provider_keys = ProviderKeyService.from_environ(ProviderKeyRepository(provider_keys_sf))
-            if app.state.provider_keys is not None and await app.state.provider_keys.start():
+            # The keys an earlier release saved move to the company's store,
+            # which is then read into this process: every later reading of the
+            # configuration lays its keys over the lists. The configuration
+            # read before is read again when a stored key was applied or the
+            # company's keys are held.
+            app.state.provider_keys, reread = await start_key_stores(provider_keys_sf, startup_config)
+            if reread:
                 app.state.provider_keys_applied = True
                 config = get_app_config()
 

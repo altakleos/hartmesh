@@ -234,7 +234,9 @@ async def _candidate(dest, key):
 
 
 async def _select(dest, key, names, existing):
-    carried = {m["id"]: m for m in existing}
+    # Several entries can share a model id (models an earlier release saved
+    # under their own names); selecting the id keeps every one of them.
+    carried = {m["id"] for m in existing}
     new = [name for name in names if name not in carried]
     if new:
         await company.reserve_check(_sessions(), _clock())
@@ -243,7 +245,12 @@ async def _select(dest, key, names, existing):
         refuse("invalid")
     results = await _test(dest, key, new)
     ok = {r["id"] for r in results if r["ok"]}
-    models = [carried.get(name, {"id": name}) for name in names if name in ok or name in carried]
+    models = []
+    for name in names:
+        if name in carried:
+            models.extend(m for m in existing if m["id"] == name)
+        elif name in ok:
+            models.append({"id": name})
     return models, results
 
 

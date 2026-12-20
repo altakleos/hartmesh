@@ -1,8 +1,5 @@
 """Managed models: persistence, snapshot resolution and administrator boundaries."""
 
-import asyncio
-import logging
-import threading
 from types import SimpleNamespace
 
 import pytest
@@ -116,98 +113,27 @@ def test_endpoint_validation(url):
 
 
 @pytest.mark.asyncio
-async def test_save_model_drains_started_persistence_across_cancellation(monkeypatch):
-    from app.gateway.routers import managed_models as router
-
-    started = threading.Event()
-    release = threading.Event()
-
-    def save(_body):
-        started.set()
-        assert release.wait(timeout=2)
-        return {"name": "managed-test", "has_api_key": True}
-
-    monkeypatch.setattr(router, "_save", save)
-    request = SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(system_role="admin")))
-    body = router.SaveModelRequest(config=profile())
-
-    task = asyncio.create_task(router.save_model(request, body))
-    try:
-        assert await asyncio.to_thread(started.wait, 2)
-        task.cancel()
-        await asyncio.sleep(0.05)
-        task.cancel()
-        await asyncio.sleep(0.05)
-        assert not task.done()
-
-        release.set()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-    finally:
-        release.set()
-        if not task.done():
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("failure", [OSError, RuntimeError])
-async def test_save_model_logs_failed_drained_persistence_after_cancellation(store, monkeypatch, caplog, failure):
-    from app.gateway.routers import managed_models as router
-
-    started = threading.Event()
-    release = threading.Event()
-
-    def fail_save(self, *_args, **_kwargs):
-        started.set()
-        assert release.wait(timeout=5)
-        raise failure("test-secret must not appear in logs")
-
-    monkeypatch.setattr(router, "get_app_config", lambda: AppConfig.model_validate({"sandbox": {"use": "test"}}))
-    monkeypatch.setattr(ManagedModelStore, "save", fail_save)
-    request = SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(system_role="admin")))
-    body = router.SaveModelRequest(config=profile())
-
-    with caplog.at_level(logging.ERROR, logger=router.__name__):
-        task = asyncio.create_task(router.save_model(request, body))
-        try:
-            assert await asyncio.to_thread(started.wait, 5)
-            task.cancel()
-            await asyncio.sleep(0)
-            assert not task.done()
-
-            release.set()
-            with pytest.raises(asyncio.CancelledError):
-                await task
-        finally:
-            release.set()
-            if not task.done():
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
-
-    save_errors = [record for record in caplog.records if record.name == router.__name__ and "Managed model save failed" in record.message]
-    assert len(save_errors) == 1
-    expected_detail = "503" if failure is OSError else "RuntimeError"
-    assert expected_detail in save_errors[0].message
-    assert "test-secret" not in caplog.text
-
-
-@pytest.mark.asyncio
 async def test_admin_gate_and_response_redaction(store, monkeypatch):
+    """A member is refused as before; an administrator's save is refused because models are saved as the company's keys' now."""
     from app.gateway.routers import managed_models as router
 
     config = AppConfig.model_validate({"sandbox": {"use": "test"}})
     monkeypatch.setattr(router, "get_app_config", lambda: config)
     admin = SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(system_role="admin")))
     member = SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(system_role="user")))
-    body = router.SaveModelRequest(config=profile())
+    store.save(profile(), expected_revision=None)
+    before = store.path.read_bytes()
+    body = router.SaveModelRequest(config=profile(), expected_revision=store.list()[0].revision)
     with pytest.raises(HTTPException) as exc:
         await router.save_model(member, body)
     assert exc.value.status_code == 403
-    result = await router.save_model(admin, body)
-    assert result["has_api_key"] is True
-    assert "api_key" not in result
-    assert "test-secret" not in str(await router.list_managed_models(admin))
+    with pytest.raises(HTTPException) as exc:
+        await router.save_model(admin, body)
+    assert (exc.value.status_code, exc.value.detail["code"]) == (409, "saved_models_moved")
+    assert store.path.read_bytes() == before
+    listed = await router.list_managed_models(admin)
+    assert listed["models"][0]["has_api_key"] is True
+    assert "test-secret" not in str(listed)
     with pytest.raises(HTTPException) as exc:
         await router.list_managed_models(member)
     assert exc.value.status_code == 403

@@ -1,0 +1,559 @@
+"""Keys and models a previous release saved, moved once into the company's key store.
+
+An earlier release kept model keys in two places: a key saved under "Provider
+keys" (``provider_keys``, one per environment setting, applied by rendering the
+configuration again) and the models the ``/api/managed-models`` routes stored
+(``managed-models/catalog.enc`` in the runtime home, sealed with the ``key``
+file beside it). This release keeps every model key in the company's store. The
+Gateway moves both there when it starts: after the migrations and the rewrap of
+the company store, before the store is read into the holder. It is not a
+migration: only the Gateway knows the secret the store is sealed with.
+
+A ``provider_keys`` row for a model provider's setting becomes a
+``company_model_keys`` row at each model provider that setting's rows name (one
+setting can name two, as Volcengine's does), with ``setting`` set and those
+rows on it: each under its name, with the fields the lists gave it. ``first``
+is set where the deployment's own environment also has a key for the setting,
+so the stored key is tried before the environment's, as the earlier release
+applied it. Where the environment has none, the named rows alone list them.
+A deployment on an operator file of the earlier form never applied stored keys;
+its keys are moved with no models. Rows for search settings are not moved, nor
+is a setting whose value another setting's key already has at one of its
+providers (``_held_back``): a key stands for one setting.
+
+Each saved model becomes a named model of a company key at its model provider,
+or at its address for a custom one, with the entry
+``ManagedModel.runtime_config()`` gives, without the key. A disabled model is
+marked ``off``; a disabled model with no key is dropped. A model this release
+cannot build, or whose provider the catalogue lacks, stays in the file. A key
+whose ciphertext no longer opens is moved sealed, marked ``unreadable``.
+
+``_equal`` decrypts each row as ``company.change`` does: a value already held
+at that provider (or address) gets the models on that row. Everything is
+written in one transaction, which also records each saved model written, by
+name and revision (``company_moved_models``), and deletes the moved
+``provider_keys`` rows; their events stay. A row that changed or went since it
+was read rolls the transaction back. Only once it is committed are the moved
+models taken out of ``catalog.enc``, which is removed when empty, and the
+``key`` file after it. A later start that finds a recorded model still in the
+file only takes it out: what an administrator did to its key since stays.
+
+Without the wrapping secret nothing moves: the file still serves the saved
+models, and no key can be added until the secret is set. While a key saved
+under "Provider keys" (``unopened``) or a company key (``shut``) opens under
+neither secret, the saved models stay in their file too, so their keys are
+not sealed under a secret that may be the wrong one (``waiting_reason``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+from collections.abc import Iterable, Mapping, MutableMapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from sqlalchemy import delete, select
+
+from app.gateway.provider_keys import company
+from app.gateway.provider_keys.cipher import PREVIOUS_WRAPPING_KEY_ENV, WRAPPING_KEY_ENV, ProviderKeyCipher, UnreadableProviderKey, WrappingKeyInvalid
+from app.gateway.provider_keys.company import Actor, binding, load, read_key, rewrap
+from app.gateway.provider_keys.discovery import ProbeError, address
+from app.gateway.provider_keys.profile import ProfileRenderer
+from app.gateway.provider_keys.service import CONFIG_PATH_ENV, ProviderKeyService, setting_rows
+from deerflow.config import company_keys
+from deerflow.config.managed_models import ManagedModelStore
+from deerflow.persistence.company_models import CompanyModelEvent, CompanyModelKey, CompanyMovedModel
+from deerflow.persistence.provider_keys import ProviderKeyRepository, ProviderKeyRow
+
+logger = logging.getLogger(__name__)
+
+MOVED = "moved"
+# Who the record of the move names: no administrator made it.
+MOVER = Actor("gateway-move", "Moved from an earlier release")
+
+
+@dataclass
+class _Moving:
+    """A key to write: where it goes, its value, and the models it brings."""
+
+    provider: str | None
+    address: str
+    key: str | None = field(repr=False)
+    # The value as the previous release sealed it, when it no longer opens.
+    sealed: str | None = field(default=None, repr=False)
+    setting: str | None = None
+    first: bool = False
+    models: list[dict[str, Any]] = field(default_factory=list)
+    added_at: datetime | None = None
+    added_by: str | None = None
+    # A saved model's (name, revision): recorded once written, skipped after.
+    record: tuple[str, str | None] | None = None
+
+
+class _NotReadBack(Exception):
+    """What was written does not read back as it was meant: nothing is kept."""
+
+
+class _ChangedMeanwhile(Exception):
+    """A ``provider_keys`` row changed or went while it was being moved: nothing is kept."""
+
+
+def unopened(cipher: ProviderKeyCipher, stored: Mapping[str, str], marked: Iterable[str]) -> list[str]:
+    """The settings whose key saved under "Provider keys" neither the current nor the previous secret opens.
+
+    *stored* maps each ``provider_keys`` setting to its ciphertext; *marked*
+    names the moved keys still marked ``unreadable``. While any is left, the
+    saved models stay in their file: moved, their keys would be sealed under a
+    secret that may not be the one the keys were saved under.
+    """
+    found = set(marked)
+    for variable, ciphertext in stored.items():
+        try:
+            cipher.unwrap(variable, ciphertext)
+        except UnreadableProviderKey:
+            found.add(variable)
+    return sorted(found)
+
+
+def shut(rows: Iterable[CompanyModelKey], wrapper: ProviderKeyCipher | None) -> tuple[list[str], list[str]]:
+    """The company keys *wrapper* does not open, moved keys marked ``unreadable`` among them.
+
+    By setting for a key that has one, and by provider or address for one that
+    has none. Without a secret nothing can be told, beyond the marks.
+    """
+    closed = [row for row in rows if row.unreadable or (wrapper is not None and read_key(row, wrapper) is None)]
+    return sorted({row.setting for row in closed if row.setting}), sorted({row.provider or row.address for row in closed if not row.setting})
+
+
+def waiting_reason(settings: list[str], places: list[str]) -> str:
+    """Why the saved models stay in their file while keys no secret opens are left, and what lets them move."""
+    keys, ways = [], []
+    if settings:
+        keys.append(f"the key saved under Provider keys for {', '.join(settings)}")
+        ways.append("remove a setting's key under Provider keys")
+    if places:
+        keys.append(f"the company key for {', '.join(places)}")
+        ways.append("remove a company key under the company keys (/api/company-model-keys)")
+    return (
+        f"The saved models stay in their file while neither {WRAPPING_KEY_ENV} nor {PREVIOUS_WRAPPING_KEY_ENV} opens {' or '.join(keys)}: "
+        f"moved now, their keys would be sealed under a secret that may be the wrong one. Give the secret those keys were sealed under as "
+        f"{PREVIOUS_WRAPPING_KEY_ENV}, or {' or '.join(ways)}; the next start moves them."
+    )
+
+
+def _remove(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as exc:
+        logger.error("model keys: %s could not be removed (%s); the next start tries again", path.name, type(exc).__name__)
+
+
+def _drop(store: ManagedModelStore, taken: set[tuple[str, str | None]]) -> bool:
+    """Take the moved models out of ``catalog.enc``; True once it and ``key`` are both gone."""
+    try:
+        return store.drop(taken, remove=_remove)
+    except (OSError, ValueError) as exc:
+        logger.error("saved models: the moved models could not be taken out of their file (%s); the next start tries again", type(exc).__name__)
+        return False
+
+
+def _settings(renderer: ProfileRenderer, environ: Mapping[str, str], stored: Mapping[str, Any], catalog: Mapping[str, Any], old: ProviderKeyCipher) -> tuple[list[_Moving], dict[str, str]]:
+    """The keys saved under "Provider keys" for a model provider's setting, and each moved setting's ciphertext as read."""
+    variables = [provider.variable for provider in renderer.providers if provider.kind == "models" and provider.variable in stored]
+    if not variables:
+        return [], {}
+    # The rows each setting brought, as the earlier release rendered them with
+    # its stored keys; none where it did not apply them.
+    layered = renderer.pin_model_inputs(environ)
+    rows = setting_rows(renderer, environ, variables, applying=layered or renderer.operator_models_file(environ) is None)
+    movings: list[_Moving] = []
+    moved: dict[str, str] = {}
+    for variable in variables:
+        saved = stored[variable]
+        try:
+            key = old.unwrap(variable, saved.ciphertext).key
+        except UnreadableProviderKey:
+            key = None
+        models = rows[variable]
+        found = []
+        for provider_id, named in models.items():
+            provider = catalog.get(provider_id)
+            try:
+                where = address(provider.address) if provider is not None else None
+            except ProbeError:
+                where = None
+            if where is None:
+                break
+            seeded = bool(environ.get(variable, "").strip())
+            found.append(_Moving(provider_id, where, key, None if key is not None else saved.ciphertext, variable, seeded, named, saved.changed_at, saved.changed_by))
+        if found and len(found) == len(models):
+            movings.extend(found)
+            moved[variable] = saved.ciphertext
+        else:
+            logger.warning("provider keys: the key saved for %s names no model provider this installation has, so it stays where it is", variable)
+    return movings, moved
+
+
+def dropped(model) -> bool:
+    """A disabled preset model saved with no key: it was never called, and there is no key to keep it with.
+
+    The move writes nothing for it and takes it out with the file. A
+    disabled ``openai-compatible`` model moves, with its off mark.
+    """
+    return not model.enabled and model.provider != "openai-compatible" and not (model.api_key and model.api_key.get_secret_value())
+
+
+def _saved_models(store: ManagedModelStore, catalog: Mapping[str, Any]) -> tuple[list[_Moving], set[tuple[str, str | None]] | None]:
+    """The keys of the saved models, and the (name, revision) of each model taken from the file; None leaves the file alone."""
+    if not store.path.exists():
+        return [], None
+    try:
+        records = store.list()
+    except ValueError:
+        logger.error("saved models: the saved models cannot be read, so they stay where they are")
+        return [], None
+    movings: list[_Moving] = []
+    taken: set[tuple[str, str | None]] = set()
+    for place, model in enumerate(records):
+        if dropped(model):
+            logger.warning("saved models: %s is disabled and has no key, so it is dropped", model.name)
+            taken.add((model.name, model.revision))
+            continue
+        try:
+            runtime = model.runtime_config()
+        except ValueError as exc:
+            logger.warning("saved models: %s cannot be built by this release (%s), so it stays where it is", model.name, type(exc).__name__)
+            continue
+        entry = runtime.model_dump(mode="json", exclude_unset=True)
+        key = entry.pop("api_key")
+        entry.pop("name", None)
+        named: dict[str, Any] = {"id": model.model, "name": model.name, "entry": entry, "place": place}
+        if not model.enabled:
+            named["off"] = True
+        if model.provider == "openai-compatible":
+            provider_id = None
+            try:
+                where = address(model.base_url)
+            except ProbeError:
+                # An address the company keys screen would refuse (plain HTTP):
+                # it is moved as written, and answers as it did.
+                where = model.base_url
+        else:
+            provider_id = model.provider
+            provider = catalog.get(provider_id)
+            try:
+                where = address(provider.address) if provider is not None else None
+            except ProbeError:
+                where = None
+            if where is None:
+                logger.warning("saved models: %s names a model provider this installation does not have, so it stays where it is", model.name)
+                continue
+        movings.append(_Moving(provider_id, where, key, models=[named], record=(model.name, model.revision)))
+        taken.add((model.name, model.revision))
+    return movings, taken
+
+
+def _equal(rows: list[CompanyModelKey], moving: _Moving, wrapper: ProviderKeyCipher) -> CompanyModelKey | None:
+    """The key of the store this one is, by its value as ``company.change`` decides it."""
+    for row in rows:
+        if row.provider != moving.provider or (row.provider is None and row.address != moving.address):
+            continue
+        if moving.key is not None:
+            opened = read_key(row, wrapper)
+            if opened is not None and opened.key == moving.key:
+                return row
+        elif row.unreadable and row.ciphertext == moving.sealed:
+            return row
+    return None
+
+
+def _seal(row: CompanyModelKey, moving: _Moving, wrapper: ProviderKeyCipher) -> None:
+    row.unreadable = moving.key is None
+    if moving.key is not None:
+        row.ciphertext = wrapper.wrap(binding(row), moving.key)
+        row.last_four = moving.key[-4:] if len(moving.key) >= 20 else None
+    else:
+        row.ciphertext = moving.sealed
+        row.last_four = None
+
+
+def _later(rows: list[CompanyModelKey], moving: _Moving) -> CompanyModelKey | None:
+    """The key a setting already moved to, when *moving* brings it another value (saved by an earlier-release Gateway since)."""
+    if moving.setting is None or moving.key is None:
+        return None
+    return next((row for row in rows if row.setting == moving.setting and row.provider == moving.provider), None)
+
+
+def _held_back(rows: list[CompanyModelKey], movings: list[_Moving], wrapper: ProviderKeyCipher) -> set[str]:
+    """The settings whose value another setting's key already has at one of its providers.
+
+    A key stands for one setting, as the Provider keys route's ``409
+    duplicate`` says: such a setting stays in ``provider_keys``, at every
+    provider its rows name.
+    """
+    held: set[str] = set()
+    claimed: list[_Moving] = []
+    for moving in movings:
+        if moving.setting is None or moving.key is None:
+            continue
+        row = _equal(rows, moving, wrapper)
+        if (row is not None and row.setting not in (None, moving.setting)) or any(other.setting != moving.setting and other.provider == moving.provider and other.key == moving.key for other in claimed):
+            held.add(moving.setting)
+        else:
+            claimed.append(moving)
+    return held
+
+
+async def _write(sessions, movings: list[_Moving], settings: Mapping[str, str], wrapper: ProviderKeyCipher) -> tuple[int, set[str]]:
+    """Write the keys, record the saved models, and delete the moved settings, in one transaction.
+
+    Returns how many keys changed, and the settings moved. A saved model
+    already recorded is not written again. A setting's row that changed or
+    went since it was read rolls the whole transaction back, for the next start.
+    """
+    now = datetime.now(UTC)
+    async with sessions.begin() as db:
+        await company._lock(db)
+        rows = list(await db.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence)))
+        recorded = {(name, revision) for name, revision in await db.execute(select(CompanyMovedModel.name, CompanyMovedModel.revision))}
+        held = _held_back(rows, movings, wrapper)
+        if held:
+            logger.warning("provider keys: another setting's company key already holds the value saved for %s, so it stays where it is", ", ".join(sorted(held)))
+        movings = [moving for moving in movings if moving.setting not in held and moving.record not in recorded]
+        settings = {variable: ciphertext for variable, ciphertext in settings.items() if variable not in held}
+        stored = {row.id for row in rows}
+        changed: dict[str, CompanyModelKey] = {}
+        placed: list[tuple[_Moving, str]] = []
+        for moving in movings:
+            row = _equal(rows, moving, wrapper)
+            current = _later(rows, moving)
+            if row is not None and current is not None and row is not current:
+                # The newer value is already another row's: the setting leaves its
+                # row for that one, with its models, as a Provider keys PUT does.
+                moving.models = [*moving.models, *company.release(current)]
+                changed[current.id] = current
+            if row is None and current is not None:
+                # The newer value takes the setting's place; other models keep the old one.
+                row = company.detach(db, current)
+                if row is not current:
+                    rows.append(row)
+                    changed[current.id] = current
+                _seal(row, moving, wrapper)
+                row.added_by_id, row.added_by, row.added_at = MOVER.id, moving.added_by or MOVER.label, moving.added_at or now
+                changed[row.id] = row
+            elif row is None:
+                row = CompanyModelKey(
+                    id=str(uuid4()),
+                    provider=moving.provider,
+                    address=moving.address,
+                    added_by_id=MOVER.id,
+                    added_by=moving.added_by or MOVER.label,
+                    added_at=moving.added_at or now,
+                    models=[],
+                    first=moving.first,
+                    version=0,
+                    setting=moving.setting,
+                )
+                _seal(row, moving, wrapper)
+                db.add(row)
+                rows.append(row)
+                changed[row.id] = row
+            for model in moving.models:
+                # One copy of each saved model: the file's latest, wherever its key is now.
+                if company.saved(model):
+                    for other in rows:
+                        if other is not row and any(company.saved(m) and m.get("name") == model["name"] for m in other.models):
+                            other.models = [m for m in other.models if not (company.saved(m) and m.get("name") == model["name"])]
+                            changed[other.id] = other
+            if company.join(row, moving.models, moving.setting, moving.first):
+                changed[row.id] = row
+            if moving.record is not None:
+                db.add(CompanyMovedModel(name=moving.record[0], revision=moving.record[1]))
+            placed.append((moving, row.id))
+        for row in changed.values():
+            if row.id in stored and not row.models and row.setting is None:
+                # Its models went to other rows and no setting holds it: it goes.
+                await db.delete(row)
+                db.add(CompanyModelEvent(key_id=row.id, action="removed", actor_id=MOVER.id, actor=MOVER.label, occurred_at=now))
+                continue
+            row.version += 1
+            db.add(CompanyModelEvent(key_id=row.id, action=MOVED, actor_id=MOVER.id, actor=MOVER.label, occurred_at=now, setting=row.setting))
+        await db.flush()
+        # Read back from the database, before anything earlier is deleted.
+        db.expire_all()
+        written = {row.id: row for row in await db.scalars(select(CompanyModelKey))}
+        for moving, key_id in placed:
+            row = written.get(key_id)
+            if row is None:
+                raise _NotReadBack
+            if moving.key is not None:
+                opened = read_key(row, wrapper)
+                if opened is None or opened.key != moving.key:
+                    raise _NotReadBack
+            elif row.ciphertext != moving.sealed:
+                raise _NotReadBack
+            if not {model["name"] for model in moving.models} <= {model.get("name") for model in row.models}:
+                raise _NotReadBack
+        # Only rows still holding the value that was read: a Gateway on the
+        # earlier release may have saved another since, or removed it. Then
+        # nothing is kept, and the next start moves what is stored then.
+        for variable, ciphertext in settings.items():
+            result = await db.execute(delete(ProviderKeyRow).where(ProviderKeyRow.variable == variable, ProviderKeyRow.ciphertext == ciphertext))
+            if not result.rowcount:
+                raise _ChangedMeanwhile
+    return len(changed), set(settings)
+
+
+def _renderer(environ: Mapping[str, str]) -> ProfileRenderer | None:
+    return ProfileRenderer.from_environ(environ) if environ.get(CONFIG_PATH_ENV, "").strip() else None
+
+
+async def _shut(sessions, wrapper: ProviderKeyCipher) -> tuple[list[str], list[str]]:
+    """``shut`` over every company key."""
+    async with sessions() as db:
+        return shut(await db.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence)), wrapper)
+
+
+async def _model_settings_left(sessions, renderer: ProfileRenderer | None) -> list[str]:
+    """The model provider settings whose key "Provider keys" still keeps in its own store."""
+    if renderer is None:
+        return []
+    model_settings = {provider.variable for provider in renderer.providers if provider.kind == "models"}
+    return sorted(variable for variable in await ProviderKeyRepository(sessions).stored() if variable in model_settings)
+
+
+async def reopen_moved_keys(sessions, *, environ: Mapping[str, str] | None = None) -> int:
+    """Open a moved key that could not be read, once the secret it was saved under is given again.
+
+    A start with another secret moves a saved key sealed as it was; a later
+    start with the secret it was saved under (now, or as the previous one)
+    seals it for the company's store and clears its mark.
+    """
+    environ = os.environ if environ is None else environ
+    wrapper = company.cipher()
+    if wrapper is None:
+        return 0
+    try:
+        earlier = ProviderKeyCipher.from_environ(environ)
+    except WrappingKeyInvalid:
+        return 0
+    if earlier is None:
+        return 0
+    reopened = 0
+    async with sessions.begin() as db:
+        await company._lock(db)
+        rows = list(await db.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence)))
+        for row in [row for row in rows if row.unreadable and row.setting is not None]:
+            try:
+                key = earlier.unwrap(row.setting, row.ciphertext).key
+            except UnreadableProviderKey:
+                continue
+            reopened += 1
+            equal = _equal([other for other in rows if other is not row], _Moving(row.provider, row.address, key), wrapper)
+            if equal is not None and equal.setting not in (None, row.setting):
+                # Another setting's key has this value, and a key stands for one
+                # setting: this one goes back to "Provider keys", sealed as it was.
+                if await db.get(ProviderKeyRow, row.setting) is None:
+                    db.add(ProviderKeyRow(variable=row.setting, ciphertext=row.ciphertext, changed_at=row.added_at, changed_by=row.added_by))
+                db.add(CompanyModelEvent(key_id=row.id, action="removed", actor_id=MOVER.id, actor=MOVER.label, occurred_at=datetime.now(UTC)))
+                rows.remove(row)
+                await db.delete(row)
+                continue
+            if equal is not None:
+                # The same value was added since: one key, as the move makes it.
+                company.join(equal, row.models, row.setting, row.first)
+                equal.version += 1
+                db.add(CompanyModelEvent(key_id=equal.id, action=MOVED, actor_id=MOVER.id, actor=MOVER.label, occurred_at=datetime.now(UTC), setting=equal.setting))
+                rows.remove(row)
+                await db.delete(row)
+                continue
+            row.ciphertext = wrapper.wrap(binding(row), key)
+            row.last_four = key[-4:] if len(key) >= 20 else None
+            row.unreadable = False
+            row.version += 1
+    if reopened:
+        logger.info("model keys: %d moved keys that could not be read are read again", reopened)
+    return reopened
+
+
+async def move_saved_keys(sessions, config, *, environ: MutableMapping[str, str] | None = None) -> bool:
+    """Move the saved model keys and saved models; True when none is left in the old rows or file.
+
+    Without the secret, or when the move cannot be completed, nothing moves and
+    the next start tries again. What names a model provider this installation
+    does not have stays where it is and is served from there: a model key in
+    "Provider keys", a saved model alone in its file.
+    """
+    environ = os.environ if environ is None else environ
+    renderer = await asyncio.to_thread(_renderer, environ)
+    left = await _model_settings_left(sessions, renderer)
+    store = await asyncio.to_thread(ManagedModelStore)
+    cleared = True
+    if not await asyncio.to_thread(store.path.exists):
+        if await asyncio.to_thread(store.key_path.exists):
+            # A key file whose models file is gone: a start stopped between the two.
+            cleared = await asyncio.to_thread(_drop, store, set())
+        if not left:
+            return cleared
+    wrapper = company.cipher()
+    if wrapper is None:
+        logger.warning("model keys: %s is not set, so the keys saved by an earlier release are not moved; the saved-models file still serves its models, and no key can be added until it is set", company.WRAPPING_KEY_ENV)
+        return False
+    catalog = await asyncio.to_thread(company._providers, config)
+    moved: set[str] = set()
+    try:
+        stored = await ProviderKeyRepository(sessions).stored()
+        old = ProviderKeyCipher.from_environ(environ)
+        movings, settings = (await asyncio.to_thread(_settings, renderer, environ, stored, catalog, old)) if left else ([], {})
+        waiting: list[str] = []
+        closed_places: list[str] = []
+        if await asyncio.to_thread(store.path.exists):
+            # Any key no secret opens holds the saved models back: a Provider key, or a company key.
+            closed_settings, closed_places = await _shut(sessions, wrapper)
+            waiting = unopened(old, {variable: row.ciphertext for variable, row in stored.items()}, closed_settings)
+        if waiting or closed_places:
+            logger.warning("model keys: %s", waiting_reason(waiting, closed_places))
+            saved, taken = [], None
+        else:
+            saved, taken = await asyncio.to_thread(_saved_models, store, catalog)
+        if movings or saved:
+            count, moved = await _write(sessions, [*movings, *saved], settings, wrapper)
+            if count:
+                logger.info("model keys: %d keys saved by an earlier release are in the company's store now", count)
+    except _ChangedMeanwhile:
+        logger.warning("model keys: a key saved under Provider keys changed or was removed while it was being moved, so nothing is moved; the next start moves what is stored then")
+        return False
+    except Exception as exc:  # noqa: BLE001 - whatever failed, the old rows and file stay as they were
+        logger.error("model keys: the keys saved by an earlier release could not be moved (%s); they stay where they are, and the next start tries again", type(exc).__name__)
+        return False
+    # Committed: the moved models leave the file, so each answers through its
+    # company key alone. A model saved or edited meanwhile stays, and so does
+    # the file then; otherwise it goes, and its key file after it.
+    emptied = await asyncio.to_thread(_drop, store, taken) if taken is not None else not await asyncio.to_thread(store.path.exists)
+    return moved == set(left) and emptied and cleared
+
+
+async def start_key_stores(sessions, config, *, environ: MutableMapping[str, str] | None = None) -> tuple[ProviderKeyService | None, bool]:
+    """The Gateway's key stores, ready before anything is built from the configuration.
+
+    *config* is the configuration the Gateway started with. Returns the service
+    behind "Provider keys" (None where the deployment has no catalog), started,
+    and whether the configuration must be read again: a key it stores was
+    applied, or the holder has company keys or moved saved models that
+    *config* was read without.
+    """
+    environ = os.environ if environ is None else environ
+    await rewrap(sessions)
+    await reopen_moved_keys(sessions, environ=environ)
+    await move_saved_keys(sessions, config, environ=environ)
+    await load(sessions, config)
+    # Each model provider's key is the company's from here, unless the move
+    # left it behind; the service decides that per key.
+    service = ProviderKeyService.from_environ(ProviderKeyRepository(sessions), environ=environ, company=sessions)
+    applied = service is not None and await service.start()
+    return service, applied or bool(company_keys.held().keys) or bool(company_keys.moved())

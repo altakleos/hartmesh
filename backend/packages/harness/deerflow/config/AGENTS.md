@@ -284,7 +284,10 @@ one held (`version` is the store's last change). The Gateway fills it at start
 (`provider_keys.company.load`, after `rewrap`) and after every committed
 `company.change`; the store stays the truth and the harness never imports the
 Gateway. The holder is per process: another Gateway process sees a change at its
-next start (the Compose profile runs one).
+next start (the Compose profile runs one). `load` also hands it, with
+`hold_moved()`, the saved models the store records as moved, by name and
+revision; `merge_managed_models` leaves those out of a saved-models file that
+stays, with the set in its cache key. `forget()` drops both.
 
 `get_app_config()` and `reload_app_config()` end with `apply_company_keys`, after
 managed models. It returns the configuration beneath when no readable key has a
@@ -305,6 +308,15 @@ fallbacks, after every row, so `models[0]` stays the default. The row entry's
 `fallbacks` are the others (at most 8) and replace what the lists gave it. An
 unreadable key reaches nothing. Entries of a key with no catalogue provider, or
 not at its provider's own address, carry `endpoint_policy: public`.
+
+A key's named models (`CompanyKey.named`, `NamedModel`) are rows an earlier
+release named: the rows a setting brought, for a key saved under Provider keys,
+or a saved model's own entry (what `ManagedModel.runtime_config()` gave it,
+without the key). Each is a row under its name, called with that entry and the
+key, placed where the policy's rows put that name, else by its `place`. Where the
+lists already have a row of that name it joins that row only when both name one
+model id, and is otherwise skipped with a warning. A model switched off is not held.
+The key's unnamed models then join listed and named rows alike.
 
 Code that lists models or accepts a model's name uses `rows()` and
 `get_row_config()`; `get_model_config()` still finds key entries, which the

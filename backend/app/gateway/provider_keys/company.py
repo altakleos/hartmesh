@@ -14,7 +14,7 @@ from app.gateway.provider_keys.discovery import ProbeError, address
 from deerflow.config import company_keys
 from deerflow.config.app_config import get_app_config
 from deerflow.config.model_provider_catalog import load_providers
-from deerflow.persistence.company_models import CompanyModelCheck, CompanyModelEvent, CompanyModelKey
+from deerflow.persistence.company_models import CompanyModelCheck, CompanyModelEvent, CompanyModelKey, CompanyMovedModel
 from deerflow.persistence.readers import reader_session
 
 logger = logging.getLogger(__name__)
@@ -44,7 +44,9 @@ def binding(row):
 
 
 def read_key(row, wrapper):
-    if wrapper:
+    # A moved key the previous release's secret no longer opened is kept as
+    # that release sealed it: no secret of this store opens it.
+    if wrapper and not getattr(row, "unreadable", False):
         try:
             return wrapper.unwrap(binding(row), row.ciphertext)
         except UnreadableProviderKey:
@@ -115,6 +117,95 @@ def new_key(provider, address, actor, first):
     return CompanyModelKey(id=str(uuid4()), provider=provider, address=address, added_by_id=actor.id, added_by=actor.label, added_at=datetime.now(UTC), models=[], first=first, version=0)
 
 
+def saved(model):
+    """Whether *model* came from an earlier release's saved-models file: only those have a place."""
+    return "place" in model
+
+
+def join(row, models, setting=None, first=False):
+    """Add *models* to *row* as the move does: a saved model replaces its earlier copy; others join by name.
+
+    Returns whether *row* changed. A setting fills an empty one, and the
+    row's own ``first`` is kept for ``release``; ``first`` only turns on.
+    """
+    changed = False
+    for model in models:
+        if saved(model):
+            copies = [index for index, m in enumerate(row.models) if saved(m) and m.get("name") == model["name"]]
+            if not copies:
+                row.models = [*row.models, model]
+                changed = True
+            elif len(copies) > 1 or row.models[copies[0]] != model:
+                kept = [m for index, m in enumerate(row.models) if index not in copies[1:]]
+                kept[copies[0]] = model
+                row.models = kept
+                changed = True
+        elif (model.get("name") or model["id"]) not in {m.get("name") or m["id"] for m in row.models}:
+            row.models = [*row.models, model]
+            changed = True
+    if setting is not None and row.setting is None:
+        row.setting = setting
+        row.own_first = bool(row.first)
+        changed = True
+    if first and not row.first:
+        row.first = True
+        changed = True
+    return changed
+
+
+def brought(model):
+    """Whether *model* is one of the rows a setting brings (``setting_rows``): named, with no place.
+
+    A saved model has a place too; a model added through the company keys
+    route has only an id.
+    """
+    return "name" in model and not saved(model)
+
+
+def release(row):
+    """Take the setting off *row*, and return the models it brought.
+
+    Every other model stays on *row*, with *row*'s value; *row* no longer
+    stands for the setting, and gets back the ``first`` it had of its own
+    (``own_first``: set by ``join``, or by an administrator since), or none.
+    When nothing else is left, ``row.models`` is empty and the caller deletes
+    *row*.
+    """
+    taken = [model for model in row.models if brought(model)]
+    row.models = [model for model in row.models if not brought(model)]
+    row.setting = None
+    row.first = bool(row.own_first)
+    row.own_first = None
+    return taken
+
+
+def detach(db, row):
+    """The row to give *row*'s setting a new value: *row* itself when it carries only the setting's models.
+
+    Otherwise the setting's models go to a new row, with the setting and
+    ``first``, that the caller seals with the new value; every other model
+    (saved, or added through the company keys route) stays on *row* with
+    the old value, and the caller records the change to *row*.
+    """
+    if all(brought(model) for model in row.models):
+        return row
+    moved = CompanyModelKey(
+        id=str(uuid4()),
+        provider=row.provider,
+        address=row.address,
+        added_by_id=row.added_by_id,
+        added_by=row.added_by,
+        added_at=row.added_at,
+        models=[],
+        first=row.first,
+        version=0,
+        setting=row.setting,
+    )
+    moved.models = release(row)
+    db.add(moved)
+    return moved
+
+
 def _providers(config=None):
     """The model providers of the installed pack, as the key routes read them."""
     return load_providers((config or get_app_config()).product_pack.path).providers
@@ -130,8 +221,17 @@ def _own_address(row, providers):
         return False
 
 
+def _named(model):
+    """A model an earlier release named, as the holder takes it."""
+    return company_keys.NamedModel(id=model["id"], name=model["name"], entry=model.get("entry") or {}, place=model.get("place"))
+
+
 def _held(rows, wrapper, providers):
-    """What runs are built from: each key decrypted, or None where it cannot be read."""
+    """What runs are built from: each key decrypted, or None where it cannot be read.
+
+    A named model is held with its row name, place and entry; one marked
+    ``off`` is skipped.
+    """
     keys = []
     for row in rows:
         opened = read_key(row, wrapper)
@@ -142,9 +242,10 @@ def _held(rows, wrapper, providers):
                 provider=row.provider,
                 address=row.address,
                 key=opened.key if opened else None,
-                models=tuple(m["id"] for m in row.models),
+                models=tuple(m["id"] for m in row.models if "name" not in m),
                 first=row.first,
                 own_address=_own_address(row, providers),
+                named=tuple(_named(m) for m in row.models if "name" in m and not m.get("off")),
             )
         )
     unread = sum(1 for key in keys if key.key is None)
@@ -160,10 +261,14 @@ async def load(sessions, config):
 
     *config* is the configuration the Gateway started with: its pack names the
     model providers, whatever another reading of the configuration would find.
-    Without the secret no key can be read, so nothing is held.
+    The saved models the move recorded are held first (``hold_moved``), so a
+    saved-models file that stays serves none of them. Without the secret no
+    key can be read, so no key is held.
     """
     wrapper = cipher()
     company_keys.forget()
+    async with reader_session(sessions) as db:
+        company_keys.hold_moved(tuple(record) for record in await db.execute(select(CompanyMovedModel.name, CompanyMovedModel.revision)))
     if not wrapper:
         return
     providers = await asyncio.to_thread(_providers, config)
@@ -197,17 +302,21 @@ async def change(sessions, original, actor, action, *, key=None, models=None, fi
                     raise Conflict("duplicate")
             row.ciphertext = wrapper.wrap(binding(row), key)
             row.last_four = key[-4:] if len(key) >= 20 else None
+            row.unreadable = False
         if models is not None:
             row.models = models
         if first is not None:
             row.first = first
+            if row.setting is not None:
+                # The administrator's own choice: what the setting leaving puts back.
+                row.own_first = first
         if action == "removed":
             await db.delete(row)
         else:
             row.version += 1
             db.add(row)
         await db.flush()
-        event = CompanyModelEvent(key_id=row.id, action=action, actor_id=actor.id, actor=actor.label, occurred_at=datetime.now(UTC))
+        event = CompanyModelEvent(key_id=row.id, action=action, actor_id=actor.id, actor=actor.label, occurred_at=datetime.now(UTC), setting=row.setting)
         db.add(event)
         await db.flush()
         # Read under the same lock as the change, and held only once committed:

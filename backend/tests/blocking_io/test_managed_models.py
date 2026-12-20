@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from fastapi import HTTPException
 from langchain_openai import ChatOpenAI
 
 from app.gateway.routers import managed_models as router
@@ -20,9 +21,13 @@ async def test_admin_catalog_round_trip_offloads_storage(tmp_path, monkeypatch):
     config = AppConfig.model_validate({"sandbox": {"use": "test"}})
     monkeypatch.setattr(router, "get_app_config", lambda: config)
     request = SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(system_role="admin")))
-    body = router.SaveModelRequest(config=ManagedModel(name="test", model="test", base_url="https://example.com/v1", api_key="secret"))
-    result = await router.save_model(request, body)
-    assert result["has_api_key"] is True
+    profile = ManagedModel(name="test", model="test", base_url="https://example.com/v1", api_key="secret")
+    # Saved as an earlier release saved it; the route refuses a save without touching storage.
+    store = await asyncio.to_thread(ManagedModelStore)
+    await asyncio.to_thread(store.save, profile, expected_revision=None)
+    with pytest.raises(HTTPException) as refused:
+        await router.save_model(request, router.SaveModelRequest(config=profile))
+    assert refused.value.status_code == 409
     catalog = await router.list_managed_models(request)
     assert catalog["models"][0]["name"] == "test"
     assert "secret" not in str(catalog)
@@ -85,7 +90,8 @@ async def test_preset_catalog_registration_and_native_client_stay_off_loop(tmp_p
     request = SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(system_role="admin")))
     providers = await router.list_model_providers(request)
     assert any(item["id"] == "anthropic" for item in providers["providers"])
-    result = await router.save_model(request, router.SaveModelRequest(config=ManagedModel(provider="anthropic", model="arbitrary", api_key="test-secret")))
+    store = await asyncio.to_thread(ManagedModelStore)
+    result = (await asyncio.to_thread(store.save, ManagedModel(provider="anthropic", model="arbitrary", api_key="test-secret"), expected_revision=None)).public()
     assert result["name"] and result["provider"] == "anthropic"
     assert "test-secret" not in str(await router.list_managed_models(request))
     original = ChatAnthropic.__init__

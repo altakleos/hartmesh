@@ -2840,10 +2840,13 @@ export interface Translations {
       sourceNone: string;
       unreadable: string;
       unreadableHint: string;
+      unreadableHintEnvironment: string;
       unreadableHintHostSetting: string;
       refusalNoWrappingKey: string;
       refusalWrappingKeyInvalid: string;
       refusalOperatorModelFile: string;
+      refusalDuplicate: string;
+      refusalUnknownProvider: string;
       renderRefused: string;
       removeConfirm: string;
       changed: string;
