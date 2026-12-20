@@ -81,8 +81,9 @@ jobs:
       # holds the same files in the same order, so a failure caused by an
       # earlier file repeats. The files that backend/tests/alone_files.txt
       # lists run after the four, in a fifth process. Every test runs
-      # exactly once. Fail-fast is off so a failing shard reports its tests
-      # without cancelling its peers.
+      # exactly once, except that up to five failed tests each run once more by
+      # themselves and are listed in the summary. Fail-fast is off so a failing
+      # shard reports its tests without cancelling its peers.
       fail-fast: false
       matrix:
         # The plan leaves out the files a run ignores, so six shards of the
@@ -173,7 +174,8 @@ jobs:
         # Four pytest processes, one per runner core, then one for the files
         # that run alone. Each writes its own log and JUnit report to
         # backend/test-results as backend-unit-shard-N-W, the last as
-        # backend-unit-shard-N-alone.
+        # backend-unit-shard-N-alone, and a retried test as
+        # backend-unit-shard-N-retry-K.
         run: make test-shard SPLITS=${{ strategy.job-total }} GROUP=${{ matrix.shard }} TEST_WORKERS=4
 
       # The logs are printed when every process is done. A job stopped at its

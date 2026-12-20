@@ -36,6 +36,8 @@ from pathlib import Path
 
 import pytest
 
+from support import one_test
+
 OPTION = "--file-shard"
 ALONE_OPTION = "--alone-files"
 ALONE_LIST = "tests/alone_files.txt"
@@ -148,6 +150,7 @@ def _existing(path: str, *bases: Path) -> Path | None:
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
+    one_test.add_options(parser)
     parser.addoption(OPTION, dest="file_shard", metavar="INDEX/COUNT", default=None, help="Collect only the test files planned for this shard. The plan weighs each file by its recorded durations.")
     parser.addoption(ALONE_OPTION, dest="alone_files", choices=("skip", "only"), default=None, help=f"With {OPTION}: leave out the files listed in {ALONE_LIST}, or keep only those.")
 
@@ -162,6 +165,7 @@ def alone_files(root: Path) -> frozenset[str]:
 
 
 def pytest_configure(config: pytest.Config) -> None:
+    one_test.register(config)
     value = config.getoption("file_shard", None)
     phase = config.getoption("alone_files", None)
     if value is None:

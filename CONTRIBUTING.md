@@ -518,9 +518,19 @@ a CI shard runs its listed files after the four processes, in a fifth. `make tes
 them inside its four shards, as before. Remove a file from the list when its failure is
 fixed.
 
+In a shard that runs as several processes, as in CI, a test that fails runs once more when
+they are done, in a process of its own with nothing beside it and with databases no other
+process used. The job passes when every failed test ran and passed that way. The run's
+summary lists each retried test and how its second run ended, and the first failure stays
+in the job log. A test that passes only the second time is a defect to fix, including one
+that fails only after another test. Three things fail the job without a retry: more than
+five failures, a process that did not run all its tests, and an error in a teardown, which
+pytest can report for a test that is not at fault. `make test` does not retry.
+
 The job log prints each process's command as the process starts, with the settings it
 adds. Run it from `backend/` with `PYTHONPATH=.`, your own Python in place of the
-runner's, and your own `--junitxml` path.
+runner's, and your own `--junitxml` and `--test-record` paths. The command of a retry also
+names a `.test` file, which holds the test's id and is in the uploaded results.
 `cd backend && make test-shard SPLITS=64 GROUP=$((4*(n-1)+w))` is the short form for
 shard `n` process `w`: the same files in the same order, and with them any of that
 quarter's files that CI runs alone. A failure caused by an earlier file repeats. A
