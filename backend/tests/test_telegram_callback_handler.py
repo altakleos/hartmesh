@@ -163,6 +163,26 @@ async def test_pause_is_checked_before_any_future_leaf_handler(callbacks_environ
 
 
 @pytest.mark.asyncio
+async def test_a_press_outlasts_a_busy_test_machine(callbacks_environment, monkeypatch):
+    # conftest.py lengthens the press limit. With the product's two seconds, these checks end too late.
+    e, calls = callbacks_environment, []
+    plan = await e.plan(message_id=902)
+    original = e.callbacks.get
+
+    async def slow(identity):
+        await asyncio.sleep(1.6)
+        return await original(identity)
+
+    monkeypatch.setattr(e.callbacks, "get", slow)
+
+    async def execute(*_args):
+        calls.append(("effect",))
+
+    await api().CallbackHandler(e.callbacks, execute=execute).press(channel_for(e, calls), query_for(e, plan.group.callback_ids[0]))
+    assert calls == [("answer", "query", None), ("effect",)]
+
+
+@pytest.mark.asyncio
 async def test_held_precheck_deadline_answers_once_retains_cleanup_and_never_adopts(callbacks_environment, monkeypatch):
     e, calls = callbacks_environment, []
     plan = await e.plan()
