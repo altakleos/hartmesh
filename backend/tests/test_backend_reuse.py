@@ -98,7 +98,7 @@ def test_a_product_ui_source_change_is_proven_by_the_reduced_backend_run_or_by_e
 
     page["jobs"] = [job for job in page["jobs"] if not left_out(job["name"])]
     page["total_count"] = len(page["jobs"])
-    assert len(reduced) < 16 and sum(job["name"].startswith("backend-unit-tests / backend-unit-tests (") for job in page["jobs"]) == len(reduced)
+    assert len(reduced) < len(unit_shards()[1]) and sum(job["name"].startswith("backend-unit-tests / backend-unit-tests (") for job in page["jobs"]) == len(reduced)
     assert verify(reuse, evidence, scope=scope) == 77
     # The same jobs prove nothing for a change the policy gives every backend test.
     assert verify(reuse, evidence, scope=scope | {"repository_only": False}) is None
@@ -227,6 +227,13 @@ def test_docs_reuse_needs_the_full_docs_policy_and_cannot_qualify_a_product_chan
     assert verify(reuse, evidence, scope=scope | {"specialized": ["e2e-tests.yml"]}) is None
     page["jobs"][0]["name"] = "Queue gate"
     assert verify(reuse, evidence, scope=scope) is None
+
+
+def test_reuse_names_every_unit_shard_the_workflow_runs(reuse):
+    # A count that differs makes main repeat every backend test after each merge.
+    reduced, shards = unit_shards()
+    for listed, numbers in ((reuse.REPOSITORY, reduced), (reuse.BACKEND, shards)):
+        assert listed["backend-unit-tests"] == ["default-install-collection", *(f"backend-unit-tests ({n})" for n in numbers)]
 
 
 def test_reuse_names_every_browser_job_the_workflow_runs(reuse):

@@ -8,7 +8,7 @@ on:
       telegram_essential:
         type: boolean
         default: false
-      # A product UI source change: six shards without the Telegram behaviour
+      # A product UI source change: nine shards without the Telegram behaviour
       # modules. Only the trusted base policy can ask for it.
       repository_only:
         type: boolean
@@ -20,7 +20,7 @@ on:
         type: boolean
         default: false
       repository_only:
-        description: Run six shards without the Telegram behaviour modules, for comparison only
+        description: Run nine shards without the Telegram behaviour modules, for comparison only
         type: boolean
         default: false
 
@@ -68,8 +68,9 @@ jobs:
     runs-on: ubuntu-latest
     # Collection, tests and cleanup share this deadline. The twelve-shard
     # qualification run reached 95% before one job timed out, and another
-    # finished with six seconds left. Sixteen duration-balanced shards restore
-    # headroom without dropping tests or extending their execution limit.
+    # finished with six seconds left. More duration-balanced shards, now
+    # twenty-four, keep headroom without dropping tests or extending their
+    # execution limit.
     timeout-minutes: 45
     strategy:
       # Duration-aware split: `make test-shard` cuts the test files, in path
@@ -86,9 +87,11 @@ jobs:
       # shard reports its tests without cancelling its peers.
       fail-fast: false
       matrix:
-        # The plan leaves out the files a run ignores, so six shards of the
-        # reduced selection weigh about what sixteen of the whole suite do.
-        shard: ${{ fromJSON(inputs.repository_only && '[1, 2, 3, 4, 5, 6]' || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]') }}
+        # The plan leaves out the files a run ignores, so nine shards of the
+        # reduced selection weigh about what twenty-four of the whole suite do.
+        # More shards would not end sooner: the slowest file, about eight
+        # minutes, already has a process to itself.
+        shard: ${{ fromJSON(inputs.repository_only && '[1, 2, 3, 4, 5, 6, 7, 8, 9]' || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]') }}
 
     services:
       postgres:

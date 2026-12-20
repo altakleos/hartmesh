@@ -553,7 +553,7 @@ the only execution path, which keeps operational mistakes off the table. See
 ### Testing
 
 ```bash
-# Default offline backend suite (four local shards, sixteen in hosted CI).
+# Default offline backend suite (four local shards, twenty-four in hosted CI).
 # Live, blocking-I/O, bundled-extension and benchmark tests have separate selections.
 make test
 

@@ -147,21 +147,26 @@ def test_the_repository_plan_covers_every_unit_test_file_once_with_balanced_reco
     files = file_shards.discover(BACKEND_ROOT, [TESTS_ROOT], PATTERNS, ignored=[TESTS_ROOT / "blocking_io"])
     durations = json.loads((BACKEND_ROOT / ".test_durations").read_text(encoding="utf-8"))
 
-    assignment = file_shards.plan(files, durations, 16)
+    # The count CI runs, four processes to a shard.
+    workflow = (BACKEND_ROOT.parent / ".github/workflows/backend-unit-tests.yml").read_text(encoding="utf-8")
+    (matrix,) = [line for line in workflow.splitlines() if line.strip().startswith("shard: ${{ fromJSON(inputs.repository_only")]
+    shards = len(json.loads(matrix.rpartition("|| '")[2].partition("'")[0]))
+    processes = 4 * shards
+    assignment = file_shards.plan(files, durations, shards)
 
     assert f"tests/{Path(__file__).name}" in files
     assert not any(path.startswith("tests/blocking_io/") for path in files)
     assert set(assignment) == set(files) and len(files) == len(set(files))
     weights = file_shards.file_weights(files, durations)
-    loads = dict.fromkeys(range(1, 65), 0.0)
-    for path, shard in file_shards.plan(files, durations, 64).items():
+    loads = dict.fromkeys(range(1, processes + 1), 0.0)
+    for path, shard in file_shards.plan(files, durations, processes).items():
         loads[shard] += weights[path]
     # A cut falls inside a file, so a shard is at most one file away from its share.
-    share = sum(weights.values()) / 64
+    share = sum(weights.values()) / processes
     assert all(abs(load - share) <= max(weights.values()) for load in loads.values())
-    # No process of the 64 is left without a file.
-    assert set(file_shards.plan(files, durations, 64).values()) == set(range(1, 65))
-    assert {path: (shard - 1) // 4 + 1 for path, shard in file_shards.plan(files, durations, 64).items()} == assignment
+    # No process is left without a file.
+    assert set(file_shards.plan(files, durations, processes).values()) == set(range(1, processes + 1))
+    assert {path: (shard - 1) // 4 + 1 for path, shard in file_shards.plan(files, durations, processes).items()} == assignment
 
 
 def test_every_file_listed_to_run_alone_is_a_unit_test_file_of_the_repository() -> None:

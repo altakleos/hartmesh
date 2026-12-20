@@ -412,7 +412,7 @@ main result verification, weekly reporting and rollback.
 
 [Telegram test selection](docs/plans/2026-12-12-pr-merge-time.md#telegram-test-selection)
 can shorten the backend suite for a change made only of product UI source:
-six unit shards without the Telegram behaviour modules, and no strict I/O.
+nine unit shards without the Telegram behaviour modules, and no strict I/O.
 Such a change also does not wait for the Compose lanes, which start the
 released UI image in the queue; Docker acceptance drives the change itself.
 A Telegram test module that reads the checkout outside `backend/` belongs in
@@ -447,7 +447,7 @@ continuation manifests or duplicate baseline/evidence pipelines.
 python -m pip install -r tests/skills/requirements.txt
 python -m pytest tests/skills -q
 
-# Focused backend regression in a prepared environment (hosted CI uses 16 core shards)
+# Focused backend regression in a prepared environment (hosted CI uses 24 core shards)
 cd backend
 PYTHONPATH=. uv run --no-sync pytest tests/test_<feature>.py -q
 
@@ -510,8 +510,8 @@ Offline benchmark script tests run with `cd backend && make test-benchmark`. The
 Backend `make test` runs four duration-balanced shards concurrently and reports
 failure if any shard fails. Use `make test TEST_JOBS=1` to run the shards sequentially.
 A shard is a run of consecutive test files in path order and collects only those. CI
-runs sixteen shards, each as four pytest processes at once
-(`make test-shard SPLITS=16 GROUP=n TEST_WORKERS=4`). A process always holds the same
+runs twenty-four shards, each as four pytest processes at once
+(`make test-shard SPLITS=24 GROUP=n TEST_WORKERS=4`). A process always holds the same
 quarter of its shard in the same order and has its own PostgreSQL and Redis databases.
 A test must not depend on another file having been imported or run first. A file that
 fails beside busy neighbours is listed with its reason in `backend/tests/alone_files.txt`;
@@ -532,10 +532,10 @@ The job log prints each process's command as the process starts, with the settin
 adds. Run it from `backend/` with `PYTHONPATH=.`, your own Python in place of the
 runner's, and your own `--junitxml` and `--test-record` paths. The command of a retry also
 names a `.test` file, which holds the test's id and is in the uploaded results.
-`cd backend && make test-shard SPLITS=64 GROUP=$((4*(n-1)+w))` is the short form for
+`cd backend && make test-shard SPLITS=96 GROUP=$((4*(n-1)+w))` is the short form for
 shard `n` process `w`: the same files in the same order, and with them any of that
 quarter's files that CI runs alone. A failure caused by an earlier file repeats. A
-failure caused by timing may not. The reduced run of a product UI change has six shards of
+failure caused by timing may not. The reduced run of a product UI change has nine shards of
 other files: use the printed command, which carries the files it leaves out.
 
 The job log prints a line a minute naming the test each process is on, and each

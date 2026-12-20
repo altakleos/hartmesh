@@ -12,18 +12,18 @@ from collections import Counter
 BACKEND = {
     "backend-unit-tests": [
         "default-install-collection",
-        *(f"backend-unit-tests ({n})" for n in range(1, 17)),
+        *(f"backend-unit-tests ({n})" for n in range(1, 25)),
     ],
     "backend-blocking-io-tests": [
         "backend-blocking-io",
         *(f"backend-blocking-io ({n})" for n in range(1, 7)),
     ],
 }
-# A product UI source change: six unit shards and no strict I/O suite.
+# A product UI source change: nine unit shards and no strict I/O suite.
 REPOSITORY = {
     "backend-unit-tests": [
         "default-install-collection",
-        *(f"backend-unit-tests ({n})" for n in range(1, 7)),
+        *(f"backend-unit-tests ({n})" for n in range(1, 10)),
     ],
 }
 DOCKER = {
