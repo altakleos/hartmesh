@@ -315,3 +315,43 @@ def test_search_gives_a_person_no_stored_words_of_a_failed_call(role):
         assert found.text.startswith("LLM request failed: ") and MASKED in found.text
     else:
         assert found.text == UNANSWERED
+
+
+def test_a_conversation_shared_from_now_on_freezes_what_a_person_reads(monkeypatch):
+    """A snapshot is frozen at publishing and read by anyone it is shared with, whoever published it."""
+    import inspect
+
+    from fastapi import HTTPException
+
+    from app.gateway import snapshot_publication, transcript
+
+    default = inspect.signature(transcript.read_conversation).parameters["administrator"].default
+    asked = []
+
+    async def recording(scope, thread_id, record, **kwargs):
+        asked.append(kwargs.get("administrator", default))
+        return None
+
+    store = SimpleNamespace(get=AsyncMock(return_value={"thread_id": "thread-1"}))
+    monkeypatch.setattr(snapshot_publication, "get_thread_store", lambda request: store)
+    monkeypatch.setattr(snapshot_publication, "acting_user_id", lambda request: "owner")
+    monkeypatch.setattr(snapshot_publication, "read_conversation", recording)
+    request = SimpleNamespace(state=SimpleNamespace(user=user("admin")(), auth_source=None))
+
+    with pytest.raises(HTTPException) as refused:
+        asyncio.run(snapshot_publication.prepare(request, "thread-1", ("conversation", "owner")))
+
+    assert refused.value.detail["code"] == "conversation-empty"
+    assert asked == [False]
+
+
+def test_a_failed_calls_text_blocks_read_as_the_sentence_and_other_blocks_stay():
+    from deerflow.models.call_failures import person_view_of_messages
+
+    image = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}
+    stored = {"type": "ai", "content": [{"type": "text", "text": f"LLM request failed: {WORDS}"}, image], "additional_kwargs": {"deerflow_error_fallback": True, "error_reason": "generic", "error_detail": WORDS}}
+
+    viewed = person_view_of_messages(stored)
+
+    assert viewed["content"] == [{"type": "text", "text": UNANSWERED}, image]
+    assert stored["content"][0]["text"].startswith("LLM request failed: ")

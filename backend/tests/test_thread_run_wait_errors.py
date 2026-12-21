@@ -52,7 +52,7 @@ async def wait_client(monkeypatch, request):
     app.state.run_manager = SimpleNamespace(get=AsyncMock(return_value=record))
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test/api") as http:
-        yield SimpleNamespace(client=LangGraphClient(http), http=http, record=record, snapshot=snapshot, accessor=accessor)
+        yield SimpleNamespace(client=LangGraphClient(http), http=http, record=record, snapshot=snapshot, accessor=accessor, role=role)
     if record.task is not None:
         await record.task
 
@@ -99,6 +99,33 @@ async def test_a_person_waiting_reads_a_product_sentence_and_no_other_error(wait
     state.record.error = UNANSWERED
     response = await state.client.runs.wait("thread-1", "lead_agent", input={"messages": []}, raise_error=False)
     assert response["error"] == UNANSWERED and response["__error__"]["message"] == UNANSWERED
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wait_client", ["user", "admin"], indirect=True)
+async def test_a_run_another_worker_holds_gives_its_stored_error_as_the_session_reads_it(wait_client, monkeypatch):
+    """A run hydrated from the store, on a bridge this worker cannot watch, answers with its durable status."""
+    state = wait_client
+    words = "LLM request failed: Error code: 401 - Incorrect API key provided: sk-proj-****abcd."
+    state.record.store_only = True
+    store = SimpleNamespace(get=AsyncMock(return_value={"status": "error", "error": words, "stop_reason": None}))
+    monkeypatch.setattr(thread_runs, "_refresh_store_backed_run", _refresh_from(store))
+    administrator = state.role == "admin"
+
+    response = await state.client.runs.wait("thread-1", "lead_agent", input={"messages": []}, raise_error=False)
+
+    assert response["status"] == "error"
+    assert response["error"] == (words if administrator else None)
+    assert response["__error__"]["message"] == (words if administrator else "Run failed.")
+
+
+def _refresh_from(store):
+    real = thread_runs._refresh_store_backed_run
+
+    async def refresh(run_mgr, record):
+        return await real(SimpleNamespace(_store=store), record)
+
+    return refresh
 
 
 @pytest.mark.asyncio
