@@ -381,7 +381,7 @@ listing administrators' key checks use.
 
 ### Web model provider presets
 
-The five exact OpenAI GPT-6 IDs (`factory.OPENAI_GPT6_MODELS`) explicitly select Responses:
+The five exact OpenAI GPT-6 IDs (`OPENAI_GPT6_MODELS`) explicitly select Responses:
 their preset supplies `base_url`, which intentionally bypasses the factory's
 fallback routing. Astra and 6.1 Sol require thinking; Terra, Sol and Luna can
 disable it with `none`. For optional presets, the enable template defaults to
@@ -390,10 +390,10 @@ Explicit reasoning overrides discard incompatible preset effort values while
 preserving non-effort templates and provider-owned Responses routing. Translate
 saved effort paths of a Responses preset to ChatOpenAI's `reasoning_effort` on a runtime copy, leaving
 encrypted records unchanged. After resolving effort and caller overrides, omit
-temperature, top_p and top_logprobs for these IDs at the exact address of the
-release's entry that lists them (`model_provider_catalog.addresses_of`; a pack
-does not move it, as saved models keep that address) unless effort is `none`;
-preserve sampling otherwise.
+temperature, top_p and top_logprobs for these IDs on Responses requests to the
+address of the release's entry that lists them (`model_provider_catalog.addresses_of`;
+a pack does not move it), matched as `openai_response` does, unless effort is
+`none`; preserve sampling otherwise.
 Keep custom endpoints and unknown IDs unchanged. Real SDK probe, saved-chat and tool-follow-up coverage:
 `tests/test_managed_openai_gpt6.py`.
 

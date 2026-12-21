@@ -2,6 +2,7 @@ import copy
 import functools
 import logging
 import os
+from collections.abc import Mapping
 
 from langchain.chat_models import BaseChatModel
 from langchain_openai import ChatOpenAI
@@ -11,16 +12,12 @@ from pydantic import BaseModel, ConfigDict, ValidationError, create_model
 from deerflow.community.endpoint_policy import tenant_written
 from deerflow.config import get_app_config
 from deerflow.config.app_config import AppConfig
-from deerflow.models.openai_response import GuardedChatOpenAI
+from deerflow.models.openai_response import OPENAI_GPT6_MODELS, GuardedChatOpenAI, _entry_addresses
 from deerflow.models.reasoning import ReasoningContract, ReasoningPolicyError, resolve_reasoning_contract, resolve_reasoning_request
 from deerflow.reflection import resolve_class
 from deerflow.tracing import build_tracing_callbacks
 
 logger = logging.getLogger(__name__)
-
-# GPT-6 models that refuse sampling settings through the Responses API at the
-# address of a model provider whose entry lists them.
-OPENAI_GPT6_MODELS = frozenset({"gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna"})
 
 # ``ModelConfig`` fields that describe the profile rather than configure the
 # provider client. They are stripped before the constructor sees the profile.
@@ -361,17 +358,6 @@ def _normalize_openai_base_url(model_class: type, model_settings_from_config: di
     logger.debug("Normalized model config key 'api_base' -> 'base_url' for OpenAI-compatible client.")
 
 
-def _entry_addresses(model: str) -> frozenset[str]:
-    """The addresses of the release's model providers whose entries list *model*.
-
-    The release's, not a pack's: a saved model is called at the release's address.
-    """
-    # Imported here: the catalogue reads the service pack, whose package imports this module.
-    from deerflow.config.model_provider_catalog import addresses_of
-
-    return addresses_of(model)
-
-
 def _use_public_endpoint_clients(model_class, effective_model_settings: dict) -> None:
     """Give a model with the public endpoint policy the deployment's public-endpoint HTTP clients.
 
@@ -639,7 +625,7 @@ def _apply_openai_responses_api_default(model_class: type, model_settings_from_c
 def _model_class(use: str) -> type[BaseChatModel]:
     """The class a profile's ``use`` names, with DeerFlow's guarded client in place of the plain one."""
     model_class = resolve_class(use, BaseChatModel)
-    if use == "langchain_openai:ChatOpenAI" and model_class is ChatOpenAI:
+    if model_class is ChatOpenAI:
         model_class = GuardedChatOpenAI
     if use == "langchain_deepseek:ChatDeepSeek":
         from langchain_deepseek import ChatDeepSeek
@@ -909,6 +895,14 @@ def create_chat_model(
         from deerflow.models.gemini import Gemini38FlashChatModel
 
         model_class = Gemini38FlashChatModel
+    # LangChain promotes recognized model_kwargs by popping them. Do not
+    # mutate mappings that callers may reuse when binding a different route.
+    nested = effective_model_settings.get("model_kwargs")
+    if issubclass(model_class, BaseChatOpenAI) and isinstance(nested, Mapping):
+        effective_model_settings["model_kwargs"] = dict(nested)
+    # Keep the saved-profile contract at the release's exact address.
+    # A later binding can still change the model, effort or endpoint.
+    sampling_defaults = {}
     if (
         issubclass(model_class, BaseChatOpenAI)
         and effective_model_settings.get("model") in OPENAI_GPT6_MODELS
@@ -917,10 +911,9 @@ def create_chat_model(
         # The address of the release's entry that lists the model.
         and effective_model_settings.get("base_url") in _entry_addresses(effective_model_settings["model"])
     ):
-        # Resolve templates, request effort and caller overrides before filtering.
-        # The locked SDK only applies these sampling restrictions to GPT-5.
         for key in ("temperature", "top_p", "top_logprobs"):
-            effective_model_settings.pop(key, None)
+            if key in effective_model_settings:
+                sampling_defaults[key] = effective_model_settings.pop(key)
     tenant_written_deployment = tenant_written()
     if tenant_written_deployment and model_config.endpoint_policy == "public":
         _use_public_endpoint_clients(model_class, effective_model_settings)
@@ -933,6 +926,9 @@ def create_chat_model(
         # fixed sentence that quotes no setting; the log says what failed.
         logger.error("Model '%s' could not be built (%s)", name, _build_error_summary(exc))
         raise ValueError("This model could not be built") from None
+
+    if sampling_defaults and isinstance(model_instance, GuardedChatOpenAI):
+        model_instance.defer_sampling_defaults(sampling_defaults)
 
     if translate_context_window:
         # Applied *after* construction and merged into the provider's inferred

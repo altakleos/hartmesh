@@ -41,6 +41,12 @@ the factory maps legacy `langchain_openai:ChatOpenAI` profiles to
 `GuardedChatOpenAI`. Regression coverage lives in `tests/test_openai_response_guard.py`
 and `tests/test_model_factory.py`.
 
+For GPT-6 sampling, check the Responses payload after LangChain resolves
+tool bindings and reasoning. Use the selected sync or async SDK client's
+address and the release catalog. Account for the SDK's top-level
+`extra_body` overrides without editing caller data. Keep Chat Completions,
+custom endpoints and disabled reasoning unchanged.
+
 - `create_chat_model(name, thinking_enabled)` instantiates LLM from config via reflection
 - Legacy disable-path heuristics treat null `extra_body`, `thinking`, and nested `extra_body.thinking` template values as absent, allowing native/vLLM fallbacks. The enable path still forwards configured values. Regression cases live in `tests/test_model_factory.py`.
 - Supports `thinking_enabled` flag with per-model `when_thinking_enabled` / `when_thinking_disabled` overrides; on both the legacy and the contract path every template and every synthesized `extra_body` payload goes through `_merge_thinking_payload` (the native-Anthropic disable assigns the top-level `thinking` mapping outright — a tagged union keyed by `type`): keys are never removed (a template can only add or override; nested mappings inherit the profile's other keys), template wins on conflicts, so a template's `extra_body` never clobbers sibling keys such as `extra_body.tool_stream`. Corollary: a disable template cannot clear a key the profile sets, so enable-only keys such as `extra_body.thinking.budget_tokens` belong in `when_thinking_enabled`, never in the base `extra_body`. Templates are deep-copied as they are merged, so constructor kwargs never alias the cached `ModelConfig`. The vLLM switch has two spellings (`_VLLM_THINKING_SWITCHES`: legacy `thinking` alias, `enable_thinking`); when a profile spells it differently from the payload, the payload's value is mirrored onto the profile's spelling rather than deleting or canonicalizing it — `VllmChatModel` collapses the pair to `enable_thinking`, other OpenAI-compatible classes send both, and either way the server reads the template's intent. Do not canonicalize `thinking` → `enable_thinking` in the factory: chat templates differ on which key they honor, and only `VllmChatModel` opts into that remap

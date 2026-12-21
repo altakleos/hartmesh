@@ -9,7 +9,7 @@ Previous DeerFlow checkpoint `0f270dfc5b21a66f8489ceffd23da658195da226`
 Fixed DeerFlow target `9a6a6089b1b911595edbb06b3809a07440abde27`
 
 The inventory contains 213 commits in reverse topological order. The plan calls for
-76 direct adoptions, 94 adaptations and 43 deferrals. Only the progress
+75 direct adoptions, 95 adaptations and 43 deferrals. Only the progress
 entries identify integrated work.
 Carry the exact upstream reference frontend at each checkpoint and port selected
 client behavior separately. Preserve the published migration chain, local
@@ -107,7 +107,7 @@ release versions, deployment defaults and merge checks.
    dispatch accounting tests with and without steering. Retest both at
    their source checkpoints. Whole-history caching remains deferred.
 
-10. **Compare skill runs on shared evaluations.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-benchmarks-dec16).
+10. **Compare skill runs on shared evaluations.** [Pull request and checks](https://github.com/altakleos/hartmesh/pull/875).
     Based on `beb12d4e3c2a3019ed060c0248c8f95b49aa3b66`, after [#873](https://github.com/altakleos/hartmesh/pull/873).
     Row 14 advances the checkpoint to `ace0aa938a4b55ca7ea5a0b5672151e68e75ee91`.
     The reference frontend stays at tree `c6da477a36058cf7b11cb2e399659472809cb67c`.
@@ -115,6 +115,18 @@ release versions, deployment defaults and merge checks.
     Give each shared evaluation equal weight even with unequal run counts.
     Keep missing measurements distinct from a measured zero and prevent
     a missing evaluation ID from creating a false match.
+
+11. **Match GPT-6 sampling settings to the provider request.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-provider-routes-dec16).
+    Based on `1b83bb24ee286082f9a235066e4055365a2f7b02`, after [#875](https://github.com/altakleos/hartmesh/pull/875).
+    Rows 15–17 advance the checkpoint to `c93afef8b8f7b011271688dcdede973bb9f95339`
+    and the reference frontend to tree `5bad908b0988d6f2b40a058a3c7981dd03547a00`.
+    Check the request body for official GPT-6 Responses routes, including
+    environment defaults, nested settings and SDK overrides. Keep sampling
+    on custom endpoints, Azure, Chat Completions and when reasoning is off.
+    Preserve the release provider catalog and tenant endpoint controls.
+    Rows 16 and 17 affect only the reference client. HartMesh has no
+    configurable truncation marker. Its connection form already gives a
+    localized error for malformed URLs and requires credential-free HTTPS.
 
 ## Early port beyond the fixed target
 
@@ -209,7 +221,7 @@ revocation, cancellation and settlement before enabling them.
 | 12 | `fb5fe8d6f` | Adopt | Load origin TLS trust off the event loop during DingTalk client setup. Preserve cancellation safety and specify the upload content type explicitly. |
 | 13 | `f590e4d08` | Adapt | Keep the system rules stable across tool calls. Render live checkpoint data only in model requests. Defer whole-history caching until it can preserve compaction order and revoke old context without adding hidden turns to history. |
 | 14 | `ace0aa938` | Adapt | Reject empty benchmarks and compare shared evaluations with equal weight. Handle missing IDs, display incomplete comparisons in both reports and keep report labels and notes as text. |
-| 15 | `e6ef3da06` | Adopt | Drop unsupported GPT-6 sampling parameters across official OpenAI routes and preserve compatible endpoints and disabled reasoning. |
+| 15 | `e6ef3da06` | Adapt | Use the release catalog and effective request settings to omit unsupported sampling fields on official GPT-6 Responses routes. Preserve compatible endpoints and disabled reasoning. |
 | 16 | `480c359e1` | Defer | The product has no configurable code-point truncation marker. Revisit if a client introduces that helper. |
 | 17 | `c93afef8b` | Defer | The capability-center plugin editor is absent. Revisit localized parser errors if that editor is introduced. |
 | 18 | `fd3cfb98b` | Adapt | Expose the existing OpenSandbox and Tenki extras to builds without enabling them by default. Omit Boxd until that provider is supported. |
