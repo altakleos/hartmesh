@@ -418,8 +418,9 @@ def person_view_of_messages(value: Any) -> Any:
             return {**value, "additional_kwargs": kept, "content": without_unclassified_text(value.get("content"))}
         if isinstance(extra, dict) and value.get("type") == "tool" and extra.get(_SUBAGENT_ERROR) is not None:
             return {**value, **_person_view_of_task_result(extra)}
-        if value.get("type") in _TASK_EVENT_STATUS and value.get("error") is not None:
-            return {**value, "error": person_view_of_subagent_error(value["error"], _TASK_EVENT_STATUS[value["type"]])}
+        kind = value.get("type")
+        if isinstance(kind, str) and kind in _TASK_EVENT_STATUS and value.get("error") is not None:
+            return {**value, "error": person_view_of_subagent_error(value["error"], _TASK_EVENT_STATUS[kind])}
         return {key: person_view_of_messages(item) for key, item in value.items()}
     extra = getattr(value, "additional_kwargs", None)
     if isinstance(extra, dict) and extra.get("deerflow_error_fallback") is True and hasattr(value, "model_copy"):

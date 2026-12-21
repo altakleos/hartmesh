@@ -24,13 +24,19 @@ from test_threads_router import _PermissiveThreadMetaStore, _ThreadTestRunManage
 from app.gateway.auth.models import User
 from app.gateway.routers import thread_runs, threads
 from deerflow.agents.middlewares.llm_error_handling_middleware import LLMErrorHandlingMiddleware
-from deerflow.models.call_failures import UNANSWERED
+from deerflow.models.call_failures import UNANSWERED, person_view_of_messages
 from deerflow.runtime.events.store.memory import MemoryRunEventStore
 
 MASKED = "sk-proj-****************************abcd"
 WORDS = f"Incorrect API key provided: {MASKED}. You can find your API key at the company's page."
 CLASS = "ExampleCorpAuthenticationError"
 NEW_SENTENCE = "large did not accept this message. Change it and send it again."
+
+
+@pytest.mark.parametrize("field", [["string", "null"], {"kind": "number"}])
+def test_nested_tool_schema_is_returned_intact(field):
+    message = AIMessage(content="", tool_calls=[{"id": "1", "name": "save_schema", "args": {"type": field, "error": "validation"}}])
+    assert person_view_of_messages(message.model_dump()) == message.model_dump()
 
 
 class ExampleCorpAuthenticationError(Exception):
