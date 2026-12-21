@@ -154,6 +154,52 @@ def test_first_start_keeps_the_default_in_force_once_when_the_lists_name_none(in
     assert install.reread is False
 
 
+def test_startup_sees_a_key_committed_after_the_cache_was_loaded(install):  # noqa: F811
+    from app.gateway.provider_keys.model_choices import load_choices
+    from deerflow.config import company_keys
+
+    install.stop()
+    config = get_app_config()
+    add_key(FLASH.split(":")[1])
+    company_keys.forget()
+    asyncio.run(load_choices(get_session_factory(), config))
+    (default,) = stored(install, tables()[1])
+    assert (default.name, default.kept) == (FLASH, True)
+
+
+def test_two_gateways_starting_together_keep_one_default(install, template):  # noqa: F811
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from app.gateway.provider_keys.model_choices import load_choices, switch
+    from deerflow.config import company_keys
+
+    install.stop()
+    config = get_app_config()
+    db = template.copy()
+    db.upgrade("head")
+    sessions = async_sessionmaker(db.engine, expire_on_commit=False)
+
+    async def start_both():
+        provider, first = FLASH.split(":")
+        key = company.new_key(provider, DEEPSEEK, ACTOR, False)
+        await company.change(sessions, key, ACTOR, "added", key=OTHER, models=[{"id": first}, {"id": PRO.split(":")[1]}])
+        company_keys.forget()
+        await asyncio.gather(load_choices(sessions, config), load_choices(sessions, config))
+
+    asyncio.run(start_both())
+    (default,) = db.rows("model_default_choice")
+    assert default["name"] == FLASH
+    assert sorted(event["action"] for event in db.rows("model_choice_events")) == ["kept", "upgraded"]
+
+    async def switch_together():
+        return await asyncio.gather(switch(sessions, PRO, False, ACTOR), switch(sessions, PRO, False, COLLEAGUE), return_exceptions=True)
+
+    results = asyncio.run(switch_together())
+    assert [str(item) for item in results if isinstance(item, company.Conflict)] == ["changed"]
+    assert len([item for item in results if isinstance(item, dict)]) == 1
+    assert [event["name"] for event in db.rows("model_choice_events") if event["action"] == "off"] == [PRO]
+
+
 def test_first_start_keeps_the_default_of_the_configuration_it_was_handed(install, monkeypatch):  # noqa: F811
     from app.gateway.provider_keys.move import start_key_stores
     from deerflow.config.app_config import reset_app_config
@@ -292,6 +338,63 @@ def test_an_earlier_disabled_saved_model_is_converted_once(install):  # noqa: F8
     recorded = events(install)
     install.start()
     assert events(install) == recorded and len(stored(install, switch_row)) == 1
+
+
+def test_importing_a_disabled_model_on_an_existing_key(install):  # noqa: F811
+    from app.gateway.provider_keys.move import MOVED
+    from deerflow.persistence.company_models import CompanyModelEvent
+
+    install.stop()
+    provider, model_id = FLASH.split(":")
+    key_id = add_key(model_id, key=SAVED)
+    before = key_row(install, key_id)
+    install.save_model(name="archive", provider=provider, model=PRO.split(":")[1], api_key=SAVED, enabled=False)
+    install.start()
+    key = key_row(install, key_id)
+    (moved,) = [e for e in stored(install, CompanyModelEvent) if e.action == MOVED]
+    assert moved.occurred_at > before.added_at
+    (switch_record,) = stored(install, tables()[0])
+    assert switch_record.at == moved.occurred_at
+    assert key.version == before.version + 2
+    latest = asyncio.run(company.events(get_session_factory()))[0]
+    assert (latest["id"], latest["action"], latest["actor_id"]) == (key_id, "selection", "gateway-move")
+    install.start()
+    assert key_row(install, key_id).version == key.version
+
+
+@pytest.mark.parametrize("missing_history", [False, True])
+def test_switch_uses_the_keys_first_move_only(install, missing_history, caplog):  # noqa: F811
+    from sqlalchemy import delete
+
+    from app.gateway.provider_keys.move import MOVED, MOVER, move_saved_keys
+    from deerflow.persistence.company_models import CompanyModelEvent
+
+    provider, model_id = FLASH.split(":")
+    install.save_model(name="first", provider=provider, model=model_id, api_key=SAVED)
+    install.start()
+    (key,) = install.company()
+    (first,) = stored(install, CompanyModelEvent)
+    assert first.action == MOVED
+    install.save_model(name="archive", provider=provider, model=PRO.split(":")[1], api_key=SAVED, enabled=False)
+    install.stop()
+    sessions = get_session_factory()
+    asyncio.run(move_saved_keys(sessions, get_app_config()))
+    assert len([e for e in stored(install, CompanyModelEvent) if e.actor_id == MOVER.id]) == 2
+
+    async def lose_history():
+        async with sessions.begin() as db:
+            await db.execute(delete(CompanyModelEvent))
+
+    if missing_history:
+        asyncio.run(lose_history())
+    install.start()
+    if missing_history:
+        assert stored(install, tables()[0]) == []
+        assert any(m.get("off") for m in key_row(install, key.id).models)
+        assert "no move record" in caplog.text
+    else:
+        (switch_record,) = stored(install, tables()[0])
+        assert switch_record.at == first.occurred_at
 
 
 def test_a_moved_mark_on_a_name_the_lists_have_is_kept(install):  # noqa: F811
@@ -468,6 +571,7 @@ def test_provider_keys_refuse_emptying_the_list(install, caplog):  # noqa: F811
         asyncio.run(install.service.remove("deepseek", **ADMIN))
     assert (caught.value.code, caught.value.status) == ("last_model", 409)
     assert "confirm" not in caught.value.message.lower()
+    assert "AI models" in caught.value.message
     (key,) = install.company()
     assert names() == ["deepseek-v4"]
     (line,) = [record.getMessage() for record in caplog.records if record.name == "app.gateway.provider_keys.service" and "refused" in record.getMessage()]
@@ -505,6 +609,7 @@ def test_provider_keys_setting_a_key_maps_the_guards_refusal(install, monkeypatc
     assert (caught.value.code, caught.value.status) == ("default", 409)
     (after,) = install.company()
     assert (after.ciphertext, after.version) == (before.ciphertext, before.version)
+    assert "change" in caught.value.message.lower() and "default" in caught.value.message.lower()
     assert before.id in caplog.text and SECOND not in caplog.text and SAVED not in caplog.text
 
 
@@ -772,6 +877,16 @@ def test_a_default_chosen_while_its_key_is_removed_stays_offered(install):  # no
 
 
 # ── what `cn models` says ─────────────────────────────────────────────────────
+
+
+def test_cn_models_dates_the_kept_default_on_a_new_database(install, cn):  # noqa: F811
+    install.stop()
+    add_key(FLASH.split(":")[1])
+    install.start()
+    code, report = cn()
+    assert code == 0
+    (default,) = stored(install, tables()[1])
+    assert report["choices"][0] == f"default in force: {default.name}, kept at startup on {default.at.date()}"
 
 
 def test_cn_models_lists_each_row_the_default_and_the_latest_choices(install, cn):  # noqa: F811

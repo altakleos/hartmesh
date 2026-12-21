@@ -109,6 +109,11 @@ def _capturing_class(base_cls: type, captured: dict) -> type:
 # ---------------------------------------------------------------------------
 
 
+def test_no_default_when_all_rows_are_off():
+    with pytest.raises(ValueError, match="empty model list"):
+        factory_module.create_chat_model(app_config=_make_app_config([]))
+
+
 def test_uses_first_model_when_name_is_none(monkeypatch):
     cfg = _make_app_config([_make_model("alpha"), _make_model("beta")])
     _patch_factory(monkeypatch, cfg)

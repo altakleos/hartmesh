@@ -149,8 +149,8 @@ class _Reading:
 
 # What these routes say when the guard refuses: what is so, since they have no way to confirm the last model goes.
 _KEEPS_DEFAULT = {
-    "default": "this key is the only one the default model answers through, so it stays while that model is the default",
-    "last_model": "this key is the only one any switched-on model answers through, so it stays here",
+    "default": "This change would make the current default unavailable. Select a different default in AI models first.",
+    "last_model": "This change would leave no model available. Open AI models to manage the last key.",
 }
 
 
