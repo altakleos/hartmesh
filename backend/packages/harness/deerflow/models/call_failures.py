@@ -332,7 +332,8 @@ def person_view_of_run_events(events: Iterable[Any], app_config: Any) -> list[An
     failure it cannot read. One marked ``administrators_only`` (the call moved on to another of that
     model's keys) is left out: when that key answers, the reply is the model's own. A subagent's
     ``subagent.end`` keeps its error as ``person_view_of_subagent_error`` reads it, and an answer's
-    ``subagent.step`` its text as ``without_unclassified_text`` reads it. Other events pass as they are.
+    ``subagent.step`` its text as ``without_unclassified_text`` reads it. A message event's message
+    reads as ``person_view_of_messages`` gives it. Other events pass as they are.
     """
     names: dict[str, set[str]] = {}
     for entry in getattr(app_config, "models", None) or ():
@@ -345,6 +346,9 @@ def person_view_of_run_events(events: Iterable[Any], app_config: Any) -> list[An
         if isinstance(event, dict) and event.get("event_type") == "run.error":
             event = _person_view_of_run_error(event)
         kind, content = (event.get("event_type"), event.get("content")) if isinstance(event, dict) else (None, None)
+        if isinstance(event, dict) and event.get("category") == "message":
+            # A whole message, as the thread's message routes give it.
+            event = {**event, "content": person_view_of_messages(content)}
         if kind == "subagent.end" and isinstance(content, dict) and content.get("error") is not None:
             event = {**event, "content": {**content, "error": person_view_of_subagent_error(content["error"], content.get("status"))}}
         if kind == "subagent.step" and isinstance(content, dict) and content.get("kind") == "ai":

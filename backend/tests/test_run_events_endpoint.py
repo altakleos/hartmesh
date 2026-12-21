@@ -525,6 +525,44 @@ async def test_event_type_filter_entries_are_trimmed_before_reaching_the_store(r
     assert await _event_type_filter_reaches_store(raw) == ["message", "tool"]
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize("event_types", [None, "llm.ai.response"])
+@pytest.mark.parametrize("role", ["user", "admin"])
+async def test_a_person_reads_a_runs_messages_as_the_thread_page_gives_them(monkeypatch, role, event_types):
+    """A run's message events hold whole messages: a failed call's (with the error's own text in an
+    earlier release) and a task's tool message (with its subagent's stored error)."""
+    from test_person_view_of_stored_failures import MASKED, failed_task, stored_fallback
+
+    from app.gateway.routers import thread_runs
+    from deerflow.models.call_failures import UNANSWERED
+
+    answer = {"seq": 1, "event_type": "llm.ai.response", "category": "message", "content": {**stored_fallback("generic").model_dump(), "id": "ai-1"}, "metadata": {"caller": "lead_agent"}}
+    task = {"seq": 2, "event_type": "llm.tool.result", "category": "message", "content": {**failed_task(stored_fallback("generic").content).model_dump(), "id": "tool-1"}, "metadata": {"caller": "lead_agent"}}
+
+    class FakeStore:
+        async def list_events(self, thread_id, run_id, *, event_types=None, task_id=None, limit=500, after_seq=None, user_id=None):
+            return [event for event in (answer, task) if event_types is None or event["event_type"] in event_types]
+
+    class FakeRequest:
+        app = SimpleNamespace(state=SimpleNamespace(run_event_store=FakeStore()))
+        state = SimpleNamespace(auth_source=None, user=SimpleNamespace(id="owner-1", system_role=role))
+        _deerflow_test_bypass_auth = True
+        cookies: dict = {}
+        headers: dict = {}
+
+    monkeypatch.setattr("deerflow.config.app_config.get_app_config", lambda: SimpleNamespace(models=[], row_of=lambda name: name))
+
+    events = await thread_runs.list_run_events(thread_id="t1", run_id="r1", request=FakeRequest(), event_types=event_types, task_id=None, limit=500, after_seq=None)
+
+    if role == "admin":
+        assert MASKED in repr(events) and events[0] == answer
+        return
+    assert MASKED not in repr(events) and "LLM request failed" not in repr(events)
+    assert events[0]["content"]["content"] == UNANSWERED and "error_detail" not in events[0]["content"]["additional_kwargs"]
+    if event_types is None:
+        assert events[1]["content"]["content"] == "Task failed."
+
+
 @pytest.mark.parametrize("raw, expected", [("message,,tool", ["message", "tool"]), (" , ", None), (",", None), ("", None)])
 @pytest.mark.anyio
 async def test_event_type_filter_drops_blank_entries(raw: str, expected) -> None:
