@@ -305,7 +305,8 @@ def test_run_wait_readers_return_materialized_final_values() -> None:
     assert [message["id"] for message in stateless_result["messages"]] == ["h1", "a1"]
 
 
-def test_run_wait_readers_preserve_terminal_error_without_checkpoint() -> None:
+@pytest.mark.parametrize("role", ["admin", "user"])
+def test_run_wait_readers_preserve_terminal_error_without_checkpoint(role: str) -> None:
     from app.gateway import services
     from app.gateway.routers import runs, thread_runs
 
@@ -326,7 +327,7 @@ def test_run_wait_readers_preserve_terminal_error_without_checkpoint() -> None:
         status=RunStatus.error,
         error="run failed before checkpoint",
     )
-    request = SimpleNamespace()
+    request = SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(system_role=role), auth_source="session"))
     body = thread_runs.RunCreateRequest(config={"configurable": {"thread_id": "thread-1"}})
 
     async def _scenario() -> tuple[dict, dict]:
@@ -359,12 +360,15 @@ def test_run_wait_readers_preserve_terminal_error_without_checkpoint() -> None:
         "error": "run failed before checkpoint",
         "__error__": {"error": "RunError", "message": "run failed before checkpoint"},
     }
+    if role != "admin":
+        expected = {"status": "error", "error": None, "__error__": {"error": "RunError", "message": "Run failed."}}
     assert thread_result == expected
     assert stateless_result == expected
 
 
 @pytest.mark.parametrize("route_name", ["thread", "stateless"])
-def test_run_wait_readers_preserve_terminal_error_when_accessor_builder_fails(route_name: str) -> None:
+@pytest.mark.parametrize("role", ["admin", "user"])
+def test_run_wait_readers_preserve_terminal_error_when_accessor_builder_fails(route_name: str, role: str) -> None:
     from app.gateway import services
     from app.gateway.routers import runs, thread_runs
 
@@ -375,7 +379,7 @@ def test_run_wait_readers_preserve_terminal_error_when_accessor_builder_fails(ro
         status=RunStatus.error,
         error="run failed before checkpoint",
     )
-    request = SimpleNamespace()
+    request = SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(system_role=role), auth_source="session"))
     body = thread_runs.RunCreateRequest(config={"configurable": {"thread_id": "thread-1"}})
 
     async def _scenario() -> dict:
@@ -411,6 +415,8 @@ def test_run_wait_readers_preserve_terminal_error_when_accessor_builder_fails(ro
         "error": "run failed before checkpoint",
         "__error__": {"error": "RunError", "message": "run failed before checkpoint"},
     }
+    if role != "admin":
+        expected = {"status": "error", "error": None, "__error__": {"error": "RunError", "message": "Run failed."}}
     assert result == expected
 
 
