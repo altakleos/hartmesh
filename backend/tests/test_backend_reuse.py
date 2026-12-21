@@ -22,6 +22,14 @@ def unit_shards():
     return [json.loads(text) for text in lists.groups()]
 
 
+def blocking_io_jobs():
+    """The strict I/O job numbers of a queue or main run, as the workflow lists them."""
+    workflow = yaml.load((WORKFLOWS / "backend-blocking-io-tests.yml").read_text(), Loader=yaml.BaseLoader)
+    matrix = workflow["jobs"]["blocking-io-shard"]["strategy"]["matrix"]["shard"]
+    lists = re.fullmatch(r"\$\{\{ fromJSON\(inputs\.shards == '28' && '(\[[0-9,]+\])' \|\| '(\[[0-9, ]+\])'\) \}\}", matrix)
+    return json.loads(lists.group(2))
+
+
 @pytest.fixture
 def reuse():
     spec = importlib.util.spec_from_file_location("backend_reuse", ROOT / "scripts/check_backend_reuse.py")
@@ -42,7 +50,7 @@ def evidence():
         "lint / lint-backend",
         "frontend-unit-tests / frontend-unit-tests",
         "backend-blocking-io-tests / backend-blocking-io",
-        *(f"backend-blocking-io-tests / backend-blocking-io ({n})" for n in range(1, 7)),
+        *(f"backend-blocking-io-tests / backend-blocking-io ({n})" for n in blocking_io_jobs()),
         "docker-acceptance / Managed storage hard limits (Linux Docker)",
         "docker-acceptance / Production Docker acceptance (postgres-redis)",
         "docker-acceptance / Production Docker acceptance (sqlite)",
@@ -234,6 +242,11 @@ def test_reuse_names_every_unit_shard_the_workflow_runs(reuse):
     reduced, shards = unit_shards()
     for listed, numbers in ((reuse.REPOSITORY, reduced), (reuse.BACKEND, shards)):
         assert listed["backend-unit-tests"] == ["default-install-collection", *(f"backend-unit-tests ({n})" for n in numbers)]
+
+
+def test_reuse_names_every_strict_io_job_the_workflow_runs(reuse):
+    # A count that differs makes main repeat every backend test after each merge.
+    assert reuse.BACKEND["backend-blocking-io-tests"] == ["backend-blocking-io", *(f"backend-blocking-io ({n})" for n in blocking_io_jobs())]
 
 
 def test_reuse_names_every_browser_job_the_workflow_runs(reuse):

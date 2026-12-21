@@ -334,9 +334,12 @@ def test_blocking_io_shards_cover_every_group_and_preserve_the_required_gate() -
 
     matrix = shard["strategy"]["matrix"]["shard"]
     assert "inputs.shards == '28'" in matrix
-    assert [json.loads(array) for array in re.findall(r"'(\[[^']+\])'", matrix)] == [list(range(1, 29)), list(range(1, 7))]
-    calls = [step["run"] for step in shard["steps"] if step.get("run", "").startswith("make test-blocking-io")]
-    assert calls == ["make test-blocking-io SPLITS=${{ strategy.job-total }} GROUP=${{ matrix.shard }}"]
+    assert [json.loads(array) for array in re.findall(r"'(\[[^']+\])'", matrix)] == [list(range(1, 29)), [1, 2]]
+    # Two jobs of three groups make the six groups; the comparison runs one per job.
+    assert shard["env"] == {"GROUPS_PER_JOB": "${{ inputs.shards == '28' && 1 || 3 }}"}
+    step = next(step for step in shard["steps"] if "make test-blocking-io" in step.get("run", ""))
+    assert step["env"]["JOB"] == "${{ matrix.shard }}" and step["env"]["JOBS"] == "${{ strategy.job-total }}"
+    assert "${{" not in step["run"]
     for group in range(1, 7):
         command = _dry_run_make_target("test-blocking-io", "SPLITS=6", f"GROUP={group}")
         assert "pytest tests/blocking_io" in command
@@ -356,6 +359,102 @@ def test_blocking_io_shards_cover_every_group_and_preserve_the_required_gate() -
     events = workflow.get("on", workflow.get(True))
     assert set(events) == {"workflow_call", "workflow_dispatch", "push"}
     assert events["workflow_dispatch"]["inputs"]["shards"]["options"] == ["6", "28"]
+
+
+def _run_blocking_io_step(tmp_path: Path, job: int, jobs: int, per_job: int | str, failing: set[int] = frozenset(), linger: dict[int, float] | None = None) -> tuple[subprocess.CompletedProcess[str], list[dict[str, str]]]:
+    """Run the workflow's group step with a `make` that records each call."""
+    workflow = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "backend-blocking-io-tests.yml").read_text(encoding="utf-8"))
+    step = next(step for step in workflow["jobs"]["blocking-io-shard"]["steps"] if "make test-blocking-io" in step.get("run", ""))
+    bin_dir, work, calls = tmp_path / "bin", tmp_path / "backend", tmp_path / "calls.jsonl"
+    bin_dir.mkdir(parents=True)
+    work.mkdir()
+    make = bin_dir / "make"
+    make.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, os, sys, time\n"
+        "args = dict(arg.split('=', 1) for arg in sys.argv[2:])\n"
+        "calls = os.environ['CALLS']\n"
+        "with open(calls, 'a') as out:\n"
+        "    out.write(json.dumps({'target': sys.argv[1], **args, 'report': os.environ['BLOCKING_IO_REPORT'], 'addopts': os.environ['PYTEST_ADDOPTS']}) + '\\n')\n"
+        "if args['GROUP'] in os.environ['FAILING'].split():\n"
+        "    # A failing group ends first, while the others still run.\n"
+        "    print('output of group', args['GROUP'])\n"
+        "    sys.exit(1)\n"
+        "# Every group of the job must have started before any ends.\n"
+        "deadline = time.monotonic() + 10\n"
+        "while len(open(calls).read().splitlines()) < int(os.environ['GROUPS_PER_JOB']) and time.monotonic() < deadline:\n"
+        "    time.sleep(0.05)\n"
+        "time.sleep(json.loads(os.environ['LINGER']).get(args['GROUP'], 0))\n"
+        "print('output of group', args['GROUP'], 'beside', len(open(calls).read().splitlines()))\n",
+        encoding="utf-8",
+    )
+    make.chmod(0o755)
+    env = {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "CALLS": str(calls),
+        "FAILING": " ".join(map(str, failing)),
+        "LINGER": json.dumps({str(group): seconds for group, seconds in (linger or {}).items()}),
+        "RUNNER_TEMP": "/runner-temp",
+        "PYTEST_ADDOPTS": step["env"]["PYTEST_ADDOPTS"],
+        "JOB": str(job),
+        "JOBS": str(jobs),
+        "GROUPS_PER_JOB": str(per_job),
+    }
+    result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]], cwd=work, env=env, capture_output=True, text=True, check=False)
+    recorded = [json.loads(line) for line in calls.read_text(encoding="utf-8").splitlines()] if calls.exists() else []
+    return result, sorted(recorded, key=lambda call: int(call["GROUP"]))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="The workflow step runs in bash on Linux runners")
+def test_blocking_io_jobs_run_every_group_once_each_in_its_own_process(tmp_path: Path) -> None:
+    seen = []
+    for job in (1, 2):
+        result, calls = _run_blocking_io_step(tmp_path / str(job), job, 2, 3)
+        assert result.returncode == 0, result.stdout + result.stderr
+        for call in calls:
+            group = call["GROUP"]
+            assert call["target"] == "test-blocking-io" and call["SPLITS"] == "6"
+            assert call["report"] == f"shard-{group}.json"
+            assert call["addopts"] == f"-p scripts.blocking_io_evidence --basetemp=/runner-temp/blocking-io-{group}"
+            # The group's process saw all three of its job's groups started.
+            assert f"::group::Group {group} of 6\noutput of group {group} beside 3\n::endgroup::" in result.stdout
+        seen.append([int(call["GROUP"]) for call in calls])
+    assert seen == [[1, 2, 3], [4, 5, 6]]
+    # The hosted comparison: job 17 of 28 runs group 17 alone.
+    result, calls = _run_blocking_io_step(tmp_path / "28", 17, 28, 1)
+    assert result.returncode == 0 and [(call["GROUP"], call["SPLITS"]) for call in calls] == [("17", "28")]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="The workflow step runs in bash on Linux runners")
+def test_a_failed_blocking_io_group_fails_its_job_after_every_group_has_run(tmp_path: Path) -> None:
+    # Group 5 fails at once, group 4 passes next and group 6 still runs then.
+    result, calls = _run_blocking_io_step(tmp_path, 2, 2, 3, failing={5}, linger={6: 1.5})
+    assert result.returncode != 0
+    assert [call["GROUP"] for call in calls] == ["4", "5", "6"]
+    for group in (4, 6):
+        assert f"::group::Group {group} of 6\noutput of group {group} beside 3\n::endgroup::" in result.stdout
+    assert "::group::Group 5 of 6\noutput of group 5\n::endgroup::" in result.stdout
+    assert "::error::Group 5 of 6 of the strict blocking IO tests failed" in result.stdout
+    assert "Group 5 of 6 failed. Its last lines:\noutput of group 5" in result.stdout
+    assert "Group 4 of 6 failed" not in result.stdout and "Group 6 of 6 failed" not in result.stdout
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="The workflow step runs in bash on Linux runners")
+def test_a_blocking_io_job_without_groups_fails(tmp_path: Path) -> None:
+    result, calls = _run_blocking_io_step(tmp_path, 1, 2, "")
+    assert result.returncode != 0 and not calls
+    assert "::error::Job 1 of 2 has no groups to run" in result.stdout
+
+
+def test_blocking_io_logs_are_uploaded_even_when_a_job_hangs_or_is_cancelled() -> None:
+    workflow = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "backend-blocking-io-tests.yml").read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["blocking-io-shard"]["steps"]
+    run = next(index for index, step in enumerate(steps) if "make test-blocking-io" in step.get("run", ""))
+    logs = steps[run + 1]
+    assert logs["if"] == "always()" and logs["uses"].startswith("actions/upload-artifact@")
+    assert logs["with"]["path"] == "backend/blocking-io-*.log" and logs["with"]["if-no-files-found"] == "ignore"
+    # Not a strict-io-shard-* name, which the gate merges as evidence.
+    assert logs["with"]["name"] == "strict-io-logs-${{ matrix.shard }}-${{ github.run_attempt }}"
 
 
 def test_windows_workflow_collects_all_five_policy_checks() -> None:

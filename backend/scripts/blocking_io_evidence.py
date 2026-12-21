@@ -49,28 +49,29 @@ def verify(directory, shards):
     return {"total": len(observed), "passed": len(observed) - skipped, "skipped": skipped, "sha256": hashlib.sha256(canonical).hexdigest()}
 
 
-def timing(jobs, shards):
+def timing(jobs, shards, count):
+    """Time a run's `count` strict I/O jobs, which together ran `shards` groups."""
     selected = [job for job in jobs if job["name"].startswith("backend-blocking-io (")]
-    expected = {f"backend-blocking-io ({n})" for n in range(1, shards + 1)}
+    expected = {f"backend-blocking-io ({n})" for n in range(1, count + 1)}
     names = {job["name"] for job in selected}
-    if names != expected or len(selected) != shards or any(job["conclusion"] != "success" for job in selected):
-        raise ValueError(f"expected {shards} successful shards")
+    if names != expected or len(selected) != count or any(job["conclusion"] != "success" for job in selected):
+        raise ValueError(f"expected {count} successful jobs running {shards} shards")
     created = [datetime.fromisoformat(job["created_at"]) for job in selected]
     started = [datetime.fromisoformat(job["started_at"]) for job in selected]
     completed = [datetime.fromisoformat(job["completed_at"]) for job in selected]
     queue = [(start - birth).total_seconds() for start, birth in zip(started, created, strict=True)]
     runtime = [(end - start).total_seconds() for end, start in zip(completed, started, strict=True)]
     elapsed = max(completed) - min(created)
-    return {"shards": shards, "max_queue_s": max(queue), "max_runtime_s": max(runtime), "runner_seconds": sum(runtime), "shard_wall_s": elapsed.total_seconds()}
+    return {"shards": shards, "jobs": count, "max_queue_s": max(queue), "max_runtime_s": max(runtime), "runner_seconds": sum(runtime), "shard_wall_s": elapsed.total_seconds()}
 
 
-def hosted_run(run_id, shards):
+def hosted_run(run_id, shards, count):
     path = f"repos/{{owner}}/{{repo}}/actions/runs/{run_id}"
     run = json.loads(subprocess.check_output(["gh", "api", path]))
     if run["path"] != ".github/workflows/backend-blocking-io-tests.yml" or run["event"] != "workflow_dispatch" or run["conclusion"] != "success" or run["run_attempt"] != 1:
         raise ValueError(f"{run_id}: use a successful first-attempt strict I/O workflow dispatch")
     pages = json.loads(subprocess.check_output(["gh", "api", "--paginate", "--slurp", f"{path}/attempts/1/jobs?per_page=100"]))
-    return run, timing([job for page in pages for job in page["jobs"]], shards)
+    return run, timing([job for page in pages for job in page["jobs"]], shards, count)
 
 
 def hosted_outcomes(run_id, attempt, shards):
@@ -103,8 +104,9 @@ def main():
             args.write_summary.write_text(json.dumps(outcomes) + "\n", encoding="utf-8")
         print(f"{outcomes['total']} distinct tests reported once across {args.shards} shards ({outcomes['passed']} passed, {outcomes['skipped']} skipped).")
         return
-    six, six_timing = hosted_run(args.six_run, 6)
-    baseline, baseline_timing = hosted_run(args.twenty_eight_run, 28)
+    # The six shards run three at once on each of two jobs; the 28 one per job.
+    six, six_timing = hosted_run(args.six_run, 6, 2)
+    baseline, baseline_timing = hosted_run(args.twenty_eight_run, 28, 28)
     if six["head_sha"] != baseline["head_sha"]:
         raise ValueError("workflow revisions differ")
     if not (six["updated_at"] <= baseline["created_at"] or baseline["updated_at"] <= six["created_at"]):
