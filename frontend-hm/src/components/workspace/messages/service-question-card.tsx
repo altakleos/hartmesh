@@ -32,6 +32,10 @@ const CLOSED = new Set<ServiceQuestionView["state"]>([
   "not_answered",
 ]);
 
+function unavailable(error: unknown) {
+  return error instanceof InstanceApiError && error.status < 500;
+}
+
 /**
  * A tool message identifies the question. The Gateway decides who can
  * read it and whether an answer is still needed.
@@ -70,8 +74,9 @@ export function ServiceQuestionCard({
     refetchOnWindowFocus: false,
     // Another participant's answer may arrive without a run on this page.
     refetchInterval: (query) =>
-      query.state.data?.state === "sending" ||
-      query.state.data?.state === "waiting"
+      !unavailable(query.state.error) &&
+      (query.state.data?.state === "sending" ||
+        query.state.data?.state === "waiting")
         ? 2000
         : false,
   });
@@ -84,6 +89,7 @@ export function ServiceQuestionCard({
   const [moreOpen, setMoreOpen] = useState(false);
   const lastChoice = useRef<HTMLButtonElement | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const retryFocused = useRef(false);
 
   const { refetch } = question;
   const wasBusy = useRef(busy);
@@ -93,9 +99,25 @@ export function ServiceQuestionCard({
   }, [busy, refetch]);
 
   const view = question.data;
+  useEffect(() => {
+    if (!view || !retryFocused.current) return;
+    retryFocused.current = false;
+    if (document.activeElement === document.body) {
+      heading.current?.focus({ preventScroll: true });
+    }
+  }, [view]);
+
   // The answering run ended and the question is open again: nothing was sent.
   useEffect(() => {
-    if (awaiting && !busy && !question.isFetching && view?.state === "open") {
+    if (view?.state === "sending") {
+      // A reload can land here without a local button press.
+      setAwaiting(true);
+    } else if (
+      awaiting &&
+      !busy &&
+      !question.isFetching &&
+      view?.state === "open"
+    ) {
       setAwaiting(false);
       setPressed(null);
       setFailed(true);
@@ -117,11 +139,29 @@ export function ServiceQuestionCard({
 
   // If refreshing fails offline, keep the question in place. A refusal
   // from the Gateway to show it always takes precedence over cached data.
-  if (
-    !view ||
-    (question.error instanceof InstanceApiError && question.error.status < 500)
-  )
-    return null;
+  if (unavailable(question.error)) return null;
+  if (!view) {
+    if (!question.isFetched) return null;
+    return (
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span role="status">{copy.question.loadFailed}</span>
+        <Button
+          type="button"
+          variant="outline"
+          aria-disabled={question.isFetching}
+          className="aria-disabled:cursor-wait"
+          onClick={(event) => {
+            if (question.isFetching) return;
+            retryFocused.current =
+              document.activeElement === event.currentTarget;
+            void refetch();
+          }}
+        >
+          {copy.retry}
+        </Button>
+      </div>
+    );
+  }
   const vendor = view.vendor;
   if (view.state === "waiting" && view.waiting_for) {
     return (

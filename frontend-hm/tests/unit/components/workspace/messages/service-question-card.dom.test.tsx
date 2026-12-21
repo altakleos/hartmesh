@@ -159,6 +159,41 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("ServiceQuestionCard", () => {
+  it("reads the question again on request after starting offline", async () => {
+    mock.question
+      .mockRejectedValueOnce(new TypeError("offline"))
+      .mockResolvedValue(open());
+    const { onAnswer } = mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await screen.findByText("Send this reply?");
+    expect(mock.question).toHaveBeenCalledTimes(2);
+    expect(onAnswer).not.toHaveBeenCalled();
+  });
+
+  it.each([403, 404])("offers no retry for a %s response", async (status) => {
+    mock.question.mockRejectedValue(
+      new InstanceApiError(status, "Unavailable"),
+    );
+    await act(async () => {
+      mount();
+    });
+    expect(mock.question).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).toBe("");
+  });
+
+  it("explains a failed submission even after reloading mid-send", async () => {
+    mock.question
+      .mockResolvedValueOnce(open({ state: "sending" }))
+      .mockResolvedValue(open());
+    const { onAnswer } = mount();
+    const choice = await screen.findByRole("button", { name: ONCE.label });
+    expect(choice.hasAttribute("disabled")).toBe(true);
+    const alert = await screen.findByRole("alert", {}, { timeout: 5000 });
+    expect(alert.textContent).toContain("Try again.");
+    expect(choice.hasAttribute("disabled")).toBe(false);
+    expect(onAnswer).not.toHaveBeenCalled();
+  }, 10_000);
+
   it("shows the vendor's question and its two choices", async () => {
     mock.question.mockResolvedValue(open());
     mount();

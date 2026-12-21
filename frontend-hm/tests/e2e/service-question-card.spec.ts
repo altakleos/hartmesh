@@ -188,6 +188,60 @@ test("a refused choice stays available to the keyboard @workspace-smoke", async 
   await expect(choice).toBeFocused();
 });
 
+test("after reload a reopened question reports the failure without resending @workspace-smoke", async ({
+  page,
+}) => {
+  const runs: unknown[] = [];
+  const card = await open(page, { runs });
+  let sending = true;
+  await page.route("**/service-questions/q1", (route) =>
+    route.fulfill({
+      json: sending ? { ...question, state: "sending" } : question,
+    }),
+  );
+  await page.reload();
+  const choice = card.getByRole("button", { name: "Do not send" });
+  await expect(choice).toBeDisabled();
+  sending = false;
+  await expect(card.getByRole("alert")).toContainText("Try again.");
+  await expect(choice).toBeEnabled();
+  expect(runs).toHaveLength(0);
+});
+
+test("retrying a status read returns keyboard focus to the card @workspace-smoke", async ({
+  page,
+}) => {
+  const runs: unknown[] = [];
+  const card = await open(page, { runs });
+  let offline = true;
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => (release = resolve));
+  let retrying = false;
+  await page.route("**/service-questions/q1", async (route) => {
+    if (retrying) await hold;
+    return offline
+      ? route.fulfill({ status: 503, json: {} })
+      : route.fulfill({ json: question });
+  });
+  await page.reload();
+  const retry = page.getByRole("button", { name: "Try again", exact: true });
+  await expect(retry).toBeVisible();
+  await retry.evaluate((button: HTMLElement) =>
+    button.focus({ preventScroll: true }),
+  );
+  retrying = true;
+  await page.keyboard.press("Enter");
+  await expect(retry).toBeDisabled();
+  await expect(retry).toBeFocused();
+  release();
+  await expect(retry).toBeEnabled();
+  await expect(retry).toBeFocused();
+  offline = false;
+  await page.keyboard.press("Enter");
+  await expect(card.getByRole("heading").first()).toBeFocused();
+  expect(runs).toHaveLength(0);
+});
+
 for (const width of [320, 360, 640, 768, 1280]) {
   for (const chinese of [false, true]) {
     test(`the ${chinese ? "Chinese" : "English"} card fits at ${width} px with text at 200 %`, async ({

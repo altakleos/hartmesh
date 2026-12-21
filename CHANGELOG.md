@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Service requests
+
+- Connected services can request confirmation in chat. Only the person who requested the action can answer. A chat also reports when a service blocks an action or omits results.
+- Reopening a conversation during submission now shows a retry message if confirmation fails. The link to manage approvals announces that it opens another tab.
+- MCP errors retain distinct JSON details alongside text. The diagnostic log records HTTP status on failed connections without printing the response body.
+
 ### Models
 
 - The Compose bundle offers current models in place of ones their companies shut down or renamed. `gpt-4` and `gpt-5-responses` go; `gpt-6.1-terra` (now the first row) and `gpt-6.2-sol` take their place. Also replaced: `gemini-2.5-pro` by `gemini-3.8-flash`, `kimi-k2.5` by `kimi-k3.1-pro`, `doubao-seed-1.8` by `doubao-seed-2.0-lite`, `glm-5.2-cp` by `glm-5.3-cp`, `mimo-v2.5-pro` by `mimo-v2.6-pro`, and `novita-deepseek-v3.2` by `novita-deepseek-v4.1-flash`. `atlascloud-qwen3-thinking` goes with no replacement. Where the bundle supplies the models, write the new names in custom agents and subagents that named an old one, and in roles where authorization is on. Until then, a conversation, a custom agent or a scheduled task that names one is answered by the default, and a subagent set to one uses its conversation's model. A model list or `HARTMESH_MODELS_FILE` keeps its own rows: change any row whose `model` is one of the shut-down models. The new OpenAI rows speak the Responses API, so a service reached through `OPENAI_BASE_URL` must answer `/responses`. See the Compose guide's "Bundled models replaced".

@@ -1,6 +1,12 @@
 "use client";
 import { BanIcon } from "lucide-react";
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useId,
+  useMemo,
+  type ReactNode,
+} from "react";
 
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useConnectionCopy, useConnections } from "@/core/connections/hooks";
@@ -46,6 +52,7 @@ export function ServiceBlockCards({
 }
 
 function BlockCard({ notice }: { notice: ServiceNotice }) {
+  const titleId = useId();
   const { copy, fmt, language } = useConnectionCopy();
   const admin = useViewerIsAdmin();
   const row = useConnections().data?.services.find(
@@ -62,9 +69,10 @@ function BlockCard({ notice }: { notice: ServiceNotice }) {
     <aside
       data-theme-part="card"
       data-service-notice="blocked"
-      className="my-2 space-y-2 rounded-lg border p-3 text-sm"
+      aria-labelledby={titleId}
+      className="my-2 space-y-2 rounded-lg border p-3 text-sm wrap-anywhere"
     >
-      <h4 className="flex items-center gap-3 font-medium">
+      <h4 id={titleId} className="flex items-center gap-3 font-medium">
         {row ? (
           <ServiceTile
             name={row.name}
@@ -74,7 +82,9 @@ function BlockCard({ notice }: { notice: ServiceNotice }) {
         ) : (
           <BanIcon className="size-4 shrink-0" aria-hidden="true" />
         )}
-        {fmt(copy.answers.blockedTitle, values)}
+        <span className="min-w-0">
+          {fmt(copy.answers.blockedTitle, values)}
+        </span>
       </h4>
       <p>{fmt(copy.answers.blockedBody, values)}</p>
       {last && <p>{last}</p>}
@@ -173,7 +183,9 @@ export function ApprovalsSentence({
         href={`https://${address}`}
         target="_blank"
         rel="noopener noreferrer"
-        className="underline underline-offset-2"
+        referrerPolicy="no-referrer"
+        aria-label={fmt(copy.setup.linkNewTab, { address })}
+        className="text-primary underline underline-offset-2"
       >
         {address}
       </a>
