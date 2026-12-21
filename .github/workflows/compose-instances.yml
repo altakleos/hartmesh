@@ -476,8 +476,8 @@ jobs:
               'storage-agent': pick(0, 1, 10, 11),
               'storage-seats': pick(0, 1, 5, 6, 7),
               'storage-files': pick(0, 1, 2, 3, 4, 8, 9),
-              'agents-work': pick(0, 1, *range(12, 18)),
-              'agents-control': pick(0, 1, 12, *range(18, 27)),
+              'agents-work': pick(0, 1, *range(12, 20)),
+              'agents-control': pick(0, 1, 12, *range(20, 27)),
           }
           expected = lanes[os.environ['LANE']]
           if len(sys.argv) == 1:
