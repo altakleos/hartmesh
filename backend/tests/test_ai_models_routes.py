@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 
 import pytest
+from _config_singleton_guard import restore_config_singletons  # noqa: F401 -- autouse fixture
 from fastapi.testclient import TestClient
 from test_company_model_keys import remote  # noqa: F401 - fixture
 from test_move_saved_keys import provider  # noqa: F401 - fixture

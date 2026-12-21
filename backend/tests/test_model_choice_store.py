@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 
 import pytest
 import yaml
+from _config_singleton_guard import restore_config_singletons  # noqa: F401 -- autouse fixture
 from alembic import command
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
