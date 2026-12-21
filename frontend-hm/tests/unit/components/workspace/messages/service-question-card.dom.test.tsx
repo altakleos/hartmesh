@@ -439,18 +439,29 @@ describe("ServiceQuestionCard", () => {
     expect(button("Allow this once").hasAttribute("disabled")).toBe(true);
   });
 
-  it("shows nothing to anybody else in the conversation", async () => {
-    mock.question.mockResolvedValue({
-      state: "waiting",
-      vendor: "Sample Suite",
-      waiting_for: "Ana",
-    });
-    const view = mount();
-    await waitFor(() => expect(mock.question).toHaveBeenCalled());
-    expect(screen.queryByText(/asks you first/)).toBeNull();
-    expect(screen.queryAllByRole("button")).toHaveLength(0);
-    void view;
-  });
+  for (const [locale, line] of [
+    ["en-US", "Waiting for Ana to answer Sample Suite's question."],
+    ["zh-CN", "正在等待 Ana 回答 Sample Suite 的问题。"],
+  ] as const) {
+    it(`shows only a waiting line to a second reader until answered in ${locale}`, async () => {
+      mock.question.mockResolvedValue({
+        state: "waiting",
+        vendor: "Sample Suite",
+        waiting_for: "Ana",
+      });
+      await act(async () => {
+        mount({ locale });
+      });
+      await screen.findByText(line, undefined, { timeout: 10_000 });
+      expect(screen.queryByText(/asks you first/)).toBeNull();
+      expect(screen.queryAllByRole("button")).toHaveLength(0);
+      expect(document.body.textContent).toBe(line);
+      mock.question.mockResolvedValue({ state: "ended" });
+      await waitFor(() => expect(document.body.textContent).toBe(""), {
+        timeout: 4000,
+      });
+    }, 20_000);
+  }
 
   it("tells a member of a company connection that only an administrator allows always", async () => {
     mock.question.mockResolvedValue(

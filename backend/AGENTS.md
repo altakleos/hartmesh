@@ -5,13 +5,12 @@ Use `config/identity_pack.py` before UI validation. Provider data is admin-only.
 ## Project Overview
 
 LangGraph agents use sandbox execution, persistent memory, delegation and extensible tools in isolated threads.
-
-Instance runtime and Work: [guide](packages/harness/deerflow/agent_instances/AGENTS.md).
-
-Service roles and ports: [root service topology](../AGENTS.md#service-topology).
+[Instance runtime and Work](packages/harness/deerflow/agent_instances/AGENTS.md).
+Only the sender can answer a service in a shared chat.
+[Service roles and ports](../AGENTS.md#service-topology).
 
 **Runtime**:
-- `make dev`, Docker dev, and production all run the agent runtime in Gateway via `RunManager` + `run_agent()` + `StreamBridge` (`packages/harness/deerflow/runtime/`). Nginx exposes that runtime at `/api/langgraph/*` and rewrites it to Gateway's native `/api/*` routers.
+- In `make dev`, Docker dev and production, Gateway runs `RunManager` + `run_agent()` + `StreamBridge` (`packages/harness/deerflow/runtime/`). Nginx rewrites `/api/langgraph/*` to Gateway's `/api/*` routers.
 - Managed resident startup, admission and shutdown: [registry rules](docs/RESIDENT_REGISTRY.md).
 - Gateway streams `write_file` and `str_replace` argument deltas in bounded batches for multi-mode `messages-tuple` consumers; single-mode message consumers retain the original per-chunk contract. Non-message frames flush pending batches, and `values` remains an optional complete-state snapshot rather than a prerequisite for batching.
 - `stream_subgraphs` preserves subgraph SSE namespaces (`values|<ns>`, LangGraph Platform style); bare `values` would overwrite the SDK thread view (#4399). Delegated subagents inherit the parent's checkpoint namespace. Root-only consumers (file-tool chunk batcher, subagent event persistence, LLM error-fallback detection) ignore namespaced frames. The web frontend uses root `task_*` events without subgraph streaming.

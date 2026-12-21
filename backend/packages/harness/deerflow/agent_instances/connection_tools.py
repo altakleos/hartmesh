@@ -346,12 +346,15 @@ class InstanceConnectionTool(BaseTool):
         except Exception as exc:
             from deerflow.mcp.discovery_errors import discovery_failure
             from deerflow.mcp.oauth import McpOAuthReauthorizationRequired
-            from deerflow.mcp.service_questions import ServiceAsksFirst
+            from deerflow.mcp.service_answers import ServiceBlocked
+            from deerflow.mcp.service_questions import ConnectionChangedError, ServiceAsksFirst, ServiceQuestionExpired
 
             if isinstance(exc, ServiceAsksFirst):
-                # A synth conversation cannot show a service's question yet: nothing was done.
+                await record("asked")
+                raise
+            if isinstance(exc, (ServiceQuestionExpired, ConnectionChangedError, ServiceBlocked)):
                 await record("refused", "not-available")
-                raise self._refusal("not-available") from None
+                raise
             if self.service_id:
                 from deerflow.mcp.service_connections import ServiceConnectionUnavailable
 
@@ -415,6 +418,8 @@ async def issue_connection_tools(execution):
                 owner_user_id=item.catalogue["owner_user_id"] if personal else None,
                 row_id=item.catalogue["connection_id"] if personal else None,
             )
+            if target := (remote.metadata or {}).get("service_question_target"):
+                wrapper.metadata = {"service_question_target": dict(target)}
             tools.append(tag_mcp_tool(wrapper, server_name=item.name, transport=item.server.type))
     return tools, names
 
