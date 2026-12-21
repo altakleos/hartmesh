@@ -216,23 +216,21 @@ def test_continue_reports_final_file_admission_result(site, monkeypatch, detail,
     assert result.json()["files"] == [{"path": "files/report.txt", "status": "not_copied", "reason": reason}]
 
 
-def test_a_continued_conversation_copies_no_stored_words_of_a_failed_call(site):
-    """A snapshot published before the person view froze a failed call as DeerFlow's unclassified
-    text, the provider's words after it. The copy holds the product's sentence; the human's words
-    and any other answer are copied as published."""
-    from deerflow.models.call_failures import UNANSWERED
-
-    stored = "LLM request failed: Error code: 401 - Incorrect API key provided: sk-proj-****abcd."
-    site.snapshot.messages = [SimpleNamespace(type="human", content="LLM request failed: what does this mean?"), SimpleNamespace(type="ai", content=stored), SimpleNamespace(type="ai", content="An answer")]
+def test_a_continued_conversation_copies_every_answer_as_published(site):
+    """A snapshot keeps an answer's text alone, without the mark a failed call's message carries, so an
+    answer that quotes DeerFlow's words for a failed call cannot be told from one it wrote. The copy is
+    written into the new conversation for good: every answer is copied as published."""
+    quoted = "LLM request failed: is what the log says. It means the model's key was refused; add a new key."
+    site.snapshot.messages = [SimpleNamespace(type="human", content="What does the log mean?"), SimpleNamespace(type="ai", content=quoted), SimpleNamespace(type="ai", content="An answer")]
 
     result = site.client.post("/api/shared-conversations/published/continue", json={"request_id": str(uuid4()), "answerer": {"kind": "assistant"}})
 
     assert result.status_code == 200, result.text
     conversation = result.json()["thread_id"]
     state = site.app.state.checkpointer.get_tuple({"configurable": {"thread_id": conversation}})
-    assert [message.content for message in state.checkpoint["channel_values"]["messages"]] == ["LLM request failed: what does this mean?", UNANSWERED, "An answer"]
+    assert [message.content for message in state.checkpoint["channel_values"]["messages"]] == ["What does the log mean?", quoted, "An answer"]
     rows = asyncio.run(site.app.state.run_event_store.list_messages(conversation, limit=10, user_id=None))
-    assert [row["content"]["content"] for row in rows] == ["LLM request failed: what does this mean?", UNANSWERED, "An answer"]
+    assert [row["content"]["content"] for row in rows] == ["What does the log mean?", quoted, "An answer"]
 
 
 def test_shared_history_requires_the_feed_read_permission(site, monkeypatch):

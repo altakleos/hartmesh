@@ -331,8 +331,9 @@ def person_view_of_run_events(events: Iterable[Any], app_config: Any) -> list[An
     text, which can quote the key) becomes ``did_not_answer``, the class the journal records for a
     failure it cannot read. One marked ``administrators_only`` (the call moved on to another of that
     model's keys) is left out: when that key answers, the reply is the model's own. A subagent's
-    ``subagent.end`` keeps its error as ``person_view_of_subagent_error`` reads it, and an answer's
-    ``subagent.step`` its text as ``without_unclassified_text`` reads it. A message event's message
+    ``subagent.end`` keeps its error as ``person_view_of_subagent_error`` reads it, and a
+    ``subagent.step`` that is DeerFlow's failed-call message (``_unclassified_step``) reads as the
+    product's sentence. A message event's message
     reads as ``person_view_of_messages`` gives it. Other events pass as they are.
     """
     names: dict[str, set[str]] = {}
@@ -351,9 +352,8 @@ def person_view_of_run_events(events: Iterable[Any], app_config: Any) -> list[An
             event = {**event, "content": person_view_of_messages(content)}
         if kind == "subagent.end" and isinstance(content, dict) and content.get("error") is not None:
             event = {**event, "content": {**content, "error": person_view_of_subagent_error(content["error"], content.get("status"))}}
-        if kind == "subagent.step" and isinstance(content, dict) and content.get("kind") == "ai":
-            # A step keeps its message's text without the mark a failed call's message carries.
-            event = {**event, "content": {**content, "text": without_unclassified_text(content.get("text"))}}
+        if kind == "subagent.step" and _unclassified_step(content):
+            event = {**event, "content": {**content, "text": UNANSWERED}}
         if isinstance(event, dict) and event.get("event_type") == "llm.error":
             content = event.get("content") if isinstance(event.get("content"), str) and event.get("content") in CLASSES else "did_not_answer"
             event = {**event, "content": content}
@@ -460,12 +460,21 @@ def _person_view_of_task_result(extra: dict) -> dict:
     return {"additional_kwargs": {**extra, SUBAGENT_ERROR_KEY: error}, "content": content}
 
 
-def without_unclassified_text(content: Any) -> Any:
-    """*content* with DeerFlow's unclassified form of a failure read as the product's sentence.
+def _unclassified_step(step: Any) -> bool:
+    """Whether a subagent's step is the message DeerFlow's handler wrote for a failed call it could not classify.
 
-    A shared snapshot keeps an answer's text alone, without the mark: continuing one reads its
-    answers by this, since the form begins with words only DeerFlow's handler wrote.
+    A step keeps its message's text without the mark. That message was an answer with no tool calls
+    whose sole content was "LLM request failed: " and the error's text on one line; an answer that
+    quotes those words in any other shape is the model's own.
     """
+    if not isinstance(step, dict) or step.get("kind") != "ai" or step.get("tool_calls") or step.get("truncated"):
+        return False
+    text = step.get("text")
+    return isinstance(text, str) and text.startswith(_UNCLASSIFIED_PREFIX) and len(text) > len(_UNCLASSIFIED_PREFIX) and "\n" not in text
+
+
+def without_unclassified_text(content: Any) -> Any:
+    """*content* of a message marked as a failed call's, DeerFlow's unclassified form read as the product's sentence."""
     if isinstance(content, str):
         return UNANSWERED if content.lstrip().startswith(_UNCLASSIFIED_PREFIX) else content
     if isinstance(content, list):

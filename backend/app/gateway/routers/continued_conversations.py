@@ -24,7 +24,6 @@ from app.gateway.services import build_checkpoint_state_mutation_accessor
 from deerflow.agent_instances import upgrade_move
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, ExecutionUnavailable, Refusal, ResidentFilesBusy, ResidentUnavailable
 from deerflow.config.app_config import AppConfig
-from deerflow.models.call_failures import without_unclassified_text
 from deerflow.runtime.goal import goal_thread_lock
 from deerflow.runtime.journal import build_shared_history_seed_events
 from deerflow.runtime.runs.manager import ConflictError
@@ -132,9 +131,7 @@ async def _seed(request: Request, thread_id: str, publication_id: str, snapshot:
     copied = []
     for index, row in enumerate(snapshot.messages):
         cls = {"human": HumanMessage, "ai": AIMessage}[row.type]
-        # An answer from a failed call in a snapshot published before the person view.
-        content = without_unclassified_text(row.content) if row.type == "ai" else row.content
-        copied.append(cls(content=content, id=_stable_id("shared-turn", thread_id, publication_id, index), additional_kwargs={SHARED_HISTORY_KEY: {"publication_id": publication_id}}))
+        copied.append(cls(content=row.content, id=_stable_id("shared-turn", thread_id, publication_id, index), additional_kwargs={SHARED_HISTORY_KEY: {"publication_id": publication_id}}))
     prior, ids, personal_turns = await _read_seed(request, thread_id)
     expected = [message.id for message in copied]
     if prior == publication_id and ids == expected:

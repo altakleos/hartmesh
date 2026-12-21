@@ -256,7 +256,7 @@ async def test_a_person_reads_a_subagents_failure_by_fixed_words(monkeypatch, ro
 
     words = "LLM request failed: Error code: 401 - Incorrect API key provided: sk-proj-stand-in-4417."
     failed = {"seq": 1, "event_type": "subagent.end", "category": "subagent", "content": {"task_id": "call-1", "status": "failed", "error": words}, "metadata": {"task_id": "call-1"}}
-    step = {"seq": 2, "event_type": "subagent.step", "category": "subagent", "content": {"task_id": "call-2", "message_index": 0, "kind": "ai", "text": words, "truncated": False}, "metadata": {"task_id": "call-2"}}
+    step = {"seq": 2, "event_type": "subagent.step", "category": "subagent", "content": {"task_id": "call-2", "message_index": 0, "kind": "ai", "text": words, "truncated": False, "tool_calls": []}, "metadata": {"task_id": "call-2"}}
     timed_out = {"seq": 3, "event_type": "subagent.end", "category": "subagent", "content": {"task_id": "call-3", "status": "timed_out", "error": "could not read /srv/example/settings.yaml"}, "metadata": {}}
     told = {"seq": 4, "event_type": "subagent.end", "category": "subagent", "content": {"task_id": "call-4", "status": "failed", "error": UNANSWERED}, "metadata": {}}
 
@@ -523,6 +523,24 @@ async def test_event_type_filter_entries_are_trimmed_before_reaching_the_store(r
     endpoint returned 200 with a truncated audit trail.
     """
     assert await _event_type_filter_reaches_store(raw) == ["message", "tool"]
+
+
+@pytest.mark.parametrize(
+    "text, tool_calls",
+    [
+        ("LLM request failed: is what the log says.\n\nIt means the key was refused; add a new key.", []),
+        ("LLM request failed: the log said so, so I will check the key.", [{"name": "read_file", "args": {"path": "log.txt"}}]),
+    ],
+    ids=["several-lines", "with-a-tool-call"],
+)
+def test_a_subagents_answer_that_quotes_the_failure_words_is_its_own(text, tool_calls):
+    """A step keeps no mark of a failed call. DeerFlow's failed call was the sole content of a message
+    with no tool calls, its error's text on one line; any other answer is the model's own."""
+    from deerflow.models.call_failures import person_view_of_run_events
+
+    step = {"event_type": "subagent.step", "category": "subagent", "content": {"task_id": "call-1", "message_index": 0, "kind": "ai", "text": text, "truncated": False, "tool_calls": tool_calls}}
+
+    assert person_view_of_run_events([step], None) == [step]
 
 
 @pytest.mark.anyio
