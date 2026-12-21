@@ -454,8 +454,8 @@ Key actions use the displayed version. Match model choices by company source
 and model ID. Keep replacements in component state until the stream ends or
 the administrator leaves. Never cache drafts in query data or history.
 AI model alerts use the admin summary. Scope dismissal to account and notice
-ID. Keep settings actions in live chat UI, outside persisted messages, shared
-views, exports and channel output.
+ID. Keep settings actions in live chat only. Load full model dictionaries
+only inside the dynamic settings section.
 
 PeoplePicker uses discovery mode for hints, keyboard and debounce.
 Scope directory reads to the active account and its permissions.

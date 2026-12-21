@@ -18,6 +18,7 @@ import { ServiceTile } from "../../connections/parts";
 import { LowRow } from "../low-row";
 import { closeSettingsLayers } from "../settings-dialog-store";
 
+import { modelSettingsCopy } from "./copy";
 import type { ScreenProps } from "./first-screen";
 import { KeyScreen } from "./key-screen";
 import { openAIModelsLayer } from "./layer";
@@ -29,7 +30,7 @@ export interface Selection {
 
 export function useKeyCopy() {
   const { t, locale } = useI18n();
-  const copy = t.aiModels.company;
+  const copy = modelSettingsCopy(locale).company;
   const { providerName } = useBranding();
   return {
     copy,
