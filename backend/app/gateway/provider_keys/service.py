@@ -147,6 +147,25 @@ class _Reading:
         return f"_Reading(unreadable={self.unreadable}, under_previous={self.under_previous})"
 
 
+# What these routes say when the guard refuses: what is so, since they have no way to confirm the last model goes.
+_KEEPS_DEFAULT = {
+    "default": "this key is the only one the default model answers through, so it stays while that model is the default",
+    "last_model": "this key is the only one any switched-on model answers through, so it stays here",
+}
+
+
+async def _keep_default(db: Any, config: Any, before: Iterable[Any], after: Iterable[Any], catalog: Mapping[str, Any], key_ids: Iterable[str]) -> None:
+    """``model_choices.keep_default`` for these routes: never the last model, and its refusal as theirs."""
+    from app.gateway.provider_keys import model_choices
+
+    try:
+        await model_choices.keep_default(db, config, before, after, catalog)
+    except company.Conflict as exc:
+        code = str(exc)
+        logger.warning("provider keys: a change of company key %s refused (%s)", ", ".join(key_ids) or "none", code)
+        raise ProviderKeysRefused(code, _KEEPS_DEFAULT[code], status=409) from None
+
+
 def _default_reload() -> None:
     from deerflow.config.app_config import reload_app_config
 
@@ -666,6 +685,8 @@ class ProviderKeyService:
             async with self._company.begin() as db:
                 await company._lock(db)
                 rows = list(await db.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence)))
+                held_before = company._held(rows, wrapper, catalog, warn=False)
+                touched = [row.id for row in rows if row.setting == variable]
                 before = {row.id: company._value(row, wrapper) for row in rows}
 
                 async def left(row) -> None:
@@ -716,6 +737,7 @@ class ProviderKeyService:
                     db.add(row)
                     db.add(CompanyModelEvent(key_id=row.id, action=action, actor_id=actor_id, actor=actor, occurred_at=now, setting=variable))
                 held, version = await self._to_hold(db, wrapper, catalog)
+                await _keep_default(db, config, held_before, held, catalog, touched)
                 ended, states, notes = await key_states.end_for_company_keys(db, before, held, catalog, config)
             # The states first, as in ``company.change``.
             key_states.settle_company_change(ended, states, notes)
@@ -739,6 +761,7 @@ class ProviderKeyService:
             catalog = await asyncio.to_thread(company._providers, config)
             async with self._company.begin() as db:
                 await company._lock(db)
+                held_before = company._held(await db.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence)), wrapper, catalog, warn=False)
                 rows = list(await db.scalars(select(CompanyModelKey).where(CompanyModelKey.setting == provider.variable)))
                 before = {row.id: company._value(row, wrapper) for row in rows}
                 now = datetime.now(UTC)
@@ -752,6 +775,7 @@ class ProviderKeyService:
                         await db.delete(row)
                     db.add(CompanyModelEvent(key_id=row.id, action="removed", actor_id=actor_id, actor=actor, occurred_at=now, setting=provider.variable))
                 held, version = await self._to_hold(db, wrapper, catalog)
+                await _keep_default(db, config, held_before, held, catalog, [row.id for row in rows])
                 ended, states, notes = await key_states.end_for_company_keys(db, before, held, catalog, config)
             key_states.settle_company_change(ended, states, notes)
             if rows and wrapper is not None:

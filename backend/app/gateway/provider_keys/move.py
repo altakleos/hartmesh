@@ -64,11 +64,13 @@ from app.gateway.provider_keys.cipher import PREVIOUS_WRAPPING_KEY_ENV, WRAPPING
 from app.gateway.provider_keys.company import Actor, binding, load, read_key, rewrap
 from app.gateway.provider_keys.discovery import ProbeError, address
 from app.gateway.provider_keys.key_states import load_states
+from app.gateway.provider_keys.model_choices import convert_moved_marks, load_choices
 from app.gateway.provider_keys.profile import ProfileRenderer
 from app.gateway.provider_keys.service import CONFIG_PATH_ENV, ProviderKeyService, setting_rows
 from deerflow.config import company_keys
 from deerflow.config.key_states import held_states
 from deerflow.config.managed_models import ManagedModelStore
+from deerflow.config.model_choices import held_choices
 from deerflow.config.saved_model_kinds import ADDRESS
 from deerflow.persistence.company_models import CompanyModelEvent, CompanyModelKey, CompanyMovedModel
 from deerflow.persistence.provider_keys import ProviderKeyEventRow, ProviderKeyRepository, ProviderKeyRow
@@ -666,13 +668,15 @@ async def start_key_stores(sessions, config, *, environ: MutableMapping[str, str
     *config* is the configuration the Gateway started with. Returns the service
     behind "Provider keys" (None where the deployment has no catalog), started,
     and whether the configuration must be read again: a key it stores was
-    applied, or the holder has company keys or moved saved models that
-    *config* was read without.
+    applied, or the holder has company keys, moved saved models, states or
+    administrators' choices that *config* was read without.
     """
     environ = os.environ if environ is None else environ
     await rewrap(sessions)
     await reopen_moved_keys(sessions, environ=environ)
     await move_saved_keys(sessions, config, environ=environ)
+    # Before the keys are read: a mark taken off leaves no company event, so nothing after would read them again.
+    await convert_moved_marks(sessions, config)
     await load(sessions, config)
     # Each model provider's key is the company's from here, unless the move
     # left it behind; the service decides that per key.
@@ -680,4 +684,8 @@ async def start_key_stores(sessions, config, *, environ: MutableMapping[str, str
     applied = service is not None and await service.start()
     # The states last: a provider's key is read from the environment as the service left it.
     await load_states(sessions, config, environ=environ)
-    return service, applied or bool(company_keys.held().keys) or bool(company_keys.moved()) or bool(held_states().by_subject)
+    # The choices once every key is held: the default kept at the upgrade is the one in force with them.
+    await load_choices(sessions, config)
+    choices = held_choices()
+    chosen = bool(choices.off()) or (choices.default is not None and choices.default.name != config.default_row())
+    return service, applied or bool(company_keys.held().keys) or bool(company_keys.moved()) or bool(held_states().by_subject) or chosen

@@ -205,20 +205,66 @@ def _company_report(profile, pack):
 # What a state is called where an operator reads it.
 STATE_WORDS = {"at_limit": "at its limit", "refused": "refused", "not_answering": "not answering", "gone": "no longer offered"}
 NO_ANSWER = "no model can answer"
+NONE_ON = "every model is off: people's messages have no model to go to"
+# A state or note of a key that only rows switched off are asked through.
+NOT_IN_USE = "; not in use: every model it serves is switched off"
+# Where the default in force comes from (``model_choices.DefaultSource``).
+DEFAULT_WORDS = {"administrator": "chosen by {by} on {day}", "lists": "named by the model lists", "upgrade": "kept from the upgrade on {day}", "first": "the first model switched on"}
+
+
+def _day(moment):
+    return (moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)).date().isoformat()
+
+
+def _stored_choices(session):
+    """The stored choices and the latest of them; nothing before this release's first start made the tables."""
+    from app.gateway.provider_keys.model_choices import latest_now, read_now
+    from deerflow.config.model_choices import NO_CHOICES
+    from deerflow.persistence.model_choices import ModelChoiceEvent, ModelDefaultChoice, ModelRowSwitch
+
+    tables = inspect(session.connection())
+    if not all(tables.has_table(table.__tablename__) for table in (ModelRowSwitch, ModelDefaultChoice, ModelChoiceEvent)):
+        return NO_CHOICES, []
+    return read_now(session), latest_now(session)
+
+
+def _choices_lines(merged, events):
+    """The ``choices`` lines: the default in force and where it comes from, each row on or off, the latest choices."""
+    from app.gateway.provider_keys.model_choices import MOVED_BY
+
+    facts = merged.default_facts()
+    if facts is None:
+        lines = [NONE_ON]
+    else:
+        words = DEFAULT_WORDS[facts.source].format(by=facts.by or "nobody", day=_day(facts.at) if facts.at else "")
+        lines = [f"default in force: {facts.name}, {words}"]
+    for info in merged.row_infos():
+        if info.off is None:
+            lines.append(f"{info.name}: on")
+        elif info.off.by_id == MOVED_BY:
+            lines.append(f"{info.name}: off, as it was in the earlier release it moved from ({_day(info.off.at)})")
+        else:
+            lines.append(f"{info.name}: off, switched off by {info.off.by} on {_day(info.off.at)}")
+    latest = [f"{_day(event.at)} {event.action}" + (f" {event.name}" if event.name else "") + f" by {event.actor or event.actor_id}" for event in events]
+    return lines, latest
 
 
 def _states_report(running, policy):
-    """The ``states`` lines (who, which kind, since when) and the ``failing`` reasons.
+    """The ``states`` lines (who, which kind, since when), the ``failing`` reasons, and the ``choices`` lines with the latest choices.
 
     A setting's own key used up or turned away is a reason; so is a list in
     which no row is able to answer for any cause, found by merging the rows
-    the Gateway runs with the stored company keys and states.
+    the Gateway runs with the stored company keys, states and choices. An
+    empty ``rows()`` gets its own first line, whatever emptied it. A state or
+    note of a key that only rows switched off are asked through is said to be
+    not in use, and is no reason.
     """
     from app.connections.cli import _load_service
     from app.gateway.provider_keys.key_states import COMPANY, NOTE_WORDS, read_notes, read_states
     from deerflow.config.app_config import AppConfig
     from deerflow.config.company_keys import Held, merge
     from deerflow.config.key_states import NO_STATES
+    from deerflow.config.model_choices import NO_CHOICES
     from deerflow.persistence.model_key_states import ModelKeyNote, ModelKeyState
 
     providers = load_providers((running.get("product_pack") or {}).get("path")).providers
@@ -237,8 +283,34 @@ def _states_report(running, policy):
             moved = set()
             if tables.has_table(CompanyMovedModel.__tablename__):
                 moved = {tuple(record) for record in session.execute(select(CompanyMovedModel.name, CompanyMovedModel.revision))}
+            choices, events = _stored_choices(session)
     finally:
         service.close()
+
+    merged = error = None
+    serves = {}
+    try:
+        config = AppConfig.model_validate(
+            {
+                "models": running.get("models") or [],
+                "model_policy": policy,
+                "product_pack": running.get("product_pack"),
+                "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"},
+            }
+        )
+        merged = merge(config, Held(tuple(keys), providers, -1), states, choices)
+        if choices.off():
+            # Which rows each key and model is asked for, the switches aside.
+            every = merge(config, Held(tuple(keys), providers, -1), states, NO_CHOICES)
+            for model in every.models:
+                for subject in ((every.key_ref_of(model.name), None), (every.key_ref_of(model.name), every.model_id_of(model.name))):
+                    serves.setdefault(subject, set()).add(every.row_of(model.name))
+    except Exception as exc:  # noqa: BLE001 - the states are still reported; the type alone, as text could quote a key
+        error = exc
+
+    def unused(subject):
+        reached = serves.get(subject)
+        return bool(reached) and reached <= choices.off()
 
     lines, failing = [], []
     for state in states.by_subject.values():
@@ -256,8 +328,9 @@ def _states_report(running, policy):
                 line += f"; written while {WRAPPING_KEY_ENV} was not set, so it does not survive a Gateway restart"
             else:
                 line += "; its key could not be read when it was written, so it does not survive a Gateway restart"
-        lines.append(line)
-        if state.key.kind == "provider" and state.model is None:
+        idle = unused(state.subject)
+        lines.append(line + (NOT_IN_USE if idle else ""))
+        if state.key.kind == "provider" and state.model is None and not idle:
             failing.append(f"{who} is {STATE_WORDS[state.kind]}")
     for note in notes:
         # Notes set nothing aside; they give the operator what a new sign would be written from.
@@ -270,35 +343,27 @@ def _states_report(running, policy):
             who = note.key_ref
         found = f"HTTP {note.status if note.status is not None else 'none'}, code {note.code or 'none'}"
         began = note.began_at if note.began_at.tzinfo is not None else note.began_at.replace(tzinfo=UTC)
-        lines.append(f"{who} at {note.provider or 'an unknown model provider'}: {NOTE_WORDS} since {began.isoformat()} ({found})")
-        if note.key_kind == "provider":
+        idle = unused((KeyRef(note.key_kind, note.key_ref), None))
+        lines.append(f"{who} at {note.provider or 'an unknown model provider'}: {NOTE_WORDS} since {began.isoformat()} ({found})" + (NOT_IN_USE if idle else ""))
+        if note.key_kind == "provider" and not idle:
             failing.append(f"{who} {NOTE_WORDS} ({found})")
 
-    try:
-        config = AppConfig.model_validate(
-            {
-                "models": running.get("models") or [],
-                "model_policy": policy,
-                "product_pack": running.get("product_pack"),
-                "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"},
-            }
-        )
-        merged = merge(config, Held(tuple(keys), providers, -1), states)
-        answering = any(merged.answers(row.name) for row in merged.rows())
-    except Exception as exc:  # noqa: BLE001 - the states above are still reported; the type alone, as text could quote a key
-        failing.append(f"the models could not be checked ({type(exc).__name__})")
-        return lines, failing
+    if merged is None:
+        failing.append(f"the models could not be checked ({type(error).__name__})")
+        return lines, failing, {"choices": [], "choice_events": []}
+    chosen, latest = _choices_lines(merged, events)
+    answering = any(merged.answers(row.name) for row in merged.rows())
     if not answering:
         # A saved model a previous release kept in its file, not moved yet, answers with its own key.
         names = {row.name for row in merged.rows()}
         try:
-            kept = [model for model in ManagedModelStore().list() if model.enabled and model.name not in names and (model.name, model.revision) not in moved]
+            kept = [model for model in ManagedModelStore().list() if model.enabled and model.name not in names and model.name not in choices.off() and (model.name, model.revision) not in moved]
         except ValueError:
             kept = []
         answering = any(states.by_subject.get((KeyRef("provider", f"{ROW_REF}{model.name}"), None)) is None for model in kept)
     if not answering:
         failing.append(NO_ANSWER)
-    return lines, failing
+    return lines, failing, {"choices": chosen, "choice_events": latest}
 
 
 def _company_key_id(setting, provider_id, wrapper):
@@ -472,8 +537,43 @@ def inspect_models(options):
             candidate = profile.render(env)
         except RenderRefused as exc:
             raise CommandFault(str(exc)) from None
-        report["candidate"] = describe(yaml.safe_load(candidate)["model_policy"], carried)
+        candidate = yaml.safe_load(candidate)
+        report["candidate"] = describe(candidate["model_policy"], carried)
+        report["warnings"] = _candidate_warnings(running, candidate)
     if not options.check:
         report["company_keys"] = _company_report(profile, (running.get("product_pack") or {}).get("path"))
-        report["states"], report["failing"] = _states_report(running, policy)
+        report["states"], report["failing"], chosen = _states_report(running, policy)
+        report.update(chosen)
     return report
+
+
+def _candidate_warnings(running, candidate):
+    """What the stored choices would meet under a candidate file: every row off, or the chosen default left out.
+
+    The candidate's rows are merged with the stored company keys and
+    switches, as the Gateway would merge them after the file is installed.
+    """
+    from app.connections.cli import _load_service
+    from deerflow.config.app_config import AppConfig
+    from deerflow.config.company_keys import Held, merge
+    from deerflow.config.key_states import NO_STATES
+
+    policy = candidate["model_policy"]
+    providers = load_providers((running.get("product_pack") or {}).get("path")).providers
+    service = _load_service()
+    try:
+        with service.store.transaction() as session:
+            choices, _ = _stored_choices(session)
+            rows = list(session.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence))) if inspect(session.connection()).has_table(CompanyModelKey.__tablename__) else []
+            keys = company._held(rows, company.cipher(), providers, warn=False) if _company_keys_allowed(policy) else []
+    finally:
+        service.close()
+    config = AppConfig.model_validate({"models": candidate.get("models") or [], "model_policy": policy, "product_pack": running.get("product_pack"), "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
+    merged = merge(config, Held(tuple(keys), providers, -1), NO_STATES, choices)
+    warnings = []
+    if not merged.rows():
+        warnings.append("with this file and today's switches, every model would be off")
+    chosen = choices.default
+    if chosen is not None and not chosen.kept and chosen.name not in {info.name for info in merged.row_infos()}:
+        warnings.append(f"this file leaves out {chosen.name}, the default {chosen.by} chose; another model would be the default")
+    return warnings

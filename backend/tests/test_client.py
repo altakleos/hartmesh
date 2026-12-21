@@ -2297,9 +2297,37 @@ class TestEnsureAgent:
 
         assert mock_create_agent.call_count == 2
 
+    def test_recreates_agent_when_held_choices_change(self, client):
+        """A row switched off or a new default changes which entries a name calls: a new graph."""
+        from datetime import UTC, datetime
+
+        from deerflow.config import model_choices
+
+        config = client._get_runnable_config("t1")
+        at = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+
+        with (
+            patch("deerflow.client.create_chat_model"),
+            patch("deerflow.client.create_agent", side_effect=[MagicMock(), MagicMock()]) as mock_create_agent,
+            patch("deerflow.client.build_middlewares", return_value=[]),
+            patch("deerflow.client.apply_prompt_template", return_value="prompt"),
+            patch("deerflow.client.get_enabled_skills_for_config", return_value=[]),
+            patch.object(client, "_get_tools", return_value=[]),
+            patch("deerflow.runtime.checkpointer.get_checkpointer", return_value=None),
+        ):
+            client._ensure_agent(config)
+            client._ensure_agent(config)
+            assert mock_create_agent.call_count == 1
+
+            chosen = model_choices.Choices({}, model_choices.DefaultChoice("other-model", False, "a", "admin", at), 1)
+            assert model_choices.hold_choices(chosen, version=1)
+            client._ensure_agent(config)
+
+        assert mock_create_agent.call_count == 2
+
     def test_reuses_agent_same_config(self, client):
         """_ensure_agent does not recreate if config key unchanged."""
-        from deerflow.config import company_keys, key_states
+        from deerflow.config import company_keys, key_states, model_choices
         from deerflow.runtime.user_context import get_effective_user_id
 
         mock_agent = MagicMock()
@@ -2324,6 +2352,7 @@ class TestEnsureAgent:
             False,
             company_keys.held(),
             key_states.held_states(),
+            model_choices.held_choices(),
         )
 
         client._agent_cache = _CachedAgent(key, mock_agent, None)

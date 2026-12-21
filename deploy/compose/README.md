@@ -5672,6 +5672,44 @@ typed-in address use only the HTTP clients that refuse private addresses.
 Removing a key applies to the next message; a run under way finishes with
 the key it started with.
 
+### Switching models off and choosing the default
+
+Two session-only administrator routes take a model out of the list or put
+it back (`/api/ai-models/switch`, body `{"name": ..., "on": false}`), and
+pick the default model (`/api/ai-models/default`, body
+`{"name": ..., "from": ...}`). `from` is optional: the default as displayed
+when the administrator acted; if another administrator has changed it
+since, the request is refused. Changes take effect from the next message,
+need no restart, and record the administrator and the time. Taking a model
+out keeps its keys, and adding another company key for it later leaves it
+out.
+Switches follow the name a model has in the list. When a key saved under
+**Provider keys** joins or leaves a company key, their shared models take
+the setting's names (or get their own back), so a model taken out comes back
+under its new name until an administrator takes it out again.
+
+The default model, in order of precedence: one an administrator
+picked, while it is in the list; the default the model lists name; after
+an upgrade, the one that was the default at this release's first start;
+the first model in the list. Neither the default nor the only model left
+can be taken out. Removing a company key, or unticking its models, is
+refused while it is the only way to the default and other models that
+are on now stay on: make another model the default first. When it would
+leave every model off, the company keys page must confirm it, and
+"Provider keys" refuses it.
+
+A saved model an earlier release left disabled moves as a model taken out
+of the list, unless the model lists name it; `cn models` credits that to the
+move. `cn models` prints every model as on or off, names the default and its
+source, and shows the ten most recent choices; when every model is off it
+says so and exits 1. `cn models --check FILE` warns when the file, with
+today's switches, would leave every model off, or drops the default an
+administrator picked.
+
+The migration that removes these choices refuses to run while any model is
+out of the list or the record holds an administrator's act. To roll back,
+put the models back and restore the pre-upgrade backup.
+
 ### Keys and models an earlier release saved
 
 **Take a backup of the data disk before the upgrade, and keep it.** At its

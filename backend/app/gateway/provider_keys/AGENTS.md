@@ -32,6 +32,41 @@ Revision `0068_company_model_keys` adds empty company key, audit and rate
 limit tables after the batch retry generation. Downgrade refuses to discard
 keys or audit records. Restore a pre-upgrade backup in that case.
 
+## Model choices (`model_choices.py`)
+
+Rows switched off and the chosen default live in `model_row_switches`,
+`model_default_choice` (one row) and `model_choice_events` (revision
+`0072_model_choices`; its downgrade refuses while a row is off or a record not
+written by the Gateway itself exists). `switch` and `choose_default` take
+`company._lock`, so they serialise with every key change, write the row and its
+event, then hold and warm. An act that would change nothing writes nothing: the
+same administrator gets the facts back, anyone else `changed` with them.
+Refusals are `Conflict` codes: `absent`, `off`, `default` (switching off the
+default), `only_model`, `changed`. Routes: `routers/ai_models.py`
+(`PUT /api/ai-models/switch`, `PUT /api/ai-models/default`).
+
+`keep_default` runs on every company key change, from `company.change`,
+`_remove_company` and `_put_company`. It previews the change with the stored
+choices; when the default in force would not be offered afterwards, it
+refuses `default` if a row that is on now is still on afterwards, and
+`last_model` if `rows()` would be empty. A change whose remaining rows are
+all new names (a setting joining or leaving a key renames the rows it serves)
+goes on: nothing could have been chosen before it. Switches are kept by row
+name, so such a rename offers a row switched off again under its new name.
+`last_model` can be acknowledged from `routers/company_model_keys.py` alone
+(DELETE `?last_model=1`, PUT models `"last_model": true`); "Provider keys"
+answers 409 with its own message and logs the key id. An acknowledged change
+logs a warning naming the administrator.
+
+At start, `convert_moved_marks` (before `company.load`, needs the wrapping
+secret) turns an earlier release's `off` mark on a moved saved model the lists
+do not name into a row switched off by `gateway-move`. `load_choices` (after
+the states) holds the choices and, once (`upgraded` event), keeps the default in
+force when the lists name none; a kept default is released as soon as they name
+one. That default comes from the configuration the start was handed, merged
+with what is held, never from the file read again: after the move the file would
+put a moved model after its own, and a Gateway may have been handed no file. `describe()` now carries the key row's `version` column.
+
 ## Moving saved keys and models (`move.py`)
 
 `start_key_stores` runs at start, before the config is used:

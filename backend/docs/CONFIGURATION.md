@@ -658,6 +658,22 @@ and its calls go on failing. Without the wrapping secret no company key is read 
 at a typed-in address, or one away from its provider's own address, use only
 the HTTP clients that refuse private addresses.
 
+#### Models switched off and the default model
+
+The routes under `/api/ai-models` (`PUT /switch`, `PUT /default`) let an
+administrator turn a model off and pick the default model; the Gateway's
+database keeps both, and they apply from the next message. A model switched
+off is out of the list, of every stand-in line and of the default, whichever
+key would serve it. Whichever model comes first is the default in force. In
+order of precedence: a model an administrator picked, while it is on; the
+`default` the model lists name; the default kept at the upgrade; the first
+model on.
+A company key change that would take the default away is refused with
+`409 default` while other models stay on, and with `409 last_model` when it
+would leave none; the company keys routes accept the latter with
+`last_model`. With no model on, a message has no model to go to and
+`cn models` exits 1.
+
 #### Keys and models saved by an earlier release
 
 **Take a backup of the data disk before upgrading, and keep it.** At start,

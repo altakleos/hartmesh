@@ -327,6 +327,8 @@ def test_states_stay_on_a_company_key_no_secret_opens(install, at):  # noqa: F81
 
 
 def test_a_key_set_again_under_provider_keys_ends_the_states_of_the_value_it_replaces(install, at):  # noqa: F811
+    # Another model stays on, and is the default, so Provider keys may remove this one.
+    seeded(install, MOONSHOT_API_KEY=SEED)
     install.start()
     asyncio.run(install.service.put("deepseek", SAVED, **ADMIN))
     (row,) = [row for row in install.company() if row.setting == "DEEPSEEK_API_KEY"]
@@ -370,7 +372,8 @@ def test_a_company_key_removed_after_the_failed_call_gets_no_state(install, at):
     install.start()
     one = add_company_key()
     called = get_app_config()
-    asyncio.run(company.change(get_session_factory(), company_row(install, one), ACTOR, "removed"))
+    # The only key goes, and with it the last model: the administrator said they know.
+    asyncio.run(company.change(get_session_factory(), company_row(install, one), ACTOR, "removed", last_model=True))
 
     assert begin_from(called, KeyRef("company", one)) is None
     assert stored(install, ModelKeyState) == [] and stored(install, ModelKeyStateEvent) == []
