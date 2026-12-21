@@ -120,7 +120,8 @@ def test_mutations_and_replacement(admin, remote, monkeypatch):
     changed = admin.put(url, json={"key": KEY})
     assert changed.json()["results"] == [{"id": "gpt-4.1", "ok": True}]
     first, second = admin.get(ROOT).json()["keys"]
-    assert second == b and first == dict(a, first=True, last_four="1234", models=["gpt-4.1"])
+    assert second == b and first == dict(a, first=True, last_four="1234", models=["gpt-4.1"], version=first["version"])
+    assert first["version"] > a["version"]
     assert admin.delete(url).status_code == 200
     assert admin.get(ROOT).json()["keys"] == [b]
 

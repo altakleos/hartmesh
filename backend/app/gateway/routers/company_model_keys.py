@@ -19,8 +19,8 @@ from deerflow.persistence.engine import get_session_factory
 
 TEST_WINDOW = 90
 PREFIX = "/api/company-model-keys"
-# Every route whose answers are kept out of caches: these and "Check again" (``model_states``).
-PRIVATE_PREFIXES = (PREFIX, "/api/model-states")
+# Every route whose answers are kept out of caches: these, "Check again" (``model_states``) and the choices of models (``ai_models``).
+PRIVATE_PREFIXES = (PREFIX, "/api/model-states", "/api/ai-models")
 ERRORS = {
     **MESSAGES,
     "invalid": "Check the key and model selection.",
@@ -32,6 +32,9 @@ ERRORS = {
     "changed": "This key has changed. Refresh and try again.",
     "busy": "Too many checks. Try again in a minute.",
     "unavailable": "The key store is unavailable.",
+    # A change that would take the default model away (``model_choices.keep_default``).
+    "default": "The default model answers only through this. Make another model the default first.",
+    "last_model": "After this every model would be off, so it needs your confirmation.",
 }
 
 
@@ -165,7 +168,12 @@ def _choices(dest, ids):
     provider = dest.provider
     known = {m.id: m for m in provider.models} if provider else {}
     # What the provider offers is the lists' rows, before any company key is merged in.
-    active = {canonical(dest.catalog, getattr(m, "model_provider", None), m.model) for m in get_app_config().listed_models()}
+    config = get_app_config()
+    active = {canonical(dest.catalog, getattr(m, "model_provider", None), m.model) for m in config.listed_models()}
+    # Off only when each row with that identity is off.
+    rows: dict[object, list[bool]] = {}
+    for info in config.row_infos():
+        rows.setdefault(canonical(dest.catalog, info.model_provider, info.model_id), []).append(info.off is not None)
     result = []
     targets = {p.id: {m.id: m for m in p.models} for p in dest.catalog.values()}
     for name in ids:
@@ -179,7 +187,8 @@ def _choices(dest, ids):
             model = targets.get(identity[0], {}).get(identity[1])
         fields = {**owner.entry, **model.entry} if model else {}
         capabilities = {k: v for k, v in fields.items() if k.startswith("supports_") or k in {"reasoning", "context_window", "max_tokens"}}
-        result.append(dict(id=name, name=model.name if model else None, capabilities=capabilities, same_as=alias, offered=offered))
+        off = rows.get(identity, [])
+        result.append(dict(id=name, name=model.name if model else None, capabilities=capabilities, same_as=alias, offered=offered, off=bool(off) and all(off)))
     return {"models": result}
 
 
@@ -291,12 +300,17 @@ async def replace(key_id: str, request: Request, actor=Depends(_admin)):
 
 @router.put("/{key_id}/models")
 async def select_models(key_id: str, request: Request, actor=Depends(_admin)):
-    names = _models(await _body(request, {"models"}))
+    data = await _body(request, {"models", "last_model"})
+    names = _models(data)
+    # True: the administrator accepts that every model will be off afterwards.
+    last_model = data.get("last_model", False)
+    if type(last_model) is not bool:
+        refuse("invalid")
     row = await _row(key_id)
     if (await _policy())[0] and not set(names) <= {m["id"] for m in row.models}:
         refuse("managed", 409)
     models, results = await _select(await _existing(request, row), _open(row), names, row.models)
-    await company.change(_sessions(), row, actor, "selection", models=models)
+    await company.change(_sessions(), row, actor, "selection", models=models, last_model=last_model)
     return {"id": row.id, "results": results}
 
 
@@ -310,6 +324,10 @@ async def priority(key_id: str, request: Request, actor=Depends(_admin)):
 
 
 @router.delete("/{key_id}")
-async def remove(key_id: str, actor=Depends(_admin)):
-    await company.change(_sessions(), await _row(key_id), actor, "removed")
+async def remove(key_id: str, request: Request, actor=Depends(_admin)):
+    # ``?last_model=1``: the administrator accepts that every model will be off afterwards.
+    last_model = request.query_params.get("last_model")
+    if last_model not in (None, "0", "1"):
+        refuse("invalid")
+    await company.change(_sessions(), await _row(key_id), actor, "removed", last_model=last_model == "1")
     return {"id": key_id}
