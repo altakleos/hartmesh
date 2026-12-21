@@ -504,6 +504,13 @@ then change the digest in `docker/sandbox/Dockerfile`, the sandbox entry of
 `.github/workflows/sandbox-image-smoke.yml`. Run the sandbox smoke workflow
 before merging.
 
+The sandbox smoke job also tests upstream's own `:latest` and `:1.11.0`
+images, from copies in the same package, pinned by digest, so that no PR check
+downloads from the upstream registry. Once a day
+`.github/workflows/sandbox-upstream-watch.yml` checks that upstream's tags
+still name those digests. If one has moved, it fails and prints the
+`crane copy` command and the pin to change in a PR.
+
 ### Merging upstream
 
 Three things in this tree follow upstream by hand, each checked by a test or a

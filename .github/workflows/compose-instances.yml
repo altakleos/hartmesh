@@ -137,8 +137,8 @@ jobs:
 
       - name: Fetch the pinned images during the build
         run: |
-          # Only to save time: the prefetch step waits for this, then pulls every image itself.
-          grep -vE '^ghcr\.io/altakleos/hartmesh-backend@' deploy/compose/images.txt | nohup xargs -n 1 -P 3 docker pull --quiet > "${RUNNER_TEMP}/fetch-images.log" 2>&1 &
+          # Only to save time: the prefetch step waits for this, then makes sure of every image itself.
+          grep -vE '^ghcr\.io/altakleos/hartmesh-backend@' deploy/compose/images.txt | nohup xargs -n 1 -P 3 bash scripts/pull_pinned_images.sh > "${RUNNER_TEMP}/fetch-images.log" 2>&1 &
           echo "FETCH_PID=$!" >> "$GITHUB_ENV"
 
       - uses: actions/setup-python@v6
@@ -362,15 +362,17 @@ jobs:
       - name: Prefetch every pinned bundle image
         run: |
           timeout 600 tail --pid="$FETCH_PID" -f /dev/null || true
-          cat "${RUNNER_TEMP}/fetch-images.log"
-          while IFS= read -r image; do
-            case "$image" in *@sha256:*) ;; *) echo "bundle image is not digest-pinned: $image"; exit 1 ;; esac
-            docker pull "$image"
-          done < /opt/hartmesh/images.txt
+          # Each line is prefixed, so the runner reads none of it as a workflow command:
+          # a pull it failed is made again below, so its notices are not this step's.
+          sed 's/^/fetch: /' "${RUNNER_TEMP}/fetch-images.log"
+          # An image already here is not asked for again; a failed pull is tried again.
+          mapfile -t images < /opt/hartmesh/images.txt
+          bash scripts/pull_pinned_images.sh "${images[@]}"
 
       - name: 10 Ask the shipped one-shot whether the keys fit, before anything exists
         run: |
-          $C pull --quiet
+          # No pull: the prefetch step made sure of every image, and Compose asks the
+          # registry about any image it is told to pull, even one pinned and already here.
           $C run --rm -T storage-init status | tee "$EVIDENCE/status-before.json"
           tail -n 1 "$EVIDENCE/status-before.json" | jq -e '.command == "status" and .returncode == 0 and .inventory == false and (.spaces | length) == 0 and .fits == true and .data_disk.propagation == "shared" and .required_bytes == 9663676416 and .plan.user.count == 3 and .plan.synth.count == 5 and .plan.company.count == 1'
 

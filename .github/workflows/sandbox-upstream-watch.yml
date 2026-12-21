@@ -1,0 +1,29 @@
+name: Sandbox upstream watch
+
+# The sandbox smoke job tests copies of upstream's all-in-one-sandbox images,
+# pinned by digest, so no PR check downloads from the Beijing registry. Once a
+# day this job checks that upstream's tags still name those digests, and fails
+# with the copy and the pin change to make if one has moved.
+
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Install crane
+        uses: imjasonh/setup-crane@feee3b6bb0d4c68370f256a4502498c9227e5c6b # v0.7
+
+      - name: Compare upstream's tags with the pinned copies
+        run: bash scripts/check_sandbox_upstream.sh

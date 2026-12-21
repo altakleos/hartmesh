@@ -161,7 +161,7 @@ def test_bundle_prefetches_every_pinned_image_before_the_gateway_starts():
     steps = document["jobs"]["bundle-instances"]["steps"]
     by_name = {step.get("name"): step.get("run", "") for step in steps}
     prefetch = by_name["Prefetch every pinned bundle image"]
-    assert 'docker pull "$image"' in prefetch and "/opt/hartmesh/images.txt" in prefetch
+    assert "mapfile -t images < /opt/hartmesh/images.txt" in prefetch and 'bash scripts/pull_pinned_images.sh "${images[@]}"' in prefetch
     names = [step.get("name") for step in steps]
     assert names.index("Prefetch every pinned bundle image") < names.index("11 Start the bundle, whose first start prepares every Space")
     install = by_name["8 Install the bundle at /opt/hartmesh with the built image"]
@@ -440,9 +440,9 @@ def test_setup_fetches_images_while_the_backend_image_builds():
     places = [order.index(name) for name in ("3 Register the runtime alias hartmesh-ci", fetch["name"], "6 Build the backend image from this commit", prefetch["name"])]
     assert places == sorted(places)
     # In the background, and without the backend image, which this job builds itself.
-    assert re.search(r"grep -vE '\^ghcr\\\.io/altakleos/hartmesh-backend@' deploy/compose/images\.txt \| nohup xargs -n 1 -P 3 docker pull --quiet > \S+ 2>&1 &\n\s*echo \"FETCH_PID=\$!\" >> \"\$GITHUB_ENV\"", fetch["run"])
+    assert re.search(r"grep -vE '\^ghcr\\\.io/altakleos/hartmesh-backend@' deploy/compose/images\.txt \| nohup xargs -n 1 -P 3 bash scripts/pull_pinned_images\.sh > \S+ 2>&1 &\n\s*echo \"FETCH_PID=\$!\" >> \"\$GITHUB_ENV\"", fetch["run"])
     # The early pulls only save time. The step that checks and pulls every image runs after them, and does not wait for ever.
-    assert prefetch["run"].index('timeout 600 tail --pid="$FETCH_PID" -f /dev/null || true') < prefetch["run"].index('docker pull "$image"')
+    assert prefetch["run"].index('timeout 600 tail --pid="$FETCH_PID" -f /dev/null || true') < prefetch["run"].index("bash scripts/pull_pinned_images.sh")
     assert "if" not in fetch and "if" not in prefetch
 
 

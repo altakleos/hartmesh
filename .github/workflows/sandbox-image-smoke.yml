@@ -6,9 +6,15 @@ name: Sandbox Image Smoke
 # /run/user/1000. The offline unit suite (-m "not live") never runs these.
 #
 # Reproducibility: SANDBOX_SMOKE_IMAGE can pin the baseline image. Both that
-# image (or the :latest fallback) and the explicit 1.11.0 regression image are
-# pulled first and converted to immutable repo@sha256 references; the exact
-# digests are printed to the job summary before either live test runs.
+# image and the explicit 1.11.0 regression image are pulled first and converted
+# to immutable repo@sha256 references; the exact digests are printed to the job
+# summary before either live test runs.
+#
+# Both images are upstream's, copied by digest to this repository's GHCR
+# package: a copy pinned by digest is the same image. Pulling them from the
+# Beijing registry stopped two queue runs in one night (2026-12-20/21) on
+# connection resets. sandbox-upstream-watch.yml checks every day that
+# upstream's tags still name these digests.
 
 on:
   workflow_dispatch:
@@ -272,8 +278,8 @@ jobs:
 
   sandbox-image-smoke:
     runs-on: ubuntu-latest
-    # A budget, not a number someone raised. Both source images come from a
-    # Beijing registry and the transfer is effectively the whole job: 16m03s
+    # A budget, not a number someone raised. Both source images came from a
+    # Beijing registry and the transfer was effectively the whole job: 16m03s
     # of the last green 17m06s run. Against the 25-minute job timeout this
     # used to carry, that is about 1.5x headroom on a transfer nobody here
     # controls, and on 2026-09-22 it ran out -- the pull passed 25 minutes,
@@ -289,11 +295,12 @@ jobs:
     # backend/tests/test_sandbox_image_contract.py pins that arithmetic.
     timeout-minutes: 60
     env:
-      SANDBOX_SMOKE_IMAGE_REF: ${{ vars.SANDBOX_SMOKE_IMAGE || 'enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:latest' }}
-      FOWNER_SMOKE_IMAGE_REF: ${{ vars.SANDBOX_FOWNER_SMOKE_IMAGE || 'enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:1.11.0' }}
-      # Bounds one `docker pull`. Generous against the ~8 minutes each image
-      # measured, so an ordinary slow pull is never killed and restarted;
-      # tight enough that both attempts on both images still fit the step.
+      # Upstream's all-in-one-sandbox:latest and :1.11.0, copied by digest.
+      SANDBOX_SMOKE_IMAGE_REF: ${{ vars.SANDBOX_SMOKE_IMAGE || 'ghcr.io/altakleos/hartmesh-sandbox-base@sha256:742062f99915e5495df8d4bfeaf40a93197c87c7c47b4e2407cd2b6356df8f48' }}
+      FOWNER_SMOKE_IMAGE_REF: ${{ vars.SANDBOX_FOWNER_SMOKE_IMAGE || 'ghcr.io/altakleos/hartmesh-sandbox-base@sha256:6328d7fd2f0ff0b4c147c3d05b3df1ce331f4a482eb6e550ecd64ed1fcf906e7' }}
+      # Bounds one `docker pull`. Sized when each image took ~8 minutes from
+      # the Beijing registry, so an ordinary slow pull is never killed and
+      # restarted; tight enough that both attempts on both images fit the step.
       SANDBOX_PULL_ATTEMPT_TIMEOUT: "12m"
       SANDBOX_PULL_ATTEMPTS: "2"
 
