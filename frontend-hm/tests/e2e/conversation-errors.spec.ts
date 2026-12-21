@@ -388,8 +388,39 @@ test(
   { tag: "@phone" },
   async ({ page }) => {
     await setup(page, [question, answer]);
+    // The fixture gateway returns 503 for unhandled reads. That can start an
+    // account check just before the offline event and suppress the next probe.
+    const thread = `**/api/threads/${MOCK_THREAD_ID}`;
+    for (const [url, json] of [
+      ["**/api/plugins", []],
+      ["**/api/scheduled-tasks/notices", []],
+      ["**/api/v1/themes", { default: null, categories: [] }],
+      [`${thread}/shared-files`, { files: [] }],
+      [
+        `${thread}/token-usage`,
+        { thread_id: MOCK_THREAD_ID, context_usage: null },
+      ],
+      [`${thread}/mcp-tasks?*`, []],
+      [`${thread}/runs`, []],
+      [
+        `${thread}/runs/*/workspace-changes?*`,
+        { available: false, version: 1, files: [] },
+      ],
+    ] as const) {
+      await page.route(url, (route) => route.fulfill({ json }));
+    }
+    await page.route("**/api/v1/auth/preferences", (route) =>
+      route.request().method() === "PATCH"
+        ? route.fulfill({ status: 204 })
+        : route.fulfill({ json: { first_reply_completed: true } }),
+    );
     let offline = false;
     let accountChecks = 0;
+    const earlyFailures: string[] = [];
+    page.on("response", (response) => {
+      if (!offline && response.status() >= 500)
+        earlyFailures.push(new URL(response.url()).pathname);
+    });
     await page.route("**/api/v1/auth/me", (route) => {
       if (!offline) return route.fallback();
       accountChecks++;
@@ -400,6 +431,7 @@ test(
     await expect(savedReply).toBeVisible();
     await page.clock.install();
     await page.clock.fastForward(12_000);
+    expect(earlyFailures).toEqual([]);
     offline = true;
     await page.evaluate(() => window.dispatchEvent(new Event("offline")));
     await expect.poll(() => accountChecks).toBeGreaterThan(0);
