@@ -1065,6 +1065,7 @@ def _qualify_inventory_profile(graph, *, state_schema, middlewares, tools, mode,
     from deerflow.agents.middlewares.read_before_write_middleware import ReadBeforeWriteMiddleware
     from deerflow.agents.middlewares.runtime_delivery_middleware import RuntimeDeliveryMiddleware
     from deerflow.agents.middlewares.sandbox_audit_middleware import SandboxAuditMiddleware
+    from deerflow.agents.middlewares.service_question_middleware import ServiceQuestionMiddleware
     from deerflow.agents.middlewares.skill_activation_middleware import SkillActivationMiddleware
     from deerflow.agents.middlewares.skill_load_order_middleware import SkillLoadOrderMiddleware
     from deerflow.agents.middlewares.system_message_coalescing_middleware import SystemMessageCoalescingMiddleware
@@ -1115,6 +1116,8 @@ def _qualify_inventory_profile(graph, *, state_schema, middlewares, tools, mode,
         SafetyFinishReasonMiddleware,
         SandboxAuditMiddleware,
         SandboxMiddleware,
+        # Its results are ordinary ToolMessages; a held question ends the run before the next model step.
+        ServiceQuestionMiddleware,
         SkillActivationMiddleware,
         SkillLoadOrderMiddleware,
         SubagentLimitMiddleware,

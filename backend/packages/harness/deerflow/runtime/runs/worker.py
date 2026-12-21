@@ -2763,6 +2763,14 @@ async def _run_agent(
                 from deerflow.sandbox.lease import cancel_sandbox_execution_lease_async
 
                 await cancel_sandbox_execution_lease_async(runtime_ctx)
+            if stop_reason is None and runtime_context is not None:
+                # A service wanted a person's approval and none was attending:
+                # the call had no effect. Imported here: deerflow.mcp's package
+                # import reaches back into the config modules.
+                from deerflow.mcp.service_questions import VENDOR_CONTEXT_KEY, unattended_stop_reason
+
+                if runtime_context.get(VENDOR_CONTEXT_KEY):
+                    stop_reason = unattended_stop_reason(runtime_context[VENDOR_CONTEXT_KEY])
             if stop_reason is None and runtime_context is not None and runtime_context.get("sandbox_id") is None:
                 # A refused sandbox call the run survived, and no later call got
                 # the sandbox: the turn's sandboxed work never ran. A guard's stop

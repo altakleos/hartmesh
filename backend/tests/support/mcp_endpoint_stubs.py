@@ -18,7 +18,8 @@ paths.
 Scripted answers: ``protocol_version`` is the version ``initialize`` answers
 (otherwise the client's own), and ``tool_answers`` maps a tool name to the
 JSON-RPC members its call answers with, ``{"result": ...}`` or ``{"error": ...}``,
-so a test can send structured parts, error results and JSON-RPC errors.
+so a test can send structured parts, error results and JSON-RPC errors. A
+callable answer is called with the call's ``params`` (``AskingService``).
 """
 
 from __future__ import annotations
@@ -135,6 +136,8 @@ class EndpointStub:
         if method == "tools/list" and self.output_schema is not None:
             answer["result"]["tools"] = [{**tool, "outputSchema": self.output_schema} for tool in answer["result"]["tools"]]
         if method == "tools/call" and (scripted := self.tool_answers.get((message.get("params") or {}).get("name"))) is not None:
+            if callable(scripted):
+                scripted = scripted(message.get("params") or {})
             answer = {"jsonrpc": "2.0", "id": message["id"], **scripted}
         return answer
 

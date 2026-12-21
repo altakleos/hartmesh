@@ -25,6 +25,8 @@ from deerflow.mcp.tools import get_mcp_tools_by_server
 
 VERSION_KEY = "io.modelcontextprotocol/protocolVersion"
 CLIENT_KEY = "io.modelcontextprotocol/clientInfo"
+CAPABILITIES_KEY = "io.modelcontextprotocol/clientCapabilities"
+QUESTIONS = {"elicitation": {"form": {}}}
 NEGOTIATED = "2025-06-18"
 
 
@@ -39,7 +41,7 @@ def _metas(stub, method):
 
 
 def _assert_every_listing_and_call_carries(stub, product):
-    expected = {VERSION_KEY: NEGOTIATED, CLIENT_KEY: product}
+    expected = {VERSION_KEY: NEGOTIATED, CLIENT_KEY: product, CAPABILITIES_KEY: QUESTIONS}
     lists, calls = _metas(stub, "tools/list"), _metas(stub, "tools/call")
     assert lists and calls
     assert all(meta == expected for meta in lists + calls), (lists, calls)
@@ -101,7 +103,7 @@ async def test_key_probe_carries_meta(product, service_installation):  # noqa: F
     values = {field.name: (env.stub.key if field.secret else env.stub.location) for field in env.entry.key_fields}
     assert await runtime.probe_service_key("sample-reach", values)
     lists = _metas(env.stub, "tools/list")
-    assert lists and all(meta == {VERSION_KEY: NEGOTIATED, CLIENT_KEY: product} for meta in lists)
+    assert lists and all(meta == {VERSION_KEY: NEGOTIATED, CLIENT_KEY: product, CAPABILITIES_KEY: QUESTIONS} for meta in lists)
 
 
 @pytest.mark.asyncio

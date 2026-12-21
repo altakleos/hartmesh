@@ -161,8 +161,10 @@ async def finalize_occurrence(
     if status == "success" and stop_reason and occurrence.goal_objective is None:
         # The model answered, but the task's tools never ran or a guard cut it
         # short. A goal occurrence is judged by its verdict instead.
+        from deerflow.mcp.service_questions import unattended_error
+
         status = "failed"
-        error = STOPPED_EARLY_ERRORS.get(stop_reason, STOPPED_EARLY_ERROR)
+        error = unattended_error(stop_reason) or STOPPED_EARLY_ERRORS.get(stop_reason, STOPPED_EARLY_ERROR)
     elif status == "success" and occurrence.goal_objective is not None and (verdict is None or verdict.get("satisfied") is not True):
         status = "unmet"
         error = (verdict or {}).get("stand_down_reason") or "no_verdict"

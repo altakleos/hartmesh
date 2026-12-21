@@ -2931,8 +2931,13 @@ class RunManager:
         run_id: str | None = None,
         execution_fence=None,
         scheduled_launch_claim: ScheduledLaunchClaim | None = None,
+        service_question_claim=None,
     ) -> RunRecord:
-        """Atomically admit a normal agent run for a thread."""
+        """Atomically admit a normal agent run for a thread.
+
+        ``service_question_claim`` moves an answered question to ``sending`` in
+        the run insert's own transaction; a question no longer open refuses.
+        """
         captured = self.supports_output_receipts and capture_from_kwargs(kwargs or {}) is not None
         lifetime = self._new_capture_lifetime() if captured else None
         registration = None
@@ -2961,6 +2966,7 @@ class RunManager:
                 run_id=run_id,
                 execution_fence=execution_fence,
                 **({"scheduled_launch_claim": scheduled_launch_claim} if scheduled_launch_claim is not None else {}),
+                **({"service_question_claim": service_question_claim} if service_question_claim is not None else {}),
                 **({"_registration": witnessed} if captured else {}),
             )
 
@@ -3141,6 +3147,7 @@ class RunManager:
         run_id: str | None = None,
         execution_fence=None,
         scheduled_launch_claim: ScheduledLaunchClaim | None = None,
+        service_question_claim=None,
     ) -> RunRecord:
         """Atomically check for inflight runs and create a new one.
 
@@ -3175,6 +3182,8 @@ class RunManager:
 
         if scheduled_launch_claim is not None and (self._store is None or "scheduled_launch_claim" not in inspect.signature(self._store.create_thread_operation_atomic).parameters or multitask_strategy != "reject"):
             raise RunIdempotencyUnsupported("The configured RunStore cannot validate a scheduled launch claim")
+        if service_question_claim is not None and (self._store is None or "service_question_claim" not in inspect.signature(self._store.create_thread_operation_atomic).parameters or multitask_strategy != "reject"):
+            raise ConflictError("This question can only be answered while nothing else runs in the conversation")
         if execution_fence is not None and (self._store is None or not _store_accepts_idempotency_parameter(self._store, "execution_fence") or multitask_strategy != "reject"):
             raise RunIdempotencyUnsupported("The configured RunStore does not support execution fencing")
 
@@ -3326,6 +3335,8 @@ class RunManager:
                     }
                     if scheduled_launch_claim is not None:
                         create_kwargs["scheduled_launch_claim"] = scheduled_launch_claim
+                    if service_question_claim is not None:
+                        create_kwargs["service_question_claim"] = service_question_claim
                     if execution_fence is not None:
                         create_kwargs["execution_fence"] = execution_fence
                     if idempotency_key is not None:

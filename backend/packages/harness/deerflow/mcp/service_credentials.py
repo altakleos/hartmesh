@@ -16,6 +16,7 @@ from deerflow.mcp.headers import illegal_header_value_reason
 from deerflow.mcp.service_connections import ConnectionNeedsReconnect, ServiceConnectionUnavailable, account_active, credentials_unreadable, http_status_of, key_headers
 from deerflow.mcp.service_host_binding import client_hosts, connection_hosts, destination_allowed, hosts_changed
 from deerflow.mcp.service_http import ServiceTransportError, access_expiry, post_service_json
+from deerflow.mcp.service_questions import catalogue_account
 from deerflow.persistence.channel_leases.sql import db_now
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
@@ -44,6 +45,7 @@ class Access:
     scope: str
     live_lease: bool
     issued_hosts: tuple[str, ...]
+    connected_at: datetime
 
     def headers(self):
         if self.method == "key":
@@ -103,7 +105,7 @@ def _read(definition, tool, user_id, *, check=False):
             raise _needs(store, db, definition, row, entry)
         db.refresh(row)
         live_lease = bool(row.refresh_lease_owner and row.refresh_lease_until and row.refresh_lease_until >= db.scalar(select(db_now(db.get_bind().dialect.name))))
-        return Access(row.id, row.version, row.method, secrets[0], secrets[1], row.access_expires_at, entry, row.client_id, row.state, row.scope, live_lease, tuple(row.issued_hosts))
+        return Access(row.id, row.version, row.method, secrets[0], secrets[1], row.access_expires_at, entry, row.client_id, row.state, row.scope, live_lease, tuple(row.issued_hosts), row.connected_at)
 
 
 def _repository(store, operation, *args, **kwargs):
@@ -248,7 +250,13 @@ async def authorized_operation(definition, operation, *, tool=None, user_id=None
         access = await _renew(definition, access, read, deadline)
     for attempt in range(2):
         try:
-            result = await operation(access.headers())
+            # Use the very credential that supplies the headers, including
+            # when authorization is retried after a refresh.
+            account = catalogue_account.set((access.id, access.connected_at.isoformat()))
+            try:
+                result = await operation(access.headers())
+            finally:
+                catalogue_account.reset(account)
         except Exception as exc:
             if http_status_of(exc) != 401:
                 raise

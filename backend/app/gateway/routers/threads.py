@@ -1036,6 +1036,16 @@ async def delete_thread_remains(request: Request, thread_id: str, *, user_id: st
     except Exception:
         logger.debug("Could not delete read markers for thread %s (not critical)", sanitize_log_param(thread_id))
 
+    # Remove the questions connected services asked in it, with their text and state.
+    try:
+        from deerflow.persistence.engine import get_session_factory
+        from deerflow.persistence.service_questions import ServiceQuestionRepository
+
+        if (sessions := get_session_factory()) is not None:
+            await ServiceQuestionRepository(sessions).delete_by_thread(thread_id)
+    except Exception:
+        logger.warning("Could not delete service questions for thread %s", sanitize_log_param(thread_id))
+
     # Tear down any live browser session (best-effort). Sessions are keyed only
     # by thread_id, so leaving one alive after the owner deletes the thread lets
     # a later caller who guesses the id reuse the retained page/cookies.

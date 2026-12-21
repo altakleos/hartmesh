@@ -223,6 +223,7 @@ def test_build_subagent_runtime_middlewares_threads_app_config_to_llm_middleware
     from deerflow.agents.middlewares.dynamic_context_middleware import SubagentDateContextMiddleware
     from deerflow.agents.middlewares.knowledge_scope_middleware import KnowledgeScopeMiddleware
     from deerflow.agents.middlewares.safety_finish_reason_middleware import SafetyFinishReasonMiddleware
+    from deerflow.agents.middlewares.service_question_middleware import ServiceQuestionMiddleware
     from deerflow.agents.middlewares.skill_activation_middleware import SkillActivationMiddleware
     from deerflow.agents.middlewares.system_message_coalescing_middleware import SystemMessageCoalescingMiddleware
     from deerflow.agents.middlewares.token_budget_middleware import TokenBudgetMiddleware
@@ -231,7 +232,10 @@ def test_build_subagent_runtime_middlewares_threads_app_config_to_llm_middleware
 
     # + 1 RuntimeDeliveryMiddleware (a turn that made files hands them over)
     # + 1 ProviderRefusalMiddleware (a tool whose provider refused is withdrawn).
-    assert len(middlewares) == 27
+    # + 1 ServiceQuestionMiddleware (a remote service's approval request; a
+    # subagent has nobody to ask, so it refuses there).
+    assert len(middlewares) == 28
+    assert any(isinstance(m, ServiceQuestionMiddleware) for m in middlewares)
     assert isinstance(middlewares[0], FakeMiddleware)  # InputSanitizationMiddleware stub
     assert isinstance(middlewares[1], KnowledgeScopeMiddleware)
     assert isinstance(middlewares[2], ToolOutputBudgetMiddleware)

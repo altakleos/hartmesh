@@ -1530,6 +1530,7 @@ class RunRepository(RunStore):
         idempotency_request: dict[str, Any] | None = None,
         execution_fence=None,
         scheduled_launch_claim: ScheduledLaunchClaim | None = None,
+        service_question_claim=None,
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         """Atomically admit a thread operation and settle eligible predecessors.
 
@@ -1563,6 +1564,7 @@ class RunRepository(RunStore):
                 idempotency_request=idempotency_request,
                 execution_fence=execution_fence,
                 scheduled_launch_claim=scheduled_launch_claim,
+                service_question_claim=service_question_claim,
             )
         )
 
@@ -1588,6 +1590,7 @@ class RunRepository(RunStore):
         idempotency_request=None,
         execution_fence=None,
         scheduled_launch_claim=None,
+        service_question_claim=None,
     ):
         """Atomically create a run with cross-process thread-uniqueness.
 
@@ -1680,6 +1683,11 @@ class RunRepository(RunStore):
                 )
                 if current is None:
                     raise ConflictError("Scheduled launch claim is no longer current")
+            if service_question_claim is not None:
+                from deerflow.persistence.service_questions.sql import claim_in_admission
+
+                # Committed with the run, or not at all: the row alone sends an answer once.
+                await claim_in_admission(session, service_question_claim, run_id)
 
             if self._on_thread_admission is not None:
                 await self._on_thread_admission(session, thread_id=thread_id, admitted_batch=execution_fence.resource_id if isinstance(execution_fence, BoundBatchExecutionFence) else None)

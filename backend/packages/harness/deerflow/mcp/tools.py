@@ -1226,7 +1226,7 @@ def _prepare_server_client(
         prepare_service_client(server_cfg, connection)
     # A remote server's tools end their interceptor chain here, so headers
     # added further out are already in place; the product sends the call.
-    remote_send = remote_call_interceptor(connection, server=server_kind, init_timeout=session_init_timeout, omitted=omitted) if transport in REMOTE_TRANSPORTS else None
+    remote_send = remote_call_interceptor(connection, server=server_kind, init_timeout=session_init_timeout, omitted=omitted, server_name=server_name, connection_scope=connection_scope) if transport in REMOTE_TRANSPORTS else None
 
     client = client_cls(
         {server_name: connection},
@@ -1252,17 +1252,27 @@ async def _list_remote_server_tools(prepared_client: _PreparedServerClient) -> l
     send = prepared_client.remote_send
     listed = await list_remote_tools(prepared_client.connection, server=prepared_client.server_kind)
     return [
-        convert_mcp_tool_to_langchain_tool(
-            None,
-            tool,
-            connection=prepared_client.connection,
-            callbacks=getattr(prepared_client.client, "callbacks", None),
-            tool_interceptors=[*prepared_client.tool_interceptors, functools.partial(send, output_schema=tool.outputSchema)],
-            server_name=prepared_client.server_name,
-            tool_name_prefix=prepared_client.tool_name_prefix,
+        _with_target(
+            convert_mcp_tool_to_langchain_tool(
+                None,
+                tool,
+                connection=prepared_client.connection,
+                callbacks=getattr(prepared_client.client, "callbacks", None),
+                tool_interceptors=[*prepared_client.tool_interceptors, functools.partial(send, output_schema=tool.outputSchema)],
+                server_name=prepared_client.server_name,
+                tool_name_prefix=prepared_client.tool_name_prefix,
+            ),
+            prepared_client.server_name,
+            tool.name,
         )
         for tool in listed
     ]
+
+
+def _with_target(tool: BaseTool, server: str, remote_name: str) -> BaseTool:
+    """Name the server and original tool, so a refusal can cover every connection of a service."""
+    tool.metadata = {**(tool.metadata or {}), "service_question_target": {"server": server, "tool": remote_name}}
+    return tool
 
 
 async def _discover_server_tools(

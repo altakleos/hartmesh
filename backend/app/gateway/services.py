@@ -55,6 +55,7 @@ from deerflow.agents.middlewares.dynamic_context_middleware import _DYNAMIC_CONT
 from deerflow.agents.middlewares.input_sanitization_middleware import frame_untrusted_text
 from deerflow.agents.middlewares.loop_detection_middleware import LOOP_CAP_STATE_KEY
 from deerflow.agents.middlewares.message_utils import _SUMMARY_MESSAGE_NAME, is_genuine_user_message, latest_genuine_user_message
+from deerflow.agents.middlewares.service_question_middleware import SERVER_OWNED_CONTEXT_KEYS as SERVICE_QUESTION_CONTEXT_KEYS
 from deerflow.agents.middlewares.skill_usage import SKILL_USAGE_KEY, SKILL_USAGES_KEY
 from deerflow.agents.middlewares.tool_output_budget_middleware import TOOL_OUTPUT_BLOB_KEY
 from deerflow.agents.middlewares.tool_receipt import TOOL_RECEIPT_KEY, TOOL_RECEIPT_LEDGER_KEY
@@ -1286,6 +1287,7 @@ _SERVER_OWNED_RUNTIME_CONTEXT_KEYS: frozenset[str] = (
         }
     )
     | SANDBOX_SERVER_OWNED_CONTEXT_KEYS
+    | SERVICE_QUESTION_CONTEXT_KEYS
 )
 
 # Keys forwarded from ``body.context`` into ``config['context']`` ONLY (the
@@ -3223,6 +3225,8 @@ async def _start_run(
                 }
             )
 
+        from app.gateway.routers.service_questions import admit_answer, close_when_written_past, stamp_asker
+
         async def own_changes():
             if instance_execution is None or is_internal_caller or work_attempt is not None:
                 return False
@@ -3246,6 +3250,9 @@ async def _start_run(
                 raise HTTPException(422, "Choose an option on the network access request.")
             verify_network_reply = partial(_require_current_network_card, request, thread_id, card_reply, config["configurable"].get("checkpoint_id"), run_metadata, instance_execution)
             run_ctx = replace(run_ctx, verify_network_reply=verify_network_reply)
+        question_claim = None
+        if isinstance(raw_reply, Mapping) and raw_reply.get("source") == "service_question":
+            question_claim = await admit_answer(request, thread_id, current_human_message, metadata=run_metadata, instance_execution=instance_execution)
         current_message_has_scope = current_human_message is not None and KNOWLEDGE_SCOPE_KEY in current_human_message.additional_kwargs
         replay_requires_scope_recovery = graph_input is None or isinstance(graph_input, Command) or (isinstance(target_message_id, str) and bool(target_message_id) and (replay_kind != "edit" or not current_message_has_scope))
         is_human_input_response = current_human_message is not None and "human_input_response" in current_human_message.additional_kwargs
@@ -3373,6 +3380,15 @@ async def _start_run(
             request,
             internal_owner_user=internal_owner_user,
             request_context=getattr(body, "context", None),
+        )
+        # After the server-owned keys are cleared: who a service may ask in this run.
+        stamp_asker(
+            request,
+            config,
+            user_id=(instance_execution.requester.subject_id if instance_execution is not None else owner_user_id if publication is not None else str(user.id) if getattr(user, "id", None) is not None else None),
+            publication=publication,
+            scheduled=scheduled_task_runtime is not None,
+            work=work_attempt is not None,
         )
 
         if agent_config is not None and getattr(run_ctx.app_config, "mcp_agent_auth", None):
@@ -3843,6 +3859,7 @@ async def _start_run(
                             evidence_agent_id=(None if scope_runtime_config.get("is_bootstrap") else (_DEFAULT_ASSISTANT_ID if scope_assistant_id == _DEFAULT_ASSISTANT_ID else getattr(agent_config, "name", None))),
                             run_id=admission_run_id,
                             **({"scheduled_launch_claim": scheduled_launch_claim} if scheduled_launch_claim is not None else {}),
+                            **({"service_question_claim": question_claim} if question_claim is not None else {}),
                             **({"execution_fence": request.state.extension_execution_fence} if getattr(request.state, "extension_execution_fence", None) is not None else {}),
                         )
                     except RunIdempotencyUnsupported as exc:
@@ -3858,6 +3875,8 @@ async def _start_run(
                         # a different request for the run already admitted.
                         raise HTTPException(status_code=409, detail="Idempotency-Key already used with a different request") from exc
 
+                if question_claim is None and not is_internal_caller:
+                    await close_when_written_past(request, thread_id, current_human_message)
                 if record.idempotency_reused:
                     stored = record.kwargs or {}
                     if stored.get("queued_input_stage") != (queued_attachments.stage["id"] if queued_attachments is not None else None):

@@ -376,8 +376,10 @@ async def test_every_way_of_finishing_an_occurrence_reads_the_same_run_the_same_
         # The cap drops the extra delegations and the run may go on: the words say only what is true either way.
         ("subagent_limit_capped", "the task asked for more helpers than it is allowed, so the work they would have done was not done"),
         ("extension_guard_capped", "the task stopped before it finished"),
+        # A service asked a person, and a scheduled run has nobody there: the vendor rides in the reason.
+        ("service_asks:Sample Mail", "Sample Mail asks a person to approve this, and nobody was there to answer, so it was not done."),
     ],
-    ids=["capacity", "loop", "token", "safety", "model-length", "subagent-limit", "unnamed"],
+    ids=["capacity", "loop", "token", "safety", "model-length", "subagent-limit", "unnamed", "service-asked-nobody"],
 )
 async def test_an_occurrence_that_did_not_do_the_task_says_why_in_words(stores, stop_reason, words):
     run = await _finished_run(stores, stop_reason=stop_reason)

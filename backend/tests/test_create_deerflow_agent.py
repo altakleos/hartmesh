@@ -982,6 +982,7 @@ def test_full_chain_order(mock_create_agent):
         "DanglingToolCallMiddleware",
         "MyGuardrail",
         "ToolErrorHandlingMiddleware",
+        "ServiceQuestionMiddleware",
         "DurableContextMiddleware",
         "SystemMessageCoalescingMiddleware",
         "MySummarization",

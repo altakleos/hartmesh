@@ -249,7 +249,8 @@ class ServiceEndpointStub(EndpointStub):
             if name not in self.tools:
                 return Reply(200, {"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32602, "message": "Unknown tool"}})
             if name in self.tool_answers:
-                return Reply(200, {"jsonrpc": "2.0", "id": message["id"], **self.tool_answers[name]})
+                scripted = self.tool_answers[name]
+                return Reply(200, {"jsonrpc": "2.0", "id": message["id"], **(scripted(message["params"]) if callable(scripted) else scripted)})
             result = {"content": [{"type": "text", "text": self.tool_results.get(name, f"{self.profile}: {name}")}], "isError": False}
         else:
             response = self._respond(message)
