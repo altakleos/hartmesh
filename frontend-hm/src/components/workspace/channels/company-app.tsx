@@ -74,8 +74,10 @@ export function CompanyApp({
       setForm(false);
       setDisabled(false);
     } catch (error) {
-      await reconcileChannels(client);
       if (!(error instanceof GatewayApiError)) {
+        // An unknown outcome needs a read. A definite refusal keeps the form
+        // intact even when fetching the app list would also fail.
+        await reconcileChannels(client);
         const state = client.getQueryState<ChannelProvidersResponse>(
           channelProviderQueryKey,
         );
@@ -99,15 +101,20 @@ export function CompanyApp({
         return;
       }
       setFailure(
-        error instanceof GatewayApiError && error.status === 503
+        error.status === 424
           ? say(
-              `The keys cannot be stored on this installation. Ask ${support}.`,
-              `此安装无法保存密钥。请咨询${support}。`,
+              `${name} could not be reached, so the keys were not saved. Try again.`,
+              `无法连接 ${name}，密钥未保存。请重试。`,
             )
-          : say(
-              `${name} did not start with these keys. Check them and save again.`,
-              `${name} 未能使用这些密钥启动。请检查后重新保存。`,
-            ),
+          : error.status === 503
+            ? say(
+                `The keys cannot be stored on this installation. Ask ${support}.`,
+                `此安装无法保存密钥。请咨询${support}。`,
+              )
+            : say(
+                `${name} did not start with these keys. Check them and save again.`,
+                `${name} 未能使用这些密钥启动。请检查后重新保存。`,
+              ),
       );
     } finally {
       setBusy(false);

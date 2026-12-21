@@ -6,6 +6,7 @@ import {
 } from "@/core/channels/hooks";
 import type { ChannelConnection, ChannelProvider } from "@/core/channels/types";
 import { useTelegram } from "@/core/features/hooks";
+import { useProductIdentity } from "@/core/product/context";
 
 export type Group = {
   provider?: ChannelProvider;
@@ -40,8 +41,10 @@ function channelGroups(
 
 /** Share one catalog and account list between Settings navigation and its page. */
 export function useSettingsChannels(onPage: boolean, app?: string) {
-  const { known: telegramKnown } = useTelegram();
+  const telegram = useTelegram();
+  const installed = useProductIdentity()?.mode === "pack";
   const catalog = useChannelProviders();
+  const pendingList = catalog.isLoading || !!catalog.error;
   const providers = catalog.enabled
     ? catalog.providers.filter(
         (provider) => provider.enabled || provider.withdrawn,
@@ -49,12 +52,19 @@ export function useSettingsChannels(onPage: boolean, app?: string) {
     : [];
   // Current shared apps include a live service state. Keep local and
   // older installations on their original account management surface.
-  let shared = providers.some(
-    (item) =>
-      item.provider !== "telegram" &&
-      typeof item.running === "boolean" &&
-      (item.personal_binding_enabled !== false || item.withdrawn),
-  );
+  let shared =
+    pendingList ||
+    providers.some(
+      (item) =>
+        item.provider !== "telegram" &&
+        typeof item.running === "boolean" &&
+        (item.personal_binding_enabled !== false || item.withdrawn),
+    );
+  const telegramKnown =
+    telegram.known &&
+    (telegram.enabled ||
+      !installed ||
+      providers.some((p) => p.provider === "telegram"));
   // Outside the page, read accounts only if an orphan binding could
   // change the Telegram label. A disabled catalog also disables unlink.
   const hasOtherProvider = providers.some(
@@ -91,7 +101,6 @@ export function useSettingsChannels(onPage: boolean, app?: string) {
     previous.current.running !== undefined
   )
     shared = true;
-  if (app && app !== "telegram" && catalog.error) shared = true;
   for (const [id, group] of groups) {
     if (
       !group.provider &&
@@ -102,7 +111,7 @@ export function useSettingsChannels(onPage: boolean, app?: string) {
       group.provider = {
         provider: id,
         display_name: id.charAt(0).toUpperCase() + id.slice(1),
-        withdrawn: true,
+        withdrawn: !pendingList,
         configured: false,
         enabled: false,
         running: false,
@@ -123,7 +132,7 @@ export function useSettingsChannels(onPage: boolean, app?: string) {
     groups.set(selected, {
       provider: {
         ...previous.current,
-        withdrawn: true,
+        withdrawn: !pendingList,
         configured: false,
         running: false,
         connected_count: undefined,
@@ -134,13 +143,8 @@ export function useSettingsChannels(onPage: boolean, app?: string) {
   }
   const loading = catalog.isLoading || (readAccounts && accounts.isLoading);
   const error = catalog.error ?? (readAccounts ? accounts.error : null);
-  // Keep the component owning an open confirmation through a failed refresh.
-  // A cached provider alone cannot establish that a channel is still available.
-  if (catalog.error && !shared) {
-    for (const group of groups.values())
-      group.hidden = !group.connections.length;
-  }
   const telegramOnly =
+    !(pendingList && installed) &&
     telegramKnown &&
     !(app && app !== "telegram" && catalog.error) &&
     !Array.from(groups).some(
@@ -150,6 +154,8 @@ export function useSettingsChannels(onPage: boolean, app?: string) {
     catalog.error && !telegramOnly ? catalog.refetch : undefined;
   return {
     shared,
+    telegramEnabled: telegram.enabled,
+    pendingList,
     count: groups.size
       ? [...groups.values()].reduce((n, g) => n + g.connections.length, 0)
       : 0,

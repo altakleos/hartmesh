@@ -349,6 +349,9 @@ async def _ensure_runtime_channel_ready_if_available(
     if service is None:
         return None
 
+    if getattr(service, "manages_app", lambda name: False)(provider) is True:
+        # Managed transports recover independently of HTTP traffic.
+        return _runtime_channel_running(provider)
     ensure_channel_ready = getattr(service, "ensure_channel_ready", None)
     if ensure_channel_ready is None:
         return None
@@ -572,8 +575,14 @@ async def _change_runtime_channel(
     elif runtime_config is None:
         if not await service.remove_channel(provider, persist=persist):
             raise HTTPException(status_code=400, detail=f"Failed to stop {_PROVIDER_META[provider]['display_name']} channel. Try again.")
-    elif not await service.configure_channel(provider, runtime_config, persist=persist):
-        raise HTTPException(status_code=400, detail=f"Failed to start {_PROVIDER_META[provider]['display_name']} channel. Check the values and try again.")
+    else:
+        from app.channels.base import ChannelUnavailable
+
+        try:
+            if not await service.configure_channel(provider, runtime_config, persist=persist):
+                raise HTTPException(status_code=400, detail=f"Failed to start {_PROVIDER_META[provider]['display_name']} channel. Check the values and try again.")
+        except ChannelUnavailable:
+            raise HTTPException(status_code=424, detail="Chat service unavailable during setup.") from None
     if live is None:
         raise RuntimeError("Channel service did not persist the runtime change")
     return live

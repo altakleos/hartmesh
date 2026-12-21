@@ -15,7 +15,7 @@ import httpx
 from markdown_to_mrkdwn import SlackMarkdownConverter
 
 from app.channels.allowed_users import parse_allowed_users, parse_string_or_int_user_id
-from app.channels.base import Channel, ChannelStopTimeout
+from app.channels.base import Channel, ChannelRefused, ChannelStopTimeout, ChannelUnavailable
 from app.channels.commands import is_known_channel_command
 from app.channels.connection_identity import attach_connection_identity
 from app.channels.message_bus import (
@@ -125,6 +125,27 @@ def _unescape_slack_text(text: str) -> str:
     return text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 
 
+async def check_sign_in(config: dict[str, Any]) -> tuple[str, str | None, str]:
+    """Check both tokens before replacing a working socket. Never log the response."""
+    from slack_sdk.errors import SlackApiError
+    from slack_sdk.web.async_client import AsyncWebClient
+
+    try:
+        async with asyncio.timeout(10):
+            client = AsyncWebClient(token=config["bot_token"], timeout=10, retry_handlers=[])
+            auth = await client.auth_test()
+            endpoint = await client.apps_connections_open(app_token=config["app_token"])
+            if not auth.get("user_id") or not endpoint.get("url"):
+                raise ChannelUnavailable
+            return auth["user_id"], auth.get("user"), endpoint["url"]
+    except SlackApiError as exc:
+        if exc.response.get("error") in {"invalid_auth", "token_revoked", "not_authed", "token_expired", "account_inactive", "not_allowed_token_type", "missing_scope", "invalid_app_token"}:
+            raise ChannelRefused from None
+        raise ChannelUnavailable from None
+    except Exception:
+        raise ChannelUnavailable from None
+
+
 class SlackChannel(Channel):
     """Slack IM channel using Socket Mode (WebSocket, no public IP).
 
@@ -191,12 +212,24 @@ class SlackChannel(Channel):
             logger.error("Slack channel requires bot_token and app_token")
             return
 
-        if not await self._initialize_operator_web_client(str(bot_token)):
+        endpoint = None
+        if self.config.get("catalog_login"):
+            try:
+                self._bot_user_id, self.bot_name, endpoint = self.config.pop("checked_login", None) or await check_sign_in(self.config)
+            except ChannelRefused:
+                self.credentials_refused = True
+                return
+            except ChannelUnavailable:
+                return
+            self._web_client = self._web_client_factory(token=bot_token)
+        elif not await self._initialize_operator_web_client(str(bot_token)):
             return
         self._socket_client = SocketModeClient(
             app_token=app_token,
             web_client=self._web_client,
         )
+        if endpoint:
+            self._socket_client.wss_uri = endpoint
         self._loop = asyncio.get_event_loop()
 
         self._socket_client.socket_mode_request_listeners.append(self._on_socket_event)

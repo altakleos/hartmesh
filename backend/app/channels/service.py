@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from app.channels.base import Channel, ChannelStopTimeout
+from app.channels.base import Channel, ChannelRefused, ChannelStopTimeout, ChannelUnavailable
 from app.channels.leadership import ChannelLeadership, RenewOutcome
 from app.channels.manager import DEFAULT_CHANNEL_MAX_CONCURRENCY, DEFAULT_CHANNEL_SHUTDOWN_GRACE_PERIOD_SECONDS, DEFAULT_GATEWAY_URL, DEFAULT_LANGGRAPH_URL, ChannelManager
 from app.channels.message_bus import DEFAULT_INBOUND_QUEUE_MAXSIZE, MessageBus
@@ -288,6 +288,8 @@ class ChannelService:
         self._lease_actions: dict[str, asyncio.Task] = {}
         # provider -> (consecutive failed starts, monotonic time of next retry)
         self._lease_start_backoff: dict[str, tuple[int, float]] = {}
+        self._refused_apps: set[str] = set()
+        self._checked_slack_login: tuple[str, str | None, str] | None = None
         # Web-UI runtime config (``channel_runtime_configs`` for a database).
         # Resolved on first reload when not given; the cipher decrypts it then.
         self._runtime_config_store = runtime_config_store
@@ -374,6 +376,7 @@ class ChannelService:
                 return
             self._running = True
 
+        self._refused_apps.clear()
         ready_status = await self.ensure_ready_channels(attempts=2)
         ready_count = sum(1 for ready in ready_status.values() if ready)
         if self._leadership is None:
@@ -418,8 +421,48 @@ class ChannelService:
                     logger.info("A configured channel is disabled, skipping")
                 continue
 
-            ready_status[name] = await self.ensure_channel_ready(name, attempts=attempts)
+            if self.manages_app(name):
+                self._watch_app(name)
+                ready_status[name] = self._transport_running(name)
+            else:
+                ready_status[name] = await self.ensure_channel_ready(name, attempts=attempts)
         return ready_status
+
+    def manages_app(self, name: str) -> bool:
+        return name != "telegram" and name in (self.catalog_apps or ())
+
+    def _watch_app(self, name: str) -> None:
+        if not self._running or not self.manages_app(name) or not self._wants_transport(name):
+            return
+        if self._arbitrated(name):
+            # Renewals own subsequent attempts, including credential changes on peers.
+            if self._supervisor_task is None:
+                self._schedule_lease_action(name, lambda: self._start_led_transport(name, reload_config=False), preempt=False)
+            return
+        self._schedule_lease_action(name, lambda: self._monitor_app(name), preempt=False)
+
+    async def _monitor_app(self, name: str) -> None:
+        delay = 1
+        while self._running and self.manages_app(name) and self._wants_transport(name):
+            if name in self._refused_apps:
+                return
+            if self._transport_running(name):
+                delay = 1
+                await asyncio.sleep(2)
+                continue
+            await self.ensure_channel_ready(name)
+            if name in self._refused_apps:
+                return
+            if not self._transport_running(name):
+                await asyncio.sleep(delay)
+                delay = min(60, delay * 2)
+
+    async def _interrupt_app(self, name: str) -> None:
+        if self.manages_app(name):
+            action = self._lease_actions.get(name)
+            if action and not action.done():
+                action.cancel()
+                await asyncio.gather(action, return_exceptions=True)
 
     async def ensure_channel_ready(
         self,
@@ -690,6 +733,16 @@ class ChannelService:
     async def configure_channel(self, name: str, config: dict[str, Any], *, persist: Callable[[], Awaitable[None]] | None = None) -> bool:
         """Apply runtime config for a channel and restart it if the service is running."""
         async with self._channel_lock(name):
+            if name == "slack" and self.manages_app(name):
+                from app.channels.slack import check_sign_in
+
+                try:
+                    self._checked_slack_login = await check_sign_in(config)
+                except ChannelRefused:
+                    return False
+            previous = self._config.get(name)
+            was_refused = name in self._refused_apps
+            self._refused_apps.discard(name)
             self._bump_config_epoch(name)
             try:
                 self._config[name] = dict(config)
@@ -697,16 +750,34 @@ class ChannelService:
                 # entered in the browser that are never written to config.yaml) — a
                 # file reload here would clobber it with the stale on-disk entry.
                 if self._running and not await self._restart_channel_locked(name, reload_config=False, accept_peer_leader=True):
+                    if self.manages_app(name):
+                        if previous is None:
+                            self._config.pop(name, None)
+                        else:
+                            self._config[name] = previous
+                        if was_refused:
+                            self._refused_apps.add(name)
+                        else:
+                            self._refused_apps.discard(name)
+                        if name == "slack":
+                            raise ChannelUnavailable
                     return False
                 if persist is not None:
                     await persist()
                 return True
             finally:
+                if name == "slack":
+                    self._checked_slack_login = None
+                if self.manages_app(name):
+                    self._lease_start_backoff.pop(name, None)
+                    self._watch_app(name)
                 self._bump_config_epoch(name)
 
     async def remove_channel(self, name: str, *, persist: Callable[[], Awaitable[None]] | None = None) -> bool:
         """Remove runtime config for a channel and stop it if currently running."""
+        await self._interrupt_app(name)
         async with self._channel_lock(name):
+            self._refused_apps.discard(name)
             self._bump_config_epoch(name)
             try:
                 self._config.pop(name, None)
@@ -824,6 +895,9 @@ class ChannelService:
             config["product_name"] = self._product_name
             if name == "slack":
                 config["verify_sign_in"] = True
+                if self.manages_app(name):
+                    config["catalog_login"] = True
+                    config["checked_login"] = self._checked_slack_login
             if name == "buzz" and "seen_event_store_path" not in config:
                 # Durable processed-event ids for the Buzz connector's replay
                 # guard. Wired here (like channel_store) rather than defaulted
@@ -859,6 +933,8 @@ class ChannelService:
                 await self._stop_and_discard_channel(name, channel)
                 return False
             if not channel.is_running:
+                if self.manages_app(name) and getattr(channel, "credentials_refused", False) is True:
+                    self._refused_apps.add(name)
                 logger.error("Channel did not enter a running state after start()")
                 await self._stop_and_discard_channel(name, channel)
                 return False
@@ -967,6 +1043,8 @@ class ChannelService:
 
     async def _supervise(self) -> None:
         lead = self._leadership
+        # Even unusually long leases must give recovering apps a timely tick.
+        interval = min(lead.renew_interval, 15) if self.catalog_apps else lead.renew_interval
         loop = asyncio.get_running_loop()
         next_tick = loop.time()
         while self._running:
@@ -974,7 +1052,7 @@ class ChannelService:
             # stretch the gap between renewals the deadline is computed from.
             # Missed ticks are skipped, not replayed as a burst.
             now = loop.time()
-            next_tick = max(next_tick + lead.renew_interval, now)
+            next_tick = max(next_tick + interval, now)
             await asyncio.sleep(next_tick - now)
             if not self._running:
                 return
@@ -1045,7 +1123,7 @@ class ChannelService:
             # A transport left without a lease (its stop failed after the lease
             # ended): keep trying to stop it.
             return (lambda: self._stop_transport(name, release=False)), False
-        if self._wants_transport(name) and await lead.acquire(name):
+        if self._wants_transport(name) and name not in self._refused_apps and await lead.acquire(name):
             # Taking over from another instance: reload the provider's config
             # so credentials saved since this instance started are used.
             return (lambda: self._start_led_transport(name, reload_config=True)), False
@@ -1082,6 +1160,7 @@ class ChannelService:
                 config = None  # a disconnect this instance already applied by never loading the provider
             started = False
             if config != current:
+                self._refused_apps.discard(name)
                 self._bump_config_epoch(name)
                 try:
                     if config is None:
@@ -1157,6 +1236,8 @@ class ChannelService:
         self._record_lease_start(name, ok=self._transport_running(name) or not self._wants_transport(name))
 
     def _lease_start_due(self, name: str) -> bool:
+        if name in self._refused_apps:
+            return False
         backoff = self._lease_start_backoff.get(name)
         return backoff is None or self._leadership.now() >= backoff[1]
 
@@ -1165,7 +1246,12 @@ class ChannelService:
             self._lease_start_backoff.pop(name, None)
             return
         failures = self._lease_start_backoff.get(name, (0, 0.0))[0] + 1
-        delay = min(_LEASE_START_BACKOFF_MAX_SECONDS, self._leadership.renew_interval * 2 ** (failures - 1))
+        interval = self._leadership.renew_interval
+        limit = _LEASE_START_BACKOFF_MAX_SECONDS
+        if self.manages_app(name):
+            interval = min(interval, 15)
+            limit = 60 - interval
+        delay = min(limit, interval * 2 ** min(failures - 1, 10))
         self._lease_start_backoff[name] = (failures, self._leadership.now() + delay)
         logger.warning("The %s transport did not start on its leader; retrying in %.0fs (attempt %d)", name, delay, failures)
 
