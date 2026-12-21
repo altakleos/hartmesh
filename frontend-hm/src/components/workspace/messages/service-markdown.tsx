@@ -84,11 +84,21 @@ const components = toStreamdownComponents({
   img: ServiceImage,
 });
 
+function limitMessage(text: string) {
+  if (text.length <= SERVICE_TEXT_LIMIT) return text;
+  // The Gateway counts code points. A JS slice takes UTF-16 offsets.
+  let offset = 0;
+  let count = 0;
+  for (const character of text) {
+    if (count === SERVICE_TEXT_LIMIT) return text.slice(0, offset) + "…";
+    offset += character.length;
+    count++;
+  }
+  return text;
+}
+
 export function ServiceMarkdown({ text }: { text: string }) {
-  const bounded =
-    text.length > SERVICE_TEXT_LIMIT
-      ? text.slice(0, SERVICE_TEXT_LIMIT) + "…"
-      : text;
+  const bounded = limitMessage(text);
   return (
     <SafeMessageResponse
       className="theme-message [overflow-wrap:anywhere]"

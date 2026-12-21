@@ -67,6 +67,16 @@ describe("ServiceMarkdown", () => {
     expect(box.textContent).toContain("mail (a@b.example)");
   });
 
+  it("keeps the final instruction when supplementary characters fit", async () => {
+    const text = "🟢".repeat(SERVICE_TEXT_LIMIT / 2) + " Confirm the date";
+    expect((await show(text)).textContent).toBe(text);
+  });
+
+  it("clips after the last complete Unicode character", async () => {
+    const text = "a".repeat(SERVICE_TEXT_LIMIT - 1) + "🟢";
+    expect((await show(text + "b")).textContent).toBe(text + "…");
+  });
+
   it("bounds a very long message", async () => {
     const box = await show("word ".repeat(20_000));
     const shown = box.textContent ?? "";

@@ -151,8 +151,8 @@ export function ServiceQuestionCard({
     setAwaiting(true);
   }
 
-  const disabled =
-    busy || !onAnswer || view.state === "sending" || pressed !== null;
+  const sending = view.state === "sending" || pressed !== null;
+  const disabled = busy || !onAnswer || sending;
   const choiceButton = (choice: ServiceChoice) => (
     <Button
       key={choice.value}
@@ -224,6 +224,7 @@ export function ServiceQuestionCard({
               className="h-auto max-w-full px-0 whitespace-normal underline"
               aria-expanded={moreOpen}
               aria-controls={moreId}
+              disabled={sending}
               onClick={() => setMoreOpen((open) => !open)}
             >
               {copy.question.more}

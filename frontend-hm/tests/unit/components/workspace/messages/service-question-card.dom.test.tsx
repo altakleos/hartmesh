@@ -257,6 +257,31 @@ describe("ServiceQuestionCard", () => {
     expect(button("One moment…")).toBeTruthy();
   });
 
+  it("keeps a pending secondary action in view until a refusal permits retry", async () => {
+    mock.question.mockResolvedValue(open({ choices: [ONCE, DENY, ALWAYS] }));
+    let finish: (sent: boolean) => void = () => undefined;
+    const onAnswer = rs.fn(
+      () => new Promise<boolean>((resolve) => (finish = resolve)),
+    );
+    mount({ onAnswer });
+    const more = await screen.findByRole("button", { name: "More choices" });
+    fireEvent.click(more);
+    for (const attempt of [1, 2]) {
+      fireEvent.click(button("Always allow sending"));
+      expect(onAnswer).toHaveBeenCalledTimes(attempt);
+      expect(more.hasAttribute("disabled")).toBe(true);
+      fireEvent.click(more);
+      expect(more.getAttribute("aria-expanded")).toBe("true");
+      expect(button("One moment…").hasAttribute("disabled")).toBe(true);
+      await act(async () => finish(false));
+      await screen.findByRole("alert");
+      expect(more.hasAttribute("disabled")).toBe(false);
+      expect(button("Always allow sending").hasAttribute("disabled")).toBe(
+        false,
+      );
+    }
+  });
+
   it("reports a refusal and offers another try", async () => {
     mock.question.mockResolvedValue(open());
     const onAnswer = rs.fn(async () => false);
