@@ -219,6 +219,9 @@ Wall clock timing for a run. Located at `<run-dir>/timing.json`.
 ## benchmark.json
 
 Output from Benchmark mode. Located at `benchmarks/<timestamp>/benchmark.json`.
+Aggregation accepts flat or nested runs with a numeric `summary.pass_rate` between 0 and 1 inclusive.
+If no valid runs are found, the command exits with an error and leaves existing reports untouched.
+The example below shows uniform run counts.
 
 ```json
 {
@@ -229,7 +232,8 @@ Output from Benchmark mode. Located at `benchmarks/<timestamp>/benchmark.json`.
     "analyzer_model": "most-capable-model",
     "timestamp": "2026-01-15T10:30:00Z",
     "evals_run": [1, 2, 3],
-    "runs_per_configuration": 3
+    "runs_per_configuration": 3,
+    "delta_method": "equal_weight_per_shared_eval"
   },
 
   "runs": [
@@ -290,9 +294,13 @@ Output from Benchmark mode. Located at `benchmarks/<timestamp>/benchmark.json`.
   - `skill_name`: Name of the skill
   - `timestamp`: When the benchmark was run
   - `evals_run`: List of eval names or IDs
-  - `runs_per_configuration`: Number of runs per config (e.g. 3)
+  - `runs_per_configuration`: Number of accepted runs per eval and configuration when all counts are equal, or `null` when they differ.
+  - `run_counts_by_eval`: Present only when counts differ. Maps eval IDs to accepted run counts by configuration, including zero for a configuration with no accepted runs in that eval.
+  - `delta_method`: New reports declare `equal_weight_per_shared_eval`. The viewer shows the method in the delta heading when it recognizes this value. Legacy reports may omit the field and display `Delta`.
+  - `delta_evals_by_metric`: Lists the evaluation IDs for each reported delta when the metrics use different sets of evaluations.
+  - `delta_eval_ids`: Present only when `delta` covers a subset of `evals_run`. Lists the eval IDs measured in both configurations.
 - `runs[]`: Individual run results
-  - `eval_id`: Numeric eval identifier
+  - `eval_id`: Numeric eval identifier. Declared IDs must be unique. The aggregator uses unclaimed directory numbers for missing IDs, then assigns unused numbers to the remaining evaluations.
   - `eval_name`: Human-readable eval name (used as section header in the viewer)
   - `configuration`: Must be `"with_skill"` or `"without_skill"` (the viewer uses this exact string for grouping and color coding)
   - `run_number`: Integer run number (1, 2, 3...)
@@ -300,9 +308,12 @@ Output from Benchmark mode. Located at `benchmarks/<timestamp>/benchmark.json`.
     - `tokens`: Uses sibling `timing.json.total_tokens` when it is a finite, non-negative number (including zero), independently of duration fields in `grading.json`. If missing, null, or invalid, aggregation retains the legacy `execution_metrics.output_chars` proxy, defaulting to zero if that is also missing.
     - `time_seconds`: Preserves the grading duration. When it is zero or absent, uses a finite, non-negative `timing.json.total_duration_seconds`, otherwise zero. Timing fields are validated independently, so an invalid duration does not discard valid tokens and vice versa.
     - An unreadable or non-UTF-8 `timing.json`, malformed JSON, a non-object document, or an invalid timing field emits a warning identifying the file (and field, where applicable). Strings, booleans, arrays, objects, negative values, and non-finite numbers are invalid measurements. Missing or null fields use their fallbacks without a warning. Other runs continue to be aggregated.
+    - `passed`, `failed` and `total` are null when a grade does not report those counts.
+    - `missing_metrics`: Optional list of unavailable measurements. A missing duration or token count keeps its numeric zero fallback for older readers. A recorded zero and the documented output-character fallback are available values.
 - `run_summary`: Statistical aggregates per configuration
+  - A metric with missing values also has `measured` statistics excluding those fallbacks, or null when none were recorded. Reports use these statistics when present. Deltas compare only the evaluations with available values on both sides for that metric.
   - `with_skill` / `without_skill`: Each contains `pass_rate`, `time_seconds`, `tokens` objects with `mean` and `stddev` fields
-  - `delta`: Difference strings like `"+0.50"`, `"+13.0"`, `"+1700"`
+  - `delta`: Difference strings like `"+0.50"`, `"+13.0"`, `"+1700"`. With `equal_weight_per_shared_eval`, runs are averaged within each eval measured in both configurations, then each eval gets equal weight. With uneven run counts the delta can differ from the difference of the per-configuration means. When no eval has accepted runs on both sides, the aggregator writes an empty object.
 - `notes`: Freeform observations from the analyzer
 
 **Important:** The viewer reads these field names exactly. Using `config` instead of `configuration`, or putting `pass_rate` at the top level of a run instead of nested under `result`, will cause the viewer to show empty/zero values. Always reference this schema when generating benchmark.json manually.

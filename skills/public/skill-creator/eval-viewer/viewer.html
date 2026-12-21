@@ -61,6 +61,7 @@
       font-size: 0.875rem;
       opacity: 0.8;
       text-align: right;
+      white-space: nowrap;
     }
 
     /* ---- Main content ---- */
@@ -267,6 +268,14 @@
       cursor: pointer;
       user-select: none;
     }
+    button.grades-toggle {
+      min-height: 44px;
+      padding: 0;
+      background: none;
+      border: none;
+      font: inherit;
+      color: var(--text);
+    }
     .grades-toggle:hover {
       color: var(--accent);
     }
@@ -274,6 +283,9 @@
       margin-right: 0.5rem;
       transition: transform 0.15s;
       font-size: 0.75rem;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .grades-toggle .arrow { transition: none; }
     }
     .grades-toggle .arrow.open {
       transform: rotate(90deg);
@@ -324,6 +336,12 @@
     }
 
     /* ---- View tabs ---- */
+    .view-tabs, .benchmark-view, #grades-section {
+      --text-muted: #625f57;
+      --accent: #994323;
+      --green: #425c2e;
+      --red: #982d2d;
+    }
     .view-tabs {
       display: flex;
       gap: 0;
@@ -333,6 +351,7 @@
       flex-shrink: 0;
     }
     .view-tab {
+      min-height: 44px;
       font-family: 'Poppins', sans-serif;
       padding: 0.625rem 1.25rem;
       font-size: 0.8125rem;
@@ -342,9 +361,12 @@
       background: none;
       color: var(--text-muted);
       border-bottom: 2px solid transparent;
-      transition: all 0.15s;
     }
     .view-tab:hover { color: var(--text); }
+    button.grades-toggle:focus-visible, .view-tab:focus-visible, .benchmark-view:focus-visible {
+      outline: 2px solid var(--text);
+      outline-offset: -2px;
+    }
     .view-tab.active {
       color: var(--accent);
       border-bottom-color: var(--accent);
@@ -355,9 +377,11 @@
     /* ---- Benchmark view ---- */
     .benchmark-view {
       padding: 1.5rem 2rem;
+      overflow-wrap: anywhere;
       overflow-y: auto;
       flex: 1;
     }
+    .benchmark-view p { margin-bottom: 1.25rem; }
     .benchmark-table {
       border-collapse: collapse;
       background: var(--surface);
@@ -371,6 +395,11 @@
       padding: 0.625rem 0.75rem;
       text-align: left;
       border: 1px solid var(--border);
+    }
+    @media (max-width: 480px) {
+      .view-tabs, .benchmark-view { padding-inline: 0.75rem; }
+      .benchmark-table:first-of-type { table-layout: fixed; }
+      .benchmark-table th, .benchmark-table td { padding-inline: 0.375rem; }
     }
     .benchmark-table th {
       font-family: 'Poppins', sans-serif;
@@ -552,8 +581,8 @@
 
     <!-- View tabs (only shown when benchmark data exists) -->
     <div class="view-tabs" id="view-tabs" style="display:none;">
-      <button class="view-tab active" onclick="switchView('outputs')">Outputs</button>
-      <button class="view-tab" onclick="switchView('benchmark')">Benchmark</button>
+      <button class="view-tab active" aria-pressed="true" aria-controls="panel-outputs" onclick="switchView('outputs')">Outputs</button>
+      <button class="view-tab" aria-pressed="false" aria-controls="panel-benchmark" onclick="switchView('benchmark')">Benchmark</button>
     </div>
 
     <!-- Outputs panel (qualitative review) -->
@@ -589,10 +618,10 @@
       <!-- Grades (collapsible) -->
       <div class="section" id="grades-section" style="display:none;">
         <div class="section-header">
-          <div class="grades-toggle" onclick="toggleGrades()">
-            <span class="arrow" id="grades-arrow">&#9654;</span>
+          <button class="grades-toggle" id="grades-button" aria-controls="grades-content" aria-expanded="false" onclick="toggleGrades()">
+            <span class="arrow" id="grades-arrow" aria-hidden="true">&#9654;</span>
             Formal Grades
-          </div>
+          </button>
         </div>
         <div class="grades-content" id="grades-content"></div>
       </div>
@@ -624,7 +653,7 @@
 
     <!-- Benchmark panel (quantitative stats) -->
     <div class="view-panel" id="panel-benchmark">
-      <div class="benchmark-view" id="benchmark-content">
+      <div class="benchmark-view" id="benchmark-content" tabindex="0" role="region" aria-label="Benchmark results">
         <div class="benchmark-empty">No benchmark data available. Run a benchmark to see quantitative results here.</div>
       </div>
     </div>
@@ -869,9 +898,10 @@
       // Reset to collapsed
       content.classList.remove("open");
       document.getElementById("grades-arrow").classList.remove("open");
+      document.getElementById("grades-button").setAttribute("aria-expanded", "false");
 
       const summary = grading.summary || {};
-      const expectations = grading.expectations || [];
+      const expectations = Array.isArray(grading.expectations) ? grading.expectations.filter(e => e && typeof e === "object") : [];
 
       let html = '<div style="padding: 1rem;">';
 
@@ -882,14 +912,16 @@
       const badgeClass = summary.pass_rate >= 0.8 ? "grade-pass" : summary.pass_rate >= 0.5 ? "" : "grade-fail";
       html += '<div class="grades-summary">';
       html += '<span class="grade-badge ' + badgeClass + '">' + passRate + '</span>';
-      html += '<span>' + (summary.passed || 0) + ' passed, ' + (summary.failed || 0) + ' failed of ' + (summary.total || 0) + '</span>';
+      if (summary.total > 0 && summary.passed != null && summary.failed != null) {
+        html += '<span>' + escapeHtml(summary.passed || 0) + ' passed, ' + escapeHtml(summary.failed || 0) + ' failed of ' + escapeHtml(summary.total || 0) + '</span>';
+      }
       html += '</div>';
 
       // Assertions list
       html += '<ul class="assertion-list">';
       for (const exp of expectations) {
-        const statusClass = exp.passed ? "pass" : "fail";
-        const statusIcon = exp.passed ? "\u2713" : "\u2717";
+        const statusClass = exp.passed === true ? "pass" : exp.passed === false ? "fail" : "";
+        const statusIcon = !statusClass ? "Unreported" : exp.passed ? "\u2713" : "\u2717";
         html += '<li class="assertion-item">';
         html += '<span class="assertion-status ' + statusClass + '">' + statusIcon + '</span>';
         html += '<span>' + escapeHtml(exp.text) + '</span>';
@@ -907,8 +939,9 @@
     function toggleGrades() {
       const content = document.getElementById("grades-content");
       const arrow = document.getElementById("grades-arrow");
-      content.classList.toggle("open");
-      arrow.classList.toggle("open");
+      const open = content.classList.toggle("open");
+      document.getElementById("grades-button").setAttribute("aria-expanded", String(open));
+      arrow.classList.toggle("open", open);
     }
 
     // ---- Previous outputs (collapsible) ----
@@ -1076,8 +1109,8 @@
 
     // ---- Keyboard nav ----
     document.addEventListener("keydown", (e) => {
-      // Don't capture when typing in textarea
-      if (e.target.tagName === "TEXTAREA") return;
+      // Leave scrolling alone while reading the benchmark.
+      if (e.target.tagName === "TEXTAREA" || !document.getElementById("panel-outputs").classList.contains("active")) return;
 
       if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
         e.preventDefault();
@@ -1097,17 +1130,19 @@
     }
 
     function escapeHtml(text) {
-      const div = document.createElement("div");
-      div.textContent = text;
-      return div.innerHTML;
+      return String(text ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
     }
 
     // ---- View switching ----
     function switchView(view) {
-      document.querySelectorAll(".view-tab").forEach(t => t.classList.remove("active"));
-      document.querySelectorAll(".view-panel").forEach(p => p.classList.remove("active"));
-      document.querySelector(`[onclick="switchView('${view}')"]`).classList.add("active");
-      document.getElementById("panel-" + view).classList.add("active");
+      document.querySelectorAll(".view-tab").forEach(tab => {
+        const id = tab.getAttribute("aria-controls");
+        const active = id === "panel-" + view;
+        tab.setAttribute("aria-pressed", String(active));
+        tab.classList.toggle("active", active);
+        document.getElementById(id).classList.toggle("active", active);
+      });
     }
 
     // ---- Benchmark rendering ----
@@ -1129,15 +1164,25 @@
       html += "<h2 style='font-family: Poppins, sans-serif; margin-bottom: 0.5rem;'>Benchmark Results</h2>";
       html += "<p style='color: var(--text-muted); font-size: 0.875rem; margin-bottom: 1.25rem;'>";
       if (metadata.skill_name) html += "<strong>" + escapeHtml(metadata.skill_name) + "</strong> &mdash; ";
-      if (metadata.timestamp) html += metadata.timestamp + " &mdash; ";
-      if (metadata.evals_run) html += "Evals: " + metadata.evals_run.join(", ") + " &mdash; ";
-      html += (metadata.runs_per_configuration || "?") + " runs per configuration";
+      if (metadata.timestamp) html += escapeHtml(metadata.timestamp) + " &mdash; ";
+      if (metadata.evals_run) html += "Evals: " + escapeHtml(metadata.evals_run.join(", ")) + " &mdash; ";
+      if (metadata.run_counts_by_eval) {
+        html += "uneven run counts";
+        for (const [evalId, counts] of Object.entries(metadata.run_counts_by_eval)) {
+          const breakdown = Object.entries(counts).map(([config, count]) => config + "=" + count).join(", ");
+          html += "<br>" + escapeHtml("Eval " + evalId + ": " + breakdown);
+        }
+      } else {
+        const count = metadata.runs_per_configuration;
+        html += escapeHtml(count ?? "?") + (count === 1 ? " run" : " runs") + " per configuration";
+      }
       html += "</p>";
 
       // Summary table
       html += '<table class="benchmark-table">';
 
       function fmtStat(stat, pct) {
+        if (stat && Object.hasOwn(stat, "measured")) stat = stat.measured;
         if (!stat) return "—";
         const suffix = pct ? "%" : "";
         const m = pct ? (stat.mean * 100).toFixed(0) : stat.mean.toFixed(1);
@@ -1159,24 +1204,30 @@
       const configB = configs[1] || "config_b";
       const labelA = configA.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
       const labelB = configB.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
-      const a = summary[configA] || {};
-      const b = summary[configB] || {};
       const delta = summary.delta || {};
+      const incomplete = summary.delta && Object.keys(summary.delta).length === 0;
+      const measured = new Set((data.runs || []).map(r => r.configuration));
+      // Show an unmeasured side as missing rather than as a zero score
+      const statsFor = config => (incomplete && !measured.has(config)) ? {} : (summary[config] || {});
+      const a = statsFor(configA);
+      const b = statsFor(configB);
 
-      html += "<thead><tr><th>Metric</th><th>" + escapeHtml(labelA) + "</th><th>" + escapeHtml(labelB) + "</th><th>Delta</th></tr></thead>";
+      const deltaLabel = metadata.delta_method === "equal_weight_per_shared_eval"
+        ? "Delta (equal weight per shared eval)" : "Delta";
+      html += "<thead><tr><th>Metric</th><th>" + escapeHtml(labelA) + "</th><th>" + escapeHtml(labelB) + "</th><th>" + deltaLabel + "</th></tr></thead>";
       html += "<tbody>";
 
       html += "<tr><td><strong>Pass Rate</strong></td>";
       html += "<td>" + fmtStat(a.pass_rate, true) + "</td>";
       html += "<td>" + fmtStat(b.pass_rate, true) + "</td>";
-      html += '<td class="' + deltaClass(delta.pass_rate) + '">' + (delta.pass_rate || "—") + "</td></tr>";
+      html += '<td class="' + deltaClass(delta.pass_rate) + '">' + escapeHtml(delta.pass_rate || "—") + "</td></tr>";
 
       // Time (only show row if data exists)
       if (a.time_seconds || b.time_seconds) {
         html += "<tr><td><strong>Time (s)</strong></td>";
         html += "<td>" + fmtStat(a.time_seconds, false) + "</td>";
         html += "<td>" + fmtStat(b.time_seconds, false) + "</td>";
-        html += '<td class="' + deltaClass(delta.time_seconds) + '">' + (delta.time_seconds ? delta.time_seconds + "s" : "—") + "</td></tr>";
+        html += '<td class="' + deltaClass(delta.time_seconds) + '">' + escapeHtml(delta.time_seconds ? delta.time_seconds + "s" : "—") + "</td></tr>";
       }
 
       // Tokens (only show row if data exists)
@@ -1184,10 +1235,24 @@
         html += "<tr><td><strong>Tokens</strong></td>";
         html += "<td>" + fmtStat(a.tokens, false) + "</td>";
         html += "<td>" + fmtStat(b.tokens, false) + "</td>";
-        html += '<td class="' + deltaClass(delta.tokens) + '">' + (delta.tokens || "—") + "</td></tr>";
+        html += '<td class="' + deltaClass(delta.tokens) + '">' + escapeHtml(delta.tokens || "—") + "</td></tr>";
       }
 
       html += "</tbody></table>";
+
+      if (incomplete) {
+        html += "<p style='color: var(--text-muted); font-size: 0.875rem;'>Comparison incomplete: delta omitted until both configurations have accepted runs for the same eval.</p>";
+      }
+      if (metadata.delta_evals_by_metric) {
+        const scope = ["Configuration averages can include additional runs."];
+        for (const [key, label] of [["pass_rate", "Pass rate compares"], ["time_seconds", "Time compares"], ["tokens", "Tokens compare"]]) {
+          const ids = metadata.delta_evals_by_metric[key];
+          if (ids) scope.push(label + " evals " + ids.join(", ") + ".");
+        }
+        html += "<p>" + escapeHtml(scope.join(" ")) + "</p>";
+      } else if (metadata.delta_eval_ids) {
+        html += "<p style='color: var(--text-muted); font-size: 0.875rem;'>" + escapeHtml("Delta covers only the evals measured in both configurations: " + metadata.delta_eval_ids.join(", ") + ".") + "</p>";
+      }
 
       // Per-eval breakdown (if runs data available)
       const runs = data.runs || [];
@@ -1196,7 +1261,8 @@
 
         html += "<h3 style='font-family: Poppins, sans-serif; margin-bottom: 0.75rem;'>Per-Eval Breakdown</h3>";
 
-        const hasTime = runs.some(r => r.result && r.result.time_seconds != null);
+        const timeOf = result => result && !result.missing_metrics?.includes("time_seconds") ? result.time_seconds : null;
+        const hasTime = runs.some(r => timeOf(r.result) != null);
         const hasErrors = runs.some(r => r.result && r.result.errors > 0);
 
         for (const evalId of evalIds) {
@@ -1219,17 +1285,18 @@
             if (configRuns.length === 0) continue;
 
             const rowClass = ci === 0 ? "benchmark-row-with" : "benchmark-row-without";
-            const configLabel = config.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+            const configLabel = escapeHtml(config.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()));
 
             for (const run of configRuns) {
               const r = run.result || {};
               const prClass = r.pass_rate >= 0.8 ? "benchmark-delta-positive" : r.pass_rate < 0.5 ? "benchmark-delta-negative" : "";
               html += '<tr class="' + rowClass + '">';
               html += "<td>" + configLabel + "</td>";
-              html += "<td>" + run.run_number + "</td>";
-              html += '<td class="' + prClass + '">' + ((r.pass_rate || 0) * 100).toFixed(0) + "% (" + (r.passed || 0) + "/" + (r.total || 0) + ")</td>";
-              if (hasTime) html += "<td>" + (r.time_seconds != null ? r.time_seconds.toFixed(1) : "—") + "</td>";
-              if (hasErrors) html += "<td>" + (r.errors || 0) + "</td>";
+              html += "<td>" + escapeHtml(run.run_number) + "</td>";
+              const counts = r.total > 0 && r.passed != null ? " (" + escapeHtml(r.passed) + "/" + escapeHtml(r.total) + ")" : "";
+              html += '<td class="' + prClass + '">' + ((r.pass_rate || 0) * 100).toFixed(0) + "%" + counts + "</td>";
+              if (hasTime) html += "<td>" + (timeOf(r) != null ? r.time_seconds.toFixed(1) : "—") + "</td>";
+              if (hasErrors) html += "<td>" + escapeHtml(r.errors || 0) + "</td>";
               html += "</tr>";
             }
 
@@ -1242,7 +1309,7 @@
             html += "<td>Avg</td>";
             html += '<td class="' + avgPrClass + '">' + (avgRate * 100).toFixed(0) + "%</td>";
             if (hasTime) {
-              const times = configRuns.map(r => (r.result || {}).time_seconds).filter(t => t != null);
+              const times = configRuns.map(r => timeOf(r.result)).filter(t => t != null);
               html += "<td>" + (times.length ? (times.reduce((a, b) => a + b, 0) / times.length).toFixed(1) : "—") + "</td>";
             }
             if (hasErrors) html += "<td></td>";
@@ -1251,7 +1318,7 @@
           html += "</tbody></table>";
 
           // Per-assertion detail for this eval
-          const runsWithExpectations = {};
+          const runsWithExpectations = Object.create(null);
           for (const config of configGroups) {
             runsWithExpectations[config] = evalRuns.filter(r => r.configuration === config && r.expectations && r.expectations.length > 0);
           }
@@ -1287,9 +1354,11 @@
                 for (const run of runsWithExpectations[config]) {
                   const exp = (run.expectations || []).find(e => e.text === assertionText);
                   if (exp) {
-                    const cls = exp.passed ? "benchmark-delta-positive" : "benchmark-delta-negative";
-                    const icon = exp.passed ? "\u2713" : "\u2717";
-                    html += '<span class="' + cls + '" title="Run ' + run.run_number + ': ' + escapeHtml(exp.evidence || "") + '">' + icon + "</span> ";
+                    const cls = exp.passed === true ? "benchmark-delta-positive" : exp.passed === false ? "benchmark-delta-negative" : "";
+                    const status = !cls ? "Unreported" : exp.passed ? "Passed" : "Failed";
+                    html += '<div><span class="' + cls + '">Run ' + escapeHtml(run.run_number) + ': ' + status + '</span>';
+                    if (exp.evidence) html += '<div class="assertion-evidence">' + escapeHtml(exp.evidence) + '</div>';
+                    html += '</div>';
                   } else {
                     html += "— ";
                   }

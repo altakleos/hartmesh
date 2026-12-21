@@ -9,7 +9,7 @@ Previous DeerFlow checkpoint `0f270dfc5b21a66f8489ceffd23da658195da226`
 Fixed DeerFlow target `9a6a6089b1b911595edbb06b3809a07440abde27`
 
 The inventory contains 213 commits in reverse topological order. The plan calls for
-77 direct adoptions, 93 adaptations and 43 deferrals. Only the progress
+76 direct adoptions, 94 adaptations and 43 deferrals. Only the progress
 entries identify integrated work.
 Carry the exact upstream reference frontend at each checkpoint and port selected
 client behavior separately. Preserve the published migration chain, local
@@ -96,7 +96,7 @@ release versions, deployment defaults and merge checks.
    must preserve its media type without consulting the host MIME registry
    on the event loop.
 
-9. **Keep tool instructions stable when context changes.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-context-dec16).
+9. **Keep tool instructions stable when context changes.** [Pull request and checks](https://github.com/altakleos/hartmesh/pull/873).
    Based on `a720030cdf42d5a9855ad95ceecf2047dfc0cfff`, after [#829](https://github.com/altakleos/hartmesh/pull/829).
    Row 13 advances the checkpoint to `f590e4d08fd85aa580533069326312c8485ff19b`.
    The reference frontend stays at tree `c6da477a36058cf7b11cb2e399659472809cb67c`.
@@ -106,6 +106,15 @@ release versions, deployment defaults and merge checks.
    Include the system instruction fix from row 115 and cover row 30 through
    dispatch accounting tests with and without steering. Retest both at
    their source checkpoints. Whole-history caching remains deferred.
+
+10. **Compare skill runs on shared evaluations.** [Pull request and checks](https://github.com/altakleos/hartmesh/pulls?q=is%3Apr+head%3Async%2Fdeerflow-benchmarks-dec16).
+    Based on `beb12d4e3c2a3019ed060c0248c8f95b49aa3b66`, after [#873](https://github.com/altakleos/hartmesh/pull/873).
+    Row 14 advances the checkpoint to `ace0aa938a4b55ca7ea5a0b5672151e68e75ee91`.
+    The reference frontend stays at tree `c6da477a36058cf7b11cb2e399659472809cb67c`.
+    An empty benchmark must fail without overwriting an earlier report.
+    Give each shared evaluation equal weight even with unequal run counts.
+    Keep missing measurements distinct from a measured zero and prevent
+    a missing evaluation ID from creating a false match.
 
 ## Early port beyond the fixed target
 
@@ -199,7 +208,7 @@ revocation, cancellation and settlement before enabling them.
 | 11 | `f064b3f42` | Adapt | Reject input aliases, including changes during formatting or opening. Check the opened report before truncation to preserve access rules on shared storage. |
 | 12 | `fb5fe8d6f` | Adopt | Load origin TLS trust off the event loop during DingTalk client setup. Preserve cancellation safety and specify the upload content type explicitly. |
 | 13 | `f590e4d08` | Adapt | Keep the system rules stable across tool calls. Render live checkpoint data only in model requests. Defer whole-history caching until it can preserve compaction order and revoke old context without adding hidden turns to history. |
-| 14 | `ace0aa938` | Adopt | Fail empty skill benchmark runs without publishing misleading reports and compare shared evaluations on equal terms. |
+| 14 | `ace0aa938` | Adapt | Reject empty benchmarks and compare shared evaluations with equal weight. Handle missing IDs, display incomplete comparisons in both reports and keep report labels and notes as text. |
 | 15 | `e6ef3da06` | Adopt | Drop unsupported GPT-6 sampling parameters across official OpenAI routes and preserve compatible endpoints and disabled reasoning. |
 | 16 | `480c359e1` | Defer | The product has no configurable code-point truncation marker. Revisit if a client introduces that helper. |
 | 17 | `c93afef8b` | Defer | The capability-center plugin editor is absent. Revisit localized parser errors if that editor is introduced. |
