@@ -50,10 +50,11 @@ export function useSettingsChannels(onPage: boolean, app?: string) {
         (provider) => provider.enabled || provider.withdrawn,
       )
     : [];
-  // Current shared apps include a live service state. Keep local and
-  // older installations on their original account management surface.
+  // Keep the local page (including open dialogs) during a failed refresh.
+  // A shared app's live state still takes precedence over local settings.
+  const local = !installed && !app && (telegram.known || catalog.enabled);
   let shared =
-    pendingList ||
+    (pendingList && !local) ||
     providers.some(
       (item) =>
         item.provider !== "telegram" &&
@@ -143,6 +144,11 @@ export function useSettingsChannels(onPage: boolean, app?: string) {
   }
   const loading = catalog.isLoading || (readAccounts && accounts.isLoading);
   const error = catalog.error ?? (readAccounts ? accounts.error : null);
+  if (catalog.error && !shared) {
+    // A cached provider keeps its dialog mounted but cannot offer new actions.
+    for (const group of groups.values())
+      group.hidden = !group.connections.length;
+  }
   const telegramOnly =
     !(pendingList && installed) &&
     telegramKnown &&
