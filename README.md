@@ -494,6 +494,11 @@ than one is available. If another model takes over a reply, chat identifies
 both models above the response. The same detail appears in shared copies
 and downloads.
 
+If no model responds, **Send again** below the latest warning submits a
+fresh copy with the model currently selected. It keeps the existing chat
+intact and leaves any draft in the composer. The copy reuses the original
+attachments and knowledge selection.
+
 When the workspace cannot check your session, **Log out** in the outage notice
 clears this browser's session and opens sign-in.
 

@@ -70,6 +70,7 @@ import {
 } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
 import { polishInputDraft } from "@/core/input-polish/api";
+import { canQuoteForModel } from "@/core/messages/model-failure";
 import {
   isHiddenFromUIMessage,
   type FileInMessage,
@@ -2715,6 +2716,7 @@ export function InputBox({
     const recent = messagesRef.current
       .filter((m) => m.type === "human" || m.type === "ai")
       .filter((m) => !isHiddenFromUIMessage(m))
+      .filter(canQuoteForModel)
       .map((m) => {
         const role = m.type === "human" ? "user" : "assistant";
         const content = textOfMessage(m) ?? "";

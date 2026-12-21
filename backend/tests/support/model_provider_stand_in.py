@@ -221,6 +221,21 @@ class ModelProviderStandIn:
                 if google and isinstance(rule, _Answer):
                     self._google(call, rule)
                     return
+                if path.endswith("/v1/messages") and not stream and isinstance(rule, _Answer):
+                    self._send_json(
+                        200,
+                        {
+                            "id": stand_in._reply_id(),
+                            "type": "message",
+                            "role": "assistant",
+                            "model": model,
+                            "content": [{"type": "text", "text": rule.text}],
+                            "stop_reason": "end_turn",
+                            "usage": {"input_tokens": 3, "output_tokens": 1},
+                        },
+                        {},
+                    )
+                    return
                 if not path.endswith("/chat/completions") and not (google and isinstance(rule, _Silence)):
                     # Another family's path: only a failure is given, so a client's own retries can be counted.
                     if isinstance(rule, _Failure):

@@ -11,6 +11,7 @@ import {
   useCallback,
   useEffect,
   useContext,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -67,6 +68,7 @@ import { importedFileReceipt } from "@/core/messages/imported-file";
 import {
   modelFailureText,
   readModelFailure,
+  resendTarget,
   type ModelFailure,
 } from "@/core/messages/model-failure";
 import { caption, readLine } from "@/core/messages/model-line";
@@ -383,6 +385,7 @@ export function MessageList({
   loadMoreHistory,
   isHistoryLoading,
   onRegenerateMessage,
+  onResendMessage,
   onEditAndRegenerateMessage,
   onSubmitHumanInput,
   onBranchTurn,
@@ -421,6 +424,7 @@ export function MessageList({
   hasMoreHistory?: boolean;
   loadMoreHistory?: () => void | Promise<boolean>;
   isHistoryLoading?: boolean;
+  onResendMessage?: (threadId: string, notice: string) => Promise<void>;
   onRegenerateMessage?: (
     messageId: string,
     supersededMessageIds: string[],
@@ -1094,7 +1098,40 @@ export function MessageList({
       ),
     [groupedMessages, messageTimes, notices, hasMoreHistory],
   );
+  const [resending, setResending] = useState<string>();
+  const [focusedNotice, setFocusedNotice] = useState<{
+    thread: string;
+    id: string;
+  }>();
+  const noticeAnchor = useRef<HTMLDivElement>(null);
+  // Crossing the live/settled boundary can replace a row. Keep focus
+  // through that transition, unless the reader has moved on.
+  useLayoutEffect(() => {
+    if (focusedNotice?.thread !== threadId) return;
+    const current = document.activeElement;
+    if (
+      current === document.body ||
+      current === noticeAnchor.current?.closest('[role="region"]')
+    ) {
+      noticeAnchor.current?.focus({ preventScroll: true });
+    }
+  });
+  useEffect(() => {
+    if (!focusedNotice) return;
+    const release = () => setFocusedNotice(undefined);
+    const leave = (event: FocusEvent) => {
+      if (event.target !== noticeAnchor.current) release();
+    };
+    document.addEventListener("pointerdown", release, true);
+    document.addEventListener("focusin", leave, true);
+    return () => {
+      document.removeEventListener("pointerdown", release, true);
+      document.removeEventListener("focusin", leave, true);
+    };
+  }, [focusedNotice]);
+  const retryable = onResendMessage && resendTarget(messages);
   const replayActionBusy =
+    resending != null ||
     regeneratingMessageId != null ||
     branchingMessageId != null ||
     editingMessageId != null;
@@ -1676,6 +1713,33 @@ export function MessageList({
                         <>
                           <MessageListItem
                             message={msg}
+                            noticeAnchor={
+                              focusedNotice?.thread === threadId &&
+                              focusedNotice.id === msg.id
+                                ? noticeAnchor
+                                : undefined
+                            }
+                            resend={
+                              retryable &&
+                              msg.id === retryable &&
+                              !someoneElsesGroups.has(groupIndex) &&
+                              !copiedTurns.frozen.has(retryable)
+                                ? {
+                                    busy: replayActionBusy || thread.isLoading,
+                                    send: () => {
+                                      setResending(retryable);
+                                      setFocusedNotice({
+                                        thread: threadId,
+                                        id: retryable,
+                                      });
+                                      void onResendMessage(
+                                        threadId,
+                                        retryable,
+                                      ).finally(() => setResending(undefined));
+                                    },
+                                  }
+                                : undefined
+                            }
                             taskFailure={taskFailures.get(
                               scheduledOrigin(msg)?.task_run_id ?? "",
                             )}

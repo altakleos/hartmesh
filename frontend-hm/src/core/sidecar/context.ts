@@ -1,5 +1,6 @@
 import type { Message } from "@langchain/langgraph-sdk";
 
+import { canQuoteForModel } from "@/core/messages/model-failure";
 import {
   extractTextFromMessage,
   isHiddenFromUIMessage,
@@ -66,7 +67,7 @@ export function buildParentConversationContext(
 ): ParentConversationContextMessage[] {
   const visibleMessages = messages.flatMap((message) => {
     const role = roleOfMessage(message);
-    if (!role || isHiddenFromUIMessage(message)) {
+    if (!role || isHiddenFromUIMessage(message) || !canQuoteForModel(message)) {
       return [];
     }
     const content = extractTextFromMessage(message).trim();

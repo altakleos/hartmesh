@@ -3451,6 +3451,119 @@ async def test_recover_knowledge_scope_skips_hidden_conversation_reference_messa
     assert recovered == source_scope
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("old_scope", [None, {"version": 1, "mode": "disabled"}, {"version": 1, "mode": "selected", "dataset_ids": ["news"]}])
+async def test_resending_keeps_the_previous_scope_without_rewinding(_stub_app_config, old_scope):
+    from unittest.mock import AsyncMock, patch
+
+    from app.gateway.routers.thread_runs import ResendInput, RunCreateRequest
+    from app.gateway.services import start_run
+    from deerflow.runtime import RunManager
+    from deerflow.runtime.runs.store.memory import MemoryRunStore
+
+    set_app_config(
+        AppConfig.model_validate(
+            {
+                "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"},
+                "models": [_RUN_MODEL],
+                "knowledge_base": {"enabled": True, "scope_selection_enabled": True},
+                "tools": [{"name": "knowledge_search", "group": "knowledge", "use": "deerflow.community.ragflow.tools:knowledge_search_tool"}],
+            }
+        )
+    )
+    request = _make_start_run_request(RunManager(store=MemoryRunStore()))
+    prepared = ResendInput(text="Which headlines?", files=[], knowledge_scope=old_scope)
+    reread = AsyncMock(return_value=prepared)
+    data = {"resend_of": "notice", "knowledge_scope": old_scope}
+    body = RunCreateRequest(assistant_id="researcher", input={"messages": [{"type": "human", "content": [{"type": "text", "text": prepared.text}], "additional_kwargs": data}]})
+    worker = AsyncMock()
+    with (
+        patch("app.gateway.services.resolve_agent_factory", return_value=object()),
+        patch("app.gateway.services.run_agent", worker),
+        patch("app.gateway.routers.thread_runs.prepare_resend", reread),
+        patch("app.gateway.services._load_scope_agent_config", new=AsyncMock(return_value=SimpleNamespace(tool_groups=["knowledge"], knowledge_scope={"version": 1, "mode": "all"}))),
+    ):
+        record = await start_run(body, "thread-scope", request)
+        await record.task
+
+    reread.assert_awaited_once()
+    kwargs = worker.await_args.kwargs
+    assert kwargs["knowledge_scope"] == old_scope
+    (message,) = kwargs["graph_input"]["messages"]
+    assert message.additional_kwargs["resend_of"] == "notice"
+    assert message.additional_kwargs.get("knowledge_scope") == old_scope
+    assert message.id and message.id != "notice"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("store_kind", ["memory", "sql"])
+async def test_resend_cannot_run_twice_when_a_peer_finishes_during_setup(_stub_app_config, tmp_path, monkeypatch, store_kind):
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+
+    from app.gateway.routers.thread_runs import ResendInput, RunCreateRequest
+    from app.gateway.services import start_run
+    from deerflow.persistence.engine import close_engine, get_session_factory, init_engine
+    from deerflow.persistence.run import RunRepository
+    from deerflow.runtime import RunManager, RunStatus
+    from deerflow.runtime.runs.store.memory import MemoryRunStore
+
+    prepared = ResendInput(text="When?", files=[], knowledge_scope=None)
+    read = AsyncMock(return_value=prepared)
+    worker = AsyncMock()
+    waiting, release = asyncio.Event(), asyncio.Event()
+
+    async def configure(**kwargs):
+        if not waiting.is_set():
+            waiting.set()
+            await release.wait()
+
+    monkeypatch.setattr("app.gateway.services.resolve_agent_factory", lambda *_: object())
+    monkeypatch.setattr("app.gateway.routers.thread_runs.prepare_resend", read)
+    monkeypatch.setattr("app.gateway.services._load_scope_agent_config", configure)
+    monkeypatch.setattr("app.gateway.services.run_agent", worker)
+
+    def submit(request, notice, *, key=None):
+        data = {"resend_of": notice, "knowledge_scope": None}
+        body = RunCreateRequest(input={"messages": [{"type": "human", "content": prepared.text, "additional_kwargs": data}]})
+        return start_run(body, "shared-chat", request, idempotency_key=key)
+
+    if store_kind == "sql":
+        await init_engine("sqlite", url=f"sqlite+aiosqlite:///{tmp_path / 'runs.db'}", sqlite_dir=str(tmp_path))
+        store = RunRepository(get_session_factory())
+    else:
+        store = MemoryRunStore()
+    try:
+        manager = RunManager(store=store, worker_id="first")
+        first = _make_start_run_request(manager)
+        peer = _make_start_run_request(RunManager(store=store, worker_id="second"), thread_store=first.app.state.thread_store)
+        async with asyncio.TaskGroup() as group:
+
+            async def delayed_request():
+                with pytest.raises(HTTPException) as duplicate:
+                    await submit(peer, "notice", key="another-tab")
+                assert duplicate.value.status_code == 409
+
+            group.create_task(delayed_request())
+            await asyncio.wait_for(waiting.wait(), timeout=5)
+            assert read.await_count == 1
+            accepted = await submit(first, "notice")
+            await accepted.task
+            await manager.set_status(accepted.run_id, RunStatus.success)
+            release.set()
+        assert read.await_count == 2
+        worker.assert_awaited_once()
+        # A distinct failure in the same conversation still permits a new run.
+        later = await submit(first, "next")
+        await later.task
+        assert later.run_id != accepted.run_id
+        assert worker.await_count == 2
+    finally:
+        if store_kind == "sql":
+            await close_engine()
+
+
 @pytest.mark.parametrize("input_fields", [{}, {"input": None}, {"input": {}}], ids=["omitted", "null", "empty-object"])
 @pytest.mark.parametrize("source_scope", [None, {"version": 1, "mode": "disabled"}, {"version": 1, "mode": "selected", "dataset_ids": ["source"]}])
 @pytest.mark.parametrize("checkpoint_fields", [{}, {"checkpoint_id": "selected"}, {"checkpoint_id": "selected", "checkpoint_ns": "child"}])

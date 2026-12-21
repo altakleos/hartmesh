@@ -31,7 +31,8 @@ DeerFlow's file keeps its loops:
 - every failed message says one of three sentences and carries a public
   class, never the model provider's words.
 
-``wrap_model_call`` / ``awrap_model_call`` only open a record of what one call
+``wrap_model_call`` / ``awrap_model_call`` omit saved failure notices from
+model prompts and open a record of what one call
 meets along its line (``_Line``), which picks a stand-in rejection's sentence,
 and keep the place that answered where the hooks can find it, keep the run's
 findings from being dropped while the call lasts, run DeerFlow's loop, then
@@ -101,6 +102,7 @@ from deerflow.models.run_findings import RunFindings, findings_for, reading, was
 from deerflow.models.unanswered import ModelUnanswered, unanswered_model
 from deerflow.runtime.events.catalog import LLM_STAND_IN_EVENT
 from deerflow.utils.custom_events import aemit_custom_event, emit_custom_event
+from deerflow.utils.messages import is_failure_notice
 
 logger = logging.getLogger(__name__)
 
@@ -230,11 +232,18 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
 
     # --- One call ------------------------------------------------------------
 
+    @staticmethod
+    def _switch_prompt(request: ModelRequest) -> ModelRequest:
+        history = getattr(request, "messages", None)
+        if history and any(is_failure_notice(m) for m in history):
+            return request.override(messages=[m for m in history if not is_failure_notice(m)])
+        return request
+
     def wrap_model_call(self, request: ModelRequest, handler: Callable[[ModelRequest], ModelResponse]) -> ModelCallResult:
         answered: list[tuple[int | None, str | None]] = []
         pictures = [False]
         with self._switch_call(request, answered, pictures):
-            result = super().wrap_model_call(request, handler)
+            result = super().wrap_model_call(self._switch_prompt(request), handler)
         payload = self._switch_stand_in_event(request, result, answered[-1] if answered else None, pictures_left_out=pictures[0])
         if payload is not None:
             try:
@@ -251,7 +260,7 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
         answered: list[tuple[int | None, str | None]] = []
         pictures = [False]
         with self._switch_call(request, answered, pictures):
-            result = await super().awrap_model_call(request, handler)
+            result = await super().awrap_model_call(self._switch_prompt(request), handler)
         payload = self._switch_stand_in_event(request, result, answered[-1] if answered else None, pictures_left_out=pictures[0])
         if payload is not None:
             try:

@@ -2592,6 +2592,20 @@ async def _recover_run_knowledge_scope(
     return additional_kwargs.get(KNOWLEDGE_SCOPE_KEY)
 
 
+async def _resend_scope(request: Request, thread_id: str, message: HumanMessage) -> object | None:
+    """Match the saved input again at admission, including the absence of a scope."""
+    from app.gateway.routers.thread_runs import ResendRequest, prepare_resend
+
+    data = message.additional_kwargs
+    notice = data["resend_of"]
+    if not isinstance(notice, str) or not 0 < len(notice) <= 512:
+        raise HTTPException(422, "Invalid response identifier")
+    source = await prepare_resend(thread_id, ResendRequest(message_id=notice), request)
+    if message_to_text(message) != source.text or data.get("files", []) != source.files or data.get(KNOWLEDGE_SCOPE_KEY) != source.knowledge_scope:
+        raise HTTPException(409, "The input no longer matches")
+    return source.knowledge_scope
+
+
 def _current_human_message(graph_input: object) -> HumanMessage | None:
     if not isinstance(graph_input, Mapping):
         return None
@@ -3303,6 +3317,17 @@ async def _start_run(
             if is_scope_recovery
             else None
         )
+        resending = "resend_of" in reply_kwargs and not target_message_id
+        if resending:
+            if raw_reply is not None or len(scope_graph_input["messages"]) != 1 or given_message_ids or config["configurable"].get("checkpoint_id"):
+                raise HTTPException(422, "Expected one fresh message")
+            recovery_scope = await _resend_scope(request, thread_id, current_human_message)
+            is_scope_recovery = True
+            # Another worker can finish a copy after this read but before
+            # admission. Reserve the notice in the run store's unique index
+            # even when two browser tabs use different request keys.
+            identity = json.dumps([thread_id, reply_kwargs["resend_of"]]).encode()
+            idempotency_key = "chat-resend:" + hashlib.sha256(identity).hexdigest()
         # Match lead-agent assembly: runtime context overrides configurable.
         # Older API/channel callers may name an agent through context while
         # retaining lead_agent as their routing assistant ID.
@@ -3924,6 +3949,8 @@ async def _start_run(
                         # a different request for the run already admitted.
                         raise HTTPException(status_code=409, detail="Idempotency-Key already used with a different request") from exc
 
+                if resending and record.idempotency_reused:
+                    raise HTTPException(409, "Already sent")
                 if question_claim is None and not is_internal_caller:
                     await close_when_written_past(request, thread_id, current_human_message)
                 if record.idempotency_reused:

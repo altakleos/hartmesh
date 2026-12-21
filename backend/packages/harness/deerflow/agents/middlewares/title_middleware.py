@@ -22,7 +22,7 @@ from deerflow.config.title_config import get_title_config
 from deerflow.models import create_chat_model, offered_or_default
 from deerflow.models.call_failures import log_failed_call
 from deerflow.utils.assembly_io import run_assembly
-from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, get_original_user_content_text
+from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, get_original_user_content_text, is_failure_notice
 
 if TYPE_CHECKING:
     from deerflow.config.app_config import AppConfig
@@ -152,7 +152,7 @@ class TitleMiddleware(AgentMiddleware[TitleMiddlewareState]):
         return user_message, assistant_message
 
     def _final_assistant_text(self, message: object | None) -> str:
-        if message is None or self._has_tool_call_intent(message):
+        if message is None or is_failure_notice(message) or self._has_tool_call_intent(message):
             return ""
         content = self._message_content(message)
         if isinstance(content, list):

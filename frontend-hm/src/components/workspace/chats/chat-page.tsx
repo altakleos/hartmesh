@@ -243,6 +243,7 @@ export default function ChatPage() {
     thread,
     sentTurn,
     sendMessage,
+    resendMessage,
     composerSendFailure,
     clearComposerSendFailure,
     regenerateMessage,
@@ -804,6 +805,18 @@ export default function ChatPage() {
                                   !thread.isLoading
                                 }
                                 onRegenerateMessage={handleRegenerate}
+                                onResendMessage={
+                                  !isNewThread &&
+                                  !isMock &&
+                                  env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !==
+                                    "true" &&
+                                  (legacyCapabilities ||
+                                    (binding &&
+                                      !agentDisabled &&
+                                      !attachedFiles.uploading))
+                                    ? resendMessage
+                                    : undefined
+                                }
                                 canEdit={
                                   !isNewThread &&
                                   !isMock &&
