@@ -309,6 +309,11 @@ async def load(sessions, config):
     if not wrapper:
         company_keys.hold((), providers, version=-1)
         return
+    await refresh_keys(sessions, config, providers, wrapper)
+
+
+async def refresh_keys(sessions, config, providers, wrapper):
+    """Publish one complete snapshot. Keep the existing one until the read succeeds."""
     async with reader_session(sessions) as db:
         # The version first: the rows read after it are at least that recent.
         version = await db.scalar(select(func.max(CompanyModelEvent.sequence))) or 0
@@ -319,7 +324,18 @@ async def load(sessions, config):
     await asyncio.to_thread(company_keys.apply_company_keys, config)
 
 
-async def change(sessions, original, actor, action, *, key=None, models=None, first=None, last_model=False):
+def _at_endpoint(model, provider):
+    """A migrated preset includes a copy of its adapter settings. Drop any old endpoint aliases."""
+    if "entry" not in model:
+        return model
+    entry = {k: v for k, v in model["entry"].items() if k not in ("base_url", "api_base", "openai_api_base")}
+    if provider.address_field:
+        entry[provider.address_field] = provider.address
+    entry["use"] = provider.use
+    return {**model, "entry": entry}
+
+
+async def change(sessions, original, actor, action, *, key=None, models=None, first=None, last_model=False, checked_address=None):
     """Make one change of one key, refused (``model_choices.keep_default``) where it would take the default row away.
 
     *last_model* is the administrator's consent to a change after which every
@@ -332,7 +348,15 @@ async def change(sessions, original, actor, action, *, key=None, models=None, fi
     providers = await asyncio.to_thread(catalogue, config)
     async with sessions.begin() as db:
         await _lock(db)
-        current = _held(await db.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence)), wrapper, providers, warn=False)
+        if checked_address is not None:
+            # Use the already loaded keys for the guard. Never reopen the
+            # ciphertext that was sealed for the previous endpoint.
+            snapshot = company_keys.held()
+            if snapshot.version != (await db.scalar(select(func.max(CompanyModelEvent.sequence))) or 0):
+                raise Conflict("changed")
+            current = snapshot.keys
+        else:
+            current = _held(await db.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence)), wrapper, providers, warn=False)
         if action == "added":
             row = original
             before = {}
@@ -340,11 +364,30 @@ async def change(sessions, original, actor, action, *, key=None, models=None, fi
             row = await db.scalar(select(CompanyModelKey).where(CompanyModelKey.id == original.id))
             if not row or row.version != original.version:
                 raise Conflict("changed")
-            before = {row.id: _value(row, wrapper)}
+            if checked_address is None:
+                before = {row.id: _value(row, wrapper)}
+            else:
+                previous = next((item for item in current if item.id == row.id), None)
+                if previous is None or previous.address != row.address or action != "replaced" or key is None:
+                    raise Conflict("changed")
+                before = {row.id: previous.key}
+                if row.provider is not None:
+                    provider = providers.get(row.provider)
+                    try:
+                        matches = provider is not None and address(provider.address) == checked_address
+                    except ProbeError:
+                        matches = False
+                    if not matches:
+                        raise Conflict("changed")
+                    if row.address != checked_address:
+                        row.models = [_at_endpoint(model, provider) for model in row.models]
+                elif checked_address != row.address:
+                    raise Conflict("changed")
+                row.address = checked_address
         if key is not None:
             if not wrapper:
                 raise Conflict("secret")
-            query = select(CompanyModelKey).where(CompanyModelKey.provider == row.provider)
+            query = select(CompanyModelKey).where(CompanyModelKey.provider == row.provider, CompanyModelKey.id != row.id)
             if row.provider is None:
                 query = query.where(CompanyModelKey.address == row.address)
             for other in await db.scalars(query):
@@ -375,7 +418,7 @@ async def change(sessions, original, actor, action, *, key=None, models=None, fi
         held = _held(await db.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence)), wrapper, providers)
         left_none = await model_choices.keep_default(db, config, current, held, providers, last_model=last_model)
         # In this transaction: close the states of a replaced or deleted key, and of models the keys stopped serving.
-        ended, states, notes = await key_states.end_for_company_keys(db, before, held, providers, config)
+        ended, states, notes = await key_states.end_for_company_keys(db, before, held, providers, config, relocated=row.id if checked_address and original.address != row.address else None)
         changed = row.id
     # The states first: no message is built with a new value and a state the old value left.
     key_states.settle_company_change(ended, states, notes)

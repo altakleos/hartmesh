@@ -299,6 +299,7 @@ class FeaturesResponse(BaseModel):
     """Frontend-facing feature availability flags."""
 
     channel_pictures: dict[str, str] = Field(default_factory=dict)
+    ai_models_attention: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     customer_administration: CustomerAdministrationFeature = Field(default_factory=CustomerAdministrationFeature)
     connection_sign_in: ConnectionSignInFeature = Field(default_factory=ConnectionSignInFeature)
     file_browser: FileBrowserFeature
@@ -341,6 +342,10 @@ async def list_features(request: Request, response: Response, config: AppConfig 
     actor = await resolve_customer_management_actor(request)
     administrator = actor.administrator is True
     provider = identity["provider"]
+    from app.gateway.auth_disabled import AUTH_SOURCE_SESSION
+    from app.gateway.provider_keys.model_notices import in_memory
+
+    attention = in_memory(config).asks() if administrator and getattr(request.state, "auth_source", None) == AUTH_SOURCE_SESSION else None
     response.headers.update({"Cache-Control": "private, no-store", "Vary": "Cookie, Authorization", "X-Content-Type-Options": "nosniff"})
     bundle = await run_file_io(configured_tenant_bundle, config.tenant_bundle.path)
     if not administrator:
@@ -367,6 +372,7 @@ async def list_features(request: Request, response: Response, config: AppConfig 
     voice = getattr(config, "voice_input", None)
     catalog = getattr(getattr(config, "channel_connections", None), "_catalog", None)
     return FeaturesResponse(
+        ai_models_attention=attention,
         channel_pictures=catalog.urls if catalog else {},
         voice_input=VoiceInputFeature(enabled=True, max_audio_bytes=voice.max_audio_bytes, max_duration_seconds=voice.max_duration_seconds) if voice is not None and composer_voice_allowed(request) else VoiceInputFeature(),
         shared_conversations=sharing,

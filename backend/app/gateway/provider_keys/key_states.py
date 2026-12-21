@@ -268,7 +268,11 @@ async def _locked_with_value(db, config: Any, subject: KeyRef, environ: Mapping[
         stored_key = await db.scalar(select(CompanyModelKey).where(CompanyModelKey.id == subject.ref))
         current = company._value(stored_key, company.cipher()) if stored_key is not None else None
         await _lock(db)
-        return _CHANGED if called is None or current != called else None
+        if called is None or current != called:
+            return _CHANGED
+        # A slow probe of an obsolete URL must not pause a new one even
+        # when the administrator supplied identical key material.
+        return _CHANGED if config.company_destination(subject.ref) != stored_key.address else None
     await _lock(db)
     if value_in(await asyncio.to_thread(_live_config), subject) != called:
         return _CHANGED
@@ -572,7 +576,7 @@ async def refresh(sessions) -> bool:
 _ABSENT = object()
 
 
-async def end_for_company_keys(db, before: Mapping[str, str | None], held: Sequence[CompanyKey], providers: Mapping[str, Any], config: Any) -> tuple[list[KeyState], States | None, list[KeyRef] | None]:
+async def end_for_company_keys(db, before: Mapping[str, str | None], held: Sequence[CompanyKey], providers: Mapping[str, Any], config: Any, *, relocated: str | None = None) -> tuple[list[KeyState], States | None, list[KeyRef] | None]:
     """End, inside a change to the company's keys, the states and notes it leaves without a subject.
 
     *before* is each changed key's value at the start of the change (None:
@@ -590,7 +594,7 @@ async def end_for_company_keys(db, before: Mapping[str, str | None], held: Seque
     for row in list(await db.scalars(select(ModelKeyNote).where(ModelKeyNote.key_kind == "company"))):
         key = after.get(row.key_ref)
         was = before.get(row.key_ref, _ABSENT)
-        if key is None or (key.key is not None and was is not _ABSENT and was != key.key):
+        if key is None or row.key_ref == relocated or (key.key is not None and was is not _ABSENT and was != key.key):
             await db.delete(row)
             notes = True
     if notes:
@@ -610,7 +614,7 @@ async def end_for_company_keys(db, before: Mapping[str, str | None], held: Seque
         if key.key is None:
             continue
         was = before.get(row.key_ref, _ABSENT)
-        if was is not _ABSENT and was != key.key:
+        if row.key_ref == relocated or (was is not _ABSENT and was != key.key):
             ended.append(await _ended(db, row, "replaced", now))
             continue
         if row.model:

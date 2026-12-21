@@ -8,13 +8,17 @@ facts.
 Answers are kept out of caches (``company_model_keys.PrivateResponses``).
 """
 
+import asyncio
 import json
+import threading
+from time import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.gateway.deps import require_admin_user
-from app.gateway.provider_keys import company, model_choices
+from app.gateway.provider_keys import company, model_choices, model_overview
+from app.gateway.routers import model_states
 from app.gateway.routers.auth import require_session_source
 from deerflow.persistence.engine import get_session_factory
 
@@ -27,6 +31,9 @@ ERRORS = {
     "only_model": "This is the only model switched on, so it stays on.",
     "changed": "Someone changed this a moment ago. Refresh to see it.",
     "unavailable": "The model settings are unavailable.",
+    "busy": "Too many checks. Try again in a minute.",
+    "missing": "This notice is no longer active.",
+    "unchecked": "There are no active models to check.",
 }
 
 
@@ -39,7 +46,7 @@ async def _admin(request: Request):
     try:
         yield company.Actor(str(user.id), getattr(user, "display_name", None) or getattr(user, "email", None) or str(user.id))
     except company.Conflict as exc:
-        refuse(str(exc), 409, exc.facts)
+        refuse(str(exc), 429 if str(exc) == "busy" else 409, exc.facts)
     except SQLAlchemyError:
         refuse("unavailable", 503)
 
@@ -89,3 +96,55 @@ async def choose_default(request: Request, actor=Depends(_admin)):
     data = await _body(request, {"name", "from"}, {"name"})
     seen = _name(data["from"]) if "from" in data else None
     return await model_choices.choose_default(_sessions(), _name(data["name"]), actor, seen=seen)
+
+
+@router.get("")
+async def overview():
+    return await model_overview.read(_sessions())
+
+
+@router.get("/summary")
+async def summary():
+    return (await model_overview.snapshot(_sessions())).summary()
+
+
+_running: set[str] = set()
+_lock = threading.Lock()
+
+
+@router.post("/notices/check")
+async def check_notice(request: Request):
+    sessions = _sessions()
+    data = await _body(request, {"notice"}, {"notice"})
+    notice_id = _name(data["notice"])
+    with _lock:
+        if notice_id in _running:
+            refuse("busy", 429)
+        _running.add(notice_id)
+    try:
+        return await _check(sessions, notice_id)
+    finally:
+        with _lock:
+            _running.remove(notice_id)
+
+
+async def _check(sessions, notice_id):
+    view = await model_overview.snapshot(sessions)
+    issue = next((item for item in view.incidents() if item.id == notice_id), None)
+    if issue is None:
+        refuse("missing", 404)
+    checks = []
+    if issue.kind in ("company_key_moved", "company_key_unreadable"):
+        if wrapper := company.cipher():
+            providers = await asyncio.to_thread(company.catalogue, view.config)
+            await company.refresh_keys(sessions, view.config, providers, wrapper)
+    else:
+        await company.reserve_check(sessions, time())
+        for target in view.targets(issue):
+            outcome = await model_states._outcome(target, sessions)
+            checks.append(dict(works=outcome.works, kind=outcome.kind, at=outcome.at))
+            if issue.silence and not outcome.works:
+                break
+        if not checks:
+            refuse("unchecked", 409)
+    return dict(checks=checks, **(await model_overview.snapshot(sessions)).summary())

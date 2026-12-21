@@ -576,6 +576,7 @@ def _merge(base: AppConfig, snapshot: Held, states: States = NO_STATES, choices:
     result._listed_models = listed
     result._key_entries = key_rows
     result._entry_keys = entry_keys
+    result._company_destinations = {item.id: item.address for item in readable}
     result._row_models = row_models
     # The model each row is, as rows are joined, and whether the lists give
     # the row: what a choice follows once its row's name is gone.
