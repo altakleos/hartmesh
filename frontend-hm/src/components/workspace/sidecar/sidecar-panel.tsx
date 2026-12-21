@@ -56,6 +56,7 @@ import {
   DropdownMenuGroup,
   DropdownMenuLabel,
 } from "@/components/ui/dropdown-menu";
+import { useAgent } from "@/core/agents";
 import { useConversationSharing } from "@/core/artifacts/conversation-sharing";
 import {
   isArtifactRewriteClarification,
@@ -70,9 +71,13 @@ import {
   type HumanInputResponse,
 } from "@/core/messages/human-input";
 import { useModels } from "@/core/models/hooks";
-import { selectAvailableModel } from "@/core/models/selection";
-import type { Model } from "@/core/models/types";
-import { useLocalSettings } from "@/core/settings";
+import {
+  pickModel,
+  runModelContext,
+  shownModel,
+  withoutPick,
+} from "@/core/models/pick";
+import { useLocalSettings, useThreadSettings } from "@/core/settings";
 import {
   buildParentConversationContext,
   buildReferenceMessageMetadata,
@@ -101,15 +106,6 @@ import {
 import { env } from "@/env";
 import { cn } from "@/lib/utils";
 
-import {
-  ModelSelector,
-  ModelSelectorContent,
-  ModelSelectorInput,
-  ModelSelectorItem,
-  ModelSelectorList,
-  ModelSelectorName,
-  ModelSelectorTrigger,
-} from "../../ai-elements/model-selector";
 import { MessageList, MESSAGE_LIST_DEFAULT_PADDING_BOTTOM } from "../messages";
 import { useThread as useParentThread } from "../messages/context";
 import { ModeHoverGuide } from "../mode-hover-guide";
@@ -118,6 +114,7 @@ import { Tooltip } from "../tooltip";
 import { ArtifactRewriteReview } from "./artifact-rewrite-review";
 import { type SidecarReference, useSidecar } from "./context";
 import { ReferenceAttachmentSummary } from "./reference-attachments";
+import { SidecarModelSelector } from "./sidecar-model-selector";
 
 function buildHiddenSidecarContextMessage({
   prompt,
@@ -205,14 +202,29 @@ export function SidecarPanel({ className }: { className?: string }) {
     sidecar.sidecarThreadId ?? sidecar.parentThreadId,
   );
 
+  // The side panel shares the conversation's stored pick with the composer,
+  // so one pick holds in both; its mode and effort stay its own.
+  const [parentSettings] = useThreadSettings(sidecar.parentThreadId);
+  const pick = parentSettings.context.model_name ?? undefined;
+  // In an agent chat a run with no pick is answered by the agent's model.
+  const { agent } = useAgent(
+    typeof sidecar.context.agent_name === "string"
+      ? sidecar.context.agent_name
+      : null,
+  );
+  const agentModel = agent?.model ?? null;
   const selectedModel = useMemo(
-    () => selectAvailableModel(models, sidecar.context.model_name),
-    [models, sidecar.context.model_name],
+    () => shownModel(models, pick, agentModel),
+    [models, pick, agentModel],
+  );
+  const runContext = useMemo(
+    () => ({ ...withoutPick(sidecar.context), model_name: pick }),
+    [sidecar.context, pick],
   );
   const modelSubmitError = selectedModel
     ? null
     : hasLoadedModels
-      ? t.inputBox.modelsUnavailable
+      ? t.chatModels.noModel
       : modelsError
         ? t.inputBox.modelsLoadFailed
         : t.inputBox.modelsLoading;
@@ -229,7 +241,7 @@ export function SidecarPanel({ className }: { className?: string }) {
     firstReplyAccount: user?.id,
     threadId: sidecar.sidecarThreadId ?? undefined,
     displayThreadId: sidecar.sidecarThreadId ?? undefined,
-    context: sidecar.context,
+    context: runContext,
     isMock: sidecar.isMock,
     hiddenFromThreadLists: true,
     onStart: (createdThreadId) => {
@@ -265,32 +277,17 @@ export function SidecarPanel({ className }: { className?: string }) {
     (sidecar.isMock ?? false) ||
     env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true";
 
+  // Keep the mode fitting the row shown; the row shown is never stored.
   useEffect(() => {
-    if (models.length === 0) {
-      return;
-    }
-
-    const currentModel = models.find(
-      (model) => model.name === sidecar.context.model_name,
-    );
-    const fallbackModel = currentModel ?? models[0]!;
-    const nextModelName = fallbackModel.name;
-    const nextMode = resolveChatMode(sidecar.context.mode, fallbackModel);
-    const modeChanged = sidecar.context.mode !== nextMode;
-
-    if (sidecar.context.model_name === nextModelName && !modeChanged) {
-      return;
-    }
-
+    if (!selectedModel) return;
+    const nextMode = resolveChatMode(sidecar.context.mode, selectedModel);
+    if (sidecar.context.mode === nextMode) return;
     sidecar.setContext({
       ...sidecar.context,
-      model_name: nextModelName,
       mode: nextMode,
-      reasoning_effort: modeChanged
-        ? reasoningEffortForMode(nextMode)
-        : sidecar.context.reasoning_effort,
+      reasoning_effort: reasoningEffortForMode(nextMode),
     });
-  }, [models, sidecar]);
+  }, [selectedModel, sidecar]);
 
   const reportUploadLimitViolations = useCallback(
     (violations: UploadLimitViolation[]) => {
@@ -325,11 +322,11 @@ export function SidecarPanel({ className }: { className?: string }) {
       if (!model) {
         return;
       }
+      pickModel(sidecar.parentThreadId, modelName, models, agentModel);
       const nextMode = resolveChatMode(sidecar.context.mode, model);
       const modeChanged = sidecar.context.mode !== nextMode;
       sidecar.setContext({
         ...sidecar.context,
-        model_name: modelName,
         mode: nextMode,
         reasoning_effort: modeChanged
           ? reasoningEffortForMode(nextMode)
@@ -337,7 +334,7 @@ export function SidecarPanel({ className }: { className?: string }) {
       });
       setModelDialogOpen(false);
     },
-    [models, sidecar],
+    [agentModel, models, sidecar],
   );
 
   const handleModeSelect = useCallback(
@@ -404,7 +401,7 @@ export function SidecarPanel({ className }: { className?: string }) {
       )
         return;
       if (modelSubmitError || !selectedModel)
-        throw new Error(modelSubmitError ?? t.inputBox.modelsUnavailable);
+        throw new Error(modelSubmitError ?? t.chatModels.noModel);
       const referencedContexts = references.map(
         (reference) => reference.context,
       );
@@ -427,11 +424,12 @@ export function SidecarPanel({ className }: { className?: string }) {
         hiddenContextPrompt = `${hiddenContextPrompt ?? ""}\n\nRewrite only the first referenced passage (the artifact selection) according to the user's request. Other references provide context. Return the replacement text itself, without explanations or an enclosing code fence. Preserve surrounding Markdown structure when relevant. The user will review the replacement and apply it to the original file's draft; do not write or recreate that file in this side chat.`;
       }
       await sendMessage(threadId, message, undefined, {
-        modelContext: {
-          model_name: selectedModel.name,
-          mode: resolveChatMode(sidecar.context.mode, selectedModel),
-          reasoning_effort: sidecar.context.reasoning_effort,
-        },
+        modelContext: runModelContext(
+          pick,
+          selectedModel,
+          sidecar.context.mode,
+          sidecar.context.reasoning_effort,
+        ),
         additionalInputMessages: hiddenContextPrompt
           ? [
               buildHiddenSidecarContextMessage({
@@ -454,12 +452,13 @@ export function SidecarPanel({ className }: { className?: string }) {
     [
       parentThread.messages,
       canSend,
+      pick,
       sendMessage,
       sidecar.parentThreadId,
       sidecar.context,
       selectedModel,
       modelSubmitError,
-      t.inputBox.modelsUnavailable,
+      t.chatModels.noModel,
     ],
   );
 
@@ -804,7 +803,6 @@ export function SidecarPanel({ className }: { className?: string }) {
               <PromptInputTools className="min-w-0 justify-end">
                 <SidecarModelSelector
                   className="max-w-40 min-w-0 sm:max-w-56 @max-[240px]:hidden"
-                  context={sidecar.context}
                   models={models}
                   open={modelDialogOpen}
                   selectedModel={selectedModel}
@@ -1084,67 +1082,5 @@ function SidecarModeMenu({
         </DropdownMenuGroup>
       </PromptInputActionMenuContent>
     </PromptInputActionMenu>
-  );
-}
-
-function SidecarModelSelector({
-  className,
-  context,
-  models,
-  open,
-  selectedModel,
-  onModelSelect,
-  onOpenChange,
-}: {
-  className?: string;
-  context: ThreadStreamOptions["context"];
-  models: Model[];
-  open: boolean;
-  selectedModel?: Model;
-  onModelSelect: (modelName: string) => void;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const { t } = useI18n();
-
-  if (!selectedModel) {
-    return null;
-  }
-
-  return (
-    <ModelSelector open={open} onOpenChange={onOpenChange}>
-      <ModelSelectorTrigger asChild>
-        <PromptInputButton className={cn("min-w-0 px-2!", className)}>
-          <div className="flex min-w-0 flex-col text-left">
-            <ModelSelectorName className="truncate text-xs font-normal">
-              {selectedModel.display_name}
-            </ModelSelectorName>
-          </div>
-        </PromptInputButton>
-      </ModelSelectorTrigger>
-      <ModelSelectorContent>
-        <ModelSelectorInput placeholder={t.inputBox.searchModels} />
-        <ModelSelectorList>
-          {models.map((model) => (
-            <ModelSelectorItem
-              key={model.name}
-              value={model.name}
-              onSelect={() => onModelSelect(model.name)}
-            >
-              <div className="flex min-w-0 flex-1 flex-col">
-                <ModelSelectorName>{model.display_name}</ModelSelectorName>
-                <span className="text-muted-foreground truncate text-[10px]">
-                  {model.model}
-                </span>
-              </div>
-              {model.name === context.model_name ? (
-                <CheckIcon className="ml-auto size-4" />
-              ) : (
-                <div className="ml-auto size-4" />
-              )}
-            </ModelSelectorItem>
-          ))}
-        </ModelSelectorList>
-      </ModelSelectorContent>
-    </ModelSelector>
   );
 }

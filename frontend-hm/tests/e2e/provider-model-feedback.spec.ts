@@ -23,6 +23,8 @@ const preferred = {
   supports_thinking: true,
 };
 
+// A saved choice goes out unchanged even when unlisted; mode tracks the
+// displayed row (choice, then agent model, then row one).
 for (const scenario of [
   {
     saved: "first",
@@ -33,13 +35,13 @@ for (const scenario of [
   {
     saved: "removed",
     agentDefault: "preferred",
-    expected: "preferred",
+    expected: "removed",
     thinking: true,
   },
   {
     saved: "removed",
     agentDefault: "also-removed",
-    expected: "first",
+    expected: "removed",
     thinking: false,
   },
 ]) {
@@ -61,11 +63,13 @@ for (const scenario of [
       },
     });
     await page.addInitScript(
-      ({ saved }) =>
+      ({ saved }) => {
         localStorage.setItem(
           "deerflow.local-settings",
-          JSON.stringify({ context: { model_name: saved, mode: "pro" } }),
-        ),
+          JSON.stringify({ context: { mode: "pro" } }),
+        );
+        localStorage.setItem("deerflow.model-pick", saved);
+      },
       { saved: scenario.saved },
     );
     await page.route("**/api/models", (route) =>
@@ -150,8 +154,8 @@ test("preserves an empty-catalog draft and sends it after a key save refreshes m
   });
   await page.goto("/workspace/chats/new");
   const input = page.getByPlaceholder("Type your message");
-  await expect(page.getByTestId("model-availability")).toContainText(
-    "No models are available",
+  await expect(page.getByTestId("model-availability")).toHaveText(
+    "No AI model is set up here yet. Ask an administrator.",
   );
   await input.fill("Keep this draft until a model is available");
   await input.press("Enter");
@@ -176,8 +180,9 @@ test("preserves an empty-catalog draft and sends it after a key save refreshes m
   await expect(input).toHaveValue("Keep this draft until a model is available");
   await input.press("Enter");
   await expect.poll(() => runs.length).toBe(1);
-  expect((runs[0]?.context as Record<string, unknown>).model_name).toBe(
-    "first",
+  // Nothing was picked: the server's default answers.
+  expect(runs[0]?.context as Record<string, unknown>).not.toHaveProperty(
+    "model_name",
   );
   expect(tested).toBe(1);
 });
@@ -201,7 +206,7 @@ test("distinguishes a failed catalog from empty and keeps the draft through retr
     "Models could not be loaded",
   );
   await expect(page.getByTestId("model-availability")).not.toContainText(
-    "No models are available",
+    "No AI model is set up here yet",
   );
   await input.press("Enter");
   await expect(input).toHaveValue("Retain on failed model load");
@@ -236,8 +241,8 @@ test("allows goal status and clear with no models but preserves a new goal draft
     return route.fulfill({ json: { goal: null } });
   });
   await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
-  await expect(page.getByTestId("model-availability")).toContainText(
-    "No models are available",
+  await expect(page.getByTestId("model-availability")).toHaveText(
+    "No AI model is set up here yet. Ask an administrator.",
   );
   const input = page.getByPlaceholder("Type your message");
   await input.fill("/goal");
@@ -313,7 +318,8 @@ test("preserves a side-chat draft with no models and submits its resolved fallba
   await expect(panel.getByTestId("sidecar-model-availability")).toBeHidden();
   await expect(input).toHaveValue("Keep the side draft");
   await input.press("Enter");
-  await expect.poll(() => submitted?.model_name).toBe("first");
+  await expect.poll(() => submitted?.thread_id).toBe(MOCK_SIDECAR_THREAD_ID);
+  // The row shown is not a pick: no model name is sent for it.
+  expect(submitted).not.toHaveProperty("model_name");
   expect(submitted?.mode).toBe("flash");
-  expect(submitted?.thread_id).toBe(MOCK_SIDECAR_THREAD_ID);
 });

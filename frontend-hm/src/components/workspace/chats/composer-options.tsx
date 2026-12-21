@@ -10,6 +10,8 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { useI18n } from "@/core/i18n/hooks";
+import { useRefreshModels } from "@/core/models/hooks";
+import { modelOptionLabel, notAnsweringLine } from "@/core/models/pick";
 import type { Model } from "@/core/models/types";
 import {
   modelSupportsThinking,
@@ -21,7 +23,12 @@ type Mode = "flash" | "pro" | "ultra" | "thinking";
 type Effort = "minimal" | "low" | "medium" | "high";
 type OptionModel = Pick<
   Model,
-  "name" | "display_name" | "supports_thinking" | "supports_reasoning_effort"
+  | "name"
+  | "display_name"
+  | "supports_thinking"
+  | "supports_reasoning_effort"
+  | "default"
+  | "answering"
 >;
 
 export function ComposerOptions({
@@ -60,13 +67,27 @@ export function ComposerOptions({
   const group = useId();
   const modelField = useId();
   const modelHelp = useId();
+  const modelState = useId();
   const canThink = modelSupportsThinking(selectedModel);
   const canReason = offersReasoningMode(selectedModel);
   const canChooseModel = models.length > 1;
   const otherModelsCanThink = models.some(modelSupportsThinking);
   const showModelHelp =
     canChooseModel && selectedModel && !canThink && otherModelsCanThink;
+  const stateLine = canChooseModel
+    ? notAnsweringLine(models, selectedModel, t.chatModels)
+    : null;
+  const describedBy =
+    [stateLine ? modelState : null, showModelHelp ? modelHelp : null]
+      .filter(Boolean)
+      .join(" ") || undefined;
+  const refreshModels = useRefreshModels();
   const [open, setOpen] = useState(false);
+  const openChange = (next: boolean) => {
+    // The marks change on the server; read them again each time the field opens.
+    if (next) refreshModels();
+    setOpen(next);
+  };
   const choices = [
     { value: "flash", name: copy.quick, help: copy.quickHelp },
     { value: "pro", name: copy.careful, help: copy.carefulHelp },
@@ -79,7 +100,7 @@ export function ComposerOptions({
     "bg-surface border-input mt-1 block min-h-11 w-full rounded-lg border px-2";
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={openChange}>
       <DialogTrigger asChild>
         <Button
           type="button"
@@ -133,15 +154,26 @@ export function ComposerOptions({
               id={modelField}
               className={selectClass}
               value={selectedModel?.name}
-              aria-describedby={showModelHelp ? modelHelp : undefined}
+              aria-describedby={describedBy}
               onChange={(event) => onModel(event.target.value)}
             >
               {models.map((model) => (
                 <option key={model.name} value={model.name}>
-                  {model.display_name}
+                  {modelOptionLabel(model, models, t.chatModels)}
                 </option>
               ))}
             </select>
+            {/* Mounted while the field shows, so a line that appears is announced. */}
+            <p
+              id={modelState}
+              aria-live="polite"
+              className={cn(
+                "text-muted-foreground text-sm",
+                stateLine && "mt-1",
+              )}
+            >
+              {stateLine}
+            </p>
             {showModelHelp && (
               <p id={modelHelp} className="text-muted-foreground mt-1 text-sm">
                 {copy.modelAnswersOneWay(selectedModel.display_name)}

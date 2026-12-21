@@ -74,8 +74,13 @@ import {
   isHiddenFromUIMessage,
   type FileInMessage,
 } from "@/core/messages/utils";
-import { useModels } from "@/core/models/hooks";
-import { selectAvailableModel } from "@/core/models/selection";
+import { useModels, useRefreshModels } from "@/core/models/hooks";
+import {
+  pickModel,
+  runModelContext,
+  shownModel,
+  withoutPick,
+} from "@/core/models/pick";
 import {
   getThreadEffortOverride,
   reconcileThreadEffort,
@@ -402,10 +407,15 @@ export function InputBox({
   firstVisit?: boolean;
   newChatHeading?: string;
   earlyComposer?: boolean;
+  /** Settings other than the model: a pick is stored by the pick module. */
   onContextChange?: (
     context: Omit<
       AgentThreadContext,
-      "thread_id" | "is_plan_mode" | "thinking_enabled" | "subagent_enabled"
+      | "thread_id"
+      | "is_plan_mode"
+      | "thinking_enabled"
+      | "subagent_enabled"
+      | "model_name"
     > & {
       mode: "flash" | "thinking" | "pro" | "ultra" | undefined;
       reasoning_effort?: "minimal" | "low" | "medium" | "high";
@@ -449,10 +459,12 @@ export function InputBox({
   const {
     models,
     hasLoadedModels,
+    modelsLoadedAt,
     error: modelsError,
     isFetching: modelsFetching,
     refetch: reloadModels,
   } = useModels();
+  const refreshModels = useRefreshModels();
   const { user } = useAuth();
   const { thread, isMock } = useThread();
   const { attachments, textInput } = usePromptInputController();
@@ -851,30 +863,57 @@ export function InputBox({
     uploadLimits,
   ]);
 
+  // The stored pick, also when the list does not offer it now. The settings
+  // carry only what the person picked; nothing here writes one for them.
+  const pick =
+    typeof context.model_name === "string" && context.model_name
+      ? context.model_name
+      : undefined;
+  const listedPick = models.some((model) => model.name === pick)
+    ? pick
+    : undefined;
   const selectedModel = useMemo(
     () =>
-      defaultModelLoading &&
-      !models.some((model) => model.name === context.model_name)
+      defaultModelLoading && !models.some((model) => model.name === pick)
         ? undefined
-        : selectAvailableModel(
-            models,
-            typeof context.model_name === "string"
-              ? context.model_name
-              : undefined,
-            defaultModelName,
-          ),
-    [models, context.model_name, defaultModelName, defaultModelLoading],
+        : shownModel(models, pick, defaultModelName),
+    [models, pick, defaultModelName, defaultModelLoading],
   );
-  const modelSubmitError =
-    isMock || selectedModel
+  // Nothing can answer: zero rows listed, or the server refused a send so.
+  const noModel =
+    !isMock &&
+    (sendFailure === "no-model" ||
+      (!selectedModel && !defaultModelLoading && hasLoadedModels));
+  const modelSubmitError = noModel
+    ? t.chatModels.noModel
+    : isMock || selectedModel
       ? null
       : defaultModelLoading
         ? t.inputBox.modelsLoading
-        : hasLoadedModels
-          ? t.inputBox.modelsUnavailable
-          : modelsError
-            ? t.inputBox.modelsLoadFailed
-            : t.inputBox.modelsLoading;
+        : modelsError
+          ? t.inputBox.modelsLoadFailed
+          : t.inputBox.modelsLoading;
+  // That refusal sticks until some later load returns rows.
+  const noModelRefusedAt = useRef<number | null>(null);
+  useEffect(() => {
+    if (sendFailure !== "no-model") {
+      noModelRefusedAt.current = null;
+      return;
+    }
+    if (noModelRefusedAt.current === null) {
+      noModelRefusedAt.current = modelsLoadedAt;
+      void refreshModels();
+      return;
+    }
+    if (modelsLoadedAt > noModelRefusedAt.current && models.length > 0)
+      clearSendFailure?.();
+  }, [
+    sendFailure,
+    modelsLoadedAt,
+    models.length,
+    clearSendFailure,
+    refreshModels,
+  ]);
 
   const threadEffort = useSyncExternalStore(
     subscribe,
@@ -885,17 +924,20 @@ export function InputBox({
     threadEffort ??
     agentReasoning?.reasoning_effort ??
     reasoningEffortForMode(context.mode ?? "pro");
+  // Keep the mode and the effort fitting the row shown. This writes no model
+  // name: the row shown is not a pick.
+  const shownBefore = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!selectedModel) return;
-    reconcileThreadEffort(threadId, context.model_name, selectedModel);
+    reconcileThreadEffort(
+      threadId,
+      shownBefore.current ?? selectedModel.name,
+      selectedModel,
+    );
+    shownBefore.current = selectedModel.name;
     const nextMode = resolveChatMode(context.mode, selectedModel);
-    if (context.model_name === selectedModel.name && context.mode === nextMode)
-      return;
-    onContextChange?.({
-      ...context,
-      model_name: selectedModel.name,
-      mode: nextMode,
-    });
+    if (context.mode === nextMode) return;
+    onContextChange?.({ ...withoutPick(context), mode: nextMode });
   }, [context, selectedModel, onContextChange, threadId]);
 
   const supportReasoningEffort = useMemo(
@@ -1223,15 +1265,25 @@ export function InputBox({
       if (!model) {
         return;
       }
-      reconcileThreadEffort(threadId, context.model_name, model);
+      reconcileThreadEffort(threadId, selectedModel?.name, model);
+      // The one place the composer stores a model name: a person's pick.
+      pickModel(threadId, model_name, models, defaultModelName);
       onContextChange?.({
-        ...context,
-        model_name,
+        ...withoutPick(context),
         mode: resolveChatMode(context.mode, model),
         reasoning_effort: context.reasoning_effort,
       });
     },
-    [disabled, onContextChange, context, models, polishingInput, threadId],
+    [
+      defaultModelName,
+      disabled,
+      onContextChange,
+      context,
+      models,
+      polishingInput,
+      selectedModel?.name,
+      threadId,
+    ],
   );
 
   const handleModeSelect = useCallback(
@@ -1242,7 +1294,7 @@ export function InputBox({
       const nextMode = resolveChatMode(mode, selectedModel);
       rememberThreadEffortChoice(threadId, undefined);
       onContextChange?.({
-        ...context,
+        ...withoutPick(context),
         mode: nextMode,
         reasoning_effort: reasoningEffortForMode(nextMode),
       });
@@ -1264,7 +1316,7 @@ export function InputBox({
       }
       rememberThreadEffortChoice(threadId, effort);
       onContextChange?.({
-        ...context,
+        ...withoutPick(context),
         reasoning_effort: effort,
       });
     },
@@ -1527,11 +1579,12 @@ export function InputBox({
           : {}),
         ...(selectedModel
           ? {
-              modelContext: {
-                model_name: selectedModel.name,
-                mode: resolveChatMode(context.mode, selectedModel),
-                reasoning_effort: context.reasoning_effort,
-              },
+              modelContext: runModelContext(
+                pick,
+                selectedModel,
+                context.mode,
+                context.reasoning_effort,
+              ),
             }
           : {}),
         ...(quotes.length
@@ -1607,6 +1660,7 @@ export function InputBox({
     },
     [
       context,
+      pick,
       draftKey,
       draftThreadId,
       invalidateDraftSaveTimer,
@@ -1711,11 +1765,12 @@ export function InputBox({
               message.text,
               runInputMode,
               selectedModel
-                ? {
-                    model_name: selectedModel.name,
-                    mode: resolveChatMode(context.mode, selectedModel),
-                    reasoning_effort: context.reasoning_effort,
-                  }
+                ? runModelContext(
+                    pick,
+                    selectedModel,
+                    context.mode,
+                    context.reasoning_effort,
+                  )
                 : undefined,
               files,
             );
@@ -1797,6 +1852,7 @@ export function InputBox({
     },
     [
       abortVoiceInput,
+      pick,
       clearSendFailure,
       agentFiles?.uploading,
       allowAttachments,
@@ -2688,7 +2744,8 @@ export function InputBox({
         messages: recent,
         locale,
         n: maxFollowupSuggestions,
-        model_name: context.model_name ?? undefined,
+        // Suggestions authorize the name as given; an unlisted one is refused.
+        model_name: listedPick,
       }),
       signal: controller.signal,
     })
@@ -2714,7 +2771,7 @@ export function InputBox({
 
     return () => controller.abort();
   }, [
-    context.model_name,
+    listedPick,
     disabled,
     followupAnswerId,
     isMock,
@@ -3224,7 +3281,7 @@ export function InputBox({
               data-testid="model-availability"
             >
               <span>{modelSubmitError}</span>
-              {modelsError && (
+              {modelsError && !noModel && (
                 <button
                   type="button"
                   className="underline"

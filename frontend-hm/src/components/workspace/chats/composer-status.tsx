@@ -38,6 +38,8 @@ export function ComposerStatus({
   const { t, locale } = useI18n();
   const product = useProductName();
   const copy = t.composer;
+  // The composer's own place says why nothing can be sent with no model.
+  if (failure === "no-model") failure = null;
   if (!failure && !violations.length && !nearlyFull) return null;
 
   const failureDetails =

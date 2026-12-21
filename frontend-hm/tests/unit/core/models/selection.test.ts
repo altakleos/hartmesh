@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 
-import { selectAvailableModel } from "@/core/models/selection";
+import { shownModel } from "@/core/models/pick";
 import type { Model } from "@/core/models/types";
 
 const first: Model = {
@@ -17,19 +17,22 @@ const preferred: Model = {
 };
 describe("available model selection", () => {
   it("keeps an available selection ahead of an agent default", () => {
-    expect(selectAvailableModel([first, preferred], "first", "preferred")).toBe(
-      first,
-    );
+    expect(shownModel([first, preferred], "first", "preferred")).toBe(first);
   });
   it("uses an available agent default when the selected provider disappears", () => {
-    expect(
-      selectAvailableModel([first, preferred], "removed", "preferred"),
-    ).toBe(preferred);
+    expect(shownModel([first, preferred], "removed", "preferred")).toBe(
+      preferred,
+    );
   });
   it("uses the first model when both saved selections disappear", () => {
-    expect(selectAvailableModel([first], "removed", "preferred")).toBe(first);
+    expect(shownModel([first], "removed", "preferred")).toBe(first);
   });
   it("does not invent a model for an empty catalog", () => {
-    expect(selectAvailableModel([], "removed", "preferred")).toBeUndefined();
+    expect(shownModel([], "removed", "preferred")).toBeUndefined();
+  });
+  it("uses the row the server marks default before the first row", () => {
+    expect(
+      shownModel([first, { ...preferred, default: true }], "removed"),
+    ).toMatchObject({ name: "preferred" });
   });
 });

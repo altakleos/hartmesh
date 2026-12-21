@@ -1,5 +1,6 @@
 import { DEFAULT_PRODUCT_NAME } from "@/core/product";
 
+import { chatModelsZh } from "./chat-models-zh";
 import { connectionsZh } from "./connections-zh";
 import type { synthSettingsEnUS, workspaceFilesEnUS } from "./en-US";
 import type { Translations } from "./types";
@@ -12,6 +13,7 @@ export function createZhCN(product: string): Translations {
       ? `在 ${provider} 修复前，对话可以继续，但无法使用文件。`
       : "修复前，对话可以继续，但无法使用文件。";
   return {
+    chatModels: chatModelsZh,
     connections: connectionsZh,
     people: {
       you: "你",

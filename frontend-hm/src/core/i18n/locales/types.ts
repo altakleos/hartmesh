@@ -1,3 +1,4 @@
+import type { ChatModelsTranslations } from "./chat-models-en";
 import type { connectionsEn } from "./connections-en";
 
 export interface StorageUnavailableTranslations {
@@ -18,6 +19,7 @@ export interface StorageUnavailableTranslations {
 }
 
 export interface Translations {
+  chatModels: ChatModelsTranslations;
   connections: Omit<typeof connectionsEn, "refusals"> & {
     refusals: Record<string, string>;
   };

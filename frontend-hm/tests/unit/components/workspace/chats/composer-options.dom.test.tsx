@@ -1,4 +1,4 @@
-import { afterEach, expect, rs, test } from "@rstest/core";
+import { afterEach, describe, expect, rs, test } from "@rstest/core";
 import { fireEvent, screen } from "@testing-library/react";
 import { type ComponentProps, useState } from "react";
 
@@ -250,4 +250,121 @@ test("admission statuses use a typed reason without forwarding technical copy", 
   expect(classifyComposerSendFailure(new TypeError("Failed to fetch"))).toBe(
     "offline",
   );
+});
+
+describe("model marks", () => {
+  const usual = { ...thinking, name: "usual", display_name: "Usual model" };
+  const quiet = { ...thinking, name: "quiet", display_name: "Quiet model" };
+
+  test("flagged row's option says Default", () => {
+    renderSynth(
+      <OptionsHarness models={[{ ...usual, default: true }, quiet]} />,
+    );
+    openOptions();
+    expect(
+      screen.getByRole("option", { name: "Usual model · Default" }),
+    ).toBeDefined();
+    expect(screen.getByRole("option", { name: "Quiet model" })).toBeDefined();
+  });
+
+  test("a single model shows no mark in the options", () => {
+    renderSynth(
+      <OptionsHarness
+        models={[{ ...usual, default: true, answering: false }]}
+      />,
+    );
+    openOptions();
+    expect(screen.queryByText(/Default|Not answering now/)).toBeNull();
+  });
+
+  test("marks no row when the server marks none", () => {
+    renderSynth(<OptionsHarness models={[usual, quiet]} />);
+    openOptions();
+    expect(screen.getByRole("option", { name: "Usual model" })).toBeDefined();
+    expect(screen.queryByText(/Default/)).toBeNull();
+  });
+
+  test("silent rows carry their mark", () => {
+    renderSynth(
+      <OptionsHarness
+        models={[
+          { ...usual, default: true, answering: false },
+          { ...quiet, answering: false },
+        ]}
+      />,
+    );
+    openOptions();
+    expect(
+      screen.getByRole("option", {
+        name: "Usual model · Default · Not answering now",
+      }),
+    ).toBeDefined();
+    expect(
+      screen.getByRole("option", { name: "Quiet model · Not answering now" }),
+    ).toBeDefined();
+  });
+
+  test("status text needs some working alternative", () => {
+    const line = "Quiet model is not answering now. Another model answers.";
+    renderSynth(
+      <OptionsHarness
+        models={[usual, { ...quiet, answering: false }]}
+        initial={{ ...quiet, answering: false }}
+      />,
+    );
+    openOptions();
+    expect(screen.getByText(line)).toBeDefined();
+    cleanSynth();
+    renderSynth(
+      <OptionsHarness
+        models={[
+          { ...usual, answering: false },
+          { ...quiet, answering: false },
+        ]}
+        initial={{ ...quiet, answering: false }}
+      />,
+    );
+    openOptions();
+    expect(screen.queryByText(line)).toBeNull();
+  });
+
+  test("the line is announced as it appears", () => {
+    const line = "Quiet model is not answering now. Another model answers.";
+    renderSynth(
+      <OptionsHarness models={[usual, { ...quiet, answering: false }]} />,
+    );
+    openOptions();
+    const region = document.querySelector('[aria-live="polite"]');
+    expect(region).not.toBeNull();
+    expect(region?.textContent).toBe("");
+    fireEvent.change(screen.getByRole("combobox", { name: "Model" }), {
+      target: { value: "quiet" },
+    });
+    expect(document.querySelector('[aria-live="polite"]')).toBe(region);
+    expect(region?.textContent).toBe(line);
+  });
+
+  test("aria-describedby lists both helper ids", () => {
+    const oneWayOff = { ...oneWay, answering: false };
+    renderSynth(
+      <OptionsHarness models={[oneWayOff, thinking]} initial={oneWayOff} />,
+    );
+    openOptions();
+    const select = screen.getByRole("combobox", { name: "Model" });
+    const described = (select.getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .filter(Boolean)
+      .map((id) => document.getElementById(id)?.textContent);
+    expect(described).toEqual([
+      "General model is not answering now. Another model answers.",
+      "General model answers one way. For a careful or thorough answer, choose another model.",
+    ]);
+  });
+
+  test("fetches the list again when the options open", () => {
+    const { client } = renderSynth(<OptionsHarness models={[usual, quiet]} />);
+    const invalidate = rs.spyOn(client, "invalidateQueries");
+    openOptions();
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["models"] });
+  });
 });
