@@ -96,7 +96,7 @@ def test_every_error_the_tasks_page_tells_in_its_own_words_passes():
     pinned = [
         *contract["host_run_errors"].values(),
         *contract["web_outcome_errors"].values(),
-        *(f"{prefix}something" for prefix in contract["web_outcome_error_prefixes"].values()),
+        *(prefix + ("2 hours; execution retirement was unconfirmed at timeout" if name == "time_limit" else "invalid cron") for name, prefix in contract["web_outcome_error_prefixes"].items()),
         f"{contract['agent_stop_last_error_prefix']}run-1",
         contract["auto_pause_last_error"],
         *contract["unmet_reason_codes"],
@@ -104,6 +104,25 @@ def test_every_error_the_tasks_page_tells_in_its_own_words_passes():
     ]
     assert [error for error in pinned if not known_error(error)] == []
     assert not known_error(RAW) and not known_error(OTHER)
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        "example_service_diagnostic",
+        "invalid_api_key",
+        "The run stopped at its step limit. private detail",
+        f"{UNSCHEDULABLE_ERROR_PREFIX}{RAW}",
+        f"{AGENT_STOP_LAST_ERROR_PREFIX}{RAW}",
+        f"the task did not finish within {RAW}",
+        sentence("rejected_request", "sk-proj-********abcd"),
+    ],
+)
+def test_diagnostics_cannot_pass_as_host_notes(stored):
+    from app.gateway.person_view_of_errors import person_view_of_run_error
+
+    assert person_view_of_run_error(stored, administrator=False) is None
+    assert person_view_of_run_error(stored, administrator=True) == stored
 
 
 def test_every_error_the_run_host_writes_passes():

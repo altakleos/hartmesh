@@ -16,8 +16,8 @@ from typing import Any
 
 from app.gateway.hidden_context import administrator_session
 from deerflow.agent_instances.contract import WORKSPACE_OUTCOME_UNVERIFIED, ExecutionUnavailable, LeftConversation, ResidentUnavailable
-from deerflow.models.call_failures import CLASSES, is_sentence, sentence
-from deerflow.persistence.scheduled_task_runs.finalization import AGENT_STOP_LAST_ERROR_PREFIX, AUTO_PAUSE_LAST_ERROR, STOPPED_EARLY_ERROR, STOPPED_EARLY_ERRORS
+from deerflow.models.call_failures import CLASSES, is_sentence, scrub, sentence
+from deerflow.persistence.scheduled_task_runs.finalization import AGENT_STOP_LAST_ERROR_PREFIX, AUTO_PAUSE_LAST_ERROR, CHECK_FAILURE_CODES, STOPPED_EARLY_ERROR, STOPPED_EARLY_ERRORS
 from deerflow.runtime.runs.delivery import DELIVERY_INCOMPLETE_ERROR, DELIVERY_SCAN_INCOMPLETE_ERROR
 from deerflow.runtime.runs.manager import LEASE_ORPHAN_RECOVERY_ERROR, STARTUP_ORPHAN_RECOVERY_ERROR
 from deerflow.runtime.runs.terminal import UNCONFIRMED_ERROR
@@ -37,6 +37,18 @@ _NOTES = frozenset(
         STOPPED_EARLY_ERROR,
         *STOPPED_EARLY_ERRORS.values(),
         AUTO_PAUSE_LAST_ERROR,
+        *CHECK_FAILURE_CODES,
+        "blocked:missing_evidence",
+        "blocked:needs_user_input",
+        "blocked:run_failed",
+        "blocked:external_wait",
+        "blocked:goal_not_met_yet",
+        "max_continuations_reached",
+        "no_progress_detected",
+        "token_capped",
+        "loop_capped",
+        "recursion_capped",
+        "no_verdict",
         # What the product writes for a failed model call that names no model.
         *(sentence(cls, None) for cls in CLASSES),
         # The run's own notes.
@@ -84,16 +96,20 @@ def _resident_refusals(kind: type) -> list[str]:
 _RESIDENT_REFUSAL = re.compile("|".join("[^\n]{1,200}".join(re.escape(part) for part in template.split("{name}")) for template in sorted(set(_resident_refusals(ResidentUnavailable))) if template))
 # The run-time bound writes "the task did not finish within {duration}; ..." (``app/scheduler/run_time_bound.py``).
 # A step-limit stop lists the outputs the run made and never presented; chat apps relay it.
-_PREFIXES = (AGENT_STOP_LAST_ERROR_PREFIX, UNSCHEDULABLE_ERROR_PREFIX, "the task did not finish within ", STEP_LIMIT_ERROR_PREFIX)
-# Goal outcomes and check failures: lowercase codes (``scheduled_task_access._REASON_CODE``).
-_REASON_CODE = re.compile(r"[a-z_]+(:[a-z_]+)?")
+_STEP_LIMIT = re.compile(re.escape(STEP_LIMIT_ERROR_PREFIX) + r"(?: \(recursion_limit=\d+\))? before finishing\.(?: Created but not presented: .+\.)? Send a message to continue\.")
+_AGENT_STOP = re.compile(re.escape(AGENT_STOP_LAST_ERROR_PREFIX) + r"[a-zA-Z0-9_-]{1,128}")
+_TIME_LIMIT = re.compile(r"the task did not finish within \d+ (?:hours?|minutes?|seconds); execution retirement was unconfirmed at timeout")
 # The run of a conversation that is gone, as the tasks page reads it (``core/scheduled-tasks/failure.ts``).
 _CONVERSATION_GONE = re.compile(r"(?:(?:target |reuse |originating )?conversation|(?:target |reuse )?thread(?: [a-z0-9_-]+)?) (?:is missing|not found|no longer exists)", re.IGNORECASE)
 
 
 def known_error(error: str) -> bool:
     """Whether *error* is one the host writes, which says nothing of what an error held."""
-    return error in _NOTES or error.startswith(_PREFIXES) or is_sentence(error) or bool(_REASON_CODE.fullmatch(error) or _CONVERSATION_GONE.fullmatch(error) or _RESIDENT_REFUSAL.fullmatch(error))
+    if error in _NOTES:
+        return True
+    if scrub(error) != error:
+        return False
+    return error.startswith(UNSCHEDULABLE_ERROR_PREFIX) or is_sentence(error) or any(pattern.fullmatch(error) for pattern in (_STEP_LIMIT, _AGENT_STOP, _TIME_LIMIT, _CONVERSATION_GONE, _RESIDENT_REFUSAL))
 
 
 def _error(error: Any) -> Any:
