@@ -431,6 +431,32 @@ def test_the_recovery_lanes_together_measure_every_home_case_once():
     assert 'if [ -e "$EVIDENCE/workspace-settlement-chat.json" ]; then' in script
 
 
+def test_only_the_runs_that_split_the_recovery_lanes_shorten_the_storage_interval():
+    job = yaml.safe_load((ROOT / ".github/workflows/compose-instances.yml").read_text(encoding="utf-8"))["jobs"]["bundle-instances"]
+    split = "github.event_name == 'pull_request' || github.event_name == 'merge_group'"
+    step = next(step for step in job["steps"] if step.get("name") == "9 Write the data directory, the model file and the .env contract")
+    # The same condition picks the nine lanes and the 15 s interval; a push or scheduled run keeps the production 60 s and so its coverage.
+    assert split in job["strategy"]["matrix"]["lane"]
+    assert re.fullmatch(r"\$\{\{ \((.+)\) && '15' \|\| '' \}\}", step["env"]["RECHECK_SECONDS"]).group(1) == split
+    run = step["run"]
+    heredoc = re.search(r"<<'ENV'\n(.*?)\nENV\n", run, re.S).group(1)
+    # Appended after the contract's own lines, so an unset value leaves the env file as it was.
+    assert "RECHECK" not in heredoc
+    assert 'if [ -n "$RECHECK_SECONDS" ]; then' in run and 'echo "HARTMESH_STORAGE_RECHECK_SECONDS=$RECHECK_SECONDS" | sudo tee -a /srv/hartmesh/.env' in run
+    assert run.index("\nENV\n") < run.index("HARTMESH_STORAGE_RECHECK_SECONDS") < run.index("sudo chmod 0644 /srv/hartmesh/.env")
+
+
+def test_settlement_bounds_come_from_the_interval_not_from_a_number_of_seconds():
+    steps = {step.get("name"): step["run"] for step in yaml.safe_load((ROOT / ".github/workflows/compose-instances.yml").read_text(encoding="utf-8"))["jobs"]["bundle-instances"]["steps"] if "run" in step}
+    home, shared = steps["Measure Home settlement and the first fresh answer"], steps["Qualify interrupted Shared operations"]
+    # The receipt records the bound the test ran under, so the lane's own check is the test's check.
+    assert '< .settlement_bound_seconds\' "$EVIDENCE/workspace-settlement-$workload.json"' in home
+    assert ".settlement_bound_seconds as $bound" in shared and ".reader_release_to_terminal_seconds < $bound" in shared
+    assert "< 150" not in home and "< 150" not in shared
+    for name in ("test_compose_home_settlement.py", "test_compose_shared_settlement.py"):
+        assert not re.search(r"\b(125|150)\b", (ROOT / "backend/tests" / name).read_text(encoding="utf-8")), name
+
+
 def test_setup_fetches_images_while_the_backend_image_builds():
     workflow = yaml.safe_load((ROOT / ".github/workflows/compose-instances.yml").read_text(encoding="utf-8"))
     steps = {step["name"]: step for step in workflow["jobs"]["bundle-instances"]["steps"] if "name" in step}

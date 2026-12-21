@@ -22,6 +22,7 @@ from urllib.parse import quote
 
 import httpx
 import pytest
+from _compose_recheck import bundle_interval, repair_wait
 from _compose_workspace_barrier import CapturedWorkspace, validate_workspace_capture, wait_for_workspace_retirement
 
 if os.environ.get("HARTMESH_REQUIRE_BUNDLE_INSTANCES") != "1":
@@ -1149,7 +1150,9 @@ def test_bundle_runs_an_agent_and_its_space_survives_gateway_restart_and_workspa
     # The synth writes a file to its library, which the owner then edits
     # through the receipt-scoped route the Files tab uses.
     compose.invoke([*sandbox, "sh", "-ec", "echo workspace > /mnt/spaces/home/library/workspace-edit.txt && chmod 500 /mnt/spaces/home"])
-    eventually(lambda: compose.gateway("python", "-c", inspect_mode, employee["root"]) == "0o770", timeout=100)
+    # Only a maintenance pass repairs the mode and notices the owner change below.
+    noticed = repair_wait(bundle_interval(compose))
+    eventually(lambda: compose.gateway("python", "-c", inspect_mode, employee["root"]) == "0o770", timeout=noticed)
     session.request(
         "PUT",
         f"/api/agent-instances/{employee['instance']['id']}/home/operations/content",
@@ -1167,7 +1170,7 @@ def test_bundle_runs_an_agent_and_its_space_survives_gateway_restart_and_workspa
     try:
         affected = next(row for row in compose.ai("list")["instances"] if row["id"] == employee["instance"]["id"])
         assert affected["space"]["verified"] is False
-        eventually(lambda: session.request("GET", "/api/features").json()["agent_instances"]["reason"] == "storage-unavailable", timeout=100)
+        eventually(lambda: session.request("GET", "/api/features").json()["agent_instances"]["reason"] == "storage-unavailable", timeout=noticed)
         assert compose.gateway("python", "-c", inspect_owner, root) == "1001 1000"
     finally:
         compose.invoke(["sudo", "chown", "1000:1000", "--", root])

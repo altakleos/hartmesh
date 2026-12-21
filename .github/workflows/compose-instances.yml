@@ -296,6 +296,10 @@ jobs:
           bash "$GITHUB_WORKSPACE/scripts/install_browser.sh" .venv/bin/python -m playwright install --with-deps chromium
 
       - name: 9 Write the data directory, the model file and the .env contract
+        env:
+          # The recovery lanes spend most of their time waiting for the Gateway's maintenance pass. A pull request or queue run (the runs that split them) lets the Gateway
+          # run it every 15 s; a push or scheduled run keeps the production 60 s. The tests derive every wait from this key, so the proofs are the same passes.
+          RECHECK_SECONDS: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && '15' || '' }}
         run: |
           sudo install -d -o 1000 -g 1000 -m 0750 /srv/hartmesh/postgres /srv/hartmesh/redis /srv/hartmesh/home /srv/hartmesh/uploads /srv/hartmesh/artifacts
           sudo install -d -m 0755 /srv/hartmesh/operator /srv/hartmesh/operator/tenant
@@ -333,6 +337,9 @@ jobs:
           HARTMESH_SYNTH_STORAGE_GIB=1
           HARTMESH_COMPANY_STORAGE_GIB=1
           ENV
+          if [ -n "$RECHECK_SECONDS" ]; then
+            echo "HARTMESH_STORAGE_RECHECK_SECONDS=$RECHECK_SECONDS" | sudo tee -a /srv/hartmesh/.env >/dev/null
+          fi
           sudo chmod 0644 /srv/hartmesh/.env /srv/hartmesh/operator/models.yaml
 
       - name: Install the connection qualification fixture
@@ -571,10 +578,10 @@ jobs:
           sudo python3 ../docker/acceptance/mounted_devices.py before-gateway > "$EVIDENCE/mounted-devices-before.json"
           PYTHONPATH="$PWD" PYTHON_DOTENV_DISABLED=1 .venv/bin/python -m pytest tests/test_compose_shared_settlement.py \
             -q --tb=short --maxfail=1 --junitxml="$EVIDENCE/shared-settlement.xml"
-          jq -e --arg image "$BACKEND_REF" '.backend == $image and .pending_after == 0 and (.operations | length) == 2 and
+          jq -e --arg image "$BACKEND_REF" '.settlement_bound_seconds as $bound | .backend == $image and .pending_after == 0 and (.operations | length) == 2 and
             .operations[0].settled == "complete|host-reconciled" and .operations[1].settled == "failed|host-settled" and
             .operations[0].publication_order == "fact-before-name" and .operations[0].settlement_retained_publication_facts and
-            all(.operations[]; .reader_release_to_terminal_seconds >= 0 and .reader_release_to_terminal_seconds < 150 and .restart_to_terminal_seconds >= .reader_release_to_terminal_seconds) and
+            all(.operations[]; .reader_release_to_terminal_seconds >= 0 and .reader_release_to_terminal_seconds < $bound and .restart_to_terminal_seconds >= .reader_release_to_terminal_seconds) and
             .subsequent_remove_seconds >= 0 and .subsequent_publish_seconds >= 0 and
             .reader_retirement.container_absent and .reader_retirement.execution_after == "ready" and
             .operations[1].sibling_read_during_pending_removal and .operations[0].publication_id != .subsequent_publication' "$EVIDENCE/shared-settlement.json"
@@ -602,7 +609,7 @@ jobs:
             -q --tb=short --maxfail=1 --junitxml="$EVIDENCE/settlement.xml"
           test "$(grep -o '<testcase ' "$EVIDENCE/settlement.xml" | wc -l)" = "${#cases[@]}"
           for workload in $HOME_WORKLOADS; do
-            jq -e --arg image "$BACKEND_REF" --arg workload "$workload" '.backend == $image and .workload == $workload and .eligible_to_settlement_seconds < 150' "$EVIDENCE/workspace-settlement-$workload.json"
+            jq -e --arg image "$BACKEND_REF" --arg workload "$workload" '.backend == $image and .workload == $workload and .eligible_to_settlement_seconds < .settlement_bound_seconds' "$EVIDENCE/workspace-settlement-$workload.json"
           done
           if [ -e "$EVIDENCE/workspace-settlement-chat.json" ]; then
             jq -e '.active_chat.status == "success" and (.active_chat.run_id | length) > 0 and .active_chat.run_id != .run_id and .closure_reason == "outcome-uncertain"' "$EVIDENCE/workspace-settlement-chat.json"

@@ -18,6 +18,7 @@ import pytest
 if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("HARTMESH_REQUIRE_BUNDLE_INSTANCES") != "1":
     pytest.skip("requires the hosted mounted bundle", allow_module_level=True)
 
+from _compose_recheck import bundle_interval, settlement_bound
 from _compose_shared_reader import retire_reader
 from test_compose_instance_acceptance import await_execution_ready, company, eventually, mounted, required, sql
 from test_compose_instance_acceptance import compose as compose
@@ -33,6 +34,7 @@ def cut_domain_write(compose, path, *, removal):
     key = int(uuid.uuid4().hex[:7], 16)
     waiting = f"SELECT pid FROM pg_locks WHERE locktype='advisory' AND classid=186621 AND objid={key} AND objsubid=2 AND granted"
     event = "UPDATE OF removed_at" if removal else "INSERT"
+    # The 90 s only has to outlast the 45 s wait for the lock and the checks before the kill; it does not depend on the maintenance interval.
     compose.psql(
         f"CREATE FUNCTION {name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
         f"PERFORM pg_advisory_xact_lock(186621,{key}); PERFORM pg_sleep(90); RAISE EXCEPTION 'fixture cutoff expired'; END $$; "
@@ -111,7 +113,7 @@ def interrupted_request(session, method, url, kwargs):
         return "disconnected"
 
 
-def interrupt(compose, session, shared, *, name, body, publication, sibling, digest):
+def interrupt(compose, session, shared, *, name, body, publication, sibling, digest, bound):
     removing = publication is not None
     action = "remove" if removing else "publish"
     sibling_name, sibling_bytes = sibling
@@ -173,11 +175,11 @@ def interrupt(compose, session, shared, *, name, body, publication, sibling, dig
             receipt["sibling_read_during_pending_removal"] = True
     eligible = time.monotonic()
     expected = "failed|host-settled" if removing else "complete|host-reconciled"
-    eventually(lambda: phase(compose, shared, operation) == expected, timeout=150, interval=1)
+    eventually(lambda: phase(compose, shared, operation) == expected, timeout=bound, interval=1)
     observed = time.monotonic()
     receipt["restart_to_terminal_seconds"] = observed - restart_started
     receipt["reader_release_to_terminal_seconds"] = observed - eligible
-    assert 0 <= receipt["reader_release_to_terminal_seconds"] < 150
+    assert 0 <= receipt["reader_release_to_terminal_seconds"] < bound
     if not removing:
         stored_facts = compose.psql("SELECT result->'facts' FROM storage_space_file_operations WHERE space_id=" + sql(shared["space"]) + " AND operation_id=" + sql(operation))
         assert json.loads(stored_facts) == facts
@@ -221,12 +223,24 @@ def test_interrupted_shared_write_preserves_proven_bytes_and_sibling(compose, se
     assert binding["RW"] is False and binding["Source"] == str(shared["data"])
     assert sandbox["Config"]["Labels"]["hartmesh.storage.space." + shared["slot"]] == "1"
     shared["reader"] = sandbox["Id"]
-    evidence = {"chat_readonly_container": shared["reader"], "chat_thread": reader, "backend": image, "database": "postgresql", "slot": shared["slot"], "sha256": digest, "operations": []}
+    interval = bundle_interval(compose)
+    bound = settlement_bound(interval)
+    evidence = {
+        "chat_readonly_container": shared["reader"],
+        "chat_thread": reader,
+        "backend": image,
+        "database": "postgresql",
+        "slot": shared["slot"],
+        "sha256": digest,
+        "recheck_seconds": interval,
+        "settlement_bound_seconds": bound,
+        "operations": [],
+    }
     output = Path(required("EVIDENCE")) / "shared-settlement.json"
     publication = None
     try:
         for _ in range(2):
-            result = interrupt(compose, session, shared, name=name, body=source(name), publication=publication, sibling=(sibling, sibling_bytes), digest=digest)
+            result = interrupt(compose, session, shared, name=name, body=source(name), publication=publication, sibling=(sibling, sibling_bytes), digest=digest, bound=bound)
             evidence["operations"].append(result)
             publication = evidence["operations"][0]["publication_id"]
         next_write = time.monotonic()
