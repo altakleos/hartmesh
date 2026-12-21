@@ -33,7 +33,7 @@ from app.channels.capabilities import CHANNEL_CAPABILITIES
 from app.channels.commands import KNOWN_CHANNEL_COMMANDS
 from app.channels.connection_identity import fallback_store_channel, lookup_thread_id
 from app.channels.dedupe_store import InboundDedupeStore, MemoryInboundDedupeStore
-from app.channels.execution import ChannelExecutionBusyError, ChannelExecutionContext, ChannelExecutionProtocolError, ChannelOperation, ChannelUploadRefused
+from app.channels.execution import ChannelExecutionBusyError, ChannelExecutionContext, ChannelExecutionNoModelError, ChannelExecutionProtocolError, ChannelOperation, ChannelUploadRefused
 from app.channels.goal_status import goal_reply_text, goal_status_text, is_active_goal_state
 from app.channels.inbound_leases import InboundFileLease, inbound_file_context, saved_file_key
 from app.channels.message_bus import (
@@ -49,6 +49,7 @@ from app.channels.message_bus import (
     chat_in_log,
     cleanup_inbound_files,
 )
+from app.channels.model_sentences import model_error, run_notice, withdrawals
 from app.channels.outcomes import CreationRefusal, CreationRefusedMessage, capture_creation_refusal
 from app.channels.reply_locale import ReplyLocaleResolver
 from app.channels.run_policy import CHANNEL_RUN_POLICY, ChannelRunPolicy
@@ -120,7 +121,7 @@ STREAM_UPDATE_MIN_CHARS = 60  # flush immediately when this many chars accumulat
 # Stream modes requested from the runtime, and the SSE event names under which
 # the message-tuple stream may arrive: the embedded runtime (and LangGraph
 # Platform) deliver the requested "messages-tuple" mode as event "messages".
-STREAM_MODES = ["messages-tuple", "values"]
+STREAM_MODES = ["messages-tuple", "values", "custom"]
 MESSAGE_STREAM_EVENTS = ("messages-tuple", "messages")
 THREAD_BUSY_MESSAGE = "This conversation is already processing another request. Please wait for it to finish and try again."
 
@@ -696,6 +697,11 @@ _START_REFUSAL_CODES = frozenset({"no_model"})
 def _start_refusal_detail(exc: BaseException | None) -> dict[str, Any] | None:
     """The ``{code, message}`` detail of a start refused before any run (``_START_REFUSAL_CODES``), else None."""
     body = getattr(exc, "body", None) if isinstance(exc, APIStatusError) else None
+    if body is None and isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 409:
+        try:
+            body = exc.response.json()
+        except (ValueError, httpx.ResponseNotRead):
+            return None
     detail = body.get("detail") if isinstance(body, dict) else None
     if isinstance(detail, dict) and isinstance(detail.get("code"), str) and detail["code"] in _START_REFUSAL_CODES and isinstance(detail.get("message"), str):
         return detail
@@ -708,7 +714,7 @@ def _start_refusal_code(exc: BaseException | None) -> str | None:
 
 
 def _start_refusal_text(exc: BaseException | None) -> str | None:
-    """The reply to a start refused before any run: the refusal's own message, the same for everyone."""
+    """Original host wording, before tailoring a reply to its reader."""
     detail = _start_refusal_detail(exc)
     return detail["message"] if detail is not None else None
 
@@ -969,6 +975,18 @@ def _current_turn_messages(result: dict | list) -> list[dict[str, Any]]:
         current_turn.append(msg)
     current_turn.reverse()
     return current_turn
+
+
+def _ends_in_model_failure(result: dict | list) -> bool:
+    # A failed call can finish with a values snapshot and no error frame.
+    # Only the terminal assistant message selects the failure event reader.
+    for message in reversed(_current_turn_messages(result)):
+        if message.get("type") == "tool":
+            return False
+        if message.get("type") == "ai":
+            fields = message.get("additional_kwargs")
+            return isinstance(fields, dict) and fields.get("deerflow_error_fallback") is True and fields.get("error_type") == "model_failure"
+    return False
 
 
 def _has_current_turn_clarification(result: dict | list) -> bool:
@@ -3668,10 +3686,11 @@ class ChannelManager:
                 headers={"Idempotency-Key": execution.publication_id},
             )
             await self._start_execution_run(execution, kwargs)
-        except ChannelExecutionBusyError as error:
+        except (ChannelExecutionBusyError, ChannelExecutionNoModelError) as error:
             await self._release_inbound_dedupe_key(msg)
             await _authorize_execution(execution, "run_read")
-            await self._send_error(msg, THREAD_BUSY_MESSAGE, execution=execution, creation_refusal=capture_creation_refusal(execution, error))
+            text = THREAD_BUSY_MESSAGE if type(error) is ChannelExecutionBusyError else await model_error("error.no_model", await self._reply_locale.locale_for(execution.owner_user_id), execution.owner_user_id)
+            await self._send_error(msg, text, execution=execution, creation_refusal=capture_creation_refusal(execution, error))
         except ChannelExecutionProtocolError:
             raise
         except Exception:
@@ -3694,6 +3713,18 @@ class ChannelManager:
         finally:
             # Do not rely on generator GC. Repeated cancellation still joins the one owned close.
             await await_drained(stream.aclose())
+
+    async def _model_notice(self, msg, client, thread, receipt, *, failed=False):
+        if not receipt:
+            return None
+        owner = _effective_owner_user_id(msg)
+        return await run_notice(client, thread, receipt, _owner_headers(msg), failed=failed, locale=await self._reply_locale.locale_for(owner), owner=owner)
+
+    async def _refusal_reply(self, msg, exc):
+        if _start_refusal_code(exc) == "no_model":
+            owner = _effective_owner_user_id(msg)
+            return await model_error("error.no_model", await self._reply_locale.locale_for(owner), owner)
+        return _start_refusal_text(exc)
 
     async def _handle_chat_on_thread(
         self,
@@ -3804,7 +3835,7 @@ class ChannelManager:
                     _note_run_confirmed()
                     logger.info("[Manager] run already admitted for this message: thread_id=%s (%s)", thread_id, exc)
                     return
-                if (refusal_text := _start_refusal_text(exc)) is not None:
+                if (refusal_text := await self._refusal_reply(msg, exc)) is not None:
                     logger.warning("[Manager] run start refused (%s): thread_id=%s", _start_refusal_code(exc), thread_id)
                     await self._send_error_then_release_dedupe(msg, refusal_text)
                     return
@@ -3829,6 +3860,9 @@ class ChannelManager:
 
         # Only now: ``runs.create`` above has no ``on_disconnect`` parameter.
         run_kwargs["on_disconnect"] = CHANNEL_RUN_ON_DISCONNECT
+        receipt = {}
+        if "on_run_created" in inspect.signature(client.runs.wait).parameters:
+            run_kwargs["on_run_created"] = receipt.update
         logger.info("[Manager] invoking runs.wait(thread_id=%s, text_len=%d)", thread_id, len(msg.text or ""))
         _note_run_requested()
         try:
@@ -3844,7 +3878,7 @@ class ChannelManager:
                 logger.info("[Manager] run already admitted for this message: thread_id=%s (%s)", thread_id, exc)
                 await self._send_error(msg, await self._admitted_reply(msg))
                 return
-            if (refusal_text := _start_refusal_text(exc)) is not None:
+            if (refusal_text := await self._refusal_reply(msg, exc)) is not None:
                 logger.warning("[Manager] run start refused (%s): thread_id=%s", _start_refusal_code(exc), thread_id)
                 await self._send_error_then_release_dedupe(msg, refusal_text)
                 return
@@ -3853,6 +3887,10 @@ class ChannelManager:
                 # Same reason as the fire-and-forget branch above: this error is
                 # handled here rather than re-raised, so release explicitly.
                 await self._send_error_then_release_dedupe(msg, THREAD_BUSY_MESSAGE)
+                return
+            if notice := await self._model_notice(msg, client, thread_id, receipt, failed=True):
+                _note_run_confirmed()
+                await self._send_error_then_release_dedupe(msg, notice)
                 return
             if step_limit_text := _step_limit_text(exc):
                 _note_run_confirmed()
@@ -3893,6 +3931,8 @@ class ChannelManager:
             else:
                 response_text = "(No response from agent)"
 
+        if notice := await self._model_notice(msg, client, thread_id, receipt):
+            response_text = f"{notice}\n{response_text}"
         outbound = OutboundMessage(
             channel_name=msg.channel_name,
             chat_id=msg.chat_id,
@@ -3964,6 +4004,9 @@ class ChannelManager:
             "on_disconnect": CHANNEL_RUN_ON_DISCONNECT,
         }
         _apply_run_origin(stream_kwargs, msg)
+        receipt = {}
+        if "on_run_created" in inspect.signature(client.runs.stream).parameters:
+            stream_kwargs["on_run_created"] = receipt.update
         if request_headers := _run_request_headers(msg, idempotency_key):
             stream_kwargs["headers"] = request_headers
 
@@ -3983,6 +4026,11 @@ class ChannelManager:
                     accumulated_text, current_message_id = _accumulate_stream_text(streamed_buffers, current_message_id, data)
                     if accumulated_text:
                         latest_text = accumulated_text
+                elif event == "custom" and (ids := withdrawals(data)):
+                    for removed in ids:
+                        streamed_buffers.pop(removed, None)
+                    if current_message_id in ids:
+                        latest_text, current_message_id, last_values = "", None, None
                 elif event == "error":
                     error_data = data if isinstance(data, dict) else {}
                     logger.warning(
@@ -4018,6 +4066,13 @@ class ChannelManager:
                         continue
 
                 display_text = latest_text + " ▉"
+                if msg.channel_name == "buzz":
+                    from app.channels.buzz import EDIT_MAX_BYTES
+
+                    # Until the turn settles its answer can shrink. An extra
+                    # relay post cannot be withdrawn by editing the first.
+                    if len(display_text.encode()) > EDIT_MAX_BYTES:
+                        continue
                 await self.bus.publish_outbound(
                     OutboundMessage(
                         channel_name=msg.channel_name,
@@ -4039,7 +4094,7 @@ class ChannelManager:
             if _is_admitted_run_conflict(exc):
                 _note_run_confirmed()
                 logger.info("[Manager] run already admitted for this message: thread_id=%s (%s)", thread_id, exc)
-            elif (refusal_text := _start_refusal_text(exc)) is not None:
+            elif (refusal_text := await self._refusal_reply(msg, exc)) is not None:
                 # Refused before any run: the reply is the refusal's own message, delivered in the finally block.
                 logger.warning("[Manager] run start refused (%s): thread_id=%s", _start_refusal_code(exc), thread_id)
             elif _is_thread_busy_error(exc):
@@ -4078,6 +4133,13 @@ class ChannelManager:
                         response_text = "An error occurred while processing your request. Please try again."
                 else:
                     response_text = latest_text or "(No response from agent)"
+
+            failed = stream_error is not None or _ends_in_model_failure(result)
+            if notice := await self._model_notice(msg, client, thread_id, receipt, failed=failed):
+                if failed:
+                    response_text, attachments, artifacts = notice, [], []
+                else:
+                    response_text = f"{notice}\n{response_text}"
 
             logger.info(
                 "[Manager] streaming response completed: thread_id=%s, response_len=%d, artifacts=%d, error=%s",

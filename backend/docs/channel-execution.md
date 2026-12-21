@@ -173,6 +173,10 @@ selected by the durable creating request. Protocol1 refuses a saved selector2,
 including pending and unavailable outcomes, without acknowledgement. The
 text-only read remains unchanged.
 
+The inventory response can include `model_line` for a successful text
+answer. Derive it from the same owner's run before the final authority
+check. Only its kind and two display names travel with the projection.
+
 Both protocols audit the durable text and inventory sources, reread the original
 pair/status/admission, then refresh current authority before acknowledgement. A
 supported404 acknowledges only after actual backend/codec qualification and

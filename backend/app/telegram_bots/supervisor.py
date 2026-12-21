@@ -420,6 +420,7 @@ class TelegramSupervisor:
             self.publications.human_input_planner = self.human_inputs.plan_terminal
             self.model_source = ModelSource(
                 read_output=self.publications.read_output,
+                settings=self.settings,
                 read_file_output=self.publications.read_retained_file_output,
                 assignment_proposal_source=self.assignment_proposal_source,
                 human_input_source=self.human_inputs.source,

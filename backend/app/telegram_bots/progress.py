@@ -126,6 +126,12 @@ class _Guard:
         return result
 
 
+@dataclass(frozen=True)
+class WithdrawnPreview:
+    withdrawn: frozenset[str]
+    state: _State
+
+
 _PREVIEW_ISSUER = object()
 
 
@@ -246,6 +252,12 @@ class RunObserver:
                 if state.stop_accepted:
                     continue
                 if part.event == "custom":
+                    from app.channels.model_sentences import withdrawals
+
+                    if ids := withdrawals(part.data):
+                        await on_preview(WithdrawnPreview(ids, state))
+                        self._check(state)
+                        state.shown = {key: value for key, value in state.shown.items() if value.message_id not in ids}
                     await self._progress(state, part.data, on_line)
                 if part.event in {"messages", "messages-tuple"}:
                     preview = self._preview(state, part.data)

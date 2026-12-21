@@ -1,5 +1,7 @@
 """Simplified Chinese fixed texts for stage-one managed Telegram bots."""
 
+from app.channels.model_sentences import SENTENCES
+
 TEXTS: dict[str, str] = {
     "label.make_assignment": "设为任务",
     "stop.which": "要停止哪一项？",
@@ -378,8 +380,7 @@ TEXTS: dict[str, str] = {
     "busy.thread": "此对话正在回答从网页版开始的问题。你的消息已排队。",
     "error.generic": "出现问题，消息未获回答。消息已保留。",
     "error.model_refused": "AI 服务拒绝了此请求，消息未获回答。请联系{support}检查。",
-    "error.model_unanswered": "现在没有 AI 模型可以回答。你的消息已保留在这里。请联系管理员。",
-    "error.model_rejected": "{model} 没有接受这条消息。请修改后再发送。",
+    **{key: text for key, text in SENTENCES["zh-CN"].items() if key.startswith("error.")},
     "answer.on_web": "此回答无法在这里显示。它保存在 {product} 网页版中。",
     "refused.interrupted_manager": "{name} 的所有者修改了职责说明，这停止了 {name} 当时的工作，包括本次回答。已保存的内容没有丢失。你的消息已保留。",
     "refused.interrupted_recovery": "{name}的工作区在这次回复期间关闭了。你的消息已保留。继续前请检查文件。",

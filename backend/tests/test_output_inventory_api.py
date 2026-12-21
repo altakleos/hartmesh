@@ -200,6 +200,63 @@ async def get_inventory(e, run_id, *, extra=None):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("task", [None, "child"])
+async def test_scoped_output_carries_only_answer_label(route_environment, task):
+    from test_run_output_route import OWNER
+
+    e = route_environment
+    record, *_ = await seed_route_inventory(e)
+    line = {"kind": "other_model", "asked": "Blue", "answered": "Green"}
+    token = set_current_user(SimpleNamespace(id=OWNER))
+    try:
+        await e.event_store.put_batch([{"thread_id": "thread", "run_id": record.run_id, "event_type": "llm.stand_in", "category": "trace", "content": {}, "metadata": {"task_id": "child"}} for _ in range(64)])
+        await e.event_store.put(thread_id="thread", run_id=record.run_id, event_type="llm.stand_in", category="llm", content={"line": line, "asked_row": "discard"}, metadata={"task_id": task} if task else {})
+    finally:
+        reset_current_user(token)
+    response = await get_inventory(e, record.run_id)
+    assert response.status_code == 200
+    assert response.json().get("model_line") == (None if task else line)
+    assert "discard" not in response.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("has_file", [True, False])
+async def test_caption_requires_a_deliverable_result(route_environment, has_file):
+    from test_run_output_route import OWNER, PUBLICATION
+
+    from deerflow.runtime.runs.output import UnavailableOutputReceipt
+    from deerflow.runtime.runs.schemas import RunStatus
+
+    e = route_environment
+    channel = {"version": 1, "publication_id": PUBLICATION, "owner_user_id": OWNER, "thread_id": "thread", "assistant_id": "lead_agent", "agent_name": None}
+    kwargs = {"output_capture": {"version": 2, "inventory_document_version": 2}, "channel_execution": channel}
+    record = await e.manager.create_or_reject("thread", "lead_agent", user_id=OWNER, kwargs=kwargs)
+    run = record.run_id
+    assert await e.manager.try_start(run)
+    receipt = UnavailableOutputReceipt(version=1, kind="unavailable", owner_user_id=OWNER, thread_id="thread", run_id=run, input_message_id="human", reason="unsupported_output")
+    doc = inventory_document(version=2, owner_user_id=OWNER, run_id=run, output_receipt_sha256=output_receipt_digest(receipt))
+    doc.pop("scan")
+    doc["output_view"] = {"kind": "no_admitted_output_view", "scope": {"version": 1, "kind": "managed_output_routing", "virtual_root": "/mnt/user-data/outputs"}}
+    if has_file:
+        witness = {"kind": "root_snapshot", "root_epoch": doc["root_epoch"], "message_id": "assistant"}
+        doc["items"] = [{"kind": "file", "path": "/mnt/user-data/outputs/sample.txt", "surfaces": ["presentation_reference"], "witnesses": [witness]}]
+    line = {"kind": "other_model", "asked": "Blue", "answered": "Green"}
+    token = set_current_user(SimpleNamespace(id=OWNER))
+    try:
+        await e.event_store.put(thread_id="thread", run_id=run, event_type="llm.stand_in", category="llm", content={"line": line})
+    finally:
+        reset_current_user(token)
+    row, _ = await put_inventory(e, doc, run_id=run, owner=OWNER)
+    evidence = build_event_inventory_evidence(receipt, status="success", inventory_event_seq=row["seq"], document=doc)
+    result = await e.manager.finalize_output(run, RunStatus.success, output_receipt=receipt, inventory_evidence=evidence)
+    assert result.output_receipt_confirmed and result.inventory_evidence_confirmed
+    response = await get_inventory(e, run, extra={INVENTORY_HEADER: "2"})
+    assert response.status_code == 200
+    assert response.json()["output"]["state"] == "unavailable"
+    assert response.json().get("model_line") == (line if has_file else None)
+
+
+@pytest.mark.asyncio
 async def test_real_sql_terminal_pair_and_sources_return_nested_complete_empty(route_environment):
     e = route_environment
     record, receipt, evidence, _ = await seed_route_inventory(e)

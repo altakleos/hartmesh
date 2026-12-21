@@ -170,7 +170,8 @@ def classify_creation_refusal(proof: CreationRefusal, scope: ChannelExecutionSco
     if type(proof) is RecheckedCreationRefusal:
         failure = validate_rechecked_refusal(proof, scope)
         return TurnFailure(failure.text_key, failure.retry_later)
-    validate_creation_refusal(proof, scope)
+    if validate_creation_refusal(proof, scope) == "no_model":
+        return TurnFailure("error.no_model")
     return TurnFailure("busy.thread", True)
 
 

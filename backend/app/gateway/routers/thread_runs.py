@@ -1587,6 +1587,7 @@ async def wait_run(
     thread_id: ThreadId,
     body: RunCreateRequest,
     request: Request,
+    response: Response,
     idempotency_key: IdempotencyKeyHeader = None,
 ) -> dict:
     """Create a run and block until it completes, returning the final state.
@@ -1606,6 +1607,7 @@ async def wait_run(
         idempotency_key=_scope_http_run_idempotency_key(request, thread_id, idempotency_key, channel_execution=body.channel_execution is not None),
     )
     record, reused = started.record, started.reused
+    response.headers["Content-Location"] = f"/api/threads/{thread_id}/runs/{record.run_id}"
 
     # Reused/hydrated records have no local task. Wait on the bridge when this
     # worker can observe it; otherwise return durable status rather than

@@ -33,6 +33,58 @@ def cancelled(record):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("edited", [False, True])
+async def test_first_answer_part_uses_current_language(publication_environment, edited):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.gateway.model_lines import ModelLine
+    from app.telegram_bots.model_source import ModelSource
+    from app.telegram_bots.producer import SourceGone, _item
+    from app.telegram_bots.split import utf16_units
+
+    e = publication_environment
+    record = replace(await _managed_turn(e), dispatch_started=True, run_id="managed-primary-run")
+    box = Outbox(e.sessions)
+    text = "synthetic answer" + "!" * 4090
+    output = projection(record, text=text)
+    line = ModelLine(kind="other_model_without_pictures", asked="<Blue>", answered="Green")
+    answer = output.model_copy(update={"model_line": line})
+    identity = await box.plan_streamed_publication_reply(record, output=answer, shown=shown(record, empty=not edited), guard=e.guard_factory())
+    row = await _primary(e.db, identity)
+    assert row.payload["reply_basis"]["outcome"]["projection"].get("model_line") == line.model_dump()
+    settings = SimpleNamespace(locale="en")
+    read = AsyncMock(return_value=answer)
+    reader = ModelSource(read_output=read, settings=SimpleNamespace(get=AsyncMock(return_value=settings)))
+    parts = [SendingPart(e.link, _item(row), item, "process", "c" * 32, e.link.token_revision) for item in row.parts]
+    assert len(parts) >= 2
+    first = await reader.read_part(parts[0])
+    assert first.html.startswith("&lt;Blue&gt; could not answer, so Green did, without the pictures.\n")
+    settings.locale = "zh-CN"
+    refreshed = [await reader.read_part(part) for part in parts]
+    assert "".join(part.plain_text for part in refreshed) == "<Blue> 未能回答，因此由 Green 回答，但它看不到图片。\n" + text
+    assert all(utf16_units(part.plain_text) <= 4096 for part in refreshed)
+    read.return_value = output
+    with pytest.raises(SourceGone):
+        await reader.read_part(parts[0])
+
+
+def test_captioned_answer_with_media_keeps_its_text_part():
+    from test_telegram_file_source import edit_display, file_output, record
+
+    from app.gateway.model_lines import ModelLine
+    from app.telegram_bots.file_source import prepare_file_reply
+
+    saved = record()
+    output = file_output(saved).model_copy(update={"model_line": ModelLine(kind="other_model", asked="Blue", answered="Green")})
+    files = [{"path": "/mnt/user-data/outputs/report.txt", "filename": "report.txt", "size": 4, "mime_type": "text/plain", "state": "ready"}]
+    for display in (None, edit_display()):
+        _, parts = prepare_file_reply(saved, output, files=files, capacity=1024, max_bytes=1024, display=display)
+        assert [p["kind"] for p in parts] == ["edit" if display else "text", "document"]
+        assert parts[0]["visible_text"] == "synthetic answer" and "caption_text" not in parts[1]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("stopped,empty", [(False, False), (True, False), (True, True)])
 async def test_display_primary_uses_real_anchors_and_exact_source_before_delivery(publication_environment, stopped, empty):
     e = publication_environment

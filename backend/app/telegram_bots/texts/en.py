@@ -1,5 +1,7 @@
 """English fixed texts for managed Telegram bots."""
 
+from app.channels.model_sentences import SENTENCES
+
 TEXTS: dict[str, str] = {
     "label.make_assignment": "Make this an assignment",
     "stop.which": "What should stop?",
@@ -399,8 +401,7 @@ TEXTS: dict[str, str] = {
     "busy.thread": "This conversation is busy with an answer that was started on the web. Your message is in line.",
     "error.generic": "Something went wrong and the message was not answered. It is kept.",
     "error.model_refused": "The AI service refused this request, so the message was not answered. Ask {support} to check it.",
-    "error.model_unanswered": "No AI model can answer right now. Your message is kept here. Ask an administrator.",
-    "error.model_rejected": "{model} did not accept this message. Change it and send it again.",
+    **{key: text for key, text in SENTENCES["en-US"].items() if key.startswith("error.")},
     "answer.on_web": "This answer cannot be shown here. It is in {product} on the web.",
     "refused.interrupted_manager": "{name}'s owner changed {name}'s brief, which stopped what {name} was doing, this answer included. Nothing saved was lost. Your message is kept.",
     "refused.interrupted_recovery": "{name}'s workspace closed during this reply. Your message is kept. Check the files before continuing.",

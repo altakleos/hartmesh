@@ -156,6 +156,7 @@ def test_text_catalog_locales_have_equal_keys():
         | INSTANCE_FAILURE_KEYS
         | INSTANCE_AVAILABILITY_KEYS
         | SCHEDULED_NOTICE_KEYS
+        | {"error.model_unanswered_admin", "error.no_model", "error.no_model_admin", "error.model_too_long"}
         == {key for key in catalog("en") if not key.startswith(("label.", "menu."))}
     )
     assert catalog("zh_cn") is catalog("zh-CN")
@@ -317,6 +318,17 @@ def test_a_failed_model_call_reads_as_the_products_own_sentence():
     from deerflow.models.call_failures import NOT_ACCEPTED, UNANSWERED
 
     assert (catalog("en")["error.model_unanswered"], catalog("en")["error.model_rejected"]) == (UNANSWERED, NOT_ACCEPTED)
+
+
+def test_chat_transport_templates_agree():
+    from app.channels.model_sentences import SENTENCES
+
+    assert SENTENCES["zh-CN"].keys() == SENTENCES["en-US"].keys()
+    for language, texts in SENTENCES.items():
+        for key, text in texts.items():
+            if key.startswith("error."):
+                assert catalog("en" if language == "en-US" else language)[key] == text
+            assert all(word not in text.lower() for word in ("api key", "config", "credential", "fallback", "llm", "provider", "quota", "您"))
 
 
 def test_no_text_sends_a_user_to_the_provider():

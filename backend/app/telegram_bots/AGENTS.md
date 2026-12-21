@@ -351,7 +351,7 @@ fences the message, so one still `queued` gets the same short limit. A fence can
 recall a POST already sent, so a `taken` message is waited for even after Stop, and
 `observe(closing=)` answers pending until its worker lets go. A chat starved of workers
 has no limit: `chat_turn_waiting` says `worker=queued`, and `/stop` ends it.
-A failed model call reads as on the web, with Try again:
+Model captions, withdrawals and retry eligibility:
 [details](../../docs/TELEGRAM_TURN_EXECUTION.md#failed-model-calls).
 
 `observe(closing=)` is the durable twin: a marked publication with no live owner ends in

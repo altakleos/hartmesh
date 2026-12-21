@@ -33,6 +33,25 @@ def read_line(raw: Any) -> ModelLine | None:
         return None
 
 
+async def run_caption(read):
+    """One parent caption per run. Child calls can fill earlier pages."""
+    cursor = 0
+    while True:
+        params = {"limit": 64, **({"after_seq": cursor} if cursor else {})}
+        rows = await read(params)
+        lines = []
+        for row in rows:
+            if type(row.get("seq")) is not int or row["seq"] <= cursor:
+                raise ValueError("Invalid caption cursor")
+            cursor = row["seq"]
+            data = row.get("content")
+            if row.get("event_type") == LLM_STAND_IN_EVENT.event_type and isinstance(data, dict) and not (row.get("metadata") or {}).get("task_id"):
+                if line := read_line(data.get("line")):
+                    lines.append(line)
+        if lines or len(rows) < params["limit"]:
+            return lines[0] if len(lines) == 1 else None
+
+
 async def captions(store, thread, hidden):
     if not iscoroutinefunction(getattr(store, "list_thread_events", None)):
         return {}

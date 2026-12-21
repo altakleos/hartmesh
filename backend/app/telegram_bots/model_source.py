@@ -40,6 +40,16 @@ class VerifiedModelReplyBasis:
     stop_id: str | None = None
 
 
+def answer_limit(output):
+    """Leave room for either language until the actual send."""
+    from app.channels.model_sentences import SENTENCES, line_text
+    from app.telegram_bots.split import utf16_units
+
+    if not output.model_line:
+        return 4096
+    return 4095 - max(utf16_units(line_text(output.model_line, language)) for language in SENTENCES)
+
+
 def prepare_verified_reply(record, output, *, reply_to_message_id=None):
     """Pure closed preparation; a DTO is consistency evidence, never admission."""
     from app.gateway.run_output import RunOutputProjectionV2
@@ -65,7 +75,7 @@ def prepare_verified_reply(record, output, *, reply_to_message_id=None):
         anchor = record.origins[0].message_id if reply_to_message_id is None else reply_to_message_id
         if type(anchor) is not int or anchor not in {origin.message_id for origin in record.origins}:
             raise ValueError
-        presentation = freeze_reply_presentation(result.source.text, text_sha256=result.output_evidence.text_sha256)
+        presentation = freeze_reply_presentation(result.source.text, text_sha256=result.output_evidence.text_sha256, limit=answer_limit(output))
         parts = [
             {
                 "kind": "text",
@@ -250,6 +260,13 @@ def prepare_display_reply(record, output, *, display, reply_to_message_id=None, 
                 if segment.source_start != cursor or text[segment.source_start : segment.source_end] != segment.text:
                     raise ValueError
                 cursor = segment.source_end
+            # A caption must precede the first acknowledged fragment too.
+            # Reuse each live edit in order and rebalance the first slice when
+            # the extra line no longer fits.
+            anchor_edits = []
+            if output.model_line:
+                anchor_edits = [segment for segment in eligible if segment.mode == "edit"]
+                eligible = []
             # Only the latest acknowledged edit is extended. Earlier acknowledged
             # prefix parts are durable receipts, not work to resend on relocation.
             retained = eligible[:-1] if eligible and eligible[-1].mode == "edit" else []
@@ -259,8 +276,15 @@ def prepare_display_reply(record, output, *, display, reply_to_message_id=None, 
             latest = eligible[-1] if eligible and eligible[-1].mode == "edit" else None
             rest = text[start:]
             # Rendered whole and then cut: a cut in the raw text breaks whatever block it falls in.
-            for index, html in enumerate(split_html(to_html(rest).html), len(retained)):
-                parts.append(part(index, start, len(text), rest, html, latest if index == len(retained) else None))
+            fragments = split_html(to_html(rest).html, limit=answer_limit(output))
+            if len(anchor_edits) > len(fragments):
+                # Short rendered text may previously have filled more raw
+                # preview slices. Keep those boundaries so every edit settles.
+                cuts = [0, *(segment.source_end for segment in anchor_edits[:-1]), len(text)]
+                fragments = [chunk for a, b in zip(cuts, cuts[1:], strict=False) for chunk in split_html(to_html(text[a:b]).html, limit=answer_limit(output))]
+            for index, html in enumerate(fragments, len(retained)):
+                edit = anchor_edits[index] if index < len(anchor_edits) else latest if index == len(retained) else None
+                parts.append(part(index, start, len(text), rest, html, edit))
         outcome = {"kind": display["kind"], "projection": output.model_dump(mode="json")}
         basis = {"version": 4, "publication": publication_identity(record), "outcome": outcome, "presentation": None, "display": display, "parts": parts, "finish_route": True}
         return _safe_json(basis), _safe_json({"parts": parts})["parts"]
@@ -386,6 +410,7 @@ class ModelSource:
         self,
         *,
         read_output: ReadPublicationOutput,
+        settings=None,
         read_file_output: ReadPublicationOutput | None = None,
         human_input_source=None,
         assignment_proposal_source=None,
@@ -398,6 +423,7 @@ class ModelSource:
         if not callable(read_output):
             raise TypeError("Model source requires its publication reader") from None
         self._read_output = read_output
+        self._settings = settings
         self._read_file_output = read_file_output
         self._human_input_source = human_input_source
         self._assignment_proposal_source = assignment_proposal_source
@@ -494,6 +520,10 @@ class ModelSource:
                 if proof.kind == "file_outputs":
                     if _canonical_primary(fresh.model_dump(mode="json")) != _canonical_primary(proof.output.model_dump(mode="json")) or private.part["kind"] not in {"text", "edit"}:
                         raise SourceGone
+                    if private.part["source_ref"].get("key") == "model.attribution":
+                        if not fresh.model_line or fresh.output.state != "unavailable":
+                            raise SourceGone
+                        return PreparedModelPart("", "")
                     if "key" in private.part["source_ref"]:
                         return None
                     return PreparedModelPart(private.part["html"], private.part["visible_text"], page_keys=_page_keys(private.item, private.part, proof.output))
@@ -510,7 +540,16 @@ class ModelSource:
                     return None
                 return PreparedModelPart(private.part["html"], private.part["visible_text"], page_keys=_page_keys(private.item, private.part, proof.output))
 
-            return await await_drained(asyncio.to_thread(compare))
+            ready = await await_drained(asyncio.to_thread(compare))
+            if ready and fresh.model_line and private.part["source_ref"] == private.item.payload["reply_basis"]["parts"][0]["source_ref"]:
+                from html import escape
+
+                from app.channels.model_sentences import line_text
+
+                settings = await await_drained(self._settings.get(private.link.owner_user_id))
+                prefix = line_text(fresh.model_line, settings.locale) + ("\n" if ready.plain_text else "")
+                return PreparedModelPart(escape(prefix) + ready.html, prefix + ready.plain_text, page_keys=ready.page_keys)
+            return ready
         except SourceGone:
             raise
         except Exception:
