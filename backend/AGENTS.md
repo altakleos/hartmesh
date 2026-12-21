@@ -80,7 +80,7 @@ make gateway            # Gateway API only (port 8001)
 make test               # four offline workers; excludes bundled examples
 make test-bundled-extensions # optional example behavior, separate CI gate
 make test-live          # live tests (real APIs)
-make test-blocking-io   # all strict tests; CI: six duration-balanced shards
+make test-blocking-io   # all strict tests; CI: six shards, three per runner
 make test-shard SPLITS=4 GROUP=2  # CI: 24 splits, 4 workers
 make test-shard-durations  # refresh baseline
 make lint               # ruff lint
