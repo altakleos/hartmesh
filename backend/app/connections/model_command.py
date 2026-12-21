@@ -149,6 +149,7 @@ def _company_report(profile, pack):
 
     lines = []
     wrapper = company.cipher()
+    providers = company.pack_providers(pack)
     if problem := company.secret_problem(wrapper):
         lines.append(problem)
     model_settings = {p.variable for p in profile.providers if p.kind == "models"}
@@ -163,6 +164,8 @@ def _company_report(profile, pack):
             closed_settings, closed_places = shut(rows, wrapper)
             for row in rows:
                 where = (row.provider or row.address) + (f" ({row.setting})" if row.setting else "")
+                if company.address_changed(row, providers):
+                    lines.append(f"{where}: address moved. Replace this key to use the new endpoint.")
                 opened = company.read_key(row, wrapper) if wrapper is not None else None
                 if row.unreadable or (wrapper is not None and opened is None):
                     lines.append(f"{where}: the current secret does not open it; give the secret it was sealed under as {PREVIOUS_WRAPPING_KEY_ENV}, remove it, or add the key again")
@@ -187,7 +190,7 @@ def _company_report(profile, pack):
                     except WrappingKeyInvalid:
                         sealed = None
                     stuck = unopened(sealed, {variable: row.ciphertext for variable, row in stored.items()}, closed_settings) if sealed is not None else []
-                left = unmoved(profile, dict(os.environ), stored, company.pack_providers(pack), rows, wrapper, records, recorded, bool(stuck or closed_places))
+                left = unmoved(profile, dict(os.environ), stored, providers, rows, wrapper, records, recorded, bool(stuck or closed_places))
     finally:
         service.close()
     lines.extend(f"Not moved: {what}: {reason}." for what, reason in left)

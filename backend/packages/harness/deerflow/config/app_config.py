@@ -499,6 +499,7 @@ class AppConfig(BaseModel):
     _listed_models: list[ModelConfig] | None = PrivateAttr(default=None)
     _key_entries: dict[str, str] = PrivateAttr(default_factory=dict)
     _entry_keys: dict[str, str] = PrivateAttr(default_factory=dict)
+    _company_destinations: dict[str, str] = PrivateAttr(default_factory=dict)
     _row_models: dict[str, str] = PrivateAttr(default_factory=dict)
     # Each row as the administrators' choices are matched to it (``model_choices.Row``).
     _choice_rows: dict[str, Any] = PrivateAttr(default_factory=dict)
@@ -866,6 +867,10 @@ class AppConfig(BaseModel):
     def key_of(self, name: str) -> str | None:
         """The id of the company key an entry calls through; None for the provider's key."""
         return self._entry_keys.get(name)
+
+    def company_destination(self, key_id: str) -> str | None:
+        """The URL bound to this key at the time of the merge."""
+        return self._company_destinations.get(key_id)
 
     def row_model_id(self, name: str) -> str | None:
         """The model identifier people are sent for a row; None for a name that is not a row.

@@ -30,6 +30,7 @@ _ADAPTERS = {
     "deerflow.models.patched_minimax:PatchedChatMiniMax",
 }
 _FOLDER = "models/providers"
+_MAKERS = "models/makers"
 _Text = Annotated[str, Field(min_length=1, pattern=r"^[^\p{C}\p{Zl}\p{Zp}]+$")]
 _Path = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$")]
 
@@ -245,25 +246,68 @@ def classify(provider: Provider | None, status: int, body: Any, message: str, *,
     return None
 
 
+class Maker(_Record):
+    format: int = Field(ge=1, le=1)
+    id: Identifier
+    name: _Text
+    picture: _Text | None = None
+    models: list[_Text] = Field(min_length=1)
+
+
 @dataclass
 class ProviderCatalog:
     providers: dict[str, Provider]
     pictures: dict[str, ServicePicture] = field(default_factory=dict)
     problems: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    makers: dict[str, Maker] = field(default_factory=dict)
+    maker_pictures: dict[str, ServicePicture] = field(default_factory=dict)
 
     def lines(self):
         for name, p in sorted(self.providers.items()):
             tested = f"tested {p.verified}" if p.verified else "not tested"
             limit = "limit recognised" if p.signs.get("limit_reached") else "limit not recognised"
             yield f"{p.name}: {tested}, {limit}, {'picture' if name in self.pictures else 'no picture'}"
+        for name, maker in sorted(self.makers.items()):
+            count = len(maker.models)
+            artwork = "picture" if name in self.maker_pictures else "no picture"
+            yield f"Maker {maker.name}: {count} {'prefix' if count == 1 else 'prefixes'}, {artwork}"
         yield from self.notes
         yield from self.problems
 
     def public(self):
         for name, p in sorted(self.providers.items()):
-            pic = self.pictures.get(name)
-            yield dict(id=name, name=p.name, picture=f"/api/provider-keys/catalog/{name}/picture?v={pic.token}" if pic else None, verified=p.verified, passes_on=p.passes_on, key=p.key.model_dump(exclude={"settings"}))
+            yield dict(id=name, name=p.name, picture=_picture_url(name, self.pictures.get(name)), verified=p.verified, passes_on=p.passes_on, key=p.key.model_dump(exclude={"settings"}))
+
+
+def _picture_url(path: str, image: ServicePicture | None) -> str | None:
+    return f"/api/provider-keys/catalog/{path}/picture?v={image.token}" if image else None
+
+
+def _artwork_sources(catalog: ProviderCatalog, source: str | None, remote_id: str) -> tuple[Maker | None, Provider | None]:
+    """Prefer the most specific match, breaking ties by maker ID."""
+    provider, model = canonical(catalog.providers, source, remote_id)
+    if provider is None:
+        return None, None
+    qualified = f"{provider}:{model}"
+    matches = ((-len(prefix), maker.id) for maker in catalog.makers.values() for prefix in maker.models if qualified.startswith(prefix))
+    best = min(matches, default=None)
+    return (catalog.makers[best[1]] if best else None), catalog.providers.get(provider)
+
+
+def maker_of(catalog: ProviderCatalog, provider_id: str | None, model_id: str) -> Maker | None:
+    return _artwork_sources(catalog, source=provider_id, remote_id=model_id)[0]
+
+
+def logo_of(catalog: ProviderCatalog, provider_id: str | None, model_id: str, display_name: str) -> dict[str, str | None]:
+    maker, entry = _artwork_sources(catalog, source=provider_id, remote_id=model_id)
+    if maker is not None:
+        name = maker.name
+        picture = _picture_url(f"makers/{maker.id}", catalog.maker_pictures.get(maker.id)) or _picture_url(maker.id, catalog.pictures.get(maker.id))
+    else:
+        name = entry.name if entry else display_name
+        picture = _picture_url(entry.id, catalog.pictures.get(entry.id)) if entry else None
+    return {"picture": picture, "letter": name.lstrip()[:1].upper() or "?"}
 
 
 @lru_cache(maxsize=1)
@@ -299,10 +343,10 @@ def addresses_of(model_id: str) -> frozenset[str]:
     return frozenset(p.address for p in carried().values() if any(m.id == model_id for m in p.models))
 
 
-def _picture(reader, p):
+def _picture(reader, p, folder):
     if p.picture not in {p.id + ext for ext in (".png", ".jpg", ".jpeg")}:
         raise _Problem("picture name must match file", "picture")
-    path = f"{_FOLDER}/{p.picture}"
+    path = f"{folder}/{p.picture}"
     data, file, stats = reader.read(path, 1024 * 1024, "larger than 1 MiB")
     media, dims = _picture_dimensions(data, file.suffix)
     if min(dims) < 64 or max(dims) > 4096:
@@ -335,7 +379,7 @@ def load_providers(root):
                 raise _Problem("must match file", "id")
             if p.picture is not None:
                 location = "picture"
-                result.pictures[name] = _picture(reader, p)
+                result.pictures[name] = _picture(reader, p, _FOLDER)
             result.providers[name] = p
         except ValidationError as exc:
             key = exc.errors(include_input=False, include_context=False)[0]["loc"][0]
@@ -347,7 +391,36 @@ def load_providers(root):
             result.problems.append(f"{file}: {location}: invalid data")
 
     _resolve_aliases(result, defaults)
+    _load_makers(result, reader)
     return result
+
+
+def _load_makers(result: ProviderCatalog, reader: _PackReader) -> None:
+    previous = len(reader.problems)
+    for name in reader.files(_MAKERS):
+        file = f"{_MAKERS}/{name}.json"
+        location = "file"
+        try:
+            maker = Maker.model_validate(reader.read_json(file))
+            if maker.id != name:
+                raise _Problem("must match file", "id")
+            for pattern in maker.models:
+                provider, separator, _ = pattern.partition(":")
+                if not separator or provider not in result.providers:
+                    raise _Problem("expected a registered provider ID followed by a colon", "models")
+            if maker.picture is not None:
+                location = "picture"
+                result.maker_pictures[name] = _picture(reader, maker, _MAKERS)
+            result.makers[name] = maker
+        except ValidationError as exc:
+            key = exc.errors(include_input=False, include_context=False)[0]["loc"][0]
+            place = key if key in Maker.model_fields else "file"
+            result.problems.append(f"{file}: {place}: invalid maker field")
+        except _Problem as exc:
+            result.problems.append(f"{file}: {exc.field or location}: {exc.rule}")
+        except (RecursionError, ValueError):
+            result.problems.append(f"{file}: {location}: invalid data")
+    result.problems.extend(line for _, line in reader.problems[previous:])
 
 
 def _resolve_aliases(result, defaults):

@@ -27,10 +27,12 @@ lock, in the transaction it writes, and hands them over only after the commit,
 with the event's sequence as the version, so a slower reader never puts an
 older state back. Any new write path must do the same. A key's address is its
 provider's own when it equals the catalogue address after `discovery.address`.
-`company.address_changed` is the one check for a key its provider's address
-left: the list's mark and every route's refusal call it, against
-`company.catalogue`, which the store reads too. Do not reuse a stored credential at a
-new address.
+`company.address_changed` drives the API marker and the refusal to discover
+or select at a different endpoint. A replacement uses fresh input. Compare
+duplicates against other rows and verify the probed URL against the catalogue
+before sealing. Moving a key updates imported presets and expires failures
+even for an identical value. The old destination cannot report new failures
+on the updated key.
 
 The add, replace and models routes do every refusing check before the answer
 begins, then stream NDJSON from a task apart from the request
@@ -175,3 +177,32 @@ agent's own model (`_row_asked`).
 `POST /api/model-states/{id}/check` (`routers/model_states.py`; a per-model
 entry probes that model through each key of its row, `targets_asked`) and `cn models
 check` hold `reserve_check`; a failed manual check writes nothing.
+
+## Administration reads
+
+`model_overview.read` uses the routing order and agent definitions. SQL
+counts distinct users across live threads in a rolling 30-day window. Rows
+with one company source also contribute to that key's distinct count. A
+SQL NULL in runs.model_record identifies older runs. Count the primary
+model for them. New runs start with JSON null and contribute only through
+saved answers. Both nulls read as None in Python.
+
+`model_notices.Overview` derives the summary without usage or agent reads.
+Feature flags skip note details and key events as well. Keep settings and
+secrets out of responses and use opaque IDs per occurrence.
+
+| Input | Projection |
+| --- | --- |
+| Quota or refusal | Group affected rows by key |
+| Unavailable model ID | Group withdrawals by source type, provider and ID |
+| Silent provider routes | Report together if every route is silent and at least two are enabled |
+| Other silence | Flag an uncovered default only. Suppress the attention flag if failover works |
+| Unclassified refusal | Report the note independently of availability |
+| Decryption failed or provider moved | Report without a timestamp. Recheck storage locally |
+
+Manual probes share the existing budget. Stop a sequence of silent
+routes at its first failure. Concurrent requests for one ID get a single
+slot. Do not reuse a probe for a different destination, key value or
+incident. A successful probe closes only its observed state and note.
+Verify the binding and identities under the writer locks before clearing.
+See `test_ai_models_routes.py` and `test_model_notices.py`.

@@ -1,0 +1,7 @@
+{
+  "format": 1,
+  "id": "tideglass",
+  "name": "Tideglass",
+  "picture": "tideglass.png",
+  "models": ["harbor:wave"]
+}

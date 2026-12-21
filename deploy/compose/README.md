@@ -5384,6 +5384,26 @@ folder, up to 1 MiB and 64 to 4096 pixels per side.
 Only administrator sessions can read `GET /api/provider-keys/catalog` and its
 picture URLs. The server keeps adapter settings and failure rules private.
 
+### Model artwork
+
+To distinguish models sold through a common relay, add JSON records under
+`models/makers/`. The [sample record](examples/product/models/makers/tideglass.json)
+uses `format` 1, an `id` matching the filename stem, a display `name`, optional
+`picture` and a nonempty `models` array. Artwork follows the provider image
+rules above. Put the image next to its JSON file.
+
+Each array item starts with a provider ID and a colon. The remaining text
+matches the start of a remote identifier. For instance, `harbor:` covers
+everything at Harbor and `harbor:wave` is more specific. Matching follows
+`same_as` first, covers unlisted models and favors the longest prefix.
+Equal matches use the alphabetically first maker ID.
+
+For a match without artwork, use the provider image registered under the
+maker ID, then the maker's initial. Unmatched models retain their provider's
+image or initial. Key listings always use provider artwork. Run `cn pack`
+to see each accepted record and its prefix count. An invalid record gets
+a diagnostic and is skipped independently.
+
 ## Models and tools
 
 `config.yaml` in this directory is a template; the Gateway never reads it

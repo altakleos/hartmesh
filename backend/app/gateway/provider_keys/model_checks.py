@@ -201,7 +201,7 @@ async def _record(store, sessions: Any, target: CheckTarget, outcome: CheckOutco
         return
     if outcome.works and target.key in key_states.noted():
         # An answer through a noted key, whatever the check was for: its note ends.
-        await store.end_note(sessions, target.key)
+        await store.end_note(sessions, target.key, probe=target)
     held_kind = target.kind
     if target.purpose == "unsigned":
         if not outcome.works and outcome.refused:
@@ -214,13 +214,13 @@ async def _record(store, sessions: Any, target: CheckTarget, outcome: CheckOutco
     subject_model = _subject_model(target, held_kind)
     if target.purpose == "asked":
         if outcome.works and held_kind is not None:
-            await store.end(sessions, target.key, model=subject_model, by="operator", at=outcome.at)
+            await store.end(sessions, target.key, model=subject_model, by="operator", at=outcome.at, probe=target)
         return
     # Due: the state checked again, recorded only while it still has the due time the check was sent for.
     if held_kind is None:
         return
     if outcome.works:
-        await store.end(sessions, target.key, model=subject_model, by="check", at=outcome.at, seen=target.seen)
+        await store.end(sessions, target.key, model=subject_model, by="check", at=outcome.at, seen=target.seen, probe=target)
         return
     found = outcome.kind or held_kind
     if held_kind in KEY_KINDS and outcome.kind in (None, "not_answering"):

@@ -314,7 +314,7 @@ def test_where_keys_are_not_managed_in_the_product_the_list_says_so_and_writes_a
     assert (record.status_code, record.json()["detail"]["code"]) == (409, "not_available")
 
 
-def test_provider_catalog_and_pictures_require_admin_session(gateway):
+def test_provider_catalog_and_pictures_require_admin_session(gateway, monkeypatch):
     from types import SimpleNamespace
 
     from deerflow.config.model_provider_catalog import load_providers
@@ -337,6 +337,19 @@ def test_provider_catalog_and_pictures_require_admin_session(gateway):
     assert sample["verified"] == "2025-05-10" and rows["orchard"]["verified"] is None
     pic = admin.get(sample["picture"])
     assert pic.content == (PROFILE / "examples/product/models/providers/harbor.png").read_bytes()
+    (path,) = (PROFILE / "examples/product/models/makers").glob("*.png")
+    maker_url = f"{url}/makers/{path.stem}/picture"
+    reply = admin.get(maker_url)
+    assert reply.status_code == 200 and reply.content == path.read_bytes()
+    assert reply.headers["content-type"] == "image/png"
+    assert reply.headers["cache-control"] == "private, no-store"
+    assert reply.headers["x-content-type-options"] == "nosniff"
+    assert path.stem not in rows
+    from deerflow.mcp import service_pack
+
+    monkeypatch.setattr(service_pack, "read_pack_picture", lambda *_: pytest.fail("unexpected picture read"))
+    for identifier in ("unlisted", "%2E%2E", "%2E%2E%2Fharbor", "harbor"):
+        assert admin.get(f"{url}/makers/{identifier}/picture").status_code == 404
     for caller in (member, bearer, TestClient(gateway)):
-        for path in (url, sample["picture"]):
+        for path in (url, sample["picture"], maker_url):
             assert caller.get(path).status_code in {401, 403}

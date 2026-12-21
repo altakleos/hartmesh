@@ -329,10 +329,14 @@ def test_model_provider_candidate_and_restart(pack, sessions, capsys, monkeypatc
     after = json.loads(capsys.readouterr().out)["pack"]["model_providers"]
     assert "Harbor: tested 2025-05-10, limit recognised, picture" in after
     assert "Orchard: not tested, limit not recognised, picture" in after
+    assert sum(line.startswith("Maker ") for line in after) == 1
     assert "models/models.yaml: shared list present" in after
     assert [line for line in after if "read by a later release" in line] == ["models/search: read by a later release"]
     assert "harbor" not in service.model_providers.providers
     reset_configured_service_catalog()
     restarted = build(sessions, pack)
     assert restarted.pack()["model_providers"] == after
+    monkeypatch.setattr(cli, "_load_service", lambda: restarted)
+    assert cli.main(["pack"]) == 0
+    assert json.loads(capsys.readouterr().out)["pack"]["model_providers"] == after
     assert next(p for p in restarted.model_providers.public() if p["id"] == "harbor")["picture"]

@@ -160,15 +160,12 @@ async def _destination(data, providers=None):
 
 
 async def _existing(row, *, replacing=False):
-    """Resolve a saved endpoint and reject a changed provider address.
-
-    Replacing such a key is refused as any other address mismatch, for now.
-    """
+    """Only a fresh credential can be tested at a relocated provider."""
     providers = await _catalogue()
-    if company.address_changed(row, providers):
-        refuse("address" if replacing else "address_changed", 422 if replacing else 409)
+    if not replacing and company.address_changed(row, providers):
+        refuse("address_changed", 409)
     dest = await _destination({"provider": row.provider} if row.provider else {"address": row.address}, providers)
-    if row.address != dest.base:
+    if row.address != dest.base and not (replacing and row.provider):
         refuse("address")
     return dest
 
@@ -336,9 +333,11 @@ async def discover(key_id: str):
     return await asyncio.to_thread(_choices, dest, await dest.discover(_open(row)))
 
 
-async def _candidate(dest, key):
+async def _candidate(dest, key, *, replacing=None):
     wrapper = company.cipher()
     for row in await company.keys(_sessions()):
+        if row.id == replacing:
+            continue
         if row.provider == (dest.provider.id if dest.provider else None) and (row.provider or row.address == dest.base):
             opened = company.read_key(row, wrapper)
             if opened and opened.key == key:
@@ -412,7 +411,7 @@ async def replace(key_id: str, request: Request, actor=Depends(_admin)):
     key = _key(await _body(request, {"key"}))
     row = await _row(key_id)
     dest = await _existing(row, replacing=True)
-    await _candidate(dest, key)
+    await _candidate(dest, key, replacing=row.id)
     await company.reserve_check(_sessions(), _clock())
     await dest.discover(key)
 
@@ -423,7 +422,7 @@ async def replace(key_id: str, request: Request, actor=Depends(_admin)):
             return answer
 
         async def store():
-            await company.change(_sessions(), row, actor, "replaced", key=key)
+            await company.change(_sessions(), row, actor, "replaced", key=key, checked_address=dest.base)
             return {"replaced": True}
 
         return await _stored(answer, store)
