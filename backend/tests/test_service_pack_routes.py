@@ -310,6 +310,17 @@ async def test_without_a_pack_reserve_names_from_saved_rows(tmp_path, monkeypatc
         assert json.loads(file.read_text(encoding="utf-8"))["mcpServers"]["sample-archive"]["url"] == definition["url"]
 
 
+def test_model_verification_banner(pack, sessions, caplog):
+    settings = config(pack, verification=False)
+    config_pack = settings.product_pack
+    config_pack.model_verification = True
+    service = build_service(settings, sessions=sessions, environ={"HARTMESH_PROVIDER_KEYS_SECRET": "a" * 32}, read_extensions=lambda: {"mcpServers": {}})
+    with caplog.at_level("INFO"):
+        service.startup()
+    (line,) = [line for line in service.pack()["model_providers"] if "HARTMESH_MODEL_VERIFY" in line]
+    assert "Orchard" in line and "Harbor" not in line and line in caplog.text
+
+
 def test_model_provider_candidate_and_restart(pack, sessions, capsys, monkeypatch):
     from pathlib import Path
     from shutil import copytree, rmtree

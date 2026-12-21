@@ -85,7 +85,7 @@ def switch(name: str, on: bool, actor=ACTOR):
 def choose(name: str, actor=ACTOR, seen=None):
     from app.gateway.provider_keys import model_choices
 
-    return asyncio.run(model_choices.choose_default(get_session_factory(), name, actor, seen=seen))
+    return asyncio.run(model_choices.choose_default(get_session_factory(), name, actor, seen=seen, company_pays=True))
 
 
 def refused(act) -> tuple[str, dict | None]:
@@ -861,7 +861,7 @@ def test_a_default_chosen_while_its_key_is_removed_stays_offered(install):  # no
 
     async def both():
         return await asyncio.gather(
-            model_choices.choose_default(get_session_factory(), FLASH, ACTOR),
+            model_choices.choose_default(get_session_factory(), FLASH, ACTOR, company_pays=True),
             company.change(get_session_factory(), row, ACTOR, "removed"),
             return_exceptions=True,
         )

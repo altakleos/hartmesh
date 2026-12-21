@@ -366,7 +366,7 @@ def _only_key(admin, monkeypatch) -> str:
     actor = company.Actor("owner-id", "owner")
     openai = load_providers(None).providers["openai"]
     key_id = asyncio.run(company.change(get_session_factory(), company.new_key("openai", address(openai.address), actor, False), actor, "added", key="stand-in-for-testing-only-1234", models=[{"id": "gpt-4.1"}]))
-    assert admin.put(ROOT + "/default", json={"name": "openai:gpt-4.1"}).status_code == 200
+    assert admin.put(ROOT + "/default", json={"name": "openai:gpt-4.1", "company_pays": True}).status_code == 200
     return key_id
 
 
@@ -421,7 +421,7 @@ def test_provider_keys_route_refuses_the_defaults_only_key_as_409(admin, provide
     assert _put(admin, "deepseek", {"key": SAVED}).status_code == 200
     # ``_put`` sets a fresh CSRF cookie.
     admin.headers.update(_csrf(admin))
-    assert admin.put(ROOT + "/default", json={"name": "deepseek-v4"}).status_code == 200
+    assert admin.put(ROOT + "/default", json={"name": "deepseek-v4", "company_pays": True}).status_code == 200
     removal = admin.delete("/api/provider-keys/deepseek")
     assert (removal.status_code, removal.json()["detail"]["code"]) == (409, "default")
     for name in rows(admin)[1:]:

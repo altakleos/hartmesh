@@ -623,6 +623,15 @@ matched backup instead of generating a new key or deleting the encrypted file.
 
 #### Company model keys
 
+For qualification on a test system, use `HARTMESH_MODEL_VERIFY=on` in
+Compose. Leave it unset elsewhere. Other values fail rendering. The
+corresponding configuration field is `product_pack.model_verification`
+(boolean, false by default). This lets administrators try providers without
+a verification date. Removing the flag prevents new registrations with
+those providers and leaves saved credentials operational. Follow the
+[provider checks](../../deploy/compose/README.md#checking-a-model-provider)
+before marking a catalogue entry verified.
+
 An administrator can save the company's own keys through
 `/api/company-model-keys`, each with the models chosen from it. Those keys
 answer model calls; the store in the Gateway's database is read at start and
@@ -647,6 +656,14 @@ told in the last line's `code` and `message`. A key saved at an address its
 provider description no longer gives is marked `address_changed: true` in
 the list, and looking again or choosing its models answers `409
 address_changed`. Chats keep sending it to the address it was saved with.
+
+The `choices` read reuses the last successful listing or, for an older key,
+its current selection. Run `discover` to refresh the listing. It reports
+additions relative to the previous refresh. A replacement with missing or
+rejected models needs confirmation with the IDs to keep. A replacement
+cannot proceed if every test fails or if the default depends entirely on
+this key and fails its test. Confirmation retries the retained IDs and
+tolerates temporary failures.
 
 The entries of `models:` and the saved models stay what people choose from. A
 company key's model is added to every entry with the same `model_provider` and

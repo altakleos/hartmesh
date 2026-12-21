@@ -140,6 +140,7 @@ def install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         "DEER_FLOW_STREAM_BRIDGE_REDIS_URL": "redis://:x@redis:6379/0",
         "HARTMESH_LOCAL_PASSWORDS": "allowed",
         "HARTMESH_LOCAL_REGISTRATION": "closed",
+        "HARTMESH_MODEL_VERIFY": "on",
         PROFILE_DIR_ENV: str(profile),
         WRAPPING_KEY_ENV: SECRET,
         "DEER_FLOW_CONFIG_PATH": str(tmp_path / "home" / "config.yaml"),
@@ -906,7 +907,7 @@ def _change_the_moved_key(install: Install, change: str) -> None:
     if change == "selection":
         # The saved model is the default: the other model is added and chosen before it goes.
         asyncio.run(company.change(sessions, row, actor, "selection", models=[*row.models, {"id": "deepseek-v4-pro"}]))
-        asyncio.run(choose_default(sessions, "deepseek:deepseek-v4-pro", actor))
+        asyncio.run(choose_default(sessions, "deepseek:deepseek-v4-pro", actor, company_pays=True))
         (row,) = install.company()
     arguments = {"replaced": {"key": REPLACED}, "removed": {"last_model": True}, "selection": {"models": [{"id": "deepseek-v4-pro"}]}}[change]
     asyncio.run(company.change(sessions, row, actor, change, **arguments))

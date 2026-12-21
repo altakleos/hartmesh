@@ -34,12 +34,34 @@ before sealing. Moving a key updates imported presets and expires failures
 even for an identical value. The old destination cannot report new failures
 on the updated key.
 
-The add, replace and models routes do every refusing check before the answer
+For new credentials, check provider eligibility through `ProviderCatalog.offered`.
+Continue to serve existing rows when a test setting is removed. A client can
+send `version` on a write (query parameter on DELETE). Reject a stale request
+before probing and check again inside the transaction that writes the result.
+The response includes the current description when the row still exists.
+
+Migration `0075_model_inventory` stores the complete filtered model IDs from
+discovery and their timestamp in `reached` and `reached_at`. Missing data
+means no baseline. The choices endpoint reads that snapshot or the selected
+IDs locally, without opening credentials. A fresh discovery updates the
+snapshot only. It consumes a check but leaves the key version and audit
+history alone.
+
+The add, replace and models routes validate input before the answer
 begins, then stream NDJSON from a task apart from the request
 (`company_model_keys._lines`): tests five at a time, the save once at the
 end, even after the client left; `stop` cancels them at shutdown. A test reads
 a failed answer once with `read_failure`, signs first; only the codes are
 `discovery`'s own (`_failure_code`). Never pass the provider's text on.
+
+Replacement reports lost IDs and waits for another PUT before dropping
+anything. The caller resubmits the credential and a nonempty proper subset
+of current IDs. Test those again within the streaming task without charging
+another check. Refusals still prevent the save. Timeouts can be retained.
+On the initial PUT, require a success for a nonempty selection and specifically
+for a default relying exclusively on this key. Resolve that default while
+holding the write lock. When selecting a new default, require explicit
+`company_pays` consent if the first source uses company billing.
 
 Revision `0068_company_model_keys` adds empty company key, audit and rate
 limit tables after the batch retry generation. Downgrade refuses to discard

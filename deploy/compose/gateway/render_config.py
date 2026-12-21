@@ -1222,6 +1222,11 @@ def render(
         raise RenderError("HARTMESH_CHANNEL_VERIFY must be on or absent")
     if channel_verify:
         document.setdefault("product_pack", {})["channel_verification"] = True
+    if "HARTMESH_MODEL_VERIFY" in environ:
+        if environ["HARTMESH_MODEL_VERIFY"] != "on":
+            raise RenderError("HARTMESH_MODEL_VERIFY must be on or absent")
+        pack = document.setdefault("product_pack", {})
+        pack["model_verification"] = True
     _connection_sign_in_section(document, environ)
     scheduler = _mapping(document.get("scheduler", {}), "template `scheduler`")
     document["scheduler"] = {**scheduler, "max_active_tasks_per_user": _select_bounded_count(environ, "HARTMESH_ACTIVE_SCHEDULED_TASKS_PER_USER", 100, 20)}

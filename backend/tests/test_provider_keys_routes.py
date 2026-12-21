@@ -50,6 +50,8 @@ def gateway(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     for name in _catalog_variables():
         monkeypatch.delenv(name, raising=False)
+    # The bundle includes provider definitions without verification dates.
+    monkeypatch.setenv("HARTMESH_MODEL_VERIFY", "on")
     monkeypatch.delenv("HARTMESH_MODELS_FILE", raising=False)
     # Set by the rotation test; registered here so it never outlives one.
     monkeypatch.delenv("HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS", raising=False)
@@ -321,18 +323,22 @@ def test_provider_catalog_and_pictures_require_admin_session(gateway, monkeypatc
     from deerflow.persistence.engine import get_session_factory
     from deerflow.persistence.personal_access_tokens import PersonalAccessTokenRepository
 
-    gateway.state.connection_service = SimpleNamespace(model_providers=load_providers(PROFILE / "examples/product"))
+    providers = load_providers(PROFILE / "examples/product")
+    gateway.state.connection_service = SimpleNamespace(model_providers=providers)
     gateway.state.pat_repo = PersonalAccessTokenRepository(get_session_factory())
     admin = _admin(gateway)
     member = _person(gateway)
     minted = admin.post("/api/v1/auth/pats", json={"name": "automation", "scopes": ["threads:read"]}, headers=_csrf(admin))
     bearer = TestClient(gateway, headers={"Authorization": f"Bearer {minted.json()['token']}"})
     url = "/api/provider-keys/catalog"
+    assert "orchard" not in [p["id"] for p in admin.get(url).json()["providers"]]
+    providers.verification = True
     listing = admin.get(url)
     assert listing.status_code == 200 and "no-store" in listing.headers["cache-control"]
     rows = {p["id"]: p for p in listing.json()["providers"]}
     sample = rows["harbor"]
-    assert set(sample) == {"id", "name", "picture", "verified", "passes_on", "key"}
+    assert set(sample) == {"id", "name", "picture", "verified", "passes_on", "key", "untested", "letter"}
+    assert not sample["untested"] and rows["orchard"]["untested"] and sample["letter"] == "H"
     assert set(sample["key"]) == {"starts_with", "found", "page"}
     assert sample["verified"] == "2025-05-10" and rows["orchard"]["verified"] is None
     pic = admin.get(sample["picture"])

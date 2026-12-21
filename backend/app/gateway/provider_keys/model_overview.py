@@ -79,18 +79,18 @@ def _activity(now, exclusive):
     return union_all(by_row, by_key)
 
 
-def _inventory(config):
+def _inventory(config, catalog):
     users = Counter(model.model for _, model in agents.make_agent_store(config).list_all())
     workers = Counter(agent.model for agent in managed_subagents.get_managed_subagent_store(config).list() if agent.model != "inherit")
-    return users, workers, load_providers(config.product_pack.path)
+    return users, workers, catalog or load_providers(config.product_pack.path)
 
 
-async def read(sessions) -> dict:
+async def read(sessions, catalog=None) -> dict:
     view = await snapshot(sessions)
     config = view.config
     infos = config.row_infos()
     exclusive = {r.name: r.sources[0].key for r in infos if len(r.sources) == 1 and r.sources[0].kind == "company"}
-    custom, workers, catalog = await asyncio.to_thread(_inventory, config)
+    custom, workers, catalog = await asyncio.to_thread(_inventory, config, catalog)
     owned = defaultdict(list)
     for row, key in exclusive.items():
         owned[key].append(row)
@@ -123,12 +123,24 @@ async def read(sessions) -> dict:
     if view.default:
         entry = view.answering(view.default)
         default = dict(**model_choices.default_facts(config.default_facts()), answering=config.answers(view.default), answered_by=config.row_of(entry) if entry else None)
+    summary = view.summary()
+    # Preserve labels for keys saved before a catalogue change, including keys
+    # which have no model row anymore.
+    providers = set(catalog.providers)
+    providers.update(key.provider for key in view.keys.values())
+    for info in infos:
+        providers.add(info.model_provider)
+        providers.update(source.model_provider for source in info.sources)
+    for note in summary["notices"]:
+        if note["key"]:
+            providers.add(note["key"]["model_provider"])
+        providers.update(item["through"]["model_provider"] for item in note["meanwhile"] if item["through"])
     return dict(
-        **view.summary(),
+        **summary,
         rows=rows,
         default=default,
         keys=[dict(id=key, state=view.key_state(KeyRef("company", key)), **stats(key, True)) for key in view.keys],
-        model_providers={p["id"]: dict(name=p["name"], letter=p["name"].lstrip()[:1].upper(), picture=p["picture"]) for p in catalog.public()},
+        model_providers={name: catalog.label(name) for name in sorted(providers - {None})},
         problem=company.secret_problem(company.cipher()),
         provider_keeps_keys=view.managed,
     )

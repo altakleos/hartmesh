@@ -96,7 +96,19 @@ def _key_state(value):
 
 class ConnectionService:
     def __init__(
-        self, store: ConnectionStore, *, verification: bool, return_address: str | None, secret: str, read_extensions: Callable, owned_engine=None, product_name=None, tenant_path=None, channel_verification=False, fallback_apps=frozenset()
+        self,
+        store: ConnectionStore,
+        *,
+        verification: bool,
+        return_address: str | None,
+        secret: str,
+        read_extensions: Callable,
+        owned_engine=None,
+        product_name=None,
+        tenant_path=None,
+        channel_verification=False,
+        fallback_apps=frozenset(),
+        model_verification=False,
     ):
         self.tenant_path = tenant_path
         self.catalog = store.catalog
@@ -104,7 +116,7 @@ class ConnectionService:
         self.fallback_apps = fallback_apps
         self.channel_verification = channel_verification
         self.channels = installed(str(self.catalog.report.source) if self.catalog.report.source else None, channel_verification)
-        self.model_providers = load_providers(self.catalog.report.source)
+        self.model_providers = load_providers(self.catalog.report.source, model_verification)
         self.store = store
         store.return_address = return_address
         if product_name:
@@ -604,7 +616,7 @@ class ConnectionService:
 
         identity, attention = read_identity(report.source).report(getattr(self.store, "product_name", None), self.tenant_path, environ=os.environ)
         channels = self.channel_report(catalogue)
-        providers = self.model_providers if catalogue is self.catalog else load_providers(report.source)
+        providers = self.model_providers if catalogue is self.catalog else load_providers(report.source, self.model_providers.verification)
         counts = self._theme_counts()
         themes = self.themes.report(counts) if catalogue is self.catalog else load_themes(report.source).report(counts, self.themes)
         snap = self._snapshot(operator=True)
@@ -634,6 +646,8 @@ class ConnectionService:
         }
 
     def startup(self):
+        if notice := self.model_providers.verification_notice():
+            logger.info("connections: %s", notice)
         for problem in self.model_providers.problems:
             logger.warning("connections: %s", problem)
         for line in self.channels.lines():
@@ -752,4 +766,5 @@ def build_service(config, *, environ=None, sessions=None, catalog=None, read_ext
         tenant_path=getattr(getattr(config, "tenant_bundle", None), "path", None),
         fallback_apps=getattr(getattr(config, "channel_connections", None), "_fallback_apps", frozenset()),
         channel_verification=getattr(getattr(config, "product_pack", None), "channel_verification", False) is True,
+        model_verification=getattr(getattr(config, "product_pack", None), "model_verification", False) is True,
     )

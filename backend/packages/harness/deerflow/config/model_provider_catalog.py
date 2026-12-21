@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
+import regex
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from deerflow.config.model_config import ReasoningCapabilities
@@ -262,8 +263,26 @@ class ProviderCatalog:
     notes: list[str] = field(default_factory=list)
     makers: dict[str, Maker] = field(default_factory=dict)
     maker_pictures: dict[str, ServicePicture] = field(default_factory=dict)
+    verification: bool = False
+
+    @staticmethod
+    def offered(provider: Provider, verification: bool) -> bool:
+        return provider.verified is not None or verification
+
+    def label(self, identifier):
+        provider = self.providers.get(identifier)
+        name = provider.name if provider else identifier
+        letter = regex.match(r"\X", name.lstrip() or "?").group().upper()
+        return dict(name=name, letter=letter, picture=_picture_url(identifier, self.pictures.get(identifier)))
+
+    def verification_notice(self):
+        if self.verification:
+            names = ", ".join(sorted(p.name for p in self.providers.values() if not p.verified))
+            return f"HARTMESH_MODEL_VERIFY=on: untested providers available for testing: {names or 'none'}"
 
     def lines(self):
+        if notice := self.verification_notice():
+            yield notice
         for name, p in sorted(self.providers.items()):
             tested = f"tested {p.verified}" if p.verified else "not tested"
             limit = "limit recognised" if p.signs.get("limit_reached") else "limit not recognised"
@@ -275,9 +294,10 @@ class ProviderCatalog:
         yield from self.notes
         yield from self.problems
 
-    def public(self):
+    def public(self, *, only_offered=False):
         for name, p in sorted(self.providers.items()):
-            yield dict(id=name, name=p.name, picture=_picture_url(name, self.pictures.get(name)), verified=p.verified, passes_on=p.passes_on, key=p.key.model_dump(exclude={"settings"}))
+            if not only_offered or self.offered(p, self.verification):
+                yield dict(id=name, **self.label(name), untested=p.verified is None, verified=p.verified, passes_on=p.passes_on, key=p.key.model_dump(exclude={"settings"}))
 
 
 def _picture_url(path: str, image: ServicePicture | None) -> str | None:
@@ -354,9 +374,9 @@ def _picture(reader, p, folder):
     return ServicePicture(file, media, reader.hashes[path], stats.st_size, stats.st_mtime_ns, stats.st_dev, stats.st_ino)
 
 
-def load_providers(root):
+def load_providers(root, verification=False):
     defaults = _defaults()
-    result = ProviderCatalog(deepcopy(defaults))
+    result = ProviderCatalog(deepcopy(defaults), verification=verification)
     if not root:
         return result
     try:
