@@ -214,3 +214,76 @@ def test_the_thread_history_gives_a_person_no_stored_words_of_a_failed_call(role
 
     assert response.status_code == 200, response.text
     assert_read_as(role, response.text, response.json()[0]["values"]["messages"])
+
+
+def transcript_app(monkeypatch, role: str):
+    """A conversation whose failed calls are in the journal and, one of them only, in the checkpoint."""
+    import test_transcript
+
+    monkeypatch.setattr(test_transcript, "CALLER", user(role)())
+    app, store, checkpointer = test_transcript._app(monkeypatch, {"thread-1": str(test_transcript.CALLER.id)})
+
+    async def seed():
+        await test_transcript._journal(app, "run-1", {"type": "human", "id": "h-1", "content": "hi"})
+        await test_transcript._journal(app, "run-1", {**stored_fallback("generic").model_dump(), "id": "ai-generic"})
+        late = stored_fallback("generic").model_copy(update={"id": "ai-late"})
+        await test_transcript._seed(store, checkpointer, "thread-1", [HumanMessage(id="h-1", content="hi"), late])
+
+    asyncio.run(seed())
+    return app
+
+
+@pytest.mark.parametrize("role", ["user", "admin"])
+def test_a_transcript_download_gives_a_person_no_stored_words_of_a_failed_call(role, monkeypatch):
+    with TestClient(transcript_app(monkeypatch, role)) as client:
+        response = client.get("/api/threads/thread-1/export", params={"format": "json"})
+
+    assert response.status_code == 200, response.text
+    texts = [message["content"] for message in response.json()["messages"]]
+    assert len(texts) == 3 and texts[0] == "hi"
+    if role == "admin":
+        assert all(text.startswith("LLM request failed: ") and MASKED in text for text in texts[1:])
+        return
+    assert leaks(response.text) == [] and texts[1:] == [UNANSWERED, UNANSWERED]
+
+
+def test_a_conversation_copied_to_travel_carries_no_stored_words_of_a_failed_call(monkeypatch):
+    """A person's data export and a shared snapshot read the conversation to copy it elsewhere,
+    whoever asked: an administrator's export or publication travels to people too."""
+    import json
+
+    import test_transcript
+
+    from app.gateway import transcript
+
+    app = transcript_app(monkeypatch, "admin")
+    conversation = asyncio.run(transcript.read_conversation(SimpleNamespace(app=app), "thread-1", {}, user_id=str(test_transcript.CALLER.id)))
+
+    document = transcript.transcript_json(title=conversation.title, thread_id="thread-1", created_at=None, messages=conversation.messages, exported_at=transcript.datetime.now(transcript.UTC))
+    assert leaks(json.dumps(conversation.messages)) == [] and leaks(document) == []
+    assert [message["content"] for message in json.loads(document)["messages"]] == ["hi", UNANSWERED, UNANSWERED]
+
+
+@pytest.mark.parametrize("role", ["user", "admin"])
+def test_search_gives_a_person_no_stored_words_of_a_failed_call(role):
+    """Snippets and the messages around a hit are read through the corpus's projection.
+
+    The index may hold the stored words; a hit is shown only when the projected text still holds
+    the query, so a person's search for them finds nothing.
+    """
+    from deerflow_extension_api.search import SearchThread
+
+    from app.gateway.search_corpus import GatewaySearchCorpus
+
+    request = SimpleNamespace(state=SimpleNamespace(user=user(role)(), auth_source=None))
+    corpus = GatewaySearchCorpus(None, None, None, "owner", request=request)
+    thread = SearchThread("thread-1", "first", "A failed call", "2026-12-01T00:00:00Z")
+    row = {"run_id": "run-1", "seq": 2, "created_at": "2026-12-01T00:00:00Z", "content": {**stored_fallback("generic").model_dump(), "id": "ai-generic"}, "metadata": {"caller": "lead_agent"}}
+
+    found = corpus.project(thread, row)
+
+    assert found is not None and found.role == "assistant"
+    if role == "admin":
+        assert found.text.startswith("LLM request failed: ") and MASKED in found.text
+    else:
+        assert found.text == UNANSWERED
