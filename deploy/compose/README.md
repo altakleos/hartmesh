@@ -5358,6 +5358,41 @@ generated per process when unset, so a single worker is what keeps it coherent
 without a second configuration key. The login lockout no longer depends on
 that: its counters are in Redis (§ "Login lockout").
 
+## Search catalogue
+
+The bundled descriptions in `backend/packages/harness/deerflow/config/searches/`
+follow the same order as the YAML fragments in `providers/tools/`. The catalogue
+reader accepts additional descriptions in `models/search/` inside a pack.
+It validates them locally. Loading the catalogue alone does not select a search
+or change how the deployment renderer reads YAML.
+
+Use one JSON object per file, with the ID as its filename stem. For a file
+named `delta.json`, its `id` is `delta` and its optional `picture` is
+`delta.png` in the same directory. Supply a PNG of at most 1 MiB with each
+dimension between 64 and 4096 pixels. Keep the JSON within 64 KiB.
+
+* Set `format` to 1 and supply a display `name`. Reserve `builtin` for the
+  keyless service. Use `verified: null` until a test justifies an ISO date.
+  `HARTMESH_MODEL_VERIFY=on` includes undated entries for testing.
+* Use `key.settings` for environment variable names and `key.starts_with`
+  for optional prefix suggestions. Use `key.found` with `en` and `zh` for
+  instructions, and `key.page` for an HTTPS link. Keep credentials out of JSON.
+* `check.address` uses HTTPS. Match `check.key_in` to the installed adapter:
+  `bearer`, `x-api-key`, or `x-subscription-token`. This describes the
+  service and does not change the tool's own destination.
+* Start `tools` with the native `web_search` implementation. Copy its
+  `name`, `use` and supported options from the bundled description. Extra
+  tools must belong to that adapter. Each tool name can appear once.
+  Leave out `group` and `api_key`. The renderer supplies them.
+* Use an empty object for `signs` until failure conditions are known.
+  The lists `limit_reached` and `key_refused` support a numeric HTTP
+  `status`, a JSON field path `where` with accepted values `is`, and
+  message fragments in `message_has`. A bare HTTP error has no implicit
+  meaning for the search key.
+
+An invalid file has no effect on its neighbours or on a bundled entry
+with the same ID. The reader identifies the file and failure location.
+
 ## Model provider catalogue
 
 Run `cn pack` to inspect provider names, test dates, artwork and whether a

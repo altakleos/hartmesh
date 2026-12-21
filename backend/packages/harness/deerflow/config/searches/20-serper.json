@@ -1,0 +1,35 @@
+{
+  "format": 1,
+  "id": "serper",
+  "name": "Serper",
+  "picture": null,
+  "verified": null,
+  "key": {
+    "settings": [
+      "SERPER_API_KEY"
+    ],
+    "starts_with": [],
+    "found": {
+      "en": "Get an API key from your Serper account.",
+      "zh": "请从您的 Serper 账户获取 API 密钥。"
+    },
+    "page": null
+  },
+  "check": {
+    "address": "https://google.serper.dev/search",
+    "key_in": "x-api-key"
+  },
+  "tools": [
+    {
+      "name": "web_search",
+      "use": "deerflow.community.serper.tools:web_search_tool",
+      "max_results": 5
+    },
+    {
+      "name": "image_search",
+      "use": "deerflow.community.serper.tools:image_search_tool",
+      "max_results": 5
+    }
+  ],
+  "signs": {}
+}
