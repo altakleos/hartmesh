@@ -327,13 +327,13 @@ def test_the_gateway_merges_held_keys_in_a_worker_thread(admin, remote, monkeypa
     merged_on = []
     real = company_keys._merge
 
-    def merge(base, snapshot):
+    def merge(base, snapshot, states):
         try:
             asyncio.get_running_loop()
             merged_on.append("event loop")
         except RuntimeError:
             merged_on.append("worker thread")
-        return real(base, snapshot)
+        return real(base, snapshot, states)
 
     monkeypatch.setattr(company_keys, "_merge", merge)
     assert admin.post(ROOT, json=ADD).status_code == 200

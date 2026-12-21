@@ -561,6 +561,33 @@ threads run outside `max_concurrent_llm_calls`. `_cut_sync_calls` counts them; a
 `MAX_CUT_SYNC_CALLS` (4) further sync calls keep their own time limit. Only the embedded
 client's `stream()` runs this path; the Gateway's runs are async and cancel the call.
 
+**Key states** (`config/key_states.py`, `app/gateway/provider_keys/key_states.py`): a
+key (`at_limit`, `refused`) or one model through a key (`not_answering`, `gone`) is in
+a state while it cannot answer. Nothing in the product begins one yet; tests begin them
+through the Gateway's `begin`. The Gateway writes the state and an event in one
+transaction, then hands the whole set to `hold_states`, then logs one line (setting
+or `a company's key`, provider, kind). The cache of `apply_company_keys` is keyed by
+both snapshots, so any write (a replaced key included, which closes its states) makes
+the next `get_app_config()` rebuild the line; a running run keeps its own.
+`_may_stand_in` drops entries under a state from every line; the row's name moves to
+the earliest free key; a row without one remains in `rows()` (possibly as the default)
+with `AppConfig.answers` false. Such an entry is built as
+`models/unanswered.UnansweredChatModel`: `ModelUnanswered(cls)` is raised for invoke,
+stream, batch and generate, sync or async, before any callback, so neither the network
+nor the journal sees a call.
+`ModelSwitchMiddleware` reads it before the call and switches at once with reason
+`not_sent`: no retry, no breaker count, no `gave_up`; with nothing left the message ends
+with the class's sentence. Titles, summaries, memory (`_host_default_llm` rebuilds its
+model from the current configuration at each call), the thread goal's evaluator and
+extensions' model calls get `ModelUnanswered` like any failed call and leave their work
+for a later message; `log_failed_call` and DeerMem log it as one line with no traceback.
+A run's identity never moves with a state: `resolve_model_fallbacks` returns
+`ModelFallbacks`, whose `identity` is the chain resolved on `without_states()`, and the
+handler's and `ModelContentCompatibilityMiddleware`'s `release_policy_parameters` and
+the descriptor's `model_config` (`row_identity_config`) read it. The embedded client's
+agent cache key includes `held_states()`. A new reader of the line that feeds the
+fingerprint must read the identity too.
+
 **LLM response callback coalescing** (`runtime/journal.py`): a provider may fire
 `on_llm_end` twice for one LangChain run id, first without usage (or with all token
 counts zero) and immediately again with usage populated. The first callback's generation

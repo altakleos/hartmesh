@@ -750,6 +750,13 @@ def create_chat_model(
         model_config = None
     if model_config is None:
         raise ValueError(f"Model {name} not found in config") from None
+    held = config.state_of(name) if isinstance(config, AppConfig) else None
+    if held is not None:
+        # A key, or this model through its key, is in a state: nothing is sent.
+        from deerflow.models.unanswered import UnansweredChatModel
+
+        window = model_config.context_window
+        return UnansweredChatModel(cls=held.cls, entry=name, profile={"max_input_tokens": window} if window else None)
     model_class = _model_class(model_config.use)
     model_settings_from_config = _profile_settings(model_config)
     # Layer per-caller sampling overrides (e.g. a custom agent's temperature /

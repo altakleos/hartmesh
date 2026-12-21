@@ -45,6 +45,7 @@ from deerflow.persistence.login_throttle.model import LoginThrottleRow
 from deerflow.persistence.managed_subagents.model import ManagedSubagentRow
 from deerflow.persistence.mcp_oauth_tokens.model import McpOAuthTokenRow
 from deerflow.persistence.mcp_tasks.model import McpTaskRow
+from deerflow.persistence.model_key_states import ModelKeyState, ModelKeyStateEvent
 from deerflow.persistence.models.run_event import RunEventRow, RunEventThreadSeqRow
 from deerflow.persistence.notification_deliveries.model import NotificationDeliveryRow
 from deerflow.persistence.personal_access_tokens.model import PersonalAccessTokenRow
@@ -136,6 +137,8 @@ __all__ = [
     "McpOAuthTokenRow",
     "McpTaskRow",
     "ManagedSubagentRow",
+    "ModelKeyState",
+    "ModelKeyStateEvent",
     "NotificationDeliveryRow",
     "PersonalAccessTokenRow",
     "ProjectDocumentRow",

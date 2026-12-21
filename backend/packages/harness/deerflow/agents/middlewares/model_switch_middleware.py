@@ -92,6 +92,7 @@ from deerflow.models.call_failures import (
 from deerflow.models.request_admission import RequestAdmission, slot_taken
 from deerflow.models.response_errors import EmptyModelResponseError
 from deerflow.models.run_findings import RunFindings, findings_for, reading, was_released
+from deerflow.models.unanswered import ModelUnanswered, unanswered_model
 from deerflow.runtime.events.catalog import LLM_STAND_IN_EVENT
 from deerflow.utils.custom_events import aemit_custom_event, emit_custom_event
 
@@ -102,7 +103,9 @@ _SWITCH_AT_ONCE = frozenset({"limit_reached", "key_refused", "no_longer_offered"
 _REJECTED_BY_STAND_IN = "rejected_by_stand_in"
 # An unsigned refusal: the next entry may share the refused key, so the call ends there.
 _REFUSED_NO_SIGN = "refused_no_sign"
-_SWITCHES = frozenset({"transient", "burst_rate", "empty_response", *_SWITCH_AT_ONCE, _REJECTED_BY_STAND_IN})
+# A call never made: its key, or its model through the key, is in a state (``models.unanswered``).
+_NOT_SENT = "not_sent"
+_SWITCHES = frozenset({"transient", "burst_rate", "empty_response", *_SWITCH_AT_ONCE, _REJECTED_BY_STAND_IN, _NOT_SENT})
 # DeerFlow's reasons for a call that brought no answer back.
 _NOT_ANSWERED = frozenset({"transient", "burst_rate", "empty_response"})
 
@@ -181,6 +184,17 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
         # And the key it calls through, its address and its model, for what the run finds.
         self._switch_places = {name: _place_of(app_config, name) for name in self._switch_rows}
         self._direct_findings = RunFindings()
+        # While a state applies: the line the asked row has with no state, which identifies the run in its place.
+        self._switch_identity = getattr(fallback_models, "identity", None)
+
+    def release_policy_parameters(self) -> dict[str, object]:
+        parameters = super().release_policy_parameters()
+        if self._switch_identity is not None:
+            # States reshape the line in force; the fingerprint keeps the stateless chain.
+            parameters.pop("fallback_chain", None)
+            if self._switch_identity:
+                parameters["fallback_chain"] = [self._fallback_policy_entry(fallback) for fallback in self._switch_identity]
+        return parameters
 
     def ask(self, model: str) -> None:
         """Name the row the run asked for, when its builder was not told it.
@@ -385,6 +399,9 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
 
     def _switch_read(self, request: ModelRequest, exc: BaseException) -> ModelCallFailed:
         """Read one failed call, record what it shows, log it once without the key, and return the error raised in its place."""
+        if isinstance(exc, ModelUnanswered):
+            # A model in a state reached by a way ``_switch_passed_over`` did not see: still nothing was sent.
+            return self._switch_unsent(request, exc.cls)
         called = getattr(request, "model", None)
         position, entry = self._switch_called(request)
         provider_id, model, row = self._switch_row(entry)
@@ -541,7 +558,10 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
             findings.found_silent(place.address)
 
     def _switch_passed_over(self, request: ModelRequest) -> ModelCallFailed | None:
-        """The error raised in place of a call the run's findings rule out, or None to make the call."""
+        """The error raised in place of a call the run's findings or a state rule out, or None to make the call."""
+        unanswered = unanswered_model(getattr(request, "model", None))
+        if unanswered is not None:
+            return self._switch_unsent(request, unanswered.cls)
         position, entry = self._switch_called(request)
         findings = self._switch_findings(request)
         cls = self._switch_ruled_out(findings, entry)
@@ -563,6 +583,27 @@ class ModelSwitchMiddleware(LLMErrorHandlingMiddleware):
             model=self._switch_display_name(entry),
             failure=Failure(sign=cls, of="key"),
             deerflow=(False, cls),
+            attempts=1,
+            stand_in_left=self._switch_left(findings, position),
+        )
+
+    def _switch_unsent(self, request: ModelRequest, cls: str) -> ModelCallFailed:
+        """The error raised in place of a call to a model that sends nothing: the next place is asked at once.
+
+        Nothing was sent, so nothing is retried, counted against a breaker or
+        given up, and nothing here begins or changes a state.
+        """
+        position, entry = self._switch_called(request)
+        findings = self._switch_findings(request)
+        if self._switch_same_row(position, entry):
+            findings.left(self._switch_row(entry)[2], cls)
+        logger.info("%s is not asked: its key, or its model through the key, is in a state (%s).", entry, cls)
+        return ModelCallFailed(
+            entry=entry,
+            asked=self._switch_is_asked(position, entry),
+            model=self._switch_display_name(entry),
+            failure=Failure(sign=cls, of="model" if cls in ("did_not_answer", "no_longer_offered") else "key"),
+            deerflow=(False, _NOT_SENT),
             attempts=1,
             stand_in_left=self._switch_left(findings, position),
         )

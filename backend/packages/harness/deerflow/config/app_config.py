@@ -506,10 +506,14 @@ class AppConfig(BaseModel):
     _key_refs: dict[str, Any] = PrivateAttr(default_factory=dict)
     _addresses: dict[str, str] = PrivateAttr(default_factory=dict)
     _model_ids: dict[str, str] = PrivateAttr(default_factory=dict)
-    # On a configuration keys are laid over: the held keys it was last laid
-    # under, the configuration itself, the result, and the objects its fields
-    # held then, so each configuration in use keeps its own until one of its
-    # fields is replaced.
+    # Each entry a held state keeps from being asked, with that state; and,
+    # when there is one, the same keys merged with no state.
+    _blocked: dict[str, Any] = PrivateAttr(default_factory=dict)
+    _without_states: "AppConfig | None" = PrivateAttr(default=None)
+    # On a configuration keys are laid over: the held keys and states it was
+    # last laid under, the configuration itself, the result, and the objects
+    # its fields held then, so each configuration in use keeps its own until
+    # one of its fields is replaced.
     _company_merged: "tuple[Any, AppConfig, AppConfig, tuple[tuple[str, Any], ...]] | None" = PrivateAttr(default=None)
     _models_by_name: dict[str, ModelConfig] = PrivateAttr(default_factory=dict)
     _tools_by_name: dict[str, ToolConfig] = PrivateAttr(default_factory=dict)
@@ -884,6 +888,34 @@ class AppConfig(BaseModel):
     def listed_models(self) -> list[ModelConfig]:
         """The rows as the lists give them, before any company key joined them."""
         return list(self.models if self._listed_models is None else self._listed_models)
+
+    def state_of(self, name: str) -> Any:
+        """The ``key_states.KeyState`` that keeps an entry from being asked: its key's, else its model's with that key; None for none."""
+        return self._blocked.get(name)
+
+    def answers(self, row: str) -> bool:
+        """Whether a row of ``rows()`` has a key in no state: its own entry is then that key's."""
+        if self.get_row_config(row) is None:
+            return False
+        return self.state_of(row) is None or any(self.state_of(entry) is None for entry, of in self._key_entries.items() if of == row)
+
+    def entry_for(self, row: str, key: Any) -> str | None:
+        """A row's entry through *key* (a ``company_keys.KeyRef``); None when *key* does not reach it."""
+        entries = [row, *(entry for entry, of in self._key_entries.items() if of == row)]
+        return next((entry for entry in entries if self.get_model_config(entry) is not None and self.key_ref_of(entry) == key), None)
+
+    def without_states(self) -> "AppConfig":
+        """The same keys merged with no state: this configuration itself when no held state applies to it.
+
+        Its entries carry their stateless names: each row's name is on the
+        key asked first.
+        """
+        return self._without_states or self
+
+    def full_line_of(self, row: str) -> list[str]:
+        """The row's stateless line, by the entry names of ``without_states()``."""
+        model = self.without_states().get_model_config(row)
+        return list(model.fallbacks) if model is not None else []
 
     def get_tool_config(self, name: str) -> ToolConfig | None:
         """Get the tool config by name.

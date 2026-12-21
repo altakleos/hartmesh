@@ -891,14 +891,57 @@ def _host_default_llm() -> Any:
     ``model_name: null``. Returns ``None`` if no model is available (no models
     configured) so DeerMem no-ops extraction with a clear error rather than
     crashing startup.
+
+    DeerMem keeps what this returns for the life of the process, so it is the
+    default model as the configuration gives it at each call
+    (``_DefaultModel``): a key that a state keeps from being asked after the
+    memory started is not asked by it either, and is asked again once the
+    state ends.
     """
     try:
         from deerflow.models import create_chat_model
 
-        return create_chat_model(name=None)
+        first = create_chat_model(name=None)
     except Exception:  # noqa: BLE001 - no default model is a config state, not a crash
         logger.warning("Could not build host default model for DeerMem memory extraction; memory extraction will be disabled", exc_info=True)
         return None
+    return _DefaultModel(first)
+
+
+class _DefaultModel:
+    """The host's default chat model, built again whenever the configuration it came from is replaced.
+
+    ``get_app_config()`` returns a new configuration for every change of the
+    company's keys or of the states held, so each call uses the entries in
+    force then; a call while a state lasts raises ``ModelUnanswered`` and
+    sends nothing.
+    """
+
+    def __init__(self, first: Any) -> None:
+        from deerflow.config.app_config import get_app_config
+
+        self._built = (get_app_config(), first)
+
+    def _model(self) -> Any:
+        from deerflow.config.app_config import get_app_config
+        from deerflow.models import create_chat_model
+
+        config = get_app_config()
+        built = self._built
+        if built[0] is not config:
+            built = self._built = (config, create_chat_model(name=None, app_config=config))
+        return built[1]
+
+    def invoke(self, *args: Any, **kwargs: Any) -> Any:
+        return self._model().invoke(*args, **kwargs)
+
+    async def ainvoke(self, *args: Any, **kwargs: Any) -> Any:
+        return await self._model().ainvoke(*args, **kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return getattr(self._model(), name)
 
 
 def _host_default_extraction_callback(payload: Any) -> None:

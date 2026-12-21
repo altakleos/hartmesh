@@ -41,7 +41,7 @@ from deerflow.agents.lead_agent.prompt import apply_prompt_template, get_enabled
 from deerflow.agents.middlewares.tool_declarations import layer_one_outcome, narrow_declared_tools, verify_declared_tool_view
 from deerflow.agents.thread_state import get_thread_state_schema, normalize_middleware_state_schemas
 from deerflow.authz.principal import build_principal_from_context
-from deerflow.config import company_keys
+from deerflow.config import company_keys, key_states
 from deerflow.config.agents_config import AGENT_NAME_PATTERN, AgentConfig, load_agent_config
 from deerflow.config.app_config import AppConfig, get_app_config, reload_app_config
 from deerflow.config.company_keys import apply_company_keys
@@ -527,8 +527,9 @@ class DeerFlowClient:
             authorization_identity,
             self._customer_management_actor_allowed(),
             self._private_skill_management_for_owner(effective_user_id),
-            # A name's entries change with the company's keys; the graph holds the ones it was built with.
+            # A name's entries change with the company's keys and with the states held; the graph holds the ones it was built with.
             company_keys.held(),
+            key_states.held_states(),
         )
 
         # Snapshot the key and graph together; another turn may replace the

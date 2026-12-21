@@ -21,6 +21,12 @@ After a key probe or company OAuth exchange, lock the administrator’s account 
 and person key before storing credentials. Read account eligibility and the current
 role ceiling in that transaction. A provider response confers no local authority.
 
+`cn models` (`model_command.py`) adds `states` (each key or model in a state,
+its kind and when it began) and `failing`; `_run` returns 1 while `failing`
+is non-empty: a setting's key used up or turned away (`at_limit`, `refused`),
+or not one row able to answer (the running rows merged with the company's
+keys and the stored states). Before the state tables exist it reads no state.
+
 ### Installation themes
 
 `ConnectionService` loads the theme snapshot after the service catalogue, even

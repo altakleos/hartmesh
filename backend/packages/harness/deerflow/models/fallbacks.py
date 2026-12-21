@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from deerflow.authz.principal import build_principal_from_context
@@ -67,6 +67,37 @@ class ModelFallback:
     # Excluded from hashing: a dict is unhashable, and entries are never set
     # members. Comparison still includes it so two entries stay distinguishable.
     policy: Mapping[str, Any] = field(default_factory=dict, hash=False)
+
+
+class ModelFallbacks(tuple):
+    """The usable fallback chain, and what identifies it in a run's release identity.
+
+    ``identity`` is None when no held state applies to the configuration: the
+    chain identifies itself. While one does, it is the chain the same caller
+    gets with no state (``AppConfig.without_states``), as entries with no built
+    model, and the fingerprint is the same before, during and after a state.
+    """
+
+    identity: tuple[ModelFallback, ...] | None
+
+    def __new__(cls, fallbacks: Sequence[ModelFallback] = (), identity: Sequence[ModelFallback] | None = None) -> ModelFallbacks:
+        made = super().__new__(cls, fallbacks)
+        made.identity = tuple(identity) if identity is not None else None
+        return made
+
+
+def row_identity_config(app_config: Any, name: str | None, model_config: Any) -> Any:
+    """The profile a run's descriptor records for the model it asked: the entry with no state applied.
+
+    While a state applies, a row's name can go to another of its keys; what
+    identifies the run is the entry the row has with no state.
+    """
+    if not isinstance(app_config, AppConfig) or not isinstance(name, str):
+        return model_config
+    stateless = app_config.without_states()
+    if stateless is app_config:
+        return model_config
+    return stateless.get_model_config(name) or model_config
 
 
 def client_retries_for(stand_ins: Sequence[Any]) -> dict[str, Any]:
@@ -177,7 +208,7 @@ def resolve_model_fallbacks(
     thinking_enabled: bool = False,
     reasoning_effort: str | None = None,
     model_overrides: Mapping[str, Any] | None = None,
-) -> tuple[ModelFallback, ...]:
+) -> ModelFallbacks:
     """Return the usable fallback chain for ``model_name``, in declared order.
 
     Unknown names, the model itself and duplicates are skipped with a warning
@@ -189,7 +220,36 @@ def resolve_model_fallbacks(
     ``model_overrides`` are the caller's settings for the primary (a custom
     agent's ``temperature`` and ``max_tokens``). They go to each entry that is
     the same model through another key, never to another model.
+
+    While a held state applies, the chain with no state is resolved the same
+    way for ``ModelFallbacks.identity``.
     """
+    settings = {
+        "context": context,
+        "authorization_provider": authorization_provider,
+        "thinking_enabled": thinking_enabled,
+        "reasoning_effort": reasoning_effort,
+        "model_overrides": model_overrides,
+    }
+    fallbacks = _resolve(model_name, app_config=app_config, announce=True, **settings)
+    stateless = app_config.without_states() if isinstance(app_config, AppConfig) else app_config
+    if stateless is app_config:
+        return ModelFallbacks(fallbacks)
+    before = _resolve(model_name, app_config=stateless, announce=False, **settings)
+    return ModelFallbacks(fallbacks, identity=[replace(fallback, model=None) for fallback in before])
+
+
+def _resolve(
+    model_name: str,
+    *,
+    app_config: AppConfig,
+    context: Mapping[str, Any] | None,
+    authorization_provider: Any,
+    thinking_enabled: bool,
+    reasoning_effort: str | None,
+    model_overrides: Mapping[str, Any] | None,
+    announce: bool,
+) -> tuple[ModelFallback, ...]:
     primary = app_config.get_model_config(model_name)
     if primary is None or not getattr(primary, "fallbacks", None):
         return ()
@@ -255,7 +315,7 @@ def resolve_model_fallbacks(
             )
         )
 
-    if fallbacks:
+    if fallbacks and announce:
         logger.info(
             "Model '%s' has fallback chain: %s",
             model_name,

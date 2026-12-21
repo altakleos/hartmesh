@@ -77,3 +77,14 @@ answer `409 saved_models_moved`.
 
 Rollback is the pre-upgrade backup. `cn models`
 reports the move and what is left, with why (`unmoved`); its rows and `reach` read a setting's key.
+
+## Key states (`key_states.py`)
+
+`0070` adds `model_key_states` (one per key and model) and the append-only
+`model_key_state_events` (max id = version); downgrade drops both. Only this
+module writes them, holds them after commit, and logs without key or digest.
+`load_states` runs after `service.start()`. A provider key's state keeps an
+HMAC of the value (HKDF label of its own): no match, empty setting or no
+secret ends it `replaced`; a previous-secret digest is resealed. Company
+writes call `end_for_company_keys` in their transaction, then
+`settle_company_change`; states of a key no secret opens stay.

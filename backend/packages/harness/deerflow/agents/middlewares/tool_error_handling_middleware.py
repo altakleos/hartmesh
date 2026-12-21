@@ -536,7 +536,9 @@ def _build_runtime_middlewares(
     # names the row in that sentence; without a chain, ``primary_model_name``
     # stays unset as in DeerFlow, so the breaker key and the policy keep theirs.
     if not model_fallbacks:
-        tail.append(ModelSwitchMiddleware(app_config=app_config, asked_model=primary_model_name))
+        # An empty chain can still carry the line with no state, which identifies the run while a state lasts.
+        identity = {"fallback_models": model_fallbacks} if getattr(model_fallbacks, "identity", None) is not None else {}
+        tail.append(ModelSwitchMiddleware(app_config=app_config, asked_model=primary_model_name, **identity))
     else:
         tail.append(
             ModelSwitchMiddleware(
