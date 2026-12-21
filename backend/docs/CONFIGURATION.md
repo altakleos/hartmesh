@@ -702,6 +702,21 @@ and its calls go on failing. Without the wrapping secret no company key is read 
 at a typed-in address, or one away from its provider's own address, use only
 the HTTP clients that refuse private addresses.
 
+#### Web search administration
+
+When the Gateway has a search service, an administrator signed in through
+a browser can read `GET /api/ai-models/web-search`. It returns the current
+selection, available searches and a version. Send that version, the entry
+ID and an action to `POST /api/ai-models/web-search` with the session's
+CSRF header. Use a row ID to choose, check, replace or remove an entry.
+Use an offer ID to add a key. Only add and replace accept a `key` in the
+JSON body. Saved keys show at most their last four characters.
+
+After a `409 stale` response, refresh the list before making another
+change. A `429 too_many` response means checks must wait. The routes
+return `503 unavailable` if the Gateway has no search service.
+Search pictures require the same administrator session.
+
 #### Models switched off and the default model
 
 The routes under `/api/ai-models` (`PUT /switch`, `PUT /default`) let an

@@ -4,6 +4,7 @@ import asyncio
 import functools
 import inspect
 import json
+import threading
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -31,7 +32,51 @@ class SearchResult:
 
 
 type Observe = Callable[[bool, SearchResult], Awaitable[None]]
-type Resolve = Callable[[], Awaitable[tuple[ToolConfig | None, Observe | None, Classify | None]]]
+type Selection = tuple[ToolConfig | None, Observe | None, Classify | None]
+type Resolve = Callable[[], Awaitable[Selection]]
+type SearchResolver = Callable[[str], Awaitable[Selection]]
+
+
+@dataclass(frozen=True)
+class _Registration:
+    resolve: SearchResolver
+
+
+_registration: _Registration | None = None
+_lock = threading.Lock()
+
+
+def install_search_resolver(resolve: SearchResolver) -> Callable[[], None]:
+    """Install a process-wide lookup at startup. Its cleanup only removes this registration."""
+    global _registration
+    registration = _Registration(resolve)
+    with _lock:
+        _registration = registration
+
+    def remove() -> None:
+        global _registration
+        with _lock:
+            if _registration is registration:
+                _registration = None
+
+    return remove
+
+
+async def _resolve(name: str) -> Selection:
+    registration = _registration
+    if registration is None:
+        return None, None, None
+    return await registration.resolve(name)
+
+
+def registered_search_tool(config: AppConfig, name: str) -> BaseTool | None:
+    """Leave legacy tool assembly alone unless both a resolver and fallback exist."""
+    if _registration is None:
+        return None
+    builtin = config.get_builtin_search_tool(name)
+    if builtin is None:
+        return None
+    return routed_search_tool(builtin, resolve=functools.partial(_resolve, name))
 
 
 def _annotate(reply: str) -> str:

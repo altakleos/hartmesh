@@ -54,3 +54,9 @@ when no services are available. Keep file access in the startup worker. The
 session routes under `/api/v1/themes` use only validated records and cached
 font bytes. Use `theme_drawing` to compile backgrounds and keep file names
 and operator diagnostics out of browser responses.
+
+### Search catalogue
+
+`ConnectionService.searches` is a startup snapshot. For `cn pack --candidate`
+read the proposed catalogue separately under the same verification setting.
+Report its problems under `searches` and include them in the pack verdict.

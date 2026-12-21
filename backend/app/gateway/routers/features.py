@@ -346,6 +346,8 @@ async def list_features(request: Request, response: Response, config: AppConfig 
     from app.gateway.provider_keys.model_notices import in_memory
 
     attention = in_memory(config).asks() if administrator and getattr(request.state, "auth_source", None) == AUTH_SOURCE_SESSION else None
+    if attention is False and (search := getattr(request.app.state, "search_service", None)) is not None:
+        attention = search.needs_attention()
     response.headers.update({"Cache-Control": "private, no-store", "Vary": "Cookie, Authorization", "X-Content-Type-Options": "nosniff"})
     bundle = await run_file_io(configured_tenant_bundle, config.tenant_bundle.path)
     if not administrator:

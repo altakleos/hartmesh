@@ -1116,7 +1116,10 @@ def render(
 
     document["models"] = [entry for entry, _, _, _ in sourced]
 
+    from deerflow.config.tool_config import builtin_search_settings
+
     tools: dict[str, Mapping[str, Any]] = {str(tool["name"]): dict(tool) for tool in template_tools}
+    document["builtin_search_tools"] = [settings for tool in tools.values() if (settings := builtin_search_settings(tool))]
     replaced: set[str] = set()
     for fragment in included:
         for tool in fragment.tools:

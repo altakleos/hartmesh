@@ -72,7 +72,7 @@ from deerflow.config.key_states import held_states
 from deerflow.config.managed_models import ManagedModelStore
 from deerflow.config.model_choices import held_choices
 from deerflow.config.saved_model_kinds import ADDRESS
-from deerflow.persistence.company_models import CompanyModelEvent, CompanyModelKey, CompanyMovedModel
+from deerflow.persistence.company_models import CompanyKey, CompanyModelEvent, CompanyModelKey, CompanyMovedModel
 from deerflow.persistence.provider_keys import ProviderKeyEventRow, ProviderKeyRepository, ProviderKeyRow
 
 logger = logging.getLogger(__name__)
@@ -128,7 +128,7 @@ def unopened(cipher: ProviderKeyCipher, stored: Mapping[str, str], marked: Itera
     return sorted(found)
 
 
-def shut(rows: Iterable[CompanyModelKey], wrapper: ProviderKeyCipher | None) -> tuple[list[str], list[str]]:
+def shut(rows: Iterable[CompanyKey], wrapper: ProviderKeyCipher | None) -> tuple[list[str], list[str]]:
     """The company keys *wrapper* does not open, moved keys marked ``unreadable`` among them.
 
     By setting for a key that has one, and by provider or address for one that
@@ -491,7 +491,7 @@ def _renderer(environ: Mapping[str, str]) -> ProfileRenderer | None:
 async def _shut(sessions, wrapper: ProviderKeyCipher) -> tuple[list[str], list[str]]:
     """``shut`` over every company key."""
     async with sessions() as db:
-        return shut(await db.scalars(select(CompanyModelKey).order_by(CompanyModelKey.sequence)), wrapper)
+        return shut(await db.scalars(select(CompanyKey).order_by(CompanyKey.sequence)), wrapper)
 
 
 async def _model_settings_left(sessions, renderer: ProfileRenderer | None) -> list[str]:
@@ -662,7 +662,7 @@ async def move_saved_keys(sessions, config, *, environ: MutableMapping[str, str]
     return moved == set(left) and emptied and cleared
 
 
-async def start_key_stores(sessions, config, *, environ: MutableMapping[str, str] | None = None) -> tuple[ProviderKeyService | None, bool]:
+async def start_key_stores(sessions, config, *, register_search=None, environ: MutableMapping[str, str] | None = None) -> tuple[ProviderKeyService | None, bool]:
     """The Gateway's key stores, ready before anything is built from the configuration.
 
     *config* is the configuration the Gateway started with. Returns the service
@@ -675,6 +675,8 @@ async def start_key_stores(sessions, config, *, environ: MutableMapping[str, str
     await rewrap(sessions)
     await reopen_moved_keys(sessions, environ=environ)
     await move_saved_keys(sessions, config, environ=environ)
+    if register_search:
+        await register_search(sessions, config)
     # Load the keys once each disabled model has its own switch.
     await convert_moved_marks(sessions, config)
     await load(sessions, config)
