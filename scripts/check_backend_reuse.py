@@ -43,7 +43,9 @@ SPECIALIZED = {
         "webkit-phone-1",
         "webkit-phone-2",
         "webkit-phone-3",
+        "webkit-phone-4",
         *(f"e2e-tests ({n})" for n in range(1, 5)),
+        "e2e-tests (sign-in)",
     ],
     "replay-e2e": [
         "Layer 1 — backend golden (no API key)",
