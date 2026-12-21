@@ -1424,6 +1424,17 @@ test.describe("Side chat", () => {
     await expect(page.getByTestId("sidecar-panel")).toBeHidden();
     await page.waitForTimeout(350);
     await openSidecarAndExpectNoAnimatedScroll(page);
+
+    // A busy page can start the flex transition well after the open request.
+    // Keep the panel mid-transition past the usual 280 ms without a CPU race.
+    await chooseConversationAction(page, "sidecar-header-trigger");
+    await expect(page.getByTestId("sidecar-panel")).toBeHidden();
+    await page.addStyleTag({
+      content:
+        "[data-group]:has(#artifacts) > [data-panel] { transition: flex-grow 640ms linear !important; }",
+    });
+    await openSidecarAndExpectNoAnimatedScroll(page);
+    await expectSidecarScrollDoesNotAnimateAfterOpen(page);
   });
 
   test("self-heals the trigger when the sidecar thread is deleted elsewhere", async ({
