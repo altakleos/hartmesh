@@ -6,7 +6,9 @@ tables (``deerflow.persistence.model_key_states``):
 
 - ``begin``, ``change`` and ``end`` each write the state's row and a record of
   the change in one transaction, then hold the new set of states for runs,
-  then log one line. Nothing in the product calls them yet;
+  then log one line. Their only caller is the probe module (``model_checks``);
+- ``refresh`` holds what another process wrote (``cn models check``, through
+  ``end_now``), at each run's admission;
 - ``load_states`` runs once the company's keys are loaded when the Gateway starts;
 - ``end_for_company_keys`` runs inside the transaction that changes the
   company's keys and closes the states of a replaced or deleted key, and of
@@ -28,6 +30,7 @@ keys, key ids and digests.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import logging
@@ -45,7 +48,8 @@ from app.gateway.provider_keys.cipher import PREVIOUS_WRAPPING_KEY_ENV, WRAPPING
 from deerflow.config import key_states
 from deerflow.config.company_keys import ROW_REF, CompanyKey, Held, KeyRef, key_value, merge
 from deerflow.config.key_states import KEY_KINDS, KINDS, NO_STATES, KeyState, States, capped, first_wait, hold_states, next_wait, try_again_in_force
-from deerflow.persistence.model_key_states import ModelKeyState, ModelKeyStateEvent
+from deerflow.persistence.company_models import CompanyModelKey
+from deerflow.persistence.model_key_states import ModelKeyNote, ModelKeyState, ModelKeyStateEvent
 
 logger = logging.getLogger(__name__)
 
@@ -81,8 +85,11 @@ def _matching(subject: KeyRef, model: str | None):
     return (ModelKeyState.key_kind == subject.kind) & (ModelKeyState.key_ref == subject.ref) & (ModelKeyState.model == (model or ""))
 
 
-def _subject_text(state: KeyState | ModelKeyState) -> str:
-    key = state.key if isinstance(state, KeyState) else KeyRef(state.key_kind, state.key_ref)
+def _subject_text(state: KeyState | ModelKeyState | KeyRef) -> str:
+    if isinstance(state, KeyRef):
+        key = state
+    else:
+        key = state.key if isinstance(state, KeyState) else KeyRef(state.key_kind, state.key_ref)
     return key.ref if key.kind == "provider" else COMPANY
 
 
@@ -136,12 +143,26 @@ def _key_value(subject: KeyRef, config: Any, environ: Mapping[str, str]) -> str 
     return None
 
 
-def _digest_now(subject: KeyRef, config: Any, environ: Mapping[str, str]) -> str | None:
-    keys = _digest_keys(environ)
-    value = _key_value(subject, config, environ)
-    if keys is None or value is None:
-        return None
-    return _digest(keys[0], subject.ref, value)
+def value_in(config: Any, subject: KeyRef) -> str | None:
+    """The key value *config*'s entries call *subject* with; None when no entry of it carries one."""
+    refs = getattr(config, "key_ref_of", None)
+    for entry in getattr(config, "models", None) or ():
+        if callable(refs) and refs(entry.name) == subject and (value := key_value(entry)):
+            return value
+    return None
+
+
+def _live_config() -> Any:
+    from deerflow.config.app_config import get_app_config
+
+    return get_app_config()
+
+
+async def _warm() -> None:
+    """The first merge after a change of the states, done in a worker thread as ``company.warm`` does."""
+    from app.gateway.provider_keys import company
+
+    await company.warm()
 
 
 # ── the store ─────────────────────────────────────────────────────────────────
@@ -184,18 +205,55 @@ def _settle(states: States, began: Iterable[KeyState] = (), ended: Iterable[KeyS
         _log("ended", state)
 
 
-async def begin(sessions, config: Any, subject: KeyRef, kind: str, *, model: str | None = None, provider: str | None = None, by: str = "check", environ: Mapping[str, str] | None = None) -> KeyState:
+async def begin(
+    sessions,
+    config: Any,
+    subject: KeyRef,
+    kind: str,
+    *,
+    model: str | None = None,
+    provider: str | None = None,
+    by: str = "check",
+    environ: Mapping[str, str] | None = None,
+    at: datetime | None = None,
+) -> KeyState | None:
     """Begin a state of *subject* (with *model*, a state of that model through it), and hold it.
 
-    Its wait is the first of ``try_again`` in force in *config*'s lists. A
-    subject already in a state keeps it as it is: this returns that state.
+    *config* is the configuration the failed call was built from: the key's
+    value is read there, never from the environment, and compared with the
+    value in force under the lock (a company key's with the store's, under
+    the company keys' lock first). When the value has changed since, the state
+    would fall on a key nobody found failing: nothing begins and this returns
+    None. Its wait is the first of ``try_again`` in force in *config*'s lists;
+    it begins at *at*, the check's own time, else now. A subject already in a
+    state keeps it as it is: this returns that state.
     """
+    from app.gateway.provider_keys import company
+
     _checked(subject, kind, model, by)
     environ = os.environ if environ is None else environ
     times = try_again_in_force(config)
-    digest = _digest_now(subject, config, environ)
-    now = key_states.clock()
+    called = value_in(config, subject)
+    if subject.kind == "provider":
+        # What the next message would call with.
+        current = value_in(await asyncio.to_thread(_live_config), subject)
+        if current != called:
+            logger.info("Model key state not begun: %s changed after the call that found it failing.", _subject_text(subject))
+            return None
+        keys = _digest_keys(environ)
+        digest = _digest(keys[0], subject.ref, called) if keys is not None and called is not None else None
+    else:
+        digest = None
+    now = key_states.clock() if at is None else at
     async with sessions.begin() as db:
+        if subject.kind == "company":
+            # The company keys' lock, then the states': the order every change of the company keys takes.
+            await company._lock(db)
+            stored_key = await db.scalar(select(CompanyModelKey).where(CompanyModelKey.id == subject.ref))
+            current = company._value(stored_key, company.cipher()) if stored_key is not None else None
+            if called is None or current != called:
+                logger.info("Model key state not begun: %s changed after the call that found it failing.", COMPANY)
+                return None
         await _lock(db)
         row = await db.scalar(select(ModelKeyState).where(_matching(subject, model)))
         if row is not None:
@@ -220,22 +278,34 @@ async def begin(sessions, config: Any, subject: KeyRef, kind: str, *, model: str
         began = state_of(row)
         states = await snapshot(db)
     _settle(states, began=[began])
+    await _warm()
     return began
 
 
-async def change(sessions, config: Any, subject: KeyRef, kind: str, *, model: str | None = None, by: str = "check") -> KeyState | None:
+def _moved_on(row: ModelKeyState, seen: datetime | None) -> bool:
+    """Whether a recheck requested for the due time *seen* comes after another probe already moved *row* on."""
+    if seen is None or _utc(row.due_at) == _utc(seen):
+        return False
+    logger.info("Model key state left as it is: %s was checked again meanwhile.", _subject_text(row))
+    return True
+
+
+async def change(sessions, config: Any, subject: KeyRef, kind: str, *, model: str | None = None, by: str = "check", at: datetime | None = None, seen: datetime | None = None) -> KeyState | None:
     """Record one more check that found *subject* still unable to answer; None when it is in no state.
 
     Finding the same kind twice in a row multiplies the wait by two, capped
     by ``try_again``'s ``longest``; a different kind restarts from its ``first``.
+    The check's own time is *at*, else now. With *seen*, the due time the
+    check was requested for, nothing changes once the row has another (a
+    second probe of the same pause): this returns None.
     """
     _checked(subject, kind, model, by)
     times = try_again_in_force(config)
-    now = key_states.clock()
+    now = key_states.clock() if at is None else at
     async with sessions.begin() as db:
         await _lock(db)
         row = await db.scalar(select(ModelKeyState).where(_matching(subject, model)))
-        if row is None:
+        if row is None or _moved_on(row, seen):
             return None
         was = row.kind
         if was == kind:
@@ -249,24 +319,107 @@ async def change(sessions, config: Any, subject: KeyRef, kind: str, *, model: st
         changed = state_of(row)
         states = await snapshot(db)
     _settle(states, changed=[(changed, was)] if was != kind else ())
+    await _warm()
     return changed
 
 
-async def end(sessions, subject: KeyRef, *, model: str | None = None, by: str) -> bool:
-    """End the state of *subject* (with *model*, of that model through it); False when it is in none."""
+async def end(sessions, subject: KeyRef, *, model: str | None = None, by: str, at: datetime | None = None, seen: datetime | None = None) -> bool:
+    """End the state of *subject* (with *model*, of that model through it); False when it is in none.
+
+    With *seen*, as for ``change``: False once another probe moved it on.
+    """
     if by not in BY:
         raise ValueError("unknown cause")
-    now = key_states.clock()
+    now = key_states.clock() if at is None else at
     async with sessions.begin() as db:
         await _lock(db)
         row = await db.scalar(select(ModelKeyState).where(_matching(subject, model)))
-        if row is None:
+        if row is None or _moved_on(row, seen):
             return False
         ended = await _ended(db, row, by, now)
         await db.flush()
         states = await snapshot(db)
     _settle(states, ended=[ended])
+    await _warm()
     return True
+
+
+# ── notes ─────────────────────────────────────────────────────────────────────
+
+NOTE_WORDS = "refuses, reason unknown"
+
+
+def _note_matching(subject: KeyRef):
+    return (ModelKeyNote.key_kind == subject.kind) & (ModelKeyNote.key_ref == subject.ref)
+
+
+async def _noted_keys(db) -> list[KeyRef]:
+    return [KeyRef(kind, ref) for kind, ref in await db.execute(select(ModelKeyNote.key_kind, ModelKeyNote.key_ref))]
+
+
+def _log_note(action: str, subject: KeyRef, status: int | None = None, code: str | None = None) -> None:
+    found = f" (HTTP {status if status is not None else 'none'}, code {code or 'none'})" if action == "noted" else ""
+    logger.info("Model key %s: %s %s%s.", action, _subject_text(subject), NOTE_WORDS, found)
+
+
+async def note(sessions, config: Any, subject: KeyRef, *, model: str, provider: str | None, status: int | None, code: str | None, at: datetime | None = None, environ: Mapping[str, str] | None = None) -> bool:
+    """Note *subject* as refusing for no known reason; whether a note was written (a key already noted keeps its own).
+
+    A note is no state: nothing is held for runs but the key itself, so that
+    the next answer through it ends the note. As ``begin``, it is written only
+    while the key has the value *config* gave the failed probe.
+    """
+    if subject.kind not in ("company", "provider"):
+        raise ValueError("unknown key")
+    environ = os.environ if environ is None else environ
+    called = value_in(config, subject)
+    digest = None
+    if subject.kind == "provider":
+        if value_in(await asyncio.to_thread(_live_config), subject) != called:
+            return False
+        keys = _digest_keys(environ)
+        digest = _digest(keys[0], subject.ref, called) if keys is not None and called is not None else None
+    now = key_states.clock() if at is None else at
+    from app.gateway.provider_keys import company
+
+    async with sessions.begin() as db:
+        if subject.kind == "company":
+            await company._lock(db)
+            stored_key = await db.scalar(select(CompanyModelKey).where(CompanyModelKey.id == subject.ref))
+            if called is None or stored_key is None or company._value(stored_key, company.cipher()) != called:
+                return False
+        await _lock(db)
+        if await db.scalar(select(ModelKeyNote.id).where(_note_matching(subject))) is not None:
+            return False
+        db.add(ModelKeyNote(id=str(uuid4()), key_kind=subject.kind, key_ref=subject.ref, key_digest=digest, model=model, provider=provider, began_at=now, status=status, code=code))
+        await db.flush()
+        keys_noted = await _noted_keys(db)
+    key_states.hold_notes(keys_noted)
+    _log_note("noted", subject, status, code)
+    return True
+
+
+async def end_note(sessions, subject: KeyRef) -> bool:
+    """End *subject*'s note, after an answer through it; False when it had none."""
+    async with sessions.begin() as db:
+        await _lock(db)
+        result = await db.execute(delete(ModelKeyNote).where(_note_matching(subject)))
+        keys_noted = await _noted_keys(db)
+    key_states.hold_notes(keys_noted)
+    if result.rowcount:
+        _log_note("note ended", subject)
+    return bool(result.rowcount)
+
+
+def end_note_now(session, subject: KeyRef) -> bool:
+    """``end_note`` through a synchronous session in another process (``cn models check``)."""
+    _lock_now(session, "model_key_states", "kind")
+    return bool(session.execute(delete(ModelKeyNote).where(_note_matching(subject))).rowcount)
+
+
+def read_notes(session) -> list[ModelKeyNote]:
+    """Every note, oldest first, through a synchronous session (``cn models``)."""
+    return list(session.scalars(select(ModelKeyNote).order_by(ModelKeyNote.began_at, ModelKeyNote.id)))
 
 
 async def load_states(sessions, config: Any, *, environ: Mapping[str, str] | None = None) -> None:
@@ -276,8 +429,10 @@ async def load_states(sessions, config: Any, *, environ: Mapping[str, str] | Non
     was made of (its setting's, or for a key no setting names, its row's own
     entry's in *config*): under the previous secret, the digest is made again
     under the current one. A key now empty or of another value, or a state
-    written with no digest or read with no secret, ends (``replaced``). A wait
-    past the longest in force is brought back to it.
+    written with no digest or read with no secret, ends (``replaced``). A
+    state of a company key the store no longer has (removed, or deleted by the
+    move at a start) ends (``removed``), whether or not a secret opens the
+    store. A wait past the longest in force is brought back to it.
     """
     environ = os.environ if environ is None else environ
     keys = _digest_keys(environ)
@@ -286,7 +441,11 @@ async def load_states(sessions, config: Any, *, environ: Mapping[str, str] | Non
     ended: list[KeyState] = []
     async with sessions.begin() as db:
         await _lock(db)
+        companys = set(await db.scalars(select(CompanyModelKey.id)))
         for row in list(await db.scalars(select(ModelKeyState))):
+            if row.key_kind == "company" and row.key_ref not in companys:
+                ended.append(await _ended(db, row, "removed", now))
+                continue
             if row.key_kind == "provider":
                 value = _key_value(KeyRef("provider", row.key_ref), config, environ)
                 kept = keys is not None and row.key_digest is not None and value is not None
@@ -301,10 +460,60 @@ async def load_states(sessions, config: Any, *, environ: Mapping[str, str] | Non
                 row.wait_minutes = wait
                 row.due_at = min(_utc(row.due_at), _utc(row.checked_at or row.began_at) + timedelta(minutes=wait))
                 _event(db, row, "changed", "operator", now)
+        # Notes end with their key as states do: a company key gone, a provider's key of another value.
+        notes_ended: list[KeyRef] = []
+        for row in list(await db.scalars(select(ModelKeyNote))):
+            subject = KeyRef(row.key_kind, row.key_ref)
+            if row.key_kind == "company":
+                kept = row.key_ref in companys
+            else:
+                value = _key_value(subject, config, environ)
+                kept = keys is not None and row.key_digest is not None and value is not None
+                if kept and not hmac.compare_digest(row.key_digest, _digest(keys[0], row.key_ref, value)):
+                    kept = keys[1] is not None and hmac.compare_digest(row.key_digest, _digest(keys[1], row.key_ref, value))
+                    if kept:
+                        row.key_digest = _digest(keys[0], row.key_ref, value)
+            if not kept:
+                await db.delete(row)
+                notes_ended.append(subject)
         await db.flush()
         states = await snapshot(db)
+        keys_noted = await _noted_keys(db)
     key_states.forget_states()
     _settle(states, ended=ended)
+    key_states.hold_notes(keys_noted)
+    for subject in notes_ended:
+        _log_note("note ended", subject)
+
+
+async def refresh(sessions) -> bool:
+    """Hold the store's states when another process wrote since this one held them; whether anything was read.
+
+    Called at each run's admission. Only the version is read when nothing
+    changed. What changed is logged as this process's own writes are: one
+    line for each state that began, changed or ended.
+    """
+    held = key_states.held_states()
+    async with sessions() as db:
+        version = await db.scalar(select(func.max(ModelKeyStateEvent.id))) or 0
+        if version <= held.version:
+            return False
+        states = await snapshot(db)
+    held = key_states.held_states()
+    if not hold_states(states.by_subject.values(), version=states.version):
+        # This process held as new or newer meanwhile, and logged it itself.
+        return False
+    before = held.by_subject
+    for subject, state in states.by_subject.items():
+        if subject not in before:
+            _log("began", state)
+        elif before[subject].kind != state.kind:
+            _log("changed", state, was=before[subject].kind)
+    for subject, state in before.items():
+        if subject not in states.by_subject:
+            _log("ended", state)
+    await _warm()
+    return True
 
 
 # ── the company's keys ────────────────────────────────────────────────────────
@@ -312,22 +521,34 @@ async def load_states(sessions, config: Any, *, environ: Mapping[str, str] | Non
 _ABSENT = object()
 
 
-async def end_for_company_keys(db, before: Mapping[str, str | None], held: Sequence[CompanyKey], providers: Mapping[str, Any], config: Any) -> tuple[list[KeyState], States | None]:
-    """End, inside a change to the company's keys, the states it leaves without a subject.
+async def end_for_company_keys(db, before: Mapping[str, str | None], held: Sequence[CompanyKey], providers: Mapping[str, Any], config: Any) -> tuple[list[KeyState], States | None, list[KeyRef] | None]:
+    """End, inside a change to the company's keys, the states and notes it leaves without a subject.
 
     *before* is each changed key's value at the start of the change (None:
     unreadable), by id; *held* is what runs are built from after it. A key
     gone ends its states (``removed``); a key whose value changed ends them
     (``replaced``); a key that no longer reaches a model ends that model's
-    state (``removed``). States of a key no secret opens stay. Returns what ended
-    and, when something did, the states to hold once the change is committed.
+    state (``removed``). A key gone or of another value ends its note too.
+    States of a key no secret opens stay. Returns what ended and, when
+    something did, the states and the noted keys to hold once the change is
+    committed.
     """
     await _lock(db)
+    after = {key.id: key for key in held}
+    notes = None
+    for row in list(await db.scalars(select(ModelKeyNote).where(ModelKeyNote.key_kind == "company"))):
+        key = after.get(row.key_ref)
+        was = before.get(row.key_ref, _ABSENT)
+        if key is None or (key.key is not None and was is not _ABSENT and was != key.key):
+            await db.delete(row)
+            notes = True
+    if notes:
+        await db.flush()
+        notes = await _noted_keys(db)
     rows = list(await db.scalars(select(ModelKeyState).where(ModelKeyState.key_kind == "company")))
     if not rows:
-        return [], None
+        return [], None, notes
     now = key_states.clock()
-    after = {key.id: key for key in held}
     reached: dict[str, set[str]] | None = None
     ended: list[KeyState] = []
     for row in rows:
@@ -347,9 +568,9 @@ async def end_for_company_keys(db, before: Mapping[str, str | None], held: Seque
             if row.model not in reached.get(row.key_ref, set()):
                 ended.append(await _ended(db, row, "removed", now))
     if not ended:
-        return [], None
+        return [], None, notes
     await db.flush()
-    return ended, await snapshot(db)
+    return ended, await snapshot(db), notes
 
 
 def _reached(config: Any, held: Sequence[CompanyKey], providers: Mapping[str, Any]) -> dict[str, set[str]]:
@@ -363,13 +584,62 @@ def _reached(config: Any, held: Sequence[CompanyKey], providers: Mapping[str, An
     return found
 
 
-def settle_company_change(ended: Sequence[KeyState], states: States | None) -> None:
-    """After a change to the company's keys is committed: hold the states it left, and log each that ended."""
+def settle_company_change(ended: Sequence[KeyState], states: States | None, notes: Sequence[KeyRef] | None = None) -> None:
+    """After a change to the company's keys is committed: hold the states and notes it left, and log each state that ended."""
     if states is not None:
         _settle(states, ended=ended)
+    if notes is not None:
+        key_states.hold_notes(notes)
 
 
-# ── what another process reads ────────────────────────────────────────────────
+async def checked_again(sessions, state_id: str) -> tuple[KeyState, States] | None:
+    """The entry *state_id* names, and every entry the store holds beside it; None when it holds no such entry."""
+    async with sessions() as db:
+        asked = await db.get(ModelKeyState, state_id)
+        if asked is None:
+            return None
+        return state_of(asked), await snapshot(db)
+
+
+async def noted_key(sessions, note_id: str) -> KeyRef | None:
+    """The key the note *note_id* is about; None when there is no such note."""
+    async with sessions() as db:
+        row = await db.get(ModelKeyNote, note_id)
+        return None if row is None else KeyRef(row.key_kind, row.key_ref)
+
+
+# ── what another process reads and writes ─────────────────────────────────────
+
+
+def _lock_now(session, table: str, column: str) -> None:
+    """The writers' lock of *table*, taken through a synchronous session."""
+    if session.get_bind().dialect.name == "postgresql":
+        session.execute(text(f"LOCK TABLE {table} IN SHARE ROW EXCLUSIVE MODE"))
+    else:
+        session.execute(text(f"UPDATE {table} SET {column}={column} WHERE 0"))
+
+
+def end_now(session, subject: KeyRef, *, model: str | None = None, by: str = "operator", at: datetime | None = None) -> KeyState | None:
+    """``end`` through a synchronous session in another process (``cn models check``); the state ended, or None.
+
+    It takes the company keys' lock, then the states', as the Gateway's
+    writers do, and writes the record of the change: its id is the version
+    the Gateway reads at its next run's admission, when it holds the states
+    again and logs the line.
+    """
+    if by not in BY:
+        raise ValueError("unknown cause")
+    now = key_states.clock() if at is None else at
+    _lock_now(session, "company_model_keys", "version")
+    _lock_now(session, "model_key_states", "kind")
+    row = session.scalar(select(ModelKeyState).where(_matching(subject, model)))
+    if row is None:
+        return None
+    state = state_of(row)
+    _event(session, row, "ended", by, now)
+    session.execute(delete(ModelKeyState).where(ModelKeyState.id == row.id))
+    session.flush()
+    return state
 
 
 def read_states(session) -> tuple[States, frozenset[tuple[KeyRef, str | None]]]:

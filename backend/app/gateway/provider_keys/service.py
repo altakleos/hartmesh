@@ -716,9 +716,10 @@ class ProviderKeyService:
                     db.add(row)
                     db.add(CompanyModelEvent(key_id=row.id, action=action, actor_id=actor_id, actor=actor, occurred_at=now, setting=variable))
                 held, version = await self._to_hold(db, wrapper, catalog)
-                ended, states = await key_states.end_for_company_keys(db, before, held, catalog, config)
+                ended, states, notes = await key_states.end_for_company_keys(db, before, held, catalog, config)
+            # The states first, as in ``company.change``.
+            key_states.settle_company_change(ended, states, notes)
             company_keys.hold(held, catalog, version=version)
-            key_states.settle_company_change(ended, states)
             await company.warm()
         action = "replaced" if replaced else "added"
         logger.info("provider keys: %s the company's key for %s (%s) by %s", action, provider.id, variable, actor)
@@ -751,11 +752,10 @@ class ProviderKeyService:
                         await db.delete(row)
                     db.add(CompanyModelEvent(key_id=row.id, action="removed", actor_id=actor_id, actor=actor, occurred_at=now, setting=provider.variable))
                 held, version = await self._to_hold(db, wrapper, catalog)
-                ended, states = await key_states.end_for_company_keys(db, before, held, catalog, config)
+                ended, states, notes = await key_states.end_for_company_keys(db, before, held, catalog, config)
+            key_states.settle_company_change(ended, states, notes)
             if rows and wrapper is not None:
                 company_keys.hold(held, catalog, version=version)
-            key_states.settle_company_change(ended, states)
-            if rows and wrapper is not None:
                 await company.warm()
         action = "removed" if rows else "none"
         logger.info("provider keys: %s the company's key for %s (%s) by %s", action, provider.id, provider.variable, actor)

@@ -34,6 +34,30 @@ class ModelKeyState(Base):
     checked_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
 
 
+class ModelKeyNote(Base):
+    """A key that refused a probe, as it refused a person's message, with no sign to say why.
+
+    Unlike a state, it takes the key out of no line. It holds the model
+    provider's HTTP status and code (scrubbed of keys, as ``call_failures``
+    reads them), never its words.
+    """
+
+    __tablename__ = "model_key_notes"
+    __table_args__ = (sa.UniqueConstraint("key_kind", "key_ref", name="uq_model_key_notes_key"),)
+
+    id: Mapped[str] = mapped_column(sa.String(36), primary_key=True)
+    key_kind: Mapped[str] = mapped_column(sa.String(16))
+    key_ref: Mapped[str] = mapped_column(sa.String(128))
+    # As a state's: whether a provider's key still has the value it had.
+    key_digest: Mapped[str | None] = mapped_column(sa.String(64))
+    # The model the probe was sent to.
+    model: Mapped[str] = mapped_column(sa.String(255), default="")
+    provider: Mapped[str | None] = mapped_column(sa.String(64))
+    began_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True))
+    status: Mapped[int | None] = mapped_column(sa.Integer)
+    code: Mapped[str | None] = mapped_column(sa.String(64))
+
+
 class ModelKeyStateEvent(Base):
     """Append-only: the largest ``id`` is the version of the states it ends at."""
 
