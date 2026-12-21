@@ -1414,6 +1414,7 @@ def test_a_prepared_export_rechecks_synth_access_before_disclosing_it(tmp_path, 
 
         monkeypatch.setattr("deerflow.persistence.engine.get_session_factory", lambda: session)
         monkeypatch.setattr(account_export, "preferences_export_document", AsyncMock(return_value=None))
+        monkeypatch.setattr(account_export, "service_questions_export_document", AsyncMock(return_value=None))
         monkeypatch.setattr("app.gateway.storage_spaces.human_lookup", lambda _store: AsyncMock(return_value=object()))
         monkeypatch.setattr(account_export, "_telegram_synths", AsyncMock(side_effect=lambda _session, _user_id, refs: set() if revoked else set(refs)))
 
@@ -1763,6 +1764,22 @@ async def test_account_export_carries_telegram_json_without_tokens_or_bodies(tmp
     assert job.state == "ready" and asked == [A_ID]
     assert json.loads(entries["telegram.json"]) == document
     assert b"`telegram.json`: your Telegram settings" in entries["README.md"]
+
+
+@pytest.mark.anyio
+async def test_account_export_carries_the_questions_services_asked_the_person(tmp_path, monkeypatch) -> None:
+    deployment = _Deployment(tmp_path, monkeypatch)
+    rows = [{"id": "q", "thread_id": "t", "vendor": "records", "state": "answered", "choice": "ALLOW_ONCE", "form": None}]
+    asked: list[str] = []
+
+    async def questions(user_id: str) -> list:
+        asked.append(user_id)
+        return rows
+
+    monkeypatch.setattr(account_export, "service_questions_export_document", questions)
+    entries = _archive(await deployment.export(PERSON_A))
+    assert asked == [A_ID] and json.loads(entries["service-questions.json"]) == rows
+    assert b"`service-questions.json`" in entries["README.md"]
 
 
 @pytest.mark.anyio

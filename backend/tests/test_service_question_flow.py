@@ -1,0 +1,331 @@
+"""A service's question in a run: the card, the answer's replay, and the runs nobody watches.
+
+A real agent graph with the run's tool middlewares, a remote MCP tool on a
+loopback stub that asks first (``AskingService``) and the questions store on
+SQLite. The Gateway's admission is stood in for by ``claim_in_admission``,
+which is what it runs inside the run insert's transaction.
+"""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import pytest
+import pytest_asyncio
+from langchain.agents import create_agent
+from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langgraph.checkpoint.memory import InMemorySaver
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from support.asking_service import FOUR, MARKER, TWO, AskingService
+from support.mcp_endpoint_stubs import EndpointStub
+
+from deerflow.agents.middlewares.service_question_middleware import ASKER_KEY, CARD_ID_PREFIX, VENDOR_KEY, ServiceQuestionMiddleware
+from deerflow.agents.middlewares.tool_error_handling_middleware import ToolErrorHandlingMiddleware
+from deerflow.config.extensions_config import ExtensionsConfig
+from deerflow.config.ui_config import UiConfig
+from deerflow.mcp import service_questions as words
+from deerflow.mcp.tools import get_mcp_tools_by_server
+from deerflow.persistence import engine as persistence_engine
+from deerflow.persistence.run.model import RunRow
+from deerflow.persistence.service_questions import ServiceQuestionClaim, ServiceQuestionRepository, claim_in_admission
+from deerflow.persistence.service_questions.model import ServiceQuestionRow
+from deerflow.persistence.thread_meta.model import ThreadMetaRow
+
+THREAD, PERSON = "chat", "ana"
+SEEN: list[list] = []
+
+
+class Scripted(FakeMessagesListChatModel):
+    """Answers from a list, and keeps what it was given."""
+
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+    def _generate(self, messages, *args, **kwargs):
+        SEEN.append(list(messages))
+        return super()._generate(messages, *args, **kwargs)
+
+
+@pytest.fixture(autouse=True)
+def product(monkeypatch):
+    monkeypatch.setattr("deerflow.config.app_config.get_app_config", lambda: SimpleNamespace(ui=UiConfig(product_name="Example Desk")))
+    SEEN.clear()
+
+
+@pytest_asyncio.fixture
+async def store(tmp_path, monkeypatch):
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'questions.db'}")
+    async with engine.begin() as connection:
+        for row in (ServiceQuestionRow, ThreadMetaRow, RunRow):
+            await connection.run_sync(row.__table__.create)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    async with sessions.begin() as session:
+        session.add(ThreadMetaRow(thread_id=THREAD, incarnation="incarnation-1"))
+    monkeypatch.setattr(persistence_engine, "_session_factory", sessions)
+    yield SimpleNamespace(sessions=sessions, questions=ServiceQuestionRepository(sessions))
+    await engine.dispose()
+
+
+@pytest.fixture
+def service():
+    with EndpointStub() as stub:
+        yield stub
+
+
+async def _tool(stub, name="records"):
+    config = ExtensionsConfig(mcpServers={name: {"type": "http", "url": stub.url("/mcp")}})
+    grouped = await get_mcp_tools_by_server(config, server_names={name}, raise_on_error=True)
+    return grouped[name].tools[0]
+
+
+def _call(tool, call_id="call-1", args=None):
+    return AIMessage(content="", tool_calls=[{"name": tool.name, "args": args or {"text": "send it"}, "id": call_id, "type": "tool_call"}])
+
+
+class Conversation:
+    def __init__(self, tools, script, *, asker=True):
+        self.graph = create_agent(Scripted(responses=script), tools=tools, middleware=[ToolErrorHandlingMiddleware(), ServiceQuestionMiddleware()], checkpointer=InMemorySaver(), context_schema=dict)
+        self.asker = asker
+        self.contexts: list[dict] = []
+
+    async def turn(self, message, run_id, **context):
+        stamped = {ASKER_KEY: {"user_id": PERSON, "origin": "web"}} if self.asker else {}
+        self.contexts.append({"thread_id": THREAD, "run_id": run_id, "user_id": PERSON, **stamped, **context})
+        await self.graph.ainvoke({"messages": [message]}, config={"configurable": {"thread_id": THREAD}}, context=self.contexts[-1])
+        return (await self.graph.aget_state({"configurable": {"thread_id": THREAD}})).values["messages"]
+
+
+def _answer_message(request_id):
+    response = {"version": 1, "kind": "human_input_response", "source": "service_question", "request_id": request_id, "response_kind": "option", "option_id": "answer", "value": "answer"}
+    return HumanMessage(content=words.ANSWER_TEXT, additional_kwargs={"hide_from_ui": True, "human_input_response": response})
+
+
+async def _answer(store, request_id, value, run_id, kind="once"):
+    async with store.sessions.begin() as session:
+        await session.execute(update(RunRow).where(RunRow.thread_id == THREAD).values(status="success"))
+        session.add(RunRow(run_id=run_id, thread_id=THREAD, status="running"))
+        await claim_in_admission(session, ServiceQuestionClaim(request_id, THREAD, PERSON, value, value.title(), kind), run_id)
+
+
+def _card(messages):
+    card = messages[-1]
+    assert isinstance(card, ToolMessage) and card.id.startswith(CARD_ID_PREFIX)
+    return card, card.artifact["human_input"]["request_id"]
+
+
+def _text(messages):
+    return json.dumps([message.model_dump() for message in messages], default=str)
+
+
+@pytest.mark.asyncio
+async def test_a_question_becomes_a_card_with_ids_only_and_the_run_ends(store, service):
+    service.tool_answers["echo"] = AskingService(FOUR)
+    tool = await _tool(service)
+    chat = Conversation([tool], [_call(tool), AIMessage(content="never")])
+    messages = await chat.turn(HumanMessage("Send the reply."), "run-1")
+
+    assert len(SEEN) == 1, "the model is not called after the card"
+    card, request_id = _card(messages)
+    assert card.content == words.ASKED.replace("{vendor}", "records")
+    assert set(card.artifact) == {"human_input"} and card.artifact["human_input"]["source"] == "service_question"
+    assert MARKER not in _text(messages) and "opaque-state" not in _text(messages) and "Allow once" not in _text(messages)
+    row = await store.questions.get(request_id)
+    assert (row["state"], row["requester_id"], row["incarnation"], row["round"]) == ("open", PERSON, "incarnation-1", 1)
+    assert MARKER in row["form"]["message"] and row["request_state"] == "opaque-state-1"
+
+
+@pytest.mark.asyncio
+async def test_the_answer_replays_the_stored_call_once_and_the_model_reads_its_result(store, service):
+    service.tool_answers["echo"] = asking = AskingService(FOUR)
+    tool = await _tool(service)
+    chat = Conversation([tool], [_call(tool, args={"text": "stored"}), AIMessage(content="Sent."), AIMessage(content="Nothing else.")])
+    _, request_id = _card(await chat.turn(HumanMessage("Send the reply."), "run-1"))
+
+    await _answer(store, request_id, "ALLOW_ONCE", "run-2")
+    messages = await chat.turn(_answer_message(request_id), "run-2")
+
+    [replay] = asking.replays
+    assert asking.mismatches == [] and replay["arguments"] == {"text": "stored"} and replay["requestState"] == "opaque-state-1"
+    assert replay["inputResponses"] == {"approval": {"action": "accept", "content": {"decision": "ALLOW_ONCE"}}}
+    result = messages[-2]
+    assert isinstance(result, ToolMessage) and "done:ALLOW_ONCE" in result.text and result.artifact["service_question_outcome"] == {"request_id": request_id}
+    assert messages[-1].content == "Sent."
+    seen = _text(SEEN[-1])
+    assert "done:ALLOW_ONCE" in seen and MARKER not in seen and "opaque-state" not in seen
+    row = await store.questions.get(request_id)
+    assert (row["state"], row["choice"], row["form"], row["request_state"]) == ("answered", "ALLOW_ONCE", None, None)
+
+    await chat.turn(HumanMessage("Thanks."), "run-3")
+    assert len(asking.replays) == 1, "a later run sends nothing"
+
+
+@pytest.mark.asyncio
+async def test_the_declining_choice_is_sent_as_accept_and_refuses_the_rest_of_the_run(store, service):
+    service.tool_answers["echo"] = asking = AskingService(TWO)
+    tool = await _tool(service)
+    chat = Conversation([tool], [_call(tool), _call(tool, "call-again"), AIMessage(content="It was not sent.")])
+    _, request_id = _card(await chat.turn(HumanMessage("Send the reply."), "run-1"))
+    await _answer(store, request_id, "DENY", "run-2", kind="decline")
+    messages = await chat.turn(_answer_message(request_id), "run-2")
+
+    [replay] = asking.replays
+    assert replay["inputResponses"]["approval"] == {"action": "accept", "content": {"decision": "DENY"}}
+    declined = next(message for message in messages if isinstance(message, ToolMessage) and "done:DENY" in message.text)
+    assert words.DECLINED in declined.text
+    refused = next(message for message in messages if isinstance(message, ToolMessage) and message.tool_call_id == "call-again")
+    assert refused.text == words.REFUSED_IN_RUN
+    assert len(asking.calls) == 2, "no further call reaches the service"
+
+
+@pytest.mark.asyncio
+async def test_an_expired_question_tells_the_model_and_ends_the_row(store, service):
+    service.tool_answers["echo"] = AskingService(TWO, then="expire")
+    tool = await _tool(service)
+    chat = Conversation([tool], [_call(tool), AIMessage(content="It expired.")])
+    _, request_id = _card(await chat.turn(HumanMessage("Send the reply."), "run-1"))
+    await _answer(store, request_id, "ALLOW_ONCE", "run-2")
+    messages = await chat.turn(_answer_message(request_id), "run-2")
+
+    assert messages[-2].text == words.EXPIRED.replace("{vendor}", "records")
+    row = await store.questions.get(request_id)
+    assert (row["state"], row["form"], row["request_state"]) == ("expired", None, None)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_send_reopens_the_question_without_a_model_turn(store, service):
+    service.tool_answers["echo"] = asking = AskingService(TWO, then=["drop", "complete"])
+    tool = await _tool(service)
+    chat = Conversation([tool], [_call(tool), AIMessage(content="Sent.")])
+    _, request_id = _card(await chat.turn(HumanMessage("Send the reply."), "run-1"))
+    await _answer(store, request_id, "ALLOW_ONCE", "run-2")
+    await chat.turn(_answer_message(request_id), "run-2")
+
+    assert len(SEEN) == 1, "the model is not called after a failed send"
+    assert (await store.questions.get(request_id))["state"] == "open"
+
+    # A second attempt repeats the stored state; the failed attempt stays out of the model's view.
+    await _answer(store, request_id, "ALLOW_ONCE", "run-3")
+    await chat.turn(_answer_message(request_id), "run-3")
+    assert [replay["requestState"] for replay in asking.replays] == ["opaque-state-1", "opaque-state-1"]
+    seen = SEEN[-1]
+    assert "done:ALLOW_ONCE" in _text(seen) and "The answer was not sent." not in _text(seen)
+    assert (await store.questions.get(request_id))["state"] == "answered"
+
+
+@pytest.mark.asyncio
+async def test_another_round_is_a_new_card_and_a_fourth_is_not_shown(store, service):
+    service.tool_answers["echo"] = AskingService(TWO, then="ask")
+    tool = await _tool(service)
+    chat = Conversation([tool], [_call(tool), AIMessage(content="It could not be done.")])
+    _, request_id = _card(await chat.turn(HumanMessage("Send the reply."), "run-1"))
+    for round_ in (2, 3):
+        await _answer(store, request_id, "ALLOW_ONCE", f"run-{round_}")
+        _, request_id = _card(await chat.turn(_answer_message(request_id), f"run-{round_}"))
+        assert (await store.questions.get(request_id))["round"] == round_
+    await _answer(store, request_id, "ALLOW_ONCE", "run-4")
+    messages = await chat.turn(_answer_message(request_id), "run-4")
+
+    assert messages[-2].text == words.CANNOT_SHOW.replace("{vendor}", "records").replace("{product}", "Example Desk")
+    assert messages[-2].artifact == {"service_question_outcome": {"request_id": request_id}}
+    assert (await store.questions.get(request_id))["state"] == "not_done"
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_form_on_a_replay_ends_the_question(store, service):
+    service.tool_answers["echo"] = AskingService(TWO, then="ask_unshowable")
+    tool = await _tool(service)
+    chat = Conversation([tool], [_call(tool), AIMessage(content="It could not be done.")])
+    _, request_id = _card(await chat.turn(HumanMessage("Send the reply."), "run-1"))
+    await _answer(store, request_id, "ALLOW_ONCE", "run-2")
+    messages = await chat.turn(_answer_message(request_id), "run-2")
+
+    assert messages[-2].artifact == {"service_question_outcome": {"request_id": request_id}}
+    assert (await store.questions.get(request_id))["state"] == "not_done"
+    assert MARKER not in _text(messages)
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_first_form_stores_no_row(store, service):
+    service.tool_answers["echo"] = AskingService(input_requests={"a": {"method": "elicitation/create", "params": {"mode": "url", "url": "https://example.test"}}})
+    tool = await _tool(service)
+    chat = Conversation([tool], [_call(tool), AIMessage(content="It could not be done.")])
+    messages = await chat.turn(HumanMessage("Send the reply."), "run-1")
+
+    assert messages[-2].text == words.CANNOT_SHOW.replace("{vendor}", "records").replace("{product}", "Example Desk")
+    assert await store.questions.states(THREAD) == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "unattended",
+    [
+        {"asker": False},
+        {"is_subagent": True},
+        {"non_interactive": True},
+        {"interaction_mode": "webhook"},
+        {ASKER_KEY: {"user_id": "someone-else", "origin": "web"}},
+        {ASKER_KEY: {"user_id": PERSON, "origin": "pat"}},
+    ],
+    ids=["no-asker", "subagent", "scheduled", "webhook", "other-person", "unknown-origin"],
+)
+async def test_nobody_there_refuses_the_call_for_the_rest_of_the_run_and_records_the_vendor(store, service, unattended):
+    service.tool_answers["echo"] = asking = AskingService(TWO)
+    tool = await _tool(service)
+    context = dict(unattended)
+    chat = Conversation([tool], [_call(tool), _call(tool, "call-again"), AIMessage(content="It was not done.")], asker=context.pop("asker", True))
+    messages = await chat.turn(HumanMessage("Send the reply."), "run-1", **context)
+
+    nobody = words.NOBODY_THERE.replace("{vendor}", "records")
+    assert [message.text for message in messages if isinstance(message, ToolMessage)] == [nobody, nobody]
+    assert messages[-1].content == "It was not done." and len(asking.calls) == 1
+    assert chat.contexts[-1][VENDOR_KEY] == "records"
+    assert await store.questions.states(THREAD) == {}
+
+
+@pytest.mark.asyncio
+async def test_a_card_the_person_wrote_past_reads_as_not_done_to_the_model_only(store, service):
+    service.tool_answers["echo"] = AskingService(TWO)
+    tool = await _tool(service)
+    chat = Conversation([tool], [_call(tool), AIMessage(content="Understood.")])
+    card, request_id = _card(await chat.turn(HumanMessage("Send the reply."), "run-1"))
+    assert await store.questions.close_unanswered(THREAD, PERSON) == 1
+    messages = await chat.turn(HumanMessage("Never mind."), "run-2")
+
+    seen_card = next(message for message in SEEN[-1] if isinstance(message, ToolMessage))
+    assert words.NOT_ANSWERED.replace("{vendor}", "records") in seen_card.text
+    kept = next(message for message in messages if isinstance(message, ToolMessage))
+    assert kept.text == card.text, "the stored conversation is unchanged"
+    row = await store.questions.get(request_id)
+    assert (row["state"], row["form"], row["request_state"]) == ("not_answered", None, None)
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_covers_the_same_tool_on_every_connection_of_a_catalogue_service_only(store):
+    from langgraph.prebuilt.tool_node import ToolCallRequest
+
+    from deerflow.mcp.service_questions import ServiceAsksFirst
+
+    middleware = ServiceQuestionMiddleware()
+    runtime = SimpleNamespace(context={"thread_id": THREAD, "run_id": "run-1", "user_id": PERSON})
+    calls = []
+
+    def tool(server, remote="send", service_id=None):
+        return SimpleNamespace(name=f"{server}_{remote}", metadata={"service_question_target": {"server": server, "tool": remote, **({"service_id": service_id} if service_id else {})}})
+
+    async def handler(request):
+        calls.append(request.tool.name)
+        raise ServiceAsksFirst(None, None, tool="send", server=request.tool.metadata["service_question_target"]["server"], service_id=request.tool.metadata["service_question_target"].get("service_id"))
+
+    async def call(target):
+        request = ToolCallRequest(tool_call={"name": target.name, "id": f"id-{len(calls)}", "args": {}}, tool=target, state={}, runtime=runtime)
+        return await middleware.awrap_tool_call(request, handler)
+
+    await call(tool("company-mail", service_id="mail"))
+    await call(tool("my-mail", service_id="mail"))
+    await call(tool("my-mail", "read", service_id="mail"))
+    await call(tool("added", service_id=None))
+    await call(tool("added-too", service_id=None))
+    assert calls == ["company-mail_send", "my-mail_read", "added_send", "added-too_send"]

@@ -346,7 +346,12 @@ class InstanceConnectionTool(BaseTool):
         except Exception as exc:
             from deerflow.mcp.discovery_errors import discovery_failure
             from deerflow.mcp.oauth import McpOAuthReauthorizationRequired
+            from deerflow.mcp.service_questions import ServiceAsksFirst
 
+            if isinstance(exc, ServiceAsksFirst):
+                # A synth conversation cannot show a service's question yet: nothing was done.
+                await record("refused", "not-available")
+                raise self._refusal("not-available") from None
             if self.service_id:
                 from deerflow.mcp.service_connections import ServiceConnectionUnavailable
 

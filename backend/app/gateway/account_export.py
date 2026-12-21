@@ -28,6 +28,8 @@ The archive::
     telegram.json                         the person's Telegram settings, their bots without
                                           tokens, and their acts without bodies; a synth is
                                           named only while the person has access to it
+    service-questions.json                questions connected services asked the person, and
+                                          the answers; written only when there are any
 
 It holds no credential: no token, provider key or connection secret is in any
 of these, and nothing an administrator configured for the whole company. The
@@ -165,6 +167,16 @@ async def preferences_export_document(user_id: str) -> dict[str, Any] | None:
         return None
     stored = await UserPreferencesRepository(sessions).get(user_id)
     return {key: stored[key] for key in PREFERENCE_FIELDS if key in stored}
+
+
+async def service_questions_export_document(user_id: str) -> list[dict[str, Any]] | None:
+    """The questions connected services asked the person, without the services' opaque state; ``None`` without any."""
+    from deerflow.persistence.engine import get_session_factory
+    from deerflow.persistence.service_questions import ServiceQuestionRepository
+
+    sessions = get_session_factory()
+    rows = await ServiceQuestionRepository(sessions).for_requester(user_id) if sessions is not None else []
+    return [{key: value.isoformat() if hasattr(value, "isoformat") else value for key, value in row.items()} for row in rows] or None
 
 
 async def telegram_export_document(user_id: str) -> dict[str, Any] | None:
@@ -669,6 +681,8 @@ def _readme(manifest: dict[str, Any], *, own_files: int, own_bytes: int, has: di
     )
     lines.append("- `preferences.json`: your saved preferences and onboarding choices." if has["preferences"] else "- There is no `preferences.json`: preferences are not kept on this deployment.")
     lines.append("- `telegram.json`: your Telegram settings, your bots and what you did from them. It holds no bot token." if has["telegram"] else "- There is no `telegram.json`: you have not used Telegram here.")
+    if has.get("questions"):
+        lines.append("- `service-questions.json`: the questions connected services asked you in conversations, and your answers.")
     lines += ["", "This is a readable export, not an automatic restore format. Work changed during preparation may reflect different moments; skipped files are listed below."]
     lines += ["", "## Conversations", ""]
     if not manifest["conversations"]:
@@ -1316,6 +1330,9 @@ class AccountExportService:
                     act["instance_id"] for act in telegram["acts"] if act.get("instance_id")
                 )
                 written.append(await self._off_loop(job, parts.add_bytes, "telegram.json", _json(telegram)))
+            questions = await service_questions_export_document(user_id)
+            if questions is not None:
+                written.append(await self._off_loop(job, parts.add_bytes, "service-questions.json", _json(questions)))
             memory = await self._memory(user_id, None, skipped)
             if memory is not None:
                 written.append(await self._off_loop(job, parts.add_bytes, "memory.json", _json(memory)))
@@ -1356,7 +1373,15 @@ class AccountExportService:
                 manifest,
                 own_files=own_files,
                 own_bytes=own_bytes,
-                has={"memory": memory is not None, "schedules": schedules is not None, "agents": agents is not None, "projects": projects is not None, "preferences": preferences is not None, "telegram": telegram is not None},
+                has={
+                    "memory": memory is not None,
+                    "schedules": schedules is not None,
+                    "agents": agents is not None,
+                    "projects": projects is not None,
+                    "preferences": preferences is not None,
+                    "telegram": telegram is not None,
+                    "questions": questions is not None,
+                },
             )
             written.append(await self._off_loop(job, parts.add_bytes, README_NAME, readme))
             manifest["totals"] = {"conversations": len(conversations), "files": len(written), "bytes": sum(item["size"] for item in written), "skipped": len(skipped)}

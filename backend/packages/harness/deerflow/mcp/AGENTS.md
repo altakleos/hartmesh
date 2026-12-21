@@ -138,6 +138,18 @@ the pack's `admin` sentence. Coverage: `test_mcp_remote_meta.py`,
 `test_service_left_out_lines.py`, `test_service_block.py`,
 `test_service_pack_answer_fields.py`.
 
+## A service's question (form elicitation)
+
+Remote list and call requests put `{"elicitation": {"form": {}}}` under
+`params._meta["io.modelcontextprotocol/clientCapabilities"]` (stdio and
+durable tasks do not). An `input_required` answer raises `ServiceAsksFirst`
+(`service_questions.py`); its `str`/`repr` hold no service text or state, and
+`read_form` accepts one single-choice string field only. Inside
+`ToolErrorHandlingMiddleware`, `ServiceQuestionMiddleware` stores the question
+for a Gateway-stamped requester, or refuses the tool for the run;
+`app/gateway/routers/service_questions.py` admits the reply. Their module
+docstrings hold the rules. Coverage: `tests/test_service_question_*.py`.
+
 ## Catalogue service connections
 
 The installed service pack pins addresses, scopes, connection kinds and tool limits.

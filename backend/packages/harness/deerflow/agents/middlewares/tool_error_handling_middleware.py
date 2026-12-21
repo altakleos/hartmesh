@@ -666,6 +666,11 @@ def _build_runtime_middlewares(
             skill_storage=skill_storage,
         )
     )
+    # Inside the error handler, so a service's question reaches it as itself
+    # and becomes a card or a refusal, never a tool error.
+    from deerflow.agents.middlewares.service_question_middleware import ServiceQuestionMiddleware
+
+    tail.append(ServiceQuestionMiddleware())
     # Artifact capture is a `before_model` hook that reads state messages, so
     # its position in the tool-execution wrap chain is functionally irrelevant:
     # it always sees the normalized results stored in state, and error results
