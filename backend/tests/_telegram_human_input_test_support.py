@@ -32,8 +32,11 @@ def record():
 def source_basis(original=None, *, payload=None, pages=()):
     original = original or record()
     payload = request() if payload is None else payload
-    ai = AIMessage("", id="actual-ai", tool_calls=[{"id": "call", "name": "ask_clarification", "args": {"question": "Which option?"}}])
-    tool = ToolMessage("Which option?", id="clarification:call", tool_call_id="call", name="ask_clarification", artifact={"human_input": payload})
+    service = payload.get("source") == "service_question"
+    name = "records_submit" if service else "ask_clarification"
+    identity = "service-question:" + payload["request_id"] if service else "clarification:call"
+    ai = AIMessage("", id="actual-ai", tool_calls=[{"id": "call", "name": name, "args": {"question": "Which option?"}}])
+    tool = ToolMessage("Which option?", id=identity, tool_call_id="call", name=name, artifact={"human_input": payload})
     receipt = {"version": 1, "kind": "unavailable", "owner_user_id": original.scope.owner_user_id, "thread_id": original.scope.thread_id, "run_id": original.run_id, "input_message_id": "actual-human", "reason": "human_input_required"}
     document = inventory_document(owner_user_id=receipt["owner_user_id"], thread_id=receipt["thread_id"], run_id=receipt["run_id"], input_message_id=receipt["input_message_id"], output_receipt_sha256=output_receipt_digest(receipt))
     document["items"] = [{"kind": "structured", "carrier": "message_artifact", "value_sha256": presentation_fragment_digest(tool.artifact), "witness": {"kind": "root_snapshot", "root_epoch": ROOT_EPOCH, "message_id": tool.id}}]

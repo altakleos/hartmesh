@@ -69,6 +69,7 @@ import {
   getRunTurnResultsByGroupIndex,
 } from "@/core/messages/run-duration";
 import type { SentTurn } from "@/core/messages/sent-turn";
+import { readServiceQuestionCard } from "@/core/messages/service-question";
 import { runningToolStepHeading } from "@/core/messages/tool-step";
 import {
   buildTokenDebugSteps,
@@ -151,6 +152,7 @@ import {
   sentGroupIndex,
   type SentScrollControl,
 } from "./sent-message-scroll";
+import { ServiceQuestionCard } from "./service-question-card";
 import { MessageListSkeleton } from "./skeleton";
 import { SubtaskCard } from "./subtask-card";
 import {
@@ -1761,6 +1763,21 @@ export function MessageList({
                         synth={synth}
                         threadId={threadId}
                         confirm={givesAssignments}
+                      />,
+                    )
+                  : null;
+              } else if (group.type === "assistant:service-question") {
+                const message = group.messages[0];
+                const card = message ? readServiceQuestionCard(message) : null;
+                return card
+                  ? withRunDuration(
+                      group,
+                      groupIndex,
+                      <ServiceQuestionCard
+                        threadId={threadId}
+                        card={card}
+                        busy={thread.isLoading}
+                        onAnswer={onSubmitHumanInput}
                       />,
                     )
                   : null;

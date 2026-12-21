@@ -209,7 +209,22 @@ def validate_request_basis(record, basis):
             _refuse()
         if request.get("source") == "ask_clarification" and (tool["name"] != "ask_clarification" or tool.get("id") != request.get("request_id")):
             _refuse()
-        if basis["version"] == 2 and request.get("source") not in {"ask_clarification", "sandbox_network"}:
+        if request.get("source") == "service_question":
+            if (
+                type(request.get("version")) is not int
+                or request["version"] != 1
+                or not _text(request.get("request_id"))
+                or tool.get("id") != "service-question:" + request["request_id"]
+                or request.get("requester_id") != scope.owner_user_id
+                or not _text(request.get("vendor"))
+                or request.get("scope") not in ("address", "company", "personal")
+                or request.get("service_id") is not None
+                and not _text(request["service_id"])
+                or type(request.get("round")) is not int
+                or not 1 <= request["round"] <= 3
+            ):
+                _refuse()
+        elif basis["version"] == 2 and request.get("source") not in {"ask_clarification", "sandbox_network"}:
             _refuse()
         witness = structured.witness
         if basis["version"] == 2 and witness.kind not in {"root_snapshot", "message_event"}:

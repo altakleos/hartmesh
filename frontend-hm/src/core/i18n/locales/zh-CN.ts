@@ -2058,6 +2058,8 @@ export function createZhCN(product: string): Translations {
           subagent_limit_capped:
             "任务需要的协作者超过可用数量。请将其拆成较小的任务后重试。",
           time_limit: "任务超过了运行时限。请尝试更短的任务。",
+          service_asked_nobody:
+            "{vendor} 要求由人来批准此操作，但当时无人回答，因此未执行。",
         },
       },
       editor: {

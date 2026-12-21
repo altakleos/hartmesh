@@ -529,6 +529,8 @@ TEXTS: dict[str, str] = {
     "label.open_telegram": "打开 Telegram 设置",
     "label.open_scheduled": "打开定时任务",
     "label.open_product": "打开 {product}",
+    "label.open_in_product": "在 {product} 中打开",
+    "service.approval": "{vendor} 要求你先批准此操作。Telegram 无法显示 {vendor} 的问题，请在 {product} 的对话中回答。",
     "label.open_files": "打开文件",
     "label.form_field": "{label}",
     "label.choice": "{label}",

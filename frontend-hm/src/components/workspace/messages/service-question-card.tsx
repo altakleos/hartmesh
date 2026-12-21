@@ -1,0 +1,287 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import { Loader2Icon } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import { ServiceTile } from "@/components/workspace/connections/parts";
+import { InstanceApiError } from "@/core/agent-instances/api";
+import { useAuth } from "@/core/auth/AuthProvider";
+import { loadServiceQuestion } from "@/core/connections/api";
+import { useConnectionCopy, useConnections } from "@/core/connections/hooks";
+import type {
+  HumanInputRequest,
+  HumanInputResponse,
+} from "@/core/messages/human-input";
+import {
+  arrangeChoices,
+  serviceQuestionAnswer,
+  type ServiceChoice,
+  type ServiceQuestionCard as Card,
+  type ServiceQuestionView,
+} from "@/core/messages/service-question";
+
+import type { HumanInputSubmitResult } from "./human-input-card";
+import { ServiceMarkdown } from "./service-markdown";
+
+const CLOSED = new Set<ServiceQuestionView["state"]>([
+  "answered",
+  "expired",
+  "not_done",
+  "not_answered",
+]);
+
+/**
+ * A tool message identifies the question. The Gateway decides who can
+ * read it and whether an answer is still needed.
+ */
+export function ServiceQuestionCard({
+  threadId,
+  card,
+  busy,
+  onAnswer,
+}: {
+  threadId: string;
+  card: Card;
+  /** A run is going in the conversation; the route is read again after it. */
+  busy: boolean;
+  onAnswer?: (
+    request: HumanInputRequest,
+    response: HumanInputResponse,
+  ) => HumanInputSubmitResult | Promise<HumanInputSubmitResult>;
+}) {
+  const { user } = useAuth();
+  const { copy, fmt } = useConnectionCopy();
+  const titleId = useId();
+  const moreId = useId();
+  const question = useQuery({
+    queryKey: [
+      "service-question",
+      user?.id,
+      user?.system_role,
+      threadId,
+      card.request_id,
+    ],
+    enabled: !!user,
+    queryFn: ({ signal }) =>
+      loadServiceQuestion(threadId, card.request_id, signal),
+    retry: false,
+    refetchOnWindowFocus: false,
+    // An answer on its way is read again until its run has settled it.
+    refetchInterval: (query) =>
+      query.state.data?.state === "sending" ? 2000 : false,
+  });
+  const row = useConnections().data?.services.find(
+    (service) => service.service_id === card.service_id,
+  );
+  const [pressed, setPressed] = useState<string | null>(null);
+  const [awaiting, setAwaiting] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const lastChoice = useRef<HTMLButtonElement | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  const { refetch } = question;
+  const wasBusy = useRef(busy);
+  useEffect(() => {
+    if (wasBusy.current && !busy) void refetch();
+    wasBusy.current = busy;
+  }, [busy, refetch]);
+
+  const view = question.data;
+  // The answering run ended and the question is open again: nothing was sent.
+  useEffect(() => {
+    if (awaiting && !busy && !question.isFetching && view?.state === "open") {
+      setAwaiting(false);
+      setPressed(null);
+      setFailed(true);
+    }
+  }, [awaiting, busy, question.isFetching, view?.state]);
+
+  // Disabling a focused button can drop keyboard focus. Do not take it
+  // back if the reader has already moved elsewhere while waiting.
+  useEffect(() => {
+    const button = lastChoice.current;
+    if (!button || busy) return;
+    const ended = view && CLOSED.has(view.state);
+    if (!ended && (!failed || button.disabled)) return;
+    lastChoice.current = null;
+    if (document.activeElement === document.body) {
+      (ended ? heading.current : button)?.focus({ preventScroll: true });
+    }
+  }, [failed, busy, view]);
+
+  // If refreshing fails offline, keep the question in place. A refusal
+  // from the Gateway to show it always takes precedence over cached data.
+  if (
+    !view?.request_id ||
+    (question.error instanceof InstanceApiError && question.error.status < 500)
+  )
+    return null;
+  const vendor = view.vendor;
+  const service = row?.name ?? vendor;
+  const closed = CLOSED.has(view.state);
+  const choices = view.choices ?? [];
+  if (!closed && view.state !== "open" && view.state !== "sending") {
+    return null;
+  }
+
+  async function answer(choice: ServiceChoice, button: HTMLButtonElement) {
+    if (!onAnswer) return;
+    lastChoice.current = document.activeElement === button ? button : null;
+    setPressed(choice.value);
+    setFailed(false);
+    const { request, response } = serviceQuestionAnswer(card, choice);
+    let sent: HumanInputSubmitResult = false;
+    try {
+      sent = await onAnswer(request, response);
+    } catch {
+      sent = false;
+    }
+    if (sent === false) {
+      // A refused answer leaves nothing behind: say so, and read the question
+      // again, which may have closed meanwhile.
+      setPressed(null);
+      setFailed(true);
+      void refetch();
+      return;
+    }
+    await refetch();
+    setAwaiting(true);
+  }
+
+  const sending = view.state === "sending" || pressed !== null;
+  const disabled = busy || !onAnswer || sending;
+  const choiceButton = (choice: ServiceChoice) => (
+    <Button
+      key={choice.value}
+      type="button"
+      variant={choice.kind === "once" ? "default" : "outline"}
+      disabled={disabled}
+      className="h-auto max-w-full justify-start px-3 py-2 text-left whitespace-normal"
+      onClick={(event) => void answer(choice, event.currentTarget)}
+    >
+      {pressed === choice.value ? (
+        <>
+          <Loader2Icon aria-hidden="true" className="size-4 animate-spin" />
+          <span className="min-w-0">{copy.question.sending}</span>
+        </>
+      ) : (
+        <span className="min-w-0 wrap-break-word">{choice.label}</span>
+      )}
+    </Button>
+  );
+
+  let body;
+  if (closed) {
+    body = (
+      <p className="text-sm" aria-live="polite">
+        {outcomeLine(view, copy, fmt)}
+      </p>
+    );
+  } else {
+    const { front, more } = arrangeChoices(choices);
+    const company =
+      view.scope !== "company"
+        ? null
+        : view.administrator
+          ? choices.some((choice) => choice.kind === "always")
+            ? copy.question.companyAdmin
+            : null
+          : (view.withheld ?? 0) > 0
+            ? copy.question.companyMember
+            : null;
+    body = (
+      <>
+        <p className="text-muted-foreground text-sm">
+          {fmt(copy.question.attribution, { vendor })}
+        </p>
+        {view.title ? (
+          <p className="text-sm font-semibold">{view.title}</p>
+        ) : null}
+        {view.message ? (
+          <div className="bg-muted rounded-md p-3 text-sm">
+            <ServiceMarkdown text={view.message} />
+          </div>
+        ) : null}
+        {company ? (
+          <p className="text-muted-foreground text-sm">
+            {fmt(company, { vendor, service })}
+          </p>
+        ) : null}
+        {failed ? (
+          <p className="text-destructive text-sm" role="alert">
+            {copy.actionFailed}
+          </p>
+        ) : null}
+        <div className="flex flex-wrap gap-2">{front.map(choiceButton)}</div>
+        {more.length > 0 ? (
+          <>
+            <Button
+              type="button"
+              variant="link"
+              className="h-auto max-w-full px-0 whitespace-normal underline"
+              aria-expanded={moreOpen}
+              aria-controls={moreId}
+              disabled={sending}
+              onClick={() => setMoreOpen((open) => !open)}
+            >
+              {copy.question.more}
+            </Button>
+            <div
+              id={moreId}
+              hidden={!moreOpen}
+              className="flex flex-wrap gap-2"
+            >
+              {more.map(choiceButton)}
+            </div>
+          </>
+        ) : null}
+      </>
+    );
+  }
+
+  return (
+    <section
+      data-theme-part="card"
+      data-service-question={view.state}
+      aria-labelledby={titleId}
+      className="border-border bg-card text-card-foreground space-y-2 rounded-lg border p-3 [overflow-wrap:anywhere] shadow-xs"
+    >
+      <h2
+        ref={heading}
+        tabIndex={-1}
+        id={titleId}
+        className="flex items-center gap-2 text-sm leading-5 font-semibold"
+      >
+        <ServiceTile name={service} picture={row?.picture} glyph={row?.glyph} />
+        <span className="min-w-0">{fmt(copy.question.title, { vendor })}</span>
+      </h2>
+      {body}
+    </section>
+  );
+}
+
+function outcomeLine(
+  view: ServiceQuestionView,
+  copy: ReturnType<typeof useConnectionCopy>["copy"],
+  fmt: ReturnType<typeof useConnectionCopy>["fmt"],
+) {
+  const words = copy.question;
+  const vendor = view.vendor;
+  if (view.state === "expired") return fmt(words.expired, { vendor });
+  if (view.state === "not_answered") return words.declined;
+  if (view.state !== "answered" || !view.outcome) return copy.actionFailed;
+  const choice = view.outcome.label;
+  switch (view.outcome.kind) {
+    case "once":
+      return words.allowedOnce;
+    case "always":
+      return fmt(words.allowedAlways, { vendor, choice });
+    case "decline":
+      return words.declined;
+    default:
+      return fmt(words.chose, { choice });
+  }
+}

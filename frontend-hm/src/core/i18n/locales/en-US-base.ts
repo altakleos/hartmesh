@@ -2257,6 +2257,8 @@ export function createEnUS(product: string): Translations {
           subagent_limit_capped:
             "The task needed more helpers than it can use. Split it into smaller tasks and try again.",
           time_limit: "The task exceeded its time limit. Try a shorter task.",
+          service_asked_nobody:
+            "{vendor} asks a person to approve this, and nobody was there to answer, so it was not done.",
         },
       },
       editor: {
