@@ -295,7 +295,7 @@ async def test_a_try_again_waiting_when_stop_arrives_keeps_its_own_answer(db, mo
         ("other", "error.generic", {}),
     ],
 )
-async def test_a_failed_run_is_told_its_own_sentence_and_keeps_try_again(db, monkeypatch, administrator, ending, key, values):
+async def test_failed_turn_message_and_retry_availability(db, monkeypatch, administrator, ending, key, values):
     """A model failure reads as it does on the web; anything else keeps the general sentence."""
     from dataclasses import replace
 
@@ -326,7 +326,10 @@ async def test_a_failed_run_is_told_its_own_sentence_and_keeps_try_again(db, mon
             # An administrator reads the same sentence for now.
             told = render(key, "en-US", **values)
             assert told == sentence("rejected_request" if ending == "rejected_request" else "did_not_answer", values.get("model"))
-        assert retry is not None, "Try again stays"
+        if ending == "rejected_request":
+            assert retry is None
+        else:
+            assert retry is not None, "Try again stays"
     finally:
         await turns.stop()
         await e.channel.stop()
