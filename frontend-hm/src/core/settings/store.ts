@@ -172,13 +172,29 @@ export function reconcileThreadEffort(
     rememberThreadEffortChoice(threadId, undefined);
 }
 
-export const updateLocalSettings: LocalSettingsSetter = (key, value) => {
+function updateSettings<K extends keyof LocalSettings>(
+  key: K,
+  value: Partial<LocalSettings[K]>,
+  threadId?: string,
+) {
   ensureBaseSettingsLoaded();
   ensureStorageListenerRegistered();
 
+  const savePick =
+    key === "context" &&
+    Object.prototype.hasOwnProperty.call(value, "model_name");
   baseSettings = mergeSettingsSection(baseSettings, key, value);
-  saveLocalSettings(baseSettings);
+  saveLocalSettings(baseSettings, { savePick });
+  if (savePick && threadId !== undefined) {
+    const name = baseSettings.context.model_name;
+    threadModelNames.set(threadId, name);
+    saveThreadModelName(threadId, name);
+  }
   emitChange();
+}
+
+export const updateLocalSettings: LocalSettingsSetter = (key, value) => {
+  updateSettings(key, value);
 };
 
 function legacyThreadModelKeys(): string[] {
@@ -207,7 +223,7 @@ export function adoptLegacyPicks(skip: string | undefined) {
     baseSettings = mergeSettingsSection(baseSettings, "context", {
       model_name: global,
     });
-    saveLocalSettings(baseSettings);
+    saveLocalSettings(baseSettings, { savePick: true });
   }
   for (const key of legacyThreadModelKeys()) {
     const name = safeLocalStorage.getItem(key);
@@ -224,22 +240,5 @@ export function updateThreadSettings<K extends keyof LocalSettings>(
   key: K,
   value: Partial<LocalSettings[K]>,
 ) {
-  ensureBaseSettingsLoaded();
-  ensureStorageListenerRegistered();
-
-  const nextBaseSettings = mergeSettingsSection(baseSettings, key, value);
-  baseSettings = nextBaseSettings;
-  saveLocalSettings(baseSettings);
-
-  if (
-    key === "context" &&
-    Object.prototype.hasOwnProperty.call(value, "model_name")
-  ) {
-    const contextValue = value as Partial<LocalSettings["context"]>;
-    const threadModelName = contextValue.model_name;
-    threadModelNames.set(threadId, threadModelName);
-    saveThreadModelName(threadId, threadModelName);
-  }
-
-  emitChange();
+  updateSettings(key, value, threadId);
 }

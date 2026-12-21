@@ -418,6 +418,27 @@ When adapting the model factory, run worker or journal, check these paths.
   administrator view and when an outage is resolved. Keep restricted
   metadata out of member responses.
 
+### Reply history and delivery
+
+Preserve the link between an answer and its original message ID when adapting
+the journal or worker. A branch copies that link into its initial history.
+Regeneration can hide that history, so check visibility before suppressing
+a repeated explanation. Run `test_answer_captions.py` and
+`test_continue_shared_conversation.py` after changing either path.
+
+Keep `serialize_for_stream` on both the worker's values path and
+`_serialize_preview_chunk`. Filter events before publishing them so replay
+gets the same result as a live reader. Model metadata can also appear
+in stored responses. Apply the reader's projection to those
+responses without rewriting tool arguments. Retain the application failure
+marker in `person_view_of_messages` so clients can translate errors and
+offer a retry. Check `test_model_response_views.py` and
+`test_resend_chat_input.py`.
+
+When changing channel delivery, look up the answer by run ID. Verify that
+an overlapping run cannot supply the label for an earlier message with
+`test_channel_answer_line.py`.
+
 ## Integration order and regression cases
 
 - **Row 1 and early ports.** A person can connect two workspaces and unlink

@@ -631,7 +631,7 @@ def test_pat_runs_policy_admits_exactly_the_mounted_routes():
         ("POST", "/api/threads/t1/runs/summary"),
         ("GET", "/api/threads/t1/runs/r1/transfer"),
     ]:
-        assert not is_pat_allowed_route(method, path), f"{method} {path} is not implemented and must stay denied"
+        assert not is_pat_allowed_route(method, path), f"{method} {path} must stay PAT-denied"
 
 
 def test_pat_projects_policy_admits_exactly_the_mounted_routes():

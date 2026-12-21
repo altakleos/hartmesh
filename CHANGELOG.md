@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Models
 
+- Chat remembers the model you choose. Changing a different preference in an older tab leaves your newer model choice intact.
+- When another model handles a reply, the conversation identifies it. Shared copies, downloads and messaging apps keep that explanation. You can retry a failed message without losing a draft.
+- Personal reports group usage by configured model. Live replies omit details about the underlying service.
 - Administrators can turn models on or off, select a default and inspect recent use. The model list marks the default and flags temporary outages. A chat can keep its saved preference while another available model handles the request.
 - A completed answer keeps its model and usage information, even if the catalogue changes. The operator command `cn models` reports availability and recent administrative changes.
 
