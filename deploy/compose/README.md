@@ -5827,7 +5827,14 @@ entry recognises. Each such line carries the HTTP status, the provider's code
 (add a sign for it to the entry) and since when. A note sets
 nothing aside, and the Gateway keeps sending messages through the key. While
 a setting's key has one, `cn models` exits with status 1. The note ends with
-the next reply through the key, a successful check, or a new value of the key.
+the next reply to a message through the key (a title, summary or memory call
+the key answers does not end it), a successful check, or a new value of the
+key; it leaves nothing in the states' history. A key gets at most one such
+probe every ten minutes, and a probe that sent nothing does not count.
+
+A message held for a due probe holds for the model it names, else its
+custom agent's own model, else the default, and for 90 seconds at most; the
+probe of a whole key may go through another model of that key.
 
 Once a quota is raised or credit added, run `cn models check SETTING`; this
 picks the same key `cn models reach` uses (a company key saved for the

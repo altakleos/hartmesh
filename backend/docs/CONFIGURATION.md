@@ -800,10 +800,14 @@ chosen and which one replied, by the names people know, why, and the id of
 the reply's message; entries, keys, model providers and addresses stay out of
 it. A subagent's stand-in is recorded in its parent run's events too, with the
 subagent's `task_id`. The run's `llm.error` events hold one failed call each.
-A failure through one of a model's keys while another of its keys is next in
-line, chosen model or stand-in, carries `administrators_only`, and the run's event list gives it
+A failure through one of a model's keys that moves the call on to another of its
+keys, chosen model or stand-in, carries `administrators_only`, and the run's event list gives it
 to administrators alone: a model answered through its next key shows a person
-nothing of the key before. Other failures are listed to everyone. The Gateway
+nothing of the key before. A failure that ends the message there, such as the
+chosen model's own rejection or a refusal no sign explains, is listed to everyone,
+as are other failures. A session other than an administrator's reads `error_type`
+as `model_failure`, never the client's class name, and an event stored by an
+earlier release with the error's own text reads `did_not_answer`. The Gateway
 log and the stored journal keep every failure.
 
 What a run finds lasts until it ends, and its subagents read it too. A key
@@ -870,15 +874,23 @@ or retry settings. Probes go out:
   `refuses, reason unknown`, holding the HTTP status, the provider's code and
   when it was first seen. Unlike a state, a note sets nothing aside:
   messages still go through the key and nothing takes its place. A reply
-  through the key, a "Check again" that succeeds, or a new value of the key
-  clears it. Use the status and code to add a sign to the entry;
+  to a message through the key, a "Check again" that succeeds, or a new value
+  of the key clears it; a title, summary or memory call that the key answers
+  does not. Writing or clearing a note adds nothing to the record of changes
+  a state keeps. A probe that sent nothing (it could not be built, or its
+  sender failed) does not count against the 10 minutes. Use the status and
+  code to add a sign to the entry;
 - when a message comes in after a state's pause is over: a single probe per
   key, no matter how many messages arrive. Success clears the state; the same
   failure doubles the pause; a different failure switches the state to that
   kind. When a used-up or refused key gets a probe with no reply, or one
   failing in a way no sign explains, that counts as the same failure. A message holds for this
   probe only when no model that could serve it is available; otherwise it
-  proceeds immediately. No messages, no probes;
+  proceeds immediately. The model it holds for is the one it names, else its
+  agent's own model, else the default. A probe of a key's state goes through
+  a model of the key that is not set aside on its own, so a message may hold
+  for a probe sent through another model of the same key. It holds 90 seconds
+  at most, then proceeds as if no probe had been due. No messages, no probes;
 - on demand, from an administrator's "Check again" (for one model, through
   each key its row has, or for a noted key) or an operator's
   `cn models check SETTING`. Success clears the state and the note; failure
