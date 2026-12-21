@@ -528,19 +528,32 @@ async def test_event_type_filter_entries_are_trimmed_before_reaching_the_store(r
 @pytest.mark.parametrize(
     "text, tool_calls",
     [
-        ("LLM request failed: is what the log says.\n\nIt means the key was refused; add a new key.", []),
+        ("The log says LLM request failed: check settings.\n\nIt means the key was refused.", []),
         ("LLM request failed: the log said so, so I will check the key.", [{"name": "read_file", "args": {"path": "log.txt"}}]),
     ],
     ids=["several-lines", "with-a-tool-call"],
 )
 def test_a_subagents_answer_that_quotes_the_failure_words_is_its_own(text, tool_calls):
-    """A step keeps no mark of a failed call. DeerFlow's failed call was the sole content of a message
-    with no tool calls, its error's text on one line; any other answer is the model's own."""
+    """Embedded quotes and steps that call tools are distinguishable from fallback output."""
     from deerflow.models.call_failures import person_view_of_run_events
 
     step = {"event_type": "subagent.step", "category": "subagent", "content": {"task_id": "call-1", "message_index": 0, "kind": "ai", "text": text, "truncated": False, "tool_calls": tool_calls}}
 
     assert person_view_of_run_events([step], None) == [step]
+
+
+@pytest.mark.parametrize("detail", ["diagnostic\nprivate detail", "private detail " + "a" * 8500], ids=["multiline", "clipped"])
+def test_legacy_failure_step_filters_the_entire_diagnostic_on_an_isolated_page(detail):
+    from deerflow.agents.middlewares.llm_error_handling_middleware import LLMErrorHandlingMiddleware
+    from deerflow.models.call_failures import UNANSWERED, person_view_of_run_events
+    from deerflow.subagents.step_events import subagent_run_event
+
+    handler = object.__new__(LLMErrorHandlingMiddleware)
+    message = handler._build_user_fallback_message(Exception(detail), "generic")
+    step = subagent_run_event({"type": "task_running", "task_id": "1", "message": message.model_dump(), "message_index": 0})
+    assert step["content"]["truncated"] is (len(detail) > 8192)
+    assert person_view_of_run_events([step], None)[0]["content"]["text"] == UNANSWERED
+    assert "private detail" in step["content"]["text"]
 
 
 @pytest.mark.anyio

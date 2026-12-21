@@ -33,7 +33,7 @@ CLASS = "ExampleCorpAuthenticationError"
 NEW_SENTENCE = "large did not accept this message. Change it and send it again."
 
 
-@pytest.mark.parametrize("field", [["string", "null"], {"kind": "number"}])
+@pytest.mark.parametrize("field", [["string", "null"], {"kind": "number"}, "task_failed"])
 def test_nested_tool_schema_is_returned_intact(field):
     message = AIMessage(content="", tool_calls=[{"id": "1", "name": "save_schema", "args": {"type": field, "error": "validation"}}])
     assert person_view_of_messages(message.model_dump()) == message.model_dump()

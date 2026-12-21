@@ -396,7 +396,7 @@ _UNCLASSIFIED_PREFIX = "LLM request failed:"
 _ERROR_OWN_FIELDS = frozenset({"error_detail", "error_type"})
 
 
-def person_view_of_messages(value: Any) -> Any:
+def person_view_of_messages(value: Any, *, custom_event: bool = False) -> Any:
     """*value* (a message, a page of them, a state, wherever in it) as a person reads it; the stored rows are unchanged.
 
     A message a failed call left (marked ``deerflow_error_fallback``) loses ``error_detail`` and
@@ -419,8 +419,8 @@ def person_view_of_messages(value: Any) -> Any:
         if isinstance(extra, dict) and value.get("type") == "tool" and extra.get(_SUBAGENT_ERROR) is not None:
             return {**value, **_person_view_of_task_result(extra)}
         kind = value.get("type")
-        if isinstance(kind, str) and kind in _TASK_EVENT_STATUS and value.get("error") is not None:
-            return {**value, "error": person_view_of_subagent_error(value["error"], _TASK_EVENT_STATUS[kind])}
+        if custom_event and isinstance(kind, str) and kind in _TASK_EVENT_STATUS and value.get("error") is not None:
+            value = {**value, "error": person_view_of_subagent_error(value["error"], _TASK_EVENT_STATUS[kind])}
         return {key: person_view_of_messages(item) for key, item in value.items()}
     extra = getattr(value, "additional_kwargs", None)
     if isinstance(extra, dict) and extra.get("deerflow_error_fallback") is True and hasattr(value, "model_copy"):
@@ -464,14 +464,14 @@ def _person_view_of_task_result(extra: dict) -> dict:
 def _unclassified_step(step: Any) -> bool:
     """Whether a subagent's step is the message DeerFlow's handler wrote for a failed call it could not classify.
 
-    A step keeps its message's text without the mark. That message was an answer with no tool calls
-    whose sole content was "LLM request failed: " and the error's text on one line; an answer that
-    quotes those words in any other shape is the model's own.
+    A stored step lacks the failure flag. The diagnostic can span lines or be
+    clipped. An exact leading quotation without tool calls is indistinguishable
+    from a real failure, even when only one step is fetched.
     """
-    if not isinstance(step, dict) or step.get("kind") != "ai" or step.get("tool_calls") or step.get("truncated"):
+    if not isinstance(step, dict) or step.get("kind") != "ai" or step.get("tool_calls"):
         return False
     text = step.get("text")
-    return isinstance(text, str) and text.startswith(_UNCLASSIFIED_PREFIX) and len(text) > len(_UNCLASSIFIED_PREFIX) and "\n" not in text
+    return isinstance(text, str) and text.startswith(_UNCLASSIFIED_PREFIX + " ")
 
 
 def without_unclassified_text(content: Any) -> Any:
