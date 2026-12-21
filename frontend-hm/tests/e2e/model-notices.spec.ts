@@ -90,6 +90,67 @@ async function mock(page: Page, admin = true) {
   });
   return { gateway, reads: () => reads };
 }
+test("retrying setup does not put another action under the pointer @phone", async ({
+  page,
+}, info) => {
+  const { gateway } = await mock(page);
+  gateway.keys = [];
+  const issue = {
+    ...notice("a", "provider_key_limit"),
+    nobody_can_reply: true,
+  };
+  gateway.read = read([row("item", { default: true })], {
+    notices: [issue],
+  });
+  let calls = 0;
+  await page.route("**/api/provider-keys/catalog", (route) =>
+    ++calls < 3
+      ? route.fulfill({ status: 503, json: {} })
+      : route.fulfill({ json: { providers: [] } }),
+  );
+  await page.goto("/workspace/chats/new?settings=aiModels");
+  const dialog = page.locator(".settings-navigation");
+  const retry = dialog.getByRole("button", { name: "Try again" });
+  await expect(retry).toBeVisible();
+  const large = await page.addStyleTag({
+    content: "html { font-size: 200% !important }",
+  });
+  expect(
+    await retry.evaluate((button) => {
+      const alert = button.closest('[role="alert"]');
+      return alert && alert.scrollWidth <= alert.clientWidth + 1;
+    }),
+  ).toBe(true);
+  await large.evaluate((node) => node.parentNode?.removeChild(node));
+  await retry.scrollIntoViewIfNeeded();
+  const point = await retry.evaluate((button) => {
+    const box = button.getBoundingClientRect();
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+  });
+  for (const attempt of [2, 3]) {
+    await expect(retry).toBeVisible();
+    expect(
+      await retry.evaluate(
+        (button, { x, y }) => button.contains(document.elementFromPoint(x, y)),
+        point,
+      ),
+    ).toBe(true);
+    if (info.project.use.hasTouch) await page.touchscreen.tap(point.x, point.y);
+    else await page.mouse.click(point.x, point.y);
+    await expect.poll(() => calls).toBe(attempt);
+  }
+  await expect(retry).toHaveCount(0);
+  await expect(
+    dialog.getByRole("button", { name: "Check again" }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(({ x, y }) => {
+      const hit = document.elementFromPoint(x, y);
+      return !!hit?.closest('[role="group"]') && !hit.closest("button,a");
+    }, point),
+  ).toBe(true);
+});
+
 for (const zh of [false, true]) {
   test(`notices fit long labels, ${zh ? "Chinese" : "English"} @phone`, async ({
     page,

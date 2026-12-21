@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import {
   act,
   cleanup,
@@ -349,6 +353,68 @@ it.each([
     else expect(screen.queryByRole("button", { name: "Add a key" })).toBeNull();
   },
 );
+it("releases notice controls after an unresponsive lookup and can retry", async () => {
+  state.keys = [];
+  state.notices = [
+    incident("provider_key_limit", { key: hosted, nobody_can_reply: true }),
+  ];
+  const deadline = new AbortController();
+  const timeout = rs
+    .spyOn(AbortSignal, "timeout")
+    .mockReturnValue(deadline.signal);
+  const stalled = new Promise<Response>((_, reject) => {
+    deadline.signal.addEventListener("abort", () =>
+      reject(new Error("Timed out")),
+    );
+  });
+  try {
+    state.intercept = { method: "GET", suffix: "/catalog", response: stalled };
+    mount();
+    await screen.findByText(/nobody here can get a reply/);
+    const lookup = env.request.mock.calls.find(([url]) =>
+      String(url).endsWith("/catalog"),
+    );
+    const signal = (lookup?.[1] as RequestInit).signal;
+    expect(timeout).toHaveBeenCalledWith(20_000);
+    expect(signal?.aborted).toBe(false);
+    deadline.abort();
+    expect(signal?.aborted).toBe(true);
+    await button("Check again");
+    expect(screen.getByText(enUS.aiModels.load.failed)).toBeTruthy();
+  } finally {
+    timeout.mockRestore();
+  }
+  const wasOnline = onlineManager.isOnline();
+  try {
+    onlineManager.setOnline(false);
+    state.intercept = {
+      method: "GET",
+      suffix: "/catalog",
+      response: Promise.resolve(new Response(null, { status: 503 })),
+    };
+    await press("Try again");
+    await waitFor(() => {
+      const reads = env.request.mock.calls.filter(([url]) =>
+        String(url).endsWith("/catalog"),
+      );
+      expect(reads).toHaveLength(2);
+    });
+    await button("Check again");
+  } finally {
+    onlineManager.setOnline(wasOnline);
+  }
+  state.intercept = null;
+  const retry = await button("Try again");
+  retry.focus();
+  fireEvent.click(retry);
+  await button("Add a key");
+  await button("Check again");
+  expect(document.activeElement?.textContent).toMatch(
+    /nobody here can get a reply/,
+  );
+  expect(document.activeElement?.closest('[role="group"]')).toBeTruthy();
+});
+
 it("waits for key choices before placing check next to the setup button", async () => {
   state.keys = [];
   state.notices = [
