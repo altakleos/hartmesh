@@ -12,6 +12,7 @@ from tavily.errors import TimeoutError as TavilyTimeout
 
 from deerflow.community.provider_credentials import resolve_api_key
 from deerflow.community.search_guard import SearchUnavailable, kind_for_status, request_timeout
+from deerflow.community.search_signs import inspect_sdk_error
 from deerflow.community.search_time_range import SearchTimeRange
 from deerflow.community.url_safety import safe_public_result_url, validate_hosted_fetch_url
 from deerflow.community.web_fetch_outcome import FetchRefusal, describe_refusal
@@ -76,6 +77,7 @@ def _watch_statuses(client: AsyncTavilyClient) -> list[int]:
 
         async def note(response: httpx.Response) -> None:
             statuses.append(response.status_code)
+            await inspect_sdk_error(response)
             if response.status_code == 200:
                 # The SDK fills omitted result lists before returning the reply.
                 await response.aread()

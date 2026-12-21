@@ -10,6 +10,7 @@ from langchain.tools import tool
 
 from deerflow.community.provider_credentials import resolve_api_key
 from deerflow.community.search_guard import SearchUnavailable, kind_for_status
+from deerflow.community.search_signs import inspect_sdk_error
 from deerflow.community.url_safety import safe_public_result_url, validate_delegated_backend_url, validate_hosted_fetch_url
 from deerflow.community.web_fetch_outcome import FetchRefusal, describe_refusal
 from deerflow.config import get_app_config
@@ -102,9 +103,10 @@ async def _refuse_error_status(response: httpx.Response) -> None:
     whose message holds the status and the company's whole reply, so the kinds of
     failure (a refused key, a used-up budget, a failing service) could only be told
     apart by reading that text. Raised here, the status is a number and the body
-    is never read.
+    is only examined when the selected search has a failure classifier.
     """
     if response.status_code not in (200, 201):
+        await inspect_sdk_error(response)
         raise SearchUnavailable(kind_for_status(response.status_code), response.status_code)
 
 

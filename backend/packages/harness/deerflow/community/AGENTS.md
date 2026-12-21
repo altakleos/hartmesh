@@ -41,6 +41,15 @@ make test-blocking-io
 
 ## The search guard (`search_guard.py`)
 
+For catalogue routing use `search_runtime.routed_search_tool`. Pass the original
+keyless entry and resolve the current selection at invocation. Each attempt
+uses its own task-local config and guard. Keep a single outer tool event.
+An empty answer is final. Only the adapter that answered determines whether
+to add a period warning. `search_signs` inspects errors before SDK conversion.
+Only the matched sign may identify a key failure. A log classification alone
+does not qualify. Skip observations while queued. Use `check_search` for a
+fixed, single-result web search without a fallback.
+
 The rule for how a search or fetch fails lives here, not in the provider.
 `get_available_tools` (`tools/tools.py`, after `_ensure_sync_invocable_tool`) wraps
 every configured tool named `web_search`, `image_search` or `web_fetch` in
