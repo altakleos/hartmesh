@@ -1,0 +1,572 @@
+"use client";
+
+import { useQueryClient } from "@tanstack/react-query";
+import { ChevronRightIcon } from "lucide-react";
+import { useLayoutEffect, useRef, useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { dateTimeText } from "@/core/agent-instances/dates";
+import { AIModelsRefusal } from "@/core/ai-models/api";
+import { useSlow } from "@/core/ai-models/hooks";
+import {
+  changeSearch,
+  searchCache,
+  type SearchChange,
+  type SearchOffer,
+  type SearchRow,
+  useWebSearch,
+} from "@/core/ai-models/web-search";
+import { useAuth } from "@/core/auth/AuthProvider";
+import { fill, valueIn } from "@/core/connections/presentation";
+import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
+import { cn } from "@/lib/utils";
+
+import { ActionDialog, ServiceTile } from "../../connections/parts";
+
+import { Notice } from "./notice";
+import { SearchNotice, useSearchCopy } from "./web-search-status";
+
+export type SearchPage =
+  | "search"
+  | "searchOffers"
+  | "searchAdd"
+  | "searchKey"
+  | "searchReplace";
+interface Props {
+  page: SearchPage;
+  open: (page: SearchPage) => void;
+  onTitle: (title: string) => void;
+}
+type Item = SearchOffer | SearchRow;
+const list = "bg-card divide-y rounded-xl border";
+const button = "h-auto max-w-full whitespace-normal [overflow-wrap:anywhere]";
+function Choice({
+  item,
+  label,
+  extra,
+  click,
+  disabled,
+}: {
+  item: Item;
+  label: string;
+  extra?: string;
+  click: () => void;
+  disabled: boolean;
+}) {
+  const warning = "state" in item && item.state !== "working";
+  return (
+    <li>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={click}
+        className="control-target flex w-full items-center gap-3 p-3 text-start"
+      >
+        <ServiceTile name={item.name} picture={item.picture} />
+        <span className="min-w-0 flex-1 text-sm font-semibold">
+          {label}
+          {extra && (
+            <span
+              className={cn(
+                "block text-xs font-normal",
+                warning ? "text-warn" : "text-muted-foreground",
+              )}
+            >
+              {extra}
+            </span>
+          )}
+        </span>
+        <ChevronRightIcon aria-hidden className="size-4 shrink-0" />
+      </button>
+    </li>
+  );
+}
+
+export function WebSearch(props: Props) {
+  const { user } = useAuth();
+  return user?.system_role === "admin" ? (
+    <Settings {...props} account={user.id} key={user.id} />
+  ) : null;
+}
+
+function Settings({
+  page,
+  open,
+  onTitle,
+  account,
+}: Props & { account: string }) {
+  const {
+    copy,
+    company,
+    words,
+    locale,
+    product,
+    provider,
+    providerName,
+    name,
+    source,
+    history,
+    title,
+    clock,
+  } = useSearchCopy();
+  const lifetime = useFileActionLifetime();
+  const query = useWebSearch();
+  const cache = useQueryClient();
+  const data = query.data;
+  const [selection, setSelection] = useState("");
+  const [asked, ask] = useState(false);
+  const [pending, start] = useState<SearchChange["action"] | null>(null);
+  const [failure, fail] = useState("");
+  const [message, say] = useState("");
+  const [checked, report] = useState("");
+  const remove = useRef<HTMLButtonElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const result = useRef<HTMLParagraphElement>(null);
+  const controller = useRef<AbortController | null>(null);
+  const readSlow = useSlow(query.isFetching, 3000);
+  const slow = useSlow(!!pending, 3000);
+  const busy = pending !== null;
+  const blocked = query.isError || query.isFetching;
+  const chosen = data?.rows.find(
+    (r) => r.id === selection && r.source === "company",
+  );
+  const offer = data?.offers.find((r) => r.id === selection);
+  const replacing = page === "searchReplace";
+  const entry = replacing ? chosen : offer;
+  const heading =
+    page === "searchKey" && chosen
+      ? fill(company.field, { name: chosen.name })
+      : replacing
+        ? company.replace
+        : page === "searchAdd" || page === "searchOffers"
+          ? copy.start
+          : words.lead.search;
+  const step = page === "searchAdd" ? 2 : page === "searchOffers" ? 1 : null;
+  useLayoutEffect(() => {
+    onTitle(heading);
+  }, [heading, onTitle]);
+  useLayoutEffect(() => {
+    start(null);
+    fail("");
+    report("");
+    ask(false);
+    if (page !== "search") say("");
+    return () => {
+      controller.current?.abort();
+      controller.current = null;
+    };
+  }, [page]);
+  useLayoutEffect(() => {
+    if (message && page === "search") result.current?.focus();
+  }, [message, page]);
+
+  function go(page: SearchPage, id = "") {
+    setSelection(id);
+    open(page);
+  }
+  async function submit(change: SearchChange, item: Item) {
+    if (!data || blocked || controller.current) return;
+    const visit = new AbortController();
+    controller.current = visit;
+    const active = AbortSignal.any([visit.signal, lifetime.signal]);
+    start(change.action);
+    fail("");
+    say("");
+    report("");
+    const deadline = AbortSignal.timeout(35_000);
+    const label = "source" in item ? name(item) : item.name;
+    try {
+      const next = await changeSearch(
+        change,
+        data.version,
+        AbortSignal.any([active, deadline]),
+      );
+      if (active.aborted) return;
+      cache.setQueryData(searchCache(account), next);
+      for (const key of ["ai-models-summary", "features"])
+        void cache.invalidateQueries({ queryKey: [key, account] });
+      if (change.action === "check") {
+        const state = next.rows.find((row) => row.id === change.id)?.state;
+        if (!state || state === "working")
+          say(fill(copy.again, { name: label }));
+        else {
+          const n = words.notices;
+          report(
+            fill(
+              state === "refused"
+                ? n.stillRefused
+                : state === "at_limit"
+                  ? n.stillLimit
+                  : state === "needs_replacing"
+                    ? n.stillBroken
+                    : n.stillSilent,
+              { time: clock(new Date()) },
+            ),
+          );
+        }
+      } else {
+        const text = {
+          add: copy.added,
+          replace: copy.replaced,
+          remove: company.removed,
+          choose: copy.selected,
+        };
+        say(fill(text[change.action], { name: label }));
+        if (page !== "search") {
+          ask(false);
+          go("search");
+        }
+      }
+    } catch (error) {
+      if (active.aborted) return;
+      const code = error instanceof AIModelsRefusal ? error.code : "";
+      const known = valueIn(
+        {
+          key_refused: copy.key_refused,
+          invalid_key: copy.invalid_key,
+          slow: copy.slow,
+          at_limit: copy.at_limit,
+          not_answering: copy.not_answering,
+          too_many: copy.too_many,
+          stale: copy.stale,
+        },
+        code,
+      );
+      const generic =
+        change.action === "check"
+          ? words.notices.failed
+          : error instanceof AIModelsRefusal
+            ? copy.failed
+            : words.acts.unanswered;
+      fail(fill(known ?? generic, { name: label }));
+      field.current?.focus();
+    } finally {
+      if (!active.aborted) {
+        controller.current = null;
+        start(null);
+      }
+    }
+  }
+  const feedback = failure ? (
+    <p className="text-bad text-sm" role="alert">
+      {failure}
+    </p>
+  ) : slow ? (
+    <p role="status">{words.acts.slow}</p>
+  ) : null;
+  const error = query.isError && (
+    <Notice title={words.load.searchFailed}>
+      <Button
+        type="button"
+        variant="outline"
+        disabled={query.isFetching}
+        onClick={() => void query.refetch()}
+      >
+        {words.load.retry}
+      </Button>
+    </Notice>
+  );
+  if (!data)
+    return (
+      error || (
+        <p role="status">{readSlow ? words.load.slow : words.load.search}</p>
+      )
+    );
+  const restricted = data.provider_keeps_keys || !!data.problem;
+  const own = data.rows.filter((r) => r.source === "company");
+  const offers = data.offers;
+  const canAdd = !restricted && offers.length > 0;
+  const add = () => go("searchOffers");
+  function group(items: SearchOffer[], label?: string) {
+    return (
+      items.length > 0 && (
+        <>
+          {label && <h3 className="font-semibold">{label}</h3>}
+          <ul className={list}>
+            {items.map((item) => (
+              <Choice
+                key={item.id}
+                item={item}
+                label={item.name}
+                click={() => go("searchAdd", item.id)}
+                disabled={blocked}
+              />
+            ))}
+          </ul>
+        </>
+      )
+    );
+  }
+  const home = page === "search";
+  const chosenSearch = data.rows.find((r) => r.id === data.chosen)!;
+  const replacement =
+    data.after_removal === "builtin" ? copy.native : data.after_removal;
+  const untested = offers.filter((o) => !o.verified);
+  const outdated = <p role="alert">{copy.stale}</p>;
+  const id = chosen?.id;
+  let screen;
+  if (home) {
+    const troubled = chosenSearch.state !== "working";
+    screen = (
+      <>
+        <p className="text-muted-foreground">{fill(copy.intro, { product })}</p>
+        <SearchNotice
+          data={data}
+          busy={busy || blocked}
+          check={(item) => void submit({ action: "check", id: item.id }, item)}
+          replace={() => go("searchReplace", chosenSearch.id)}
+          add={add}
+          feedback={
+            <>
+              {checked && <p role="status">{checked}</p>}
+              {troubled && feedback}
+            </>
+          }
+        />
+        <div role="radiogroup" aria-label={words.lead.search} className={list}>
+          {data.rows.map((row) => (
+            <label
+              key={row.id}
+              className="flex cursor-pointer items-center gap-2 px-2 py-2"
+            >
+              <input
+                type="radio"
+                name="search-choice"
+                checked={row.id === data.chosen}
+                aria-disabled={busy || blocked}
+                onChange={() =>
+                  void submit({ id: row.id, action: "choose" }, row)
+                }
+              />
+              <span className="min-w-0 flex-1 font-semibold">
+                {name(row)}
+                <span className="text-muted-foreground block text-xs font-normal">
+                  {source(row)}
+                </span>
+              </span>
+            </label>
+          ))}
+        </div>
+        {!troubled && feedback}
+        {data.by && data.at && (
+          <p className="text-muted-foreground text-xs">
+            {fill(copy.changed, {
+              by: data.by,
+              at: dateTimeText(data.at, locale),
+            })}
+          </p>
+        )}
+        {own.length > 0 && (
+          <>
+            <h3 className="font-semibold">{copy.keys}</h3>
+            <ul className={list}>
+              {own.map((row) => (
+                <Choice
+                  item={row}
+                  key={row.id}
+                  label={title(row)}
+                  extra={history(row, false, restricted)}
+                  disabled={busy || blocked}
+                  click={() => go("searchKey", row.id)}
+                />
+              ))}
+            </ul>
+          </>
+        )}
+        {restricted ? (
+          <p>
+            {fill(data.provider_keeps_keys ? company.managed : company.secret, {
+              name: providerName ?? company.unnamed,
+              provider,
+            })}
+          </p>
+        ) : (
+          canAdd && (
+            <Button variant="outline" disabled={busy || blocked} onClick={add}>
+              {copy.add}
+            </Button>
+          )
+        )}
+        {data.rows.length > 1 && (
+          <p className="text-muted-foreground text-xs">{copy.fallback}</p>
+        )}
+      </>
+    );
+  } else if (page === "searchOffers") {
+    screen = canAdd ? (
+      <>
+        <p>{company.choose}</p>
+        {group(
+          offers.filter((o) => o.verified),
+          untested.length ? fill(company.tested, { product }) : undefined,
+        )}
+        {group(untested, company.untested)}
+      </>
+    ) : (
+      outdated
+    );
+  } else if (page === "searchKey") {
+    screen =
+      chosen && id ? (
+        <>
+          <p>{history(chosen, true, restricted)}</p>
+          {!restricted && (
+            <Button
+              variant="outline"
+              className="w-full justify-between"
+              onClick={() => go("searchReplace", id)}
+              disabled={blocked}
+            >
+              {company.replace}
+              <ChevronRightIcon aria-hidden />
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            className="text-destructive w-full"
+            ref={remove}
+            disabled={blocked}
+            onClick={() => ask(true)}
+          >
+            {company.remove}
+          </Button>
+          <p className="text-muted-foreground text-xs">
+            {data.chosen === id
+              ? fill(copy.chosen, { name: chosen.name })
+              : copy.idle}
+          </p>
+          {asked && (
+            <ActionDialog
+              title={fill(company.removeTitle, { name: chosen.name })}
+              destructive
+              confirm={company.confirm}
+              busy={busy}
+              disabled={blocked}
+              returnFocus={remove}
+              onClose={() => {
+                ask(false);
+                fail("");
+              }}
+              onConfirm={() => void submit({ action: "remove", id }, chosen)}
+            >
+              <p>
+                {data.chosen === id
+                  ? fill(copy.back, { name: replacement })
+                  : copy.stays}
+              </p>
+              <p>{company.deleted}</p>
+              <p>{fill(copy.account, { name: chosen.name })}</p>
+              {feedback}
+            </ActionDialog>
+          )}
+        </>
+      ) : (
+        outdated
+      );
+  } else {
+    screen =
+      entry && !restricted ? (
+        <form
+          key={entry.id}
+          className="flex min-h-0 flex-1 flex-col gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const key = field.current?.value.trim();
+            if (!key) {
+              fail(copy.invalid_key);
+              field.current?.focus();
+              return;
+            }
+            void submit(
+              { action: replacing ? "replace" : "add", key, id: entry.id },
+              entry,
+            );
+          }}
+        >
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-1">
+            <label className="block font-semibold">
+              {fill(company.field, { name: entry.name })}
+              <Input
+                type="password"
+                className="mt-1"
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                ref={field}
+                placeholder={company.paste}
+                readOnly={busy}
+              />
+            </label>
+            {feedback}
+            <p className="text-muted-foreground text-xs">
+              {entry.found?.[locale === "zh-CN" ? "zh" : "en"]}{" "}
+              {entry.page && (
+                <a
+                  className="control-target text-primary inline-flex items-center underline"
+                  href={entry.page}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {company.open}
+                </a>
+              )}
+              <span className="block">{company.privacy}</span>
+            </p>
+            <div className="bg-accent flex gap-2 rounded-xl p-3">
+              <span
+                aria-hidden
+                className="bg-primary mt-1.5 size-2 shrink-0 rounded-full"
+              />
+              <div className="min-w-0">
+                <strong>{fill(copy.sent, { name: entry.name })}</strong>
+                <p>
+                  {fill(entry.web_fetch ? copy.pages : copy.query, {
+                    name: entry.name,
+                  })}
+                </p>
+              </div>
+            </div>
+            {!replacing && (
+              <p className="text-muted-foreground text-xs">{copy.works}</p>
+            )}
+          </div>
+          <div className="border-t pt-3">
+            <Button
+              type="submit"
+              className={cn(button, "w-full md:w-auto")}
+              aria-disabled={busy || blocked}
+            >
+              {busy ? company.checking : replacing ? copy.save : copy.check}
+            </Button>
+          </div>
+        </form>
+      ) : (
+        outdated
+      );
+  }
+  return (
+    <div
+      className={cn(
+        "text-sm [overflow-wrap:anywhere] [&_button]:h-auto [&_button]:max-w-full [&_button]:whitespace-normal",
+        replacing || page === "searchAdd"
+          ? "flex min-h-0 flex-1 flex-col gap-4"
+          : "space-y-4",
+      )}
+    >
+      {step && (
+        <p className="text-muted-foreground text-xs">
+          {fill(copy.step, { n: step })}
+        </p>
+      )}
+      {error}
+      {home && message && (
+        <p role="status" tabIndex={-1} ref={result}>
+          {message}
+        </p>
+      )}
+      {screen}
+    </div>
+  );
+}

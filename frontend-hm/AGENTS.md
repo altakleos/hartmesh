@@ -305,6 +305,8 @@ retain rows and drafts with Retry. Only allow edits after a successful read.
 Keep the ten-second timeout and account, component and generation checks.
 History is optional. Saving and removing search credentials leave the model
 cache alone. Keep company key mutations and their model refreshes separate.
+The standalone search chooser reads versioned snapshots. Keep input out of
+query caches and load its dictionary inside the model settings module.
 
 Remove and Undo pass the displayed file's `publication_id` to DELETE as
 `expected_publication_id`; a 409 requires refreshing and choosing the current
