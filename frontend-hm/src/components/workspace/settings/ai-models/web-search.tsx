@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronRightIcon } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,7 +36,8 @@ export type SearchPage =
 interface Props {
   page: SearchPage;
   open: (page: SearchPage) => void;
-  onTitle: (title: string) => void;
+  onTitle?: (title: string) => void;
+  onPosition?: (text: string) => void;
 }
 type Item = SearchOffer | SearchRow;
 const list = "bg-card divide-y rounded-xl border";
@@ -61,7 +62,7 @@ function Choice({
         type="button"
         disabled={disabled}
         onClick={click}
-        className="control-target flex w-full items-center gap-3 p-3 text-start"
+        className="control-target flex w-full items-center gap-3 p-3 text-start md:py-2"
       >
         <ServiceTile name={item.name} picture={item.picture} />
         <span className="min-w-0 flex-1 text-sm font-semibold">
@@ -94,6 +95,7 @@ function Settings({
   page,
   open,
   onTitle,
+  onPosition,
   account,
 }: Props & { account: string }) {
   const {
@@ -117,6 +119,7 @@ function Settings({
   const [selection, setSelection] = useState("");
   const [asked, ask] = useState(false);
   const [pending, start] = useState<SearchChange["action"] | null>(null);
+  const errorId = useId();
   const [failure, fail] = useState("");
   const [message, say] = useState("");
   const [checked, report] = useState("");
@@ -144,8 +147,9 @@ function Settings({
           : words.lead.search;
   const step = page === "searchAdd" ? 2 : page === "searchOffers" ? 1 : null;
   useLayoutEffect(() => {
-    onTitle(heading);
-  }, [heading, onTitle]);
+    onTitle?.(heading);
+    onPosition?.(step ? fill(copy.step, { n: step }) : "");
+  }, [heading, onTitle, onPosition, step, copy.step]);
   useLayoutEffect(() => {
     start(null);
     fail("");
@@ -162,7 +166,7 @@ function Settings({
   }, [message, page]);
 
   function go(page: SearchPage, id = "") {
-    setSelection(id);
+    if (page !== "search") setSelection(id);
     open(page);
   }
   async function submit(change: SearchChange, item: Item) {
@@ -221,6 +225,12 @@ function Settings({
     } catch (error) {
       if (active.aborted) return;
       const code = error instanceof AIModelsRefusal ? error.code : "";
+      if (code === "stale") {
+        // Refresh the facts without repeating an action on a changed key.
+        if (change.action === "remove") ask(false);
+        await query.refetch();
+        if (active.aborted) return;
+      }
       const known = valueIn(
         {
           key_refused: copy.key_refused,
@@ -249,7 +259,7 @@ function Settings({
     }
   }
   const feedback = failure ? (
-    <p className="text-bad text-sm" role="alert">
+    <p className="text-bad text-sm" role="alert" id={errorId}>
       {failure}
     </p>
   ) : slow ? (
@@ -328,12 +338,13 @@ function Settings({
           {data.rows.map((row) => (
             <label
               key={row.id}
-              className="flex cursor-pointer items-center gap-2 px-2 py-2"
+              className="flex min-h-[var(--control-target-size)] cursor-pointer items-center gap-2 px-2 py-2 md:py-1"
             >
               <input
                 type="radio"
                 name="search-choice"
                 checked={row.id === data.chosen}
+                disabled={row.state === "needs_replacing"}
                 aria-disabled={busy || blocked}
                 onChange={() =>
                   void submit({ id: row.id, action: "choose" }, row)
@@ -428,7 +439,10 @@ function Settings({
             className="text-destructive w-full"
             ref={remove}
             disabled={blocked}
-            onClick={() => ask(true)}
+            onClick={() => {
+              fail("");
+              ask(true);
+            }}
           >
             {company.remove}
           </Button>
@@ -437,6 +451,7 @@ function Settings({
               ? fill(copy.chosen, { name: chosen.name })
               : copy.idle}
           </p>
+          {!asked && feedback}
           {asked && (
             <ActionDialog
               title={fill(company.removeTitle, { name: chosen.name })}
@@ -495,6 +510,8 @@ function Settings({
                 autoCapitalize="none"
                 spellCheck={false}
                 ref={field}
+                aria-invalid={!!failure}
+                aria-describedby={failure ? errorId : undefined}
                 placeholder={company.paste}
                 readOnly={busy}
               />
@@ -552,14 +569,9 @@ function Settings({
         "text-sm [overflow-wrap:anywhere] [&_button]:h-auto [&_button]:max-w-full [&_button]:whitespace-normal",
         replacing || page === "searchAdd"
           ? "flex min-h-0 flex-1 flex-col gap-4"
-          : "space-y-4",
+          : "space-y-3 md:space-y-2",
       )}
     >
-      {step && (
-        <p className="text-muted-foreground text-xs">
-          {fill(copy.step, { n: step })}
-        </p>
-      )}
       {error}
       {home && message && (
         <p role="status" tabIndex={-1} ref={result}>

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -134,6 +135,81 @@ function sent() {
 }
 
 describe("Search settings", () => {
+  it("offers support when both searches are silent and no other key can be added", async () => {
+    answer({
+      ...owned,
+      rows: [
+        { ...builtin, state: "not_answering" },
+        { ...company, state: "not_answering" },
+      ],
+    });
+    show();
+    expect(await screen.findByText(/Nobody here can search/)).toBeTruthy();
+    expect(screen.getByText("Ask your provider.")).toBeTruthy();
+  });
+  for (const action of [
+    "add",
+    "replace",
+    "choose",
+    "remove",
+    "check",
+  ] as const) {
+    it("handles a long wait and interruption for " + action, async () => {
+      answer(
+        action === "add"
+          ? data
+          : action === "check"
+            ? { ...owned, rows: [builtin, { ...company, state: "refused" }] }
+            : owned,
+      );
+      show();
+      let trigger: HTMLElement;
+      if (action === "add" || action === "replace") {
+        if (action === "add") {
+          await press("Add a key");
+          await press("Maple");
+        } else {
+          await press(/Maple key ending/);
+          await press("Replace key");
+        }
+        fireEvent.change(screen.getByLabelText("Maple key"), {
+          target: { value: "held" },
+        });
+        trigger = screen.getByRole("button", {
+          name:
+            action === "add" ? "Check and use this key" : "Save the new key",
+        });
+      } else if (action === "remove") {
+        await press(/Maple key ending/);
+        await press("Remove this key…");
+        trigger = await screen.findByRole("button", {
+          name: /^Remove$/,
+        });
+      } else if (action === "check")
+        trigger = await screen.findByRole("button", { name: "Check again" });
+      else
+        trigger = await screen.findByRole("radio", { name: /Built-in search/ });
+      let reject!: () => void;
+      const wait = new Promise<Response>((_, fail) => {
+        reject = () => fail(new TypeError("Offline"));
+      });
+      gateway.fetch.mockReturnValueOnce(wait);
+      rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        fireEvent.click(trigger);
+        await act(async () => {
+          await rs.advanceTimersByTimeAsync(3500);
+        });
+        expect(screen.getByText(/Still waiting/)).toBeTruthy();
+      } finally {
+        rs.useRealTimers();
+        reject();
+      }
+      expect(await screen.findByRole("alert")).toBeTruthy();
+      if (action === "add" || action === "replace")
+        expect(screen.getByDisplayValue("held")).toBeTruthy();
+    });
+  }
   it("accepts absent help, and rejects credential-bearing addresses", async () => {
     answer({
       ...data,
@@ -234,6 +310,10 @@ describe("Search settings", () => {
       await press("Check and use this key");
       expect(await screen.findByText(line)).toBeTruthy();
       expect(field.value).toBe(key);
+      expect(field.getAttribute("aria-invalid")).toBe("true");
+      expect(field.getAttribute("aria-describedby")).toBe(
+        screen.getByRole("alert").id,
+      );
     }
     answer(owned);
     await press("Check and use this key");
@@ -252,7 +332,7 @@ describe("Search settings", () => {
     expect(screen.queryByText("Replace key")).toBeNull();
     await press("Remove this key…");
     expect(screen.getByText(/goes back to the built-in search/)).toBeTruthy();
-    answer({ detail: { code: "stale" } }, 409);
+    answer({ detail: { code: "unavailable" } }, 503);
     await press("Remove");
     expect(
       await within(screen.getByRole("dialog")).findByRole("alert"),
@@ -326,4 +406,57 @@ describe("Search settings", () => {
       }).checked,
     ).toBe(true);
   });
+});
+
+it("updates the version after a conflict without losing input or replaying a write", async () => {
+  answer(data);
+  show();
+  await press("Add a key");
+  await press("Maple");
+  const field = screen.getByLabelText<HTMLInputElement>("Maple key");
+  fireEvent.change(field, { target: { value: "example" } });
+  answer({ detail: { code: "stale" } }, 409);
+  answer({ ...data, version: 11 });
+  await press("Check and use this key");
+  await screen.findByText(/Someone changed web search/);
+  expect(gateway.fetch).toHaveBeenCalledTimes(3);
+  expect(field.value).toBe("example");
+  answer(owned);
+  await press("Check and use this key");
+  expect(await screen.findByText(/Maple key added/)).toBeTruthy();
+  expect(sent()).toEqual({
+    action: "add",
+    key: "example",
+    id: "index",
+    version: 11,
+  });
+});
+
+it("requires a fresh removal confirmation after another administrator acts", async () => {
+  answer(owned);
+  show();
+  await press(/Maple key ending/);
+  await press("Remove this key…");
+  answer({ detail: { code: "stale" } }, 409);
+  answer({ ...owned, version: 12, after_removal: "Birch" });
+  await press("Remove");
+  await screen.findByText(/Someone changed web search/);
+  expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+  await press("Remove this key…");
+  expect(screen.getByText(/goes back to Birch/)).toBeTruthy();
+});
+
+it("keeps a broken key available for repair but not selection", async () => {
+  answer({
+    ...owned,
+    chosen: "builtin",
+    rows: [builtin, { ...company, state: "needs_replacing" }],
+  });
+  show();
+  const radio = await screen.findByRole<HTMLInputElement>("radio", {
+    name: /Maple/,
+  });
+  expect(radio.disabled).toBe(true);
+  await press(/Maple key ending/);
+  expect(screen.getByText("Remove this key…")).toBeTruthy();
 });

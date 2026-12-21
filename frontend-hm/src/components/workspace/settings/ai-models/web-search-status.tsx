@@ -168,13 +168,11 @@ export function SearchNotice({
   const own = chosen.source === "company";
   const refused =
     own && (chosen.state === "refused" || chosen.state === "needs_replacing");
-  const spare =
+  const needsAlternative =
     issue.source === "builtin" &&
-    chosen.source === "builtin" &&
-    !restricted &&
-    data.offers.length > 0;
-  const contact =
-    chosen.source === "provider" || (chosen.source === "builtin" && !spare);
+    (chosen.source === "builtin" || (own && chosen.state === "not_answering"));
+  const spare = needsAlternative && !restricted && data.offers.length > 0;
+  const contact = chosen.source === "provider" || (needsAlternative && !spare);
   const link = contact && providerName && supportURL;
   const notices = words.notices;
   const hint =
@@ -192,7 +190,7 @@ export function SearchNotice({
       <p>
         {when} {hint}
       </p>
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2 [&_button]:px-2">
         {spare && (
           <Button type="button" onClick={add} disabled={busy}>
             {copy.add}
