@@ -3,8 +3,11 @@ import type { ReasoningEffort } from "@/core/threads/run-context";
 
 import {
   DEFAULT_LOCAL_SETTINGS,
+  LEGACY_THREAD_MODEL_KEY_PREFIX,
   LOCAL_SETTINGS_KEY,
+  MODEL_PICK_KEY,
   THREAD_MODEL_KEY_PREFIX,
+  getLegacyModelName,
   getLocalSettings,
   getThreadModelName,
   safeLocalStorage,
@@ -82,7 +85,7 @@ function handleStorage(event: StorageEvent) {
     return;
   }
 
-  if (event.key === LOCAL_SETTINGS_KEY) {
+  if (event.key === LOCAL_SETTINGS_KEY || event.key === MODEL_PICK_KEY) {
     baseSettings = getLocalSettings();
     emitChange();
     return;
@@ -177,6 +180,44 @@ export const updateLocalSettings: LocalSettingsSetter = (key, value) => {
   saveLocalSettings(baseSettings);
   emitChange();
 };
+
+function legacyThreadModelKeys(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const keys: string[] = [];
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const key = window.localStorage.key(index);
+      if (key?.startsWith(LEGACY_THREAD_MODEL_KEY_PREFIX)) keys.push(key);
+    }
+    return keys;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Copy the names older bundles stored into the pick keys, except `skip` and
+ * except where a pick already exists. The older keys are left as they are.
+ */
+export function adoptLegacyPicks(skip: string | undefined) {
+  ensureBaseSettingsLoaded();
+  ensureStorageListenerRegistered();
+  const global = getLegacyModelName();
+  if (global && global !== skip && !baseSettings.context.model_name) {
+    baseSettings = mergeSettingsSection(baseSettings, "context", {
+      model_name: global,
+    });
+    saveLocalSettings(baseSettings);
+  }
+  for (const key of legacyThreadModelKeys()) {
+    const name = safeLocalStorage.getItem(key);
+    const threadId = key.slice(LEGACY_THREAD_MODEL_KEY_PREFIX.length);
+    if (!name || name === skip || getThreadModelName(threadId)) continue;
+    saveThreadModelName(threadId, name);
+    threadModelNames.set(threadId, name);
+  }
+  emitChange();
+}
 
 export function updateThreadSettings<K extends keyof LocalSettings>(
   threadId: string,

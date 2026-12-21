@@ -33,6 +33,7 @@ import { Shimmer } from "@/components/ai-elements/shimmer";
 import { Task, TaskTrigger } from "@/components/ai-elements/task";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { StatusBlock } from "@/components/ui/status-block";
 import { Textarea } from "@/components/ui/textarea";
 import {
   isConversationFileURL,
@@ -50,6 +51,10 @@ import {
 } from "@/core/artifacts/utils";
 import { extractCitationSources } from "@/core/citations/sources";
 import { useI18n } from "@/core/i18n/hooks";
+import {
+  modelFailureSentence,
+  readModelFailure,
+} from "@/core/messages/model-failure";
 import {
   extractContentFromMessage,
   extractReasoningContentFromMessage,
@@ -663,6 +668,24 @@ function MessageContent_({
           </AIElementMessageContent>
         ) : null}
       </div>
+    );
+  }
+
+  // Typed model failures get localized words picked by kind; their saved
+  // English body stays hidden.
+  const modelFailure =
+    message.type === "ai" ? readModelFailure(message.additional_kwargs) : null;
+  if (modelFailure) {
+    return (
+      <AIElementMessageContent className={className}>
+        <StatusBlock
+          kind="incomplete"
+          className="p-3"
+          inlineTitle
+          title={modelFailureSentence(modelFailure, t.chatModels)}
+          data-testid="model-failure"
+        />
+      </AIElementMessageContent>
     );
   }
 

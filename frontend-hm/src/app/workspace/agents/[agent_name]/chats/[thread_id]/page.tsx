@@ -40,12 +40,13 @@ import {
   type HumanInputRequest,
   type HumanInputResponse,
 } from "@/core/messages/human-input";
+import { readerTextOfMessage } from "@/core/messages/model-failure";
 import { isHiddenFromUIMessage } from "@/core/messages/utils";
 import { useModels } from "@/core/models/hooks";
 import { useNotification } from "@/core/notification/hooks";
 import { useLocalSettings, useThreadSettings } from "@/core/settings";
 import { useThreadMetadata, useThreadStream } from "@/core/threads/hooks";
-import { pathOfThread, textOfMessage } from "@/core/threads/utils";
+import { pathOfThread } from "@/core/threads/utils";
 import { env } from "@/env";
 import { cn } from "@/lib/utils";
 
@@ -134,7 +135,7 @@ export default function AgentChatPage() {
         let body = "Conversation finished";
         const lastMessage = state.messages[state.messages.length - 1];
         if (lastMessage) {
-          const textContent = textOfMessage(lastMessage);
+          const textContent = readerTextOfMessage(lastMessage, t.chatModels);
           if (textContent) {
             body =
               textContent.length > 200

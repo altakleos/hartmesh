@@ -1076,6 +1076,8 @@ fences, including unclosed fences, in complete and streamed replies.
    setting. The compact favorites picker intentionally omits search and only
    adds favorite ordering to the two-line model list.
 
+   The web chat's model menu flags "Default" and "Not answering now", and remembers a model only when you choose one.
+
    <details>
    <summary>Manual model configuration examples</summary>
 

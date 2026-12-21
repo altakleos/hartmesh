@@ -48,6 +48,7 @@ import {
 } from "../file-areas/storage-state";
 import { useI18n } from "../i18n/hooks";
 import type { Translations } from "../i18n/locales";
+import { readModelFailure } from "../messages/model-failure";
 import {
   getMessageRunId,
   getTurnOutcome,
@@ -65,6 +66,8 @@ import {
   UPLOAD_PLACEHOLDER_ID_PREFIX,
 } from "../messages/utils";
 import type { FileInMessage } from "../messages/utils";
+import { MODELS_QUERY_KEY } from "../models/hooks";
+import { isNoModelRefusal } from "../models/refusal";
 import type { LocalSettings } from "../settings";
 import { getThreadEffortOverride } from "../settings/store";
 import { isSidecarThread, SIDECAR_METADATA_KEY } from "../sidecar/thread";
@@ -1877,11 +1880,23 @@ function getHttpStatus(error: unknown): number | undefined {
   return undefined;
 }
 
-export type ComposerSendFailure = "busy" | "signed-out" | "offline" | "other";
+/** Whether the last answer of a finished run is a failed one. */
+export function endsInModelFailure(messages: readonly Message[]): boolean {
+  const answers = messages.filter((message) => message.type === "ai");
+  return readModelFailure(answers.at(-1)?.additional_kwargs) !== null;
+}
+
+export type ComposerSendFailure =
+  | "busy"
+  | "signed-out"
+  | "offline"
+  | "no-model"
+  | "other";
 
 export function classifyComposerSendFailure(
   error: unknown,
 ): ComposerSendFailure {
+  if (isNoModelRefusal(error)) return "no-model";
   const status = getHttpStatus(error);
   if (status === 401) return "signed-out";
   if (
@@ -1915,6 +1930,7 @@ export function getStreamErrorToastMessage(
   ) {
     return t.conversation.sandboxBusy;
   }
+  if (isNoModelRefusal(error)) return t.chatModels.noModel;
   const status = getHttpStatus(error);
   if (status !== undefined && status >= 500 && status < 600) {
     return t.conversation.streamServerError(status);
@@ -2345,6 +2361,9 @@ export function useThreadStream({
     [conversationView],
   );
   const streamedRunIdsRef = useRef(new Set<string>());
+  // The run the stream carries now, and the run the retry notice was shown for.
+  const streamRunRef = useRef<string | null>(null);
+  const retryNoticeRunRef = useRef<string | null>(null);
   const thread = useStream<AgentThreadState>({
     client: getAPIClient(isMock),
     assistantId: "lead_agent",
@@ -2360,6 +2379,7 @@ export function useThreadStream({
     throttle: true,
     onCreated(meta) {
       streamedRunIdsRef.current.add(meta.run_id);
+      streamRunRef.current = meta.run_id;
       const origin = admittedSubmissions.current.get(meta.run_id);
       if (origin && (origin.retired || origin !== pendingSend.current)) return;
       if (pendingSend.current && origin !== pendingSend.current) return;
@@ -2558,13 +2578,18 @@ export function useThreadStream({
       }
 
       if (eventType === "llm_retry") {
-        const e = event as { type: "llm_retry"; message?: unknown };
-        if (typeof e.message === "string" && e.message.trim()) {
-          toast(e.message);
-        }
+        // Localized notice, at most once per run; raw retry text from the
+        // server stays hidden. A rejoined stream has no run id
+        // until it ends, so it counts as one run.
+        const run = streamRunRef.current ?? "rejoined";
+        if (retryNoticeRunRef.current === run) return;
+        retryNoticeRunRef.current = run;
+        toast(t.chatModels.stillWorking);
       }
     },
     onError(error, meta) {
+      streamRunRef.current = null;
+      retryNoticeRunRef.current = null;
       const origin =
         submissionErrorOrigin(error) ??
         (meta ? admittedSubmissions.current.get(meta.run_id) : undefined);
@@ -2626,6 +2651,11 @@ export function useThreadStream({
       }
     },
     onFinish(state, meta) {
+      streamRunRef.current = null;
+      retryNoticeRunRef.current = null;
+      // A failed answer may mean a row stopped answering: read the marks again.
+      if (endsInModelFailure(state.values.messages ?? []))
+        void queryClient.invalidateQueries({ queryKey: MODELS_QUERY_KEY });
       const finishedRunId = meta?.run_id ?? recoveryRun?.runId;
       if (finishedRunId)
         setReplyIssues((current) => {

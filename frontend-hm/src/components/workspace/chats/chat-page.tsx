@@ -78,6 +78,7 @@ import {
   type HumanInputRequest,
   type HumanInputResponse,
 } from "@/core/messages/human-input";
+import { readerTextOfMessage } from "@/core/messages/model-failure";
 import { isHiddenFromUIMessage } from "@/core/messages/utils";
 import { useModels } from "@/core/models/hooks";
 import { useNotification } from "@/core/notification/hooks";
@@ -91,7 +92,6 @@ import {
   useThreadMetadata,
   useThreadStream,
 } from "@/core/threads/hooks";
-import { textOfMessage } from "@/core/threads/utils";
 import { env } from "@/env";
 import { cn } from "@/lib/utils";
 
@@ -304,7 +304,7 @@ export default function ChatPage() {
         let body = "Conversation finished";
         const lastMessage = state.messages.at(-1);
         if (lastMessage) {
-          const textContent = textOfMessage(lastMessage);
+          const textContent = readerTextOfMessage(lastMessage, t.chatModels);
           if (textContent) {
             body =
               textContent.length > 200
@@ -734,7 +734,10 @@ export default function ChatPage() {
                                       isHiddenFromUIMessage(message)
                                     )
                                       return [];
-                                    const text = textOfMessage(message);
+                                    const text = readerTextOfMessage(
+                                      message,
+                                      t.chatModels,
+                                    );
                                     return text
                                       ? [
                                           <p

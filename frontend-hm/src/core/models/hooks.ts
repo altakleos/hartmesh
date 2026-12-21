@@ -1,35 +1,56 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback } from "react";
 
 import { UnauthorizedError } from "@/core/api/errors";
 
 import { loadModels } from "./api";
+import { adoptStoredPicks } from "./pick";
 
 export const MODELS_QUERY_KEY = ["models"] as const;
 
+/** Load the list; old saved names are adopted only when loading worked. */
+export async function loadModelsSortingPicks(signal?: AbortSignal) {
+  const data = await loadModels(signal);
+  adoptStoredPicks(data.models);
+  return data;
+}
+
 export function useModels({ enabled = true }: { enabled?: boolean } = {}) {
-  const { data, isLoading, isFetching, error, refetch } = useQuery({
-    queryKey: MODELS_QUERY_KEY,
-    queryFn: ({ signal }) => loadModels(signal),
-    enabled,
-    // Surface persistent gateway failures promptly while retaining one retry
-    // for transient startup or network errors.
-    retry: (failureCount, queryError) =>
-      !(queryError instanceof UnauthorizedError) && failureCount < 1,
-    refetchOnWindowFocus: false,
-    // Model config changes rarely and every subtask card mounts its own
-    // observer of this query; without a staleTime each newly-mounted card would
-    // refetch /api/models on mount (default staleTime: 0). Treat the list as
-    // fresh for the session so a long conversation with many cards issues one
-    // request, not one per card.
-    staleTime: Infinity,
-  });
+  const { data, dataUpdatedAt, isLoading, isFetching, error, refetch } =
+    useQuery({
+      queryKey: MODELS_QUERY_KEY,
+      queryFn: ({ signal }) => loadModelsSortingPicks(signal),
+      enabled,
+      // Surface persistent gateway failures promptly while retaining one retry
+      // for transient startup or network errors.
+      retry: (failureCount, queryError) =>
+        !(queryError instanceof UnauthorizedError) && failureCount < 1,
+      refetchOnWindowFocus: false,
+      // Model config changes rarely and every subtask card mounts its own
+      // observer of this query; without a staleTime each newly-mounted card
+      // would refetch /api/models on mount (default staleTime: 0). Treat the
+      // list as fresh for the session so a long conversation with many cards
+      // issues one request, not one per card. The marks on a row (default,
+      // not answering) are kept current by `useRefreshModels` instead.
+      staleTime: Infinity,
+    });
   return {
     models: data?.models ?? [],
     hasLoadedModels: data !== undefined,
+    modelsLoadedAt: dataUpdatedAt,
     tokenUsageEnabled: data?.token_usage.enabled ?? false,
     isLoading,
     isFetching,
     error,
     refetch,
   };
+}
+
+/** Fetch the list again, so a row's marks follow the server without a reload. */
+export function useRefreshModels() {
+  const queryClient = useQueryClient();
+  return useCallback(
+    () => void queryClient.invalidateQueries({ queryKey: MODELS_QUERY_KEY }),
+    [queryClient],
+  );
 }

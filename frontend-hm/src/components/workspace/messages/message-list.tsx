@@ -64,6 +64,7 @@ import {
   type HumanInputResponse,
 } from "@/core/messages/human-input";
 import { importedFileReceipt } from "@/core/messages/imported-file";
+import { modelFailureText } from "@/core/messages/model-failure";
 import {
   getMessageRunId,
   getRunTurnResultsByGroupIndex,
@@ -1209,7 +1210,12 @@ export function MessageList({
       isStreaming: boolean,
       enableBranchForTurn: boolean,
     ) => {
-      const clipboardData = getAssistantTurnCopyData(messages, { isStreaming });
+      const lastAnswer = isStreaming
+        ? undefined
+        : [...messages].reverse().find((message) => message.type === "ai");
+      const clipboardData =
+        (lastAnswer && modelFailureText(lastAnswer, t.chatModels)) ??
+        getAssistantTurnCopyData(messages, { isStreaming });
       const actionTarget = [...messages]
         .reverse()
         .find((message) => message.type === "ai" && message.id);
@@ -1270,6 +1276,7 @@ export function MessageList({
       canHover,
       onBranchTurn,
       replayActionBusy,
+      t.chatModels,
       t.common.branch,
     ],
   );
@@ -1542,7 +1549,11 @@ export function MessageList({
         {latestReply && !replyIssue && (
           <ReplyActions
             text={latestAssistantMessages
-              .map(extractTextFromMessage)
+              .map(
+                (message) =>
+                  modelFailureText(message, t.chatModels) ??
+                  extractTextFromMessage(message),
+              )
               .filter(Boolean)
               .join("\n\n")}
             again={replyAgain && (() => replyAgain(true))}

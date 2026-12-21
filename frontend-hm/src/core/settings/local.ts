@@ -20,7 +20,15 @@ export const DEFAULT_LOCAL_SETTINGS: LocalSettings = {
 };
 
 export const LOCAL_SETTINGS_KEY = "deerflow.local-settings";
-export const THREAD_MODEL_KEY_PREFIX = "deerflow.thread-model.";
+/**
+ * A person's model pick lives in its own keys. Older bundles kept a model
+ * name in `context.model_name` of LOCAL_SETTINGS_KEY and under
+ * LEGACY_THREAD_MODEL_KEY_PREFIX, and wrote the shown row there; this code
+ * reads those once (see adoptLegacyPicks) and never writes them.
+ */
+export const MODEL_PICK_KEY = "deerflow.model-pick";
+export const THREAD_MODEL_KEY_PREFIX = "deerflow.model-pick.thread.";
+export const LEGACY_THREAD_MODEL_KEY_PREFIX = "deerflow.thread-model.";
 
 function isBrowser(): boolean {
   return typeof window !== "undefined";
@@ -157,23 +165,48 @@ export function applyThreadModelOverride(
   };
 }
 
+function readStoredSettings(): Partial<LocalSettings> | undefined {
+  const json = safeLocalStorage.getItem(LOCAL_SETTINGS_KEY);
+  try {
+    if (json) return JSON.parse(json) as Partial<LocalSettings>;
+  } catch {}
+  return undefined;
+}
+
+/** The model name an older bundle left in the settings JSON, if any. */
+export function getLegacyModelName(): string | undefined {
+  const name = readStoredSettings()?.context?.model_name;
+  return typeof name === "string" && name ? name : undefined;
+}
+
 export function getLocalSettings(): LocalSettings {
   if (!isBrowser()) {
     return DEFAULT_LOCAL_SETTINGS;
   }
-  const json = safeLocalStorage.getItem(LOCAL_SETTINGS_KEY);
-  try {
-    if (json) {
-      const settings = JSON.parse(json) as Partial<LocalSettings>;
-      return mergeLocalSettings(settings);
-    }
-  } catch {}
-  return DEFAULT_LOCAL_SETTINGS;
+  const settings = mergeLocalSettings(readStoredSettings());
+  return {
+    ...settings,
+    context: {
+      ...settings.context,
+      model_name: safeLocalStorage.getItem(MODEL_PICK_KEY) ?? undefined,
+    },
+  };
 }
 
 export function saveLocalSettings(settings: LocalSettings) {
   if (!isBrowser()) {
     return;
   }
-  safeLocalStorage.setItem(LOCAL_SETTINGS_KEY, JSON.stringify(settings));
+  const { model_name, ...context } = settings.context;
+  // The settings JSON keeps whatever model name an older bundle wrote there.
+  const legacy = getLegacyModelName();
+  safeLocalStorage.setItem(
+    LOCAL_SETTINGS_KEY,
+    JSON.stringify({
+      ...settings,
+      context: { ...context, ...(legacy ? { model_name: legacy } : {}) },
+    }),
+  );
+  if (model_name) safeLocalStorage.setItem(MODEL_PICK_KEY, model_name);
+  else safeLocalStorage.removeItem(MODEL_PICK_KEY);
 }

@@ -38,6 +38,7 @@ no customer-facing storage notice exposes byte capacities or pool terminology.
 4. Stop retires and normalizes abort before admission. Once admitted, await reconnect cancellation (`wait=1`) before SDK Stop. Keep the composer busy until drain. On failure keep the stream, show the error and refetch once. Account-key Queue/Steer. Keep uncertain IDs until 409. Join runs fetched since view open and save reconnect pointers. [Queued files](../../backend/docs/API.md#submit-an-input-while-a-web-run-is-active).
 5. TanStack Query manages server state; localStorage stores user settings. The
    QueryClient belongs to its mounted provider, never a module singleton.
+   Saved model = a choice: `core/models/pick.ts`.
    AuthProvider remounts its descendants when the user or effective permissions
    change, disposing queries and isolating late callbacks from the new client.
    Logout unmounts private UI before clearing the cookie; auth refreshes cannot

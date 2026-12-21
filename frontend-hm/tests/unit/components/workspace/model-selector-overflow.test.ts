@@ -20,7 +20,7 @@ function selectedModelWrapperClasses(relativePath: string) {
 describe("selected model name truncation", () => {
   it("lets ModelSelectorName stretch in the side chat composer", () => {
     const classes = selectedModelWrapperClasses(
-      "src/components/workspace/sidecar/sidecar-panel.tsx",
+      "src/components/workspace/sidecar/sidecar-model-selector.tsx",
     );
 
     expect(classes).toEqual(

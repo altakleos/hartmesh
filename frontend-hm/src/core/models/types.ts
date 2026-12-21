@@ -6,6 +6,10 @@ export interface Model {
   description?: string | null;
   supports_thinking?: boolean;
   supports_reasoning_effort?: boolean;
+  /** The row that answers this reader when they pick none. Absent: unknown. */
+  default?: boolean;
+  /** False while the row cannot answer. Absent: it can. */
+  answering?: boolean;
 }
 
 export interface TokenUsageSettings {

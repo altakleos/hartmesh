@@ -60,11 +60,13 @@ function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Accept HTTP envelopes, SSE data and the SDK's bounded HTTP error message. */
-export function readStorageRefusal(error: unknown): StorageRefusal | null {
+/** A refusal's status and body, from an HTTP envelope, SSE data or the SDK's bounded HTTP error message. */
+export function readRefusalEnvelope(
+  error: unknown,
+): { status: number | null; data: Record<string, unknown> } | null {
   if (!record(error)) return null;
-  if (record(error.refusal)) return readStorageRefusal(error.refusal);
-  if (record(error.error)) return readStorageRefusal(error.error);
+  if (record(error.refusal)) return readRefusalEnvelope(error.refusal);
+  if (record(error.error)) return readRefusalEnvelope(error.error);
   let status = typeof error.status === "number" ? error.status : null;
   let data: Record<string, unknown> = error;
   if (record(error.detail)) data = error.detail;
@@ -85,6 +87,14 @@ export function readStorageRefusal(error: unknown): StorageRefusal | null {
       }
     }
   }
+  return { status, data };
+}
+
+/** Accept HTTP envelopes, SSE data and the SDK's bounded HTTP error message. */
+export function readStorageRefusal(error: unknown): StorageRefusal | null {
+  const envelope = readRefusalEnvelope(error);
+  if (!envelope) return null;
+  const { status, data } = envelope;
   const hasCode = data.code !== undefined;
   const code = hasCode ? data.code : data.reason;
   if (

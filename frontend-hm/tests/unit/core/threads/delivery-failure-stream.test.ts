@@ -79,6 +79,7 @@ async function captureThreadStreamOptions() {
     useI18n: () => ({
       t: {
         artifactDelivery: { receiptToast: "We couldn't confirm the save." },
+        chatModels: { stillWorking: "Still working on it." },
         conversation: { streamReplayGap: "Reloading this conversation" },
         pages: { newChat: "New chat" },
         uploads: { uploadingFiles: "Uploading files" },
