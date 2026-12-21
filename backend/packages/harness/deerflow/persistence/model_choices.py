@@ -5,7 +5,7 @@ holds what they say in ``deerflow.config.model_choices``. Each switch and the
 default keep the row's name as people knew it then, the model the row was
 (its model provider and canonical identifier; both empty for a model known by
 its address alone), and whether the lists gave the row (``listed``). A choice
-stays with the row of its name; once that name is gone, it follows its model
+stays with the row bearing its name; with no such row, it goes to its model
 across the renames the merge makes. Nothing here holds key material.
 """
 

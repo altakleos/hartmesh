@@ -350,10 +350,10 @@ its key entries, and moves the default's entry to `models[0]`. A switch or
 default choice keeps the row name it was made under, the row's model
 (`Identity`: model provider and canonical id, as rows are joined) and whether
 the lists gave the row (`listed`); the merge records each row as a `Row` in
-`_choice_rows`. A choice applies to the row of its name while that row exists,
-whatever model it is now. Only once the name is gone does it follow its model
-(`switches_of`, `following`, `carried`), and only across the merge's renames:
-a row only keys bring and the lists' row for that model, either way. A lists
+`_choice_rows`. A row bearing a choice's name gets it, whatever model the row
+is. With no such row the choice goes to its model (`switches_of`,
+`following`, `carried`), and only across the merge's renames: a key-only row
+taking a setting's name in the lists, or giving it back. A lists
 row's choice never reaches another lists row, even one `same_as` makes the
 same model. `inherited` gives the other rows a followed switch reached their
 own copy when one of them is switched. The default is

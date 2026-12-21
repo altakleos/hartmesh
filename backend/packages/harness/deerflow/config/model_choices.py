@@ -41,9 +41,9 @@ class RowSwitch:
     """One row's most recent on or off act; absent for a row nobody has touched.
 
     Kept under the row name it was made under, with the model that row was
-    and whether it was one of the lists' own rows. It applies to the row of
-    that name while that row exists; once the name is gone, it follows its
-    model across the merge's renames (``switches_of``): a setting's row of
+    and whether it was one of the lists' own rows. A row bearing that name
+    gets it, whatever its model; with no such row, it goes to its model
+    across the merge's renames (``switches_of``): a setting's row of
     the lists takes over a model only keys brought, and gives it back when
     the setting leaves.
     """
@@ -165,8 +165,8 @@ def forget_choices() -> None:
 def _follows(choice: RowSwitch | DefaultChoice | Row, row: Row) -> bool:
     """Whether a choice whose row name is gone reaches *row*, which is the same model.
 
-    Only across the renames the merge makes: a row only keys brought becomes
-    the lists' row for its model once that row is offered, and back. A
+    Only across the renames the merge makes: a row only keys brought takes a
+    setting's name in the lists once that is offered, and back. A
     choice made on one of the lists' rows never reaches another of them.
     """
     return choice.identity is not None and row.identity == choice.identity and not (choice.listed and row.listed)
@@ -182,9 +182,9 @@ def carried(row: Row, rows: Sequence[Row]) -> bool:
 def switches_of(rows: Sequence[Row], choices: Choices) -> dict[str, RowSwitch]:
     """The switch that applies to each row, by row name; a row nobody switched has none.
 
-    A switch applies to the row of its own name while that row exists,
-    whatever model it is now. Only once no row has that name does it follow
-    its model (``_follows``), the latest such switch first.
+    A row bearing a switch's name gets that switch, whatever model the row
+    is. A switch whose name no row bears goes to its model (``_follows``),
+    the latest such switch first.
     """
     names = {row.name for row in rows}
     found = {switch.name: switch for switch in choices.switches.values() if switch.name in names}

@@ -78,7 +78,7 @@ def model_settings(providers: Mapping[str, Any]) -> set[str]:
 
 
 def _waits(company_key: bool, saved: Iterable[str], providers: Mapping[str, Any]) -> bool:
-    """Whether model keys are stored that the missing wrapping secret leaves unopened."""
+    """Whether the wrapping secret is absent while some model key is stored."""
     return company.cipher() is None and (company_key or bool(set(saved) & model_settings(providers)))
 
 
@@ -190,8 +190,8 @@ async def load_choices(sessions, config) -> None:
     At the first start of this release on a database (an empty one too), with
     no default named by the lists, the default then in force is kept as the
     upgrade's: reordering the lists later leaves it where it is. That start is
-    recorded either way. While model keys are stored that the missing
-    wrapping secret leaves unopened, the start cannot serve the default the
+    recorded either way. With no wrapping secret beside a stored model key,
+    the start cannot serve the default the
     earlier release had, and writes nothing: the first start with the secret
     does it. A key unreadable under a present secret, or a search key, does
     not hold it back. A merge that fails writes nothing either. Once the
