@@ -98,7 +98,7 @@ Thread→project membership and the standalone LangGraph Studio principal:
 | Router | Endpoints |
 |--------|-----------|
 | **Managed Models** (`/api/managed-models`) | Admin-only GET/PUT with revisions; streaming POST `/test` (DeepSeek thinking off). Clients/storage off-loop; YAML names reserved; keys private. |
-| **Models** (`/api/models`) | `GET /` - list models; `GET /{name}` - model details |
+| **Models** (`/api/models`) | `GET /` lists choices and `GET /{name}` shows one. Both return the selection name in `model` outside admin sessions. Project failure diagnostics when serving a run or replaying its events, preserving the original journal. |
 | **Model administration** (`/api/ai-models`) | Interactive administrators only. GET the overview or `/summary`, POST `/notices/check` with an opaque ID. The `ai_models_attention` flag in `/api/features` uses memory alone and is omitted outside these sessions. |
 | **Instances** (`/api/agent-instances`) | [Access, sharing and connection switches](../../../docs/AGENT_EXECUTION.md). |
 | **Features** (`/api/features`) | `GET /` - UI capabilities: hot-reloaded agents, guarded browser, startup MCP tasks, separate batch repository/worker states so history stays readable without a worker, `conversation_references` (`read_conversation` configured, per-run reference cap), knowledge scope selection, `scheduled_tasks`, and `thread_activity` |

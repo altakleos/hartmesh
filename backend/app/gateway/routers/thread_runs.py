@@ -547,7 +547,9 @@ async def _raise_lease_valid_elsewhere(
     )
 
 
-def _record_to_response(record: RunRecord) -> RunResponse:
+def _record_to_response(record: RunRecord, *, administrator: bool = False) -> RunResponse:
+    from deerflow.models.call_failures import visible_model_record
+
     kwargs = dict(record.kwargs or {})
     kwargs.pop("queued_input_stage", None)
     kwargs.pop("queued_input_request_hash", None)
@@ -561,7 +563,7 @@ def _record_to_response(record: RunRecord) -> RunResponse:
         kwargs["config"] = redact_config_secrets(kwargs["config"])
 
     return RunResponse(
-        model_record=record.model_record,
+        model_record=record.model_record if administrator else visible_model_record(record.model_record),
         run_id=record.run_id,
         thread_id=record.thread_id,
         assistant_id=record.assistant_id,
@@ -585,9 +587,10 @@ def _record_to_response(record: RunRecord) -> RunResponse:
 
 async def _run_responses(request: Request, records: list[RunRecord]) -> list[RunResponse]:
     """Batch the additional lookup only for readers allowed to see routing details."""
-    responses = [_record_to_response(record) for record in records]
-    ids = [item.run_id for item in responses if item.model_record is not None]
-    if ids and await is_admin_user(request):
+    ids = [record.run_id for record in records if record.model_record is not None]
+    administrator = bool(ids) and await is_admin_user(request)
+    responses = [_record_to_response(record, administrator=administrator) for record in records]
+    if administrator:
         details = await get_run_store(request).answer_history(ids)
         for item in responses:
             if item.model_record is not None:
@@ -1526,7 +1529,7 @@ async def create_run(
         request,
         idempotency_key=_scope_http_run_idempotency_key(request, thread_id, idempotency_key, channel_execution=body.channel_execution is not None),
     )
-    return _record_to_response(record)
+    return _record_to_response(record, administrator=administrator_session(request))
 
 
 @router.post("/{thread_id}/runs/stream")

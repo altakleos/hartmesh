@@ -149,7 +149,8 @@ async def test_a_failed_calls_provider_is_read_by_an_administrators_session_alon
     if reads_provider:
         assert [event["metadata"] for event in events[:2]] == [stored["metadata"], unlisted["metadata"]]
     else:
-        assert events[0]["metadata"] == {"caller": "lead_agent", "model": "signed-model", "status_code": 429}
+        assert events[0]["metadata"] == {"caller": "lead_agent", "model": "signed-model"}
+        assert events[0]["content"] == "did_not_answer"
         # No single listed row offers the model under that id: no model is named.
         assert events[1]["metadata"] == {}
     # An old answer has no recorded choice, even if its identifier now matches one.
@@ -192,8 +193,8 @@ async def test_a_person_reads_no_client_class_and_no_stored_words_of_a_failed_ca
         assert [(event["content"], event["metadata"]) for event in events] == [(words, None), ("key_refused", current["metadata"]), (words, {"error_type": "ExampleCorpAPIError"})]
         return
     # The word the journal itself writes for a failure it cannot read.
-    assert [event["content"] for event in events] == ["did_not_answer", "key_refused", "did_not_answer"]
-    assert [event["metadata"] for event in events] == [None, {"caller": "lead_agent", "error_type": "model_failure", "status_code": 401}, {"error_type": "model_failure"}]
+    assert [event["content"] for event in events] == ["did_not_answer", "did_not_answer", "did_not_answer"]
+    assert [event["metadata"] for event in events] == [None, {"caller": "lead_agent", "error_type": "model_failure"}, {"error_type": "model_failure"}]
     assert "sk-proj" not in repr(events) and "ExampleCorp" not in repr(events)
     # The stored events are unchanged.
     assert (older["content"], current["metadata"]["error_type"]) == (words, "ChatExampleCorpError")

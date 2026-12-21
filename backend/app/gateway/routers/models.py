@@ -63,7 +63,7 @@ class ModelResponse(BaseModel):
     """Response model for model information."""
 
     name: str = Field(..., description="Unique identifier for the model")
-    model: str = Field(..., description="Actual provider model identifier")
+    model: str = Field(..., description="Selection name or, for an administrator, the configured model identifier")
     display_name: str | None = Field(None, description="Human-readable name")
     description: str | None = Field(None, description="Model description")
     supports_thinking: bool = Field(default=False, description="Whether model supports thinking mode (deprecated: derived from `reasoning`)")
@@ -79,8 +79,7 @@ def _model_response(model: ModelConfig, config: AppConfig, *, admin: bool, defau
     shown = {"provider": model._managed_provider} if admin else {}
     return ModelResponse(
         name=model.name,
-        # The row's own identifier, whichever of its keys is asked first.
-        model=config.row_model_id(model.name) or model.model,
+        model=(config.row_model_id(model.name) or model.model) if admin else model.name,
         display_name=model.display_name,
         description=model.description,
         supports_thinking=model.supports_thinking,

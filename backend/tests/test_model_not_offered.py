@@ -259,6 +259,22 @@ def test_denied_default_uses_the_same_order_as_a_run(reader, monkeypatch):
     assert reader.built == ["small"]
 
 
+@pytest.mark.parametrize("reason", ["key_refused", "limit_reached"])
+def test_catalogue_uses_the_selection_name_for_members(reader, monkeypatch, reason):
+    from deerflow.config.app_config import AppConfig
+
+    monkeypatch.setattr(AppConfig, "state_of", lambda self, name: reason)
+    monkeypatch.setattr(AppConfig, "row_model_id", lambda self, name: "remote/" + name)
+    for admin in (False, True):
+        reader.admin = admin
+        rows = _listed(reader)
+        assert rows
+        for item in [*rows, reader.client.get("/api/models/large").json()]:
+            assert item["model"] == ("remote/" + item["name"] if admin else item["name"])
+            assert item["answering"] is False
+            assert reason not in repr(item)
+
+
 def test_catalogue_exposes_exact_reader_fields(reader):
     person = _listed(reader)
     assert person and all(set(row) == PERSON_KEYS for row in person)

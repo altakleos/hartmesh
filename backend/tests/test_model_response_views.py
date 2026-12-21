@@ -1,6 +1,7 @@
 """Storage, replay and accounting describe the same reply to different readers."""
 
 import asyncio
+import json
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -72,10 +73,12 @@ def test_answer_and_legacy_answer_read_from_journal(role, path, monkeypatch):
 
 @pytest.mark.parametrize("role", ["user", "admin"])
 @pytest.mark.parametrize("path", ["state", "history"])
-def test_snapshots_without_an_answer_row(role, path, monkeypatch):
+@pytest.mark.parametrize("reason", ["key_refused", "limit_reached"])
+def test_snapshots_without_an_answer_row(role, path, reason, monkeypatch):
     snapshot = checkpoint_snapshot()
-    snapshot.values["messages"] = [ANSWER]
-    snapshot.metadata["writes"]["model"]["messages"] = [ANSWER]
+    failed = _failure(reason)
+    snapshot.values["messages"] = [ANSWER, failed]
+    snapshot.metadata["writes"]["model"]["messages"] = [ANSWER, failed]
     accessor = SimpleNamespace(aget=AsyncMock(return_value=snapshot), ahistory=AsyncMock(return_value=[snapshot]))
     monkeypatch.setattr(threads, "build_thread_checkpoint_state_accessor", AsyncMock(return_value=(accessor, {})))
     with TestClient(thread_app(role)) as client:
@@ -85,6 +88,13 @@ def test_snapshots_without_an_answer_row(role, path, monkeypatch):
     assert data["values"]["messages"][0]["response_metadata"] == (DETAILS if role == "admin" else {"finish_reason": "stop"})
     assert ("upstream" in response.text) == (role == "admin")
     assert ANSWER.response_metadata == DETAILS
+    assert data["values"]["messages"][1]["additional_kwargs"]["error_reason"] == (reason if role == "admin" else "did_not_answer")
+    assert (reason in response.text) == (role == "admin")
+    assert failed.additional_kwargs["error_reason"] == reason
+
+
+def _failure(reason):
+    return AIMessage(content="Unavailable", id="failed", additional_kwargs={"deerflow_error_fallback": True, "error_type": "model_failure", "error_reason": reason})
 
 
 def test_personal_token_and_nested_custom_message_are_restricted():
@@ -214,7 +224,8 @@ async def test_token_counts_keep_legacy_totals_without_guessing_a_row(sql, memor
 
 @pytest.mark.parametrize("role", ["user", "admin"])
 @pytest.mark.parametrize("module", [runs, thread_runs])
-def test_wait_returns_the_same_view_as_state(monkeypatch, role, module):
+@pytest.mark.parametrize("reason", ["key_refused", "limit_reached"])
+def test_wait_returns_the_same_view_as_state(monkeypatch, role, module, reason):
     app = message_app(role, MemoryRunEventStore())
     app.include_router(runs.router)
     record = SimpleNamespace(run_id="r", task=None, status="success")
@@ -224,7 +235,7 @@ def test_wait_returns_the_same_view_as_state(monkeypatch, role, module):
     monkeypatch.setattr(runs, "admit_run", AsyncMock())
     monkeypatch.setattr(thread_runs, "_refresh_store_backed_run", AsyncMock(return_value=record))
     snapshot = checkpoint_snapshot()
-    snapshot.values["messages"] = [ANSWER]
+    snapshot.values["messages"] = [ANSWER, _failure(reason)]
     accessor = SimpleNamespace(aget=AsyncMock(return_value=snapshot))
     monkeypatch.setattr(module, "abuild_checkpoint_state_accessor", AsyncMock(return_value=(accessor, {})))
     with TestClient(app) as client:
@@ -232,16 +243,18 @@ def test_wait_returns_the_same_view_as_state(monkeypatch, role, module):
         result = client.post(path, json={"assistant_id": "lead_agent", "input": {"messages": []}})
     assert result.status_code == 200, result.text
     assert result.json()["messages"][0]["response_metadata"] == (DETAILS if role == "admin" else {"finish_reason": "stop"})
+    assert result.json()["messages"][1]["additional_kwargs"]["error_reason"] == (reason if role == "admin" else "did_not_answer")
 
 
+@pytest.mark.parametrize("status,code", [(429, "spend_limit_reached"), (403, "key_disabled")])
 @pytest.mark.parametrize("stream", [False, True])
-def test_second_connection_in_one_choice_with_echoed_error(places, tmp_path, client, session_factory, monkeypatch, stream):
+def test_second_connection_in_one_choice_with_echoed_error(places, tmp_path, client, session_factory, monkeypatch, stream, status, code):
     places.configure(places.row("asked", provider="signed"), places.row("other"))
     providers = load_providers(pack(tmp_path / "aliases")).providers
     alias = providers["plain"].model_copy(update={"same_as": {IDENTIFIER: "signed:model-asked"}})
     joined = CompanyKey(id="extra", sequence=1, provider="plain", address=places.stand_in.base_url(), key="extra-example", models=(IDENTIFIER,), own_address=False)
     assert company_keys.hold((joined,), {**providers, "plain": alias}, version=999)
-    places.stand_in.fail(key_of("asked"), status=429, body=provider_message(f"credit for {key_of('asked')} at example.test", code="spend_limit_reached"))
+    places.stand_in.fail(key_of("asked"), status=status, body=provider_message(f"credit for {key_of('asked')} at example.test", code=code))
     ran = run(places, "asked", stream=stream)
     assert places.stand_in.keys_asked() == [key_of("asked"), "extra-example"]
     (event,) = stored(ran, "llm.ai.response")
@@ -275,8 +288,97 @@ def test_second_connection_in_one_choice_with_echoed_error(places, tmp_path, cli
     assert set(thread["by_model"]) == set(usage["by_model"]) == {"asked"}
     assert thread["by_model"]["asked"]["tokens"] == usage["by_model"]["asked"]["tokens"] == ran.record.total_tokens
     visible = repr((ran.published, listed_to(ran, "user"), messages, thread, usage, history, ran.record.model_record))
-    for word in (IDENTIFIER, "'plain'", "'signed'", key_of("asked"), "extra-example", "credit", "example.test", "limit_reached"):
+    for word in (IDENTIFIER, "'plain'", "'signed'", key_of("asked"), "extra-example", "credit", "example.test", "limit_reached", "key_refused"):
         assert word not in visible
+
+
+@pytest.mark.parametrize("reason", ["key_refused", "limit_reached"])
+@pytest.mark.parametrize("role", ["user", "admin"])
+def test_routing_diagnostics_across_reader_endpoints(monkeypatch, role, reason, subtests):
+    from deerflow.runtime.runs.manager import RunRecord
+    from deerflow.runtime.runs.schemas import DisconnectMode, RunStatus
+
+    store = MemoryRunEventStore()
+    app = message_app(role, store)
+    app.include_router(runs.router)
+    change = {"asked": "First", "answered": "Second", "reason": reason, "message_id": "answer"}
+    retry = {**change, "reason": "no_longer_offered", "default_reason": reason, "pictures_left_out": True}
+    failure = _failure(reason).additional_kwargs
+    message = {**ANSWER.model_dump(), "additional_kwargs": failure}
+    saved = {"stand_ins": [change, retry]}
+    original = deepcopy(saved)
+    record = RunRecord("run-1", "thread-1", "lead_agent", RunStatus.running, DisconnectMode.continue_, model_record=saved)
+    app.state.run_manager.get = AsyncMock(return_value=record)
+    app.state.run_manager.list_by_thread = AsyncMock(return_value=[record])
+    app.state.run_store = MemoryRunStore()
+    app.state.stream_bridge = MemoryStreamBridge()
+    monkeypatch.setattr(thread_runs, "_run_scope_user_id", AsyncMock(return_value=None))
+    monkeypatch.setattr(thread_runs, "_require_run_visible_to_scope", AsyncMock())
+    monkeypatch.setattr(thread_runs, "start_run", AsyncMock(return_value=record))
+    monkeypatch.setattr(runs, "_resolve_run", AsyncMock(return_value={"thread_id": "thread-1"}))
+    monkeypatch.setattr(runs, "require_conversation", AsyncMock(return_value=False))
+
+    async def seed():
+        for kind, content, metadata in [
+            ("llm.stand_in", change, {}),
+            ("llm.stand_in", retry, {}),
+            ("llm.error", reason, {"status_code": 403 if reason == "key_refused" else 429, "class_from": "signs"}),
+            ("run.error", reason, {"error_type": "ModelCallFailed"}),
+            ("llm.ai.response", message, {"caller": "lead_agent", "provider": "upstream", "model": IDENTIFIER, "row": ROW}),
+        ]:
+            await store.put(thread_id="thread-1", run_id="run-1", event_type=kind, category="message" if kind == "llm.ai.response" else "trace", content=content, metadata=metadata)
+        for item in (change, retry):
+            await app.state.stream_bridge.publish("run-1", "custom", {"type": "llm.stand_in", **item})
+        await app.state.stream_bridge.publish("run-1", "values", {"messages": [message]})
+        await app.state.stream_bridge.publish_end("run-1")
+
+    admin = role == "admin"
+    shown = reason if admin else "did_not_answer"
+
+    def check_changes(items):
+        first, second = items
+        assert first["reason"] == shown
+        assert second["reason"] == "no_longer_offered"
+        assert second["default_reason"] == shown and second["pictures_left_out"] is True
+        assert saved == original
+
+    base = "/api/threads/thread-1"
+    path = base + "/runs/run-1"
+    with TestClient(app) as client:
+        client.portal.call(seed)
+        for response in [client.get(base + "/runs"), client.get(base + "/runs/page"), client.get(path), client.post(base + "/runs", json={"assistant_id": "lead_agent", "input": {"messages": []}})]:
+            with subtests.test(method=response.request.method, url=response.request.url.path):
+                assert response.status_code == 200, response.text
+                data = response.json()
+                if isinstance(data, dict):
+                    data = data.get("data", [data])
+                check_changes(data[0]["model_record"]["stand_ins"])
+        events = client.get(path + "/events").json()
+        with subtests.test(surface="substitution events"):
+            check_changes([e["content"] for e in events if e["event_type"] == "llm.stand_in"])
+        with subtests.test(surface="diagnostics"):
+            assert [e["content"] for e in events if e["event_type"] in ("llm.error", "run.error")] == [shown, shown]
+            assert ("status_code" in events[2]["metadata"]) == admin
+            assert ("class_from" in events[2]["metadata"]) == admin
+            assert events[-1]["content"]["additional_kwargs"]["error_reason"] == shown
+            assert ("upstream" in repr(events)) == admin
+        for url in (base + "/messages", base + "/messages/page", path + "/messages", "/api/runs/run-1/messages"):
+            with subtests.test(url=url):
+                response = client.get(url)
+                assert response.status_code == 200, response.text
+                data = response.json()
+                row = (data if isinstance(data, list) else data["data"])[0]
+                assert row["metadata"]["model"] == (IDENTIFIER if admin else ROW)
+                assert ("upstream" in response.text) == admin
+                assert row["content"]["additional_kwargs"]["error_reason"] == shown
+        joined = client.get(path + "/join")
+        assert joined.status_code == 200
+        frames = [json.loads(line[5:]) for line in joined.text.splitlines() if line.startswith("data: {")]
+        with subtests.test(surface="stream"):
+            check_changes([item for item in frames if item.get("type") == "llm.stand_in"])
+        values = next(item for item in frames if "messages" in item)
+        assert values["messages"][0]["additional_kwargs"]["error_reason"] == shown
+        assert failure["error_reason"] == reason
 
 
 @pytest.mark.parametrize("role", ["user", "admin"])
