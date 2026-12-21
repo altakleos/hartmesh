@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { read } from "../fixtures/ai-models";
+import { key, MODEL_PROVIDERS, read, row } from "../fixtures/ai-models";
 
 import { mockAIModels } from "./utils/ai-models";
 import { chooseConversationAction } from "./utils/conversation-menu";
@@ -125,37 +125,68 @@ test("preserves an empty-catalog draft and sends it after a key save refreshes m
     }),
   );
   // No model yet: "AI models" leads to the company's keys from its notice.
-  await mockAIModels(page, { read: read([]) });
-  const status = () => ({
-    available: true,
-    refusal: null,
-    providers: [
-      {
-        provider: "openai",
-        variable: "OPENAI_API_KEY",
-        kind: "models",
-        source: enabled ? "product" : "none",
-        product_key: enabled ? "set" : "absent",
-        changed_at: null,
-        changed_by: null,
-      },
-    ],
-  });
-  await page.route("**/api/provider-keys", (route) =>
-    route.fulfill({ json: status() }),
+  const state = await mockAIModels(page, { read: read([]) });
+  const provider = "relayco";
+  const entry = {
+    ...MODEL_PROVIDERS[provider],
+    id: provider,
+    untested: false,
+    passes_on: true,
+    key: { starts_with: [], found: null, page: null },
+  };
+  await page.route("**/api/provider-keys/catalog", (route) =>
+    route.fulfill({ json: { providers: [entry] } }),
   );
-  await page.route("**/api/provider-keys/events?*", (route) =>
-    route.fulfill({ json: { events: [] } }),
-  );
-  await page.route("**/api/provider-keys/openai/test", (route) => {
+  const keysURL = "**/api/company-model-keys";
+  await page.route(`${keysURL}/check`, (route) => {
     tested++;
     return route.fulfill({
-      json: { result: "accepted", reason: null, model: "first" },
+      json: {
+        first: false,
+        models: [
+          {
+            id: first.id,
+            name: first.display_name,
+            offered: false,
+            off: false,
+            logo: { picture: null, letter: "F" },
+          },
+        ],
+      },
     });
   });
-  await page.route("**/api/provider-keys/openai", (route) => {
+  await page.route(keysURL, (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    expect(route.request().postDataJSON()).toEqual({
+      provider,
+      key: "SYNTHETIC-TEST-KEY-A245",
+      models: [first.id],
+    });
     enabled = true;
-    return route.fulfill({ json: { provider: status().providers[0] } });
+    const saved = {
+      id: "k1",
+      provider,
+      address: null,
+      last_four: "A245",
+      version: 1,
+      models: [first.id],
+      added_at: "2026-11-25T10:00:00Z",
+      first: false,
+      readable: true,
+      address_changed: false,
+    };
+    state.keys = [saved];
+    state.read = read(
+      [row(first.name, { default: true, asked: [key(saved.id, provider)] })],
+      { keys: [{ id: saved.id, state: "working" }] },
+    );
+    const result = { id: first.id, ok: true };
+    return route.fulfill({
+      contentType: "application/x-ndjson",
+      body: [result, { id: saved.id, results: [result] }]
+        .map((item) => JSON.stringify(item) + "\n")
+        .join(""),
+    });
   });
   await page.goto("/workspace/chats/new");
   const input = page.getByPlaceholder("Type your message");
@@ -170,17 +201,17 @@ test("preserves an empty-catalog draft and sends it after a key save refreshes m
   await page.goto("/workspace/chats/new?settings=providerKeys");
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.getByRole("button", { name: "Add a key", exact: true }).click();
-  await dialog.getByRole("button", { name: "Add key", exact: true }).click();
-  await dialog.getByLabel("OpenAI key").fill("SYNTHETIC-TEST-KEY");
-  await dialog.getByRole("button", { name: "Test key", exact: true }).click();
-  await expect(
-    dialog.getByText("The provider accepted this key. It has not been saved."),
-  ).toBeVisible();
+  await dialog.getByRole("button", { name: entry.name }).click();
+  await dialog
+    .locator('input[type="password"]')
+    .fill("SYNTHETIC-TEST-KEY-A245");
+  await dialog.getByRole("button", { name: "Check the key" }).click();
+  await dialog.getByRole("checkbox", { name: /First available/ }).check();
   expect(enabled).toBe(false);
-  await dialog.getByRole("button", { name: "Save key", exact: true }).click();
-  await expect(
-    dialog.getByText("Saved. Your next message uses your OpenAI key."),
-  ).toBeVisible();
+  await dialog
+    .getByRole("button", { name: "Add 1 model", exact: true })
+    .click();
+  await expect(dialog.getByText(/A245/)).toBeVisible();
   await dialog.getByRole("button", { name: "Close", exact: true }).click();
   await expect(page.getByTestId("model-availability")).toBeHidden();
   await expect(input).toHaveValue("Keep this draft until a model is available");

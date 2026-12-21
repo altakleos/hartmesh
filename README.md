@@ -51,6 +51,9 @@ section stay side by side. You can reload a link to an open Settings section.
 Administrators can switch models on or off and choose the default in
 **Settings → AI models**. If the new default uses a company key first,
 Settings asks for confirmation and names the company that receives the conversations.
+When administrators can supply company keys, open **Your company's own keys**
+to review them or add one. Check the destination and costs, then select models.
+Only models that answer a test message are added.
 
 Settings → Connections separates your connected services, services you can add,
 and company connections. Open a service to connect, check, reconnect or

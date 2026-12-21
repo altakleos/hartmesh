@@ -12,14 +12,17 @@ import { useI18n } from "@/core/i18n/hooks";
 import { MODELS_QUERY_KEY } from "@/core/models/hooks";
 
 import { ProviderKeysSection } from "../provider-keys-section";
+import { closeSettingsLayers } from "../settings-dialog-store";
 
+import { AddKey } from "./add-key";
 import { DefaultModel } from "./default-model";
 import { FirstScreen, Notice } from "./first-screen";
+import { KeysList, type Selection } from "./keys-list";
 import { openAIModelsLayer, useAIModelsLayer } from "./layer";
 
 export function AIModelsSection() {
   const { user } = useAuth();
-  return user?.system_role === "admin" ? <Screens /> : null;
+  return user?.system_role === "admin" ? <Screens key={user.id} /> : null;
 }
 
 function Screens() {
@@ -37,6 +40,18 @@ function Screens() {
   const said = useRef<HTMLParagraphElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const opened = useRef(layer);
+  const [selection, select] = useState<Selection>();
+  const [adding, setAdding] = useState(false);
+  const { refetch } = query;
+
+  useEffect(() => {
+    if (layer === "keys") void refetch();
+  }, [layer, refetch]);
+
+  function showKey(key: Selection) {
+    select(key);
+    openAIModelsLayer("detail");
+  }
 
   // Back from a screen that leads on: focus the row that opened it.
   useEffect(() => {
@@ -84,9 +99,14 @@ function Screens() {
   );
 
   let body;
-  if (layer === "keys" || layer === "search") {
-    body = <ProviderKeysSection kind={layer === "keys" ? "models" : "tools"} />;
-  } else if (query.isError || !query.data) {
+  if (layer === "manage" || layer === "search") {
+    body = (
+      <ProviderKeysSection kind={layer === "manage" ? "models" : "tools"} />
+    );
+  } else if (
+    !query.data ||
+    (query.isError && !(layer === "check" || layer === "choose"))
+  ) {
     return query.isError ? (
       failed
     ) : (
@@ -109,7 +129,35 @@ function Screens() {
       onAct: setChanged,
     };
     body =
-      layer === "default" ? (
+      layer === "keys" || layer === "detail" ? (
+        <KeysList
+          models={models}
+          keys={keys}
+          selection={layer === "detail" ? selection : undefined}
+          showKey={showKey}
+          adding={adding}
+        />
+      ) : layer === "add" || layer === "check" || layer === "choose" ? (
+        <AddKey
+          layer={layer}
+          setAdding={setAdding}
+          refresh={() => {
+            void refresh();
+            void client.invalidateQueries({
+              queryKey: ["ai-models", user?.id],
+              exact: true,
+              refetchType: "none",
+            });
+          }}
+          saved={(key, signal) =>
+            closeSettingsLayers(() => {
+              if (signal.aborted) return;
+              openAIModelsLayer("keys");
+              showKey(key);
+            })
+          }
+        />
+      ) : layer === "default" ? (
         <DefaultModel {...shared} />
       ) : (
         <FirstScreen {...shared} onOpen={openAIModelsLayer} />
@@ -117,7 +165,14 @@ function Screens() {
   }
 
   return (
-    <div ref={root} className="space-y-4">
+    <div
+      ref={root}
+      className={
+        layer === "choose" || layer === "check"
+          ? "flex min-h-0 flex-1 flex-col gap-4"
+          : "space-y-4"
+      }
+    >
       {changed && (
         <p
           ref={said}
@@ -128,6 +183,10 @@ function Screens() {
           {copy.changed}
         </p>
       )}
+      {query.isError &&
+        query.data &&
+        (layer === "check" || layer === "choose") &&
+        failed}
       {body}
     </div>
   );

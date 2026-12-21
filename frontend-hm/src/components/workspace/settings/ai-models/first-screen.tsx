@@ -267,11 +267,7 @@ export function FirstScreen(
             )}
           </p>
           {canAdd && (
-            <Button
-              type="button"
-              data-lead="keys"
-              onClick={() => onOpen("keys")}
-            >
+            <Button type="button" data-lead="add" onClick={() => onOpen("add")}>
               {copy.noModel.button}
             </Button>
           )}

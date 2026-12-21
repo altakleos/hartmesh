@@ -30,6 +30,7 @@ import {
 import { DialogHistory } from "@/components/ui/dialog-history";
 import { useAIModelsAttention } from "@/core/ai-models/hooks";
 import { useAuth } from "@/core/auth/AuthProvider";
+import { fill } from "@/core/connections/presentation";
 import {
   useAgentInstances,
   useDeveloperSurfacesVisible,
@@ -277,11 +278,30 @@ export function SettingsDialog({
   const sub = active === "channels" && channels.shared ? app : undefined;
   const aiModels = active === "aiModels" && administrator;
   const aiLayer = useAIModelsLayer(aiModels);
+  const step =
+    aiLayer === "add"
+      ? 1
+      : aiLayer === "check"
+        ? 2
+        : aiLayer === "choose"
+          ? 3
+          : 0;
+  const position = step ? (
+    <span className="text-muted-foreground text-xs">
+      {fill(t.aiModels.company.step, { n: step })}
+    </span>
+  ) : null;
   const attention = useAIModelsAttention();
   const innerTitle = sub
     ? channelHeading(sub, channels.groups, locale === "zh-CN", administrator)
     : aiLayer
-      ? t.aiModels.lead[aiLayer]
+      ? aiLayer === "manage"
+        ? t.settings.providerKeys.title
+        : aiLayer === "detail"
+          ? t.aiModels.lead.keys
+          : aiLayer === "add" || aiLayer === "check" || aiLayer === "choose"
+            ? t.aiModels.noModel.button
+            : t.aiModels.lead[aiLayer]
       : undefined;
   const back = sub ? backFromChatApp : aiLayer ? closeAIModelsLayer : null;
   const activeLabel =
@@ -440,7 +460,10 @@ export function SettingsDialog({
             ref={titleRef}
             tabIndex={-1}
             asChild={aiModels && !desktop && !showList}
-            className="min-w-0 flex-1 truncate focus:outline-none"
+            className={cn(
+              "min-w-0 flex-1 focus:outline-none",
+              aiLayer && !desktop ? "[overflow-wrap:anywhere]" : "truncate",
+            )}
           >
             {aiModels && !desktop && !showList ? (
               <h1>{activeLabel}</h1>
@@ -450,6 +473,7 @@ export function SettingsDialog({
               activeLabel
             )}
           </DialogTitle>
+          {!desktop && position}
           <DialogClose asChild>
             <Button
               type="button"
@@ -478,7 +502,10 @@ export function SettingsDialog({
               ref={contentRef}
               aria-label={activeLabel}
               tabIndex={active === "about" ? 0 : undefined}
-              className="min-h-0 min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain p-4 [overflow-wrap:anywhere] md:px-6"
+              className={cn(
+                "min-h-0 min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain p-4 [overflow-wrap:anywhere] md:px-6",
+                step > 1 && "flex flex-col",
+              )}
             >
               {desktop && (
                 <div className="mb-4 flex items-center gap-2">
@@ -499,6 +526,7 @@ export function SettingsDialog({
                   >
                     {activeLabel}
                   </SectionHeading>
+                  {position}
                 </div>
               )}
               <DialogHistory.Provider value={historyScope}>

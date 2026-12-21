@@ -161,21 +161,21 @@ radii as fallbacks. Keep paintTheme and validRecord standalone for first paint. 
 
 In `tests/e2e/`, mock APIs with `page.route()`. `pnpm test:e2e` runs desktop Chromium. Select `chromium-phone`, `webkit-phone` or `webkit-desktop` with `pnpm exec playwright test --project=…`. Both phones select `@phone` and `@workspace-smoke`; desktop WebKit selects smoke.
 
-`playwright.real-backend.config.ts` tests the real replay Gateway without
-provider credentials. `playwright.gateway-auth.config.ts` uses the same
-isolated runner with authentication enabled to verify login, SSR session
-forwarding, CSRF enforcement, and logout through the app's same-origin proxy.
+`playwright.real-backend.config.ts` runs an isolated replay Gateway without provider
+credentials. `playwright.gateway-auth.config.ts` adds auth for login, SSR sessions,
+CSRF and logout via the same-origin proxy.
 
 Service cards retry status reads only. See `service-question-card.spec.ts`.
 
-Run `pnpm exec playwright test -c playwright.service-connections.config.ts` for
-connection setup in Chromium. The runner starts Next.js, the Gateway connection
-routes and local service fixtures for provided clients, registered clients and
-both company key forms. The backend test environment must be installed.
-The signed bundle dispatch supplies both servers and repeats the company Sample Mail
-and Sample Pay journeys against the candidate UI, including an observed MCP call.
-Its saved-chat case reads the suggestion tool's checkpointed message and checks
-the original tool's eligibility again after returning from personal sign-in.
+With backend test dependencies installed:
+
+- `pnpm exec playwright test -c playwright.company-keys.config.ts`: local model server
+  and SQLite Gateway. Decode test results with `core/ai-models/ndjson.ts`.
+- `pnpm exec playwright test -c playwright.service-connections.config.ts`: Chromium,
+  Next.js, Gateway and local services (provided and registered clients, both company
+  key forms). Signed bundle dispatch supplies both servers and repeats Sample Mail
+  and Sample Pay on the candidate, observing MCP. Saved chats read the suggestion
+  checkpoint and recheck original tool eligibility after personal sign-in.
 
 `playwright.docker-acceptance.config.ts` exercises production images and real
 application services with synthetic inference. Run it from the repository root

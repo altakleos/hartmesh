@@ -68,6 +68,8 @@ const administratorStaticEntries = new Set([
   "agentInstances.connections.reasons.agent-credential",
   "aiModels.top.unnamed",
   "aiModels.top.unnamedShort",
+  "aiModels.company.fallback",
+  "aiModels.company.unnamed",
   "aiModels.source.provider.unnamed",
   "aiModels.source.providerThenKey.unnamed",
   "aiModels.source.providerThenKey.unnamedFour",
