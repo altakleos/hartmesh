@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 from _router_auth_helpers import call_unwrapped, make_authed_test_app
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 from fastapi.testclient import TestClient
 from support.run_config import run_model
 from support.run_start import reporting_reuse
@@ -342,6 +342,7 @@ async def test_wait_original_request_keeps_checkpoint_when_retry_overlaps():
                 "thread-1",
                 RunCreateRequest(input={"messages": []}),
                 request,
+                Response(),
             )
         )
         await asyncio.sleep(0.05)
@@ -408,6 +409,7 @@ async def test_wait_peer_refreshes_status_after_owner_completes():
                 "thread-1",
                 RunCreateRequest(input=input_payload),
                 request,
+                Response(),
             )
         )
         await asyncio.sleep(0.05)
