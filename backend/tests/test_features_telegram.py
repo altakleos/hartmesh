@@ -14,7 +14,7 @@ def configured(monkeypatch, *, transcriber=None, section=True):
     monkeypatch.setattr(module, "section_present", lambda config: section)
     monkeypatch.setattr(module, "load_config", lambda config: TelegramBotsConfig(enabled=True, public_base_url="https://example.test"))
     monkeypatch.setattr(module, "resolve_transcriber", lambda settings, *, models: transcriber)
-    return SimpleNamespace(models=[], listed_models=lambda: [])
+    return SimpleNamespace(models=[], listed_models=lambda: [], row_infos=lambda: [])
 
 
 def app(reason=None, *, raises=False):

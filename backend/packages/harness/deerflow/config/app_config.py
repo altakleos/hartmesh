@@ -500,6 +500,8 @@ class AppConfig(BaseModel):
     _key_entries: dict[str, str] = PrivateAttr(default_factory=dict)
     _entry_keys: dict[str, str] = PrivateAttr(default_factory=dict)
     _row_models: dict[str, str] = PrivateAttr(default_factory=dict)
+    # Each row as the administrators' choices are matched to it (``model_choices.Row``).
+    _choice_rows: dict[str, Any] = PrivateAttr(default_factory=dict)
     _company_base: "AppConfig | None" = PrivateAttr(default=None)
     # Also set by the merge, for every entry: the key it calls through, where
     # its calls go, and the model identifier it sends.
@@ -510,6 +512,11 @@ class AppConfig(BaseModel):
     # when there is one, the same keys merged with no state.
     _blocked: dict[str, Any] = PrivateAttr(default_factory=dict)
     _without_states: "AppConfig | None" = PrivateAttr(default=None)
+    # Also set by the merge: every row, switched off or not, as
+    # ``model_choices.RowInfo``; and the default in force, as
+    # ``model_choices.DefaultFacts`` (None when no row is offered).
+    _row_infos: list[Any] | None = PrivateAttr(default=None)
+    _default_facts: Any = PrivateAttr(default=None)
     # On a configuration keys are laid over: the held keys and states it was
     # last laid under, the configuration itself, the result, and the objects
     # its fields held then, so each configuration in use keeps its own until
@@ -916,6 +923,40 @@ class AppConfig(BaseModel):
         """The row's stateless line, by the entry names of ``without_states()``."""
         model = self.without_states().get_model_config(row)
         return list(model.fallbacks) if model is not None else []
+
+    def row_infos(self) -> list[Any]:
+        """Every row, switched off or not, in the list's order, as ``model_choices.RowInfo``.
+
+        A configuration the merge never built has every row of ``rows()`` on,
+        each asked through its own key.
+        """
+        if self._row_infos is not None:
+            return list(self._row_infos)
+        from deerflow.config.model_choices import RowInfo, Source
+
+        found = []
+        for model in self.rows():
+            provider = (model.model_extra or {}).get("model_provider")
+            provider = provider if isinstance(provider, str) else None
+            found.append(RowInfo(model.name, model.display_name, provider, model.model, (Source("provider"),), identity=(provider, model.model) if provider else None))
+        return found
+
+    def default_facts(self) -> Any:
+        """The default in force as ``model_choices.DefaultFacts`` (name, source, chooser, time); None with no row offered."""
+        if self._row_infos is not None:
+            return self._default_facts
+        from deerflow.config.company_keys import _requested_default
+        from deerflow.config.model_choices import DefaultFacts
+
+        rows = self.rows()
+        if not rows:
+            return None
+        return DefaultFacts(rows[0].name, "lists" if rows[0].name == _requested_default(self) else "first")
+
+    def default_row(self) -> str | None:
+        """The name of the default row, the first of ``models``; None with no row offered."""
+        facts = self.default_facts()
+        return facts.name if facts is not None else None
 
     def get_tool_config(self, name: str) -> ToolConfig | None:
         """Get the tool config by name.

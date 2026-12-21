@@ -29,6 +29,12 @@ listed, named on its first key, and the factory
 builds for it a model that sends nothing (``models.unanswered``). The same
 keys with no state give the line before states, kept beside it
 (``AppConfig.without_states``).
+
+The administrators' choices held in ``model_choices`` apply too, whether or
+not any company key is held: a row that is off is removed from ``models``
+together with every entry its keys gave it (``AppConfig.row_infos`` still
+lists it), and the default in force goes first (``AppConfig.default_facts``),
+before any line is written.
 """
 
 from __future__ import annotations
@@ -41,8 +47,9 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
-from deerflow.config import key_states
+from deerflow.config import key_states, model_choices
 from deerflow.config.key_states import NO_STATES, States
+from deerflow.config.model_choices import NO_CHOICES, Choices, Row, RowInfo, Source
 from deerflow.config.model_config import ModelConfig
 from deerflow.config.model_provider_catalog import canonical
 
@@ -167,16 +174,17 @@ def forget() -> None:
 
 
 def apply_company_keys(config: AppConfig) -> AppConfig:
-    """Return *config* with the held keys and states laid over the rows its lists gave.
+    """Return *config* with the held keys, states and choices laid over the rows its lists gave.
 
     Given a configuration this built, it builds again from the one beneath with
     what is held now, also when nothing is held, so each row's stand-ins are written. A
-    new snapshot is returned for every change of the keys or of the states, so
-    a run keeps the one it started with. Each configuration keeps the last result
+    new snapshot is returned for every change of the keys, the states or the
+    choices, so a run keeps the one it started with. Each configuration keeps the last result
     built from it, so configurations in use side by side never undo each
     other's, and builds again once one of its fields is replaced. A merge
-    that fails leaves the lists as they are, with an error in the log, until
-    what is held or the configuration changes.
+    that fails leaves the lists without their company keys, with an error in
+    the log, until what is held or the configuration changes; the choices
+    still apply to them (``_lists_with_choices``).
     """
     from deerflow.config.app_config import AppConfig
 
@@ -185,25 +193,26 @@ def apply_company_keys(config: AppConfig) -> AppConfig:
     base = config._company_base or config
     snapshot = _held
     states = key_states.held_states()
+    choices = model_choices.held_choices()
     fields = _fields(base)
     cached = base._company_merged
     # A copy of a configuration carries its private fields: the result is
     # this one's only when it was built from this very configuration, and
     # only while that configuration still holds the objects it was built from.
-    if cached is not None and cached[0][0] is snapshot and cached[0][1] is states and cached[1] is base and _same(cached[3], fields):
+    if cached is not None and cached[0][0] is snapshot and cached[0][1] is states and cached[0][2] is choices and cached[1] is base and _same(cached[3], fields):
         return cached[2]
     try:
-        result = merge(base, snapshot, states)
+        result = merge(base, snapshot, states, choices)
     except Exception as error:
         # The error's type only: its text can quote an entry, key included.
         logger.error("The company's keys could not be added to the models of the lists (%s); the lists answer alone.", type(error).__name__)
-        result = base
-    base._company_merged = ((snapshot, states), base, result, fields)
+        result = _lists_with_choices(base, choices, snapshot.providers)
+    base._company_merged = ((snapshot, states, choices), base, result, fields)
     return result
 
 
-def merge(config: AppConfig, held_keys: Held, states: States = NO_STATES) -> AppConfig:
-    """The list *held_keys* and *states* give over *config*'s lists, whatever this process holds.
+def merge(config: AppConfig, held_keys: Held, states: States = NO_STATES, choices: Choices = NO_CHOICES) -> AppConfig:
+    """The list *held_keys*, *states* and *choices* give over *config*'s lists, whatever this process holds.
 
     ``apply_company_keys`` calls it with what is held; a process that reads the
     store itself (``cn models``) calls it with what it read. When a state
@@ -211,9 +220,9 @@ def merge(config: AppConfig, held_keys: Held, states: States = NO_STATES) -> App
     states (``AppConfig.without_states``).
     """
     base = config._company_base or config
-    result = _merge(base, held_keys, states)
+    result = _merge(base, held_keys, states, choices)
     if result._blocked:
-        result._without_states = _merge(base, held_keys, NO_STATES)
+        result._without_states = _merge(base, held_keys, NO_STATES, choices)
     return result
 
 
@@ -225,6 +234,53 @@ def _fields(config: AppConfig) -> tuple[tuple[str, Any], ...]:
 def _same(before: tuple[tuple[str, Any], ...], now: tuple[tuple[str, Any], ...]) -> bool:
     """Whether each field still holds the very object it held: a field replaced in place is a change."""
     return len(before) == len(now) and all(name == other and value is current for (name, value), (other, current) in zip(before, now, strict=True))
+
+
+def preview(config: AppConfig, held_keys: Held, states: States = NO_STATES, choices: Choices = NO_CHOICES) -> AppConfig:
+    """What the next message would be built with after a change: the merge alone, kept in no cache."""
+    return _merge(config._company_base or config, held_keys, states, choices)
+
+
+def _lists_with_choices(base: AppConfig, choices: Choices, providers: Mapping[str, Provider] | None = None) -> AppConfig:
+    """The lists alone under *choices*, for a merge that failed: no row switched off, the default first.
+
+    Reads no key, so it cannot fail on one; whatever else fails, the lists
+    answer as they are.
+    """
+    try:
+        rows = [Row(row.name, _row_identity(row, providers or {}), True) for row in base.models]
+        switches = model_choices.switches_of(rows, choices)
+        off = {name for name, switch in switches.items() if switch.off}
+        infos = [_info(row, row.model, (Source("provider"),), switches.get(row.name) if row.name in off else None, choice_row) for row, choice_row in zip(base.models, rows, strict=True)]
+        kept = [row.model_copy(update={"fallbacks": [name for name in row.fallbacks if name not in off]}) for row in base.models if row.name not in off]
+        choice = model_choices.following(choices.default, rows, [row.name for row in kept])
+        found = model_choices.effective_default([row.name for row in kept], [row.name for row in kept], choice, _requested_default(base))
+        if found is not None:
+            kept.sort(key=lambda row: row.name != found[0])
+        result = base.model_copy(update={"models": kept})
+        result._models_by_name = {row.name: row for row in reversed(kept)}
+        result._listed_models = list(base.models)
+        result._company_base = base
+        result._company_merged = None
+        result._without_states = None
+        result._row_infos = infos
+        result._default_facts = model_choices.facts_of(found, choice)
+        return result
+    except Exception as error:  # noqa: BLE001 - the lists as they are, rather than none
+        logger.error("The administrators' choices could not be applied to the models of the lists (%s).", type(error).__name__)
+        return base
+
+
+def _requested_default(config: AppConfig) -> str | None:
+    """The default the lists name, whether or not its row is offered."""
+    policy = getattr(config, "model_policy", None)
+    value = policy.get("requested_default") if isinstance(policy, Mapping) else None
+    return value if isinstance(value, str) and value else None
+
+
+def _info(row: ModelConfig, model_id: str, sources: tuple[Source, ...], off: Any, choice_row: Row) -> RowInfo:
+    provider = (row.model_extra or {}).get("model_provider")
+    return RowInfo(choice_row.name, row.display_name, provider if isinstance(provider, str) else None, model_id, sources, off, choice_row.identity, choice_row.listed)
 
 
 def _may_stand_in(config: AppConfig, entry: str) -> bool:
@@ -364,7 +420,7 @@ def _key_ref(row: str, key: CompanyKey | None, settings: Mapping[str, str]) -> K
     return KeyRef("provider", settings.get(row) or f"{ROW_REF}{row}")
 
 
-def _merge(base: AppConfig, snapshot: Held, states: States = NO_STATES) -> AppConfig:
+def _merge(base: AppConfig, snapshot: Held, states: States = NO_STATES, choices: Choices = NO_CHOICES) -> AppConfig:
     providers = snapshot.providers
     settings = _settings(base)
     listed = list(base.models)
@@ -449,9 +505,12 @@ def _merge(base: AppConfig, snapshot: Held, states: States = NO_STATES) -> AppCo
     key_rows: dict[str, str] = {}
     entry_keys: dict[str, str] = {}
     row_models: dict[str, str] = {}
+    # Each row's keys in the order they are asked, before any state moves its name.
+    sources: dict[str, tuple[Source, ...]] = {}
 
     def build(row: _Row) -> ModelConfig:
         line = _buildable(row.name, row.line())
+        sources[row.name] = tuple(Source("provider") if key is None else Source("company", key.id, key.provider) for _, key, _ in line)
         if row.template is not None and all(key is None for _, key, _ in line):
             # Every company key of the row was dropped: it is the row the lists give.
             return row.template
@@ -518,13 +577,55 @@ def _merge(base: AppConfig, snapshot: Held, states: States = NO_STATES) -> AppCo
     result._key_entries = key_rows
     result._entry_keys = entry_keys
     result._row_models = row_models
+    # The model each row is, as rows are joined, and whether the lists give
+    # the row: what a choice follows once its row's name is gone.
+    choice_rows = {listed[index].name: Row(listed[index].name, identities[index], True) for index in reversed(range(len(listed)))}
+    # A moved model under a name the lists give, while they leave that row out, counts as theirs.
+    choice_rows.update({name: Row(name, identity, name in places) for name, identity in named_identities.items()})
+    choice_rows.update({row.name: Row(row.name, group if len(group) == 2 else None, False) for group, row in new_rows.items()})
+    result._choice_rows = choice_rows
     result._company_base = base
     # The copy carried the base's cache, which holds the result before this
     # one: dropped, so a removed key's secret is not kept alive by its successor.
     result._company_merged = None
     result._without_states = None
+    _apply_choices(result, choices, sources)
     _place_lines(result, providers, states)
     return result
+
+
+def _apply_choices(config: AppConfig, choices: Choices, sources: Mapping[str, tuple[Source, ...]]) -> None:
+    """Remove each row that is off from ``models``, keys' entries included, then move the default's own entry to the front.
+
+    Every row, switched off or not, is recorded in the list's order
+    (``AppConfig.row_infos``). The default is derived here, from what is
+    offered once the switches apply (``model_choices.effective_default``).
+    """
+    every = config.rows()
+    choice_rows = [config._choice_rows.get(row.name) or Row(row.name, None, True) for row in every]
+    switches = model_choices.switches_of(choice_rows, choices)
+    off = {name for name, switch in switches.items() if switch.off}
+    config._row_infos = [
+        _info(row, config.row_model_id(row.name) or row.model, sources.get(row.name, (Source("provider"),)), switches.get(row.name) if row.name in off else None, choice_row) for row, choice_row in zip(every, choice_rows, strict=True)
+    ]
+    if off:
+        dropped = {model.name for model in config.models if model.name in off or config._key_entries.get(model.name) in off}
+        config.models = [model for model in config.models if model.name not in dropped]
+        config._key_entries = {name: row for name, row in config._key_entries.items() if name not in dropped}
+        config._entry_keys = {name: key for name, key in config._entry_keys.items() if name not in dropped}
+        config._row_models = {name: model for name, model in config._row_models.items() if name not in dropped}
+    rows = [model.name for model in config.rows()]
+    choice = model_choices.following(choices.default, choice_rows, rows)
+    found = model_choices.effective_default(rows, rows, choice, _requested_default(config))
+    config._default_facts = model_choices.facts_of(found, choice)
+    if found is not None and rows[0] != found[0]:
+        # Rows come before keys' entries in ``models``: the default moves among the rows alone.
+        at = next(index for index, model in enumerate(config.models) if model.name == found[0])
+        config.models = [config.models[at], *config.models[:at], *config.models[at + 1 :]]
+    by_name: dict[str, ModelConfig] = {}
+    for model in config.models:
+        by_name.setdefault(model.name, model)
+    config._models_by_name = by_name
 
 
 def _place_lines(config: AppConfig, providers: Mapping[str, Provider], states: States = NO_STATES) -> None:

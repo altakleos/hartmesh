@@ -340,6 +340,32 @@ Readers of a run's identity use `without_states()`/`full_line_of()`
 (`ModelFallbacks.identity`, `row_identity_config`). Depth:
 `backend/docs/runtime-guidance-details.md` ("Key states").
 
+Choices (`model_choices.py`): rows an administrator switched off and the
+default they chose, held like the states (`hold_choices`, version-guarded,
+`NO_CHOICES` until the Gateway holds any; the embedded client never does). The
+merge caches on keys, states and choices, and the client's graph key includes
+them. Before `_place_lines`, `_apply_choices` records `row_infos()` (every row,
+switched off or not, with the keys serving it), drops each row switched off with
+its key entries, and moves the default's entry to `models[0]`. A switch or
+default choice keeps the row name it was made under, the row's model
+(`Identity`: model provider and canonical id, as rows are joined) and whether
+the lists gave the row (`listed`); the merge records each row as a `Row` in
+`_choice_rows`. A row bearing a choice's name gets it, whatever model the row
+is. With no such row the choice goes to its model (`switches_of`,
+`following`, `carried`), and only across the merge's renames: a key-only row
+taking a setting's name in the lists, or giving it back. A lists
+row's choice never reaches another lists row, even one `same_as` makes the
+same model. `inherited` gives the other rows a followed switch reached their
+own copy when one of them is switched. The default is
+`effective_default`: the administrator's choice, then the lists'
+`requested_default`, then the one kept at the upgrade, then the first row on;
+each only while it is a row switched on. `default_row()` names it and
+`default_facts()` adds its source and chooser; an empty `rows()` has none, and the factory
+then has no default to build. A failed merge still applies the choices to the
+lists (`_lists_with_choices`). `preview()` merges without touching any cache,
+for the Gateway's guard. `listed_models()` stays as the lists gave it. Tests:
+`tests/test_model_choices.py`.
+
 Code that lists models or accepts a model's name uses `rows()` and
 `get_row_config()`; `get_model_config()` still finds key entries, which the
 stand-in chain names. `row_of()` maps an entry to its row and `key_of()` to its

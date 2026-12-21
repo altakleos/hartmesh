@@ -2361,6 +2361,8 @@ Prepare the wrapping secret before upgrading. The operator command also
 shows which company keys are present. A company key answers for the models
 chosen from it: a model already in the list is still listed once and is asked
 through its keys in turn, and any other model is added after the list.
+Administrators can [switch a model off and choose the default](deploy/compose/README.md#switching-models-off-and-choosing-the-default)
+without a restart.
 At the first start with the wrapping secret, the model keys saved under
 Provider keys and the saved models (`/api/managed-models`)
 [move into the store](deploy/compose/README.md#keys-and-models-an-earlier-release-saved);
