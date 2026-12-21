@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Services and search
 
+- **Check timeout settings before restarting.** The Gateway rejects invalid `timeout` values for `web_search`, `image_search` and `web_fetch`. Remove InfoQuest’s old `-1` override. Set a number between 1 and 120 seconds inclusive, or omit the field for the default (20 seconds for searches, 60 for fetching pages).
+
 - A connected service can ask for approval in the conversation. Telegram directs you to the conversation to answer.
 - Chat now flags unsuccessful searches. Empty results remain successful. Search clients honor longer configured timeouts. The built-in search logs `busy` if a request expires while waiting for a slot.
 - The fastCRW cloud default is now `https://api.fastcrw.com/firecrawl`. If you supply a base URL, include any path prefix before `/v2/search` or `/v2/scrape`.
