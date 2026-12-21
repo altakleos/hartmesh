@@ -140,6 +140,10 @@ def test_existing_card_with_later_assistant_text_can_still_be_answered(source_tu
     messages = edited.json()["messages"]
     assert messages[-1]["type"] == "ai"
     [source.card] = [message["artifact"]["human_input"] for message in messages if (message.get("artifact") or {}).get("human_input")]
+    human = next(message for message in messages if message["type"] == "human" and EDITED in str(message["content"]))
+    repeat = source.client.post(source.thread + "/runs/edit-regenerate/prepare", json={"human_message_id": human["id"], "replacement_text": "Another edit"})
+    assert repeat.status_code == 409, repeat.text
+    assert receipt(source) == (None, None)
     source.client.post(url, json=answer_body(source.card, "deny")).raise_for_status()
     assert receipt(source)[0] == "deny"
 

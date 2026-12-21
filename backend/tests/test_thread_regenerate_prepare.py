@@ -13,7 +13,9 @@ from langgraph.checkpoint.base import empty_checkpoint, uuid6
 from langgraph.checkpoint.memory import InMemorySaver
 from support.run_start import reporting_reuse
 
-from deerflow.runtime import DisconnectMode, RunRecord, RunStatus
+from deerflow.runtime import DisconnectMode, RunManager, RunRecord, RunStatus
+from deerflow.runtime.events.store.memory import MemoryRunEventStore
+from deerflow.runtime.runs.store.memory import MemoryRunStore
 from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY
 
 
@@ -180,10 +182,10 @@ def _patch_checkpoint_accessor(monkeypatch):
 
 class FakeEventStore:
     def __init__(self, rows):
-        self.rows = rows
+        self.rows = [dict(row, seq=seq) for seq, row in enumerate(rows, 1)]
 
     async def list_messages(self, thread_id, *, limit=50, before_seq=None, after_seq=None, user_id=None):
-        return self.rows[-limit:]
+        return [row for row in self.rows if before_seq is None or row["seq"] < before_seq][-limit:]
 
 
 def _event_store_for_ai(
@@ -209,14 +211,15 @@ def _event_store_for_ai(
     )
 
 
-class FakeRunManager:
+class FakeRunManager(RunManager):
     def __init__(self, records):
+        super().__init__()
         self.records = records
 
-    async def list_by_thread(self, thread_id, *, user_id=None, limit=100):
+    async def list_by_thread(self, thread_id, *, user_id=None, limit=100, raise_on_store_error=False):
         return self.records[:limit]
 
-    async def get(self, run_id, *, user_id=None):
+    async def get(self, run_id, *, user_id=None, raise_on_store_error=False):
         return next((record for record in self.records if record.run_id == run_id), None)
 
 
@@ -504,6 +507,7 @@ def test_prepare_regenerate_payload_replays_latest_confirmed_human_input_respons
         content="Five days",
         additional_kwargs={
             "hide_from_ui": True,
+            "conversation_references": [{"thread_id": "source-thread"}],
             "human_input_response": duration_metadata,
         },
     )
@@ -655,7 +659,7 @@ def test_prepare_regenerate_payload_supports_latest_interrupted_response_missing
     human = HumanMessage(
         id="human-1",
         content="question",
-        additional_kwargs={"run_id": "run-interrupted"},
+        additional_kwargs={"run_id": "run-interrupted", "conversation_references": [{"thread_id": "source-thread"}]},
     )
     base = _checkpoint("ckpt-base", [])
     latest = _checkpoint("ckpt-human", [human])
@@ -665,6 +669,7 @@ def test_prepare_regenerate_payload_supports_latest_interrupted_response_missing
             SimpleNamespace(
                 run_id="run-interrupted",
                 thread_id="thread-1",
+                user_id="user-1",
                 status=RunStatus.interrupted,
             )
         ]
@@ -690,6 +695,7 @@ def test_prepare_regenerate_payload_supports_latest_interrupted_response_missing
         "regenerate_checkpoint_id": "ckpt-base",
     }
     assert response.input["messages"][0]["id"] == "human-1"
+    assert "conversation_references" not in response.input["messages"][0]["additional_kwargs"]
 
 
 @pytest.mark.parametrize(
@@ -721,6 +727,7 @@ def test_prepare_regenerate_payload_does_not_accept_unverified_missing_response(
             SimpleNamespace(
                 run_id="source-run",
                 thread_id=record_thread_id,
+                user_id="user-1",
                 status=status,
             )
         ]
@@ -885,6 +892,8 @@ def test_prepare_edit_regenerate_payload_returns_new_human_and_edit_metadata():
             SimpleNamespace(
                 run_id="run-old",
                 status=RunStatus.success,
+                thread_id="thread-1",
+                user_id="user-1",
                 metadata={},
                 last_ai_message="answer v1",
             )
@@ -965,7 +974,7 @@ def _answer_run_fixtures() -> tuple[FakeEventStore, FakeRunManager]:
             }
         ]
     )
-    run_manager = FakeRunManager([SimpleNamespace(run_id="run-old", status=RunStatus.success, metadata={}, last_ai_message="answer v1")])
+    run_manager = FakeRunManager([SimpleNamespace(run_id="run-old", thread_id="thread-1", user_id="user-1", status=RunStatus.success, metadata={}, last_ai_message="answer v1")])
     return event_store, run_manager
 
 
@@ -1229,7 +1238,7 @@ def test_prepare_edit_regenerate_payload_rejects_empty_or_unchanged_text(replace
             }
         ]
     )
-    run_manager = FakeRunManager([SimpleNamespace(run_id="run-old", status=RunStatus.success, metadata={}, last_ai_message="answer")])
+    run_manager = FakeRunManager([SimpleNamespace(run_id="run-old", thread_id="thread-1", user_id="user-1", status=RunStatus.success, metadata={}, last_ai_message="answer")])
 
     with pytest.raises(HTTPException) as exc:
         asyncio.run(
@@ -1330,6 +1339,8 @@ def test_prepare_edit_regenerate_payload_allows_answered_historical_clarificatio
             SimpleNamespace(
                 run_id="run-latest",
                 status=RunStatus.success,
+                thread_id="thread-1",
+                user_id="user-1",
                 metadata={},
                 last_ai_message="latest answer",
             )
@@ -1440,7 +1451,8 @@ def test_prepare_edit_regenerate_payload_allows_editing_without_an_active_goal(l
     assert response.checkpoint["checkpoint_id"] == "ckpt-base"
 
 
-def test_prepare_edit_regenerate_payload_requires_successful_source_run():
+@pytest.mark.parametrize("status", [RunStatus.pending, RunStatus.running, RunStatus.error, RunStatus.timeout, RunStatus.interrupted])
+def test_prepare_edit_regenerate_payload_requires_successful_source_run(status):
     from app.gateway.routers.thread_runs import _prepare_edit_regenerate_payload
 
     human = HumanMessage(id="human-1", content="question")
@@ -1463,7 +1475,7 @@ def test_prepare_edit_regenerate_payload_requires_successful_source_run():
             }
         ]
     )
-    run_manager = FakeRunManager([SimpleNamespace(run_id="run-old", status=RunStatus.error, metadata={}, last_ai_message="answer")])
+    run_manager = FakeRunManager([SimpleNamespace(run_id="run-old", thread_id="thread-1", user_id="user-1", status=status, metadata={}, last_ai_message="answer")])
 
     with pytest.raises(HTTPException) as exc:
         asyncio.run(
@@ -1698,8 +1710,9 @@ def test_prepare_regenerate_payload_rejects_non_latest_assistant():
         ("<think>Reasoning.</think>answer", "<think>Reasoning.</think>answer"),
         ("<think>Reasoning.</think>answer", "answer"),
         ("<think>" + "r" * 2400 + "</think>" + "a" * 2500, "a" * 2000),
+        ("a" * 1999 + " b", "a" * 1999 + " "),
     ],
-    ids=["plain", "legacy-summary", "visible-summary", "long-reasoning"],
+    ids=["plain", "legacy-summary", "visible-summary", "long-reasoning", "space-at-cap"],
 )
 def test_prepare_regenerate_payload_falls_back_to_matching_run_when_events_are_missing(content, summary):
     from app.gateway.routers.thread_runs import _prepare_regenerate_payload
@@ -1712,8 +1725,8 @@ def test_prepare_regenerate_payload_falls_back_to_matching_run_when_events_are_m
     checkpointer = FakeCheckpointer([latest, after_human, base])
     run_manager = FakeRunManager(
         [
-            RunRecord(run_id="run-latest", thread_id="thread-1", assistant_id="lead_agent", status=RunStatus.success, on_disconnect=DisconnectMode.continue_, last_ai_message=summary),
-            SimpleNamespace(run_id="run-older", status=RunStatus.error, last_ai_message="answer"),
+            RunRecord(run_id="run-latest", user_id="user-1", thread_id="thread-1", assistant_id="lead_agent", status=RunStatus.success, on_disconnect=DisconnectMode.continue_, last_ai_message=summary),
+            SimpleNamespace(run_id="run-older", thread_id="thread-1", user_id="user-1", status=RunStatus.error, last_ai_message="answer"),
         ]
     )
 
@@ -1764,7 +1777,7 @@ def test_prepare_regenerate_payload_rejects_unverified_run_fallback_when_events_
     checkpointer = FakeCheckpointer([latest, after_human, base])
     run_manager = FakeRunManager(
         [
-            SimpleNamespace(run_id="run-latest", status=RunStatus.success, last_ai_message="different"),
+            SimpleNamespace(run_id="run-latest", user_id="user-1", thread_id="thread-1", status=RunStatus.success, last_ai_message="different"),
         ]
     )
 
@@ -1912,3 +1925,392 @@ def test_find_base_checkpoint_ignores_duration_only_checkpoints() -> None:
 
     assert result.config == base.config
     assert checkpointer.alist_limits == [400]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("anchor", ["journal", "human_stamp", "summary"])
+@pytest.mark.parametrize("replacement", ["regenerated", "editing", "edited"])
+async def test_hidden_source_cannot_be_replayed(anchor, replacement):
+    from app.gateway.routers import thread_runs
+
+    store = MemoryRunStore()
+    await store.put("old", thread_id="thread-1", user_id="user-1", status="running")
+    await store.update_run_progress("old", last_ai_message="answer")
+    await store.update_status("old", "success")
+    metadata = {"regenerate_from_run_id": "old"}
+    if replacement != "regenerated":
+        metadata["replay_kind"] = "edit"
+    await store.put("replacement", thread_id="thread-1", user_id="user-1", status="running" if replacement == "editing" else "success", metadata=metadata)
+    # Even the same answer in an unrelated turn does not override a hidden ID.
+    await store.put("other", thread_id="thread-1", user_id="user-1", status="running")
+    await store.update_run_progress("other", last_ai_message="answer")
+    await store.update_status("other", "success")
+
+    human = HumanMessage(id="human-1", content="question", additional_kwargs={"run_id": "old"} if anchor == "human_stamp" else {})
+    ai = AIMessage(id="ai-1", content="answer")
+    checkpointer = FakeCheckpointer([_checkpoint("head", [human, ai]), _checkpoint("base", [])])
+    events = _event_store_for_ai("answer", run_id="old") if anchor == "journal" else FakeEventStore([])
+    request = _request(checkpointer, events, run_manager=RunManager(store=store))
+    with pytest.raises(HTTPException) as regenerate:
+        await thread_runs._prepare_regenerate_payload("thread-1", ai.id, request)
+    with pytest.raises(HTTPException) as edit:
+        await thread_runs._prepare_edit_regenerate_payload("thread-1", human.id, "changed", request)
+    assert regenerate.value.status_code == edit.value.status_code == 409
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hidden", ["superseded", "failed_edit"])
+async def test_interrupted_stream_cannot_replay_a_hidden_attempt(hidden):
+    from app.gateway.routers.thread_runs import _prepare_regenerate_payload
+
+    store = MemoryRunStore()
+    metadata = {"replay_kind": "edit", "regenerate_from_run_id": "original"} if hidden == "failed_edit" else {}
+    await store.put("stopped", thread_id="thread-1", user_id="user-1", status="interrupted", metadata=metadata)
+    if hidden == "superseded":
+        await store.put("replacement", thread_id="thread-1", user_id="user-1", status="success", metadata={"regenerate_from_run_id": "stopped"})
+    human = HumanMessage(id="human-1", content="question", additional_kwargs={"run_id": "stopped"})
+    request = _request(FakeCheckpointer([_checkpoint("head", [human]), _checkpoint("base", [])]), FakeEventStore([]), run_manager=RunManager(store=store))
+    with pytest.raises(HTTPException) as exc:
+        await _prepare_regenerate_payload("thread-1", "partial-response", request)
+    assert exc.value.status_code == 404
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lookup", ["journal", "summary"])
+async def test_rollback_restores_the_original_replay_source_after_a_long_failed_edit(lookup):
+    from app.gateway.routers import thread_runs
+
+    store = MemoryRunStore()
+    events = MemoryRunEventStore()
+    human = HumanMessage(id="human-1", content="question")
+    ai = AIMessage(id="ai-1", content="answer")
+    await store.put("original", thread_id="thread-1", user_id="user-1", status="running")
+    if lookup == "journal":
+        await events.put(thread_id="thread-1", run_id="original", event_type="llm.ai.response", category="message", content=ai.model_dump())
+    else:
+        await store.update_run_progress("original", last_ai_message=ai.content)
+    await store.update_status("original", "success")
+    for index in range(11):
+        await store.put(f"failed-{index}", thread_id="thread-1", user_id="user-1", status="error", metadata={"replay_kind": "edit", "regenerate_from_run_id": "original"})
+    if lookup == "journal":
+        for _ in range(thread_runs.REGENERATE_HISTORY_SCAN_LIMIT):
+            await events.put(thread_id="thread-1", run_id="failed-10", event_type="llm.ai.response", category="message", content=ai.model_dump())
+        await events.put(thread_id="thread-1", run_id="child", event_type="llm.ai.response", category="message", content=ai.model_dump(), metadata={"caller": "subagent:helper"})
+
+    request = _request(FakeCheckpointer([_checkpoint("head", [human, ai]), _checkpoint("base", [])]), events, run_manager=RunManager(store=store))
+    regenerated = await thread_runs._prepare_regenerate_payload("thread-1", ai.id, request)
+    edited = await thread_runs._prepare_edit_regenerate_payload("thread-1", human.id, "revised question", request)
+    assert regenerated.target_run_id == edited.target_run_id == "original"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("matches", [0, 1, 2])
+async def test_summary_fallback_requires_one_authorized_match(matches):
+    from app.gateway.routers.thread_runs import _prepare_regenerate_payload
+
+    manager = RunManager()
+    human = HumanMessage(id="human-1", content="question")
+    ai = AIMessage(id="ai-1", content="same answer")
+    request = _request(FakeCheckpointer([_checkpoint("head", [human, ai]), _checkpoint("base", [])]), FakeEventStore([]), run_manager=manager)
+    for owner in ["user-1"] * matches + ["other"]:
+        record = await manager.create("thread-1", user_id=owner)
+        record.last_ai_message = ai.content
+        await manager.set_status(record.run_id, RunStatus.success)
+        if owner == "user-1":
+            expected = record.run_id
+
+    if matches == 1:
+        assert (await _prepare_regenerate_payload("thread-1", ai.id, request)).target_run_id == expected
+    else:
+        with pytest.raises(HTTPException) as exc:
+            await _prepare_regenerate_payload("thread-1", ai.id, request)
+        assert exc.value.status_code == 409
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["steered", "failed", "another_owner", "active_goal"])
+async def test_edit_rechecks_the_source_before_replacing_the_turn(reason):
+    from app.gateway.routers.thread_runs import replayed_turn
+    from deerflow.runtime.runs.inputs import RunInputs
+
+    manager = RunManager(store=MemoryRunStore())
+    owner = "other" if reason == "another_owner" else "user-1"
+    record = await manager.create("thread-1", user_id=owner)
+    if reason == "steered":
+        await RunInputs(manager.input_store, record.run_id, owner).submit("adjustment", "Add a second stop", "steer")
+    await manager.set_status(record.run_id, RunStatus.error if reason == "failed" else RunStatus.success)
+    human = HumanMessage(id="human-1", content="question")
+    ai = AIMessage(id="ai-1", content="answer")
+    events = _event_store_for_ai(ai.content, run_id=record.run_id)
+    goal = {"objective": "Keep working", "status": "active"} if reason == "active_goal" else None
+    request = _request(FakeCheckpointer([_checkpoint("head", [human, ai], goal=goal), _checkpoint("base", [])]), events, run_manager=manager)
+    with pytest.raises(HTTPException) as exc:
+        await replayed_turn("thread-1", request, {"replay_kind": "edit", "edit_from_message_id": human.id})
+    assert exc.value.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_visible_answer_after_resume_takes_precedence_over_old_human_stamp():
+    from app.gateway.routers import thread_runs
+
+    store = MemoryRunStore()
+    await store.put("original", thread_id="thread-1", user_id="user-1", status="success")
+    await store.put("replacement", thread_id="thread-1", user_id="user-1", status="success", metadata={"regenerate_from_run_id": "original"})
+    await store.put("resume", thread_id="thread-1", user_id="user-1", status="success")
+    human = HumanMessage(id="human-1", content="question", additional_kwargs={"run_id": "original"})
+    ai = AIMessage(id="ai-1", content="answer")
+    request = _request(FakeCheckpointer([_checkpoint("head", [human, ai]), _checkpoint("base", [])]), _event_store_for_ai(ai.content, run_id="resume"), run_manager=RunManager(store=store))
+    assert (await thread_runs._prepare_regenerate_payload("thread-1", ai.id, request)).target_run_id == "resume"
+    assert (await thread_runs._prepare_edit_regenerate_payload("thread-1", human.id, "changed", request)).target_run_id == "resume"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "summary"),
+    [(RunStatus.error, "same response"), (RunStatus.error, None), (RunStatus.timeout, "other"), (RunStatus.success, "other"), (RunStatus.success, None)],
+)
+async def test_latest_turn_cannot_borrow_a_previous_success_with_the_same_summary(status, summary):
+    from app.gateway.routers import thread_runs
+
+    manager = RunManager()
+    human = HumanMessage(id="human-1", content="question")
+    ai = AIMessage(id="ai-1", content="same response")
+    for outcome, text in [(RunStatus.success, ai.content), (status, summary)]:
+        run = await manager.create("thread-1", user_id="user-1")
+        run.last_ai_message = text
+        await manager.set_status(run.run_id, outcome)
+    request = _request(FakeCheckpointer([_checkpoint("head", [human, ai]), _checkpoint("base", [])]), FakeEventStore([]), run_manager=manager)
+    with pytest.raises(HTTPException) as edit:
+        await thread_runs._prepare_edit_regenerate_payload("thread-1", human.id, "changed", request)
+    with pytest.raises(HTTPException) as regenerate:
+        await thread_runs._prepare_regenerate_payload("thread-1", ai.id, request)
+    assert edit.value.status_code == regenerate.value.status_code == 409
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prefix", ["OK", "a" * 1999], ids=["short", "below-cap"])
+async def test_replay_rejects_incomplete_summary_prefix(prefix):
+    from app.gateway.routers import thread_runs
+
+    manager = RunManager()
+    run = await manager.create("thread-1", user_id="user-1")
+    run.last_ai_message = prefix
+    await manager.set_status(run.run_id, RunStatus.success)
+    human = HumanMessage(id="human-1", content="question")
+    ai = AIMessage(id="ai-1", content=prefix + ", sent it")
+    request = _request(FakeCheckpointer([_checkpoint("head", [human, ai]), _checkpoint("base", [])]), FakeEventStore([]), run_manager=manager)
+    with pytest.raises(HTTPException) as edit:
+        await thread_runs._prepare_edit_regenerate_payload("thread-1", human.id, "changed", request)
+    with pytest.raises(HTTPException) as regenerate:
+        await thread_runs._prepare_regenerate_payload("thread-1", ai.id, request)
+    assert edit.value.status_code == regenerate.value.status_code == 409
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("evidence", ["no_answer", "missing", "issuer_stamp", "failed", "reply_stamp", "journal"])
+async def test_card_reply_can_regenerate_but_edit_cannot_hide_both_runs(evidence):
+    from app.gateway.routers import thread_runs
+
+    store = MemoryRunStore()
+    await store.put("issuer", thread_id="thread-1", user_id="user-1", status="running")
+    await store.update_run_progress("issuer", last_ai_message="OK")
+    await store.update_status("issuer", "success")
+    human = HumanMessage(id="human", content="question", additional_kwargs={"run_id": "issuer"})
+    card = ToolMessage(id="card", tool_call_id="call", content="Where?", artifact={"human_input": {"kind": "human_input_request", "request_id": "city"}})
+    old = AIMessage(id="earlier", content="OK")
+    kwargs = {"hide_from_ui": True, "human_input_response": _human_input_response("Paris", request_id="city")}
+    if evidence in {"failed", "reply_stamp", "issuer_stamp"}:
+        kwargs["run_id"] = "issuer" if evidence == "issuer_stamp" else "reply"
+    reply = HumanMessage(id="reply-human", content="Paris", additional_kwargs=kwargs)
+    before_reply = [human, card, old]
+    messages = [*before_reply, reply]
+    events = _event_store_for_ai(old.content, message_id=old.id, run_id="issuer")
+    if evidence != "no_answer":
+        messages.append(AIMessage(id="fresh", content="OK"))
+    if evidence in {"journal", "reply_stamp", "failed"}:
+        await store.put("reply", thread_id="thread-1", user_id="user-1", status="error" if evidence == "failed" else "success")
+    if evidence == "journal":
+        events = _event_store_for_ai("OK", message_id="fresh", run_id="reply")
+    checkpointer = FakeCheckpointer([_checkpoint("head", messages), _checkpoint("card", before_reply), _checkpoint("base", [])])
+    request = _request(checkpointer, events, run_manager=RunManager(store=store))
+    replay = {"replay_kind": "edit", "edit_from_message_id": human.id}
+    with pytest.raises(HTTPException) as edit:
+        await thread_runs._prepare_edit_regenerate_payload("thread-1", human.id, "changed", request)
+    with pytest.raises(HTTPException) as admission:
+        await thread_runs.replayed_turn("thread-1", request, replay)
+    assert edit.value.status_code == admission.value.status_code == 409
+    if evidence in {"journal", "reply_stamp"}:
+        regenerated = await thread_runs._prepare_regenerate_payload("thread-1", "fresh", request)
+        assert regenerated.target_run_id == "reply"
+        assert regenerated.checkpoint["checkpoint_id"] == "card"
+    elif evidence == "no_answer":
+        with pytest.raises(HTTPException) as stale:
+            await thread_runs._prepare_regenerate_payload("thread-1", old.id, request)
+        assert stale.value.status_code == 409
+    elif evidence in {"missing", "issuer_stamp"}:
+        with pytest.raises(HTTPException) as regenerate:
+            await thread_runs._prepare_regenerate_payload("thread-1", "fresh", request)
+        assert regenerate.value.status_code == 409
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["same", "card", "split", "stamp", "alias"])
+async def test_edit_can_replace_only_a_single_visible_run(source):
+    from app.gateway.conversation_reader import read_visible_message_page
+    from app.gateway.routers import thread_runs
+
+    store, events = MemoryRunStore(), MemoryRunEventStore()
+    manager = RunManager(store=store)
+    human = HumanMessage(id="human", content="question", additional_kwargs={"run_id": "issuer"} if source == "stamp" else {})
+    answer = AIMessage(id="fresh", content="OK")
+    messages = [human.model_copy(update={"id": "human__user"}) if source == "alias" else human]
+    if source == "card":
+        messages.extend(
+            [
+                ToolMessage(id="card", tool_call_id="call", content="Where?", artifact={"human_input": {"kind": "human_input_request", "request_id": "city"}}),
+                HumanMessage(id="reply", content="Paris", additional_kwargs={"hide_from_ui": True, "human_input_response": _human_input_response("Paris", request_id="city")}),
+            ]
+        )
+    messages.append(answer)
+
+    async def add(run_id, entries, metadata=None):
+        await store.put(run_id, thread_id="thread-1", user_id="user-1", status="success", metadata=metadata or {})
+        for message in entries:
+            event_type = {"human": "llm.human.input", "ai": "llm.ai.response", "tool": "tool_message"}[message.type]
+            await events.put(thread_id="thread-1", run_id=run_id, event_type=event_type, category="message", content=message.model_dump())
+
+    if source == "same":
+        await add("answer", messages)
+    else:
+        await add("issuer", [] if source == "stamp" else messages[:2] if source == "card" else [human])
+        await add("answer", messages[2:] if source == "card" else [answer])
+    request = _request(FakeCheckpointer([_checkpoint("head", messages), _checkpoint("base", [])]), events, run_manager=manager)
+    prepare = thread_runs._prepare_edit_regenerate_payload("thread-1", messages[0].id, "changed", request)
+    if source != "same":
+        with pytest.raises(HTTPException) as edit:
+            await prepare
+        with pytest.raises(HTTPException) as admission:
+            await thread_runs.replayed_turn("thread-1", request, {"replay_kind": "edit", "edit_from_message_id": messages[0].id})
+        assert edit.value.status_code == admission.value.status_code == 409
+    else:
+        prepared = await prepare
+        await add("replacement", [HumanMessage(id=prepared.replacement_human_message_id, content="changed"), AIMessage(id="new", content="new answer")], prepared.metadata)
+    rows, _ = await read_visible_message_page(event_store=events, run_manager=manager, thread_id="thread-1", user_id="user-1", limit=200)
+    assert [row["content"]["content"] for row in rows] == {"same": ["changed", "new answer"], "split": ["question", "OK"], "alias": ["question", "OK"], "stamp": ["OK"], "card": ["question", "Where?", "Paris", "OK"]}[source]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stamp", ["issuer", "reply"])
+async def test_interrupted_card_reply_needs_its_own_stamp(stamp):
+    from app.gateway.routers import thread_runs
+
+    human = HumanMessage(id="human", content="question", additional_kwargs={"run_id": "issuer"})
+    card = ToolMessage(id="card", tool_call_id="call", content="Where?", artifact={"human_input": {"kind": "human_input_request", "request_id": "city"}})
+    reply = HumanMessage(id="reply", content="Paris", additional_kwargs={"run_id": stamp, "hide_from_ui": True, "human_input_response": _human_input_response("Paris", request_id="city")})
+    store = MemoryRunStore()
+    await store.put(stamp, thread_id="thread-1", user_id="user-1", status="interrupted")
+    checkpoints = FakeCheckpointer([_checkpoint("head", [human, card, reply]), _checkpoint("card", [human, card]), _checkpoint("base", [])])
+    request = _request(checkpoints, FakeEventStore([]), run_manager=RunManager(store=store))
+    prepare = thread_runs._prepare_regenerate_payload("thread-1", "partial", request)
+    if stamp == "issuer":
+        with pytest.raises(HTTPException) as missing:
+            await prepare
+        assert missing.value.status_code == 404
+    else:
+        prepared = await prepare
+        assert prepared.target_run_id == "reply"
+        assert prepared.checkpoint["checkpoint_id"] == "card"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("evidence", ["stamp", "prompt", "outside"])
+async def test_edit_needs_prompt_evidence_when_visible_history_is_truncated(evidence, monkeypatch):
+    from app.gateway.routers import thread_runs
+
+    monkeypatch.setattr(thread_runs, "REGENERATE_HISTORY_SCAN_LIMIT", 2)
+    human = HumanMessage(id="question", content="Question", additional_kwargs={"run_id": "answer"} if evidence == "stamp" else {})
+    step = AIMessage(id="step", content="Step")
+    answer = AIMessage(id="answer", content="OK")
+    messages = [human, step, answer] if evidence != "prompt" else [human, answer]
+    store, events = MemoryRunStore(), MemoryRunEventStore()
+    for run in ("issuer", "answer"):
+        await store.put(run, thread_id="thread-1", user_id="user-1", status="success")
+    for message in [AIMessage(id="previous", content="Previous"), *messages]:
+        run = "issuer" if message.id == "previous" or (message is human and evidence == "outside") else "answer"
+        await events.put(thread_id="thread-1", run_id=run, event_type="llm.human.input" if message is human else "llm.ai.response", category="message", content=message.model_dump())
+    request = _request(FakeCheckpointer([_checkpoint("head", messages), _checkpoint("base", [])]), events, run_manager=RunManager(store=store))
+    prepare = thread_runs._prepare_edit_regenerate_payload("thread-1", human.id, "changed", request)
+    if evidence == "outside":
+        with pytest.raises(HTTPException) as edit:
+            await prepare
+        assert edit.value.status_code == 409
+    else:
+        assert (await prepare).target_run_id == "answer"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("restamped", [True, False])
+@pytest.mark.parametrize("first", ["visible", "superseded"])
+@pytest.mark.parametrize("partial", [False, True])
+async def test_edit_checks_prior_prompt_copies_before_the_latest_window(restamped, first, partial):
+    from app.gateway.routers import thread_runs
+
+    events, store = MemoryRunEventStore(), MemoryRunStore()
+    question = HumanMessage(id="q", content="Original question")
+    resumed = question.model_copy(update={"additional_kwargs": {"run_id": "resume"}}) if restamped else question
+    answer = AIMessage(id="a", content="Complete")
+    steps = [AIMessage(id=f"step-{i}", content="Working") for i in range(198)]
+    await store.put("issuer", thread_id="thread-1", user_id="user-1", status="interrupted")
+    metadata = {"regenerate_from_run_id": "issuer"} if first == "superseded" else {}
+    await store.put("resume", thread_id="thread-1", user_id="user-1", status="success", metadata=metadata)
+    early = [AIMessage(id="early", content="First answer")] if partial else []
+    for run, entries in [("previous", [AIMessage(id="old", content="Previous")]), ("issuer", early or [question]), ("resume", [resumed, *steps, answer])]:
+        for message in entries:
+            await events.put(thread_id="thread-1", run_id=run, event_type="llm.human.input" if message.type == "human" else "llm.ai.response", category="message", content=message.model_dump())
+    checkpoints = FakeCheckpointer([_checkpoint("head", [resumed, *early, *steps, answer]), _checkpoint("base", [])])
+    request = _request(checkpoints, events, run_manager=RunManager(store=store))
+    prepare = thread_runs._prepare_edit_regenerate_payload("thread-1", question.id, "changed", request)
+    admission = thread_runs.replayed_turn("thread-1", request, {"replay_kind": "edit", "edit_from_message_id": question.id})
+    if first == "visible":
+        with pytest.raises(HTTPException) as edit:
+            await prepare
+        with pytest.raises(HTTPException) as replay:
+            await admission
+        assert edit.value.status_code == replay.value.status_code == 409
+    else:
+        assert (await prepare).target_run_id == (await admission).run_id == "resume"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("interrupted", [True, False])
+@pytest.mark.parametrize("stamp", ["issuer", "responder"])
+@pytest.mark.parametrize("journaled", [True, False])
+@pytest.mark.parametrize("history", ["recent", "long", "long-with-answer"])
+async def test_hidden_reply_stamp_must_agree_with_the_recorded_input(interrupted, stamp, journaled, history):
+    from app.gateway.routers import thread_runs
+
+    events, store = MemoryRunEventStore(), MemoryRunStore()
+    human = HumanMessage(id="q", content="question")
+    card = ToolMessage(id="card", tool_call_id="call", content="Where?", artifact={"human_input": {"kind": "human_input_request", "request_id": "city"}})
+    reply = HumanMessage(id="reply", content="Paris", additional_kwargs={"run_id": stamp, "hide_from_ui": True, "human_input_response": _human_input_response("Paris", request_id="city")})
+    if history != "recent":
+        for index in range(200):
+            await events.put(thread_id="thread-1", run_id="other", event_type="llm.ai.response", category="message", content=AIMessage(id=f"history-{index}", content="Older answer").model_dump())
+    for run, entries in [("issuer", [human, card]), ("responder", [reply] if journaled else [])]:
+        await store.put(run, thread_id="thread-1", user_id="user-1", status="interrupted" if interrupted else "success")
+        for message in entries:
+            await events.put(thread_id="thread-1", run_id=run, event_type="llm.human.input" if message.type == "human" else "tool_message", category="message", content=message.model_dump())
+    messages = [human, card, reply]
+    if not interrupted:
+        messages.append(AIMessage(id="answer", content="OK"))
+        if history == "long-with-answer":
+            await events.put(thread_id="thread-1", run_id="responder", event_type="llm.ai.response", category="message", content=messages[-1].model_dump())
+    checkpoints = FakeCheckpointer([_checkpoint("head", messages), _checkpoint("card", [human, card]), _checkpoint("base", [])])
+    request = _request(checkpoints, events, run_manager=RunManager(store=store))
+    prepare = thread_runs._prepare_regenerate_payload("thread-1", "answer", request)
+    if stamp == "issuer" and (interrupted or history != "long-with-answer"):
+        with pytest.raises(HTTPException) as conflict:
+            await prepare
+        assert conflict.value.status_code in {404, 409}
+    else:
+        assert (await prepare).target_run_id == "responder"

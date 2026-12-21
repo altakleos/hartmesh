@@ -3692,6 +3692,10 @@ export function useThreadStream({
           setOptimisticMessages(nextOptimisticMessages);
         }
 
+        // Saved context can contain references from an earlier send.
+        // Replay only the input granted by the preparation response.
+        const replayContext = { ...context };
+        delete replayContext.conversation_references;
         await thread.submit(prepared.input, {
           threadId,
           checkpoint: prepared.checkpoint,
@@ -3702,7 +3706,7 @@ export function useThreadStream({
             recursion_limit: 1000,
           },
           context: {
-            ...context,
+            ...replayContext,
             ...runFlagsForThread(
               context.mode,
               getThreadEffortOverride(threadId),
